@@ -108,8 +108,22 @@ public sealed partial class JavaScriptRuntime : IScriptRuntime
         return result;
     }
 
+    internal sealed record BatchInputs(string Id, JsonElement Data, Func<string, (SKBitmap Image, Guid Id)> LoadImage);
+
+    internal async Task<ScriptResult> ExecuteBatchAsync(EditorSession session, string script, BatchInputs batch, CancellationToken cancellationToken)
+    {
+        ScriptResult result = new();
+        await session.RunTransactionAsync("Batch Card", async editor =>
+        {
+            result = await ExecuteScriptAsync(editor, script, [], allowAi: false, cancellationToken, allowExport: false, batch: batch);
+            cancellationToken.ThrowIfCancellationRequested();
+        });
+        return result;
+    }
+
     private static async Task<ScriptResult> ExecuteScriptAsync(EditorSession editor, string script, List<QueuedAiTask> calls, bool allowAi, CancellationToken cancellationToken,
-        IReadOnlyList<string?>? attachedImages = null, bool allowExport = true, bool asynchronous = true, IScriptDialogs? dialogs = null, Assistant.AssistantFiles? fileAccess = null)
+        IReadOnlyList<string?>? attachedImages = null, bool allowExport = true, bool asynchronous = true, IScriptDialogs? dialogs = null,
+        Assistant.AssistantFiles? fileAccess = null, BatchInputs? batch = null)
     {
         if (string.IsNullOrWhiteSpace(script)) throw new ArgumentException("The script is empty.", nameof(script));
 #if CANVAS_PERFORMANCE
@@ -133,6 +147,21 @@ public sealed partial class JavaScriptRuntime : IScriptRuntime
                 .CancellationToken(inputCancellation.Token);
         });
         var engine = new ScriptEngine(raw, memory);
+        if (batch != null)
+        {
+            engine.SetValue("__batchId", (Func<string>)(() => batch.Id));
+            engine.SetValue("__batchData", (Func<string>)(() => batch.Data.GetRawText()));
+            engine.SetValue("__batchImage", (Func<string, string>)(key =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (image, id) = batch.LoadImage(key);
+                Layer layer;
+                try { layer = editor.AddImageLayerWithId(key, image, id); }
+                catch { image.Dispose(); throw; }
+                if (!ReferenceEquals(image, layer.Pixels)) image.Dispose();
+                return LayerJson(layer);
+            }));
+        }
         Assistant.AssistantFiles Files() => fileAccess ?? throw new InvalidOperationException("Folder access requires the app's asynchronous script runner and allowed folders in Assistant Settings.");
         engine.SetValue("__fileRoots", (Func<string>)(() => Files().Roots()));
         engine.SetValue("__fileList", (Func<string, int, int, string>)((path, offset, count) => Files().List(path, offset, count)));
@@ -249,6 +278,8 @@ public sealed partial class JavaScriptRuntime : IScriptRuntime
         try
         {
             raw.Execute(Bootstrap).Execute(EditorBootstrap);
+            if (batch != null)
+                raw.Execute("globalThis.batch = Object.freeze({ id: __batchId(), data: JSON.parse(__batchData()), addImage: key => __composaWrap(JSON.parse(__batchImage(String(key)))) });");
 #if CANVAS_PERFORMANCE
             Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Script engine setup", prepare);
             var execute = System.Diagnostics.Stopwatch.GetTimestamp();
