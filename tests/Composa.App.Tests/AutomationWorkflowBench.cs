@@ -27,6 +27,196 @@ public sealed class AutomationWorkflowBench
     private sealed record Variant(string Id, string Title, string Color, string Image);
     private sealed record Phase(string Name, double Ms, long Allocated, CanvasPerformanceTrace.Stage[] Stages);
     private sealed record Sample(string Mode, string Id, double Total, int Calls, int Draws, int Invalidations, Phase[] Phases);
+    private sealed record BatchRun(double Ms, List<CardBatch.Progress> Events, long? InterruptedBytes = null);
+
+    [AvaloniaFact]
+    public async Task Compare_shipped_card_command_and_recover_after_terminating_a_write()
+    {
+        if (Environment.GetEnvironmentVariable("COMPOSA_CARD_BATCH_REPLAY") is not { } target) return;
+        var root = Path.GetFullPath(target);
+        if (Directory.Exists(root)) throw new IOException("Use a new replay directory.");
+        Directory.CreateDirectory(root);
+        var token = TestContext.Current.CancellationToken;
+        GpuAcceleration.Configure(filters: false, editor: false);
+        var template = Path.Combine(root, "template.cmps");
+        var manifest = Path.Combine(root, "variants.json");
+        var scriptPath = Path.Combine(root, "recipe.js");
+        var variants = new[]
+        {
+            new Variant("first", "Spring Studio", "#2D9BA4", Path.Combine(root, "first.png")),
+            new Variant("second", "Autumn Studio", "#CF8958", Path.Combine(root, "second.png")),
+            new Variant("third", "Summer Studio", "#EABA70", Path.Combine(root, "third.png")),
+            new Variant("fourth", "Winter Studio", "#7685AB", Path.Combine(root, "fourth.png"))
+        };
+        var preparation = Stopwatch.GetTimestamp();
+        ProjectFile.Save(CreateTemplate(), template);
+        var templateMs = Ms(preparation);
+        for (var i = 0; i < variants.Length; i++)
+        {
+            using var bitmap = Texture(1000, 720, 40 + 13 * i);
+            ImageFiles.Save(bitmap, variants[i].Image, ExportFormat.Png);
+        }
+        File.WriteAllText(manifest, JsonSerializer.Serialize(new { variants = variants.Select(variant => new
+        {
+            id = variant.Id, data = new { title = variant.Title, color = variant.Color }, files = new { hero = Path.GetFileName(variant.Image) }
+        }) }));
+        File.WriteAllText(scriptPath, """
+            const card = app.activeDocument;
+            card.findLayersByName('Title')[0].text = batch.data.title;
+            card.findLayersByName('Hero')[0].remove();
+            const hero = batch.addImage('hero');
+            hero.name = 'Hero'; hero.transform = {x:1450, y:400, width:1320, height:950};
+            for (const accent of card.findLayersByTag('accent')) {
+                accent.setShapeColor(batch.data.color); accent.opacity = 0.86;
+            }
+            """);
+        var preparationMs = Ms(preparation);
+
+        var desktopForward = await Desktop("desktop-forward");
+        var batchForward = await Batch("batch-forward");
+        var batchReverse = await Batch("batch-reverse");
+        var desktopReverse = await Desktop("desktop-reverse");
+        var expected = CompletedPaths(batchForward);
+        Assert.Equal(variants.Length, expected.Count);
+        foreach (var variant in variants)
+        {
+            var path = expected[variant.Id];
+            var card = ProjectFile.Load(Path.Combine(path, "card.cmps"));
+            Assert.Equal(variant.Title, card.AllLayers().Single(layer => layer.Name == "Title").Text!.Text);
+            Assert.Equal(AccentCount, card.AllLayers().Count(layer => layer.Tags.Contains("accent") && layer.Shape?.Fill == (uint)SKColor.Parse(variant.Color)));
+            foreach (var name in new[] { "desktop-forward", "desktop-reverse" })
+            {
+                var compare = Path.Combine(root, name, variant.Id);
+                Assert.Equal(Digest(Path.Combine(path, "card.png")), Digest(Path.Combine(compare, "card.png")));
+                Assert.Equal(Structure(card), Structure(ProjectFile.Load(Path.Combine(compare, "card.cmps"))));
+            }
+            AssertPair(path, CompletedPaths(batchReverse)[variant.Id]);
+        }
+
+        var interruptedOutputCompleteBytes = new FileInfo(Path.Combine(expected["third"], "card.cmps")).Length;
+        var killed = await Batch("recover", stopBeforeBytes: interruptedOutputCompleteBytes);
+        var preserved = CompletedPaths(killed);
+        Assert.Equal(["first", "second"], preserved.Keys);
+        Assert.True(killed.InterruptedBytes > 0);
+        var orphan = Assert.Single(Directory.GetDirectories(Path.Combine(root, "recover"), ".pending-*"));
+        Assert.False(File.Exists(Path.Combine(orphan, "result.json")));
+        Assert.False(File.Exists(Path.Combine(orphan, "card.png")));
+        var originalTimes = preserved.ToDictionary(pair => pair.Key, pair => "card.cmps card.png result.json".Split(' ')
+            .Select(file => File.GetLastWriteTimeUtc(Path.Combine(pair.Value, file))).ToArray());
+        var resumed = await Batch("recover");
+        Assert.Equal(["first", "second"], resumed.Events.Where(e => e.Status == "skipped").Select(e => e.Id));
+        Assert.Equal(["third", "fourth"], resumed.Events.Where(e => e.Status == "published").Select(e => e.Id));
+        var recovered = CompletedPaths(resumed);
+        foreach (var (id, path) in recovered)
+        {
+            AssertPair(expected[id], path);
+            if (originalTimes.TryGetValue(id, out var times))
+                Assert.Equal(times, "card.cmps card.png result.json".Split(' ').Select(file => File.GetLastWriteTimeUtc(Path.Combine(path, file))));
+        }
+
+        using (var edited = Texture(1000, 720, 94)) ImageFiles.Save(edited, variants[1].Image, ExportFormat.Png);
+        var changed = await Batch("recover");
+        Assert.Equal(["first", "third", "fourth"], changed.Events.Where(e => e.Status == "skipped").Select(e => e.Id));
+        var revised = Assert.Single(changed.Events, e => e.Status == "published");
+        Assert.Equal("second", revised.Id);
+        Assert.NotEqual(recovered["second"], revised.Directory);
+        Assert.NotEqual(Digest(Path.Combine(expected["second"], "card.png")), Digest(Path.Combine(revised.Directory!, "card.png")));
+        AssertPair(expected["second"], recovered["second"]);
+
+        File.WriteAllText(Path.Combine(root, "card-batch-report.json"), JsonSerializer.Serialize(new
+        {
+            templateMs, preparationMs, count = variants.Length, desktopForward, batchForward, batchReverse, desktopReverse,
+            killed, resumed, changed, interruptedOutputCompleteBytes,
+            compared = expected.Select(pair => new { id = pair.Key, png = Digest(Path.Combine(pair.Value, "card.png")),
+                cmps = Digest(Path.Combine(pair.Value, "card.cmps")) })
+        }, new JsonSerializerOptions { WriteIndented = true }));
+
+        async Task<double> Desktop(string label)
+        {
+            var start = Stopwatch.GetTimestamp();
+            var window = new MainWindow { Width = 1200, Height = 800 };
+            window.Settings.AssistantReadFolders = [root];
+            var runtime = new JavaScriptRuntime();
+            window.Show();
+            Pump();
+            try
+            {
+                foreach (var variant in variants)
+                {
+                    var output = Path.Combine(root, label, variant.Id);
+                    Directory.CreateDirectory(output);
+                    var session = Assert.IsType<EditorSession>(await window.OpenPath(template));
+                    Pump();
+                    await runtime.ExecuteAsync(session, Script(variant, Path.Combine(output, "card.png")), NoAi.Instance,
+                        window.Settings, cancellationToken: token);
+                    Pump();
+                    Assert.Null(await window.SaveTo(session, Path.Combine(output, "card.cmps")));
+                    await CloseTab(window, session);
+                }
+                return Ms(start);
+            }
+            finally
+            {
+                foreach (var session in window.Sessions) session.MarkEmbeddedSaved();
+                window.Close();
+            }
+        }
+
+        async Task<BatchRun> Batch(string label, long? stopBeforeBytes = null)
+        {
+            var output = Path.Combine(root, label);
+            var start = Stopwatch.GetTimestamp();
+            var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+            {
+                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
+            };
+            foreach (var arg in new[] { typeof(CardBatch).Assembly.Location, "--batch-cards", "--template", template,
+                "--variants", manifest, "--script", scriptPath, "--output", output }) info.ArgumentList.Add(arg);
+            using var process = Process.Start(info)!;
+            var stderr = process.StandardError.ReadToEndAsync(token);
+            var elapsed = Stopwatch.StartNew();
+            List<CardBatch.Progress> events = [];
+            long? interrupted = null;
+            try
+            {
+                while (await process.StandardOutput.ReadLineAsync(token) is { } line)
+                {
+                    var progress = JsonSerializer.Deserialize<CardBatch.Progress>(line, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                    events.Add(progress);
+                    if (stopBeforeBytes is not { } limit || progress is not { Id: "third", Status: "writing-project" }) continue;
+                    var stage = Directory.GetDirectories(output, ".pending-*").Single();
+                    var file = Path.Combine(stage, "card.cmps");
+                    while (elapsed.Elapsed < TimeSpan.FromSeconds(45) && !process.HasExited)
+                    {
+                        var probe = new FileInfo(file);
+                        if (probe.Exists && probe.Length is > 0 && probe.Length < limit)
+                        {
+                            interrupted = probe.Length;
+                            process.Kill(entireProcessTree: true);
+                            break;
+                        }
+                        await Task.Delay(1, token);
+                    }
+                    Assert.True(interrupted.HasValue, "The child did not expose a partially written CMPS before completion.");
+                }
+                await process.WaitForExitAsync(token);
+                var error = await stderr;
+                if (stopBeforeBytes.HasValue) Assert.NotEqual(0, process.ExitCode);
+                else Assert.True(process.ExitCode == 0, error + string.Join('\n', events.Select(e => e.Error)));
+                return new(Ms(start), events, interrupted);
+            }
+            finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        }
+    }
+
+    private static Dictionary<string, string> CompletedPaths(BatchRun run) => run.Events
+        .Where(e => e.Status is "published" or "skipped").ToDictionary(e => e.Id!, e => e.Directory!);
+
+    private static void AssertPair(string reference, string other)
+    {
+        foreach (var file in new[] { "card.cmps", "card.png", "result.json" })
+            Assert.Equal(Digest(Path.Combine(reference, file)), Digest(Path.Combine(other, file)));
+    }
 
     [AvaloniaFact]
     public async Task Editable_card_series()
