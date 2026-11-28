@@ -136,7 +136,14 @@ public static class ProjectFile
         Write(document, zip);
     }
 
-    internal static void Write(Document document, ZipArchive zip)
+    /// <summary>Writes a normal CMPS with fixed ZIP times so equal document content can produce equal bytes.</summary>
+    public static void WriteWithStableTimestamps(Document document, Stream stream, CancellationToken cancellationToken = default)
+    {
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+        Write(document, zip, new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero), cancellationToken);
+    }
+
+    internal static void Write(Document document, ZipArchive zip, DateTimeOffset? timestamp = null, CancellationToken cancellationToken = default)
     {
         var written = new Dictionary<SKBitmap, string>(ReferenceEqualityComparer.Instance);
         var sources = new Dictionary<SmartObjectSource, string>(ReferenceEqualityComparer.Instance);
@@ -144,13 +151,21 @@ public static class ProjectFile
         var profiles = new Dictionary<RgbProfile, string>();
         var lookups = new Dictionary<string, string>(); long lookupBytes = 0;
 
+        ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = zip.CreateEntry(name, compression);
+            if (timestamp is { } fixedTime) entry.LastWriteTime = fixedTime;
+            return entry;
+        }
+
         string StoreLookup(CubeLut table)
         {
             if (lookups.TryGetValue(table.Fingerprint, out var known)) return known;
             lookupBytes += table.AssetBytes;
             if (lookupBytes > DocumentLimits.MaxDocumentLutBytes) throw new InvalidDataException($"The project LUTs exceed {DocumentLimits.MaxDocumentLutBytes / 1024 / 1024} MB.");
             var name = lookups.Count + ".lut"; lookups.Add(table.Fingerprint, name);
-            using var entry = zip.CreateEntry("lookups/" + name, CompressionLevel.Optimal).Open(); table.WriteBinary(entry); return name;
+            using var entry = Entry("lookups/" + name).Open(); table.WriteBinary(entry); return name;
         }
 
         string? StoreProfile(RgbProfile profile)
@@ -158,7 +173,7 @@ public static class ProjectFile
             if (profile.Equals(RgbProfile.Srgb)) return null;
             if (profiles.TryGetValue(profile, out var known)) return known;
             var name = profiles.Count + ".icc"; profiles.Add(profile, name);
-            using var entry = zip.CreateEntry("profiles/" + name, CompressionLevel.Optimal).Open(); entry.Write(profile.Icc);
+            using var entry = Entry("profiles/" + name).Open(); entry.Write(profile.Icc);
             return name;
         }
 
@@ -175,7 +190,7 @@ public static class ProjectFile
         string Store(SKBitmap bitmap, string name)
         {
             if (written.TryGetValue(bitmap, out var existing)) return existing;
-            var entry = zip.CreateEntry("images/" + name, CompressionLevel.NoCompression);
+            var entry = Entry("images/" + name, CompressionLevel.NoCompression);
             using var output = entry.Open();
             if (bitmap.ColorType == SKColorType.Alpha8)
             {
@@ -257,8 +272,9 @@ public static class ProjectFile
         };
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        using var manifestStream = zip.CreateEntry("manifest.json").Open();
+        using var manifestStream = Entry("manifest.json").Open();
         JsonSerializer.Serialize(manifestStream, manifest, Json);
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     public static Document Load(string path)

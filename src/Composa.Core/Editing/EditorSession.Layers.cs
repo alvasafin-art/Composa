@@ -135,7 +135,17 @@ public sealed partial class EditorSession
     /// Adds decoded image pixels as a new layer, centered (or at a drop point) and scaled down to fit the canvas.
     /// <paramref name="scale"/> then multiplies that size: a half-size logo is 0.5.
     /// </summary>
-    public Layer AddImageLayer(string name, SKBitmap pixels, SKPoint? center = null, bool fit = true, double scale = 1)
+    public Layer AddImageLayer(string name, SKBitmap pixels, SKPoint? center = null, bool fit = true, double scale = 1) =>
+        AddImageLayer(name, pixels, center, fit, scale, id: null);
+
+    /// <summary>Imports a raster using a caller-provided identity, for repeatable scripted imports.</summary>
+    public Layer AddImageLayerWithId(string name, SKBitmap pixels, Guid id)
+    {
+        if (id == Guid.Empty || document.Find(id) != null) throw new ArgumentException("Choose an unused layer ID.", nameof(id));
+        return AddImageLayer(name, pixels, center: null, fit: true, scale: 1, id: id);
+    }
+
+    private Layer AddImageLayer(string name, SKBitmap pixels, SKPoint? center, bool fit, double scale, Guid? id)
     {
         var converted = pixels.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(pixels).Equals(document.Profile);
         if (converted) pixels = Pixels.ConvertWorking(pixels, Pixels.DepthOf(pixels), document.Profile);
@@ -146,7 +156,7 @@ public sealed partial class EditorSession
             if (converted) pixels.Dispose();
             throw new InvalidOperationException("The imported layer exceeds the document raster memory budget.");
         }
-        var layer = Layer.Raster(name, pixels);
+        var layer = Layer.Raster(name, pixels, x: 0, y: 0, id: id);
         if (fit) scale *= Math.Min(1, Math.Min((double)document.Width / pixels.Width, (double)document.Height / pixels.Height));
         double w = pixels.Width * scale, h = pixels.Height * scale;
         var c = center ?? new SKPoint(document.Width / 2f, document.Height / 2f);

@@ -481,7 +481,10 @@ public sealed partial record TextStyle
 /// </summary>
 public sealed partial class Layer
 {
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Layer() : this(null) { }
+    private Layer(Guid? id) => Id = id ?? Guid.NewGuid();
+
+    public Guid Id { get; init; }
     public string Name { get; set; } = "Layer";
     /// <summary>Optional normalized metadata for templates, automation and assistant layer lookup.</summary>
     public HashSet<string> Tags { get; init; } = new(StringComparer.OrdinalIgnoreCase);
@@ -658,7 +661,9 @@ public sealed partial class Layer
         return copy;
     }
 
-    public static Layer Raster(string name, SKBitmap pixels, double x = 0, double y = 0) => new()
+    public static Layer Raster(string name, SKBitmap pixels, double x = 0, double y = 0) => Raster(name, pixels, x, y, null);
+
+    internal static Layer Raster(string name, SKBitmap pixels, double x, double y, Guid? id) => new(id)
     {
         Name = name, Kind = LayerKind.Raster, Pixels = pixels,
         Transform = LayerTransform.Identity(pixels.Width, pixels.Height) with { X = x, Y = y }
