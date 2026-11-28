@@ -57,6 +57,7 @@ install -Dm644 "$ROOT/LICENSE"      "$STAGE/usr/share/doc/$APP/copyright"
 install -Dm644 "$ROOT/README.md"    "$STAGE/usr/share/doc/$APP/README.md"
 mkdir -p "$STAGE/usr/share/doc/$APP/docs"
 cp -R "$ROOT/docs/images" "$STAGE/usr/share/doc/$APP/docs/"
+install -Dm644 "$ROOT/docs/headless-card-batch.md" "$STAGE/usr/share/doc/$APP/docs/headless-card-batch.md"
 install -Dm644 "$ROOT/CHANGELOG.md" "$STAGE/usr/share/doc/$APP/CHANGELOG.md"
 
 chmod 755 "$STAGE/usr/lib/$APP/$APP"
