@@ -43,6 +43,10 @@ To replace part of a photograph, select the area, describe the change in the gen
 
 The **Assistant** panel connects separately to a local model through llama.cpp or to an OpenAI-compatible API. The assistant can inspect the current document and run editor commands. Its settings control which folders it can access and whether it receives a canvas preview. [Assistant setup](https://github.com/alvasafin-art/Composa/blob/main/docs/assistant-setup.md)
 
+## Batch cards
+
+Use `--batch-cards` to produce editable CMPS projects and PNGs from one template and a list of variants. The same command resumes an interrupted run. [Setup, recipe and examples](docs/headless-card-batch.md)
+
 ## Building from source
 
 Install the .NET 10 SDK and run the following commands from the repository root. The first command downloads the selection models and verifies their checksums. It requires Bash, available on Windows through Git Bash.
