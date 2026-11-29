@@ -112,6 +112,26 @@ public class WarpUiTests
         finally { session.MarkSaved("warp-ui.cmps", session.History.CurrentId); window.Close(); }
     }
 
+    [AvaloniaFact]
+    public void Releasing_shift_at_the_same_pointer_position_recomputes_the_final_warp_point()
+    {
+        var window = new MainWindow { Width = 1280, Height = 820 }; window.Show();
+        var session = EditorSession.NewCanvas(520, 400, SKColors.CornflowerBlue);
+        try
+        {
+            window.AddSession(session); window.StartWarp(); Dispatcher.UIThread.RunJobs();
+            var edit = session.WarpEdit!;
+            var start = edit.Layer.WarpNodePosition(edit.Mesh.Points[5]);
+            var end = start + new SKPoint(44, 25);
+            window.MouseDown(At(window, start), MouseButton.Left);
+            window.MouseMove(At(window, end), RawInputModifiers.LeftMouseButton | RawInputModifiers.Shift);
+            Assert.InRange(Math.Abs(edit.Layer.WarpNodePosition(edit.Mesh.Points[5]).Y - start.Y), 0, .01f);
+            window.MouseUp(At(window, end), MouseButton.Left);
+            Assert.InRange(SKPoint.Distance(edit.Layer.WarpNodePosition(edit.Mesh.Points[5]), end), 0, .01f);
+        }
+        finally { session.CancelWarp(); session.MarkSaved("warp-release.cmps", session.History.CurrentId); window.Close(); }
+    }
+
     private static SKPoint Node(Layer layer, WarpMesh mesh, int index)
     { var p = mesh.Points[index]; return layer.Matrix.MapPoint((float)(p.X * layer.Pixels!.Width), (float)(p.Y * layer.Pixels.Height)); }
     private static Point At(MainWindow window, SKPoint point) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(point), window)!.Value;

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Composa.App.Tests</AssemblyName>
+    <ComposaSourceRoot Condition="'$(ComposaSourceRoot)' == ''">../../..</ComposaSourceRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(ComposaSourceRoot)/src/Composa.App/Composa.App.csproj" />
+  </ItemGroup>
+</Project>

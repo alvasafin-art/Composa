@@ -124,6 +124,26 @@ public class LiquifyUiTests
         }
         document.InsertAboveActive(Layer.Raster("Material", image)); return new(document);
     }
+    [AvaloniaFact]
+    public async Task Release_delivers_the_last_segment_when_no_move_event_was_received()
+    {
+        var editor = EditorSession.NewCanvas(380, 290, SKColors.CornflowerBlue);
+        var window = new MainWindow { Width = 1280, Height = 820 }; window.Show(); window.AddSession(editor);
+        try
+        {
+            var operation = Invoke(window);
+            var dialog = window.OwnedWindows.OfType<LiquifyDialog>().Single();
+            await Preview(dialog);
+            dialog.MouseDown(At(dialog, new(150.5f, 140.5f)), MouseButton.Left);
+            dialog.MouseUp(At(dialog, new(175.5f, 140.5f)), MouseButton.Left);
+            Assert.NotEqual(default, dialog.Field.DisplacementAt(175, 140));
+            Accept(dialog);
+            await Finish(operation);
+            Assert.Equal("Liquify", editor.History.UndoName);
+        }
+        finally { editor.MarkSaved("liquify-release.cmps", editor.History.CurrentId); window.Close(); }
+    }
+
     private static void FullBrush(LiquifyDialog dialog)
     {
         foreach (var label in new[] { "Strength", "Hardness" })

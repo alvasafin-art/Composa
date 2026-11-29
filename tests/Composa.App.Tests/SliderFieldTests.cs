@@ -62,6 +62,18 @@ public class SliderFieldTests
     }
 
     [AvaloniaFact]
+    public void A_release_beyond_the_last_pointer_move_updates_the_field_value()
+    {
+        var field = Feather();
+        var at = Center(field);
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseMove(at + new Vector(12, 0), RawInputModifiers.LeftMouseButton);
+        Assert.Equal(10, field.Value);
+        window.MouseUp(at + new Vector(36, 0), MouseButton.Left);
+        Assert.Equal(30, session.Feather);
+    }
+
+    [AvaloniaFact]
     public void A_press_that_does_not_travel_leaves_the_value_alone()
     {
         var field = Feather();
