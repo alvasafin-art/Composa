@@ -105,6 +105,26 @@ public class CameraRawTests
     }
 
     [Fact]
+    public void Exposure_curves_match_exact_linear_light_conversion_with_and_without_headroom()
+    {
+        var maxError = 0d;
+        foreach (var profile in RgbProfile.BuiltIn)
+        foreach (var gain in new[] { .03, .4, 1, 1.7, 3, 40 })
+        foreach (var headroom in new[] { false, true })
+        {
+            var curve = profile.Transfer.ExposureCurve(gain, 0, headroom);
+            for (var i = 0; i <= 4096; ++i)
+            {
+                var tone = i / 4096d;
+                var linear = profile.Transfer.Decode(tone) * gain;
+                var expected = headroom ? profile.Transfer.EncodeWithHeadroom(linear, 0) : profile.Transfer.Encode(linear);
+                maxError = Math.Max(maxError, Math.Abs(curve(tone) - expected));
+            }
+        }
+        Assert.InRange(maxError, 0, 2e-7);
+    }
+
+    [Fact]
     public void Color_sliders_warm_tint_and_saturate_and_auto_balance_neutralizes_a_cast()
     {
         var warm = Graded(Gray, new CameraRawSettings { Temperature = 60 });

@@ -285,10 +285,11 @@ public static unsafe class CameraRawPixels
         var changeTones = highlights != 0 || shadows != 0 || whites != 0 || blacks != 0;
         var changeColor = vibrance != 0 || saturation != 0;
         var changeExposure = light != 1 || redGain != 1 || greenGain != 1 || blueGain != 1 || contrastScale != 1;
-        double Expose(double channel, double gain, int index)
+        var exposureRed = changeExposure ? transfer.ExposureCurve(redGain * light, 0, recover) : null;
+        var exposureGreen = changeExposure ? transfer.ExposureCurve(greenGain * light, 1, recover) : null;
+        var exposureBlue = changeExposure ? transfer.ExposureCurve(blueGain * light, 2, recover) : null;
+        double Contrast(double encoded)
         {
-            var linear = transfer.Decode(channel, index) * gain * light;
-            var encoded = recover ? transfer.EncodeWithHeadroom(linear, index) : transfer.Encode(linear, index);
             var adjusted = .5 + (encoded - .5) * contrastScale;
             return recover ? Math.Max(0, adjusted) : Clamp01(adjusted);
         }
@@ -300,9 +301,9 @@ public static unsafe class CameraRawPixels
                 var p = row + x * (floating ? 16 : 4);
                 if (Alpha(p, floating) == 0) continue;
                 Read(p, floating, out var r, out var g, out var b);
-                if (changeExposure)
+                if (exposureRed != null)
                 {
-                    r = Expose(r, redGain, 0); g = Expose(g, greenGain, 1); b = Expose(b, blueGain, 2);
+                    r = Contrast(exposureRed(r)); g = Contrast(exposureGreen!(g)); b = Contrast(exposureBlue!(b));
                 }
                 if (changeTones)
                 {

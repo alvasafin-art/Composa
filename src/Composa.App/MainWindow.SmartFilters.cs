@@ -37,7 +37,13 @@ public sealed partial class MainWindow
         if (layer?.Pixels == null || target.PixelsLocked(layer)) return;
         var old = layer.SmartFilters; var id = existing?.Id ?? Guid.NewGuid();
         var initial = existing?.Settings ?? new FilterSettings { Kind = kind, Radius = kind == FilterKind.HighPass ? 2 : 8, Seed = (uint)Random.Shared.Next() };
-        target.Begin(existing == null ? "Add Smart Filter" : "Change Smart Filter");
+        var revision = target.Revision;
+        var editing = false;
+        void BeginEdit()
+        {
+            target.Begin(existing == null ? "Add Smart Filter" : "Change Smart Filter");
+            editing = true;
+        }
         var queue = new FilterPreviewQueue((settings, current) =>
         {
             var filters = existing == null ? old.Append(new SmartFilter(id, settings)).ToArray() : old.Select(f => f.Id == id ? f with { Settings = settings } : f).ToArray();
@@ -59,14 +65,20 @@ public sealed partial class MainWindow
                 var coversCanvas = target.SmartFilterSourceCoversCanvas(layer);
                 using var prefix = preceding.Length == 0 ? null : await Task.Run(() => EditorSession.RenderSmartFilterDraftInput(
                     FilterDraftPreview.Resize(source, source, 570), preceding, draftScale, coversCanvas));
-                if (!ReferenceEquals(session, target) || !target.IsInteracting) { target.Cancel(); return; }
+                if (prefix != null && (!IsVisible || !ReferenceEquals(session, target) || target.Revision != revision
+                    || target.IsInteracting || target.Document.Find(layer.Id) != layer)) return;
+                BeginEdit();
                 var grade = await CameraRawDialog.Show(this, initial.CameraRaw, prefix ?? source,
                     _ => { }, g => Preview(initial with { CameraRaw = g }), queue.Invalidate,
                     g => initial with { CameraRaw = g, CameraRawScale = initial.CameraRawScale * draftScale });
                 result = grade == null ? null : initial with { CameraRaw = grade };
             }
-            else result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); },
-                layer.FilterSource ?? layer.Pixels, queue.Invalidate);
+            else
+            {
+                BeginEdit();
+                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); },
+                    layer.FilterSource ?? layer.Pixels, queue.Invalidate);
+            }
             if (result == null || existing == null && result.IsIdentity) { queue.Invalidate(); target.Cancel(); }
             else
             {
@@ -76,6 +88,6 @@ public sealed partial class MainWindow
                 finally { IsEnabled = enabled; }
             }
         }
-        catch { queue.Invalidate(); target.Cancel(); throw; }
+        catch { queue.Invalidate(); if (editing) target.Cancel(); throw; }
     }
 }
