@@ -19,6 +19,7 @@ public sealed class TransformEdit
     private readonly Layer? maskTarget;
     private readonly bool hasFrameOverride;
     private SKPoint[]? overrideCorners;
+    private SKPoint[]? distortedResizeCorners;
     private sealed record LayoutPlacement(Layer Layer, AutoLayout? Layout, LayoutImageFrame? ImageFrame,
         LayerTransform? MaskTransform, SKMatrix? IndependentMask);
     private LayoutPlacement[]? layoutPlacements;
@@ -180,10 +181,13 @@ public sealed class TransformEdit
     }
 
     /// <summary>Drags a resize handle, optionally snapping to the canvas edges and layout guides.</summary>
-    public (float? SnapX, float? SnapY) Resize(TransformHandle handle, SKPoint point, bool free, bool fromCenter, float snapTolerance = 0)
+    public (float? SnapX, float? SnapY) Resize(TransformHandle handle, SKPoint point, bool free, bool fromCenter, float snapTolerance = 0,
+        SKPoint? pointerStart = null)
     {
         // Work in the frame's own unrotated space.
         var unrotate = SKMatrix.CreateRotationDegrees((float)-StartRotation, StartFrame.MidX, StartFrame.MidY);
+        if (pointerStart is { } start && !hasFrameOverride && layers.Count == 1 && layers[0].Start.Distort is { Length: 8 })
+            return ResizeDistorted(handle, unrotate.MapVector(point - start), unrotate, free, fromCenter, snapTolerance);
         var p = unrotate.MapPoint(point);
         float left = StartFrame.Left, top = StartFrame.Top, right = StartFrame.Right, bottom = StartFrame.Bottom;
         var movesLeft = handle is TransformHandle.TopLeft or TransformHandle.Left or TransformHandle.BottomLeft;
@@ -256,24 +260,8 @@ public sealed class TransformEdit
             var frame = new SKRect(left, top, right, bottom);
             var grip = rotate.MapPoint(grab);
             var ray = rotate.MapVector(grab - anchor);
-            var (snapped, x, y) = session.SnapLayoutPoint(grip, snapTolerance, freeCorner ? null : ray);
-            if (session.View.SnapToDocumentBounds && maskTarget == null && !hasFrameOverride)
-            {
-                var (canvasPoint, canvasX, canvasY) = SnapResizeToCanvas(frame, anchor, grip, ray, rotate,
-                    snapTolerance, free, horizontal, vertical);
-                if (freeCorner)
-                {
-                    if (canvasX.HasValue && (!x.HasValue || MathF.Abs(canvasPoint.X - grip.X) <= MathF.Abs(snapped.X - grip.X)))
-                        (snapped.X, x) = (canvasPoint.X, canvasX);
-                    if (canvasY.HasValue && (!y.HasValue || MathF.Abs(canvasPoint.Y - grip.Y) <= MathF.Abs(snapped.Y - grip.Y)))
-                        (snapped.Y, y) = (canvasPoint.Y, canvasY);
-                }
-                else if ((canvasX.HasValue || canvasY.HasValue) &&
-                    ((!x.HasValue && !y.HasValue) || SKPoint.Distance(canvasPoint, grip) <= SKPoint.Distance(snapped, grip)))
-                {
-                    (snapped, x, y) = (canvasPoint, canvasX, canvasY);
-                }
-            }
+            ReadOnlySpan<SKPoint> corners = [new(left, top), new(right, top), new(right, bottom), new(left, bottom)];
+            var (snapped, x, y) = SnapResizeGrip(corners, anchor, grip, ray, rotate, snapTolerance, free, horizontal, vertical);
             if (x.HasValue || y.HasValue)
             {
                 var target = unrotate.MapPoint(snapped);
@@ -305,7 +293,109 @@ public sealed class TransformEdit
         return guides;
     }
 
-    private (SKPoint Point, float? X, float? Y) SnapResizeToCanvas(SKRect frame, SKPoint anchor, SKPoint grip,
+    private (float? SnapX, float? SnapY) ResizeDistorted(TransformHandle handle, SKPoint delta, SKMatrix unrotate,
+        bool free, bool fromCenter, float snapTolerance)
+    {
+        if (distortedResizeCorners == null)
+        {
+            distortedResizeCorners = DistortionStartCorners();
+            for (int i = 0; i < distortedResizeCorners.Length; i++)
+                distortedResizeCorners[i] = unrotate.MapPoint(distortedResizeCorners[i]);
+        }
+        var (index, edge, horizontal, vertical) = handle switch
+        {
+            TransformHandle.TopLeft => (0, false, true, true), TransformHandle.TopRight => (1, false, true, true),
+            TransformHandle.BottomRight => (2, false, true, true), TransformHandle.BottomLeft => (3, false, true, true),
+            TransformHandle.Top => (0, true, false, true), TransformHandle.Right => (1, true, true, false),
+            TransformHandle.Bottom => (2, true, false, true), TransformHandle.Left => (3, true, true, false),
+            _ => throw new ArgumentOutOfRangeException(nameof(handle))
+        };
+        var grab = Grip(index);
+        var opposite = Grip((index + 2) % 4);
+        var anchor = fromCenter ? Midpoint(Midpoint(distortedResizeCorners[0], distortedResizeCorners[2]),
+            Midpoint(distortedResizeCorners[1], distortedResizeCorners[3])) : opposite;
+        var span = grab - anchor;
+        // Near-aligned grips still need a stable scale along each axis.
+        var spanX = MathF.Abs(span.X) >= 1 ? span.X : (index is 0 or 3 ? -1 : 1) * StartFrame.Width / (fromCenter ? 2 : 1);
+        var spanY = MathF.Abs(span.Y) >= 1 ? span.Y : (index < 2 ? -1 : 1) * StartFrame.Height / (fromCenter ? 2 : 1);
+        float sx = horizontal ? 1 + delta.X / spanX : 1;
+        float sy = vertical ? 1 + delta.Y / spanY : 1;
+        var minX = 1 / MathF.Max(1, StartFrame.Width);
+        var minY = 1 / MathF.Max(1, StartFrame.Height);
+        if (!free)
+        {
+            var magnitude = horizontal && vertical ? MathF.Max(MathF.Abs(sx), MathF.Abs(sy)) : MathF.Abs(horizontal ? sx : sy);
+            sx = MathF.CopySign(magnitude, sx);
+            sy = MathF.CopySign(magnitude, sy);
+            minX = minY = MathF.Max(minX, minY);
+        }
+        sx = MathF.CopySign(MathF.Max(MathF.Abs(sx), minX), sx);
+        sy = MathF.CopySign(MathF.Max(MathF.Abs(sy), minY), sy);
+        var rotate = SKMatrix.CreateRotationDegrees((float)StartRotation, StartFrame.MidX, StartFrame.MidY);
+        (float? SnapX, float? SnapY) guides = default;
+        if (snapTolerance > 0 && session.View.Snap)
+        {
+            Span<SKPoint> corners = stackalloc SKPoint[4];
+            for (int i = 0; i < corners.Length; i++) corners[i] = Scale(distortedResizeCorners[i]);
+            var grip = rotate.MapPoint(Scale(grab));
+            var along = new SKPoint(free && !horizontal ? 0 : span.X * sx, free && !vertical ? 0 : span.Y * sy);
+            var ray = rotate.MapVector(along);
+            var (snapped, x, y) = SnapResizeGrip(corners, anchor, grip, ray, rotate, snapTolerance, free, horizontal, vertical);
+            if (x.HasValue || y.HasValue)
+            {
+                var adjustment = unrotate.MapVector(snapped - grip);
+                float nextX = sx, nextY = sy;
+                if (free && horizontal && vertical)
+                {
+                    nextX += adjustment.X / spanX;
+                    nextY += adjustment.Y / spanY;
+                }
+                else
+                {
+                    var factor = 1 + (adjustment.X * along.X + adjustment.Y * along.Y) / along.LengthSquared;
+                    if (!free || horizontal) nextX *= factor;
+                    if (!free || vertical) nextY *= factor;
+                }
+                if (MathF.Abs(nextX) >= minX && MathF.Abs(nextY) >= minY && nextX * sx > 0 && nextY * sy > 0)
+                    (sx, sy, guides) = (nextX, nextY, (x, y));
+            }
+        }
+        if (sx == 1 && sy == 1) Set(StartFrame, StartRotation);
+        else
+        {
+            var center = rotate.MapPoint(Scale(new SKPoint(StartFrame.MidX, StartFrame.MidY)));
+            var halfWidth = StartFrame.Width * sx / 2;
+            var halfHeight = StartFrame.Height * sy / 2;
+            Set(new SKRect(center.X - halfWidth, center.Y - halfHeight, center.X + halfWidth, center.Y + halfHeight), StartRotation);
+        }
+        return guides;
+
+        SKPoint Grip(int i) => edge ? Midpoint(distortedResizeCorners[i], distortedResizeCorners[(i + 1) % 4]) : distortedResizeCorners[i];
+        SKPoint Scale(SKPoint p) => new(anchor.X + (p.X - anchor.X) * sx, anchor.Y + (p.Y - anchor.Y) * sy);
+        static SKPoint Midpoint(SKPoint a, SKPoint b) => new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+    }
+
+    private (SKPoint Point, float? X, float? Y) SnapResizeGrip(ReadOnlySpan<SKPoint> corners, SKPoint anchor, SKPoint grip,
+        SKPoint ray, SKMatrix rotation, float tolerance, bool free, bool horizontal, bool vertical)
+    {
+        var freeCorner = free && horizontal && vertical;
+        var (snapped, x, y) = session.SnapLayoutPoint(grip, tolerance, freeCorner ? null : ray);
+        if (!session.View.SnapToDocumentBounds || maskTarget != null || hasFrameOverride) return (snapped, x, y);
+        var (canvasPoint, canvasX, canvasY) = SnapResizeToCanvas(corners, anchor, grip, ray, rotation, tolerance, free, horizontal, vertical);
+        if (freeCorner)
+        {
+            if (canvasX.HasValue && (!x.HasValue || MathF.Abs(canvasPoint.X - grip.X) <= MathF.Abs(snapped.X - grip.X)))
+                (snapped.X, x) = (canvasPoint.X, canvasX);
+            if (canvasY.HasValue && (!y.HasValue || MathF.Abs(canvasPoint.Y - grip.Y) <= MathF.Abs(snapped.Y - grip.Y)))
+                (snapped.Y, y) = (canvasPoint.Y, canvasY);
+        }
+        else if ((canvasX.HasValue || canvasY.HasValue) &&
+            ((!x.HasValue && !y.HasValue) || SKPoint.Distance(canvasPoint, grip) <= SKPoint.Distance(snapped, grip)))
+            return (canvasPoint, canvasX, canvasY);
+        return (snapped, x, y);
+    }
+
+    private (SKPoint Point, float? X, float? Y) SnapResizeToCanvas(ReadOnlySpan<SKPoint> corners, SKPoint anchor, SKPoint grip,
         SKPoint ray, SKMatrix rotation, float tolerance, bool free, bool horizontal, bool vertical)
     {
         var width = session.Document.Width;
@@ -321,19 +411,24 @@ public sealed class TransformEdit
         // Consider the frame's actual outer edges, including the perpendicular edges of a proportional side drag.
         var length = SKPoint.Distance(ray, SKPoint.Empty);
         if (length < 1e-6f) return (grip, null, null);
-        var bounds = rotation.MapRect(frame.Standardized);
+        Span<SKPoint> points = stackalloc SKPoint[4];
+        var first = points[0] = rotation.MapPoint(corners[0]);
+        var bounds = new SKRect(first.X, first.Y, first.X, first.Y);
+        for (int i = 1; i < corners.Length; i++)
+        {
+            var p = points[i] = rotation.MapPoint(corners[i]);
+            bounds.Left = MathF.Min(bounds.Left, p.X);
+            bounds.Right = MathF.Max(bounds.Right, p.X);
+            bounds.Top = MathF.Min(bounds.Top, p.Y);
+            bounds.Bottom = MathF.Max(bounds.Bottom, p.Y);
+        }
         var maxChange = tolerance / length;
         var change = 0f;
         float? snapX = null, snapY = null;
-        ReadOnlySpan<SKPoint> corners =
-        [
-            new(frame.Left, frame.Top), new(frame.Right, frame.Top),
-            new(frame.Right, frame.Bottom), new(frame.Left, frame.Bottom)
-        ];
-        foreach (var corner in corners)
+        for (int i = 0; i < corners.Length; i++)
         {
-            var point = rotation.MapPoint(corner);
-            var offset = corner - anchor;
+            var point = points[i];
+            var offset = corners[i] - anchor;
             if (free && !horizontal) offset.X = 0;
             if (free && !vertical) offset.Y = 0;
             var velocity = rotation.MapVector(offset);
@@ -465,7 +560,7 @@ public sealed class TransformEdit
             X = center.X - start.Width * sx / 2, Y = center.Y - start.Height * sy / 2,
             Width = start.Width * sx, Height = start.Height * sy, Rotation = rotation,
             FlipHorizontal = start.FlipHorizontal ^ flipX, FlipVertical = start.FlipVertical ^ flipY,
-            Distort = start.Distort == null ? null : ScaleDistort(start.Distort, sx, sy)
+            Distort = start.Distort == null ? null : ScaleDistort(start.Distort, sx, sy, flipX, flipY)
         };
     }
 
@@ -478,8 +573,18 @@ public sealed class TransformEdit
         a with { Distort = null } == b with { Distort = null }
         && (a.Distort ?? []).AsSpan().SequenceEqual(b.Distort ?? []);
 
-    private static float[] ScaleDistort(float[] distort, double sx, double sy) =>
-        distort.Select((v, i) => (float)(v * (i % 2 == 0 ? sx : sy))).ToArray();
+    private static float[] ScaleDistort(float[] distort, double sx, double sy, bool flipX = false, bool flipY = false)
+    {
+        if (distort.Length != 8) return distort;
+        var result = new float[8];
+        for (int i = 0; i < 4; i++)
+        {
+            var index = i ^ (flipX ? 1 : 0) ^ (flipY ? 3 : 0);
+            result[i * 2] = (float)(distort[index * 2] * (flipX ? -sx : sx));
+            result[i * 2 + 1] = (float)(distort[index * 2 + 1] * (flipY ? -sy : sy));
+        }
+        return result;
+    }
 
     /// <summary>Moves one corner freely (Ctrl-drag), distorting a single layer.</summary>
     public void DistortCorner(int corner, SKPoint point) => DistortCorner(corner, point, perspective: false, snapTolerance: 0);

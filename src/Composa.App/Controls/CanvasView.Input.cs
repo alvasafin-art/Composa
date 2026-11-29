@@ -34,6 +34,10 @@ public sealed partial class CanvasView
     private bool shiftReleased;
     /// <summary>A Ctrl-drag with another tool is moving layers: Photoshop's temporary Move tool.</summary>
     private bool temporaryMove;
+    private bool libraryCopyOver;
+    internal Func<EditorSession, Point, bool>? IsLibraryCopyTarget { get; set; }
+    internal event Action<bool>? LibraryCopyCueChanged;
+    internal event Action<EditorSession>? LibraryCopyRequested;
     /// <summary>Ctrl is held over the canvas with another tool, so the cursor promises a move.</summary>
     private bool controlHover;
     private Guid? moveGroupScope;
@@ -140,6 +144,7 @@ public sealed partial class CanvasView
 
     public void CancelInteraction()
     {
+        ShowLibraryCopyCue(false);
         CloseLayoutGapEditor();
         if (session == null) { drag = Drag.None; return; }
         switch (drag)
@@ -432,7 +437,10 @@ public sealed partial class CanvasView
                 if (shift) { if (Math.Abs(mx) > Math.Abs(my)) my = 0; else mx = 0; }
                 session.MovePixelsBy((int)Math.Round(mx), (int)Math.Round(my));
                 break;
-            case Drag.Transform: DragTransform(shift, alt, e.KeyModifiers.HasFlag(KeyModifiers.Control)); break;
+            case Drag.Transform:
+                ShowLibraryCopyCue(IsOverLibraryCopyTarget(position));
+                if (!libraryCopyOver) DragTransform(shift, alt, e.KeyModifiers.HasFlag(KeyModifiers.Control));
+                break;
             case Drag.WarpNode: DragWarpPoint(shift); break;
             case Drag.Gradient:
                 if (gradientLayer == null || gradientOriginal == null) break;
@@ -516,7 +524,10 @@ public sealed partial class CanvasView
         }
         var releasePosition = e.GetPosition(this);
         var moved = Distance(pressTopLevel, e.GetPosition(TopLevel.GetTopLevel(this))) > 2;
-        if (drag == Drag.Transform && moved && (releasePosition != cursorScreen ||
+        var copyToLibrary = moved && IsOverLibraryCopyTarget(releasePosition);
+        var wasOverLibrary = libraryCopyOver;
+        ShowLibraryCopyCue(false);
+        if (drag == Drag.Transform && moved && !copyToLibrary && (wasOverLibrary || releasePosition != cursorScreen ||
             UpdatesTransformModifiers && e.KeyModifiers != dragModifiers && Distance(pressScreen, releasePosition) > 2))
         {
             cursorScreen = releasePosition;
@@ -623,7 +634,13 @@ public sealed partial class CanvasView
             case Drag.MovePixels: session.EndMovePixels(keep: moved); break;
             case Drag.Transform:
                 guides.Clear();
-                if (moved) session.CommitTransform(); else session.CancelTransform();
+                if (copyToLibrary)
+                {
+                    var source = session;
+                    source.CancelTransform();
+                    LibraryCopyRequested?.Invoke(source);
+                }
+                else if (moved) session.CommitTransform(); else session.CancelTransform();
                 if (!moved && pendingAlignmentAnchor is { } anchor) session.SetAlignmentAnchor(anchor);
                 break;
             case Drag.Gradient:
@@ -667,6 +684,17 @@ public sealed partial class CanvasView
         }
         if (wasTemporaryMove || finished == Drag.Eyedropper) UpdateCursor();
         InvalidateCanvas();
+    }
+
+    private bool IsOverLibraryCopyTarget(Point position) => drag == Drag.Transform && handle == TransformHandle.Move
+        && !temporaryMove && session is { Tool: Tool.Move, IsEditingMask: false, IsEditingChannel: false, Transform: not null } source
+        && IsLibraryCopyTarget?.Invoke(source, position) == true;
+
+    private void ShowLibraryCopyCue(bool show)
+    {
+        if (!show && !libraryCopyOver) return;
+        libraryCopyOver = show;
+        LibraryCopyCueChanged?.Invoke(show);
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
@@ -998,10 +1026,6 @@ public sealed partial class CanvasView
         SetCanvasStandardCursor(type);
     }
 
-    /// <summary>Whether the one layer being transformed already has a corner pulled out of place.</summary>
-    private bool IsDistorted() => session?.IndependentMaskTarget is { MaskTransform.Distort: not null }
-        || session?.TransformTargets() is [{ Pixels: not null, Transform.Distort: not null }];
-
     private Layer? MoveGroupScope => moveGroupScope is { } id ? session?.Document.Find(id) : null;
 
     /// <summary>Promotes the top visible hit to the immediate child of the current group scope.</summary>
@@ -1219,9 +1243,9 @@ public sealed partial class CanvasView
             handle = TransformHandle.Move;
         }
         else if (!onHandle) handle = TransformHandle.Move;
-        else if ((control || IsDistorted()) && handle is TransformHandle.TopLeft or TransformHandle.TopRight or TransformHandle.BottomRight or TransformHandle.BottomLeft)
+        else if (control && handle is TransformHandle.TopLeft or TransformHandle.TopRight or TransformHandle.BottomRight or TransformHandle.BottomLeft)
         {
-            // Ctrl-dragging a corner distorts, as in Photoshop; once a layer is distorted its corners keep distorting.
+            // Ctrl at pointer-down selects distortion for this gesture.
             distortCorner = handle switch { TransformHandle.TopLeft => 0, TransformHandle.TopRight => 1, TransformHandle.BottomRight => 2, _ => 3 };
         }
         else if (control && handle is TransformHandle.Top or TransformHandle.Right or TransformHandle.Bottom or TransformHandle.Left)
@@ -1273,7 +1297,7 @@ public sealed partial class CanvasView
                 else
                 {
                     var (x, y) = edit.Resize(handle, currentDocument, free: shift, fromCenter: alt,
-                        snapTolerance: control ? 0 : (float)(6 / UnitsPerPixel));
+                        snapTolerance: control ? 0 : (float)(6 / UnitsPerPixel), pointerStart: pressDocument);
                     DrawSnapLines(x, y);
                 }
                 break;

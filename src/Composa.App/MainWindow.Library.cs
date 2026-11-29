@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using Composa.App.Controls;
 using Composa.App.Dialogs;
 using Composa.Editing;
@@ -32,6 +33,18 @@ public sealed partial class MainWindow
         panel.DeleteRequested += entry => _ = DeleteLibraryEntry(entry);
         panel.FolderRequested += () => _ = OpenLibraryFolder();
         panel.Problem += ShowProblem;
+
+        canvas.IsLibraryCopyTarget = (source, position) => ReferenceEquals(session, source)
+            && !settings.CanvasOnly && !capturingLibraryElement && panel.IsAttachedToVisualTree() && panel.IsEffectivelyVisible
+            && canvas.TranslatePoint(position, panel) is { } local && new Rect(panel.Bounds.Size).Contains(local)
+            && canvas.TranslatePoint(position, workspaceGrid) is { } point
+            && workspaceGrid.InputHitTest(point) is Visual hit && hit.GetSelfAndVisualAncestors().Contains(panel)
+            && source.CanSaveLibraryElement;
+        canvas.LibraryCopyCueChanged += panel.ShowSaveDropCue;
+        canvas.LibraryCopyRequested += source =>
+        {
+            if (ReferenceEquals(session, source)) _ = SaveLibrarySelection(fromDrop: true);
+        };
 
         DragDrop.SetAllowDrop(canvas, true);
         canvas.AddHandler(DragDrop.DragOverEvent, (_, e) =>
