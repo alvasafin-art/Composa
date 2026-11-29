@@ -13,7 +13,7 @@ namespace Composa.App.Dialogs;
 internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile display, bool histogram,
     Action<Bitmap, Histogram?> publish, SKBitmap? selection = null) : IAsyncDisposable
 {
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(28) };
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(24) };
     private readonly SKBitmap? coverage = selection == null ? null : Resize(selection, source, side, mask: true);
     private SKBitmap? sample;
     private FilterSettings? pending;
