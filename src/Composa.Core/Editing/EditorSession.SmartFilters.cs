@@ -99,6 +99,56 @@ public sealed partial class EditorSession
         var sourceWidth = layer.Transform.Width * source.Width / old.Width; var sourceHeight = layer.Transform.Height * source.Height / old.Height;
         return layer.Transform with { X = sourceCenter.X - sourceWidth / 2, Y = sourceCenter.Y - sourceHeight / 2, Width = sourceWidth, Height = sourceHeight };
     }
+
+    public bool SmartFilterSourceCoversCanvas(Layer layer) => SmartFilterSourceCoversCanvas(document, layer);
+
+    private static bool SmartFilterSourceCoversCanvas(Document owner, Layer layer)
+    {
+        var input = layer.FilterSource ?? layer.Pixels!;
+        var transform = layer.FilterSource == null ? layer.Transform : SmartFilterSourceTransform(layer);
+        var bounds = transform.Matrix(input.Width, input.Height).MapRect(new SKRect(0, 0, input.Width, input.Height));
+        return bounds.Left <= .5f && bounds.Top <= .5f && bounds.Right >= owner.Width - .5f && bounds.Bottom >= owner.Height - .5f;
+    }
+
+    private static (SKBitmap Result, int GrowX, int GrowY) RunSmartFilter(SKBitmap input, SmartFilter filter, bool coversCanvas, double scale = 1)
+    {
+        var settings = filter.Settings;
+        if (scale != 1)
+        {
+            settings = settings with
+            {
+                Radius = settings.Radius * scale, BloomRadius = settings.BloomRadius * scale,
+                TonalRadius = settings.TonalRadius * scale, CameraRawScale = settings.CameraRawScale * scale,
+                Painterly = settings.Painterly with { BrushSize = settings.Painterly.BrushSize * scale }
+            };
+        }
+        var next = ImageFilters.Run(input, settings with { ClampEdges = coversCanvas || settings.ClampEdges });
+        try
+        {
+            if (!DocumentLimits.FitsSurface(next.Result.Width, next.Result.Height))
+                throw new InvalidOperationException("The smart filter exceeds the surface size limit.");
+            FilterBlending.Apply(input, next.Result, next.GrowX, next.GrowY, filter.Opacity, filter.Blend);
+            return next;
+        }
+        catch { next.Result.Dispose(); throw; }
+    }
+
+    /// <summary>Renders the preceding filters onto a reduced thumbnail, adopting the supplied bitmap.</summary>
+    public static SKBitmap RenderSmartFilterDraftInput(SKBitmap thumbnail, IEnumerable<SmartFilter> preceding, double scale, bool coversCanvas)
+    {
+        try
+        {
+            foreach (var filter in preceding.Where(f => f.Enabled && !f.Settings.IsIdentity))
+            {
+                var next = RunSmartFilter(thumbnail, filter, coversCanvas, scale);
+                thumbnail.Dispose();
+                thumbnail = next.Result;
+            }
+            return thumbnail;
+        }
+        catch { thumbnail.Dispose(); throw; }
+    }
+
     private void RenderSmartFilters(Layer layer, Document? budgetDocument = null)
     {
         var source = layer.FilterSource!; var old = layer.Pixels!;
@@ -106,25 +156,35 @@ public sealed partial class EditorSession
         var originalSource = source;
         var sourceTransform = SmartFilterSourceTransform(layer);
         var sourceWidth = sourceTransform.Width; var sourceHeight = sourceTransform.Height;
+        var working = budgetDocument ?? document;
+        var coversCanvas = SmartFilterSourceCoversCanvas(working, layer);
+        var lockAlpha = EffectiveLocks(working, layer).HasFlag(LayerLocks.Transparency);
         var result = source; var growX = 0; var growY = 0;
         try
         {
-            var working = budgetDocument ?? document;
             if (Pixels.DepthOf(source) != working.WorkingDepth || !Pixels.ProfileOf(source).Equals(working.Profile))
                 result = source = Pixels.ConvertWorking(source, working.WorkingDepth, working.Profile);
-            foreach (var filter in layer.SmartFilters.Where(f => f.Enabled))
+            foreach (var filter in layer.SmartFilters.Where(f => f.Enabled && !f.Settings.IsIdentity))
             {
 #if CANVAS_PERFORMANCE
                 var runStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                var next = ImageFilters.Run(result, filter.Settings);
+                var next = RunSmartFilter(result, filter, coversCanvas);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("Smart Filter kernel and output", runStart);
 #endif
-                if (!DocumentLimits.FitsSurface(next.Result.Width, next.Result.Height)) { next.Result.Dispose(); throw new InvalidOperationException("The smart filter exceeds the surface size limit."); }
-                try { FilterBlending.Apply(result, next.Result, next.GrowX, next.GrowY, filter.Opacity, filter.Blend); }
-                catch { next.Result.Dispose(); throw; }
                 if (!ReferenceEquals(result, source)) result.Dispose(); result = next.Result; growX += next.GrowX; growY += next.GrowY;
+            }
+            if (lockAlpha && !ReferenceEquals(result, old))
+            {
+                using var aligned = Pixels.NewLike(old);
+                using (var canvas = new SKCanvas(aligned))
+                using (var paint = new SKPaint { BlendMode = SKBlendMode.Src })
+                    canvas.DrawImage(Pixels.ImageOf(result), layer.FilterPaddingX - growX, layer.FilterPaddingY - growY, paint);
+                var locked = Pixels.WithAlphaOf(aligned, old);
+                if (!ReferenceEquals(result, source)) result.Dispose();
+                result = locked;
+                growX = layer.FilterPaddingX; growY = layer.FilterPaddingY;
             }
             var candidate = (budgetDocument ?? document).Clone();
             var proposed = candidate.Find(layer.Id)!; proposed.Pixels = result; proposed.FilterSource = source;

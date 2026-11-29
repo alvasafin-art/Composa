@@ -412,7 +412,11 @@ public sealed partial class CanvasView
 
         switch (drag)
         {
-            case Drag.LayoutGap or Drag.LayoutReorder: UpdateLayoutGesture(position); break;
+            case Drag.LayoutGap: UpdateLayoutGesture(position); break;
+            case Drag.LayoutReorder:
+                ShowLibraryCopyCue(IsOverLibraryCopyTarget(position));
+                if (!libraryCopyOver) UpdateLayoutGesture(position);
+                break;
             case Drag.ShapeParameter: UpdateShapeParameter(); break;
             case Drag.Pan: PanBy(delta); break;
             case Drag.Patch: session.PreviewPatch(currentDocument - pressDocument); break;
@@ -555,7 +559,7 @@ public sealed partial class CanvasView
             // using the latest pressure received while the tip was still down.
             session.ContinueStroke(currentDocument, session.BrushPressure);
         }
-        if (drag is Drag.LayoutGap or Drag.LayoutReorder) UpdateLayoutGesture(e.GetPosition(this));
+        if ((drag is Drag.LayoutGap or Drag.LayoutReorder) && !copyToLibrary) UpdateLayoutGesture(releasePosition);
         if (drag == Drag.PenErase) ErasePenTo(ToDocument(releasePosition));
         if (drag == Drag.PenLasso) polygon.Add(ToDocument(releasePosition));
         var finished = drag;
@@ -566,7 +570,10 @@ public sealed partial class CanvasView
 
         switch (finished)
         {
-            case Drag.LayoutGap or Drag.LayoutReorder: EndLayoutGesture(keep: true); break;
+            case Drag.LayoutGap or Drag.LayoutReorder:
+                EndLayoutGesture(keep: !copyToLibrary);
+                if (copyToLibrary) LibraryCopyRequested?.Invoke(session);
+                break;
             case Drag.ShapeParameter:
                 if (adjustingShape?.Shape != originalShape) session.Commit(); else session.Cancel();
                 adjustingShape = null; break;
@@ -686,8 +693,8 @@ public sealed partial class CanvasView
         InvalidateCanvas();
     }
 
-    private bool IsOverLibraryCopyTarget(Point position) => drag == Drag.Transform && handle == TransformHandle.Move
-        && !temporaryMove && session is { Tool: Tool.Move, IsEditingMask: false, IsEditingChannel: false, Transform: not null } source
+    private bool IsOverLibraryCopyTarget(Point position) => !temporaryMove && session is { Tool: Tool.Move, IsEditingMask: false, IsEditingChannel: false } source
+        && (drag == Drag.LayoutReorder || drag == Drag.Transform && handle == TransformHandle.Move && source.Transform != null)
         && IsLibraryCopyTarget?.Invoke(source, position) == true;
 
     private void ShowLibraryCopyCue(bool show)

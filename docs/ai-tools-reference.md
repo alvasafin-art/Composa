@@ -126,7 +126,7 @@ Each filter tool takes `layer`.
 
 **filter_tonal_contrast**: `amount` from 0 to 100, a `radius` in pixels, and `shadows`, `midtones` and `highlights` from -100 to 100.
 
-**filter_lens_correction**: `distortion` from -100 (pincushion) to 100 (corrects barrel distortion).
+**filter_lens_correction** uses `distortion` from -100 (corrects barrel distortion) to 100 (corrects pincushion distortion).
 
 **filter_remove_background**: `tolerance` from 0 to 100, how different a pixel may be from the backdrop and still go.
 

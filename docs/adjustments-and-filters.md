@@ -29,7 +29,7 @@ The Hue/Saturation, Black & White and Color Balance sliders show their colors on
 - **Vignette**: blends a color into the edges while keeping the center. Amount, Midpoint (where the falloff starts), Roundness (from following the frame to a circle), Feather and Highlights, which spares bright pixels near the edge. On an empty layer it paints across the whole canvas, so a vignette can live on its own layer above a photo.
 - **Bloom / Glow**: makes the bright parts glow, with an amount and a radius.
 - **Tonal Contrast**: local contrast, with an amount, a radius and how much the shadows, midtones and highlights each get.
-- **Lens Correction**: removes barrel distortion (positive) or pincushion distortion (negative).
+- **Lens Correction** removes barrel distortion with negative values and pincushion distortion with positive values.
 - **Remove Background**: makes the plain backdrop connected to the layer's edges transparent. Tolerance says how different a pixel may be from the backdrop and still go. It suits product shots and portraits on a plain background; it is not a subject detector.
 - **Camera Raw Filter**: a full grading panel, described in [Camera Raw Filter](camera-raw.md).
 - **Painterly**: described below.

@@ -922,7 +922,7 @@ Polygon	Многоугольник
 Polygonal Lasso	Прямолинейное лассо
 Portable installation file changed: {0}. Restore it from the original ZIP and retry.	Файл переносимой установки изменился: {0}. Восстановите его из исходного ZIP и повторите.
 Position	Положение
-Positive straightens lines that bow outward (barrel); negative, lines that bow inward (pincushion).	Положительные значения исправляют бочкообразное искажение, отрицательные — подушкообразное.
+Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion).	Отрицательные значения исправляют бочкообразное искажение, положительные — подушкообразное.
 Positive values tighten the detected outline inward; negative values loosen it outward	Положительные значения сдвигают контур внутрь, отрицательные — наружу
 Precise edges requires the bundled AI Matting model. Reinstall the complete Composa package.	Для точных краёв нужна модель AI Matting из комплекта Composa. Переустановите полный пакет.
 Preferences could not be read. Using defaults.	Не удалось прочитать настройки. Использованы значения по умолчанию.

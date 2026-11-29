@@ -19,7 +19,7 @@ public sealed record FilterSettings
     public bool Monochrome { get; init; } = true;
     /// <summary>Add Noise: a bell-shaped spread instead of an even one.</summary>
     public bool Gaussian { get; init; }
-    /// <summary>Lens distortion, -100 (pincushion) … 100 (barrel correction).</summary>
+    /// <summary>Lens correction from -100 (barrel correction) to 100 (pincushion correction).</summary>
     public double Distortion { get; init; }
     /// <summary>Vignette: how far the edges take on the color, 0…100.</summary>
     public double VignetteAmount { get; init; } = 35;
@@ -224,61 +224,6 @@ public static unsafe partial class ImageFilters
         if (!gaussian) return n;
         var sum = n + GrainAdjustment.Hash(x, y, unchecked(key + 0x7F4A7C15u)) + GrainAdjustment.Hash(x, y, unchecked(key + 0x3C6EF372u));
         return Math.Clamp(sum / 3 * 1.7f, -1, 1);
-    }
-
-    internal static (SKBitmap Result, int GrowX, int GrowY) MotionBlur(SKBitmap source, double distance, double angle, bool clamp)
-    {
-        if (source.ColorType == SKColorType.RgbaF32) return HighMotionBlur(source, distance, angle, clamp);
-        var length = Math.Max(1, (int)Math.Round(distance));
-        double radians = angle * Math.PI / 180, dx = Math.Cos(radians), dy = -Math.Sin(radians);
-        int padX = clamp ? 0 : (int)Math.Ceiling(Math.Abs(dx) * length / 2) + 1, padY = clamp ? 0 : (int)Math.Ceiling(Math.Abs(dy) * length / 2) + 1;
-        int w = source.Width + padX * 2, h = source.Height + padY * 2;
-        var result = Pixels.NewLike(source, w, h);
-        var src = (byte*)source.GetPixels();
-        var dst = (byte*)result.GetPixels();
-        int srcStride = source.RowBytes, dstStride = result.RowBytes, sw = source.Width, sh = source.Height;
-        var samples = Math.Min(length, 96);
-        var columns = MotionCoordinates(w, sw, padX, dx, length, samples, clamp);
-        var rows = MotionCoordinates(h, sh, padY, dy, length, samples, clamp);
-        Parallel.For(0, h, y =>
-        {
-            var row = y * samples;
-            for (var x = 0; x < w; x++)
-            {
-                var column = x * samples;
-                float r = 0, g = 0, b = 0, a = 0;
-                for (var i = 0; i < samples; i++)
-                {
-                    var sx = columns[column + i]; var sy = rows[row + i];
-                    if (sx < 0 || sy < 0) continue;
-                    var p = src + (long)sy * srcStride + sx * 4;
-                    r += p[0]; g += p[1]; b += p[2]; a += p[3];
-                }
-                var o = dst + (long)y * dstStride + x * 4;
-                o[0] = (byte)(r / samples + 0.5f); o[1] = (byte)(g / samples + 0.5f);
-                o[2] = (byte)(b / samples + 0.5f); o[3] = (byte)(a / samples + 0.5f);
-            }
-        });
-        return (result, padX, padY);
-    }
-
-    private static int[] MotionCoordinates(int extent, int sourceExtent, int padding, double direction, int length, int samples, bool clamp)
-    {
-        // Keep the original per-coordinate midpoint rounding and per-pixel accumulation order.
-        // Coordinates depend on just one axis, so build them once for all rows or columns.
-        var coordinates = new int[extent * samples];
-        for (var i = 0; i < samples; i++)
-        {
-            var t = samples == 1 ? 0 : (i / (double)(samples - 1) - .5) * length;
-            var offset = direction * t;
-            for (var p = 0; p < extent; p++)
-            {
-                var sample = (int)Math.Round(p - padding + offset);
-                coordinates[p * samples + i] = clamp ? Math.Clamp(sample, 0, sourceExtent - 1)
-                    : (uint)sample < (uint)sourceExtent ? sample : -1;
-            }
-        }
-        return coordinates;
     }
 
     private static SKBitmap Sharpen(SKBitmap source, double radius, double strength)

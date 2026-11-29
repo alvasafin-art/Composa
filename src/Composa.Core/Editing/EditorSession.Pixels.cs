@@ -58,7 +58,7 @@ public sealed partial class EditorSession
         if (IsEditingSmartFilterMask) layer.SmartFilterMaskDefault = value; else layer.MaskDefault = value;
     }
 
-    private void SetTarget(Layer layer, SKBitmap bitmap, bool constrainChannels = true)
+    private SKBitmap SetTarget(Layer layer, SKBitmap bitmap, bool constrainChannels = true)
     {
         if (IsEditingComponent && constrainChannels && layer.Pixels is { } before && !ReferenceEquals(before, bitmap)) Pixels.ConstrainChannels(bitmap, before, EditingRgbChannels);
         if (!IsEditingMask && !IsEditingComponent && !IsStroking && layer.Pixels is { } original && EffectiveLocks(layer).HasFlag(LayerLocks.Transparency)
@@ -66,6 +66,7 @@ public sealed partial class EditorSession
         if (EditingAlphaChannel is { } alpha) document.AlphaChannels[alpha] = bitmap;
         else if (IsEditingSmartFilterMask) layer.SmartFilterMask = bitmap;
         else if (IsEditingMask) layer.Mask = bitmap; else layer.Pixels = bitmap;
+        return bitmap;
     }
 
     /// <summary>The matrix from the edit target's pixel grid to the document.</summary>
@@ -190,7 +191,7 @@ public sealed partial class EditorSession
     }
 
     /// <summary>original + (modified - original) × selection, for both color and mask bitmaps. Takes ownership of <paramref name="modified"/>.</summary>
-    private static unsafe SKBitmap MixBySelection(SKBitmap original, SKBitmap modified, SKBitmap? selection)
+    public static unsafe SKBitmap MixBySelection(SKBitmap original, SKBitmap modified, SKBitmap? selection)
     {
         if (selection == null) return modified;
         int width = original.Width, height = original.Height;
@@ -314,6 +315,8 @@ public sealed partial class EditorSession
     public bool IsPreviewing => previewLayer != null;
     /// <summary>The untouched pixels behind the running preview, for histograms.</summary>
     public SKBitmap? PreviewOriginal => previewOriginal;
+    /// <summary>The borrowed selection resampled to the preview's source grid.</summary>
+    public SKBitmap? PreviewSelectionInPixels => previewSelection;
 
     /// <summary>Starts a live, cancellable change to the active layer's pixels or mask.</summary>
     /// <param name="coverCanvas">Grow the layer to the canvas first, for edits that may fill beyond the layer's own edges.</param>
@@ -447,6 +450,7 @@ public sealed partial class EditorSession
     private void ApplyPreviewResult(Layer layer, SKBitmap original, SKRectI before, SKBitmap result, int growX, int growY, bool mix)
     {
         var canGrow = !IsEditingMask && !IsEditingComponent && previewSelection == null && previewOriginalMask == null
+            && !EffectiveLocks(layer).HasFlag(LayerLocks.Transparency)
             && previewTransform!.IsPureTranslation(original.Width, original.Height);
         if ((growX > 0 || growY > 0) && !canGrow)
         {
@@ -460,7 +464,7 @@ public sealed partial class EditorSession
         }
         if (growX == 0 && growY == 0 && mix) result = MixBySelection(original, result, previewSelection);
         var previous = Target(layer);
-        SetTarget(layer, result);
+        if (!ReferenceEquals(SetTarget(layer, result), result)) result.Dispose();
         if (!ReferenceEquals(previous, original)) { Pixels.Invalidate(previous); previous.Dispose(); }
         layer.Transform = growX == 0 && growY == 0
             ? previewTransform!

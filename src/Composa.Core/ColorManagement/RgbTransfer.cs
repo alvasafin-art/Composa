@@ -49,4 +49,39 @@ internal sealed class RgbTransfer
             ? (value - c[6]) / c[3] : (Math.Pow(Math.Max(0, value - c[5]), 1d / c[0]) - c[2]) / c[1];
         return encode == null ? CameraRawPixels.LinearToSrgb(value) : Sample(encode[channel], value);
     }
+
+    // Temporary headroom for tone recovery. Extend the working curve past white before writing bounded pixels.
+    internal double EncodeWithHeadroom(double value, int channel)
+    {
+        if (value <= 1) return Encode(value, channel);
+        if (curve is { } c) return (Math.Pow(value - c[5], 1d / c[0]) - c[2]) / c[1];
+        if (encode == null) return 1.055 * Math.Pow(value, 1 / 2.4) - 0.055;
+        const double step = 1d / 256;
+        var white = Sample(encode[channel], 1);
+        var slope = Math.Max(.01, (white - Sample(encode[channel], 1 - step)) / step);
+        return white + (value - 1) * slope;
+    }
+
+    internal Func<double, double> ExposureCurve(double gain, int channel, bool headroom)
+    {
+        double Convert(double encoded)
+        {
+            var linear = Decode(encoded, channel) * gain;
+            return headroom ? EncodeWithHeadroom(linear, channel) : Encode(linear, channel);
+        }
+
+        // On the power-law part of a numerical transfer curve, its inverse cancels the input exponent.
+        // Keep exact evaluation at the toe, on offset curves, and on sampled custom profiles.
+        if (decode != null || curve is { } parameters && parameters[5] != 0) return Convert;
+        var gamma = curve?[0] ?? 2.4;
+        var a = curve?[1] ?? (1 / 1.055);
+        var b = curve?[2] ?? (.055 / 1.055);
+        var encodedToe = curve?[4] ?? .04045;
+        var linearToe = curve is { } c ? c[3] * (double)c[4] + c[6] : .0031308;
+        var minimum = Math.Max(encodedToe, (Math.Pow(Math.Max(0, linearToe / gain), 1 / gamma) - b) / a);
+        var scale = Math.Pow(gain, 1 / gamma);
+        var offset = b / a;
+        var ceiling = headroom ? double.PositiveInfinity : Encode(1, channel);
+        return encoded => encoded >= minimum ? Math.Min(ceiling, (encoded + offset) * scale - offset) : Convert(encoded);
+    }
 }

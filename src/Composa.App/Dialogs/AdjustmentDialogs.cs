@@ -14,14 +14,14 @@ public static partial class AdjustmentDialogs
 {
     private static readonly string[] Channels = ["RGB", "Red", "Green", "Blue"];
 
-    /// <summary>Shows the editor for an adjustment. <paramref name="changed"/> runs (debounced) on every edit; returns the accepted settings or null.</summary>
+    /// <summary>Shows the editor for an adjustment and coalesces live updates at a fixed cadence.</summary>
     public static async Task<Adjustment?> Edit(Window owner, Adjustment initial, Action<Adjustment> changed, Histogram? histogram, SKColor foreground, SKColor background)
     {
         var current = initial;
         var preview = true;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
         timer.Tick += (_, _) => { timer.Stop(); changed(preview ? current : Identity(initial)); };
-        void Update(Adjustment value) { current = value; timer.Stop(); timer.Start(); }
+        void Update(Adjustment value) { current = value; if (!timer.IsEnabled) timer.Start(); }
 
         var body = initial switch
         {
@@ -103,9 +103,22 @@ public static partial class AdjustmentDialogs
             rows.Children.Clear();
             var range = levels.Ranges[channel];
             void Set(LevelsRange next) { range = next; update(levels = levels.WithRange(channel, next)); }
-            rows.Children.Add(Ui.SliderField("Input black", range.InputBlack, 0, 253, v => Set(range with { InputBlack = Math.Min(v, range.InputWhite - 2) }), 1, "0", FieldWidth));
+            Controls.SliderField black = null!, white = null!;
+            black = Ui.SliderField("Input black", range.InputBlack, 0, 253, v =>
+            {
+                var value = Math.Min(v, range.InputWhite - 2);
+                black.Value = value;
+                Set(range with { InputBlack = value });
+            }, 1, "0", FieldWidth);
+            rows.Children.Add(black);
             rows.Children.Add(Ui.SliderField("Midtones", range.Gamma, 0.1, 5, v => Set(range with { Gamma = v }), 0.01, "0.00", FieldWidth));
-            rows.Children.Add(Ui.SliderField("Input white", range.InputWhite, 2, 255, v => Set(range with { InputWhite = Math.Max(v, range.InputBlack + 2) }), 1, "0", FieldWidth));
+            white = Ui.SliderField("Input white", range.InputWhite, 2, 255, v =>
+            {
+                var value = Math.Max(v, range.InputBlack + 2);
+                white.Value = value;
+                Set(range with { InputWhite = value });
+            }, 1, "0", FieldWidth);
+            rows.Children.Add(white);
             rows.Children.Add(Ui.SliderField("Output black", range.OutputBlack, 0, 255, v => Set(range with { OutputBlack = v }), 1, "0", FieldWidth));
             rows.Children.Add(Ui.SliderField("Output white", range.OutputWhite, 0, 255, v => Set(range with { OutputWhite = v }), 1, "0", FieldWidth));
         }
@@ -402,7 +415,7 @@ public static partial class AdjustmentDialogs
                 Slider("Remove Distortion", initial.Distortion, -100, 100, v => current with { Distortion = v });
                 panel.Children.Add(new TextBlock
                 {
-                    Text = Locale.T("Positive straightens lines that bow outward (barrel); negative, lines that bow inward (pincushion)."),
+                    Text = Locale.T("Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion)."),
                     Foreground = Palette.Secondary, MaxWidth = 380, TextWrapping = TextWrapping.Wrap
                 });
                 break;

@@ -49,10 +49,15 @@ public class ChannelMixerHighPassUiTests
         try
         {
             var task = Invoke(window, "SmartFilter", FilterKind.HighPass, null, null); var dialog = window.OwnedWindows.OfType<DialogWindow>().Single(); Dispatcher.UIThread.RunJobs();
-            Assert.Equal(2, Field(dialog, "Radius").Value); Number(dialog, "Radius", "3.5"); await Tick(); Assert.Equal(3.5, layer.SmartFilters[0].Settings.Radius); Assert.Equal(state, session.History.CurrentId); Assert.Same(source, layer.FilterSource); Assert.Equal(bytes, source.Bytes);
+            Assert.Equal(2, Field(dialog, "Radius").Value);
+            Number(dialog, "Radius", "3.5"); Assert.Equal(3.5, Field(dialog, "Radius").Value);
+            await AwaitRadius(layer, 3.5);
+            Assert.Equal(state, session.History.CurrentId); Assert.Same(source, layer.FilterSource); Assert.Equal(bytes, source.Bytes);
             Accept(dialog); await Finish(task); Assert.Equal("Add Smart Filter", session.History.UndoName); var filter = layer.SmartFilters[0];
             Assert.True(Screenshots.Save(window, "high-pass-rgb16"));
-            task = Invoke(window, "SmartFilter", FilterKind.HighPass, layer, filter); dialog = window.OwnedWindows.OfType<DialogWindow>().Single(); Number(dialog, "Radius", "12"); await Tick(); Assert.Equal(12, layer.SmartFilters[0].Settings.Radius);
+            task = Invoke(window, "SmartFilter", FilterKind.HighPass, layer, filter); dialog = window.OwnedWindows.OfType<DialogWindow>().Single();
+            Number(dialog, "Radius", "12"); Assert.Equal(12, Field(dialog, "Radius").Value);
+            await AwaitRadius(layer, 12);
             dialog.Close(false); await Finish(task); layer = session.ActiveLayer!; Assert.Equal(3.5, layer.SmartFilters[0].Settings.Radius); Assert.Same(source, layer.FilterSource);
             session.Undo(); Assert.Empty(session.ActiveLayer!.SmartFilters); Assert.Same(source, session.ActiveLayer.Pixels); Assert.Equal(state, session.History.CurrentId);
         }
@@ -75,6 +80,16 @@ public class ChannelMixerHighPassUiTests
     private static Task Invoke(MainWindow window, string name, params object?[] args) => (Task)typeof(MainWindow).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, args)!;
     private static void Accept(DialogWindow dialog) => dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static async Task Tick() { await Task.Delay(60); Dispatcher.UIThread.RunJobs(); }
+    private static async Task AwaitRadius(Layer layer, double expected)
+    {
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (layer.SmartFilters.SingleOrDefault()?.Settings.Radius != expected && deadline.Elapsed < TimeSpan.FromSeconds(6))
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Assert.Equal(expected, Assert.Single(layer.SmartFilters).Settings.Radius);
+    }
     private static async Task Finish(Task task)
     { for (var i = 0; i < 300 && !task.IsCompleted; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); } Assert.True(task.IsCompleted); await task; }
 }
