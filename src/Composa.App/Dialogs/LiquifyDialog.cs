@@ -26,6 +26,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     private readonly SemaphoreSlim renderGate = new(1);
     private readonly HashSet<Task> tasks = [];
     private CancellationTokenSource? previewCancellation;
+    private bool renderingNative;
     private readonly Control body;
     private readonly Button undo, redo;
     private LiquifyTool tool;
@@ -68,7 +69,13 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         var old = (StackPanel)Content!; old.Children.Clear(); var layout = new Grid { RowDefinitions = new("*,Auto"), Margin = new Thickness(20) };
         layout.Children.Add(body); Grid.SetRow(Buttons, 1); layout.Children.Add(Buttons); Content = layout;
         CanResize = true; SizeToContent = SizeToContent.Manual; Width = 1150; Height = 800; MinWidth = 850; MinHeight = 560;
-        view.StrokeStarted += () => { undo.IsEnabled = redo.IsEnabled = false; };
+        view.StrokeStarted += () =>
+        {
+            undo.IsEnabled = redo.IsEnabled = false;
+            if (!fullPreview) return;
+            if (renderingNative) previewCancellation?.Cancel();
+            RequestPreview();
+        };
         view.Stroke += Paint;
         view.StrokeEnded += () => { if (closed || finalizing) return; history.Push(current); Changed(); };
         timer.Tick += (_, _) => { timer.Stop(); Track(Preview()); };
@@ -98,7 +105,8 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     {
         if (closed || finalizing) return;
         previewPending = false;
-        var field = current; var marks = showFreeze; var original = showOriginal; var native = fullPreview; var version = generation;
+        var field = current; var marks = showFreeze; var original = showOriginal; var native = fullPreview && !view.IsPainting; var version = generation;
+        renderingNative = native;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); previewCancellation = cancellation;
         try
         {
@@ -112,7 +120,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
             finally { renderGate.Release(); }
             // A continuously moving pointer must still get frames while a newer one is pending.
             if (!closed && !finalizing && (version == generation
-                || view.IsPainting && original == showOriginal && marks == showFreeze && native == fullPreview))
+                || view.IsPainting && original == showOriginal && marks == showFreeze && !native && !cancellation.IsCancellationRequested))
             { view.SetBitmap(preview); status.Text = Locale.Message($"{preview.PixelSize.Width}×{preview.PixelSize.Height} · {field.AllocatedBytes / (1024.0 * 1024):0.0} MB deformation · {(native ? "Full-resolution preview" : "Draft preview")}"); }
             else preview.Dispose();
         }
@@ -121,6 +129,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         finally
         {
             previewCancellation = null;
+            renderingNative = false;
             if (!closed && !finalizing && previewPending) timer.Start();
         }
     }

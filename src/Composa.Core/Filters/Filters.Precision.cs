@@ -37,17 +37,19 @@ public static unsafe partial class ImageFilters
         var result = Pixels.NewLike(source, source.Width + padX * 2, source.Height + padY * 2);
         var input = new PixelBuffer(source); var output = new PixelBuffer(result);
         var samples = Math.Min(length, 96);
+        var columns = MotionCoordinates(result.Width, source.Width, padX, dx, length, samples, clamp);
+        var rows = MotionCoordinates(result.Height, source.Height, padY, dy, length, samples, clamp);
         Parallel.For(0, result.Height, y =>
         {
+            var row = y * samples;
             for (var x = 0; x < result.Width; x++)
             {
+                var column = x * samples;
                 double r = 0, g = 0, b = 0, a = 0;
                 for (var i = 0; i < samples; i++)
                 {
-                    var t = samples == 1 ? 0 : (i / (double)(samples - 1) - .5) * length;
-                    int sx = (int)Math.Round(x - padX + dx * t), sy = (int)Math.Round(y - padY + dy * t);
-                    if (clamp) { sx = Math.Clamp(sx, 0, source.Width - 1); sy = Math.Clamp(sy, 0, source.Height - 1); }
-                    else if (sx < 0 || sy < 0 || sx >= source.Width || sy >= source.Height) continue;
+                    var sx = columns[column + i]; var sy = rows[row + i];
+                    if (sx < 0 || sy < 0) continue;
                     var p = input.Read(sx, sy);
                     r += p.R; g += p.G; b += p.B; a += p.A;
                 }

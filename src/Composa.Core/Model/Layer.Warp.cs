@@ -12,14 +12,24 @@ public sealed partial class Layer
         public readonly Lock Gate = new();
         public sealed record Entry(WarpMesh Mesh, WarpGeometry Geometry, SKImage Source, SKImage? Original, SKImage? Mask,
             double Scale, bool Interactive, SKRectI? Crop, WarpedPixels Appearance, WarpedPixels? Before);
+        public sealed record Covered(SKImage Source, SKImage Mask, SKPoint Origin, SKMatrix? Placement, SKBitmap Texture);
         public Entry? Native, Preview, Viewport;
+        public Covered? InteractiveCoverage;
+
+        public void ReleaseCoverage()
+        {
+            if (InteractiveCoverage is not { } cached) return;
+            InteractiveCoverage = null;
+            Rendering.Pixels.Invalidate(cached.Texture);
+            cached.Texture.Dispose();
+        }
     }
     private WarpCache warpCache = new();
     private Layer? warpMaskSource;
 
     internal void ReleaseWarpViewport()
     {
-        lock (warpCache.Gate) warpCache.Viewport = null;
+        lock (warpCache.Gate) { warpCache.Viewport = null; warpCache.ReleaseCoverage(); }
     }
 
     public bool HasWarp => Pixels != null && Warp is { IsIdentity: false };
@@ -48,6 +58,7 @@ public sealed partial class Layer
         WarpedPixels appearance; WarpedPixels? before;
         lock (warpCache.Gate)
         {
+            if (!interactive) warpCache.ReleaseCoverage();
             var geometry = GeometryForWarp(Warp!);
             SKBitmap? mask;
             if ((Mask == null || MaskLinked && MaskFollowsWarp) && (VectorMask == null || VectorMaskFollowsWarp)) mask = RenderMask();
@@ -73,7 +84,20 @@ public sealed partial class Layer
                 var origin = FilterSource == null ? SKPoint.Empty : new SKPoint(-FilterPaddingX, -FilterPaddingY);
                 SKMatrix? coverage = mask == null ? null : SKMatrix.CreateScale((float)source.Width / mask.Width, (float)source.Height / mask.Height)
                     .PostConcat(SKMatrix.CreateTranslation(origin.X, origin.Y));
-                appearance = WarpRenderer.RenderRegion(source, geometry, origin, mask, coverage, scale,
+                var texture = source;
+                if (interactive && mask != null && (long)source.RowBytes * source.Height <= DocumentLimits.MaxWarpPreviewCoverageBytes)
+                {
+                    var prepared = warpCache.InteractiveCoverage;
+                    if (prepared == null || prepared.Source != sourceImage || prepared.Mask != maskImage || prepared.Origin != origin || prepared.Placement != coverage)
+                    {
+                        warpCache.ReleaseCoverage();
+                        texture = WarpRenderer.ApplyCoverage(source, mask, origin, coverage);
+                        warpCache.InteractiveCoverage = new(sourceImage, maskImage!, origin, coverage, texture);
+                    }
+                    else texture = prepared.Texture;
+                }
+                else warpCache.ReleaseCoverage();
+                appearance = WarpRenderer.RenderRegion(texture, geometry, origin, ReferenceEquals(texture, source) ? mask : null, coverage, scale,
                     interactive: interactive, renderClip: crop);
                 before = null;
                 try

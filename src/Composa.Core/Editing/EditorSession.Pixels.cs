@@ -395,7 +395,8 @@ public sealed partial class EditorSession
         return true;
     }
 
-    private FilterSettings FilterForPreview(FilterSettings settings)
+    /// <summary>Converts document-space effect parameters to the active preview's unchanged source grid.</summary>
+    public FilterSettings FilterForPreview(FilterSettings settings)
     {
         // Radii and distances are given in document pixels; a scaled-down photo has several source pixels to each.
         if (previewLayer is { } target)

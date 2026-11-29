@@ -10,6 +10,7 @@ public sealed partial class CanvasView
     private int warpNode = -1;
     private WarpMesh? warpDragStart;
     private SKPoint warpNodeStart;
+    private bool warpShift;
     private readonly Stack<WarpMesh> warpUndo = [], warpRedo = [];
 
     public void StartWarp()
@@ -81,12 +82,13 @@ public sealed partial class CanvasView
             closest = distance; warpNode = i; warpNodeStart = document;
         }
         if (warpNode < 0) return;
-        warpDragStart = mesh; drag = Drag.WarpNode; InvalidateCanvas();
+        warpDragStart = mesh; warpShift = false; drag = Drag.WarpNode; InvalidateCanvas();
     }
 
     private void DragWarpPoint(bool shift)
     {
         if (session?.WarpEdit is not { } edit || warpNode < 0) return;
+        warpShift = shift;
         var point = currentDocument;
         SKPoint? direction = null;
         if (shift)

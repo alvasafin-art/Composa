@@ -523,7 +523,8 @@ public sealed partial class CanvasView
             currentDocument = ToDocument(cursorScreen);
             DragTransform(shift, alt, e.KeyModifiers.HasFlag(KeyModifiers.Control));
         }
-        if (drag is Drag.PenNode or Drag.WarpNode or Drag.TextResize && e.GetPosition(this) != cursorScreen)
+        if ((drag is Drag.PenNode or Drag.WarpNode or Drag.TextResize && releasePosition != cursorScreen)
+            || (drag == Drag.WarpNode && warpShift != shift))
         {
             cursorScreen = e.GetPosition(this);
             currentDocument = ToDocument(cursorScreen);

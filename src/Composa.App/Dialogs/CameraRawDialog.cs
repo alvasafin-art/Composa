@@ -13,23 +13,23 @@ namespace Composa.App.Dialogs;
 /// <summary>
 /// The Camera Raw Filter's panel: a histogram of the graded layer, a thumbnail that doubles as the white-balance
 /// eyedropper, then the groups Light, Color, Color Grading, Effects, Curve, Color Mixer, Detail, Optics and
-/// Calibration, each collapsible and switchable off with an eye without clearing its sliders. Changes preview live
-/// on the canvas through <paramref name="changed"/>; OK returns the grade as rendered (a hidden group contributes nothing).
+/// Calibration, each collapsible and switchable off without clearing its sliders. The bounded layer preview
+/// follows the controls while the canvas can update at rest. OK returns the latest enabled grade.
 /// </summary>
 public static class CameraRawDialog
 {
     private const double LabelWidth = 96, FieldWidth = 300;
 
     /// <param name="original">The layer's pixels before the filter, for the eyedropper and Auto.</param>
-    /// <param name="graded">Reads the layer as currently previewed, for the histogram.</param>
-    public static async Task<CameraRawSettings?> Show(Window owner, CameraRawSettings initial, SKBitmap original, Action<CameraRawSettings> changed, Func<SKBitmap?> graded, Func<CameraRawSettings, Task<bool>>? render = null)
+    public static async Task<CameraRawSettings?> Show(Window owner, CameraRawSettings initial, SKBitmap original,
+        Action<CameraRawSettings> changed, Func<CameraRawSettings, Task<bool>>? render = null, Action? changing = null,
+        Func<CameraRawSettings, FilterSettings>? draftSettings = null)
     {
         var current = initial;
         var hidden = new HashSet<CameraRawGroup>();
         CameraRawSettings Rendered() => hidden.Aggregate(current, (settings, group) => settings.Without(group));
         var histogram = new HistogramView { Width = 300, Height = 90, Histogram = Histogram.Of(original) };
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
-        var closed = false;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         var wide = owner.Bounds.Width >= 820;
         var previewSide = wide ? (int)Math.Clamp(owner.Bounds.Width - 440, 280, 570) : 240;
         var display = Ui.DisplayProfile(owner);
@@ -37,31 +37,38 @@ public static class CameraRawDialog
         Avalonia.Media.Imaging.Bitmap? renderedThumb = null;
         var compare = new ToggleButton { Content = Locale.T("Before"), MinWidth = 70 };
         var scale = Math.Min(previewSide / (double)original.Width, (wide ? Math.Clamp(owner.Bounds.Height - 220, 240, 540) : 145) / (double)original.Height);
-        var preview = new Image { Source = thumb, Width = original.Width * scale, Height = original.Height * scale,
+        var preview = new Image { Name = "CameraRawPreview", Source = thumb, Width = original.Width * scale, Height = original.Height * scale,
             Stretch = Stretch.Uniform, Cursor = new Cursor(StandardCursorType.Cross) };
         compare.IsCheckedChanged += (_, _) => preview.Source = compare.IsChecked == true ? thumb : renderedThumb ?? thumb;
 
-        timer.Tick += async (_, _) =>
+        var draft = new FilterDraftPreview(original, previewSide, display, histogram: true, (bitmap, bins) =>
+        {
+            histogram.Histogram = bins; histogram.InvalidateVisual();
+            var previous = renderedThumb;
+            renderedThumb = bitmap;
+            preview.Source = compare.IsChecked == true ? thumb : bitmap;
+            previous?.Dispose();
+        });
+        timer.Tick += (_, _) =>
         {
             timer.Stop();
-            if (render != null) { if (!await render(Rendered()) || closed) return; }
+            if (render != null) _ = render(Rendered());
             else changed(Rendered());
-            if (graded() is { } pixels)
-            {
-                histogram.Histogram = Histogram.Of(pixels); histogram.InvalidateVisual();
-                var previous = renderedThumb;
-                renderedThumb = Ui.ToAvaloniaBitmap(pixels, previewSide, display);
-                preview.Source = compare.IsChecked == true ? thumb : renderedThumb;
-                previous?.Dispose();
-            }
         };
+        void Refresh()
+        {
+            changing?.Invoke();
+            var value = Rendered();
+            draft.Request(draftSettings?.Invoke(value) ?? new() { Kind = FilterKind.CameraRaw, CameraRaw = value });
+            timer.Stop();
+            timer.Start();
+        }
         var eyes = new Dictionary<CameraRawGroup, Button>();
         void Update(CameraRawSettings value)
         {
             current = value;
             foreach (var (group, eye) in eyes) eye.IsVisible = current.Adjusts(group);
-            timer.Stop();
-            timer.Start();
+            Refresh();
         }
 
         // The thumbnail: click a pixel that should be neutral and Temperature and Tint follow.
@@ -102,8 +109,7 @@ public static class CameraRawDialog
                 {
                     if (!hidden.Remove(group)) hidden.Add(group);
                     eye.Content = Icons.Create(hidden.Contains(group) ? Icons.EyeOff : Icons.Eye, 13, Palette.Secondary);
-                    timer.Stop();
-                    timer.Start();
+                    Refresh();
                 };
                 eyes[group] = eye;
                 var reset = Ui.TextButton("Reset", () =>
@@ -331,7 +337,7 @@ public static class CameraRawDialog
         var photo = new Border { Background = Palette.Divider, Child = preview, Padding = new Thickness(8),
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
         var viewer = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
-        var footer = Ui.Row(12, compare, readout); footer.Margin = new Thickness(0, 8, 0, 0);
+        var footer = Ui.Row(12, compare, readout, Ui.Label(Locale.T("Layer preview"), Palette.Secondary)); footer.Margin = new Thickness(0, 8, 0, 0);
         viewer.Children.Add(photo); Grid.SetRow(footer, 1); viewer.Children.Add(footer);
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions(wide ? "*,16,Auto" : "*"),
             RowDefinitions = new RowDefinitions(wide ? "*" : "Auto,8,*"), Width = wide ? previewSide + 374 : 348 };
@@ -339,10 +345,11 @@ public static class CameraRawDialog
         if (wide) Grid.SetColumn(controls, 2); else Grid.SetRow(controls, 2);
         body.Children.Add(controls);
         var dialog = new DialogWindow("Camera Raw Filter", body);
-        dialog.Opened += (_, _) => { timer.Stop(); timer.Start(); };
+        dialog.Opened += (_, _) => Refresh();
         var accepted = await dialog.Ask(owner);
-        closed = true;
         timer.Stop();
+        changing?.Invoke();
+        await draft.DisposeAsync();
         preview.Source = null;
         renderedThumb?.Dispose();
         return accepted ? Rendered() : null;

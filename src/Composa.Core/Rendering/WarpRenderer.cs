@@ -52,15 +52,7 @@ public static class WarpRenderer
         try
         {
             if (linkedMask != null)
-            {
-                var placement = maskPlacement ?? SKMatrix.CreateTranslation(sourceOrigin.X, sourceOrigin.Y);
-                placement = placement.PostConcat(SKMatrix.CreateTranslation(-sourceOrigin.X, -sourceOrigin.Y));
-                covered = Pixels.Clone(source);
-                using var maskCanvas = new SKCanvas(covered);
-                using var coverage = Pixels.ImageOf(linkedMask).ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, DocumentRenderer.SamplingFor(placement), placement);
-                using var keep = new SKPaint { Shader = coverage, BlendMode = SKBlendMode.DstIn };
-                maskCanvas.DrawRect(0, 0, covered.Width, covered.Height, keep); maskCanvas.Flush(); Pixels.Invalidate(covered);
-            }
+                covered = ApplyCoverage(source, linkedMask, sourceOrigin, maskPlacement);
             using var canvas = new SKCanvas(result);
             canvas.Scale((float)width / bounds.Width, (float)height / bounds.Height); canvas.Translate(-bounds.Left, -bounds.Top);
             var sampling = geometry.Mesh.IsIdentity && width == bounds.Width && height == bounds.Height
@@ -94,6 +86,22 @@ public static class WarpRenderer
         }
         catch { result.Dispose(); throw; }
         finally { if (covered != null) { Pixels.Invalidate(covered); covered.Dispose(); } }
+    }
+
+    internal static SKBitmap ApplyCoverage(SKBitmap source, SKBitmap mask, SKPoint origin, SKMatrix? maskPlacement)
+    {
+        var placement = (maskPlacement ?? SKMatrix.CreateTranslation(origin.X, origin.Y))
+            .PostConcat(SKMatrix.CreateTranslation(-origin.X, -origin.Y));
+        var covered = Pixels.Clone(source);
+        try
+        {
+            using var canvas = new SKCanvas(covered);
+            using var coverage = Pixels.ImageOf(mask).ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, DocumentRenderer.SamplingFor(placement), placement);
+            using var keep = new SKPaint { Shader = coverage, BlendMode = SKBlendMode.DstIn };
+            canvas.DrawRect(0, 0, covered.Width, covered.Height, keep); canvas.Flush(); Pixels.Invalidate(covered);
+            return covered;
+        }
+        catch { covered.Dispose(); throw; }
     }
 
     private static bool Outside(WarpGeometry.Patch patch, SKRectI clip)

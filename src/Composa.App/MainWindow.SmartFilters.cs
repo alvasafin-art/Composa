@@ -37,10 +37,15 @@ public sealed partial class MainWindow
         var old = layer.SmartFilters; var id = existing?.Id ?? Guid.NewGuid();
         var initial = existing?.Settings ?? new FilterSettings { Kind = kind, Radius = kind == FilterKind.HighPass ? 2 : 8, Seed = (uint)Random.Shared.Next() };
         target.Begin(existing == null ? "Add Smart Filter" : "Change Smart Filter");
-        void Preview(FilterSettings settings)
+        var queue = new FilterPreviewQueue((settings, current) =>
         {
             var filters = existing == null ? old.Append(new SmartFilter(id, settings)).ToArray() : old.Select(f => f.Id == id ? f with { Settings = settings } : f).ToArray();
-            Busy(() => target.PreviewSmartFilters(layer, filters));
+            return target.PreviewSmartFiltersAsync(layer, filters, current);
+        }, () => ReferenceEquals(session, target), filterRenderGate);
+        async Task<bool> Preview(FilterSettings settings)
+        {
+            try { return await queue.Render(settings); }
+            catch (Exception error) { if (ReferenceEquals(session, target) && target.IsInteracting) ShowProblem(error.Message); return false; }
         }
         try
         {
@@ -48,13 +53,20 @@ public sealed partial class MainWindow
             if (kind == FilterKind.CameraRaw)
             {
                 var grade = await CameraRawDialog.Show(this, initial.CameraRaw, layer.FilterSource ?? layer.Pixels,
-                    g => Preview(initial with { CameraRaw = g }), () => layer.Pixels);
+                    _ => { }, g => Preview(initial with { CameraRaw = g }), queue.Invalidate, g => initial with { CameraRaw = g });
                 result = grade == null ? null : initial with { CameraRaw = grade };
             }
-            else result = await AdjustmentDialogs.EditFilter(this, initial, Preview);
-            if (result == null || result.IsIdentity) target.Cancel();
-            else { Preview(result); target.Commit(); }
+            else result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); },
+                layer.FilterSource ?? layer.Pixels, queue.Invalidate);
+            if (result == null || result.IsIdentity) { queue.Invalidate(); target.Cancel(); }
+            else
+            {
+                var enabled = IsEnabled;
+                IsEnabled = false;
+                try { if (await Busy(() => Preview(result))) target.Commit(); else target.Cancel(); }
+                finally { IsEnabled = enabled; }
+            }
         }
-        catch { target.Cancel(); throw; }
+        catch { queue.Invalidate(); target.Cancel(); throw; }
     }
 }
