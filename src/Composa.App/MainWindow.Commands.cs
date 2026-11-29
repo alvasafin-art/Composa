@@ -1274,7 +1274,7 @@ public sealed partial class MainWindow
             {
                 FilterSettings Grade(CameraRawSettings value) => new() { Kind = kind, CameraRaw = value, Seed = seed };
                 var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!, _ => { },
-                    value => Preview(Grade(value)), queue.Invalidate, value => target.FilterForPreview(Grade(value)));
+                    value => Preview(Grade(value)), queue.Invalidate, value => target.FilterForPreview(Grade(value)), target.PreviewSelectionInPixels);
                 if (grade != null) lastCameraRaw = grade;
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
             }

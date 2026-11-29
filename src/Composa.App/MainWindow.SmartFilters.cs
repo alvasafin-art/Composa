@@ -1,5 +1,6 @@
 using Composa.App.Dialogs;
 using Avalonia.Controls;
+using Composa.Editing;
 using Composa.Filters;
 using Composa.Model;
 
@@ -52,13 +53,21 @@ public sealed partial class MainWindow
             FilterSettings? result;
             if (kind == FilterKind.CameraRaw)
             {
-                var grade = await CameraRawDialog.Show(this, initial.CameraRaw, layer.FilterSource ?? layer.Pixels,
-                    _ => { }, g => Preview(initial with { CameraRaw = g }), queue.Invalidate, g => initial with { CameraRaw = g });
+                var source = existing == null ? layer.Pixels : layer.FilterSource ?? layer.Pixels;
+                var preceding = existing == null ? [] : old.TakeWhile(f => f.Id != id).Where(f => f.Enabled && !f.Settings.IsIdentity).ToArray();
+                var draftScale = preceding.Length == 0 ? 1 : FilterDraftPreview.ScaleToSide(source, 570);
+                var coversCanvas = target.SmartFilterSourceCoversCanvas(layer);
+                using var prefix = preceding.Length == 0 ? null : await Task.Run(() => EditorSession.RenderSmartFilterDraftInput(
+                    FilterDraftPreview.Resize(source, source, 570), preceding, draftScale, coversCanvas));
+                if (!ReferenceEquals(session, target) || !target.IsInteracting) { target.Cancel(); return; }
+                var grade = await CameraRawDialog.Show(this, initial.CameraRaw, prefix ?? source,
+                    _ => { }, g => Preview(initial with { CameraRaw = g }), queue.Invalidate,
+                    g => initial with { CameraRaw = g, CameraRawScale = initial.CameraRawScale * draftScale });
                 result = grade == null ? null : initial with { CameraRaw = grade };
             }
             else result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); },
                 layer.FilterSource ?? layer.Pixels, queue.Invalidate);
-            if (result == null || result.IsIdentity) { queue.Invalidate(); target.Cancel(); }
+            if (result == null || existing == null && result.IsIdentity) { queue.Invalidate(); target.Cancel(); }
             else
             {
                 var enabled = IsEnabled;

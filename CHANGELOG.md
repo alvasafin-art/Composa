@@ -4,6 +4,14 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.23] - 2026-11-29
+
+- Keep light and dark tones ordered in Camera Raw and retain highlight detail while adjusting Exposure. Weight Auto White Balance by opacity and show Custom after a manual change.
+- Respect selections and preceding Smart Filters in the Camera Raw thumbnail. Keep adjustment previews updating during a drag and show the applied input limits in Levels.
+- Render continuous Motion Blur trails at short and long distances. Keep foreground transparency locked and preserve opaque edges when a blur covers the whole canvas.
+- Save neutral settings when editing existing Smart Filters. Clarify the Lens Correction direction in both filter dialogs.
+- Drag a selected Auto Layout child into Resources to save an editable copy and preserve its position and order.
+
 ## [1.3.0-preview.4.studio.17.22] - 2026-11-29
 
 - Reduce CPU rendering time for complex compositions, including Blend If, masked adjustments, and stacks with many layer effects. Update only affected areas during and after brush strokes.

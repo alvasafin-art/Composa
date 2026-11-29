@@ -7,10 +7,12 @@ namespace Composa.Editing;
 
 public sealed partial class EditorSession
 {
-    public LayerLocks EffectiveLocks(Layer layer)
+    public LayerLocks EffectiveLocks(Layer layer) => EffectiveLocks(document, layer);
+
+    private static LayerLocks EffectiveLocks(Document owner, Layer layer)
     {
         var locks = layer.Locks;
-        for (var parent = document.ParentOf(layer.Id); parent != null; parent = document.ParentOf(parent.Id)) locks |= parent.Locks;
+        for (var parent = owner.ParentOf(layer.Id); parent != null; parent = owner.ParentOf(parent.Id)) locks |= parent.Locks;
         return locks;
     }
     public bool IsLocked(Layer layer) => EffectiveLocks(layer) == LayerLocks.All;

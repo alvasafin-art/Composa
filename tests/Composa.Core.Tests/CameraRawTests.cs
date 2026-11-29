@@ -1,5 +1,7 @@
+using Composa.ColorManagement;
 using Composa.Editing;
 using Composa.Filters;
+using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
 using static Composa.Core.Tests.TestImages;
@@ -56,6 +58,50 @@ public class CameraRawTests
         AssertColor(bright, Graded(bright, new CameraRawSettings { Shadows = 100 }), 3);
         Assert.True(Graded(bright, new CameraRawSettings { Whites = 100 }).Red > 240);
         Assert.True(Graded(dark, new CameraRawSettings { Blacks = -100 }).Red < 20);
+    }
+
+    [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public void Highlights_whites_and_shadows_preserve_tone_order_and_recover_exposure_headroom(ColorDepth depth)
+    {
+        var profile = depth == ColorDepth.Sixteen ? RgbProfile.DisplayP3 : RgbProfile.Srgb;
+        using var input = Pixels.NewWorkingColor(256, 1, depth, profile);
+        var samples = new PixelBuffer(input);
+        for (var x = 0; x < 256; x++)
+        {
+            var gray = x / 255f;
+            samples.Write(x, 0, new(gray, gray, gray, 1));
+        }
+        foreach (var settings in new CameraRawSettings[] { new() { Highlights = -50 }, new() { Highlights = -100 },
+            new() { Whites = -100 }, new() { Shadows = 100 }, new() { Exposure = 1, Highlights = -100 }, new() { Exposure = 1, Whites = -100 } })
+        {
+            using var graded = CameraRawPixels.Apply(input, settings);
+            var output = new PixelBuffer(graded);
+            for (var x = 1; x < 256; x++) Assert.True(output.Read(x, 0).R >= output.Read(x - 1, 0).R);
+            int[] testValues = settings.Shadows > 0 ? [0, 26, 64, 100] : [191, 204, 225, 255];
+            for (var i = 1; i < testValues.Length; i++)
+                Assert.True(output.Read(testValues[i], 0).R > output.Read(testValues[i - 1], 0).R);
+            Assert.Equal(profile, Pixels.ProfileOf(graded));
+        }
+    }
+
+    [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public void Nearly_clear_pixels_only_contribute_their_coverage_to_auto_white_balance(ColorDepth depth)
+    {
+        using var image = Pixels.NewWorkingColor(100, 1, depth, RgbProfile.Srgb);
+        var pixels = new PixelBuffer(image);
+        for (var x = 0; x < 100; x++)
+            pixels.Write(x, 0, x < 10 ? new(.63f, .63f, .63f, 1) : new(1f / 255, 0, 0, 1f / 255));
+        var balance = CameraRawPixels.AutoBalance(image);
+        Assert.NotNull(balance);
+        var opaque = CameraRawPixels.SrgbToLinear(pixels.Read(0, 0).R) * 10;
+        var fringe = pixels.Read(10, 0).A * 90;
+        var expected = CameraRawSettings.Neutralize((opaque + fringe) / (10 + fringe), opaque / (10 + fringe), opaque / (10 + fringe))!.Value;
+        Assert.InRange(Math.Abs(balance.Value.Temperature - expected.Temperature), 0, 1e-5);
+        Assert.InRange(Math.Abs(balance.Value.Tint - expected.Tint), 0, 1e-5);
     }
 
     [Fact]

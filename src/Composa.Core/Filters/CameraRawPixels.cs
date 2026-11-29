@@ -44,13 +44,13 @@ public static unsafe class CameraRawPixels
         return result;
     }
 
-    /// <summary>Gray-world balance of the opaque pixels: the Temperature and Tint that make their average neutral. Null when there is nothing to read.</summary>
+    /// <summary>Gray-world balance weighted by coverage. Null when there is nothing to read.</summary>
     public static (double Temperature, double Tint)? AutoBalance(SKBitmap image)
     {
         var floating = image.ColorType == SKColorType.RgbaF32;
         var pixels = (byte*)image.GetPixels();
         var transfer = Pixels.ProfileOf(image).Transfer;
-        double red = 0, green = 0, blue = 0, count = 0;
+        double red = 0, green = 0, blue = 0, coverage = 0;
         var step = Math.Max(1, (int)Math.Sqrt((double)image.Width * image.Height / 250_000));
         for (var y = 0; y < image.Height; y += step)
         {
@@ -61,11 +61,11 @@ public static unsafe class CameraRawPixels
                 double alpha = Alpha(p, floating);
                 if (alpha == 0) continue;
                 Read(p, floating, out var r, out var g, out var b);
-                red += transfer.Decode(r, 0); green += transfer.Decode(g, 1); blue += transfer.Decode(b, 2);
-                count++;
+                red += transfer.Decode(r, 0) * alpha; green += transfer.Decode(g, 1) * alpha; blue += transfer.Decode(b, 2) * alpha;
+                coverage += alpha;
             }
         }
-        return count == 0 ? null : CameraRawSettings.Neutralize(red / count, green / count, blue / count);
+        return coverage == 0 ? null : CameraRawSettings.Neutralize(red / coverage, green / coverage, blue / coverage);
     }
 
     /// <summary>Neutralizes a sampled working-RGB color using the image's actual channel tone curves.</summary>
@@ -227,20 +227,26 @@ public static unsafe class CameraRawPixels
 
     private static double ToneHighlights(double y, double amount)
     {
-        var t = Clamp01((y - 0.5) / 0.5);
-        var weight = t * t;
-        return amount >= 0 ? Clamp01(y + amount * weight * (1 - y)) : Clamp01(y + amount * weight * (y - 0.5));
+        if (y <= .5 || amount == 0) return y;
+        if (y > 1) return amount < 0 ? RecoverBrightTones(y, -.22 * amount, 1 + .88 * amount) : y;
+        var t = (y - .5) * 2;
+        return y + amount * t * t * (amount < 0 ? .22 : 1 - y);
     }
 
-    private static double ToneShadows(double y, double amount)
+    private static double ToneShadows(double y, double amount) => y >= .5 || amount == 0 ? y : 1 - ToneHighlights(1 - y, -amount);
+
+    private static double ToneWhites(double y, double amount)
     {
-        var t = Clamp01((0.5 - y) / 0.5);
-        var weight = t * t;
-        return amount >= 0 ? Clamp01(y + amount * weight * (0.5 - y)) : Clamp01(y + amount * weight * y);
+        if (y <= .75 || amount == 0) return y;
+        var slope = 1 + (amount < 0 ? .75 : 1) * amount;
+        return y > 1 && amount < 0 ? RecoverBrightTones(y, -.1875 * amount, slope) : .75 + (y - .75) * slope;
     }
 
-    /// <summary>The top quarter is the white point: +1 maps 0.875 to 1, -1 pulls everything above 0.75 down to 0.75.</summary>
-    private static double ToneWhites(double y, double amount) => y <= 0.75 ? y : Clamp01(0.75 + (y - 0.75) * (1 + amount));
+    private static double RecoverBrightTones(double y, double headroom, double slope)
+    {
+        var excess = (y - 1) * slope;
+        return 1 - headroom * (headroom / (headroom + excess));
+    }
 
     /// <summary>The bottom quarter is the black point: negative amounts crush toward 0, positive ones lift toward 0.25.</summary>
     private static double ToneBlacks(double y, double amount) => y >= 0.25 ? y : Clamp01(0.25 + (y - 0.25) * (1 - amount));
@@ -275,6 +281,17 @@ public static unsafe class CameraRawPixels
         var contrastScale = 1 + contrast / 100;
         double highlightAmount = highlights / 100, shadowAmount = shadows / 100, whiteAmount = whites / 100, blackAmount = blacks / 100;
         double vibranceAmount = vibrance / 100, saturationAmount = saturation / 100;
+        var recover = highlightAmount < 0 || whiteAmount < 0;
+        var changeTones = highlights != 0 || shadows != 0 || whites != 0 || blacks != 0;
+        var changeColor = vibrance != 0 || saturation != 0;
+        var changeExposure = light != 1 || redGain != 1 || greenGain != 1 || blueGain != 1 || contrastScale != 1;
+        double Expose(double channel, double gain, int index)
+        {
+            var linear = transfer.Decode(channel, index) * gain * light;
+            var encoded = recover ? transfer.EncodeWithHeadroom(linear, index) : transfer.Encode(linear, index);
+            var adjusted = .5 + (encoded - .5) * contrastScale;
+            return recover ? Math.Max(0, adjusted) : Clamp01(adjusted);
+        }
         ForRows(height, y =>
         {
             var row = pixels + (long)y * stride;
@@ -283,15 +300,19 @@ public static unsafe class CameraRawPixels
                 var p = row + x * (floating ? 16 : 4);
                 if (Alpha(p, floating) == 0) continue;
                 Read(p, floating, out var r, out var g, out var b);
-                r = Clamp01(transfer.Decode(r, 0) * redGain * light); g = Clamp01(transfer.Decode(g, 1) * greenGain * light); b = Clamp01(transfer.Decode(b, 2) * blueGain * light);
-                r = Clamp01(0.5 + (transfer.Encode(r, 0) - 0.5) * contrastScale);
-                g = Clamp01(0.5 + (transfer.Encode(g, 1) - 0.5) * contrastScale);
-                b = Clamp01(0.5 + (transfer.Encode(b, 2) - 0.5) * contrastScale);
-                ScaleLuminance(ref r, ref g, ref b, ToneHighlights(Rec709(r, g, b), highlightAmount));
-                ScaleLuminance(ref r, ref g, ref b, ToneShadows(Rec709(r, g, b), shadowAmount));
-                ScaleLuminance(ref r, ref g, ref b, ToneWhites(Rec709(r, g, b), whiteAmount));
-                ScaleLuminance(ref r, ref g, ref b, ToneBlacks(Rec709(r, g, b), blackAmount));
-                VibranceAndSaturation(ref r, ref g, ref b, vibranceAmount, saturationAmount);
+                if (changeExposure)
+                {
+                    r = Expose(r, redGain, 0); g = Expose(g, greenGain, 1); b = Expose(b, blueGain, 2);
+                }
+                if (changeTones)
+                {
+                    var tone = ToneHighlights(Rec709(r, g, b), highlightAmount);
+                    tone = ToneShadows(tone, shadowAmount);
+                    tone = ToneWhites(tone, whiteAmount);
+                    tone = ToneBlacks(tone, blackAmount);
+                    ScaleLuminance(ref r, ref g, ref b, tone);
+                }
+                if (changeColor) VibranceAndSaturation(ref r, ref g, ref b, vibranceAmount, saturationAmount);
                 Write(p, r, g, b, floating);
             }
         });

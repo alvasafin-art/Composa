@@ -215,7 +215,7 @@ public sealed partial class ComposaTools
         });
 
     [McpServerTool(Name = "filter_lens_correction")]
-    [Description("Lens Correction: distortion from -100 (pincushion) to 100 (corrects barrel distortion).")]
+    [Description("Lens Correction: distortion from -100 (corrects barrel distortion) to 100 (corrects pincushion distortion).")]
     public Task<string> FilterLensCorrection(double distortion = 0, [Description(TargetLayer)] string? layer = null, int? document = null) =>
         Filter(document, layer, new FilterSettings { Kind = FilterKind.LensCorrection, Distortion = Math.Clamp(distortion, -100, 100) });
 

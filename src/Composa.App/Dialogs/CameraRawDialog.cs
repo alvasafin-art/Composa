@@ -23,7 +23,7 @@ public static class CameraRawDialog
     /// <param name="original">The layer's pixels before the filter, for the eyedropper and Auto.</param>
     public static async Task<CameraRawSettings?> Show(Window owner, CameraRawSettings initial, SKBitmap original,
         Action<CameraRawSettings> changed, Func<CameraRawSettings, Task<bool>>? render = null, Action? changing = null,
-        Func<CameraRawSettings, FilterSettings>? draftSettings = null)
+        Func<CameraRawSettings, FilterSettings>? draftSettings = null, SKBitmap? selection = null)
     {
         var current = initial;
         var hidden = new HashSet<CameraRawGroup>();
@@ -48,7 +48,7 @@ public static class CameraRawDialog
             renderedThumb = bitmap;
             preview.Source = compare.IsChecked == true ? thumb : bitmap;
             previous?.Dispose();
-        });
+        }, selection);
         timer.Tick += (_, _) =>
         {
             timer.Stop();
@@ -64,9 +64,17 @@ public static class CameraRawDialog
             timer.Start();
         }
         var eyes = new Dictionary<CameraRawGroup, Button>();
+        ComboBox? balance = null;
+        var syncingBalance = false;
         void Update(CameraRawSettings value)
         {
             current = value;
+            if (balance != null && value.WhiteBalance == CameraRawWhiteBalance.Custom && balance.SelectedIndex != 0)
+            {
+                syncingBalance = true;
+                balance.SelectedIndex = 0;
+                syncingBalance = false;
+            }
             foreach (var (group, eye) in eyes) eye.IsVisible = current.Adjusts(group);
             Refresh();
         }
@@ -76,7 +84,6 @@ public static class CameraRawDialog
         var readout = Ui.Label("R —   G —   B —", Palette.Secondary);
         readout.FontSize = 11;
         Action<double>? setTemperature = null, setTint = null;
-        ComboBox? balance = null;
         preview.PointerMoved += (_, e) =>
         {
             var p = e.GetPosition(preview);
@@ -90,7 +97,6 @@ public static class CameraRawDialog
             Update(current with { Temperature = Math.Clamp(solved.Temperature, -100, 100), Tint = Math.Clamp(solved.Tint, -100, 100), WhiteBalance = CameraRawWhiteBalance.Custom });
             setTemperature?.Invoke(current.Temperature);
             setTint?.Invoke(current.Tint);
-            if (balance != null) balance.SelectedIndex = 0;
         };
 
         var groups = new StackPanel { Spacing = 4 };
@@ -160,6 +166,7 @@ public static class CameraRawDialog
             balanceLabel.Width = LabelWidth;
             balance = Ui.Combo(new[] { "Custom", "Auto" }, initial.WhiteBalance == CameraRawWhiteBalance.Auto ? "Auto" : "Custom", c => c, choice =>
             {
+                if (syncingBalance) return;
                 if (choice != "Auto") { Update(current with { WhiteBalance = CameraRawWhiteBalance.Custom }); return; }
                 // Auto balances the average color of the original layer; the sliders show what it chose.
                 var solved = CameraRawPixels.AutoBalance(original);
@@ -299,7 +306,7 @@ public static class CameraRawDialog
                 Slider("Distortion", s => s.Optics.ProfileDistortion, 0, 100, (s, v) => s with { Optics = s.Optics with { ProfileDistortion = v } }, tip: "Profile strength; a rendered layer carries no lens data, so this scales a generic correction"),
                 Slider("Vignetting", s => s.Optics.ProfileVignetting, 0, 100, (s, v) => s with { Optics = s.Optics with { ProfileVignetting = v } }),
                 Heading("Manual"),
-                Slider("Distortion", s => s.Optics.Distortion, -100, 100, (s, v) => s with { Optics = s.Optics with { Distortion = v } }, tip: "Positive straightens lines that bow outward, negative lines that bow inward"),
+                Slider("Distortion", s => s.Optics.Distortion, -100, 100, (s, v) => s with { Optics = s.Optics with { Distortion = v } }, tip: "Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion)."),
                 Heading("Defringe"),
                 Slider("Purple Amount", s => s.Optics.PurpleAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { PurpleAmount = v } }),
                 Slider("Purple Hue Low", s => s.Optics.PurpleHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueLow = v } }),

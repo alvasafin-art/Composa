@@ -23,6 +23,63 @@ namespace Composa.App.Tests;
 public sealed class ResourceLibraryUiTests
 {
     [AvaloniaFact]
+    public async Task Dragging_an_Auto_Layout_child_saves_a_copy_without_reordering()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "composa-layout-library-" + Guid.NewGuid().ToString("N"));
+        var library = new ElementLibrary(folder);
+        var window = new MainWindow(null, url => new Composa.App.AI.ComfyClient(url), folder) { Width = 1280, Height = 720 };
+        var session = EditorSession.NewCanvas(640, 420, SKColors.White);
+        try
+        {
+            window.Show(); window.AddSession(session);
+            var first = session.AddImageLayer("First", Block(SKColors.Red), new(260, 180), fit: false);
+            var child = session.AddImageLayer("Second", Block(SKColors.Blue), new(360, 180), fit: false);
+            session.SelectLayer(first.Id);
+            session.SelectLayer(child.Id, extend: true);
+            Assert.True(session.CreateAutoLayout(session.ProposeAutoLayout(out _)!));
+            var group = session.ActiveLayer!;
+            session.SelectLayer(child.Id);
+            window.SelectTool(Tool.Move);
+            ToggleResources(window);
+            await Wait(window, () => window.GetVisualDescendants().OfType<ResourceLibraryPanel>()
+                .Any(panel => panel.IsEffectivelyVisible && panel.CanSave && panel.Bounds.Height > 90));
+            var panel = Find<ResourceLibraryPanel>(window, "ResourceLibrary");
+            var state = session.History.CurrentId;
+            var order = group.Children.Select(layer => layer.Id).ToArray();
+            var transform = child.Transform;
+            var bounds = child.Bounds;
+            var start = window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(bounds.MidX, bounds.MidY)), window)!.Value;
+            var drop = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, panel.Bounds.Height - 20), window)!.Value;
+            window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(start + new Vector(30, 8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(drop, RawInputModifiers.LeftMouseButton);
+            var cue = Find<Border>(window, "LibrarySaveDropCue");
+            Assert.True(cue.IsEffectivelyVisible);
+            window.MouseUp(drop, MouseButton.Left, RawInputModifiers.None);
+            Assert.False(cue.IsVisible);
+            await Wait(window, () => Tiles(window).Count() == 1 && panel.CanSave);
+            var saved = Assert.Single(library.Load(Assert.Single(library.List().Entries)).Layers);
+            Assert.Equal(child.Name, saved.Name);
+            Assert.Equal(order, session.Document.Find(group.Id)!.Children.Select(layer => layer.Id));
+            Assert.Equal(transform, child.Transform);
+            Assert.Equal(state, session.History.CurrentId);
+        }
+        finally
+        {
+            session.MarkSaved("layout-library.cmps", session.History.CurrentId);
+            window.Close();
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+
+        static SKBitmap Block(SKColor color)
+        {
+            var pixels = Pixels.NewColor(72, 90);
+            pixels.Erase(color);
+            return pixels;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Dragging_from_the_canvas_copies_a_group_to_the_visible_library_without_moving_it()
     {
         var folder = Path.Combine(Path.GetTempPath(), "composa-canvas-library-" + Guid.NewGuid().ToString("N"));

@@ -1,6 +1,7 @@
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Composa.ColorManagement;
+using Composa.Editing;
 using Composa.Filters;
 using Composa.Model;
 using Composa.Rendering;
@@ -10,9 +11,10 @@ namespace Composa.App.Dialogs;
 
 /// <summary>One worker and one replaceable request. The draft never enters the document or its undo history.</summary>
 internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile display, bool histogram,
-    Action<Bitmap, Histogram?> publish) : IAsyncDisposable
+    Action<Bitmap, Histogram?> publish, SKBitmap? selection = null) : IAsyncDisposable
 {
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(28) };
+    private readonly SKBitmap? coverage = selection == null ? null : Resize(selection, source, side, mask: true);
     private SKBitmap? sample;
     private FilterSettings? pending;
     private Task? running;
@@ -54,8 +56,8 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
         {
             var (bitmap, bins) = await Task.Run(() =>
             {
-                sample ??= Sample();
-                var scale = Math.Min(1.0, (double)side / Math.Max(source.Width, source.Height));
+                sample ??= Resize(source, source, side);
+                var scale = ScaleToSide(source, side);
                 var (pixels, growX, growY) = ImageFilters.Run(sample, settings with
                 {
                     Radius = settings.Radius * scale, CameraRawScale = settings.CameraRawScale * scale
@@ -69,6 +71,7 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
                         canvas.DrawBitmap(pixels, -growX, -growY);
                     }
                     var visible = crop ?? pixels;
+                    EditorSession.MixBySelection(sample, visible, coverage);
                     var bins = histogram ? Histogram.Of(visible) : null;
                     return (Ui.ToAvaloniaBitmap(visible, side, display), bins);
                 }
@@ -84,19 +87,21 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
         }
     }
 
-    private SKBitmap Sample()
+    internal static double ScaleToSide(SKBitmap source, int side) => Math.Min(1.0, (double)side / Math.Max(source.Width, source.Height));
+
+    internal static SKBitmap Resize(SKBitmap source, SKBitmap grid, int side, bool mask = false)
     {
-        var scale = Math.Min(1.0, (double)side / Math.Max(source.Width, source.Height));
-        var width = Math.Max(1, (int)Math.Round(source.Width * scale));
-        var height = Math.Max(1, (int)Math.Round(source.Height * scale));
-        var bitmap = source.ColorType == SKColorType.Alpha8
+        var scale = ScaleToSide(grid, side);
+        var width = Math.Max(1, (int)Math.Round(grid.Width * scale));
+        var height = Math.Max(1, (int)Math.Round(grid.Height * scale));
+        var bitmap = mask ? Pixels.NewMask(width, height) : source.ColorType == SKColorType.Alpha8
             ? Pixels.NewWorkingColor(width, height, ColorDepth.Eight, RgbProfile.Srgb)
             : Pixels.NewLike(source, width, height);
         try
         {
             using var canvas = new SKCanvas(bitmap);
             using var paint = new SKPaint { Color = SKColors.White };
-            if (source.ColorType == SKColorType.Alpha8) canvas.Clear(SKColors.Black);
+            if (!mask && source.ColorType == SKColorType.Alpha8) canvas.Clear(SKColors.Black);
             canvas.DrawImage(Pixels.ImageOf(source), new SKRect(0, 0, width, height),
                 new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
             return bitmap;
@@ -110,6 +115,7 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
         pending = null;
         Stop();
         if (running != null) await running;
+        coverage?.Dispose();
         sample?.Dispose();
         sample = null;
     }

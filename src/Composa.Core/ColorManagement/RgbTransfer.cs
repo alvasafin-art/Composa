@@ -49,4 +49,16 @@ internal sealed class RgbTransfer
             ? (value - c[6]) / c[3] : (Math.Pow(Math.Max(0, value - c[5]), 1d / c[0]) - c[2]) / c[1];
         return encode == null ? CameraRawPixels.LinearToSrgb(value) : Sample(encode[channel], value);
     }
+
+    // Temporary headroom for tone recovery. Extend the working curve past white before writing bounded pixels.
+    internal double EncodeWithHeadroom(double value, int channel)
+    {
+        if (value <= 1) return Encode(value, channel);
+        if (curve is { } c) return (Math.Pow(value - c[5], 1d / c[0]) - c[2]) / c[1];
+        if (encode == null) return 1.055 * Math.Pow(value, 1 / 2.4) - 0.055;
+        const double step = 1d / 256;
+        var white = Sample(encode[channel], 1);
+        var slope = Math.Max(.01, (white - Sample(encode[channel], 1 - step)) / step);
+        return white + (value - 1) * slope;
+    }
 }

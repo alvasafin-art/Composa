@@ -10,6 +10,41 @@ namespace Composa.Core.Tests;
 
 public class SmartFilterBlendingTests
 {
+    [Theory]
+    [InlineData(FilterKind.GaussianBlur)]
+    [InlineData(FilterKind.MotionBlur)]
+    [InlineData(FilterKind.BloomGlow)]
+    public void Filters_keep_canvas_edges_opaque_and_locked_alpha_at_its_original_coordinates(FilterKind kind)
+    {
+        var settings = new FilterSettings { Kind = kind, Radius = 6, BloomRadius = 6 };
+        var canvas = EditorSession.NewCanvas(100, 80, SKColors.Silver);
+        var direct = new EditorSession(canvas.Document.Clone());
+        direct.ApplyFilter(settings);
+        canvas.AddSmartFilter(canvas.ActiveLayer!, settings);
+        Assert.Equal(direct.ActiveLayer!.Pixels!.Bytes, canvas.ActiveLayer!.Pixels!.Bytes);
+
+        var session = EditorSession.NewCanvas(100, 80);
+        var bitmap = Pixels.NewColor(34, 30);
+        using (var surface = new SKCanvas(bitmap))
+        using (var paint = new SKPaint { Color = new SKColor(255, 255, 255, 192) })
+            surface.DrawRect(8, 7, 18, 16, paint);
+        var layer = session.AddImageLayer("Locked transparency", bitmap, new SKPoint(48, 41));
+        session.SetLayerLocks(layer, LayerLocks.Transparency);
+        var transform = layer.Transform;
+        var smart = new EditorSession(session.Document.Clone());
+        session.ApplyFilter(settings);
+        smart.AddSmartFilter(smart.ActiveLayer!, settings);
+        foreach (var target in new[] { session, smart })
+        {
+            Assert.Equal(transform, target.ActiveLayer!.Transform);
+            var pixels = target.ActiveLayer.Pixels!;
+            Assert.Equal((bitmap.Width, bitmap.Height), (pixels.Width, pixels.Height));
+            for (var y = 0; y < bitmap.Height; y++)
+            for (var x = 0; x < bitmap.Width; x++) Assert.Equal(bitmap.GetPixel(x, y).Alpha, pixels.GetPixel(x, y).Alpha);
+            target.Undo(); Assert.Same(bitmap, target.ActiveLayer!.Pixels);
+        }
+    }
+
     [Fact]
     public async Task Async_smart_preview_matches_the_mask_and_padding_of_the_synchronous_stack()
     {

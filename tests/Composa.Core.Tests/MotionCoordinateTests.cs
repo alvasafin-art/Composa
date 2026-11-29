@@ -16,7 +16,7 @@ public class MotionCoordinateTests
     [InlineData(ColorDepth.Sixteen, 90, 12, true)]
     [InlineData(ColorDepth.Sixteen, 37, 61, true)]
     [InlineData(ColorDepth.Sixteen, -33.5, 29, false)]
-    public void Reused_coordinates_keep_the_original_rounding_padding_and_sample_order(ColorDepth depth, double angle, int length, bool clamp)
+    public void Continuous_line_blur_matches_cell_intersections_in_both_working_depths(ColorDepth depth, double angle, int length, bool clamp)
     {
         using var source = Pixels.NewWorkingColor(39, 27, depth, RgbProfile.DisplayP3);
         var input = new PixelBuffer(source);
@@ -33,33 +33,98 @@ public class MotionCoordinateTests
         var dx = Math.Cos(radians); var dy = -Math.Sin(radians);
         Assert.Equal(clamp ? 0 : (int)Math.Ceiling(Math.Abs(dx) * length / 2) + 1, padX);
         Assert.Equal(clamp ? 0 : (int)Math.Ceiling(Math.Abs(dy) * length / 2) + 1, padY);
-        var count = Math.Min(length, 96);
+        var taps = CellIntersections(dx, dy, length).ToArray();
         for (var y = 0; y < actual.Height; y++) for (var x = 0; x < actual.Width; x++)
         {
             double r = 0, g = 0, b = 0, a = 0;
-            for (var i = 0; i < count; i++)
+            foreach (var (ox, oy, weight) in taps)
             {
-                var t = count == 1 ? 0 : (i / (double)(count - 1) - .5) * length;
-                var sx = (int)Math.Round(x - padX + dx * t);
-                var sy = (int)Math.Round(y - padY + dy * t);
+                var sx = x - padX + ox;
+                var sy = y - padY + oy;
                 if (clamp) { sx = Math.Clamp(sx, 0, source.Width - 1); sy = Math.Clamp(sy, 0, source.Height - 1); }
                 else if (sx < 0 || sy < 0 || sx >= source.Width || sy >= source.Height) continue;
-                if (depth == ColorDepth.Eight)
-                {
-                    var color = source.GetPixelSpan().Slice(sy * source.RowBytes + sx * 4, 4);
-                    r += color[0]; g += color[1]; b += color[2]; a += color[3];
-                }
-                else { var color = input.Read(sx, sy); r += color.R; g += color.G; b += color.B; a += color.A; }
+                var color = input.Read(sx, sy);
+                r += color.R * weight; g += color.G * weight; b += color.B * weight; a += color.A * weight;
             }
-            if (depth == ColorDepth.Eight)
-            {
-                // PixelBuffer expects normalized premultiplied channels. Compute the exact byte rounding first.
-                output.Write(x, y, new((byte)((float)r / count + .5f) / 255f, (byte)((float)g / count + .5f) / 255f,
-                    (byte)((float)b / count + .5f) / 255f, (byte)((float)a / count + .5f) / 255f));
-            }
-            else output.Write(x, y, new((float)(r / count), (float)(g / count), (float)(b / count), (float)(a / count)));
+            output.Write(x, y, new((float)r, (float)g, (float)b, (float)a));
         }
-        Assert.Equal(expected.Bytes, actual.Bytes);
+        var rendered = new PixelBuffer(actual);
+        var tolerance = depth == ColorDepth.Eight ? 1.001 / 255 : .000002;
+        double maxDifference = 0;
+        for (var y = 0; y < actual.Height; y++) for (var x = 0; x < actual.Width; x++)
+        for (var channel = 0; channel < 4; channel++)
+            maxDifference = Math.Max(maxDifference, Math.Abs(rendered.Read(x, y)[channel] - output.Read(x, y)[channel]));
+        Assert.InRange(maxDifference, 0, tolerance);
         Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(actual));
+    }
+
+    private static IEnumerable<(int X, int Y, double Weight)> CellIntersections(double dx, double dy, int length)
+    {
+        var half = length / 2d;
+        for (int y = -(int)Math.Ceiling(half * Math.Abs(dy)); y <= Math.Ceiling(half * Math.Abs(dy)); y++)
+        for (int x = -(int)Math.Ceiling(half * Math.Abs(dx)); x <= Math.Ceiling(half * Math.Abs(dx)); x++)
+        {
+            var (left, right) = Interval(x, dx);
+            var (top, bottom) = Interval(y, dy);
+            var duration = Math.Min(half, Math.Min(right, bottom)) - Math.Max(-half, Math.Max(left, top));
+            if (duration > 1e-10) yield return (x, y, duration / length);
+        }
+
+        static (double, double) Interval(int cell, double direction)
+        {
+            if (Math.Abs(direction) < 1e-12) return cell == 0 ? (double.NegativeInfinity, double.PositiveInfinity) : (1, -1);
+            var start = (cell - .5) / direction;
+            var end = (cell + .5) / direction;
+            return (Math.Min(start, end), Math.Max(start, end));
+        }
+    }
+
+    [Theory]
+    [InlineData(ColorDepth.Eight, 2)]
+    [InlineData(ColorDepth.Sixteen, 2)]
+    [InlineData(ColorDepth.Eight, 500)]
+    [InlineData(ColorDepth.Sixteen, 500)]
+    public void A_point_leaves_a_continuous_centered_trail(ColorDepth depth, int distance)
+    {
+        using var source = Pixels.NewWorkingColor(13, 9, depth, RgbProfile.DisplayP3);
+        var input = new PixelBuffer(source);
+        input.Write(6, 4, new(1, 1, 1, 1));
+        var (actual, padX, padY) = ImageFilters.Run(source, new() { Kind = FilterKind.MotionBlur, Radius = distance });
+        using var owned = actual;
+        var result = new PixelBuffer(actual);
+        for (var offset = 1 - distance / 2; offset < distance / 2; ++offset)
+            Assert.True(result.Read(6 + padX + offset, 4 + padY).A > 0);
+        Assert.InRange(result.Read(6 + padX, 4 + padY).A, .0019f, .51f);
+        for (var offset = 0; offset <= distance / 2; ++offset)
+            Assert.Equal(result.Read(6 + padX + offset, 4 + padY).A, result.Read(6 + padX - offset, 4 + padY).A);
+    }
+
+    [Theory]
+    [InlineData(37)]
+    [InlineData(119)]
+    public void Long_oblique_render_preserves_a_continuous_trail_and_the_source_angle(double angle)
+    {
+        const int width = 568, height = 444, distance = 427;
+        using var source = Pixels.NewWorkingColor(width, height, ColorDepth.Sixteen, RgbProfile.DisplayP3);
+        var input = new PixelBuffer(source);
+        input.Write(width / 2, height / 2, new(1, 1, 1, 1));
+        var (actual, padX, padY) = ImageFilters.Run(source, new() { Kind = FilterKind.MotionBlur, Angle = angle, Radius = distance });
+        using var owned = actual;
+        var result = new PixelBuffer(actual);
+        var dx = Math.Cos(angle * Math.PI / 180);
+        var dy = -Math.Sin(angle * Math.PI / 180);
+        var horizontal = Math.Abs(dx) >= Math.Abs(dy);
+        var slope = horizontal ? dy / dx : dx / dy;
+        var majorRadius = (int)(distance * Math.Max(Math.Abs(dx), Math.Abs(dy)) / 2) - 2;
+        var centerX = width / 2 + padX;
+        var centerY = height / 2 + padY;
+        for (var along = -majorRadius; along <= majorRadius; along++)
+        {
+            var cross = (int)Math.Round(along * slope);
+            var total = 0f;
+            for (var neighbor = -1; neighbor <= 1; neighbor++)
+                total += horizontal ? result.Read(centerX + along, centerY + cross + neighbor).A : result.Read(centerX + cross + neighbor, centerY + along).A;
+            Assert.InRange(total, .001f, .004f);
+        }
     }
 }
