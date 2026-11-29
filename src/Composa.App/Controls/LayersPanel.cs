@@ -277,12 +277,18 @@ public sealed partial class LayersPanel : UserControl
 
     private void ModelChanged()
     {
+#if CANVAS_PERFORMANCE
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         var active = session?.Document.ActiveLayerId;
         var reveal = active != observedActiveLayer || session?.UpdatingLayerSelection == true;
         observedActiveLayer = active;
         ForgetRecentRows();
         Rebuild();
         if (reveal) RevealActiveLayer();
+#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Layers panel model change", started);
+#endif
     }
 
     private void RevealActiveLayer()
@@ -622,6 +628,9 @@ public sealed partial class LayersPanel : UserControl
     {
         var profiles = Thumbnails.GetValue(source, _ => new());
         if (profiles.TryGetValue(displayProfile, out var cached)) return cached;
+#if CANVAS_PERFORMANCE
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         const int side = 68;
         var scale = Math.Min((double)side / source.Width, (double)side / source.Height);
         int w = Math.Max(1, (int)Math.Round(source.Width * scale)), h = Math.Max(1, (int)Math.Round(source.Height * scale));
@@ -646,6 +655,9 @@ public sealed partial class LayersPanel : UserControl
         profiles[displayProfile] = bitmap;
         // Old render operations may still own an evicted image, so leave disposal to their references/GC.
         while (profiles.Count > 4) profiles.Remove(profiles.Keys.First(p => !p.Equals(displayProfile)));
+#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Layers panel thumbnail", started);
+#endif
         return bitmap;
     }
 

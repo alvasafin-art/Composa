@@ -188,7 +188,7 @@ public class JpegDialogTests
 public class CameraRawDialogTests
 {
     [AvaloniaFact]
-    public void The_panel_lists_every_group_and_ok_commits_the_grade_as_one_step()
+    public async Task The_panel_lists_every_group_and_ok_commits_the_grade_as_one_step()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
@@ -200,7 +200,7 @@ public class CameraRawDialogTests
         Dispatcher.UIThread.RunJobs();
         var original = session.ActiveLayer!.Pixels!;
         CameraRawSettings? result = null;
-        var task = CameraRawDialog.Show(window, new CameraRawSettings { Exposure = 0.5 }, original, s => result = s, () => session.ActiveLayer?.Pixels);
+        var task = CameraRawDialog.Show(window, new CameraRawSettings { Exposure = 0.5 }, original, s => result = s);
         Dispatcher.UIThread.RunJobs();
         var dialog = Assert.Single(window.OwnedWindows);
         Assert.Equal("Camera Raw Filter", dialog.Title);
@@ -229,7 +229,7 @@ public class CameraRawDialogTests
         eye.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         dialog.Close(true);
         Dispatcher.UIThread.RunJobs();
-        var grade = task.Result;
+        var grade = await task;
         Assert.NotNull(grade);
         Assert.Equal(0, grade!.Exposure);                                   // Hidden on OK, the group is absent from the grade.
         Assert.True(grade.IsIdentity);

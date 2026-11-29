@@ -81,7 +81,16 @@ internal sealed class MaskRefineView(int pixelWidth, int pixelHeight) : Control
         InvalidateVisual();
     }
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    { base.OnPointerReleased(e); FinishStroke(); panning = false; e.Pointer.Capture(null); e.Handled = true; InvalidateVisual(); }
+    {
+        base.OnPointerReleased(e);
+        if (painting && e.InitialPressMouseButton == MouseButton.Left && last is { } from)
+        {
+            pointer = e.GetPosition(this);
+            var to = ToPixel(pointer);
+            if (from != to) Stroke?.Invoke(from, to, e.KeyModifiers.HasFlag(KeyModifiers.Alt));
+        }
+        FinishStroke(); panning = false; e.Pointer.Capture(null); e.Handled = true; InvalidateVisual();
+    }
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { base.OnPointerCaptureLost(e); FinishStroke(); panning = false; }
     private void FinishStroke() { if (painting) { painting = false; last = null; StrokeEnded?.Invoke(); } }
     protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); InvalidateVisual(); }

@@ -302,13 +302,37 @@ public static partial class AdjustmentDialogs
     }
 
     /// <summary>The editor for a Filter menu command.</summary>
-    public static async Task<FilterSettings?> EditFilter(Window owner, FilterSettings initial, Action<FilterSettings> changed)
+    public static async Task<FilterSettings?> EditFilter(Window owner, FilterSettings initial, Action<FilterSettings> changed,
+        SKBitmap? original = null, Action? changing = null, Func<FilterSettings, FilterSettings>? draftSettings = null)
     {
         var current = initial;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        var useDraft = original != null && initial.Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(useDraft ? 180 : 40) };
         timer.Tick += (_, _) => { timer.Stop(); changed(current); };
-        void Update(FilterSettings value) { current = value; timer.Stop(); timer.Start(); }
         var panel = new StackPanel { Spacing = 8 };
+        FilterDraftPreview? draft = null;
+        Avalonia.Media.Imaging.Bitmap? thumbnail = null;
+        Image? sample = null;
+        if (useDraft)
+        {
+            sample = new Image { Name = "FilterLayerPreview", Width = 300, Height = 185, Stretch = Stretch.Uniform };
+            draft = new(original!, 340, Ui.DisplayProfile(owner), histogram: false, (bitmap, _) =>
+            {
+                sample.Source = bitmap;
+                thumbnail?.Dispose();
+                thumbnail = bitmap;
+            });
+            panel.Children.Add(Ui.Label(Locale.T("Layer preview"), Palette.Secondary));
+            panel.Children.Add(sample);
+        }
+        void Update(FilterSettings value)
+        {
+            current = value;
+            changing?.Invoke();
+            if (draft != null) draft.Request(draftSettings?.Invoke(value) ?? value);
+            if (useDraft) timer.Stop();
+            if (!timer.IsEnabled) timer.Start();
+        }
         // A filter opens with its defaults, so Reset puts a slider back to the value it opened with.
         void Slider(string label, double value, double min, double max, Func<double, FilterSettings> apply, double step = 1, string format = "0", double? reset = null) =>
             panel.Children.Add(Ui.SliderField(label, value, min, max, v => Update(apply(v)), step, format, FieldWidth, reset: reset ?? value));
@@ -404,9 +428,13 @@ public static partial class AdjustmentDialogs
                 break;
         }
         var dialog = new DialogWindow(FilterSettings.DisplayName(initial.Kind), panel);
-        dialog.Opened += (_, _) => changed(current);
+        dialog.Opened += (_, _) => { if (useDraft) Update(current); else changed(current); };
         var accepted = await dialog.Ask(owner);
         timer.Stop();
+        changing?.Invoke();
+        if (draft != null) await draft.DisposeAsync();
+        if (sample != null) sample.Source = null;
+        thumbnail?.Dispose();
         return accepted ? current : null;
     }
 }

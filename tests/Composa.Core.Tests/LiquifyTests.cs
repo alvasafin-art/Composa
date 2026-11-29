@@ -9,6 +9,24 @@ namespace Composa.Core.Tests;
 
 public class LiquifyWorkspaceTests
 {
+    [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public void Content_bounds_remain_exact_with_opposite_corners_or_transparent_edges(ColorDepth depth)
+    {
+        using var bitmap = Pixels.NewWorkingColor(21, 15, depth, RgbProfile.DisplayP3);
+        var pixels = new PixelBuffer(bitmap);
+        pixels.Write(20, 0, new(0, 0, 0, .25f));
+        pixels.Write(0, 14, new(.5f, 0, 0, .5f));
+        Assert.Equal(new SKRectI(0, 0, 21, 15), Pixels.ContentBounds(bitmap));
+        pixels.Write(20, 0, default);
+        pixels.Write(0, 14, default);
+        pixels.Write(3, 4, new(.2f, 0, 0, .4f));
+        pixels.Write(12, 6, new(.3f, 0, 0, .5f));
+        Pixels.Invalidate(bitmap);
+        Assert.Equal(new SKRectI(3, 4, 13, 7), Pixels.ContentBounds(bitmap));
+    }
+
     private static SKBitmap Source(ColorDepth depth, int width = 240, int height = 160)
     {
         var source = Pixels.NewWorkingColor(width, height, depth, RgbProfile.DisplayP3); var p = new PixelBuffer(source);

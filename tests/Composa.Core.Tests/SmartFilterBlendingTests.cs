@@ -10,6 +10,35 @@ namespace Composa.Core.Tests;
 
 public class SmartFilterBlendingTests
 {
+    [Fact]
+    public async Task Async_smart_preview_matches_the_mask_and_padding_of_the_synchronous_stack()
+    {
+        var session = EditorSession.NewCanvas(113, 89, null, ColorDepth.Sixteen);
+        session.AssignColorProfile(Composa.ColorManagement.RgbProfile.DisplayP3);
+        var pixels = Pixels.NewWorkingColor(47, 37, ColorDepth.Sixteen, session.Document.Profile);
+        using (var canvas = new SKCanvas(pixels))
+        using (var paint = new SKPaint { Color = SKColors.Teal }) canvas.DrawRect(4, 5, 32, 28, paint);
+        var layer = session.AddImageLayer("Filtered layer", pixels);
+        layer.Mask = Pixels.NewMask(pixels.Width, pixels.Height, 183);
+        var clone = new EditorSession(session.Document.Clone());
+        var other = clone.ActiveLayer!;
+        var filter = new SmartFilter(Guid.NewGuid(), new() { Kind = FilterKind.GaussianBlur, Radius = 3.4 });
+
+        session.Begin("Preview"); clone.Begin("Preview");
+        clone.PreviewSmartFilters(other, [filter]);
+        var calls = 0;
+        Assert.False(await session.PreviewSmartFiltersAsync(layer, [filter], () => calls++ == 0));
+        Assert.Same(pixels, layer.Pixels);
+        Assert.Empty(layer.SmartFilters);
+        Assert.True(await session.PreviewSmartFiltersAsync(layer, [filter], () => true));
+        Assert.Equal(other.Transform, layer.Transform);
+        Assert.Equal(other.FilterPaddingX, layer.FilterPaddingX);
+        Assert.Equal(other.FilterPaddingY, layer.FilterPaddingY);
+        Assert.Equal(other.Mask!.Bytes, layer.Mask!.Bytes);
+        Assert.Equal(other.Pixels!.Bytes, layer.Pixels!.Bytes);
+        session.Cancel(); clone.Cancel();
+        Assert.Same(pixels, session.ActiveLayer!.Pixels);
+    }
     public static TheoryData<BlendMode> NativeModes => new(Enum.GetValues<BlendMode>().Where(m => !m.IsCustom() && m != BlendMode.PassThrough));
 
     [Theory]

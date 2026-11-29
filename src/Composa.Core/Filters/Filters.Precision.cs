@@ -1,3 +1,5 @@
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using Composa.Rendering;
 using SkiaSharp;
 
@@ -34,29 +36,91 @@ public static unsafe partial class ImageFilters
         double dx = Math.Cos(radians), dy = -Math.Sin(radians);
         int padX = clamp ? 0 : (int)Math.Ceiling(Math.Abs(dx) * length / 2) + 1;
         int padY = clamp ? 0 : (int)Math.Ceiling(Math.Abs(dy) * length / 2) + 1;
-        var result = Pixels.NewLike(source, source.Width + padX * 2, source.Height + padY * 2);
-        var input = new PixelBuffer(source); var output = new PixelBuffer(result);
+#if CANVAS_PERFORMANCE
+        var allocation = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+        int sourceWidth = source.Width, sourceHeight = source.Height;
+        var result = Pixels.NewLike(source, sourceWidth + padX * 2, sourceHeight + padY * 2);
+        int width = result.Width, height = result.Height;
+        int sourceStride = source.RowBytes, resultStride = result.RowBytes;
+        var sourceData = (byte*)source.GetPixels();
+        var resultData = (byte*)result.GetPixels();
+#if CANVAS_PERFORMANCE
+        CanvasPerformanceTrace.StageCompleted("Motion exact raster allocation", allocation);
+        var coordinateStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         var samples = Math.Min(length, 96);
-        int sourceWidth = input.Width, sourceHeight = input.Height;
-        int width = output.Width;
-        Parallel.For(0, output.Height, y =>
+        var columns = MotionCoordinates(width, sourceWidth, padX, dx, length, samples, clamp);
+        var rows = MotionCoordinates(height, sourceHeight, padY, dy, length, samples, clamp);
+#if CANVAS_PERFORMANCE
+        CanvasPerformanceTrace.StageCompleted("Motion exact coordinates", coordinateStart);
+        var kernel = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+        Parallel.For(0, height, y =>
         {
-            for (var x = 0; x < width; x++)
+            float** input = stackalloc float*[samples];
+            for (var i = 0; i < samples; i++)
             {
-                double r = 0, g = 0, b = 0, a = 0;
-                for (var i = 0; i < samples; i++)
-                {
-                    var t = samples == 1 ? 0 : (i / (double)(samples - 1) - .5) * length;
-                    int sx = (int)Math.Round(x - padX + dx * t), sy = (int)Math.Round(y - padY + dy * t);
-                    if (clamp) { sx = Math.Clamp(sx, 0, sourceWidth - 1); sy = Math.Clamp(sy, 0, sourceHeight - 1); }
-                    else if (sx < 0 || sy < 0 || sx >= sourceWidth || sy >= sourceHeight) continue;
-                    var p = input.Read(sx, sy);
-                    r += p.R; g += p.G; b += p.B; a += p.A;
-                }
-                output.Write(x, y, new((float)(r / samples), (float)(g / samples), (float)(b / samples), (float)(a / samples)));
+                var sy = rows[y * samples + i];
+                input[i] = sy < 0 ? null : (float*)(sourceData + (long)sy * sourceStride);
+            }
+            var output = (float*)(resultData + (long)y * resultStride);
+            fixed (int* offsets = columns)
+            {
+                if (Avx.IsSupported) MotionFloatRowAvx(input, output, offsets, width, samples);
+                else MotionFloatRowScalar(input, output, offsets, width, samples);
             }
         });
+#if CANVAS_PERFORMANCE
+        CanvasPerformanceTrace.StageCompleted("Motion exact pixel loop", kernel);
+#endif
+        GC.KeepAlive(source);
         return (result, padX, padY);
+    }
+
+    private static void MotionFloatRowAvx(float** rows, float* destination, int* columns, int width, int samples)
+    {
+        var divisor = Vector256.Create((double)samples);
+        for (var x = 0; x < width; x++, columns += samples, destination += 4)
+        {
+            // Vectorize RGBA, never samples: each channel still accumulates in double and visits the same inputs in order.
+            var sum = Vector256<double>.Zero;
+            for (var i = 0; i < samples; i++)
+            {
+                var row = rows[i];
+                var sx = columns[i];
+                if (row == null || sx < 0) continue;
+                sum += Avx.ConvertToVector256Double(Vector128.Load(row + sx * 4));
+            }
+            var averaged = Avx.ConvertToVector128Single(Avx.Divide(sum, divisor));
+            StoreMotionFloat(destination, averaged.GetElement(0), averaged.GetElement(1), averaged.GetElement(2), averaged.GetElement(3));
+        }
+    }
+
+    private static void MotionFloatRowScalar(float** rows, float* destination, int* columns, int width, int samples)
+    {
+        for (var x = 0; x < width; x++, columns += samples, destination += 4)
+        {
+            double r = 0, g = 0, b = 0, a = 0;
+            for (var i = 0; i < samples; i++)
+            {
+                var row = rows[i];
+                var sx = columns[i];
+                if (row == null || sx < 0) continue;
+                var pixel = row + sx * 4;
+                r += pixel[0]; g += pixel[1]; b += pixel[2]; a += pixel[3];
+            }
+            StoreMotionFloat(destination, (float)(r / samples), (float)(g / samples), (float)(b / samples), (float)(a / samples));
+        }
+    }
+
+    private static void StoreMotionFloat(float* pixel, float r, float g, float b, float a)
+    {
+        a = Math.Clamp(a, 0, 1);
+        pixel[0] = Math.Clamp(r, 0, a);
+        pixel[1] = Math.Clamp(g, 0, a);
+        pixel[2] = Math.Clamp(b, 0, a);
+        pixel[3] = a;
     }
 
     private static SKBitmap HighSharpen(SKBitmap source, double radius, double strength)

@@ -277,27 +277,32 @@ public sealed class SliderField : Control
     {
         base.OnPointerMoved(e);
         if (editing || !pressed || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        var position = e.GetPosition(this);
+        if (UpdateDrag(e.GetPosition(this), e.KeyModifiers)) e.Handled = true;
+    }
+
+    private bool UpdateDrag(Point position, KeyModifiers modifiers)
+    {
         if (!dragging)
         {
-            if (Math.Abs(position.X - pressAt.X) < DragThreshold) return;
+            if (Math.Abs(position.X - pressAt.X) < DragThreshold) return false;
             dragging = true;
             lastX = pressAt.X;
             InvalidateVisual();
         }
         var logarithmic = Logarithmic && min > 0 && max > min;
         var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : max - min) / Math.Max(1, Bounds.Width));
-        var scale = e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? FineScale : 1;
+        var scale = modifiers.HasFlag(KeyModifiers.Alt) ? FineScale : 1;
         dragTravel += (position.X - lastX) * unitsPerPixel * scale;
         lastX = position.X;
         SetFromUser(logarithmic ? dragStart * Math.Pow(max / min, dragTravel) : dragStart + dragTravel);
-        e.Handled = true;
+        return true;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
         if (!pressed) return;
+        if (e.InitialPressMouseButton == MouseButton.Left) UpdateDrag(e.GetPosition(this), e.KeyModifiers);
         EndPress();
         if (Equals(e.Pointer.Captured, this)) e.Pointer.Capture(null);
         e.Handled = true;
