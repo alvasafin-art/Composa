@@ -27,6 +27,85 @@ namespace Composa.App.Tests;
 public class InteractiveFilterBench
 {
     [AvaloniaFact]
+    public async Task Motion_exact_4K_and_live_slider()
+    {
+        var output = Environment.GetEnvironmentVariable("COMPOSA_MOTION_EXACT_RESULTS");
+        if (string.IsNullOrWhiteSpace(output)) return;
+        var token = TestContext.Current.CancellationToken;
+        GpuAcceleration.Configure(false, false);
+        using var decoded = ImageFiles.Load(Environment.GetEnvironmentVariable("COMPOSA_INTERACTIVE_PHOTO")!);
+        using var rgb = Pixels.NewColor(3840, 2160);
+        using (var canvas = new SKCanvas(rgb)) canvas.DrawImage(Pixels.ImageOf(decoded), new SKRect(0, 0, rgb.Width, rgb.Height));
+        using var source = Pixels.ConvertWorking(rgb, ColorDepth.Sixteen, RgbProfile.DisplayP3);
+        var settings = new FilterSettings { Kind = FilterKind.MotionBlur, Angle = 37, Radius = 61, ClampEdges = true };
+        var engine = new List<object>();
+        var dialogSamples = new List<object>();
+        string? expected = null;
+        using (var warm = Pixels.NewWorkingColor(64, 48, ColorDepth.Sixteen, RgbProfile.DisplayP3))
+        using (ImageFilters.Run(warm, settings).Result) { }
+        for (var i = 0; i < 5; i++)
+        {
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.Reset();
+#endif
+            var allocated = GC.GetTotalAllocatedBytes(precise: true);
+            var clock = Stopwatch.StartNew();
+            using var result = ImageFilters.Run(source, settings).Result;
+            var ms = clock.Elapsed.TotalMilliseconds;
+            var managedBytes = GC.GetTotalAllocatedBytes(precise: true) - allocated;
+#if CANVAS_PERFORMANCE
+            var stages = CanvasPerformanceTrace.Snapshot().Stages.Where(s => s.Name.StartsWith("Motion exact", StringComparison.Ordinal)).ToArray();
+#else
+            object? stages = null;
+#endif
+            var digest = Hash(result);
+            expected ??= digest;
+            Assert.Equal(expected, digest);
+            engine.Add(new { ms, managedBytes, rasterBytes = (long)result.RowBytes * result.Height, stages, digest });
+        }
+
+        var applyFilter = typeof(MainWindow).GetMethod("Filter", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var setSlider = typeof(SliderField).GetMethod("SetFromUser", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        for (var i = 0; i < 3; i++)
+        {
+            var (window, session) = Open(source, ColorDepth.Sixteen, RgbProfile.DisplayP3);
+            try
+            {
+                var task = (Task)applyFilter.Invoke(window, [FilterKind.MotionBlur])!;
+                Pump();
+                var dialog = window.OwnedWindows.OfType<DialogWindow>().Single();
+                var fields = dialog.GetVisualDescendants().OfType<SliderField>().ToArray();
+                var sample = dialog.GetVisualDescendants().OfType<Image>().Single(image => image.Name == "FilterLayerPreview");
+                setSlider.Invoke(fields.Single(f => f.Label == "Angle"), [37d]);
+                var distance = fields.Single(f => f.Label == "Distance");
+                var previous = sample.Source;
+                var frames = new List<double>();
+                var motion = Stopwatch.StartNew();
+                for (var step = 1; step <= 38; step++)
+                {
+                    setSlider.Invoke(distance, [23d + step]);
+                    await Task.Delay(9, token);
+                    Pump();
+                    if (sample.Source != null && !ReferenceEquals(previous, sample.Source))
+                    { previous = sample.Source; frames.Add(motion.Elapsed.TotalMilliseconds); }
+                }
+                var apply = Stopwatch.StartNew();
+                Accept(dialog);
+                await task.WaitAsync(TimeSpan.FromSeconds(40), token);
+                var ms = apply.Elapsed.TotalMilliseconds;
+                var digest = Hash(session.ActiveLayer!.Pixels!);
+                Assert.Equal(expected, digest);
+                dialogSamples.Add(new { ms, frames, digest });
+            }
+            finally { Close(window, session); }
+        }
+        using var process = Process.GetCurrentProcess();
+        var avx = System.Runtime.Intrinsics.X86.Avx.IsSupported;
+        File.WriteAllText(output, JsonSerializer.Serialize(new { settings.Radius, settings.Angle, avx, engine, dialogSamples, process.PeakWorkingSet64 },
+            new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    [AvaloniaFact]
     public void Tool_stages_at_4K()
     {
         var output = Environment.GetEnvironmentVariable("COMPOSA_INTERACTIVE_STAGES");
@@ -90,24 +169,26 @@ public class InteractiveFilterBench
         if (string.IsNullOrWhiteSpace(output)) return;
         var token = TestContext.Current.CancellationToken;
         bool acceptance = Environment.GetEnvironmentVariable("COMPOSA_INTERACTIVE_ACCEPTANCE") == "1";
+        bool liquifyOnly = Environment.GetEnvironmentVariable("COMPOSA_LIQUIFY_APPLY_REPLAY") == "1";
+        var repeats = liquifyOnly ? 8 : acceptance ? 4 : 2;
         GpuAcceleration.Configure(false, false);
         using var decoded = ImageFiles.Load(Environment.GetEnvironmentVariable("COMPOSA_INTERACTIVE_PHOTO")!);
         var cases = new List<object>();
         foreach (var depth in new[] { ColorDepth.Eight, ColorDepth.Sixteen })
         {
-            if (acceptance && depth != ColorDepth.Sixteen) continue;
+            if ((acceptance || liquifyOnly) && depth != ColorDepth.Sixteen) continue;
             var width = depth == ColorDepth.Eight ? 900 : 3840;
             int height = (int)(width * .5625);
             using var resized = Pixels.NewColor(width, height);
             using (var draw = new SKCanvas(resized)) draw.DrawImage(Pixels.ImageOf(decoded), new SKRect(0, 0, width, height), new SKSamplingOptions(SKFilterMode.Linear));
             var profile = depth == ColorDepth.Eight ? RgbProfile.Srgb : RgbProfile.DisplayP3;
             using var photo = Pixels.ConvertWorking(resized, depth, profile);
-            for (var repeat = 0; repeat < (acceptance ? 4 : 2); repeat++)
+            for (var repeat = 0; repeat < repeats; repeat++)
             {
                 foreach (var (kind, label, smart) in new[] { (FilterKind.CameraRaw, "Exposure", false), (FilterKind.CameraRaw, "Amount", true),
                     (FilterKind.GaussianBlur, "Radius", false), (FilterKind.MotionBlur, "Distance", false) })
                 {
-                    if (acceptance) continue;
+                    if (acceptance || liquifyOnly) continue;
                     // The reference's full 4K Motion Blur at the tested distance can monopolize this host.
                     // Keep that angle/distance for the RGB8 A/B and measure the other paths in both depths.
                     if (depth == ColorDepth.Sixteen && kind == FilterKind.MotionBlur) continue;
@@ -203,7 +284,7 @@ public class InteractiveFilterBench
                         }
                         dialog.MouseUp(At(start + new SKPoint(90, 36)), MouseButton.Left);
                         var release = Stopwatch.StartNew();
-                        var immediate = acceptance && repeat >= 2;
+                        var immediate = (acceptance || liquifyOnly) && repeat % 4 >= 2;
                         if (!immediate) await Until(() => !dialog.IsRendering);
                         double? releaseMs = immediate ? null : release.Elapsed.TotalMilliseconds;
 #if CANVAS_PERFORMANCE
@@ -211,18 +292,24 @@ public class InteractiveFilterBench
 #endif
                         var apply = Stopwatch.StartNew();
                         Accept(dialog);
-                        await Finish(task);
+                        if (liquifyOnly) await task.WaitAsync(TimeSpan.FromSeconds(30), token);
+                        else await Finish(task);
                         var applyMs = apply.Elapsed.TotalMilliseconds;
+                        if (liquifyOnly) Pump();
+                        var applyAndFrameMs = apply.Elapsed.TotalMilliseconds;
 #if CANVAS_PERFORMANCE
-                        var stages = CanvasPerformanceTrace.Snapshot().Stages.Where(s => s.Name.StartsWith("Liquify Apply", StringComparison.Ordinal)).ToArray();
+                        var stages = CanvasPerformanceTrace.Snapshot().Stages.Where(s => s.Name.StartsWith("Liquify Apply", StringComparison.Ordinal)
+                            || liquifyOnly && (s.Name.StartsWith("canvas", StringComparison.Ordinal) || s.Name.Contains("layer update", StringComparison.Ordinal) || s.Name.StartsWith("Layers panel", StringComparison.Ordinal))).ToArray();
 #else
                         object? stages = null;
 #endif
                         cases.Add(new { kind = "Liquify", native, depth = depth.ToString(), repeat, frames, input,
-                            releaseMs, immediate, applyMs, stages, hash = Hash(session.ActiveLayer!.Pixels!) });
+                            releaseMs, immediate, applyMs, applyAndFrameMs, stages, hash = Hash(session.ActiveLayer!.Pixels!) });
                         Save();
                     }
                     finally { Close(window, session); }
+
+                    if (liquifyOnly) continue;
 
                     (window, session) = Open(photo, depth, profile);
                     try

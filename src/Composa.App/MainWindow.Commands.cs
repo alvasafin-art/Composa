@@ -505,15 +505,37 @@ public sealed partial class MainWindow
 
     private void OnSessionLayersChanged()
     {
+#if CANVAS_PERFORMANCE
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var part = started;
+        void Stage(string name)
+        {
+            Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Main window layer update " + name, part);
+            part = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+#endif
         RefreshLibraryActions();
         RefreshCanvasLayoutView();
+#if CANVAS_PERFORMANCE
+        Stage("library and layout");
+#endif
         RefreshAiUi();
+#if CANVAS_PERFORMANCE
+        Stage("AI state");
+#endif
         UpdateColors();
+#if CANVAS_PERFORMANCE
+        Stage("color swatches");
+#endif
         if (session == null) return;
         ClearStaleLayoutProposal();
         if (session.ActiveLayerIdOrNull() != optionsLayer || InspectorShapeKind(session.ActiveLayer?.Shape) != optionsShapeKind || (session.WarpEdit != null) != optionsHaveWarp || session.IsEditingText != optionsEditingText || session.IsEditingMask != optionsEditingMask || LayoutInspectorFor(session) != optionsLayoutInspector) RebuildOptions();
         else refreshOptions?.Invoke();
         optionsLayer = session.ActiveLayerIdOrNull();
+#if CANVAS_PERFORMANCE
+        Stage("options");
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Main window layer update", started);
+#endif
     }
 
     // ---- Keyboard -----------------------------------------------------------------------------------------------

@@ -50,6 +50,14 @@ public static partial class Pixels
         if (image.ColorType != SKColorType.Rgba8888) return new(0, 0, image.Width, image.Height);
         int width = image.Width, height = image.Height, stride = image.RowBytes, left = width, top = height, right = 0, bottom = 0;
         var pixels = (byte*)image.GetPixels();
+        // Two opposite nontransparent corners already attain all four possible bounds.
+        if (width > 0 && height > 0)
+        {
+            var lastRow = pixels + (long)(height - 1) * stride;
+            var lastAlpha = (width - 1) * 4 + 3;
+            if ((pixels[3] != 0 && lastRow[lastAlpha] != 0) || (pixels[lastAlpha] != 0 && lastRow[3] != 0))
+                return new(0, 0, width, height);
+        }
         for (var y = 0; y < height; y++)
         {
             var row = pixels + (long)y * stride;

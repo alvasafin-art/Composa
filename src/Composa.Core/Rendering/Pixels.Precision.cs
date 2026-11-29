@@ -10,6 +10,10 @@ public static partial class Pixels
     {
         var pixels = new PixelBuffer(image);
         int width = pixels.Width, height = pixels.Height, left = width, top = height, right = 0, bottom = 0;
+        if (width > 0 && height > 0 &&
+            ((pixels.Read(0, 0).A > 0 && pixels.Read(width - 1, height - 1).A > 0) ||
+             (pixels.Read(width - 1, 0).A > 0 && pixels.Read(0, height - 1).A > 0)))
+            return new(0, 0, width, height);
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
         {
