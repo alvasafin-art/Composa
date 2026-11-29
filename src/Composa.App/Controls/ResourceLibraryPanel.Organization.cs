@@ -16,7 +16,7 @@ internal sealed partial class ResourceLibraryPanel
     private Button? highlightedDrop;
     private readonly Border saveDrop = new()
     {
-        IsVisible = false, IsHitTestVisible = false, Margin = new Thickness(7, 0, 7, 7),
+        Name = "LibrarySaveDropCue", IsVisible = false, IsHitTestVisible = false, Margin = new Thickness(7, 0, 7, 7),
         BorderBrush = Palette.Accent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
         Background = new SolidColorBrush(Color.FromArgb(55, 65, 155, 255)),
         Child = Ui.Label("", Palette.Foreground, 12)
@@ -38,8 +38,7 @@ internal sealed partial class ResourceLibraryPanel
             if (AcceptLayerDrop?.Invoke(e.DataTransfer) == true)
             {
                 e.DragEffects = DragDropEffects.Copy;
-                saveDrop.IsVisible = true;
-                empty.IsVisible = false;
+                ShowSaveDropCue(true);
             }
             else if (DragDestination(e) is { } destination)
             {
@@ -75,16 +74,19 @@ internal sealed partial class ResourceLibraryPanel
 
     private void ClearDropCue()
     {
-        if (saveDrop.IsVisible)
-        {
-            saveDrop.IsVisible = false;
-            empty.IsVisible = filtered.Length == 0;
-        }
+        ShowSaveDropCue(false);
         if (highlightedDrop != null)
         {
             highlightedDrop = null;
             RefreshSelection();
         }
+    }
+
+    internal void ShowSaveDropCue(bool show)
+    {
+        if (saveDrop.IsVisible == show) return;
+        saveDrop.IsVisible = show;
+        empty.IsVisible = !show && filtered.Length == 0;
     }
 
     private (Guid Id, Guid? Target, bool Into, bool After, Button? Hit)? DragDestination(DragEventArgs e)

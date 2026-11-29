@@ -3,6 +3,7 @@ using Composa.App.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Composa.Editing;
 using Composa.Model;
@@ -372,7 +373,7 @@ public class ToolInputTests
     }
 
     [AvaloniaFact]
-    public void Shift_alt_on_an_already_distorted_corner_mirrors_a_vertical_drag()
+    public void Ctrl_shift_alt_on_an_already_distorted_corner_mirrors_a_vertical_drag()
     {
         var pixels = Rendering.Pixels.NewColor(100, 100);
         pixels.Erase(SKColors.Red);
@@ -384,7 +385,7 @@ public class ToolInputTests
         var original = layer.ControlTransform.FrameCorners();
         var offset = new SKPoint(0, 20);
 
-        Drag(original[0], original[0] + offset, RawInputModifiers.Shift | RawInputModifiers.Alt);
+        Drag(original[0], original[0] + offset, RawInputModifiers.Control | RawInputModifiers.Shift | RawInputModifiers.Alt);
 
         var corners = layer.ControlTransform.FrameCorners();
         AssertNear(original[0] + offset, corners[0]);
@@ -394,34 +395,153 @@ public class ToolInputTests
     }
 
     [AvaloniaFact]
-    public void Distorting_a_corner_moves_its_handle_with_it_and_the_corner_keeps_distorting_afterwards()
+    public void A_new_corner_drag_without_ctrl_scales_the_distorted_shape_from_its_visual_handle()
     {
         var box = Rendering.Pixels.NewColor(100, 100);
         box.Erase(SKColors.Red);
         var layer = session.AddImageLayer("box", box, new SKPoint(300, 200)); // 250..350 × 150..250
+        session.View = session.View with { Snap = false };
         window.SelectTool(Tool.Move);
         Dispatcher.UIThread.RunJobs();
 
-        Drag(new SKPoint(250, 150), new SKPoint(250, 180), RawInputModifiers.Control);
+        window.KeyPressQwerty(PhysicalKey.ControlLeft, RawInputModifiers.None);
+        window.MouseDown(At(250, 150), MouseButton.Left, RawInputModifiers.Control);
+        window.MouseMove(At(250, 180), RawInputModifiers.Control | RawInputModifiers.LeftMouseButton);
+        window.KeyReleaseQwerty(PhysicalKey.ControlLeft, RawInputModifiers.Control);
+        window.MouseUp(At(250, 180), MouseButton.Left, RawInputModifiers.None);
         Assert.Equal("Distort", session.History.UndoName);
         Assert.Equal((250d, 150d, 100d, 100d), (layer.Transform.X, layer.Transform.Y, layer.Transform.Width, layer.Transform.Height));
         Assert.Equal([0f, 30f, 0f, 0f, 0f, 0f, 0f, 0f], layer.Transform.Distort);
         var corners = layer.Transform.Corners(100, 100);
         AssertNear(new SKPoint(250, 180), corners[0]);
 
-        // A plain drag on the moved handle goes on distorting rather than scaling the rectangle.
-        Drag(new SKPoint(250, 180), new SKPoint(270, 180));
-        Assert.Equal([20f, 30f, 0f, 0f, 0f, 0f, 0f, 0f], layer.Transform.Distort);
-        Assert.Equal((100d, 100d), (layer.Transform.Width, layer.Transform.Height));
-
-        // Every corner of a distorted layer distorts; the edge handles still scale the whole shape.
-        Drag(new SKPoint(350, 250), new SKPoint(400, 280));
-        Assert.Equal("Distort", session.History.UndoName);
-        Assert.Equal([20f, 30f, 0f, 0f, 50f, 30f, 0f, 0f], layer.Transform.Distort);
-        Drag(new SKPoint(375, 215), new SKPoint(425, 215)); // The right edge's midpoint, between the top-right and the moved bottom-right corner.
+        window.MouseDown(At(250, 180), MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(At(246, 177.2f), RawInputModifiers.LeftMouseButton);
+        AssertNear(new SKPoint(246, 177.2f), layer.Transform.FrameCorners()[0]);
+        window.MouseUp(At(230, 166), MouseButton.Left, RawInputModifiers.None);
         Assert.Equal("Scale", session.History.UndoName);
-        Assert.True(layer.Transform.Width > 100);
-        Assert.Equal(20 * layer.Transform.Width / 100, layer.Transform.Distort![0], 1); // The distortion scales with the frame.
+        var scaled = session.ActiveLayer!.Transform.FrameCorners();
+        for (int i = 0; i < corners.Length; i++)
+        {
+            var offset = corners[i] - corners[2];
+            AssertNear(corners[2] + new SKPoint(offset.X * 1.2f, offset.Y * 1.2f), scaled[i]);
+        }
+        session.Undo();
+        Assert.Equal("Distort", session.History.UndoName);
+        Assert.Equal(corners, session.ActiveLayer!.Transform.FrameCorners());
+        session.Redo();
+        Assert.Equal(scaled, session.ActiveLayer!.Transform.FrameCorners());
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Ctrl_edge_then_plain_edge_scales_after_either_key_release_order(bool releaseCtrlFirst)
+    {
+        var box = Rendering.Pixels.NewColor(100, 100);
+        box.Erase(SKColors.Red);
+        var layer = session.AddImageLayer("box", box, new SKPoint(300, 200));
+        session.View = session.View with { Snap = false };
+        window.SelectTool(Tool.Move);
+        Dispatcher.UIThread.RunJobs();
+        const RawInputModifiers ctrl = RawInputModifiers.Control;
+        const RawInputModifiers button = RawInputModifiers.LeftMouseButton;
+        window.KeyPressQwerty(PhysicalKey.ControlLeft, RawInputModifiers.None);
+        window.MouseDown(At(350, 200), MouseButton.Left, ctrl);
+        window.MouseMove(At(370, 218), ctrl | button);
+        if (releaseCtrlFirst) window.KeyReleaseQwerty(PhysicalKey.ControlLeft, ctrl);
+        window.MouseUp(At(370, 218), MouseButton.Left, releaseCtrlFirst ? RawInputModifiers.None : ctrl);
+        if (!releaseCtrlFirst) window.KeyReleaseQwerty(PhysicalKey.ControlLeft, ctrl);
+        Assert.Equal("Distort", session.History.UndoName);
+        var distorted = layer.ControlTransform.FrameCorners();
+        AssertNear(new SKPoint(370, 218), Midpoint(distorted[1], distorted[2]));
+
+        window.MouseDown(At(370, 218), MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(At(374, 218), button);
+        AssertNear(new SKPoint(374, 218.6f), Midpoint(layer.ControlTransform.FrameCorners()[1], layer.ControlTransform.FrameCorners()[2]));
+        window.MouseUp(At(394, 218), MouseButton.Left, RawInputModifiers.None);
+        Assert.Equal("Scale", session.History.UndoName);
+        var scaled = layer.ControlTransform.FrameCorners();
+        var anchor = Midpoint(distorted[0], distorted[3]);
+        for (int i = 0; i < scaled.Length; i++)
+        {
+            var offset = distorted[i] - anchor;
+            AssertNear(anchor + new SKPoint(offset.X * 1.2f, offset.Y * 1.2f), scaled[i]);
+        }
+
+        IPointer? pointer = null;
+        window.Canvas.AddHandler(InputElement.PointerPressedEvent, (_, e) => pointer = e.Pointer, RoutingStrategies.Tunnel);
+        var top = Midpoint(scaled[0], scaled[1]);
+        var state = session.History.CurrentId;
+        window.KeyPressQwerty(PhysicalKey.ControlLeft, RawInputModifiers.None);
+        window.MouseDown(At(top.X, top.Y), MouseButton.Left, ctrl);
+        window.MouseMove(At(top.X + 18, top.Y + 10), ctrl | button);
+        AssertNear(scaled[0] + new SKPoint(18, 10), layer.ControlTransform.FrameCorners()[0]);
+        Assert.NotNull(pointer);
+        pointer.Capture(null);
+        window.KeyReleaseQwerty(PhysicalKey.ControlLeft, ctrl);
+        window.MouseUp(At(top.X + 18, top.Y + 10), MouseButton.Left, RawInputModifiers.None);
+        Assert.Equal(state, session.History.CurrentId);
+        Assert.Equal(scaled, session.ActiveLayer!.ControlTransform.FrameCorners());
+        Drag(top, top - new SKPoint(0, 20));
+        Assert.Equal("Scale", session.History.UndoName);
+        Assert.NotEqual(scaled, session.ActiveLayer!.ControlTransform.FrameCorners());
+    }
+
+    [AvaloniaFact]
+    public void An_independent_mask_distorts_then_scales_from_the_visible_center_with_shift_alt()
+    {
+        var box = Rendering.Pixels.NewColor(100, 100);
+        box.Erase(SKColors.Red);
+        var layer = session.AddImageLayer("box", box, new SKPoint(300, 200));
+        var artwork = layer.Transform;
+        session.AddMask(layer);
+        session.SetMaskLinked(layer, false);
+        var plane = layer.Mask;
+        Assert.True(session.IsEditingMask);
+        session.View = session.View with { Snap = false };
+        window.SelectTool(Tool.Move);
+        Dispatcher.UIThread.RunJobs();
+        Drag(new SKPoint(250, 150), new SKPoint(270, 160), RawInputModifiers.Control);
+        Assert.Equal("Distort", session.History.UndoName);
+        var distorted = layer.MaskTransform!.FrameCorners();
+        var center = Midpoint(Midpoint(distorted[0], distorted[2]), Midpoint(distorted[1], distorted[3]));
+        var offset = distorted[0] - center;
+        Drag(distorted[0], distorted[0] + new SKPoint(offset.X * .25f, offset.Y * .4f), RawInputModifiers.Shift | RawInputModifiers.Alt);
+        var scaled = layer.MaskTransform!.FrameCorners();
+        Assert.Equal("Scale", session.History.UndoName);
+        for (int i = 0; i < scaled.Length; i++)
+        {
+            offset = distorted[i] - center;
+            AssertNear(center + new SKPoint(offset.X * 1.25f, offset.Y * 1.4f), scaled[i]);
+        }
+        Assert.Equal(artwork, layer.Transform);
+        Assert.Same(plane, layer.Mask);
+        session.Undo();
+        Assert.Equal(distorted, session.ActiveLayer!.MaskTransform!.FrameCorners());
+        session.Redo();
+        Assert.Equal(scaled, session.ActiveLayer!.MaskTransform!.FrameCorners());
+    }
+
+    [AvaloniaFact]
+    public void A_distorted_edge_scaled_through_its_anchor_mirrors_the_quad_and_its_content()
+    {
+        var box = Rendering.Pixels.NewColor(100, 100);
+        box.Erase(SKColors.Red);
+        var layer = session.AddImageLayer("box", box, new SKPoint(300, 200));
+        session.View = session.View with { Snap = false };
+        window.SelectTool(Tool.Move);
+        Dispatcher.UIThread.RunJobs();
+        Drag(new SKPoint(250, 150), new SKPoint(270, 165), RawInputModifiers.Control);
+        var before = layer.Transform.Corners(box.Width, box.Height);
+        var anchor = Midpoint(before[0], before[3]);
+        var grip = Midpoint(before[1], before[2]);
+        Drag(grip, new SKPoint(anchor.X - (grip.X - anchor.X) / 2, grip.Y), RawInputModifiers.Shift);
+        var after = layer.Transform.Corners(box.Width, box.Height);
+        Assert.Equal("Scale", session.History.UndoName);
+        Assert.True(layer.Transform.FlipHorizontal);
+        for (int i = 0; i < after.Length; i++)
+            AssertNear(new SKPoint(anchor.X - (before[i].X - anchor.X) / 2, before[i].Y), after[i]);
     }
 
     [AvaloniaFact]

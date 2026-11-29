@@ -104,12 +104,12 @@ internal sealed partial class ResourceLibraryPanel : UserControl
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6,
             Margin = new Thickness(10, 4, 10, 7), Children = { query, folder } };
         Grid.SetColumn(folder, 1);
-        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { header } };
+        var layout = new Grid { Background = Brushes.Transparent, RowDefinitions = new RowDefinitions("Auto,*"), Children = { header } };
         Grid.SetRow(contents, 1); layout.Children.Add(contents);
         Content = layout;
         SetupLibraryDrop(contents);
         AttachedToVisualTree += (_, _) => _ = Refresh();
-        DetachedFromVisualTree += (_, _) => { ++refreshGeneration; itemsReady = false; };
+        DetachedFromVisualTree += (_, _) => { ++refreshGeneration; itemsReady = false; ClearDropCue(); };
     }
 
     internal async Task Refresh(Guid? select = null)
@@ -175,7 +175,7 @@ internal sealed partial class ResourceLibraryPanel : UserControl
             if (selectedIds.Count == 0 && selected is { } first) selectedIds.Add(first);
         }
         RefreshSelection();
-        empty.IsVisible = filtered.Length == 0;
+        empty.IsVisible = !saveDrop.IsVisible && filtered.Length == 0;
         empty.Text = catalogError ?? Locale.T(!loaded ? "Loading resources…" :
             entries.Length > 0 ? "No matching resources." : "No resources saved yet.");
         if (unreadable > 0)
