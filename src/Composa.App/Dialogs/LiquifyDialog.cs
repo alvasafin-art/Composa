@@ -167,21 +167,59 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     {
         if (BusyStroke) return;
         if (!current.HasDeformation) { Close(true); return; }
-        finalizing = true; CanAccept = false; body.IsEnabled = false; timer.Stop(); previewCancellation?.Cancel(); Track(FinalizeResult());
+#if CANVAS_PERFORMANCE
+        var setup = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+        finalizing = true; CanAccept = false; body.IsEnabled = false; timer.Stop(); previewCancellation?.Cancel();
+#if CANVAS_PERFORMANCE
+        CanvasPerformanceTrace.StageCompleted("Liquify Apply setup", setup);
+#endif
+        Track(FinalizeResult());
     }
     private async Task FinalizeResult()
     {
         status.Text = Locale.Message("Rendering full resolution…");
         try
         {
+#if CANVAS_PERFORMANCE
+            var gate = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             await renderGate.WaitAsync(lifetime.Token);
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("Liquify Apply wait for preview", gate);
+            var worker = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             SKBitmap result;
-            try { result = await Task.Run(() => current.Render(source, token: lifetime.Token), lifetime.Token); }
+            try { result = await Task.Run(RenderFinal, lifetime.Token); }
             finally { renderGate.Release(); }
-            if (closed) result.Dispose(); else { Result = result; Close(true); }
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("Liquify Apply dispatch and render", worker);
+#endif
+            if (closed) result.Dispose();
+            else
+            {
+#if CANVAS_PERFORMANCE
+                var close = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+                Result = result;
+                Close(true);
+#if CANVAS_PERFORMANCE
+                CanvasPerformanceTrace.StageCompleted("Liquify Apply Close", close);
+#endif
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { if (!closed) { status.Text = Locale.Message("Liquify failed: " + error.Message); finalizing = false; CanAccept = true; body.IsEnabled = true; } }
+    }
+    private SKBitmap RenderFinal()
+    {
+#if CANVAS_PERFORMANCE
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { return current.Render(source, token: lifetime.Token); }
+        finally { CanvasPerformanceTrace.StageCompleted("Liquify Apply exact pixels", start); }
+#else
+        return current.Render(source, token: lifetime.Token);
+#endif
     }
     public void AdoptResult() => Result = null;
     public async ValueTask DisposeAsync()

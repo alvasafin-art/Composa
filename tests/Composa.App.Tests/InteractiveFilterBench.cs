@@ -89,22 +89,25 @@ public class InteractiveFilterBench
         var output = Environment.GetEnvironmentVariable("COMPOSA_INTERACTIVE_RESULTS");
         if (string.IsNullOrWhiteSpace(output)) return;
         var token = TestContext.Current.CancellationToken;
+        bool acceptance = Environment.GetEnvironmentVariable("COMPOSA_INTERACTIVE_ACCEPTANCE") == "1";
         GpuAcceleration.Configure(false, false);
         using var decoded = ImageFiles.Load(Environment.GetEnvironmentVariable("COMPOSA_INTERACTIVE_PHOTO")!);
         var cases = new List<object>();
         foreach (var depth in new[] { ColorDepth.Eight, ColorDepth.Sixteen })
         {
+            if (acceptance && depth != ColorDepth.Sixteen) continue;
             var width = depth == ColorDepth.Eight ? 900 : 3840;
             int height = (int)(width * .5625);
             using var resized = Pixels.NewColor(width, height);
             using (var draw = new SKCanvas(resized)) draw.DrawImage(Pixels.ImageOf(decoded), new SKRect(0, 0, width, height), new SKSamplingOptions(SKFilterMode.Linear));
             var profile = depth == ColorDepth.Eight ? RgbProfile.Srgb : RgbProfile.DisplayP3;
             using var photo = Pixels.ConvertWorking(resized, depth, profile);
-            for (var repeat = 0; repeat < 2; repeat++)
+            for (var repeat = 0; repeat < (acceptance ? 4 : 2); repeat++)
             {
                 foreach (var (kind, label, smart) in new[] { (FilterKind.CameraRaw, "Exposure", false), (FilterKind.CameraRaw, "Amount", true),
                     (FilterKind.GaussianBlur, "Radius", false), (FilterKind.MotionBlur, "Distance", false) })
                 {
+                    if (acceptance) continue;
                     // The reference's full 4K Motion Blur at the tested distance can monopolize this host.
                     // Keep that angle/distance for the RGB8 A/B and measure the other paths in both depths.
                     if (depth == ColorDepth.Sixteen && kind == FilterKind.MotionBlur) continue;
@@ -166,6 +169,7 @@ public class InteractiveFilterBench
                 }
                 foreach (var native in new[] { false, true })
                 {
+                    if (acceptance && !native) continue;
                     var (window, session) = Open(photo, depth, profile);
                     try
                     {
@@ -199,13 +203,23 @@ public class InteractiveFilterBench
                         }
                         dialog.MouseUp(At(start + new SKPoint(90, 36)), MouseButton.Left);
                         var release = Stopwatch.StartNew();
-                        await Until(() => !dialog.IsRendering);
-                        var releaseMs = release.Elapsed.TotalMilliseconds;
+                        var immediate = acceptance && repeat >= 2;
+                        if (!immediate) await Until(() => !dialog.IsRendering);
+                        double? releaseMs = immediate ? null : release.Elapsed.TotalMilliseconds;
+#if CANVAS_PERFORMANCE
+                        CanvasPerformanceTrace.Reset();
+#endif
                         var apply = Stopwatch.StartNew();
                         Accept(dialog);
                         await Finish(task);
+                        var applyMs = apply.Elapsed.TotalMilliseconds;
+#if CANVAS_PERFORMANCE
+                        var stages = CanvasPerformanceTrace.Snapshot().Stages.Where(s => s.Name.StartsWith("Liquify Apply", StringComparison.Ordinal)).ToArray();
+#else
+                        object? stages = null;
+#endif
                         cases.Add(new { kind = "Liquify", native, depth = depth.ToString(), repeat, frames, input,
-                            releaseMs, applyMs = apply.Elapsed.TotalMilliseconds, hash = Hash(session.ActiveLayer!.Pixels!) });
+                            releaseMs, immediate, applyMs, stages, hash = Hash(session.ActiveLayer!.Pixels!) });
                         Save();
                     }
                     finally { Close(window, session); }
