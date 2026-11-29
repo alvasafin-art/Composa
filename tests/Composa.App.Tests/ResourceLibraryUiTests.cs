@@ -23,6 +23,161 @@ namespace Composa.App.Tests;
 public sealed class ResourceLibraryUiTests
 {
     [AvaloniaFact]
+    public async Task Dragging_from_the_canvas_copies_a_group_to_the_visible_library_without_moving_it()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "composa-canvas-library-" + Guid.NewGuid().ToString("N"));
+        var library = new ElementLibrary(folder);
+        var window = new MainWindow(null, url => new Composa.App.AI.ComfyClient(url), folder) { Width = 1280, Height = 720 };
+        var document = EditorSession.NewCanvas(640, 420, SKColors.White);
+        try
+        {
+            window.Show();
+            window.AddSession(document);
+            var pixels = Pixels.NewColor(100, 80);
+            pixels.Erase(SKColors.Red);
+            var child = document.AddImageLayer("Artwork", pixels, new(320, 180), fit: false);
+            document.GroupSelectedLayers();
+            var group = document.ActiveLayer!;
+            document.SelectLayer(group.Id);
+            document.SelectLayer(child.Id, extend: true);
+            window.SelectTool(Tool.Move);
+            ToggleResources(window);
+            await Wait(window, () => window.GetVisualDescendants().OfType<ResourceLibraryPanel>()
+                .Any(panel => panel.IsEffectivelyVisible && panel.Bounds.Height > 90));
+            var panel = Find<ResourceLibraryPanel>(window, "ResourceLibrary");
+            var transform = child.Transform;
+            var state = document.History.CurrentId;
+            var selection = document.Document.SelectedLayerIds.ToHashSet();
+            var active = document.Document.ActiveLayerId;
+            var start = window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(320, 180)), window)!.Value;
+            var moved = start + new Vector(35, 15);
+            var drop = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, panel.Bounds.Height - 20), window)!.Value;
+
+            window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(moved, RawInputModifiers.LeftMouseButton);
+            Assert.NotEqual(transform, document.Document.Find(child.Id)!.Transform);
+            window.MouseMove(drop, RawInputModifiers.LeftMouseButton);
+            var cue = Find<Border>(window, "LibrarySaveDropCue");
+            Assert.True(cue.IsEffectivelyVisible);
+            window.MouseUp(drop, MouseButton.Left, RawInputModifiers.None);
+            Assert.False(cue.IsVisible);
+            Assert.Equal(state, document.History.CurrentId);
+            Assert.Equal(transform, document.Document.Find(child.Id)!.Transform);
+            Assert.True(selection.SetEquals(document.Document.SelectedLayerIds));
+            Assert.Equal(active, document.Document.ActiveLayerId);
+            await Wait(window, () => Tiles(window).Count() == 1 && panel.CanSave);
+            var entry = Assert.Single(library.List().Entries);
+            var saved = Assert.Single(library.Load(entry).Layers);
+            Assert.True(saved.IsGroup);
+            Assert.Equal("Artwork", Assert.Single(saved.Children).Name);
+
+            window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(drop, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(drop, MouseButton.Left, RawInputModifiers.None);
+            await Wait(window, () => Tiles(window).Count() == 2 && panel.CanSave);
+            Assert.Contains(library.List().Entries, item => item.Id == entry.Id);
+            Assert.Equal(state, document.History.CurrentId);
+        }
+        finally
+        {
+            window.Close();
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Cancelled_canvas_drags_do_not_save_and_the_hidden_library_does_not_intercept_move()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "composa-canvas-library-" + Guid.NewGuid().ToString("N"));
+        var library = new ElementLibrary(folder);
+        var window = new MainWindow(null, url => new Composa.App.AI.ComfyClient(url), folder) { Width = 1280, Height = 720 };
+        var document = EditorSession.NewCanvas(640, 420, SKColors.White);
+        try
+        {
+            window.Show();
+            window.AddSession(document);
+            var pixels = Pixels.NewColor(100, 80);
+            pixels.Erase(SKColors.Red);
+            var layer = document.AddImageLayer("Artwork", pixels, new(320, 180), fit: false);
+            window.SelectTool(Tool.Move);
+            ToggleResources(window);
+            await Wait(window, () => window.GetVisualDescendants().OfType<ResourceLibraryPanel>()
+                .Any(panel => panel.IsEffectivelyVisible && panel.Bounds.Height > 90));
+            var panel = Find<ResourceLibraryPanel>(window, "ResourceLibrary");
+            var cue = Find<Border>(window, "LibrarySaveDropCue");
+            Point CanvasCenter() => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(320, 180)), window)!.Value;
+            var drop = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, panel.Bounds.Height - 20), window)!.Value;
+            var state = document.History.CurrentId;
+            var transform = layer.Transform;
+            IPointer? pointer = null;
+            window.Canvas.AddHandler(InputElement.PointerPressedEvent, (_, e) => pointer = e.Pointer, RoutingStrategies.Tunnel);
+
+            void EnterLibrary(Point start)
+            {
+                window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+                window.MouseMove(start + new Vector(25, 10), RawInputModifiers.LeftMouseButton);
+                window.MouseMove(drop, RawInputModifiers.LeftMouseButton);
+                Assert.True(cue.IsEffectivelyVisible);
+            }
+
+            void CheckCancelled()
+            {
+                window.MouseUp(drop, MouseButton.Left, RawInputModifiers.None);
+                Assert.False(cue.IsVisible);
+                Assert.Equal(state, document.History.CurrentId);
+                Assert.Equal(transform, document.Document.Find(layer.Id)!.Transform);
+                Assert.Empty(library.List().Entries);
+            }
+
+            EnterLibrary(CanvasCenter());
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            CheckCancelled();
+            EnterLibrary(CanvasCenter());
+            Assert.NotNull(pointer);
+            pointer.Capture(null);
+            CheckCancelled();
+
+            EnterLibrary(CanvasCenter());
+            var offCanvas = window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(-40, 180)), window)!.Value;
+            window.MouseUp(offCanvas, MouseButton.Left, RawInputModifiers.None);
+            Assert.False(cue.IsVisible);
+            Assert.Equal("Move", document.History.UndoName);
+            Assert.NotEqual(transform, document.Document.Find(layer.Id)!.Transform);
+            Assert.Empty(library.List().Entries);
+            document.Undo();
+
+            var dock = Assert.Single(window.GetVisualDescendants().OfType<SideDock>());
+            var layers = dock.Section("Layers");
+            dock.JoinTabs("Resources", Assert.IsType<DockGroup>(layers.Frame), null);
+            dock.Activate(dock.Section("Resources"));
+            await Wait(window, () => panel.IsEffectivelyVisible && panel.Bounds.Height > 90);
+            drop = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, panel.Bounds.Height - 20), window)!.Value;
+            dock.Activate(layers);
+            await Wait(window, () => !panel.IsAttachedToVisualTree() || !panel.IsEffectivelyVisible);
+            window.MouseDown(CanvasCenter(), MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(drop, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(drop, MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal("Move", document.History.UndoName);
+            Assert.NotEqual(transform, document.Document.Find(layer.Id)!.Transform);
+            Assert.Empty(library.List().Entries);
+
+            document.Undo();
+            dock.Activate(dock.Section("Resources"));
+            await Wait(window, () => panel.IsAttachedToVisualTree() && panel.IsEffectivelyVisible && panel.Bounds.Height > 90);
+            EnterLibrary(CanvasCenter());
+            var second = EditorSession.NewCanvas(640, 420, SKColors.Black);
+            window.AddSession(second);
+            CheckCancelled();
+            Assert.Same(second, window.Session);
+        }
+        finally
+        {
+            window.Close();
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Save_search_keyboard_insert_drop_and_reopen_two_cards_after_moving_the_library()
     {
         var folder = Path.Combine(Path.GetTempPath(), "composa-library-ui-" + Guid.NewGuid().ToString("N"));

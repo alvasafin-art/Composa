@@ -10,6 +10,33 @@ namespace Composa.Core.Tests;
 public class WarpLayerTests
 {
     [Theory]
+    [InlineData(ColorDepth.Eight, false)]
+    [InlineData(ColorDepth.Sixteen, false)]
+    [InlineData(ColorDepth.Sixteen, true)]
+    public void First_exact_frame_after_a_drag_uses_current_linked_mask_and_native_sampling(ColorDepth depth, bool maskChanges)
+    {
+        using var source = Pixels.NewWorkingColor(192, 144, depth, RgbProfile.DisplayP3);
+        source.Erase(SKColors.CornflowerBlue);
+        using var originalMask = Pixels.NewMask(source.Width, source.Height, 190);
+        using var replacement = Pixels.NewMask(source.Width, source.Height, 70);
+        var identity = WarpMesh.Create();
+        var layer = Layer.Raster("Masked", source);
+        layer.Mask = originalMask;
+        layer.MaskLinked = layer.MaskFollowsWarp = true;
+        layer.Warp = identity.WithPoint(5, identity.Points[5] + new WarpPoint(.02, .035));
+        var draft = layer.WarpAppearanceForView(.4f, interactive: true);
+        Assert.True(draft.Pixels!.Width < source.Width);
+        if (maskChanges) layer.Mask = replacement;
+        layer.Warp = identity.WithPoint(5, identity.Points[5] + new WarpPoint(.05, .063));
+
+        var exact = layer.WarpAppearanceForView(1);
+        using var independent = WarpRenderer.Render(source, layer.Warp, maskChanges ? replacement : originalMask);
+        Assert.Equal(independent.Bitmap.Bytes, exact.Pixels!.Bytes);
+        Assert.Equal(depth, Pixels.DepthOf(exact.Pixels));
+        Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(exact.Pixels));
+    }
+
+    [Theory]
     [InlineData(ColorDepth.Eight)]
     [InlineData(ColorDepth.Sixteen)]
     public void Linked_mask_follows_material_and_styles_use_the_deformed_silhouette(ColorDepth depth)

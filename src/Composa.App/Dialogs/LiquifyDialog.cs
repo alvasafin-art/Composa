@@ -26,6 +26,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     private readonly SemaphoreSlim renderGate = new(1);
     private readonly HashSet<Task> tasks = [];
     private CancellationTokenSource? previewCancellation;
+    private bool renderingNative;
     private readonly Control body;
     private readonly Button undo, redo;
     private LiquifyTool tool;
@@ -68,16 +69,30 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         var old = (StackPanel)Content!; old.Children.Clear(); var layout = new Grid { RowDefinitions = new("*,Auto"), Margin = new Thickness(20) };
         layout.Children.Add(body); Grid.SetRow(Buttons, 1); layout.Children.Add(Buttons); Content = layout;
         CanResize = true; SizeToContent = SizeToContent.Manual; Width = 1150; Height = 800; MinWidth = 850; MinHeight = 560;
-        view.StrokeStarted += () => { undo.IsEnabled = redo.IsEnabled = false; };
+        view.StrokeStarted += () =>
+        {
+            undo.IsEnabled = redo.IsEnabled = false;
+            if (!fullPreview) return;
+            if (renderingNative) previewCancellation?.Cancel();
+            RequestPreview();
+        };
         view.Stroke += Paint;
-        view.StrokeEnded += () => { if (closed || finalizing) return; history.Push(current); Changed(); };
+        view.StrokeEnded += () =>
+        {
+            if (closed || finalizing) return;
+            history.Push(current);
+            RefreshHistoryButtons();
+            // The final segment already requested this field. Only a change back to native quality needs another render.
+            if (fullPreview) RequestPreview();
+        };
         timer.Tick += (_, _) => { timer.Stop(); Track(Preview()); };
         Opened += (_, _) => Changed();
         Closed += (_, _) => { closed = true; timer.Stop(); lifetime.Cancel(); previewCancellation?.Cancel(); };
     }
     private bool BusyStroke => closed || finalizing || view.IsPainting;
     private void Change(LiquifyField value) { if (BusyStroke || !history.Push(value)) return; current = value; Changed(); }
-    private void Changed() { undo.IsEnabled = history.CanUndo; redo.IsEnabled = history.CanRedo; RequestPreview(); }
+    private void RefreshHistoryButtons() { undo.IsEnabled = history.CanUndo; redo.IsEnabled = history.CanRedo; }
+    private void Changed() { RefreshHistoryButtons(); RequestPreview(); }
     private void Paint(SKPoint from, SKPoint to, bool alt)
     {
         if (closed || finalizing || showOriginal) return;
@@ -98,7 +113,8 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     {
         if (closed || finalizing) return;
         previewPending = false;
-        var field = current; var marks = showFreeze; var original = showOriginal; var native = fullPreview; var version = generation;
+        var field = current; var marks = showFreeze; var original = showOriginal; var native = fullPreview && !view.IsPainting; var version = generation;
+        renderingNative = native;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); previewCancellation = cancellation;
         try
         {
@@ -112,7 +128,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
             finally { renderGate.Release(); }
             // A continuously moving pointer must still get frames while a newer one is pending.
             if (!closed && !finalizing && (version == generation
-                || view.IsPainting && original == showOriginal && marks == showFreeze && native == fullPreview))
+                || view.IsPainting && original == showOriginal && marks == showFreeze && !native && !cancellation.IsCancellationRequested))
             { view.SetBitmap(preview); status.Text = Locale.Message($"{preview.PixelSize.Width}×{preview.PixelSize.Height} · {field.AllocatedBytes / (1024.0 * 1024):0.0} MB deformation · {(native ? "Full-resolution preview" : "Draft preview")}"); }
             else preview.Dispose();
         }
@@ -121,6 +137,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         finally
         {
             previewCancellation = null;
+            renderingNative = false;
             if (!closed && !finalizing && previewPending) timer.Start();
         }
     }
@@ -150,21 +167,59 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     {
         if (BusyStroke) return;
         if (!current.HasDeformation) { Close(true); return; }
-        finalizing = true; CanAccept = false; body.IsEnabled = false; timer.Stop(); previewCancellation?.Cancel(); Track(FinalizeResult());
+#if CANVAS_PERFORMANCE
+        var setup = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+        finalizing = true; CanAccept = false; body.IsEnabled = false; timer.Stop(); previewCancellation?.Cancel();
+#if CANVAS_PERFORMANCE
+        CanvasPerformanceTrace.StageCompleted("Liquify Apply setup", setup);
+#endif
+        Track(FinalizeResult());
     }
     private async Task FinalizeResult()
     {
         status.Text = Locale.Message("Rendering full resolution…");
         try
         {
+#if CANVAS_PERFORMANCE
+            var gate = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             await renderGate.WaitAsync(lifetime.Token);
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("Liquify Apply wait for preview", gate);
+            var worker = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             SKBitmap result;
-            try { result = await Task.Run(() => current.Render(source, token: lifetime.Token), lifetime.Token); }
+            try { result = await Task.Run(RenderFinal, lifetime.Token); }
             finally { renderGate.Release(); }
-            if (closed) result.Dispose(); else { Result = result; Close(true); }
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("Liquify Apply dispatch and render", worker);
+#endif
+            if (closed) result.Dispose();
+            else
+            {
+#if CANVAS_PERFORMANCE
+                var close = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+                Result = result;
+                Close(true);
+#if CANVAS_PERFORMANCE
+                CanvasPerformanceTrace.StageCompleted("Liquify Apply Close", close);
+#endif
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { if (!closed) { status.Text = Locale.Message("Liquify failed: " + error.Message); finalizing = false; CanAccept = true; body.IsEnabled = true; } }
+    }
+    private SKBitmap RenderFinal()
+    {
+#if CANVAS_PERFORMANCE
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { return current.Render(source, token: lifetime.Token); }
+        finally { CanvasPerformanceTrace.StageCompleted("Liquify Apply exact pixels", start); }
+#else
+        return current.Render(source, token: lifetime.Token);
+#endif
     }
     public void AdoptResult() => Result = null;
     public async ValueTask DisposeAsync()

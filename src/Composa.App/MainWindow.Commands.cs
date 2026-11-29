@@ -505,15 +505,37 @@ public sealed partial class MainWindow
 
     private void OnSessionLayersChanged()
     {
+#if CANVAS_PERFORMANCE
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var part = started;
+        void Stage(string name)
+        {
+            Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Main window layer update " + name, part);
+            part = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+#endif
         RefreshLibraryActions();
         RefreshCanvasLayoutView();
+#if CANVAS_PERFORMANCE
+        Stage("library and layout");
+#endif
         RefreshAiUi();
+#if CANVAS_PERFORMANCE
+        Stage("AI state");
+#endif
         UpdateColors();
+#if CANVAS_PERFORMANCE
+        Stage("color swatches");
+#endif
         if (session == null) return;
         ClearStaleLayoutProposal();
         if (session.ActiveLayerIdOrNull() != optionsLayer || InspectorShapeKind(session.ActiveLayer?.Shape) != optionsShapeKind || (session.WarpEdit != null) != optionsHaveWarp || session.IsEditingText != optionsEditingText || session.IsEditingMask != optionsEditingMask || LayoutInspectorFor(session) != optionsLayoutInspector) RebuildOptions();
         else refreshOptions?.Invoke();
         optionsLayer = session.ActiveLayerIdOrNull();
+#if CANVAS_PERFORMANCE
+        Stage("options");
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Main window layer update", started);
+#endif
     }
 
     // ---- Keyboard -----------------------------------------------------------------------------------------------
@@ -1230,34 +1252,19 @@ public sealed partial class MainWindow
 
     /// <summary>The last Camera Raw grade, so the panel opens where it was left; a hidden group is absent from it.</summary>
     private CameraRawSettings lastCameraRaw = new();
+    private readonly SemaphoreSlim filterRenderGate = new(1);
 
     private async Task Filter(FilterKind kind)
     {
         if (session == null) return;
         var target = session;
         if (!target.BeginFilter(kind)) { ShowProblem("Select a pixel layer or a mask first."); return; }
-        var revision = 0;
-        var serial = new SemaphoreSlim(1);
-        FilterSettings? applied = null;
-        async Task<bool> Render(FilterSettings value)
-        {
-            var mine = ++revision;
-            await serial.WaitAsync();
-            try
-            {
-                if (mine != revision) return false;
-                if (value == applied) return true;
-                if (!await target.PreviewFilterAsync(value, () => mine == revision)) return false;
-                applied = value;
-                return true;
-            }
-            finally { serial.Release(); }
-        }
+        var queue = new FilterPreviewQueue(target.PreviewFilterAsync, () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
 
         async Task<bool> Preview(FilterSettings value)
         {
-            try { return await Render(value); }
-            catch (Exception error) { ShowProblem(error.Message); return false; }
+            try { return await queue.Render(value); }
+            catch (Exception error) { if (ReferenceEquals(session, target) && target.IsPreviewing) ShowProblem(error.Message); return false; }
         }
         try
         {
@@ -1267,22 +1274,23 @@ public sealed partial class MainWindow
             {
                 FilterSettings Grade(CameraRawSettings value) => new() { Kind = kind, CameraRaw = value, Seed = seed };
                 var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!, _ => { },
-                    () => target.IsEditingMask ? target.EditingMaskBitmap : target.ActiveLayer?.Pixels, value => Preview(Grade(value)));
+                    value => Preview(Grade(value)), queue.Invalidate, value => target.FilterForPreview(Grade(value)));
                 if (grade != null) lastCameraRaw = grade;
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
             }
             else
             {
                 var initial = new FilterSettings { Kind = kind, Radius = kind is FilterKind.Sharpen or FilterKind.HighPass ? 2 : kind == FilterKind.MotionBlur ? 30 : 8, Amount = kind == FilterKind.Sharpen ? 60 : 20, Seed = seed };
-                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); });
+                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); },
+                    target.PreviewOriginal, queue.Invalidate, target.FilterForPreview);
             }
-            if (result == null || result.IsIdentity) { revision++; target.CancelPreview(); return; }
+            if (result == null || result.IsIdentity) { queue.Invalidate(); target.CancelPreview(); return; }
             var enabled = IsEnabled;
             IsEnabled = false;
-            try { if (await Render(result)) target.CommitPreview(); else target.CancelPreview(); }
+            try { if (await queue.Render(result)) target.CommitPreview(); else target.CancelPreview(); }
             finally { IsEnabled = enabled; }
         }
-        catch (Exception error) { revision++; target.CancelPreview(); ShowProblem(error.Message); }
+        catch (Exception error) { queue.Invalidate(); target.CancelPreview(); ShowProblem(error.Message); }
     }
 
     private async Task NewAdjustmentLayer(AdjustmentKind kind)

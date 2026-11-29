@@ -124,7 +124,11 @@ public class ProfessionalToolsUiTests
         var edit = (Task)method.Invoke(window, new object?[] { Composa.Filters.FilterKind.GaussianBlur, null, null })!; Dispatcher.UIThread.RunJobs();
         var dialog = window.OwnedWindows.OfType<DialogWindow>().Single();
         var radius = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Radius"); radius.Focus(); dialog.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (session.ActiveLayer.SmartFilters.FirstOrDefault()?.Settings.Radius != radius.Value && deadline.Elapsed < TimeSpan.FromSeconds(10))
+        { await Task.Delay(10, TestContext.Current.CancellationToken); Dispatcher.UIThread.RunJobs(); }
         Assert.NotNull(session.ActiveLayer.FilterSource); Assert.Single(session.ActiveLayer.SmartFilters); Assert.NotSame(source, session.ActiveLayer.Pixels);
+        Assert.Equal(radius.Value, session.ActiveLayer.SmartFilters.Single().Settings.Radius);
         Screenshots.Save(dialog, "professional-smart-filter-preview"); dialog.Close(false); await edit;
         Assert.Same(source, session.ActiveLayer!.Pixels); Assert.Null(session.ActiveLayer.FilterSource); Assert.False(session.IsInteracting); window.Close();
     }

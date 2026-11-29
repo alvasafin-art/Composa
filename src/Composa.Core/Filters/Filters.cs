@@ -101,9 +101,19 @@ public static unsafe partial class ImageFilters
             var sigma = Math.Max(.1, settings.Radius);
             var clamp = settings.ClampEdges && HasOpaqueBorder(source);
             var pad = clamp ? 0 : (int)Math.Ceiling(sigma * 3);
+#if CANVAS_PERFORMANCE
+            var prepareStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             var result = Pixels.NewLike(source, source.Width + pad * 2, source.Height + pad * 2);
             using (var canvas = new SKCanvas(result)) canvas.DrawBitmap(source, pad, pad);
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("Float Gaussian raster preparation", prepareStart);
+            var blurStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             FloatGaussian.ApplyInPlace(result, sigma, clamp);
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("Float Gaussian kernel", blurStart);
+#endif
             return (result, pad, pad);
         }
         if (source.ColorType == SKColorType.RgbaF32) return RunHighPrecision(source, settings);
@@ -157,7 +167,13 @@ public static unsafe partial class ImageFilters
 
     private static SKBitmap Draw(SKBitmap source, int padX, int padY, SKImageFilter filter)
     {
+#if CANVAS_PERFORMANCE
+        var allocationStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         var result = Pixels.NewLike(source, source.Width + padX * 2, source.Height + padY * 2);
+#if CANVAS_PERFORMANCE
+        CanvasPerformanceTrace.StageCompleted("Skia filter output allocation", allocationStart);
+#endif
         using var canvas = new SKCanvas(result);
         using var paint = new SKPaint { ImageFilter = filter };
         canvas.DrawBitmap(source, padX, padY, paint);
@@ -222,17 +238,19 @@ public static unsafe partial class ImageFilters
         var dst = (byte*)result.GetPixels();
         int srcStride = source.RowBytes, dstStride = result.RowBytes, sw = source.Width, sh = source.Height;
         var samples = Math.Min(length, 96);
+        var columns = MotionCoordinates(w, sw, padX, dx, length, samples, clamp);
+        var rows = MotionCoordinates(h, sh, padY, dy, length, samples, clamp);
         Parallel.For(0, h, y =>
         {
+            var row = y * samples;
             for (var x = 0; x < w; x++)
             {
+                var column = x * samples;
                 float r = 0, g = 0, b = 0, a = 0;
                 for (var i = 0; i < samples; i++)
                 {
-                    var t = samples == 1 ? 0 : (i / (double)(samples - 1) - 0.5) * length;
-                    int sx = (int)Math.Round(x - padX + dx * t), sy = (int)Math.Round(y - padY + dy * t);
-                    if (clamp) { sx = Math.Clamp(sx, 0, sw - 1); sy = Math.Clamp(sy, 0, sh - 1); }
-                    else if (sx < 0 || sy < 0 || sx >= sw || sy >= sh) continue;
+                    var sx = columns[column + i]; var sy = rows[row + i];
+                    if (sx < 0 || sy < 0) continue;
                     var p = src + (long)sy * srcStride + sx * 4;
                     r += p[0]; g += p[1]; b += p[2]; a += p[3];
                 }
@@ -242,6 +260,25 @@ public static unsafe partial class ImageFilters
             }
         });
         return (result, padX, padY);
+    }
+
+    private static int[] MotionCoordinates(int extent, int sourceExtent, int padding, double direction, int length, int samples, bool clamp)
+    {
+        // Keep the original per-coordinate midpoint rounding and per-pixel accumulation order.
+        // Coordinates depend on just one axis, so build them once for all rows or columns.
+        var coordinates = new int[extent * samples];
+        for (var i = 0; i < samples; i++)
+        {
+            var t = samples == 1 ? 0 : (i / (double)(samples - 1) - .5) * length;
+            var offset = direction * t;
+            for (var p = 0; p < extent; p++)
+            {
+                var sample = (int)Math.Round(p - padding + offset);
+                coordinates[p * samples + i] = clamp ? Math.Clamp(sample, 0, sourceExtent - 1)
+                    : (uint)sample < (uint)sourceExtent ? sample : -1;
+            }
+        }
+        return coordinates;
     }
 
     private static SKBitmap Sharpen(SKBitmap source, double radius, double strength)

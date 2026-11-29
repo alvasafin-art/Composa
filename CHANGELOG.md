@@ -4,6 +4,16 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.22] - 2026-11-29
+
+- Reduce CPU rendering time for complex compositions, including Blend If, masked adjustments, and stacks with many layer effects. Update only affected areas during and after brush strokes.
+- Preview Camera Raw, Gaussian Blur, and Motion Blur while moving their sliders. Apply Motion Blur faster at full resolution and reduce the wait when applying Liquify.
+- Make Warp with a linked mask and Liquify more responsive while dragging. Use the final pointer position when releasing a Liquify stroke or a filter slider.
+- Drag a selected object from the canvas into Resources to save an editable copy. The original stays where it was.
+- Start each corner or side drag in the mode selected by Ctrl. A plain drag scales the entire shape, including any existing distortion.
+- Run a series of card variants with `--batch-cards`. Each variant produces an editable CMPS and a PNG, and interrupted runs resume from verified results.
+- Write PNG exports with fewer memory allocations while preserving pixels, color profiles, and resolution metadata.
+
 ## [1.3.0-preview.4.studio.17.21] - 2026-11-28
 
 - Move starts as the default tool. Hover shows what the next click or drag will pick up. Double-click to enter groups and Auto Layout containers, press Esc to step out, and use Ctrl or Shift for direct or multiple selection.

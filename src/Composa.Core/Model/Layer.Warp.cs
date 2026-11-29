@@ -12,14 +12,24 @@ public sealed partial class Layer
         public readonly Lock Gate = new();
         public sealed record Entry(WarpMesh Mesh, WarpGeometry Geometry, SKImage Source, SKImage? Original, SKImage? Mask,
             double Scale, bool Interactive, SKRectI? Crop, WarpedPixels Appearance, WarpedPixels? Before);
+        public sealed record Covered(SKImage Source, SKImage Mask, SKPoint Origin, SKMatrix? Placement, SKBitmap Texture);
         public Entry? Native, Preview, Viewport;
+        public Covered? InteractiveCoverage;
+
+        public void ReleaseCoverage()
+        {
+            if (InteractiveCoverage is not { } cached) return;
+            InteractiveCoverage = null;
+            Rendering.Pixels.Invalidate(cached.Texture);
+            cached.Texture.Dispose();
+        }
     }
     private WarpCache warpCache = new();
     private Layer? warpMaskSource;
 
     internal void ReleaseWarpViewport()
     {
-        lock (warpCache.Gate) warpCache.Viewport = null;
+        lock (warpCache.Gate) { warpCache.Viewport = null; warpCache.ReleaseCoverage(); }
     }
 
     public bool HasWarp => Pixels != null && Warp is { IsIdentity: false };
@@ -67,14 +77,38 @@ public sealed partial class Layer
             if (cached != null && cached.Mesh.Equals(Warp) && ReferenceEquals(cached.Geometry, geometry) && ReferenceEquals(cached.Source, sourceImage)
                 && ReferenceEquals(cached.Original, originalImage) && ReferenceEquals(cached.Mask, maskImage)
                 && cached.Scale == scale && cached.Interactive == interactive && cached.Crop == crop)
-            { appearance = cached.Appearance; before = cached.Before; }
+            {
+                appearance = cached.Appearance; before = cached.Before;
+                if (!interactive) warpCache.ReleaseCoverage();
+            }
             else
             {
                 var origin = FilterSource == null ? SKPoint.Empty : new SKPoint(-FilterPaddingX, -FilterPaddingY);
                 SKMatrix? coverage = mask == null ? null : SKMatrix.CreateScale((float)source.Width / mask.Width, (float)source.Height / mask.Height)
                     .PostConcat(SKMatrix.CreateTranslation(origin.X, origin.Y));
-                appearance = WarpRenderer.RenderRegion(source, geometry, origin, mask, coverage, scale,
-                    interactive: interactive, renderClip: crop);
+                var texture = source;
+                var prepared = warpCache.InteractiveCoverage;
+                if (prepared != null && prepared.Source == sourceImage && prepared.Mask == maskImage && prepared.Origin == origin && prepared.Placement == coverage)
+                    texture = prepared.Texture;
+                else
+                {
+                    warpCache.ReleaseCoverage();
+                    if (interactive && mask != null && (long)source.RowBytes * source.Height <= DocumentLimits.MaxWarpPreviewCoverageBytes)
+                    {
+                        texture = WarpRenderer.ApplyCoverage(source, mask, origin, coverage);
+                        warpCache.InteractiveCoverage = new(sourceImage, maskImage!, origin, coverage, texture);
+                    }
+                }
+                try
+                {
+                    appearance = WarpRenderer.RenderRegion(texture, geometry, origin, ReferenceEquals(texture, source) ? mask : null, coverage, scale,
+                        interactive: interactive, renderClip: crop);
+                }
+                finally
+                {
+                    // The exact raster samples the same immutable material. Only the tessellation and output grid change.
+                    if (!interactive) warpCache.ReleaseCoverage();
+                }
                 before = null;
                 try
                 {

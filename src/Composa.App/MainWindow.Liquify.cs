@@ -19,7 +19,13 @@ public sealed partial class MainWindow
             if (!await dialog.Ask(this) || dialog.Result is not { } result) return;
             if (!sessions.Contains(target) || target.Revision != revision || target.ActiveLayer?.Id != layerId)
             { ShowProblem("The document or active layer changed while Liquify was open; the result was not applied."); return; }
+#if CANVAS_PERFORMANCE
+            var adopt = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             if (target.ApplyLiquify(source, dialog.Field, result)) dialog.AdoptResult();
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("Liquify Apply adopt", adopt);
+#endif
         }
         catch (Exception error) { ShowProblem("Liquify failed: " + error.Message); }
     }

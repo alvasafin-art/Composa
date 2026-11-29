@@ -15,6 +15,41 @@ public sealed partial class EditorSession
         layer.FilterSource ??= layer.Pixels; layer.SmartFilters = filters.Select(f => f.Normalized()).ToArray();
         RenderSmartFilters(layer); InvalidateAll(); LayersChanged?.Invoke();
     }
+
+    /// <summary>Renders a borrowed snapshot off the UI thread and only adopts the current dialog's result.</summary>
+    public async Task<bool> PreviewSmartFiltersAsync(Layer layer, SmartFilter[] filters, Func<bool> current)
+    {
+        if (!current() || !IsInteracting || PixelsLocked(layer) || layer.Pixels == null || document.Find(layer.Id) != layer) return false;
+        if (filters.Length > 64) throw new InvalidOperationException("This layer already has 64 smart filters.");
+        var edit = pendingBefore;
+        var snapshot = document.Clone();
+        var candidate = snapshot.Find(layer.Id)!;
+        var oldPixels = candidate.Pixels;
+        var oldSource = candidate.FilterSource ?? oldPixels;
+        var oldMask = candidate.Mask;
+        candidate.FilterSource = oldSource;
+        candidate.SmartFilters = filters.Select(f => f.Normalized()).ToArray();
+        await Task.Run(() => RenderSmartFilters(candidate, snapshot));
+        if (!current() || pendingBefore != edit || document.Find(layer.Id) != layer || layer.Pixels != oldPixels)
+        {
+            if (candidate.Pixels != oldPixels && candidate.Pixels != oldSource && candidate.Pixels != candidate.FilterSource)
+                candidate.Pixels?.Dispose();
+            if (candidate.FilterSource != oldSource) candidate.FilterSource?.Dispose();
+            if (candidate.Mask != oldMask) candidate.Mask?.Dispose();
+            return false;
+        }
+        layer.Pixels = candidate.Pixels;
+        layer.FilterSource = candidate.FilterSource;
+        layer.SmartFilters = candidate.SmartFilters;
+        layer.Transform = candidate.Transform;
+        layer.Mask = candidate.Mask;
+        layer.MaskTransform = candidate.MaskTransform;
+        layer.VectorMask = candidate.VectorMask;
+        layer.FilterPaddingX = candidate.FilterPaddingX;
+        layer.FilterPaddingY = candidate.FilterPaddingY;
+        InvalidateAll(); LayersChanged?.Invoke();
+        return true;
+    }
     public void AddSmartFilter(Layer layer, FilterSettings settings)
     {
         FinishText();
@@ -79,7 +114,13 @@ public sealed partial class EditorSession
                 result = source = Pixels.ConvertWorking(source, working.WorkingDepth, working.Profile);
             foreach (var filter in layer.SmartFilters.Where(f => f.Enabled))
             {
+#if CANVAS_PERFORMANCE
+                var runStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
                 var next = ImageFilters.Run(result, filter.Settings);
+#if CANVAS_PERFORMANCE
+                CanvasPerformanceTrace.StageCompleted("Smart Filter kernel and output", runStart);
+#endif
                 if (!DocumentLimits.FitsSurface(next.Result.Width, next.Result.Height)) { next.Result.Dispose(); throw new InvalidOperationException("The smart filter exceeds the surface size limit."); }
                 try { FilterBlending.Apply(result, next.Result, next.GrowX, next.GrowY, filter.Opacity, filter.Blend); }
                 catch { next.Result.Dispose(); throw; }

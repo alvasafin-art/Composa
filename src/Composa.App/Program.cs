@@ -9,6 +9,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--batch-cards", ..]) return Automation.CardBatch.RunCommand(args[1..]);
         var restartedByUpdater = false;
         Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false).OnRestarted(_ => restartedByUpdater = true).Run();
         // The stdio bridge an MCP client launches: no window, just bytes carried to the running application.
