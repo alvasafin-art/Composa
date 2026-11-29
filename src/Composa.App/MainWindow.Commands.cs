@@ -1237,7 +1237,7 @@ public sealed partial class MainWindow
         if (session == null) return;
         var target = session;
         if (!target.BeginFilter(kind)) { ShowProblem("Select a pixel layer or a mask first."); return; }
-        var queue = new FilterPreviewQueue(target.PreviewFilterAsync, () => ReferenceEquals(session, target), filterRenderGate);
+        var queue = new FilterPreviewQueue(target.PreviewFilterAsync, () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
 
         async Task<bool> Preview(FilterSettings value)
         {

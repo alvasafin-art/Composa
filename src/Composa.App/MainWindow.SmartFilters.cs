@@ -41,7 +41,7 @@ public sealed partial class MainWindow
         {
             var filters = existing == null ? old.Append(new SmartFilter(id, settings)).ToArray() : old.Select(f => f.Id == id ? f with { Settings = settings } : f).ToArray();
             return target.PreviewSmartFiltersAsync(layer, filters, current);
-        }, () => ReferenceEquals(session, target), filterRenderGate);
+        }, () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
         async Task<bool> Preview(FilterSettings settings)
         {
             try { return await queue.Render(settings); }

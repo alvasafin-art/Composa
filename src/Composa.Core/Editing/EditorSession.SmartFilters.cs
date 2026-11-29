@@ -21,6 +21,7 @@ public sealed partial class EditorSession
     {
         if (!current() || !IsInteracting || PixelsLocked(layer) || layer.Pixels == null || document.Find(layer.Id) != layer) return false;
         if (filters.Length > 64) throw new InvalidOperationException("This layer already has 64 smart filters.");
+        var edit = pendingBefore;
         var snapshot = document.Clone();
         var candidate = snapshot.Find(layer.Id)!;
         var oldPixels = candidate.Pixels;
@@ -29,7 +30,7 @@ public sealed partial class EditorSession
         candidate.FilterSource = oldSource;
         candidate.SmartFilters = filters.Select(f => f.Normalized()).ToArray();
         await Task.Run(() => RenderSmartFilters(candidate, snapshot));
-        if (!current() || !IsInteracting || document.Find(layer.Id) != layer || layer.Pixels != oldPixels)
+        if (!current() || pendingBefore != edit || document.Find(layer.Id) != layer || layer.Pixels != oldPixels)
         {
             if (candidate.Pixels != oldPixels && candidate.Pixels != oldSource && candidate.Pixels != candidate.FilterSource)
                 candidate.Pixels?.Dispose();

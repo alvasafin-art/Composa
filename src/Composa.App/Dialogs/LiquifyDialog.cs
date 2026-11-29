@@ -77,14 +77,22 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
             RequestPreview();
         };
         view.Stroke += Paint;
-        view.StrokeEnded += () => { if (closed || finalizing) return; history.Push(current); Changed(); };
+        view.StrokeEnded += () =>
+        {
+            if (closed || finalizing) return;
+            history.Push(current);
+            RefreshHistoryButtons();
+            // The final segment already requested this field. Only a change back to native quality needs another render.
+            if (fullPreview) RequestPreview();
+        };
         timer.Tick += (_, _) => { timer.Stop(); Track(Preview()); };
         Opened += (_, _) => Changed();
         Closed += (_, _) => { closed = true; timer.Stop(); lifetime.Cancel(); previewCancellation?.Cancel(); };
     }
     private bool BusyStroke => closed || finalizing || view.IsPainting;
     private void Change(LiquifyField value) { if (BusyStroke || !history.Push(value)) return; current = value; Changed(); }
-    private void Changed() { undo.IsEnabled = history.CanUndo; redo.IsEnabled = history.CanRedo; RequestPreview(); }
+    private void RefreshHistoryButtons() { undo.IsEnabled = history.CanUndo; redo.IsEnabled = history.CanRedo; }
+    private void Changed() { RefreshHistoryButtons(); RequestPreview(); }
     private void Paint(SKPoint from, SKPoint to, bool alt)
     {
         if (closed || finalizing || showOriginal) return;
