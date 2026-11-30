@@ -178,7 +178,7 @@ internal sealed class MockupSurfaceMapping
         return RenderTriangles(texture, canvasBounds, interactive, positions, uv, coverage, indices);
     }
 
-    private static WarpedPixels RenderTriangles(SKBitmap texture, SKRectI canvasBounds, bool interactive,
+    private WarpedPixels RenderTriangles(SKBitmap texture, SKRectI canvasBounds, bool interactive,
         SKPoint[] positions, SKPoint[] uv, SKColor[]? coverage, ushort[] indices)
     {
         var extent = new SKRect(positions.Min(p => p.X), positions.Min(p => p.Y), positions.Max(p => p.X), positions.Max(p => p.Y));
@@ -193,16 +193,45 @@ internal sealed class MockupSurfaceMapping
         var image = Pixels.NewLike(texture, w, h);
         try
         {
-            using var canvas = new SKCanvas(image);
-            canvas.Scale((float)w / bounds.Width, (float)h / bounds.Height);
+            // Draw the UV triangles once at sample resolution, then resolve the
+            // entire coverage. Independently antialiasing triangles would cut
+            // transparent seams through the shared interior of the artwork.
+            var factor = 1;
+            if (details.Photo is { VisibilityVersion: > 0 } && !interactive)
+            {
+                if (CanSupersample(4)) factor = 4;
+                else if (CanSupersample(2)) factor = 2;
+            }
+            using var samples = factor > 1 ? Pixels.NewLike(texture, w * factor, h * factor) : null;
+
+            bool CanSupersample(int factor) => (long)w * h * factor * factor <= 9_000_000 &&
+                DocumentLimits.FitsSurface(w * factor, h * factor, texture.BytesPerPixel);
+            var target = samples ?? image;
+            using var canvas = new SKCanvas(target);
+            canvas.Scale((float)target.Width / bounds.Width, (float)target.Height / bounds.Height);
             canvas.Translate(-bounds.Left, -bounds.Top);
             using var shader = Pixels.ImageOf(texture).ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
             using var paint = new SKPaint { Shader = shader, Color = SKColors.White, BlendMode = SKBlendMode.Src };
             using var mesh = SKVertices.CreateCopy(SKVertexMode.Triangles, positions, uv, coverage, indices);
             canvas.DrawVertices(mesh, SKBlendMode.Modulate, paint);
             canvas.Flush();
+            if (samples != null)
+            {
+                using var half = factor == 4 ? Pixels.NewLike(texture, w * 2, h * 2) : null;
+                if (half != null) ResolveHalf(samples, half);
+                ResolveHalf(half ?? samples, image);
+            }
             return new(image, bounds);
         }
         catch { image.Dispose(); throw; }
+
+        static void ResolveHalf(SKBitmap source, SKBitmap target)
+        {
+            using var resolve = new SKCanvas(target);
+            using var paint = new SKPaint { BlendMode = SKBlendMode.Src };
+            resolve.DrawImage(Pixels.ImageOf(source), SKRect.Create(target.Width, target.Height),
+                new SKSamplingOptions(SKFilterMode.Linear), paint);
+            resolve.Flush();
+        }
     }
 }

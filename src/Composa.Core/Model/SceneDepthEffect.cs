@@ -10,9 +10,12 @@ public enum SceneDepthKind { RangeMask, FocusBlur, Fog, SceneLight }
 /// <summary>Control values on the analysis depth scale, near=0 and far=1. Distances are estimated from one image.</summary>
 public sealed record SceneDepthControls
 {
+    internal const float DefaultEdgeSmoothing = .86f;
+
     public double Near { get; init; } = .30;
     public double Far { get; init; } = .88;
     public double Feather { get; init; } = .10;
+    public double EdgeSmoothing { get; init; } = DefaultEdgeSmoothing;
     public double Focus { get; init; } = .30;
     public double FocusRange { get; init; } = .10;
     public double Radius { get; init; } = 22;
@@ -29,6 +32,7 @@ public sealed record SceneDepthControls
         return this with
         {
             Near = min, Far = Math.Max(min, Limit(Far, .88)), Feather = Limit(Feather, .1),
+            EdgeSmoothing = Limit(EdgeSmoothing, DefaultEdgeSmoothing),
             Focus = Limit(Focus, .3), FocusRange = Limit(FocusRange, .1),
             Radius = Limit(Radius, 22, 0, 96), FogStart = Limit(FogStart, .3), Density = Limit(Density, 1.45, 0, 5),
             FogColor = FogColor | 0xff000000, Light = Light?.Validated()
@@ -145,6 +149,12 @@ internal readonly struct SceneDepthSampler
             brush = new PixelBuffer(image);
             brushValid = true;
         }
+    }
+
+    public SceneDepthCoverage.EffectSample EvaluateCoverage(float x, float y, Func<float, float> response, bool interpolate, bool splitColor)
+    {
+        var pixel = toCoverage.MapPoint(x, y);
+        return effect.Coverage!.Evaluate(pixel.X, pixel.Y, response, (float)effect.Controls.EdgeSmoothing, interpolate, splitColor);
     }
 
     public SceneDepthCoverage.Sample Layers(float x, float y)

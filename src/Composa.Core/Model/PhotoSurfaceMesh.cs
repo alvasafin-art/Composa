@@ -7,7 +7,7 @@ namespace Composa.Model;
 /// <summary>A camera-projected artwork grid and geometric surface coverage, detached from the raster preview.</summary>
 public sealed record PhotoSurfaceMesh(SKPoint Anchor, float WorldWidth, float WorldHeight, float Roll,
     bool Planar, SKPoint[] Points, byte[] Coverage, PhotoSurfaceAtlas? Atlas = null, float VerticalCorrection = 0,
-    float ManualScale = 1, float ManualAngle = 0)
+    float ManualScale = 1, float ManualAngle = 0, int VisibilityVersion = 0)
 {
     public const int Side = 17;
     public const int Center = Side / 2;

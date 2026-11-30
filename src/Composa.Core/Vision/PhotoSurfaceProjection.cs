@@ -104,7 +104,7 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         if (visible < positions.Length * .26f) return null;
         if (!planar && !Unfold(positions, chart, alpha, inverse)) return null;
         return new(documentPoint, width, height, roll, planar, positions, alpha,
-            VerticalCorrection: verticalCorrection, ManualScale: manualScale, ManualAngle: manualAngle);
+            VerticalCorrection: verticalCorrection, ManualScale: manualScale, ManualAngle: manualAngle, VisibilityVersion: 1);
     }
 
     private bool Unfold(SKPoint[] points, SurfacePoint[] chart, byte[] coverage, SKMatrix inverse)
@@ -187,15 +187,46 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         return Ramp(1, 1.8f, deviation[19]);
     }
 
-    private byte Visibility(SKPoint pixel, Vector3 expected, Vector3 normal)
+    private byte Visibility(SKPoint pixel, Vector3 expected, Vector3 normal) =>
+        (byte)MathF.Round(255 * Ramp(-.42f, .42f, VisibilityField(pixel, expected, normal)));
+
+    // Confidence in the fitted surface is not opacity. Clipping requires a
+    // spatially supported depth contradiction, not a residual at one vertex.
+    private float VisibilityField(SKPoint pixel, Vector3 expected, Vector3 normal)
     {
-        if (!Measure(pixel, out var observed, out var n)) return 0;
-        var error = (observed.Z - expected.Z) / expected.Z;
-        // Use geometry in the expected chart, never snap text onto a nearer
-        // depth layer. A largely back-facing continuation fades at the rim.
-        var location = (1 - Ramp(.034f, .075f, MathF.Abs(error))) * Ramp(.17f, .56f, Vector3.Dot(n, normal));
-        var facing = Ramp(.035f, .22f, MathF.Abs(Vector3.Dot(n, Normalize(observed))));
-        return (byte)MathF.Round(255 * location * facing);
+        if (!(pixel.X >= 0 && pixel.Y >= 0 && pixel.X < map.Width && pixel.Y < map.Height)) return -1;
+        var cx = (int)pixel.X;
+        var cy = (int)pixel.Y;
+        var centerDepth = map.Depth[cy * map.Width + cx];
+        var plane = Vector3.Dot(normal, expected);
+        float weight = 0, exposed = 0;
+        for (var y = Math.Max(0, cy - 1); y <= Math.Min(map.Height - 1, cy + 1); y++)
+        for (var x = Math.Max(0, cx - 1); x <= Math.Min(map.Width - 1, cx + 1); x++)
+        {
+            var index = y * map.Width + x;
+            var depth = map.Depth[index];
+            var dx = x + .5f - pixel.X;
+            var dy = y + .5f - pixel.Y;
+            var importance = 1 / (.65f + dx * dx + dy * dy);
+            var ray = Ray(new SKPoint(x + .5f, y + .5f));
+            var slope = Vector3.Dot(normal, ray);
+            var predicted = MathF.Abs(slope) > .08f ? plane / slope : expected.Z;
+            var relative = (depth - predicted) / predicted;
+            var observed = Normal(index);
+            var agreement = MathF.Abs(Vector3.Dot(observed, normal));
+            // The far limit recognizes the background of a silhouette; the near
+            // limit recognizes an intervening surface even when parallel.
+            var obstruction = depth <= 0
+                ? 1
+                : Math.Max(
+                    Ramp(.085f, .133f, -relative),
+                    Ramp(.145f, .23f, relative) * Math.Max(1 - Ramp(.81f, .95f, agreement), Ramp(.14f, .22f, relative)));
+            // An isolated invalid or wildly different sample is not an edge.
+            if (centerDepth > 0 && depth <= 0) obstruction *= .73f;
+            exposed += importance * (1 - obstruction);
+            weight += importance;
+        }
+        return 2 * (exposed / weight - .49f);
     }
 
     private static float Ramp(float a, float b, float x)

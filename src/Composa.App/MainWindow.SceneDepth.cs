@@ -110,7 +110,9 @@ public sealed partial class MainWindow
                 await AnalyzeSceneDepth(workspace);
                 return;
             }
-            workspace.Status = workspace.Draft.MatchesSource ? "Depth ready. Pick a point on the canvas."
+            workspace.Status = workspace.Draft.MatchesSource
+                ? workspace.Draft.Effect?.Coverage is { IsCurrent: false }
+                    ? "Refresh depth coverage to update the saved edges." : "Depth ready. Pick a point on the canvas."
                 : "The depth source changed. Analyze it again.";
             RepaintDepth(workspace);
         }
@@ -165,7 +167,7 @@ public sealed partial class MainWindow
             if (workspace.Draft.Kind is SceneDepthKind.Fog or SceneDepthKind.RangeMask)
             {
                 coverage = document.AllLayers().Select(layer => layer.SceneDepth).Prepend(workspace.Draft.Effect)
-                    .FirstOrDefault(effect => effect?.Coverage != null && effect.Registration.SourceLayer == input.Source &&
+                    .FirstOrDefault(effect => effect?.Coverage is { IsCurrent: true } && effect.Registration.SourceLayer == input.Source &&
                         ReferenceEquals(effect.Map, analysis) && effect.Registration.SourceWidth == input.SourceWidth &&
                         effect.Registration.SourceHeight == input.SourceHeight)?.Coverage;
                 coverage ??= await input.Refine(analysis, cancellation.Token);
@@ -511,6 +513,8 @@ public sealed partial class MainWindow
                 }
             }));
         }
+        if (kind is SceneDepthKind.RangeMask or SceneDepthKind.Fog)
+            Slider("Depth edge smoothing", "DepthEdgeSmoothing", 100, s => s.EdgeSmoothing * 100, (s, value) => s with { EdgeSmoothing = value / 100 });
         Button? aim = null;
         if (kind == SceneDepthKind.SceneLight)
         {
@@ -595,7 +599,8 @@ public sealed partial class MainWindow
                 aim.IsEnabled = ready;
                 aim.Classes.Set("accent", workspace.Pointer == SceneDepthPointer.AimLight);
             }
-            analysis.Content = Locale.T(workspace.Analysis == null ? "Analyze again" : "Cancel analysis");
+            analysis.Content = Locale.T(workspace.Analysis != null ? "Cancel analysis"
+                : workspace.Draft.Effect?.Coverage is { IsCurrent: false } ? "Refresh depth coverage" : "Analyze again");
             before.IsEnabled = !workspace.Before;
             after.IsEnabled = workspace.Before;
             status.Text = Locale.T(!draft.IsCurrent ? "The document changed. Reopen the depth edit."

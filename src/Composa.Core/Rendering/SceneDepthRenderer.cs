@@ -13,6 +13,7 @@ internal static class SceneDepthRenderer
 {
     private static readonly ConditionalWeakTable<RgbProfile, FogTransfer> FogTransfers = new();
     private static readonly ConditionalWeakTable<SceneDepthControls, float[]> FogCurves = new();
+    private static readonly ConditionalWeakTable<RgbProfile, LinearRgbTransform> MatteColorTransforms = new();
     private const int DepthLevels = 4096;
 
     private sealed class FogTransfer(RgbTransfer transfer)
@@ -66,6 +67,7 @@ internal static class SceneDepthRenderer
         var fog = effect.Kind == SceneDepthKind.Fog;
         var tint = Vector3.Zero;
         FogTransfer? transfer = null;
+        LinearRgbTransform? matteColor = null;
         float[]? curve = null;
         if (fog)
         {
@@ -73,6 +75,8 @@ internal static class SceneDepthRenderer
             using var converter = new RgbColorConverter(RgbProfile.Srgb, profile);
             var converted = new SKColor(converter.Convert(settings.FogColor));
             transfer = FogTransfers.GetValue(profile, p => new(p.Transfer));
+            if (effect.Coverage is { IsCurrent: true })
+                matteColor = MatteColorTransforms.GetValue(profile, p => new(RgbProfile.Srgb, p));
             tint = new(transfer.Decode(converted.Red / 255f, 0), transfer.Decode(converted.Green / 255f, 1),
                 transfer.Decode(converted.Blue / 255f, 2));
             curve = FogCurves.GetValue(settings, settings =>
@@ -83,6 +87,7 @@ internal static class SceneDepthRenderer
                 return values;
             });
         }
+        Func<float, float> opacityAtDepth = Weight;
         Rows(input.Height, parallel, y =>
         {
             var docY = (float)(originY + (y + .5) * step);
@@ -94,35 +99,41 @@ internal static class SceneDepthRenderer
                 var weightAtDepth = DepthWeight(docX, docY);
                 if (!fog)
                 {
-                    var weight = sampler.WithBrush(docX, docY, weightAtDepth);
+                    var weight = sampler.WithBrush(docX, docY, weightAtDepth.Opacity);
                     if (weight < 1) output.Write(x, y, Mix(v, output.Read(x, y), weight));
                     continue;
                 }
-                var opacity = weightAtDepth;
+                var opacity = weightAtDepth.Opacity;
                 if (opacity <= 0) continue;
                 var straight = v.Straight;
-                float Blend(float original, float fogColor, int channel) =>
-                    transfer!.Encode(transfer.Decode(original, channel) * (1 - opacity) + fogColor * opacity, channel);
-                output.Write(x, y, new PixelValue(Blend(straight.R, tint.X, 0), Blend(straight.G, tint.Y, 1),
-                    Blend(straight.B, tint.Z, 2), v.A).Premultiplied);
+                var differential = weightAtDepth.DistantTransmission;
+                var (r, g, b) = differential > 0 && matteColor != null
+                    ? matteColor.Map(weightAtDepth.DistantColor.X, weightAtDepth.DistantColor.Y, weightAtDepth.DistantColor.Z)
+                    : default;
+                // C = aF + (1-a)B. Remove the estimated old distant
+                // contribution before adding its fogged replacement. Applying
+                // the distant weight directly to C would retain a dark fringe
+                // and tint the foreground that already shares this pixel.
+                float Blend(float original, float fogColor, double distant, int channel)
+                {
+                    var source = transfer!.Decode(original, channel);
+                    var inherited = Math.Clamp((float)distant, 0, Math.Min(differential, source));
+                    return transfer.Encode(source * (1 - opacity + differential) + fogColor * opacity - inherited, channel);
+                }
+                output.Write(x, y, new PixelValue(Blend(straight.R, tint.X, r, 0), Blend(straight.G, tint.Y, g, 1),
+                    Blend(straight.B, tint.Z, b, 2), v.A).Premultiplied);
             }
         });
 
-        float DepthWeight(float x, float y)
+        SceneDepthCoverage.EffectSample DepthWeight(float x, float y)
         {
-            if (!sampler.HasCoverage) return Weight(sampler.Depth(x, y));
-            if (step <= 1.35) return CoverageWeight(x, y);
+            if (!sampler.HasCoverage) return new(Weight(sampler.Depth(x, y)), 0, default);
+            if (step <= 1.35) return sampler.EvaluateCoverage(x, y, opacityAtDepth, interpolate: true, splitColor: fog);
             var offset = (float)(step * .25);
-            return .25f * (CoverageWeight(x - offset, y - offset) + CoverageWeight(x + offset, y - offset) +
-                CoverageWeight(x - offset, y + offset) + CoverageWeight(x + offset, y + offset));
-        }
-
-        float CoverageWeight(float x, float y)
-        {
-            var (near, far, fraction) = sampler.Layers(x, y);
-            if (fraction >= 1 || near == far) return Weight(near);
-            if (fraction <= 0) return Weight(far);
-            return Weight(near) * fraction + Weight(far) * (1 - fraction);
+            return sampler.EvaluateCoverage(x - offset, y - offset, opacityAtDepth, interpolate: false, splitColor: fog)
+                .Add(sampler.EvaluateCoverage(x + offset, y - offset, opacityAtDepth, interpolate: false, splitColor: fog))
+                .Add(sampler.EvaluateCoverage(x - offset, y + offset, opacityAtDepth, interpolate: false, splitColor: fog))
+                .Add(sampler.EvaluateCoverage(x + offset, y + offset, opacityAtDepth, interpolate: false, splitColor: fog)).Scale(.25f);
         }
 
         float Weight(float z)

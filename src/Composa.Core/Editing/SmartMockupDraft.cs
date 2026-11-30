@@ -222,6 +222,20 @@ public sealed class SmartMockupDraft
         return FitPhotoSurface(start, map, photo, photoToDocument, point, orientFromPhoto: true);
     }
 
+    public static bool PhotoMapMatches(SKBitmap photo, MoGeMap map) => MoGeDepth.Stamp(photo).Matches(map);
+
+    public State? ProposePhotoCoverage(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument)
+    {
+        if (start.Shape?.Photo is not { } old ||
+            FitPhotoSurface(start, map, photo, photoToDocument, old.Anchor) is not { Shape.Photo: { } updated } fitted ||
+            old.Atlas?.FaceCount != updated.Atlas?.FaceCount ||
+            !fitted.Artwork.Matrix.TryInvert(out var inverse)) return null;
+        var frame = start.Artwork.Matrix;
+        updated = updated.MovePoints(p => frame.MapPoint(inverse.MapPoint(p)));
+        var shape = start.Shape with { Photo = updated };
+        return MockupSurfaceMapping.Accepts(start.Artwork, shape) ? start with { Shape = shape, Geometry = map } : null;
+    }
+
     public bool ApplyPhotoSurface(State expected, State fitted)
     {
         if (!IsCurrent || Current != expected || fitted.Receiver != Current.Receiver) return false;

@@ -2492,3 +2492,9 @@ Choose the artwork to place on the photo.	Выберите рисунок для
 Manual corrections	Ручные поправки
 Artwork size · %	Размер рисунка · %
 Artwork rotation · °	Поворот рисунка · °
+Refresh surface coverage	Обновить покрытие поверхности
+Surface coverage refreshed. The artwork keeps its placement.	Покрытие обновлено. Положение рисунка сохранено.
+The saved surface could not be refreshed. The draft is unchanged.	Не удалось обновить сохранённую поверхность. Черновик сохранён без изменений.
+Refresh depth coverage	Обновить покрытие по глубине
+Refresh depth coverage to update the saved edges.	Обновите покрытие по глубине, чтобы пересчитать края.
+Depth edge smoothing	Сглаживание края

@@ -317,6 +317,7 @@ public sealed class PhotoSurfaceBoxTests
             var knownAtlas = new PhotoSurfaceAtlas(count, reference.Screen.Select(a => new SKPoint(a[0], a[1])).ToArray(),
                 reference.Texture.Select(a => new SKPoint(a[0], a[1])).ToArray(), reference.Coverage, reference.Indices, []);
             var interior = new List<object>();
+            object? coverage = null;
             if (fixedSizeFit?.Atlas is { } observed)
             {
                 using var result = Pixels.Clone(photo);
@@ -325,6 +326,7 @@ public sealed class PhotoSurfaceBoxTests
                 using (var surface = new SKCanvas(result))
                     surface.DrawImage(Pixels.ImageOf(mapped.Bitmap), mapped.Bounds.Left, mapped.Bounds.Top);
                 ImageFiles.Save(result, Path.Combine(output, $"box-{count}-faces-native-fixed-size.png"), ExportFormat.Png);
+                coverage = MeasureAtlasCoverage(photo, count, fixedSizeFit, knownAtlas, FaceAt, known, output);
                 for (var face = 0; face < 3; face++)
                 {
                     var err = new List<double>(); var lengthH = new List<double>(); var lengthV = new List<double>();
@@ -379,7 +381,7 @@ public sealed class PhotoSurfaceBoxTests
                 knownFocal = 350, mogeFocal = map.Focal, accepted = fit != null, rawSeamErrorPx = Errors(raw),
                 guidedSeamErrorPx = Errors(fit), seams = fit?.Atlas?.Seams,
                 commonPhysicalSize = new[] { fixedSize[0].GetSingle(), fixedSize[1].GetSingle() }, anchorDepthRatio = scale,
-                fixedSizeFaces = fixedSizeFit?.Atlas?.FaceCount, interior });
+                fixedSizeFaces = fixedSizeFit?.Atlas?.FaceCount, coverage, interior });
 
             static double? Median(List<double> x) => x.Count == 0 ? null : x.Order().ElementAt(x.Count / 2);
             int FaceAt(SKPoint p)
@@ -405,6 +407,128 @@ public sealed class PhotoSurfaceBoxTests
         }
         File.WriteAllText(Path.Combine(output, "box-native-moge.json"),
             JsonSerializer.Serialize(new { inferences = analyzer.InferenceCount, cases = evidence }, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static object MeasureAtlasCoverage(SKBitmap photo, int count, PhotoSurfaceMesh model, PhotoSurfaceAtlas calibrated,
+        Func<SKPoint, int> trace, (SKPoint A, SKPoint B)[] edges, string output)
+    {
+        const int samples = 8;
+        var w = photo.Width;
+        var h = photo.Height;
+        using var white = Pixels.NewColor(100, 81);
+        white.Erase(SKColors.White);
+        using var translucent = Pixels.NewColor(100, 81);
+        translucent.Erase(SKColors.White.WithAlpha(114));
+        var shape = new MockupSurfaceDetails(MockupSurfaceKind.PhotoSurface, default, default, Photo: model);
+        var mapping = new MockupSurfaceMapping(model.Corners, shape);
+        using var render = mapping.Render(white, photo.Info.Rect, false);
+        using var transparent = mapping.Render(translucent, photo.Info.Rect, false);
+        var light = new MockupIllumination(photo);
+        using var lit = mapping.RenderLit(white, photo.Info.Rect, false, light, SKMatrix.Identity, .85);
+        var sourceAlpha = IndependentCoverage(calibrated, requireHit: true);
+        var geometryAlpha = IndependentCoverage(model.Atlas!, requireHit: false);
+        using var actual = Pixels.NewColor(w, h);
+        using var expected = Pixels.NewColor(w, h);
+        var actualPixels = new SKColor[w * h];
+        var expectedPixels = new SKColor[w * h];
+        var foldCount = 0; var outlineCount = 0; var densityCount = 0; var lightChanges = 0;
+        var semiMaxError = 0; var insideStrong = 0; var exteriorLeak = 0;
+        double foldError = 0, outlineError = 0, fractionalError = 0, deficiency = 0;
+        var fractionalCount = 0;
+        for (var y = 3; y < h - 3; y++)
+        for (var x = 3; x < w - 3; x++)
+        {
+            var index = y * w + x;
+            var reference = sourceAlpha[index] / 64f;
+            var shapeOnly = geometryAlpha[index] / 64f;
+            var outputAlpha = Value(render, x, y);
+            var alpha = outputAlpha / 255f;
+            actualPixels[index] = new SKColor(outputAlpha, outputAlpha, outputAlpha);
+            var expectedByte = (byte)MathF.Round(reference * 255);
+            expectedPixels[index] = new SKColor(expectedByte, expectedByte, expectedByte);
+            if (Value(lit, x, y) != outputAlpha) lightChanges++;
+            var point = new SKPoint(x + .5f, y + .5f);
+            if (shapeOnly >= .99f)
+            {
+                densityCount++;
+                deficiency += 1 - alpha;
+                if (alpha >= .99f) insideStrong++;
+                semiMaxError = Math.Max(semiMaxError, Math.Abs(Value(transparent, x, y) - Math.Round(114 * alpha)) > 2 ? 1 : 0);
+            }
+            if (shapeOnly is > 0 and < 1)
+            {
+                fractionalError += Math.Abs(shapeOnly - alpha);
+                fractionalCount++;
+            }
+            if (reference == 1 && edges.Any(e => LineDistance(point, e.A, e.B) <= 2))
+            {
+                foldCount++;
+                foldError += 1 - alpha;
+            }
+            var inside = sourceAlpha[(y - 3) * w + x] > 0 || sourceAlpha[(y + 3) * w + x] > 0 ||
+                sourceAlpha[y * w + x - 3] > 0 || sourceAlpha[y * w + x + 3] > 0;
+            var outside = sourceAlpha[(y - 3) * w + x] < 64 || sourceAlpha[(y + 3) * w + x] < 64 ||
+                sourceAlpha[y * w + x - 3] < 64 || sourceAlpha[y * w + x + 3] < 64;
+            if (inside && outside)
+            {
+                outlineCount++;
+                outlineError += Math.Abs(reference - alpha);
+            }
+            if (alpha > .07f && trace(point) < 0 && trace(point + new SKPoint(2, 0)) < 0 &&
+                trace(point - new SKPoint(2, 0)) < 0 && trace(point + new SKPoint(0, 2)) < 0 &&
+                trace(point - new SKPoint(0, 2)) < 0) exteriorLeak++;
+        }
+        actual.Pixels = actualPixels;
+        expected.Pixels = expectedPixels;
+        ImageFiles.Save(actual, Path.Combine(output, $"box-{count}-render-alpha.png"), ExportFormat.Png);
+        ImageFiles.Save(expected, Path.Combine(output, $"box-{count}-physical-alpha.png"), ExportFormat.Png);
+        Assert.True(lightChanges == 0, "Lighting must never alter alpha.");
+        Assert.True(semiMaxError == 0, "Input alpha and geometric alpha must multiply.");
+        Assert.True(foldCount > 100 && fractionalCount > 70 && outlineCount > 300);
+        if (Environment.GetEnvironmentVariable("COMPOSA_COVERAGE_REQUIRE_CURRENT") == "1")
+        {
+            Assert.True(deficiency / densityCount < .011, $"Expected opaque visible faces, lost {deficiency / densityCount:P2}.");
+            Assert.True(fractionalError / fractionalCount < .13, "Expected an area-sampled silhouette in final rendering.");
+            Assert.True(foldError / foldCount < .065, "A fold must not reveal its receiving photo through opaque artwork.");
+        }
+        return new { samplesPerAxis = samples, foldCount, foldMeanDeficit = foldError / foldCount,
+            outlineCount, physicalOutlineMae = outlineError / outlineCount, densityCount, opaqueRatio = (double)insideStrong / densityCount,
+            visibleMeanDeficit = deficiency / densityCount, fractionalCount, meshSubpixelMae = fractionalError / fractionalCount,
+            exteriorLeak, lightChanges, semiMaxError };
+
+        byte[] IndependentCoverage(PhotoSurfaceAtlas atlas, bool requireHit)
+        {
+            var pitch = w * samples;
+            var height = h * samples;
+            var mask = new bool[pitch * height];
+            for (var i = 0; i < atlas.Triangles.Length; i += 3)
+            {
+                var a = atlas.Points[atlas.Triangles[i]];
+                var b = atlas.Points[atlas.Triangles[i + 1]];
+                var c = atlas.Points[atlas.Triangles[i + 2]];
+                var left = Math.Max(0, (int)MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X)) * samples));
+                var right = Math.Min(pitch, (int)MathF.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X)) * samples));
+                var top = Math.Max(0, (int)MathF.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)) * samples));
+                var bottom = Math.Min(height, (int)MathF.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) * samples));
+                for (var y = top; y < bottom; y++)
+                for (var x = left; x < right; x++)
+                {
+                    var k = y * pitch + x;
+                    if (mask[k]) continue;
+                    var ray = new SKPoint((x + .5f) / samples, (y + .5f) / samples);
+                    var (u, v, t) = Barycentric(ray, a, b, c);
+                    if (u >= 0 && v >= 0 && t >= 0 && (!requireHit || trace(ray) >= 0)) mask[k] = true;
+                }
+            }
+            var sum = new byte[w * h];
+            for (var y = 0; y < height; y++)
+            for (var x = 0; x < pitch; x++)
+                if (mask[y * pitch + x]) sum[y / samples * w + x / samples]++;
+            return sum;
+        }
+
+        static byte Value(WarpedPixels frame, int x, int y) => frame.Bounds.Contains(x, y)
+            ? frame.Bitmap.GetPixel(x - frame.Bounds.Left, y - frame.Bounds.Top).Alpha : (byte)0;
     }
 
     public sealed record ReferenceAtlas(float[][] Screen, float[][] Texture, byte[] Coverage, ushort[] Indices);

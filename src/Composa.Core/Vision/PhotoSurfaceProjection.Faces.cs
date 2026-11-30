@@ -104,7 +104,7 @@ internal sealed partial class PhotoSurfaceProjection
         var triangles = new List<ushort>();
         var seams = new List<SKPoint[]>();
         var present = new List<int>();
-        const int cells = 14;
+        const int cells = 26;
         for (var face = 0; face < frames.Length; face++)
         {
             var local = frames[face];
@@ -117,6 +117,8 @@ internal sealed partial class PhotoSurfaceProjection
             {
                 var cut = Clip(Rectangle(x / (float)cells, y / (float)cells, (x + 1f) / cells, (y + 1f) / cells), face);
                 if (cut.Count < 3 || Area(cut) < 1e-9f) continue;
+                cut = ClipOcclusion(cut, local, planes[face]);
+                if (cut.Count < 3 || Area(cut) < 1e-9f) continue;
                 var start = positions.Count;
                 foreach (var uv in cut)
                 {
@@ -124,7 +126,7 @@ internal sealed partial class PhotoSurfaceProjection
                     var point = Screen(world);
                     positions.Add(toDocument.MapPoint(point));
                     tex.Add(new SKPoint(uv.X, uv.Y));
-                    colors.Add(FaceVisibility(point, world));
+                    colors.Add(255);
                 }
                 for (var k = 1; k < cut.Count - 1; k++)
                 {
@@ -148,7 +150,7 @@ internal sealed partial class PhotoSurfaceProjection
             }
         }
 
-        if (present.Count < 2 || seams.Count == 0 || colors.Count(a => a > 200) < colors.Count * .35f) return null;
+        if (present.Count < 2 || seams.Count == 0 || triangles.Count == 0) return null;
         var outline = new SKPoint[Side * Side];
         var alpha = new byte[outline.Length];
         for (var y = 0; y < Side; y++)
@@ -167,16 +169,39 @@ internal sealed partial class PhotoSurfaceProjection
                 minimum = outside;
                 var mapped = Screen(world);
                 outline[index] = toDocument.MapPoint(mapped);
-                alpha[index] = FaceVisibility(mapped, world);
+                alpha[index] = Visibility(mapped, world, planes[face].Normal);
             }
         }
         var atlas = new PhotoSurfaceAtlas(present.Count, positions.ToArray(), tex.ToArray(), colors.ToArray(), triangles.ToArray(), seams.ToArray());
-        var mesh = new PhotoSurfaceMesh(documentPoint, width, height, roll, false, outline, alpha, atlas);
+        var mesh = new PhotoSurfaceMesh(documentPoint, width, height, roll, false, outline, alpha, atlas, VisibilityVersion: 1);
         return atlas.IsValid && mesh.Corners.IsValid ? mesh : null;
 
         Vector2 Metres(Vector2 uv) => new((uv.X - .5f) * width, (uv.Y - .5f) * height);
         static List<Vector2> Rectangle(float x, float y, float right, float bottom) =>
             [new(x, y), new(right, y), new(right, bottom), new(x, bottom)];
+
+        List<Vector2> ClipOcclusion(List<Vector2> input, FaceFrame frame, Face face)
+        {
+            var polygon = new List<Vector2>(input.Count + 2);
+            var previous = input[^1];
+            var before = Visible(previous);
+            foreach (var point in input)
+            {
+                var after = Visible(point);
+                if ((before > 0) != (after > 0))
+                    polygon.Add(Vector2.Lerp(previous, point, before / (before - after)));
+                if (after > 0) polygon.Add(point);
+                previous = point;
+                before = after;
+            }
+            return polygon;
+
+            float Visible(Vector2 uv)
+            {
+                var world = frame.World(Metres(uv));
+                return VisibilityField(Screen(world), world, face.Normal);
+            }
+        }
 
         List<Vector2> Clip(List<Vector2> input, int face)
         {
@@ -232,14 +257,6 @@ internal sealed partial class PhotoSurfaceProjection
         return Vector3.Dot(edge, other.Normal) > 0 ? -edge : edge;
     }
 
-    private byte FaceVisibility(SKPoint pixel, Vector3 expected)
-    {
-        if (!(pixel.X >= 0 && pixel.Y >= 0 && pixel.X < map.Width && pixel.Y < map.Height)) return 0;
-        var actual = map.Depth[(int)pixel.Y * map.Width + (int)pixel.X];
-        if (actual <= 0) return 0;
-        var difference = MathF.Abs(actual - expected.Z) / expected.Z;
-        return (byte)MathF.Round((1 - Ramp(.031f, .063f, difference)) * 255);
-    }
 
     private (Face[] Planes, int[] Parents)? FindFaces(SKPoint pixel, Vector3 origin, Vector3 normal, float width, float height)
     {

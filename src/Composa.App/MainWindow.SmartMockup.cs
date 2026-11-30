@@ -259,12 +259,15 @@ public sealed partial class MainWindow
 
     internal Task<bool> FitSmartMockupSurface(SKPoint point) => AnalyzeMockupPlacement(point, fitSurface: true);
 
-    private async Task<bool> AnalyzeMockupPlacement(SKPoint point, bool fitSurface)
+    internal Task<bool> RefreshSmartMockupCoverage() => VisibleMockup?.Draft.Current.Shape?.Photo is { } saved
+        ? AnalyzeMockupPlacement(saved.Anchor, fitSurface: true, refreshCoverage: true) : Task.FromResult(false);
+
+    private async Task<bool> AnalyzeMockupPlacement(SKPoint point, bool fitSurface, bool refreshCoverage = false)
     {
         if (VisibleMockup is not { } state || !state.Draft.IsCurrent ||
             state.Draft.Parent.Document.Find(state.Draft.Current.Receiver) is not { Pixels: { } photo } receiver ||
             !receiver.Matrix.TryInvert(out var inverse)) return false;
-        if (!MoGeDepth.Available)
+        if (!MoGeDepth.Available && !(refreshCoverage && state.Draft.Current.Geometry != null))
         {
             state.Status = "MoGe-2 is unavailable. Adjust the four corners by hand.";
             syncMockupProperties?.Invoke();
@@ -284,26 +287,32 @@ public sealed partial class MainWindow
         CancelSmartMockupAnalysis(state);
         using var cancellation = new CancellationTokenSource();
         state.Analysis = cancellation;
-        state.Tool = fitSurface ? MockupTool.PhotoSurface : MockupTool.Corners;
+        if (!refreshCoverage) state.Tool = fitSurface ? MockupTool.PhotoSurface : MockupTool.Corners;
         state.Status = "Analyzing the photo on this device…";
         RefreshSmartMockupPresentation();
         try
         {
             await Task.Yield();
             cancellation.Token.ThrowIfCancellationRequested();
-            var maps = await MockupDepthAnalyzer.Analyze(photo, cancellation.Token);
+            var savedMap = refreshCoverage && start.Geometry is { SourceSha256.Length: 64 } candidate &&
+                await Task.Run(() => SmartMockupDraft.PhotoMapMatches(photo, candidate), cancellation.Token) ? candidate : null;
+            var maps = savedMap ?? await MockupDepthAnalyzer.Analyze(photo, cancellation.Token);
             if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent ||
                 state.Draft.Current.Receiver != receiver.Id) return false;
             if (fitSurface)
             {
-                var fitted = await Task.Run(() => state.Draft.ProposePhotoSurface(start, maps, photo, photoToDocument, point), cancellation.Token);
+                var fitted = await Task.Run(() => refreshCoverage
+                    ? state.Draft.ProposePhotoCoverage(start, maps, photo, photoToDocument)
+                    : state.Draft.ProposePhotoSurface(start, maps, photo, photoToDocument, point), cancellation.Token);
                 if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent) return false;
                 if (fitted == null || !state.Draft.ApplyPhotoSurface(start, fitted))
                 {
-                    state.Status = "No continuous surface at that point. Try another point or edit the corners.";
+                    state.Status = refreshCoverage ? "The saved surface could not be refreshed. The draft is unchanged."
+                        : "No continuous surface at that point. Try another point or edit the corners.";
                     return false;
                 }
-                state.Status = "Surface fitted. Drag the round handle to follow the photo.";
+                state.Status = refreshCoverage ? "Surface coverage refreshed. The artwork keeps its placement."
+                    : "Surface fitted. Drag the round handle to follow the photo.";
                 state.Tool = MockupTool.Corners;
                 RefreshSmartMockupPresentation();
                 return true;
@@ -448,6 +457,7 @@ public sealed partial class MainWindow
         photos.Name = "MockupReceivingPhoto";
         photos.HorizontalAlignment = HorizontalAlignment.Stretch;
         var fit = ActionButton("Place on photo", "MockupFitPhotoSurface", () => SetMockupTool(state, MockupTool.PhotoSurface));
+        var refreshCoverage = ActionButton("Refresh surface coverage", "MockupRefreshCoverage", () => _ = RefreshSmartMockupCoverage());
         var plane = ActionButton("Suggest plane", "MockupSuggestPlane", () => SetMockupTool(state, MockupTool.Plane));
         var corners = ActionButton("Edit four corners", "MockupEditCorners", () => SetMockupTool(state, MockupTool.Corners));
         var categories = Enum.GetValues<MockupSurfaceKind>().Where(kind => kind != MockupSurfaceKind.PhotoSurface).ToArray();
@@ -525,7 +535,7 @@ public sealed partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             IsExpanded = draft.Current.Shape is { Kind: not MockupSurfaceKind.PhotoSurface }
         };
-        body.Children.AddRange([photos, replace, fit, photoSize, photoAngle, message, manual]);
+        body.Children.AddRange([photos, replace, fit, refreshCoverage, photoSize, photoAngle, message, manual]);
         Rule();
         Title("Occlusion");
         var hide = ActionButton("Hide with brush", "MockupHide", () => SetMockupTool(state, MockupTool.Hide));
@@ -565,6 +575,8 @@ public sealed partial class MainWindow
             light.Value = draft.Current.Light * 100;
             surface.SelectedIndex = Array.IndexOf(categories, draft.SurfaceKind);
             photoSize.IsVisible = photoAngle.IsVisible = draft.Current.Shape?.Photo != null;
+            refreshCoverage.IsVisible = draft.Current.Shape?.Photo is { VisibilityVersion: 0 };
+            refreshCoverage.IsEnabled = state.Analysis == null && (draft.Current.Geometry != null || MoGeDepth.Available);
             if (draft.Current.Shape?.Photo is { } placement)
             {
                 photoSize.Value = placement.ManualScale * 100;
