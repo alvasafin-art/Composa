@@ -195,6 +195,9 @@ public sealed class SceneSurfaceGeometryTests
             samples++;
         }
         Assert.True(fractional > 200);
+        Assert.False(IsFar(original.Depth(120.5f, 179.5f)));
+        Assert.True(Weight(coverage.At(120.5f, 179.5f)) > .80f, "The hole inside foreground must expose the known background.");
+        Assert.True(Weight(coverage.At(124.5f, 179.5f)) < .06f);
         Assert.True(newError < oldError * .80, $"Edge MAE old {oldError / samples:F4} new {newError / samples:F4}");
         var fog = new Layer { Kind = LayerKind.Adjustment, Name = "Distance Fog", SceneDepth = detail };
         doc.Layers.Add(fog);
@@ -224,9 +227,10 @@ public sealed class SceneSurfaceGeometryTests
 
         static float Ridge(float x) => 59.7f + .072f * x + 4.5f * MathF.Sin(x / 17);
         static float MainEdge(float x) => 165.2f + 8 * MathF.Sin(x / 22) + 3.8f * MathF.Sin(x / 5.3f);
-        static bool IsNear(float x, float y) => y >= MainEdge(x) ||
+        static bool IsNear(float x, float y) => (x - 120.2f) * (x - 120.2f) + (y - 179.5f) * (y - 179.5f) > 5.1f &&
+            (y >= MainEdge(x) ||
             x is > 68 and < 143 && MathF.Abs(y - (178 - (x - 70) * .53f)) < 2.2f ||
-            x is > 202 and < 258 && MathF.Abs(y - (173 - (x - 205) * .71f)) < 1.5f;
+            x is > 202 and < 258 && MathF.Abs(y - (173 - (x - 205) * .71f)) < 1.5f);
     }
 
     [Fact]

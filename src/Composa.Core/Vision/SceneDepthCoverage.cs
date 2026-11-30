@@ -102,11 +102,13 @@ public sealed class SceneDepthCoverage
             values[i] = sky[i] ? SkyBand : map.Depth[i] > 0 ? Math.Clamp((map.Depth[i] - near) / span, 0, 1) : float.NaN;
 
         var anchors = new Vector3[values.Length];
+        var hues = new Vector2[values.Length];
         for (var y = 0; y < ny; y++)
         for (var x = 0; x < nx; x++)
         {
             var p = colors.Read(Math.Min(w - 1, (int)((x + .5f) * w / nx)), Math.Min(h - 1, (int)((y + .5f) * h / ny)));
             anchors[y * nx + x] = ColorFeature(p);
+            hues[y * nx + x] = Chromaticity(p);
         }
 
         // Select a local separation only from adjacent analysis samples, never from an image gradient.
@@ -154,10 +156,12 @@ public sealed class SceneDepthCoverage
                 var a = Seeds(x, y, cut, closer: true);
                 var b = Seeds(x, y, cut, closer: false);
                 if (a.Weight > 0 && b.Weight > 0)
-                    guides[i] = new Boundary(cut, a.Color / a.Weight, b.Color / b.Weight, a.Depth / a.Weight, b.Depth / b.Weight);
+                    guides[i] = new Boundary(cut, a.Color / a.Weight, b.Color / b.Weight,
+                        a.Hue / a.Weight, b.Hue / b.Weight, a.Depth / a.Weight, b.Depth / b.Weight);
             }
         });
 
+        var (pockets, pocketSources) = FindPocketGuides(values, hues, guides, nx, ny, cancellation);
         var result = new uint[w * h];
         Parallel.For(0, h, new ParallelOptions { CancellationToken = cancellation }, y =>
         {
@@ -187,7 +191,8 @@ public sealed class SceneDepthCoverage
                 if (!guide.Exists)
                 {
                     var d = aWeight > 0 ? aDepth / aWeight : z;
-                    result[y * w + x] = Pack(d, d, 1);
+                    var (covered, depth) = Pocket();
+                    result[y * w + x] = Pack(d, covered > 0 ? depth : d, 1 - covered);
                     continue;
                 }
 
@@ -207,8 +212,45 @@ public sealed class SceneDepthCoverage
                     if (evidence > .85f && fraction < .065f) weight = 0;
                     if (evidence > .85f && fraction > .935f) weight = 1;
                 }
-                result[y * w + x] = Pack(aWeight > .001f ? aDepth / aWeight : guide.NearDepth,
-                    bWeight > .001f ? bDepth / bWeight : guide.FarDepth, weight);
+                var foreground = aWeight > .001f ? aDepth / aWeight : guide.NearDepth;
+                var background = bWeight > .001f ? bDepth / bWeight : guide.FarDepth;
+                var (recovered, distant) = Pocket();
+                var oldBackground = 1 - weight;
+                if (recovered > oldBackground)
+                {
+                    background = (background * oldBackground + distant * (recovered - oldBackground)) / recovered;
+                    weight = 1 - recovered;
+                }
+                result[y * w + x] = Pack(foreground, background, weight);
+
+                (float Coverage, float Depth) Pocket()
+                {
+                    var a = Math.Clamp(top, 0, ny - 1) * nx;
+                    var b = Math.Clamp(top + 1, 0, ny - 1) * nx;
+                    var l = Math.Clamp(left, 0, nx - 1);
+                    var r = Math.Clamp(left + 1, 0, nx - 1);
+                    var tl = pockets[a + l]; var tr = pockets[a + r]; var bl = pockets[b + l]; var br = pockets[b + r];
+                    if (tl < 0 && tr < 0 && bl < 0 && br < 0) return default;
+                    var pixel = colors.Read(x, y);
+                    if (pixel.R + pixel.G + pixel.B < .08f) return default;
+                    var hue = Chromaticity(pixel);
+                    var confidence = 0f;
+                    var depth = 0f;
+                    Candidate(tl, (1 - ux) * (1 - vy));
+                    Candidate(tr, ux * (1 - vy));
+                    Candidate(bl, (1 - ux) * vy);
+                    Candidate(br, ux * vy);
+                    return confidence > 0 ? (confidence, depth / confidence) : default;
+
+                    void Candidate(int source, float proportion)
+                    {
+                        if (source < 0) return;
+                        var seed = pocketSources[source];
+                        var contribution = proportion * PocketCoverage(hue, seed);
+                        confidence += contribution;
+                        depth += contribution * seed.FarDepth;
+                    }
+                }
 
                 void Add(int ix, int iy, float weight)
                 {
@@ -223,9 +265,10 @@ public sealed class SceneDepthCoverage
         });
         return new(w, h, result);
 
-        (Vector3 Color, float Depth, float Weight) Seeds(int x, int y, float cut, bool closer)
+        (Vector3 Color, Vector2 Hue, float Depth, float Weight) Seeds(int x, int y, float cut, bool closer)
         {
             Vector3 sum = default;
+            Vector2 hue = default;
             float z = 0, total = 0;
             for (var yy = Math.Max(0, y - 4); yy <= Math.Min(y + 4, ny - 1); yy++)
             for (var xx = Math.Max(0, x - 4); xx <= Math.Min(x + 4, nx - 1); xx++)
@@ -238,6 +281,7 @@ public sealed class SceneDepthCoverage
                 // Slightly inset colour models have less mixed aerial or silhouette colour.
                 var weight = (count >= 3 ? 1f : .18f) / (1 + (xx - x) * (xx - x) + (yy - y) * (yy - y));
                 sum += anchors[i] * weight;
+                hue += hues[i] * weight;
                 z += value * weight;
                 total += weight;
 
@@ -248,14 +292,111 @@ public sealed class SceneDepthCoverage
                     if (float.IsFinite(neighbor) && (neighbor <= cut) == closer) count++;
                 }
             }
-            return (sum, z, total);
+            return (sum, hue, z, total);
         }
     }
 
     private static Vector3 ColorFeature(PixelValue value) =>
         new(.88f * (value.R - value.G), value.G - value.B, .25f * (value.R + value.G + value.B));
 
-    private readonly record struct Boundary(float Cut, Vector3 NearColor, Vector3 FarColor, float NearDepth, float FarDepth)
+    private static Vector2 Chromaticity(PixelValue pixel)
+    {
+        var sum = MathF.Max(.09f, pixel.R + pixel.G + pixel.B);
+        return new(pixel.R / sum, pixel.B / sum);
+    }
+
+    private static float PocketCoverage(Vector2 hue, Boundary guide)
+    {
+        var far = hue - guide.FarHue;
+        var near = hue - guide.NearHue;
+        var direction = guide.NearHue - guide.FarHue;
+        var separation = direction.LengthSquared();
+        if (separation < .018f) return 0;
+        var farError = far.LengthSquared();
+        var evidence = SceneDepthSampler.Smooth(.009f, .038f, near.LengthSquared() - farError) *
+            (1 - SceneDepthSampler.Smooth(.012f, .037f, farError));
+        // Form a fractional estimate from both surfaces. At close background
+        // matches, removing the geometry's erroneous foreground assignment is
+        // more stable than matching the luminance of a dark forest opening.
+        var front = Math.Clamp(Vector2.Dot(far, direction) / separation, 0, 1);
+        return evidence * (1 - SceneDepthSampler.Smooth(.055f, .58f, front));
+    }
+
+    private static (int[] Owners, Boundary[] Sources) FindPocketGuides(float[] depths, Vector2[] color,
+        Boundary[] guides, int w, int h, CancellationToken cancellation)
+    {
+        const int maxReach = 21;
+        var owners = new int[depths.Length];
+        Array.Fill(owners, -1);
+        var sources = new Boundary[depths.Length];
+        var distance = new byte[depths.Length];
+        var queue = new Queue<int>();
+        for (var i = 0; i < guides.Length; i++)
+        {
+            if ((i & 2047) == 0) cancellation.ThrowIfCancellationRequested();
+            var guide = guides[i];
+            if (guide.FarDepth - guide.NearDepth < .061f || guide.FarDepth > 1 ||
+                guide.FarDepth < 1.55f * guide.NearDepth + .041f ||
+                !float.IsFinite(depths[i]) || depths[i] > guide.Cut || (guide.NearHue - guide.FarHue).LengthSquared() < .018f) continue;
+            sources[i] = BackgroundPlateau(i, guide);
+            owners[i] = i;
+            queue.Enqueue(i);
+        }
+        var visited = 0;
+        while (queue.TryDequeue(out var i))
+        {
+            if ((visited++ & 2047) == 0) cancellation.ThrowIfCancellationRequested();
+            if (distance[i] >= maxReach) continue;
+            var x = i % w;
+            if (x > 0) Visit(i - 1);
+            if (x + 1 < w) Visit(i + 1);
+            if (i >= w) Visit(i - w);
+            if (i < (h - 1) * w) Visit(i + w);
+
+            void Visit(int next)
+            {
+                if (owners[next] >= 0) return;
+                var source = sources[owners[i]];
+                var depth = depths[next];
+                if (!float.IsFinite(depth) || depth > source.Cut || MathF.Abs(depth - source.NearDepth) > .052f) return;
+                owners[next] = owners[i];
+                distance[next] = (byte)(distance[i] + 1);
+                queue.Enqueue(next);
+            }
+        }
+        return (owners, sources);
+
+        Boundary BackgroundPlateau(int root, Boundary guide)
+        {
+            // Small intermediate depths along a blurred model edge are poor
+            // background seeds. Find a locally consistent deeper station.
+            var cx = root % w;
+            var cy = root / w;
+            float mass = 0, totalDepth = 0;
+            Vector2 totalColor = default;
+            for (var y = Math.Max(1, cy - 9); y <= Math.Min(h - 2, cy + 9); y++)
+            for (var x = Math.Max(1, cx - 9); x <= Math.Min(w - 2, cx + 9); x++)
+            {
+                var i = y * w + x;
+                var z = depths[i];
+                if (!(z >= guide.FarDepth + .006f && z <= MathF.Min(1, guide.FarDepth + .10f)) ||
+                    Vector2.DistanceSquared(color[i], guide.FarHue) > .033f) continue;
+                if (!(Stable(i - 1) && Stable(i + 1) && Stable(i - w) && Stable(i + w))) continue;
+                var dx = x - cx; var dy = y - cy;
+                var weight = 1f / (14 + dx * dx + dy * dy);
+                mass += weight;
+                totalDepth += weight * z;
+                totalColor += weight * color[i];
+
+                bool Stable(int neighbor) => MathF.Abs(depths[neighbor] - z) < .016f;
+            }
+            return mass >= .024f ? guide with { FarDepth = totalDepth / mass,
+                FarHue = Vector2.Lerp(guide.FarHue, totalColor / mass, .63f) } : guide;
+        }
+    }
+
+    private readonly record struct Boundary(float Cut, Vector3 NearColor, Vector3 FarColor, Vector2 NearHue, Vector2 FarHue,
+        float NearDepth, float FarDepth)
     {
         public bool Exists => FarDepth > NearDepth;
     }

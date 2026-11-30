@@ -36,7 +36,7 @@ public sealed class SceneSurfaceRepairTests
         var land = Layer.Raster("Clean supplied landscape", bear);
         landscape.InsertAboveActive(land);
         var fogControls = new SceneDepthControls { FogStart = .18, Density = 2.55, FogColor = 0xffc6d5e7 };
-        var rangeControls = new SceneDepthControls { Near = .14, Far = .80, Feather = .032 };
+        var rangeControls = new SceneDepthControls { Near = .105, Far = .80, Feather = .032 };
         var fog = SceneDepthEffect.Capture(SceneDepthKind.Fog, fogControls, bearMap,
             land.Id, bear.Width, bear.Height, bear.Width, bear.Height, 0, SKMatrix.Identity);
         var mask = SceneDepthEffect.Capture(SceneDepthKind.RangeMask, rangeControls, bearMap,
@@ -80,7 +80,10 @@ public sealed class SceneSurfaceRepairTests
         var reopenedLandscape = ProjectFile.Load(strongPath);
         Assert.Equal(4.9, reopenedLandscape.Layers[^2].SceneDepth!.Controls.Density);
         if (refined)
+        {
             Assert.Same(reopenedLandscape.Layers[^2].SceneDepth!.Coverage, reopenedLandscape.Layers[^1].SceneDepth!.Coverage);
+            CheckCrown(fog.Coverage!);
+        }
 
         using var design = Pixels.NewColor(480, 260);
         using (var graphics = new SKCanvas(design))
@@ -168,6 +171,47 @@ public sealed class SceneSurfaceRepairTests
         }
         var result = new { modelRuns = analyzer.InferenceCount, bearMs, fryerMs, refineMs, fogTimes, rangeTimes, strongTimes, placements = metrics };
         File.WriteAllText(Path.Combine(output, "source-metrics.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
+
+        void CheckCrown(SceneDepthCoverage coverage)
+        {
+            using var fogExport = ImageFiles.Load(Path.Combine(output, "bear-strong-fog-full.png"));
+            using var rangeExport = ImageFiles.Load(Path.Combine(output, "bear-range-full.png"));
+            var samples = new[]
+            {
+                ("Upper gap", "opening", 638, 695), ("Inner gap", "opening", 603, 744),
+                ("Lower gap", "opening", 635, 802), ("Right middle gap", "opening", 622, 754),
+                ("Blue between the tips", "opening", 611, 641),
+                ("Dark branch", "branch", 587, 700), ("Brown branch", "branch", 613, 793),
+                ("Needle cluster in shadow", "branch", 628, 673),
+                ("Mixed border", "mixed", 618, 744), ("Open background", "background", 687, 698)
+            };
+            var observed = new List<object>();
+            foreach (var (name, kind, x, y) in samples)
+            {
+                var hold = coverage.At(x + .5f, y + .5f);
+                var source = bear.GetPixel(x, y);
+                var fogPixel = fogExport.GetPixel(x, y);
+                var rangePixel = rangeExport.GetPixel(x, y);
+                if (kind == "opening")
+                {
+                    Assert.InRange(hold.Coverage, 0, .53f);
+                    Assert.True(fogPixel.Red >= source.Red + 44, $"Too little fog in the visible background at ({x},{y}).");
+                    Assert.True(rangePixel.Blue >= source.Blue + 15, $"The depth range missed the opening at ({x},{y}).");
+                }
+                if (kind == "branch")
+                {
+                    Assert.Equal(source, fogPixel);
+                    Assert.Equal(source, rangePixel);
+                }
+                if (kind == "mixed") Assert.InRange(hold.Coverage, .18f, .85f);
+                observed.Add(new { name, kind, x, y, near = hold.Near, far = hold.Far, frontCoverage = hold.Coverage,
+                    source = Channels(source), fog = Channels(fogPixel), range = Channels(rangePixel) });
+            }
+            File.WriteAllText(Path.Combine(output, "crown-samples.json"),
+                JsonSerializer.Serialize(observed, new JsonSerializerOptions { WriteIndented = true }));
+
+            static int[] Channels(SKColor color) => [color.Red, color.Green, color.Blue];
+        }
 
         MockupQuad OnePlaneAtSameSize(MoGeMap measured, PhotoSurfaceMesh fitted)
         {
