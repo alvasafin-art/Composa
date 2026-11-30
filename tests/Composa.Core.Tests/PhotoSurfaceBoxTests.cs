@@ -210,7 +210,11 @@ public sealed class PhotoSurfaceBoxTests
                 physicalEdges = trueEdges.Select(edge => new[] {new[] {edge.A.X,edge.A.Y},new[] {edge.B.X,edge.B.Y}}),
                 fixedWorldSize = new[] {fitted.WorldWidth,fitted.WorldHeight},
                 resizedWorldSize = new[] {moved.WorldWidth,moved.WorldHeight},
-                movedAnchor = new[] {moved.Anchor.X,moved.Anchor.Y}, angleChange, manualAngle = moved.ManualAngle },
+                movedAnchor = new[] {moved.Anchor.X,moved.Anchor.Y}, angleChange, manualAngle = moved.ManualAngle,
+                camera = new { center = new[] {center.X,center.Y,center.Z}, half=new[] {size.X,size.Y,size.Z},
+                    rotation=new[] {rotation.X,rotation.Y,rotation.Z,rotation.W}, anchorDepth=Probe(anchor.X,anchor.Y).Z },
+                referenceAtlas = new ReferenceAtlas(atlas.Points.Select(p => new[] {p.X,p.Y}).ToArray(),
+                    atlas.UV.Select(p => new[] {p.X,p.Y}).ToArray(), atlas.Coverage, atlas.Triangles) },
                 new JsonSerializerOptions { WriteIndented = true }));
         }
 
@@ -287,12 +291,136 @@ public sealed class PhotoSurfaceBoxTests
                     ImageFiles.Save(result, Path.Combine(output, $"box-{count}-faces-native-moge.png"), ExportFormat.Png);
                 }
             }
+            var truth = input.RootElement.GetProperty("camera");
+            var rotation = new Quaternion(truth.GetProperty("rotation")[0].GetSingle(), truth.GetProperty("rotation")[1].GetSingle(),
+                truth.GetProperty("rotation")[2].GetSingle(), truth.GetProperty("rotation")[3].GetSingle());
+            Vector3 Vec(string key)
+            {
+                var a = truth.GetProperty(key);
+                return new Vector3(a[0].GetSingle(), a[1].GetSingle(), a[2].GetSingle());
+            }
+            var center = Vec("center");
+            var half = Vec("half");
+            var origin = Vector3.Transform(-center, Quaternion.Conjugate(rotation));
+            var actualDepth = truth.GetProperty("anchorDepth").GetSingle();
+            var estimatedDepth = map.Depth[(int)(anchor.Y * map.Height / photo.Height) * map.Width +
+                (int)(anchor.X * map.Width / photo.Width)];
+            var scale = actualDepth / estimatedDepth;
+            var metricMap = new MoGeMap(map.Width, map.Height, map.Focal, map.Depth.Select(z => z * scale).ToArray(), map.Normal);
+            var fixedSize = input.RootElement.GetProperty("fixedWorldSize");
+            var fixedSizeFit = fit == null ? null : new PhotoSurfaceProjection(metricMap, SKMatrix.Identity, photo.Width, photo.Height)
+                .Fit(anchor, 0, 1, fit with { WorldWidth = fixedSize[0].GetSingle(), WorldHeight = fixedSize[1].GetSingle(),
+                    ManualAngle = 0, Roll = 0 }, MoGeDepth.PrepareInput(photo).Pixels);
+
+            var reference = JsonSerializer.Deserialize<ReferenceAtlas>(
+                input.RootElement.GetProperty("referenceAtlas").GetRawText())!;
+            var knownAtlas = new PhotoSurfaceAtlas(count, reference.Screen.Select(a => new SKPoint(a[0], a[1])).ToArray(),
+                reference.Texture.Select(a => new SKPoint(a[0], a[1])).ToArray(), reference.Coverage, reference.Indices, []);
+            var interior = new List<object>();
+            if (fixedSizeFit?.Atlas is { } observed)
+            {
+                using var result = Pixels.Clone(photo);
+                var recipe = new MockupSurfaceDetails(MockupSurfaceKind.PhotoSurface, default, default, Photo: fixedSizeFit);
+                using (var mapped = new MockupSurfaceMapping(fixedSizeFit.Corners, recipe).Render(art, photo.Info.Rect, false))
+                using (var surface = new SKCanvas(result))
+                    surface.DrawImage(Pixels.ImageOf(mapped.Bitmap), mapped.Bounds.Left, mapped.Bounds.Top);
+                ImageFiles.Save(result, Path.Combine(output, $"box-{count}-faces-native-fixed-size.png"), ExportFormat.Png);
+                for (var face = 0; face < 3; face++)
+                {
+                    var err = new List<double>(); var lengthH = new List<double>(); var lengthV = new List<double>();
+                    var angleH = new List<double>(); var angleV = new List<double>();
+                    var onFace = 0; var siteCount = 0; var pixels = 0;
+                    for (var y = 1; y < photo.Height - 1; y++)
+                    for (var x = 1; x < photo.Width - 1; x++)
+                        if (FaceAt(new SKPoint(x + .5f, y + .5f)) == face && result.GetPixel(x, y) != photo.GetPixel(x, y)) pixels++;
+                    for (var j = 2; j < 39; j++)
+                    for (var i = 2; i < 39; i++)
+                    {
+                        var site = new SKPoint(i / 40f, j / 40f);
+                        var h = site + new SKPoint(.019f, 0); var v = site + new SKPoint(0, .019f);
+                        if (Projection(knownAtlas, site) is not { } expectedPoint || Projection(knownAtlas, h) is not { } expectedH ||
+                            Projection(knownAtlas, v) is not { } expectedV || FaceAt(expectedPoint) != face ||
+                            FaceAt(expectedH) != face || FaceAt(expectedV) != face || known.Any(e =>
+                                LineDistance(expectedPoint, e.Item1, e.Item2) < 2)) continue;
+                        siteCount++;
+                        if (Projection(observed, site) is not { } pos || Projection(observed, h) is not { } posH ||
+                            Projection(observed, v) is not { } posV) continue;
+                        if (FaceAt(pos) == face) onFace++;
+                        err.Add(SKPoint.Distance(pos, expectedPoint));
+                        Add(expectedH - expectedPoint, posH - pos, angleH, lengthH);
+                        Add(expectedV - expectedPoint, posV - pos, angleV, lengthV);
+                        static void Add(SKPoint exact, SKPoint actual, List<double> angle, List<double> length)
+                        {
+                            if (exact.Length < .1f || actual.Length < .1f) return;
+                            var cross = exact.X * actual.Y - exact.Y * actual.X;
+                            var dot = exact.X * actual.X + exact.Y * actual.Y;
+                            angle.Add(Math.Abs(Math.Atan2(cross, dot) * 180 / Math.PI));
+                            length.Add(actual.Length / exact.Length);
+                        }
+                    }
+                    if (siteCount == 0) continue;
+                    var rms = err.Count == 0 ? double.PositiveInfinity : Math.Sqrt(err.Average(v => v * v));
+                    var hAngle = Median(angleH) ?? 180; var vAngle = Median(angleV) ?? 180;
+                    var hRatio = Median(lengthH) ?? 0; var vRatio = Median(lengthV) ?? 0;
+                    Assert.InRange(rms, 0, 7.3);
+                    Assert.InRange(hAngle, 0, 4.1); Assert.InRange(vAngle, 0, 4.1);
+                    Assert.InRange(hRatio, .84, 1.19); Assert.InRange(vRatio, .84, 1.19);
+                    Assert.True(onFace >= siteCount * .69, $"The calibrated face {face} did not retain enough of its UV interior.");
+                    Assert.True(pixels > 500, $"The final raster does not show the artwork on face {face}.");
+                    interior.Add(new { face, top = face == 1, expectedSites = siteCount, samples = err.Count, sameFace = onFace, artworkPixels = pixels,
+                        rmsPx = rms, horizontalAngleMedian = hAngle, verticalAngleMedian = vAngle,
+                        horizontalLengthRatio = hRatio, verticalLengthRatio = vRatio });
+                }
+            }
+            Assert.Equal(count, fit?.Atlas?.FaceCount);
+            Assert.Equal(count, fixedSizeFit?.Atlas?.FaceCount);
+            Assert.Equal(count, interior.Count);
             evidence.Add(new { expected = count, detected = fit?.Atlas?.FaceCount ?? (fit == null ? 0 : 1),
                 knownFocal = 350, mogeFocal = map.Focal, accepted = fit != null, rawSeamErrorPx = Errors(raw),
-                guidedSeamErrorPx = Errors(fit), seams = fit?.Atlas?.Seams });
+                guidedSeamErrorPx = Errors(fit), seams = fit?.Atlas?.Seams,
+                commonPhysicalSize = new[] { fixedSize[0].GetSingle(), fixedSize[1].GetSingle() }, anchorDepthRatio = scale,
+                fixedSizeFaces = fixedSizeFit?.Atlas?.FaceCount, interior });
+
+            static double? Median(List<double> x) => x.Count == 0 ? null : x.Order().ElementAt(x.Count / 2);
+            int FaceAt(SKPoint p)
+            {
+                var ray = Vector3.Transform(new Vector3((p.X - photo.Width * .5f) / 350, (p.Y - photo.Height * .5f) / 350, 1),
+                    Quaternion.Conjugate(rotation));
+                var result = -1; float near = 0, far = float.PositiveInfinity;
+                for (var i = 0; i < 3; i++)
+                {
+                    if (MathF.Abs(ray[i]) < 1e-7f)
+                    {
+                        if (MathF.Abs(origin[i]) > half[i]) return -1;
+                        continue;
+                    }
+                    var lo = (-half[i] - origin[i]) / ray[i]; var hi = (half[i] - origin[i]) / ray[i];
+                    if (lo > hi) (lo, hi) = (hi, lo);
+                    if (lo > near) { near = lo; result = i; }
+                    far = MathF.Min(far, hi);
+                    if (far < near) return -1;
+                }
+                return result;
+            }
         }
         File.WriteAllText(Path.Combine(output, "box-native-moge.json"),
             JsonSerializer.Serialize(new { inferences = analyzer.InferenceCount, cases = evidence }, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    public sealed record ReferenceAtlas(float[][] Screen, float[][] Texture, byte[] Coverage, ushort[] Indices);
+
+    private static SKPoint? Projection(PhotoSurfaceAtlas atlas, SKPoint uv)
+    {
+        for (var i = 0; i < atlas.Triangles.Length; i += 3)
+        {
+            var a = atlas.Triangles[i]; var b = atlas.Triangles[i + 1]; var c = atlas.Triangles[i + 2];
+            var (u, v, t) = Barycentric(uv, atlas.UV[a], atlas.UV[b], atlas.UV[c]);
+            if (!(u >= -.0001f && v >= -.0001f && t >= -.0001f)) continue;
+            if (u*atlas.Coverage[a] + v*atlas.Coverage[b] + t*atlas.Coverage[c] < 150) return null;
+            return new(atlas.Points[a].X*u + atlas.Points[b].X*v + atlas.Points[c].X*t,
+                atlas.Points[a].Y*u + atlas.Points[b].Y*v + atlas.Points[c].Y*t);
+        }
+        return null;
     }
 
     private static float LineDistance(SKPoint p, SKPoint a, SKPoint b)

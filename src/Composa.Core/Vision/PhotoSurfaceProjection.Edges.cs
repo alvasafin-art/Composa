@@ -39,7 +39,84 @@ internal sealed partial class PhotoSurfaceProjection
             var offset = -1 / value.Length();
             faces[i] = new(value * offset, offset);
         }
+        RectifyCorner(faces, equations, center, width);
         return equations.Count;
+    }
+
+    private void RectifyCorner(Face[] faces, List<(int A, int B, Vector3 Normal)> equations, SKPoint center, float width)
+    {
+        if (faces.Length != 3 || equations.Count != 3) return;
+        var measured = faces.Select(f => f.Normal).ToArray();
+        if (MathF.Abs(Vector3.Dot(measured[0], measured[1])) > .55f ||
+            MathF.Abs(Vector3.Dot(measured[0], measured[2])) > .55f ||
+            MathF.Abs(Vector3.Dot(measured[1], measured[2])) > .55f) return;
+
+        // Three supported crease lines of a box constrain the vanishing
+        // directions of the three perpendicular faces. Correct their common
+        // orientation, which pairwise seam alignment alone cannot determine.
+        var lines = new Vector3[3];
+        foreach (var (a, b, normal) in equations) lines[3 - a - b] = normal;
+        var n0 = measured[0];
+        var n1 = Normalize(measured[1] - measured[0] * Vector3.Dot(measured[1], measured[0]));
+        var n2 = Normalize(Vector3.Cross(n0, n1));
+        if (Vector3.Dot(n2, measured[2]) < 0) n2 = -n2;
+        var axes = new[] { n0, n1, n2 };
+        for (var step = 0; step < 28; step++)
+        {
+            var rowX = new Vector3(.003f, 0, 0);
+            var rowY = new Vector3(0, .003f, 0);
+            var rowZ = new Vector3(0, 0, .003f);
+            var rhs = Vector3.Zero;
+            for (var i = 0; i < 3; i++)
+            {
+                Accumulate(lines[i], axes[i], 0, 1);
+                for (var axis = 0; axis < 3; axis++)
+                {
+                    var basis = axis == 0 ? Vector3.UnitX : axis == 1 ? Vector3.UnitY : Vector3.UnitZ;
+                    Accumulate(basis, axes[i], measured[i][axis], .007f);
+                }
+            }
+            var determinant = Vector3.Dot(rowX, Vector3.Cross(rowY, rowZ));
+            if (MathF.Abs(determinant) < 1e-10f) return;
+            var turn = new Vector3(Vector3.Dot(rhs, Vector3.Cross(rowY, rowZ)),
+                Vector3.Dot(rowX, Vector3.Cross(rhs, rowZ)),
+                Vector3.Dot(rowX, Vector3.Cross(rowY, rhs))) / determinant;
+            var angle = turn.Length();
+            if (angle < 1e-5f) break;
+            var rotation = Quaternion.CreateFromAxisAngle(turn / angle, MathF.Min(.20f, angle));
+            for (var i = 0; i < 3; i++) axes[i] = Vector3.Transform(axes[i], rotation);
+
+            void Accumulate(Vector3 target, Vector3 n, float expected, float weight)
+            {
+                var j = Vector3.Cross(n, target);
+                var r = Vector3.Dot(n, target) - expected;
+                rowX += j * (j.X * weight);
+                rowY += j * (j.Y * weight);
+                rowZ += j * (j.Z * weight);
+                rhs -= j * (r * weight);
+            }
+        }
+
+        if (axes.Where((n, i) => Vector3.Dot(n, measured[i]) < .77f ||
+            MathF.Abs(Vector3.Dot(n, lines[i])) > .026f).Any()) return;
+        float xx = 0, xy = 0, yy = 0, bx = 0, by = 0;
+        foreach (var line in lines)
+        {
+            xx += line.X * line.X; xy += line.X * line.Y; yy += line.Y * line.Y;
+            bx -= line.X * line.Z; by -= line.Y * line.Z;
+        }
+        var det = xx * yy - xy * xy;
+        if (det < .0001f) return;
+        var junctionRay = new Vector3((bx * yy - by * xy) / det, (by * xx - bx * xy) / det, 1);
+        if (SKPoint.Distance(Screen(junctionRay), center) > width * .87f) return;
+        var centerRay = Ray(center);
+        var expectedDepth = faces[0].Offset / Vector3.Dot(faces[0].Normal, centerRay);
+        var denominator = Vector3.Dot(axes[0], junctionRay);
+        if (MathF.Abs(denominator) < .05f || expectedDepth <= 0) return;
+        var depth = expectedDepth * Vector3.Dot(axes[0], centerRay) / denominator;
+        if (!(depth > expectedDepth * .62f && depth < expectedDepth * 1.48f)) return;
+        var junction = junctionRay * depth;
+        for (var i = 0; i < 3; i++) faces[i] = new(axes[i], Vector3.Dot(axes[i], junction));
     }
 
     // The learned plane boundary limits the area searched in RGB. Inverse

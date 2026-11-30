@@ -52,7 +52,11 @@ internal sealed partial class PhotoSurfaceProjection
         // fitted primary plane so the chart still starts exactly under the pointer.
         var ray = Ray(pixel);
         origin = ray * (first.Offset / Vector3.Dot(first.Normal, ray));
-        h = Normalize(h - first.Normal * Vector3.Dot(h, first.Normal));
+        var oldHorizontal = Normalize(Vector3.UnitX - normal * Vector3.Dot(normal, Vector3.UnitX));
+        var oldVertical = Down(normal, oldHorizontal);
+        var horizontal = Normalize(Vector3.UnitX - first.Normal * first.Normal.X);
+        var vertical = Down(first.Normal, horizontal);
+        h = Normalize(horizontal * Vector3.Dot(h, oldHorizontal) + vertical * Vector3.Dot(h, oldVertical));
         v = Down(first.Normal, h);
         var root = new FaceFrame(origin, h, v);
         var frames = new FaceFrame[planes.Length];
