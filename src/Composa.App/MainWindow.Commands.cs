@@ -197,6 +197,7 @@ public sealed partial class MainWindow
             Item("Generative Expand", () => ChooseAiOperation(AiTaskKind.GenerativeExpand), enabled: () => CanRunAi(AiTaskKind.GenerativeExpand)),
             Item("Change Background…", () => ChooseAiOperation(AiTaskKind.ChangeBackground), enabled: () => CanRunAi(AiTaskKind.ChangeBackground), viewOnly: true),
             Item("Harmonize…", () => ChooseAiOperation(AiTaskKind.Harmonize), enabled: () => CanRunAi(AiTaskKind.Harmonize), viewOnly: true),
+            Item("Geometric Harmonize…", () => StartGeometricHarmonize(), enabled: () => SceneGeometryChannel.Enabled && CanStartHarmonize, viewOnly: true),
             Item("Relight…", () => ChooseAiOperation(AiTaskKind.Relight), enabled: () => CanRunAi(AiTaskKind.Relight)),
             Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => CanRunAi(AiTaskKind.Upscale)),
             Item("Object Selection", () => ChooseAiOperation(AiTaskKind.ObjectSelection), enabled: () => CanRunAi(AiTaskKind.ObjectSelection)),
@@ -491,6 +492,11 @@ public sealed partial class MainWindow
     {
         if (Content is Control { IsEnabled: false }) return;
         if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (VisibleHarmonize != null && !command.ViewOnly && command.Title != "Close Project")
+        {
+            ShowNote("Apply or cancel the shadow draft first.");
+            return;
+        }
         if (VisibleCamera != null && !command.ViewOnly && command.Title != "Close Project")
         {
             ShowNote("Apply or cancel the camera edit to edit the document.");

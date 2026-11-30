@@ -519,6 +519,8 @@ public sealed partial class Layer
     public SmartObjectSource? SmartObject { get; set; }
     public SmartMockupSettings? SmartMockup { get; set; }
     public SceneDepthEffect? SceneDepth { get; set; }
+    public GeometryHarmonizeSettings? GeometryHarmonize { get; set; }
+    public Guid? ShadowOwner { get; set; }
     public bool IsSmartObject => SmartObject != null;
     /// <summary>Stroke, shadows and overlay drawn around the pixels; null when the layer has none.</summary>
     public LayerEffects? Effects { get; set; }
@@ -652,7 +654,7 @@ public sealed partial class Layer
             Adjustment = Adjustment, Shape = Shape, Text = Text, SmartObject = SmartObject, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
             AutoLayout = AutoLayout, AutoLayoutItem = AutoLayoutItem, LayoutFrame = LayoutFrame,
             SharedTextStyle = SharedTextStyle, SharedAppearanceStyle = SharedAppearanceStyle,
-            SmartMockup = SmartMockup, SceneDepth = SceneDepth, FilterSource = FilterSource, SmartFilters = SmartFilters, FilterPaddingX = FilterPaddingX, FilterPaddingY = FilterPaddingY,
+            SmartMockup = SmartMockup, SceneDepth = SceneDepth, GeometryHarmonize = GeometryHarmonize, ShadowOwner = ShadowOwner, FilterSource = FilterSource, SmartFilters = SmartFilters, FilterPaddingX = FilterPaddingX, FilterPaddingY = FilterPaddingY,
             filterMaskCache = filterMaskCache, SmartFilterMaskPlacement = SmartFilterMaskPlacement,
             SmartFilterMask = SmartFilterMask, SmartFilterMaskEnabled = SmartFilterMaskEnabled, SmartFilterMaskDefault = SmartFilterMaskDefault,
             SmartFilterMaskX = SmartFilterMaskX, SmartFilterMaskY = SmartFilterMaskY,

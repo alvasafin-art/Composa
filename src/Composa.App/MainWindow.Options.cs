@@ -41,6 +41,7 @@ public sealed partial class MainWindow
     {
         syncMockupProperties = null;
         syncDepthProperties = null;
+        syncHarmonize = null;
         syncCameraProperties = null;
         syncCameraToolbar = null;
         refreshOptions = null;
@@ -61,6 +62,7 @@ public sealed partial class MainWindow
         var propertiesPanel = dock.Section("Properties");
         var inspectorHeight = optionsLayoutInspector switch
         {
+            _ when VisibleHarmonize != null => 530,
             _ when VisibleCamera != null => 550,
             _ when VisibleDepthEdit != null => 502,
             _ when VisibleMockup != null => 460,
@@ -80,6 +82,13 @@ public sealed partial class MainWindow
         StackPanel? appearance = null;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
+        if (VisibleHarmonize is { } shadow)
+        {
+            BuildHarmonizeToolbar(row, shadow);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
         if (VisibleCamera is { } camera)
         {
             BuildCameraToolbar(row, camera);

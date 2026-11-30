@@ -30,7 +30,8 @@ public static class ProjectFile
     /// Version 17 retains auto layout groups, item sizing and image frames. Version 18 stores shared layer styles.
     /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
     /// </summary>
-    public const int Version = 20;
+    public const int Version = 21;
+    private const int VersionWithCamera = 20;
     private const int VersionWithDepth = 19;
     private const int VersionWithoutEmbeddedDepth = 18;
 
@@ -93,6 +94,8 @@ public static class ProjectFile
         public WarpMesh? Warp { get; set; }
         public SmartMockupSettings? SmartMockup { get; set; }
         public DepthRecord? SceneDepth { get; set; }
+        public GeometryHarmonizeSettings? GeometryHarmonize { get; set; }
+        public Guid? ShadowOwner { get; set; }
         public string? ImageFile { get; set; }
         public string? MaskFile { get; set; }
         public bool MaskLinked { get; set; } = true;
@@ -265,6 +268,7 @@ public static class ProjectFile
             Transform = layer.Pixels != null ? layer.Transform : null,
             Warp = layer.Warp,
             SmartMockup = layer.SmartMockup,
+            GeometryHarmonize = layer.GeometryHarmonize, ShadowOwner = layer.ShadowOwner,
             SceneDepth = layer.SceneDepth is { } depth ? new DepthRecord(depth.Kind, depth.Controls, depth.Registration,
                 StoreDepth(depth.Map), depth.Brush == null ? null : Store(depth.Brush, $"{written.Count}.depth-brush.png"),
                 depth.BrushPlacement) : null,
@@ -292,6 +296,7 @@ public static class ProjectFile
         };
 
         var hasCamera = false;
+        var hasGeometricHarmonize = false;
         CameraRecord? RecordCamera(SceneCameraEffect? effect)
         {
             if (effect == null) return null;
@@ -302,8 +307,11 @@ public static class ProjectFile
                 effect.Fill is { } fill ? Store(fill, $"{written.Count}.camera-fill.png") : null);
         }
 
-        Manifest RecordDocument(Document value) => new()
+        Manifest RecordDocument(Document value)
         {
+            hasGeometricHarmonize |= value.AllLayers().Any(layer => layer.GeometryHarmonize != null);
+            return new()
+            {
             Width = value.Width, Height = value.Height, Resolution = value.Resolution,
             CanvasColorMode = value.ColorMode == CanvasColorMode.CMYK ? value.ColorMode : null,
             CanvasLayout = value.Layout != CanvasLayout.Empty ? value.Layout : null,
@@ -316,9 +324,11 @@ public static class ProjectFile
             Guides = value.Guides.Count > 0 ? value.Guides.ToList() : null,
             AlphaChannels = value.AlphaChannels.Count == 0 ? null : value.AlphaChannels.ToDictionary(p => p.Key, p => Store(p.Value, $"{written.Count}.channel.png"))
         };
+        }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasCamera) manifest.Version = Version;
+        if (hasGeometricHarmonize) manifest.Version = Version;
+        else if (hasCamera) manifest.Version = VersionWithCamera;
         else if (maps.Count > 0) manifest.Version = VersionWithDepth;
         using var manifestStream = Entry("manifest.json").Open();
         JsonSerializer.Serialize(manifestStream, manifest, Json);
@@ -487,6 +497,8 @@ public static class ProjectFile
                 if (record.Effects is { } effects && !effects.IsEmpty) layer.Effects = effects.Clamped();
             }
             else if (record.Kind == LayerKind.Raster) throw new InvalidDataException($"Layer \"{record.Name}\" has no image.");
+            if (record.GeometryHarmonize is { IsValid: true } lighting) layer.GeometryHarmonize = lighting.Validated();
+            layer.ShadowOwner = record.ShadowOwner;
             if (record.SceneDepth is { } recordedDepth)
             {
                 if (!layer.IsAdjustment || !Enum.IsDefined(recordedDepth.Kind) || !recordedDepth.Registration.IsValid ||

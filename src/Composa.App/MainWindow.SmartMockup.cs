@@ -40,7 +40,7 @@ public sealed partial class MainWindow
     private static IEnumerable<Layer> MockupReceivers(EditorSession target) =>
         target.Document.AllLayers().Where(layer => SmartMockupDraft.CanReceive(layer) && target.Document.IsEffectivelyVisible(layer));
 
-    private bool CanStartSmartMockup => VisibleCamera == null && VisibleDepthEdit == null && session is { IsEditingChannel: false } s
+    private bool CanStartSmartMockup => VisibleHarmonize == null && VisibleCamera == null && VisibleDepthEdit == null && session is { IsEditingChannel: false } s
         && (VisibleMockup != null || MockupReceivers(s).Any());
 
     internal SmartMockupDraft? StartSmartMockup(Layer? layer = null, bool fromPhoto = false)

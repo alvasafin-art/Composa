@@ -47,6 +47,11 @@ public sealed partial class CanvasView
         var phase = antsPhase;
 
         CaptureGuidesAndGrid(steps, view, hair);
+        if (geometryHarmonize != null)
+        {
+            CaptureHarmonizeOverlay(steps, view, hair);
+            return canvas => { foreach (var step in steps) step(canvas); };
+        }
         if (cameraPose != null)
         {
             CaptureCameraOverlay(steps, view, hair);

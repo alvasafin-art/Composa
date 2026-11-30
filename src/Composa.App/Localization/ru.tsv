@@ -2410,3 +2410,28 @@ Missing coverage appears after rendering.	Доля пропусков появи
 Missing coverage · {0:P1} of the frame	Пропуски · {0:P1} кадра
 Export missing areas mask	Сохранить маску пропусков
 Exported the missing areas mask.	Маска пропусков сохранена.
+Geometric Harmonize…	Геометрический Harmonize…
+Geometric Harmonize	Геометрический Harmonize
+Shadow end	Конец тени
+Receiving surface	Поверхность
+Suggest a plane	Подсказать плоскость
+Mark four corners	Отметить четыре угла
+First contact	Первая точка контакта
+Second contact	Вторая точка контакта
+Light position	Положение источника
+Contact points and source	Контакт и источник
+Cast length · %	Длина падающей тени · %
+Strength · %	Сила · %
+Softness · px	Мягкость · px
+Linked Draft	Связанный черновик
+Receiver plane set.	Плоскость задана.
+The four corners must form a convex plane.	Углы должны образовывать выпуклый четырёхугольник.
+Receiver corners · {0}/4	Отмечено углов · {0}/4
+No stable plane here. Mark the four corners.	Не удалось оценить плоскость. Отметьте четыре угла.
+Mark the four corners in order, from the upper left.	Отметьте четыре угла по порядку, начиная с левого верхнего.
+Drag the marks on the canvas.	Перетаскивайте ручки на холсте.
+Apply or cancel the shadow draft first.	Примените или отмените черновик теней.
+Rendering the shadows…	Расчёт теней…
+Within face and layer mask	В пределах грани и маски слоя
+Continuous plane	Продолжить плоскость
+Apply the shadow draft before closing?	Применить черновик теней перед закрытием?

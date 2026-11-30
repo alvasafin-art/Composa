@@ -325,6 +325,22 @@ public static partial class DocumentRenderer
         return Pixels.Clone(tile.Bitmap);
     }
 
+    internal static SKBitmap RenderCoverage(Document document, Layer layer, SKRectI area, SKSizeI size, float scale)
+    {
+        // Render the layer in isolation so only its own masks and transparency receive the shadow.
+        var isolated = layer.Clone();
+        isolated.Effects = null;
+        isolated.Blend = BlendMode.Normal;
+        isolated.BlendIf = new();
+        using var tile = new Tile(SKRectI.Create(size.Width, size.Height), new RenderView(scale, new SKPoint(area.Left, area.Top)),
+            depth: document.WorkingDepth, profile: document.Profile);
+        RenderNodes([isolated], tile, null);
+        var mask = Pixels.NewMask(size.Width, size.Height);
+        using var canvas = new SKCanvas(mask);
+        canvas.DrawImage(Pixels.ImageOf(tile.Bitmap), 0, 0);
+        return mask;
+    }
+
     private static Layer Resolve(Layer layer, RenderOptions? options) =>
         options?.Overrides != null && options.Overrides.TryGetValue(layer.Id, out var replacement) ? replacement : layer;
 

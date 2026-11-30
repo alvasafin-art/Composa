@@ -229,6 +229,10 @@ public sealed partial class MainWindow : Window
             else FitSmartMockupDock();
         };
         canvas.DepthPicked = PickDepth;
+        canvas.HarmonizePoint = HarmonizeClicked;
+        canvas.HarmonizeRestore = value => ChangeHarmonize(value);
+        canvas.HarmonizeFinished = apply => { if (VisibleHarmonize is { } state) _ = FinishHarmonize(state, apply); };
+        canvas.HarmonizeSettled = () => { if (VisibleHarmonize is { } state) QueueHarmonize(state, true); };
         canvas.CameraPoint = SetCameraPoint;
         canvas.CameraChanged = ChangeCameraPose;
         canvas.CameraGestureChanged = ChangeCameraGesture;
@@ -490,6 +494,11 @@ public sealed partial class MainWindow : Window
                 previousDepth.Status = "Depth analysis canceled.";
             }
         }
+        if (session != next && HarmonizeFor(session) is { } shadow)
+        {
+            session?.ShowMockupViewport(null);
+            if (HarmonizeFor(next) != shadow) shadow.Analysis?.Cancel();
+        }
         if (session != next && CameraFor(session) is { } previousCamera) StopCameraWork(previousCamera);
         session = next;
         TrackAiEditorInput(null);
@@ -511,6 +520,7 @@ public sealed partial class MainWindow : Window
         RefreshSmartMockupPresentation();
         RefreshDepthPresentation();
         RefreshCameraPresentation();
+        RefreshHarmonize();
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Switch tab panels", panelsStart);
 #endif
@@ -672,6 +682,11 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CloseSession(EditorSession item)
     {
         if (!sessions.Contains(item)) return true;
+        if (HarmonizeFor(item) is { } shadow)
+        {
+            if (shadow.Linked == item) { shadow.Linked = null; if (session == item) SetSession(shadow.Draft.Parent); }
+            else if (!await CloseHarmonize(shadow)) return false;
+        }
         if (CameraFor(item) is { } camera && !await ReviewCameraClose(camera)) return false;
         if (DepthFor(item) is { } depth && !await ReviewDepthClose(depth)) return false;
         if (depthMaskClipboard is { } clipboard && clipboard.Owner == item) depthMaskClipboard = null;
@@ -804,6 +819,20 @@ public sealed partial class MainWindow : Window
         {
             e.Cancel = true; automationCancellation?.Cancel();
             ShowProblem("Stop the running script before closing the editor."); return;
+        }
+        if (geometricHarmonize.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingHarmonize) return;
+            reviewingHarmonize = true;
+            try
+            {
+                foreach (var state in geometricHarmonize.Values.ToArray()) if (!await CloseHarmonize(state)) return;
+                restartForUpdate = applyUpdate;
+                Close();
+            }
+            finally { reviewingHarmonize = false; }
+            return;
         }
         if (cameraWorkspaces.Count > 0 && !closingConfirmed)
         {

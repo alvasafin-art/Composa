@@ -513,6 +513,7 @@ public sealed partial class CanvasView : Decorator
         var gestureImage = cameraGestureImage;
         var pinnedImage = cameraGesturePinned;
         var gesturePaint = cameraGesturePaint;
+        var shadowPaint = LatestHarmonizePaint;
         rescaledViewportVisible = gestureImage == null && TryRescaleViewport(view, documentRect, size, out previewSource, out previewTarget);
         var accelerated = gestureImage != null || rescaledViewportVisible ? null : CaptureAcceleratedViewport(size, displayOrigin);
         acceleratedViewportVisible = accelerated != null;
@@ -580,6 +581,7 @@ public sealed partial class CanvasView : Decorator
             overlay?.Invoke(canvas);
             rulers?.Invoke(canvas);
             gesturePaint?.Mark();
+            shadowPaint?.Mark();
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.FrameCompleted();
 #endif
