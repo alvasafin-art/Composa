@@ -86,7 +86,7 @@ public sealed class SceneDepthDraft
         var snapshot = doc.Clone();
         snapshot.SceneCamera = null;
         foreach (var layer in snapshot.AllLayers())
-            if (layer.SceneDepth != null || layer.Id == original) layer.Visible = false;
+            if (layer.SceneDepth != null || layer.SceneModel != null || layer.Id == original) layer.Visible = false;
         return new(null, snapshot, SKMatrix.Identity, doc.Width, doc.Height, doc.Width, doc.Height, null, revision);
     }
 

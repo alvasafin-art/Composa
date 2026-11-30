@@ -31,7 +31,9 @@ public static class ProjectFile
     /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// </summary>
-    public const int Version = 23;
+    public const int Version = 24;
+    private const int VersionWithSurfaces = 23;
+    private const long MaxProjectGlbBytes = 128L * 1024 * 1024;
     private const int VersionWithSceneLight = 22;
     private const int VersionWithGeometricHarmonize = 21;
     private const int VersionWithCamera = 20;
@@ -79,6 +81,8 @@ public static class ProjectFile
     private sealed record DepthRecord(SceneDepthKind Kind, SceneDepthControls Controls, SceneDepthRegistration Registration,
         string Map, string? Brush, LayerTransform? BrushPlacement);
 
+    private sealed record SceneModelRecord(SceneModelControls Controls, int Width, int Height, string Map, string Model);
+
     private sealed record CameraRecord(SceneCameraSettings Settings, int Width, int Height, int Revision,
         string Map, string? BackgroundMap, string? SubjectSelection, string? Fill);
 
@@ -99,6 +103,7 @@ public static class ProjectFile
         public DepthRecord? SceneDepth { get; set; }
         public GeometryHarmonizeSettings? GeometryHarmonize { get; set; }
         public Guid? ShadowOwner { get; set; }
+        public SceneModelRecord? SceneModel { get; set; }
         public string? ImageFile { get; set; }
         public string? MaskFile { get; set; }
         public bool MaskLinked { get; set; } = true;
@@ -190,6 +195,19 @@ public static class ProjectFile
             using var entry = Entry("lookups/" + name).Open(); table.WriteBinary(entry); return name;
         }
 
+        var savedModels = new Dictionary<SceneModelAsset, string>();
+        long savedModelBytes = 0;
+        string StoreModel(SceneModelAsset asset)
+        {
+            if (savedModels.TryGetValue(asset, out var existing)) return existing;
+            savedModelBytes += asset.Data.Length;
+            if (savedModelBytes > MaxProjectGlbBytes) throw new InvalidDataException("The project GLBs exceed the supported memory budget.");
+            var name = savedModels.Count + ".glb";
+            using var entry = Entry("models/" + name, CompressionLevel.Fastest).Open();
+            entry.Write(asset.Data.Span);
+            return savedModels[asset] = name;
+        }
+
         string StoreDepth(MoGeMap map)
         {
             if (maps.TryGetValue(map, out var existing)) return existing;
@@ -272,6 +290,7 @@ public static class ProjectFile
             Warp = layer.Warp,
             SmartMockup = layer.SmartMockup,
             GeometryHarmonize = layer.GeometryHarmonize, ShadowOwner = layer.ShadowOwner,
+            SceneModel = layer.SceneModel is { } model ? new(model.Controls, model.Width, model.Height, StoreDepth(model.Map), StoreModel(model.Asset)) : null,
             SceneDepth = layer.SceneDepth is { } depth ? new DepthRecord(depth.Kind, depth.Controls, depth.Registration,
                 StoreDepth(depth.Map), depth.Brush == null ? null : Store(depth.Brush, $"{written.Count}.depth-brush.png"),
                 depth.BrushPlacement) : null,
@@ -337,7 +356,8 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasMockupSurface) manifest.Version = Version;
+        if (savedModels.Count > 0) manifest.Version = Version;
+        else if (hasMockupSurface) manifest.Version = VersionWithSurfaces;
         else if (hasSceneLight) manifest.Version = VersionWithSceneLight;
         else if (hasGeometricHarmonize) manifest.Version = VersionWithGeometricHarmonize;
         else if (hasCamera) manifest.Version = VersionWithCamera;
@@ -401,6 +421,24 @@ public static class ProjectFile
             if (entry.Length < 1 || entry.Length > DocumentLimits.MaxLutBytes + DocumentLimits.MaxLutLineLength + 128 || lookupBytes + entry.Length > DocumentLimits.MaxDocumentLutBytes)
                 throw new InvalidDataException("The project LUTs exceed the supported memory budget.");
             using var input = entry.Open(); var table = CubeLut.ReadBinary(input); lookupBytes += entry.Length; lookups.Add(name, table); return table;
+        }
+
+        var embeddedModels = new Dictionary<string, SceneModelAsset>(StringComparer.Ordinal);
+        long modelBytes = 0;
+        SceneModelAsset FetchModel(string name)
+        {
+            if (!name.EndsWith(".glb", StringComparison.Ordinal) || !int.TryParse(name.AsSpan(0, name.Length - 4), out var index) || index < 0)
+                throw new InvalidDataException("The project refers to an unsafe model path.");
+            if (embeddedModels.TryGetValue(name, out var known)) return known;
+            var entry = zip.GetEntry("models/" + name) ?? throw new InvalidDataException("The embedded GLB is missing.");
+            if (entry.Length > SceneModelAsset.MaxFileSize || modelBytes + entry.Length > MaxProjectGlbBytes)
+                throw new InvalidDataException("The project GLBs exceed the supported memory budget.");
+            using var input = entry.Open();
+            var model = SceneModelAsset.Read(input, entry.Length);
+            modelBytes += entry.Length;
+            allocatedPixels += model.Bitmaps.Sum(image => ((long)image.ByteCount + 3) / 4);
+            if (allocatedPixels > DocumentLimits.DocumentPixelBudget) throw new InvalidDataException("The project exceeds the document raster budget.");
+            return embeddedModels[name] = model;
         }
 
         MoGeMap FetchDepth(string name)
@@ -511,6 +549,14 @@ public static class ProjectFile
             else if (record.Kind == LayerKind.Raster) throw new InvalidDataException($"Layer \"{record.Name}\" has no image.");
             if (record.GeometryHarmonize is { IsValid: true } lighting) layer.GeometryHarmonize = lighting.Validated();
             layer.ShadowOwner = record.ShadowOwner;
+            if (record.SceneModel is { } storedModel)
+            {
+                if (layer.Kind != LayerKind.Raster || layer.Pixels == null || storedModel.Controls == null ||
+                    storedModel.Width is < 1 or > DocumentLimits.MaxSide || storedModel.Height is < 1 or > DocumentLimits.MaxSide)
+                    throw new InvalidDataException("Invalid embedded scene model layer.");
+                layer.SceneModel = new(FetchModel(storedModel.Model), storedModel.Controls.Validated(),
+                    FetchDepth(storedModel.Map), storedModel.Width, storedModel.Height);
+            }
             if (record.SceneDepth is { } recordedDepth)
             {
                 if (!layer.IsAdjustment || !Enum.IsDefined(recordedDepth.Kind) || !recordedDepth.Registration.IsValid ||

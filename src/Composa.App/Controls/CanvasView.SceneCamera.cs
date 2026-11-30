@@ -25,7 +25,16 @@ public sealed partial class CanvasView
     internal sealed class CameraGesturePaint(long order, long queued)
     {
         private long firstPaint;
+        private long started, computed, adopted;
         public long Order { get; } = order;
+        public long QueuedAt { get; } = queued;
+        public long StartedAt => Volatile.Read(ref started);
+        public long ComputedAt => Volatile.Read(ref computed);
+        public long AdoptedAt => Volatile.Read(ref adopted);
+        public long PaintedAt => Volatile.Read(ref firstPaint);
+        public void BeginRender() => Volatile.Write(ref started, Stopwatch.GetTimestamp());
+        public void EndRender() => Volatile.Write(ref computed, Stopwatch.GetTimestamp());
+        public void Adopt() => Volatile.Write(ref adopted, Stopwatch.GetTimestamp());
         public double? Milliseconds
         {
             get

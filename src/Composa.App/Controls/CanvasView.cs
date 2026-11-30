@@ -78,7 +78,8 @@ public sealed partial class CanvasView : Decorator
         {
             if (session?.Selection == null && polygon.Count == 0 && session?.TextEdit == null) return;
             // A redraw still pending skips this tick: a slow outline stutters rather than queuing redraws forever.
-            if (antsRedrawPending || drag == Drag.SceneCamera || cameraGestureImage != null) return;
+            if (antsRedrawPending || drag == Drag.SceneCamera || cameraGestureImage != null ||
+                lightGestureImage != null || mockupGestureImage != null) return;
             antsPhase = (antsPhase + 1) % 8;
             antsRedrawPending = true;
             InvalidateCanvas();
@@ -521,6 +522,7 @@ public sealed partial class CanvasView : Decorator
         var shadowPaint = LatestHarmonizePaint;
         var lightPaint = LatestSceneLightPaint;
         var mockupPaint = LatestMockupPaint;
+        var modelPaint = LatestSceneModelPaint;
         rescaledViewportVisible = gestureImage == null && TryRescaleViewport(view, documentRect, size, out previewSource, out previewTarget);
         var accelerated = gestureImage != null || rescaledViewportVisible ? null : CaptureAcceleratedViewport(size, displayOrigin);
         acceleratedViewportVisible = accelerated != null;
@@ -591,6 +593,7 @@ public sealed partial class CanvasView : Decorator
             shadowPaint?.Mark();
             lightPaint?.Mark();
             mockupPaint?.Mark();
+            modelPaint?.Mark();
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.FrameCompleted();
 #endif

@@ -124,7 +124,7 @@ internal static class SceneLightRenderer
             var lamp = CameraPoint(lampPixel, lampDepth);
             var radiusPx = MathF.Sqrt((float)docWidth * docWidth + (float)docHeight * docHeight) * light.Area;
             var distanceRef = Math.Max(.04f, .34f * effect.Registration.NearMetres + depthSpan * (.12f + .45f * light.Area));
-            var blockers = light.Rays > .001f && effect.Brush != null ? new BeamOcclusion(sampler, position, radiusPx, scale) : null;
+            var blockers = light.Rays > .001f && effect.Brush != null ? new BeamOcclusion(sampler, position, radiusPx, scale, effect.InteractiveLight ? 224 : 512) : null;
             var spread = .21f + light.Softness * .30f;
             var core = MathF.Cos(spread);
             var edge = MathF.Cos(spread + .04f + light.Softness * .18f);
@@ -187,19 +187,20 @@ internal static class SceneLightRenderer
 
     private sealed class BeamOcclusion
     {
-        private const int Directions = 512;
+        private readonly int directions;
         private readonly int length;
         private readonly float radialScale;
         private readonly float[] shadow;
 
-        public BeamOcclusion(SceneDepthSampler sampler, SKPoint source, float distance, float resolution)
+        public BeamOcclusion(SceneDepthSampler sampler, SKPoint source, float distance, float resolution, int directions)
         {
+            this.directions = directions;
             length = Math.Clamp((int)Math.Ceiling(distance * resolution * 1.5f), 16, 1024);
             radialScale = (length - 1f) / distance;
-            shadow = new float[Directions * length];
-            Parallel.For(0, Directions, angle =>
+            shadow = new float[directions * length];
+            Parallel.For(0, directions, angle =>
             {
-                var theta = angle * (MathF.Tau / Directions);
+                var theta = angle * (MathF.Tau / directions);
                 var dx = MathF.Cos(theta) / radialScale;
                 var dy = MathF.Sin(theta) / radialScale;
                 var blocked = 0f;
@@ -213,11 +214,11 @@ internal static class SceneLightRenderer
 
         public float Visible(Vector2 offset, float distance)
         {
-            var angle = MathF.Atan2(offset.Y, offset.X) * (Directions / MathF.Tau) + Directions;
+            var angle = MathF.Atan2(offset.Y, offset.X) * (directions / MathF.Tau) + directions;
             var i = (int)angle;
             var range = Math.Min((int)(distance * radialScale), length - 1);
-            var a = shadow[(i % Directions) * length + range];
-            var b = shadow[((i + 1) % Directions) * length + range];
+            var a = shadow[(i % directions) * length + range];
+            var b = shadow[((i + 1) % directions) * length + range];
             return 1 - a - (b - a) * (angle - i);
         }
     }

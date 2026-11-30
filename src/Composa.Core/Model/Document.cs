@@ -175,6 +175,7 @@ public sealed class Document
             if (layer.Mask != null) into.Add(layer.Mask);
             if (layer.SceneDepth?.Brush is { } depthBrush) into.Add(depthBrush);
             layer.SmartObject?.CollectBitmaps(into, visited);
+            if (layer.SceneModel is { } model) foreach (var texture in model.Asset.Bitmaps) into.Add(texture);
         }
         if (SceneCamera?.SubjectSelection is { } cameraMask) into.Add(cameraMask);
         if (SceneCamera?.Fill is { } cameraFill) into.Add(cameraFill);

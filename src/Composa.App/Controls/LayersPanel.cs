@@ -75,6 +75,7 @@ public sealed partial class LayersPanel : UserControl
     public event Action<Layer>? EditShapeRequested;
     public event Action<Layer>? EditSmartObjectRequested;
     public event Action<Layer, bool>? SmartMockupRequested;
+    public event Action<Layer>? SceneModelRequested;
     public event Action<Layer, bool>? ReplaceSmartObjectRequested;
     public event Action? AutoLayoutRequested;
     internal event Action? SaveLibraryElementRequested;
@@ -720,6 +721,8 @@ public sealed partial class LayersPanel : UserControl
             if (effect == SceneDepthKind.RangeMask)
                 Add("Remove Depth Range Mask", () => current.RemoveSceneDepthMask(layer), !several);
         }
+        if (SceneGeometryChannel.Enabled && layer.SceneModel != null)
+            Add("Edit 3D Model…", () => SceneModelRequested?.Invoke(layer), !several);
         if (SceneGeometryChannel.Enabled && (layer.SmartMockup != null || SmartMockupDraft.CanUseArtwork(layer)))
             Add("Smart Mockup…", () => SmartMockupRequested?.Invoke(layer, false), !several);
         if (SceneGeometryChannel.Enabled && SmartMockupDraft.CanReceive(layer))

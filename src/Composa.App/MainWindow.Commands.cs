@@ -217,6 +217,8 @@ public sealed partial class MainWindow
             Line(),
             Item("Transform Layer", () => { canvas.ShowTransformControls = true; SelectTool(Tool.Move); canvas.TargetTransformSelection(); }, Key.T, ctrl),
             Item("Warp…", StartWarp, enabled: () => session!.CanWarp),
+            Item("Place 3D Model…", () => _ = PickSceneModel(), enabled: () => SceneGeometryChannel.Enabled && CanOpenModel && VisibleSceneModel == null, viewOnly: true),
+            Item("Edit 3D Model…", () => EditSceneModel(), enabled: () => SceneGeometryChannel.Enabled && CanOpenModel && session?.ActiveLayer?.SceneModel != null, viewOnly: true),
             Item("Change Viewpoint…", () => StartSceneCamera(), enabled: () => SceneGeometryChannel.Enabled && CanStartCamera, viewOnly: true),
             Item("Smart Mockup…", () => StartSmartMockup(), enabled: () => SceneGeometryChannel.Enabled && CanStartSmartMockup, viewOnly: true),
             Item("Smart Mockup from Photo…", () => StartSmartMockup(fromPhoto: true), enabled: () => SceneGeometryChannel.Enabled && CanStartSmartMockup, viewOnly: true),
@@ -493,6 +495,11 @@ public sealed partial class MainWindow
     {
         if (Content is Control { IsEnabled: false }) return;
         if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (VisibleSceneModel != null && !command.ViewOnly && command.Title != "Close Project")
+        {
+            ShowNote("Apply or cancel the 3D model draft first.");
+            return;
+        }
         if (VisibleHarmonize != null && !command.ViewOnly && command.Title != "Close Project")
         {
             ShowNote("Apply or cancel the shadow draft first.");

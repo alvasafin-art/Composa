@@ -228,6 +228,9 @@ public sealed partial class MainWindow : Window
             if (VisibleCamera != null) UpdateCameraDock();
             else FitSmartMockupDock();
         };
+        canvas.ModelPlace = SceneModelPlace;
+        canvas.ModelChanged = SceneModelChange;
+        canvas.ModelEnded = apply => { if (VisibleSceneModel is { } model) _ = FinishSceneModel(model, apply); };
         canvas.DepthPicked = PickDepth;
         canvas.DepthLightPoint = ChangeLightPoint;
         canvas.HarmonizePoint = HarmonizeClicked;
@@ -244,6 +247,7 @@ public sealed partial class MainWindow : Window
         canvas.MockupChanged = SmartMockupChanged;
         canvas.MockupPickPlane = point => _ = SuggestSmartMockup(point);
         canvas.MockupFinish = apply => { if (VisibleMockup is { } state) FinishSmartMockup(state, apply); };
+        layers.SceneModelRequested += layer => EditSceneModel(layer);
         layers.ReplaceSmartObjectRequested += (layer, relink) => _ = ChooseSmartObjectFile(relink, layer, relink);
         layers.UpdateLinkedSmartObjectRequested += layer => _ = UpdateLinkedFromUi(layer);
         layers.LinkedSourceInfoRequested += layer => _ = LinkedSourceInfo(layer);
@@ -495,6 +499,11 @@ public sealed partial class MainWindow : Window
                 previousDepth.Status = "Depth analysis canceled.";
             }
         }
+        if (session != next && ModelFor(session) is { } oldModel)
+        {
+            session?.ShowMockupViewport(null);
+            if (ModelFor(next) != oldModel) oldModel.Analysis?.Cancel();
+        }
         if (session != next && HarmonizeFor(session) is { } shadow)
         {
             session?.ShowMockupViewport(null);
@@ -522,6 +531,7 @@ public sealed partial class MainWindow : Window
         RefreshDepthPresentation();
         RefreshCameraPresentation();
         RefreshHarmonize();
+        RefreshSceneModel();
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Switch tab panels", panelsStart);
 #endif
@@ -683,6 +693,11 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CloseSession(EditorSession item)
     {
         if (!sessions.Contains(item)) return true;
+        if (ModelFor(item) is { } model)
+        {
+            if (model.Linked == item) { model.Linked = null; if (session == item) SetSession(model.Draft.Parent); }
+            else if (!await ReviewSceneModelClose(model)) return false;
+        }
         if (HarmonizeFor(item) is { } shadow)
         {
             if (shadow.Linked == item) { shadow.Linked = null; if (session == item) SetSession(shadow.Draft.Parent); }
@@ -824,6 +839,19 @@ public sealed partial class MainWindow : Window
         {
             e.Cancel = true; automationCancellation?.Cancel();
             ShowProblem("Stop the running script before closing the editor."); return;
+        }
+        if (modelWorkspaces.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingModel) return;
+            reviewingModel = true;
+            try
+            {
+                foreach (var model in modelWorkspaces.Values.ToArray()) if (!await ReviewSceneModelClose(model)) return;
+                Close();
+            }
+            finally { reviewingModel = false; }
+            return;
         }
         if (geometricHarmonize.Count > 0 && !closingConfirmed)
         {

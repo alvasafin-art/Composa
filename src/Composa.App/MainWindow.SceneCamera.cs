@@ -68,7 +68,7 @@ public sealed partial class MainWindow
     private CameraWorkspace? CameraFor(EditorSession? owner) =>
         owner != null && cameraWorkspaces.TryGetValue(owner, out var camera) ? camera : null;
     private CameraWorkspace? VisibleCamera => CameraFor(session);
-    private bool CanStartCamera => session is { IsEditingChannel: false } && VisibleMockup == null && VisibleDepthEdit == null && VisibleHarmonize == null;
+    private bool CanStartCamera => session is { IsEditingChannel: false } && VisibleMockup == null && VisibleDepthEdit == null && VisibleHarmonize == null && VisibleSceneModel == null;
 
     private static string CameraTargetName(SceneCameraTarget target) => Locale.T(target switch
     {

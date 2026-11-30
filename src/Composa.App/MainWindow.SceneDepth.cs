@@ -50,7 +50,7 @@ public sealed partial class MainWindow
     };
 
     private bool CanStartDepth(SceneDepthKind kind, Layer? layer = null) => session is { IsEditingChannel: false } active && VisibleMockup == null &&
-        VisibleCamera == null && VisibleHarmonize == null && (kind != SceneDepthKind.RangeMask || (layer ?? active.ActiveLayer) is { Adjustment: not null } target && !active.PixelsLocked(target));
+        VisibleCamera == null && VisibleHarmonize == null && VisibleSceneModel == null && (kind != SceneDepthKind.RangeMask || (layer ?? active.ActiveLayer) is { Adjustment: not null } target && !active.PixelsLocked(target));
 
     internal SceneDepthDraft? StartSceneDepth(SceneDepthKind kind, Layer? original = null, bool analyze = true)
     {
@@ -132,12 +132,17 @@ public sealed partial class MainWindow
         try
         {
             var input = workspace.Draft.CaptureInput();
-            var candidates = workspace.Draft.Parent.Document.AllLayers()
-                .Select(layer => layer.SceneDepth).Prepend(workspace.Draft.Effect)
+            var document = workspace.Draft.Parent.Document;
+            var candidates = document.AllLayers().Select(layer => layer.SceneDepth).Prepend(workspace.Draft.Effect)
                 .OfType<SceneDepthEffect>().Where(effect => effect.Registration.SourceLayer == input.Source)
-                .Select(effect => effect.Map).Distinct().ToArray();
+                .Select(effect => effect.Map).ToList();
+            if (input.Source == null)
+            {
+                if (document.SceneCamera is { } camera) candidates.Add(camera.Map);
+                candidates.AddRange(document.AllLayers().Select(layer => layer.SceneModel?.Map).OfType<MoGeMap>());
+            }
             MoGeMap? analysis = null;
-            if (candidates.Length > 0)
+            if (candidates.Count > 0)
             {
                 var current = await input.Fingerprint(cancellation.Token);
                 analysis = candidates.FirstOrDefault(current.Matches);
@@ -218,6 +223,7 @@ public sealed partial class MainWindow
                 workspace.RunningLight = true;
                 _ = DrainSceneLight(workspace);
             }
+            if (gesture) return;
         }
         else session.ShowMockupViewport(workspace.Draft.Preview(workspace.Before), changed);
         syncDepthProperties?.Invoke();
@@ -235,13 +241,16 @@ public sealed partial class MainWindow
                 {
                     var display = await Task.Run(() =>
                     {
-                        if (item.Display != null) return workspace.Draft.RenderLightGesture(item.Frame, item.Display);
-                        SceneDepthDraft.PreparePreview(item.Frame);
-                        return (SKBitmap?)null;
+                        item.Paint.BeginRender();
+                        var result = item.Display == null ? null : workspace.Draft.RenderLightGesture(item.Frame, item.Display);
+                        if (result == null) SceneDepthDraft.PreparePreview(item.Frame);
+                        item.Paint.EndRender();
+                        return result;
                     });
                     var publish = session != null && VisibleDepthEdit == workspace && workspace.PendingLight == null && workspace.Draft.IsCurrent;
                     if (publish)
                     {
+                        item.Paint.Adopt();
                         canvas.LatestSceneLightPaint = item.Paint;
                         if (display == null) session!.ShowMockupViewport(item.Frame);
                         canvas.ShowSceneLightGesture(display);

@@ -28,6 +28,7 @@ public sealed class SceneCameraPlan : IDisposable
     private readonly Mesh backgroundMesh;
     private readonly Mesh? subjectMesh;
     private readonly Layer[] pinned;
+    private readonly Layer[] models;
     private readonly Document original;
     private readonly bool fullBackdrop;
     private readonly float backgroundDepthScale;
@@ -46,6 +47,11 @@ public sealed class SceneCameraPlan : IDisposable
         pinned = OverlayLayers(world);
         var overlays = pinned.Select(layer => layer.Id).ToHashSet();
         world.Layers.RemoveAll(layer => overlays.Contains(layer.Id));
+        models = world.Layers.Where(layer => layer.SceneModel is { } model && model.Fits(world) && layer.Visible &&
+            layer.Opacity > 0 && layer.FillOpacity > 0 && !layer.Clipped && layer.Blend == BlendMode.Normal &&
+            layer.BlendIf.IsIdentity && layer.RenderMask() == null && layer.FilterSource == null &&
+            layer.Effects == null && !layer.HasWarp).ToArray();
+        if (models.Length > 0) world.Layers.RemoveAll(models.Contains);
         var subjectId = effect.Settings.SubjectLayer;
         if (effect.Settings.SelectedPixels && effect.SubjectSelection != null)
         {
@@ -82,6 +88,7 @@ public sealed class SceneCameraPlan : IDisposable
         effect = settled.effect;
         original = settled.original;
         pinned = settled.pinned;
+        models = settled.models;
         fullBackdrop = settled.fullBackdrop;
         backgroundDepthScale = settled.backgroundDepthScale;
         var independentlyComposited = effect.Settings.SubjectLayer != null;
@@ -233,6 +240,18 @@ public sealed class SceneCameraPlan : IDisposable
             using var front = subjectMesh?.Project(obj, common, !fullBackdrop && (includeMissing || fill != null), cancellation);
             var groundPixels = new PixelBuffer(ground.Colors);
             var frontPixels = front == null ? default : new PixelBuffer(front.Colors);
+            using var modelFrames = new ProjectedModels();
+            if (models.Length > 0)
+            {
+                foreach (var layer in models)
+                {
+                    var model = layer.SceneModel!;
+                    var pose = settings.SubjectLayer == layer.Id ? obj
+                        : new SceneCameraProjection(effect.Map, original.Width, original.Height, new SceneCameraPose { Calibration = settings.Scene.Calibration });
+                    modelFrames.Add(SceneModelRenderer.Render(model, original, w, h, w < PreviewEdge,
+                        common, pose, PhotographerDepth, cancellation), (float)(layer.Opacity * layer.FillOpacity));
+                }
+            }
             var target = new PixelBuffer(output);
             var holes = missing == null ? null : (byte*)missing.GetPixels();
             var stride = missing?.RowBytes ?? 0;
@@ -244,6 +263,13 @@ public sealed class SceneCameraPlan : IDisposable
             else
                 for (var y = 0; y < h; y++) BlendRow(y);
             return new(output, missing, count);
+
+            float PhotographerDepth(int x, int y)
+            {
+                var a = front != null && frontPixels.Read(x,y).A > .04f ? front.Z(x,y) : 0;
+                var b = groundPixels.Read(x,y).A > .04f ? ground.Z(x,y) : 0;
+                return a <= 0 ? b : b <= 0 ? a : Math.Min(a,b);
+            }
 
             void BlendRow(int y)
             {
@@ -263,6 +289,7 @@ public sealed class SceneCameraPlan : IDisposable
                     var expectsCoverage = fullBackdrop || ground.MayBeMissing(x, y) || front?.MayBeMissing(x, y) == true;
                     if (plate != null && color.A < .995f && expectsCoverage)
                         color += fallback.Read(x, y) * (1 - color.A);
+                    if (models.Length > 0) color = modelFrames.Composite(x,y,color);
                     target.Write(x, y, color);
                     var isMissing = expectsCoverage && color.A < .965f;
                     if (isMissing)
@@ -275,6 +302,30 @@ public sealed class SceneCameraPlan : IDisposable
             }
         }
         catch { output.Dispose(); missing?.Dispose(); throw; }
+    }
+
+    private sealed class ProjectedModels : IDisposable
+    {
+        private readonly List<(SceneModelRaster Surface, PixelBuffer Pixels, float Opacity)> layers = [];
+
+        public void Add(SceneModelRaster image, float opacity) => layers.Add((image, new(image.Pixels), opacity));
+
+        public PixelValue Composite(int x, int y, PixelValue backdrop)
+        {
+            foreach (var layer in layers)
+            {
+                var rect = layer.Surface.Bounds;
+                if (x < rect.Left || x >= rect.Right || y < rect.Top || y >= rect.Bottom) continue;
+                var p = layer.Pixels.Read(x - rect.Left, y - rect.Top) * layer.Opacity;
+                if (p.A > 0) backdrop = p + backdrop * (1 - p.A);
+            }
+            return backdrop;
+        }
+
+        public void Dispose()
+        {
+            foreach (var layer in layers) layer.Surface.Dispose();
+        }
     }
 
     private SKBitmap PrepareFill(SKBitmap image, SceneCameraSettings settings, int w, int h)

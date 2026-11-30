@@ -37,7 +37,7 @@ public sealed partial class MainWindow
     private HarmonizeWorkspace? HarmonizeFor(EditorSession? target) => target == null ? null
         : geometricHarmonize.GetValueOrDefault(target) ?? geometricHarmonize.Values.FirstOrDefault(state => state.Linked == target);
     private HarmonizeWorkspace? VisibleHarmonize => HarmonizeFor(session);
-    private bool CanStartHarmonize => VisibleCamera == null && VisibleDepthEdit == null && VisibleMockup == null &&
+    private bool CanStartHarmonize => VisibleSceneModel == null && VisibleCamera == null && VisibleDepthEdit == null && VisibleMockup == null &&
         (VisibleHarmonize != null || GeometryHarmonizeDraft.CanStart(session));
 
     internal GeometryHarmonizeDraft? StartGeometricHarmonize()

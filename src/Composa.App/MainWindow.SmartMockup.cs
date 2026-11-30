@@ -45,7 +45,7 @@ public sealed partial class MainWindow
     private static IEnumerable<Layer> MockupReceivers(EditorSession target) =>
         target.Document.AllLayers().Where(layer => SmartMockupDraft.CanReceive(layer) && target.Document.IsEffectivelyVisible(layer));
 
-    private bool CanStartSmartMockup => VisibleHarmonize == null && VisibleCamera == null && VisibleDepthEdit == null && session is { IsEditingChannel: false } s
+    private bool CanStartSmartMockup => VisibleSceneModel == null && VisibleHarmonize == null && VisibleCamera == null && VisibleDepthEdit == null && session is { IsEditingChannel: false } s
         && (VisibleMockup != null || MockupReceivers(s).Any());
 
     internal SmartMockupDraft? StartSmartMockup(Layer? layer = null, bool fromPhoto = false)
@@ -129,10 +129,14 @@ public sealed partial class MainWindow
                 state.Running = true;
                 _ = DrainMockupGesture(state);
             }
+            return;
         }
         else
         {
+            paint.BeginRender();
             var frame = state.Draft.Preview(state.Before, dragging);
+            paint.EndRender();
+            paint.Adopt();
             shown.ShowMockupViewport(frame, area);
             canvas.ShowMockupGesture(null);
             canvas.LatestMockupPaint = paint;
@@ -151,10 +155,17 @@ public sealed partial class MainWindow
                 state.Pending = null;
                 try
                 {
-                    var image = await Task.Run(() => state.Draft.RenderGesture(current.State, current.Profile));
+                    var image = await Task.Run(() =>
+                    {
+                        current.Paint.BeginRender();
+                        var result = state.Draft.RenderGesture(current.State, current.Profile);
+                        current.Paint.EndRender();
+                        return result;
+                    });
                     var publish = VisibleMockup == state && state.Draft.IsCurrent && state.RenderOrder == current.Paint.Order;
                     if (publish)
                     {
+                        current.Paint.Adopt();
                         canvas.LatestMockupPaint = current.Paint;
                         canvas.ShowMockupGesture(image);
                     }

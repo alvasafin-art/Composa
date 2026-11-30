@@ -98,7 +98,7 @@ public sealed class SceneCameraDraft
         if (separateBackdrop && Settings.SubjectLayer is { } id)
             overlays.UnionWith(SceneCameraPlan.SubjectLayers(snapshot, id));
         foreach (var layer in snapshot.AllLayers())
-            if (layer.SceneDepth != null || overlays.Contains(layer.Id) || layer.SmartMockup != null)
+            if (layer.SceneDepth != null || overlays.Contains(layer.Id) || layer.SmartMockup != null || layer.SceneModel != null)
                 layer.Visible = false;
         return new(null, snapshot, SKMatrix.Identity, source.Width, source.Height, source.Width, source.Height,
             separateBackdrop ? Settings.SubjectLayer : null, Revision);

@@ -2465,3 +2465,18 @@ Edit surface handles	Править ручки поверхности
 Drag the diamonds onto the shared edge.	Перетащите ромбы на общее ребро.
 Align the round supports with the top and bottom of the cylinder axis.	Совместите круглые опоры с верхом и низом оси цилиндра.
 Align the round supports with the folds while keeping the mesh open.	Поставьте круглые опоры на складки, избегая пересечений сетки.
+Place 3D Model…	Поместить 3D-модель…
+Edit 3D Model…	Редактировать 3D-модель…
+3D Model	3D-модель
+Place 3D Model	Поместить 3D-модель
+{0:N0} triangles · {1} materials · {2} textures	{0:N0} треуг. · {1} мат. · {2} текст.
+Place base on canvas	Поставить основание на холсте
+Model position	Положение модели
+Photo occlusion and shadow	Перекрытие и тень
+Occlude using photo depth	Учитывать перекрытие по глубине фото
+Occlusion tolerance · %	Допуск перекрытия · %
+Shadow strength · %	Сила тени · %
+Click the floor or tabletop under the model.	Щёлкните по полу или столешнице под моделью.
+Drag the base, rotation ring or scale square.	Перетащите крест основания, круг вращения или квадрат масштаба.
+Apply the 3D model before closing?	Применить 3D-модель перед закрытием?
+Apply or cancel the 3D model draft first.	Примените или отмените черновик 3D-модели.
