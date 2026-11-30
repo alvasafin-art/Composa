@@ -12,7 +12,7 @@ public sealed class SceneCameraFrame(SKBitmap image, SKBitmap? missing, long mis
     public SKBitmap Image { get; } = image;
     public SKBitmap? Missing { get; } = missing;
     public long MissingPixels { get; } = missingPixels;
-    internal bool Original { get; } = original;
+    public bool Original { get; } = original;
     public double MissingFraction => MissingPixels / ((double)Image.Width * Image.Height);
     public void Dispose() { Image.Dispose(); Missing?.Dispose(); }
 }
@@ -21,6 +21,7 @@ public sealed class SceneCameraFrame(SKBitmap image, SKBitmap? missing, long mis
 public sealed class SceneCameraPlan : IDisposable
 {
     public const int PreviewEdge = 760;
+    public const int GestureEdge = 288;
     private readonly SceneCameraEffect effect;
     private readonly SKBitmap backdrop;
     private readonly SKBitmap? subject;
@@ -30,6 +31,9 @@ public sealed class SceneCameraPlan : IDisposable
     private readonly Document original;
     private readonly bool fullBackdrop;
     private readonly float backgroundDepthScale;
+    public float BackgroundDepthScale => backgroundDepthScale;
+    public bool CanDrawPinnedSeparately => pinned.All(layer => layer.Blend == BlendMode.Normal && layer.BlendIf.IsIdentity);
+    public bool HasPinned => pinned.Length != 0;
 
     internal SceneCameraPlan(Document document, SceneCameraEffect effect, int maxEdge, RenderOptions? options, CancellationToken cancellation)
     {
@@ -72,6 +76,35 @@ public sealed class SceneCameraPlan : IDisposable
         backgroundMesh = new Mesh(backdrop, map, document.Width, document.Height, grid, backgroundDepthScale, cancellation);
         if (subject != null) subjectMesh = new Mesh(subject, effect.Map, document.Width, document.Height, grid, 1, cancellation);
     }
+
+    private SceneCameraPlan(SceneCameraPlan settled, CancellationToken cancellation)
+    {
+        effect = settled.effect;
+        original = settled.original;
+        pinned = settled.pinned;
+        fullBackdrop = settled.fullBackdrop;
+        backgroundDepthScale = settled.backgroundDepthScale;
+        var independentlyComposited = effect.Settings.SubjectLayer != null;
+        var edge = independentlyComposited ? 240 : GestureEdge;
+        var ratio = Math.Min(1f, edge / (float)Math.Max(settled.backdrop.Width, settled.backdrop.Height));
+        var w = Math.Max(1, (int)Math.Round(settled.backdrop.Width * ratio));
+        var h = Math.Max(1, (int)Math.Round(settled.backdrop.Height * ratio));
+        backdrop = Reduce(settled.backdrop, w, h);
+        subject = settled.subject == null ? null : Reduce(settled.subject, w, h);
+        var grid = independentlyComposited ? 50 : 58;
+        backgroundMesh = new Mesh(backdrop, effect.BackgroundMap ?? effect.Map, original.Width, original.Height, grid, backgroundDepthScale, cancellation);
+        if (subject != null) subjectMesh = new Mesh(subject, effect.Map, original.Width, original.Height, grid, 1, cancellation);
+    }
+
+    private static SKBitmap Reduce(SKBitmap original, int w, int h)
+    {
+        var small = Pixels.NewLike(original, w, h);
+        using var canvas = new SKCanvas(small);
+        canvas.DrawImage(Pixels.ImageOf(original), new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear));
+        return small;
+    }
+
+    public SceneCameraPlan ForGesture(CancellationToken cancellation) => new(this, cancellation);
 
     /// <summary>Only the independent, visible text suffix of the root stack is anchored on the canvas.
     /// A text layer below other content or bound to a clipping base retains its scene stacking.</summary>
@@ -257,6 +290,33 @@ public sealed class SceneCameraPlan : IDisposable
         return plate;
     }
 
+    public SKBitmap RenderPinnedDisplay(Composa.ColorManagement.RgbProfile display)
+    {
+        var world = World(original);
+        world.Layers.Clear();
+        world.Layers.AddRange(pinned);
+        var overlay = Pixels.NewWorkingColor(backdrop.Width, backdrop.Height, ColorDepth.Eight, display);
+        DocumentRenderer.Render(world, overlay, overlay.Info.Rect, new RenderView(backdrop.Width / (float)original.Width, SKPoint.Empty));
+        return overlay;
+    }
+
+    public static SKBitmap DisplayGesture(SceneCameraFrame frame, Composa.ColorManagement.RgbProfile display, bool showMissing)
+    {
+        var output = Pixels.NewWorkingColor(frame.Image.Width, frame.Image.Height, ColorDepth.Eight, display);
+        using (var canvas = new SKCanvas(output)) canvas.DrawImage(Pixels.ImageOf(frame.Image), 0, 0);
+        if (showMissing) MarkGestureCoverage(output, frame);
+        return output;
+    }
+
+    public static void MarkGestureCoverage(SKBitmap bitmap, SceneCameraFrame frame)
+    {
+        if (frame.Missing is not { } mask || frame.MissingPixels == 0) return;
+        using var canvas = new SKCanvas(bitmap);
+        using var tint = SKColorFilter.CreateBlendMode(new SKColor(230, 47, 161, 158), SKBlendMode.SrcIn);
+        using var paint = new SKPaint { ColorFilter = tint };
+        canvas.DrawImage(Pixels.ImageOf(mask), 0, 0, paint);
+    }
+
     /// <summary>The camera image below the live canvas-anchored layers.</summary>
     public Document Presentation(SceneCameraFrame frame)
     {
@@ -273,6 +333,8 @@ public sealed class SceneCameraPlan : IDisposable
 
     public void Dispose()
     {
+        backgroundMesh.Dispose();
+        subjectMesh?.Dispose();
         backdrop.Dispose();
         subject?.Dispose();
     }
@@ -293,11 +355,11 @@ public sealed class SceneCameraPlan : IDisposable
         {
             if (depth != null) ArrayPool<float>.Shared.Return(depth);
             if (potential != null) ArrayPool<byte>.Shared.Return(potential);
-            if (Transformed) Colors.Dispose();
+            // Projected colors are scratch owned by the rendering plan.
         }
     }
 
-    private sealed class Mesh
+    private sealed class Mesh : IDisposable
     {
         private readonly SKBitmap pixels;
         private readonly MoGeMap depth;
@@ -308,6 +370,7 @@ public sealed class SceneCameraPlan : IDisposable
         private readonly int ny;
         private readonly Sample[] coordinates;
         private readonly float depthScale;
+        private SKBitmap? scratch;
 
         private readonly record struct Sample(float X, float Y, float Z);
         private readonly record struct Vertex(float X, float Y, float InvZ, float U, float V)
@@ -346,10 +409,13 @@ public sealed class SceneCameraPlan : IDisposable
         public float SampleAtPixel(float x, float y) =>
             SceneCameraProjection.SampleDepth(depth, x / pixels.Width, y / pixels.Height) * depthScale;
 
+        public void Dispose() => scratch?.Dispose();
+
         public Surface Project(SceneCameraProjection local, SceneCameraProjection world, bool trackDiscontinuities, CancellationToken cancellation)
         {
             if (local.Identity && world.Identity) return new(pixels, null, this);
-            var output = Pixels.NewLike(pixels, pixels.Width, pixels.Height);
+            var output = scratch ??= Pixels.NewLike(pixels, pixels.Width, pixels.Height);
+            output.Erase(SKColors.Transparent);
             var focalFactor = local.DestinationFocal / local.SourceFocal;
             if (local.OpticalOnly && world.OpticalOnly)
             {
@@ -387,7 +453,6 @@ public sealed class SceneCameraPlan : IDisposable
             {
                 ArrayPool<float>.Shared.Return(buffer);
                 if (potential != null) ArrayPool<byte>.Shared.Return(potential);
-                output.Dispose();
                 throw;
             }
             finally { ArrayPool<Vertex>.Shared.Return(projected); }
@@ -398,10 +463,8 @@ public sealed class SceneCameraPlan : IDisposable
                 var p = local.Transform(local.BackProject(sample.X, sample.Y, sample.Z));
                 p = world.Transform(p);
                 if (!(p.Z > .0001f)) return default;
-                var image = world.Image(p);
-                var x = width * .5f + (image.X - width * .5f) * focalFactor * (local.SourceFocal / world.SourceFocal);
-                var y = height * .5f + (image.Y - height * .5f) * focalFactor * (local.SourceFocal / world.SourceFocal);
-                return new(x * scale, y * scale, 1 / p.Z, sample.X * scale, sample.Y * scale);
+                var image = local.ImageThrough(world, p);
+                return new(image.X * scale, image.Y * scale, 1 / p.Z, sample.X * scale, sample.Y * scale);
             }
 
             void Triangle(int ia, int ib, int ic)
@@ -494,6 +557,18 @@ public static class SceneCameraRenderer
     public static SceneCameraPlan Prepare(Document document, SceneCameraEffect effect, bool interactive,
         CancellationToken cancellation = default, RenderOptions? options = null) =>
         new(document, effect, interactive ? SceneCameraPlan.PreviewEdge : Math.Max(document.Width, document.Height), options, cancellation);
+
+    public static SKPoint? ProjectAnchor(SceneCameraEffect effect, SceneCameraTarget target, float backgroundDepthScale = 1)
+    {
+        var pose = effect.Settings.For(target);
+        var original = new SKPoint(pose.Anchor.X * effect.Width, pose.Anchor.Y * effect.Height);
+        var common = new SceneCameraProjection(effect.Map, effect.Width, effect.Height, effect.Settings.Scene);
+        if (target == SceneCameraTarget.Scene) return common.Project(original, common.AnchorDepth);
+        var map = target == SceneCameraTarget.Background ? effect.BackgroundMap ?? effect.Map : effect.Map;
+        var local = new SceneCameraProjection(map, effect.Width, effect.Height, pose,
+            target == SceneCameraTarget.Background ? backgroundDepthScale : 1);
+        return local.ProjectThrough(common, original, local.AnchorDepth);
+    }
 
     public static SKBitmap ExportMissing(Document document, CancellationToken cancellation = default)
     {

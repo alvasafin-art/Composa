@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -5,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Composa.App.Controls;
 using Composa.App.Dialogs;
+using Composa.ColorManagement;
 using Composa.Editing;
 using Composa.IO;
 using Composa.Model;
@@ -17,6 +19,12 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private sealed record CameraSource(Guid? Id, bool Selection, string Label);
+    internal readonly record struct CameraFrameProfile(double QueueMs, double PrepareMs, double RenderMs, double DisplayMs, double AdoptMs, int Width, bool Gesture);
+    internal readonly record struct CameraQueueProfile(long Requested, long Published, int Replaced, int LiveFrames, int QualityFrames, int Pending);
+    private sealed record CameraRenderRequest(SceneCameraEffect Effect, bool Gesture, int Generation, long Order, long Tick,
+        RgbProfile DisplayProfile, bool ShowMissing, TaskCompletionSource<bool> Done);
+    private sealed record CameraRendered(SceneCameraFrame Image, Document? Proxy, SKBitmap? GestureImage, SKBitmap? PinnedImage, float BackgroundDepthScale,
+        double QueueMs, double PrepareMs, double RenderMs, double DisplayMs);
     private sealed class CameraWorkspace(SceneCameraDraft draft)
     {
         public SceneCameraDraft Draft { get; } = draft;
@@ -27,12 +35,30 @@ public sealed partial class MainWindow
         public string? Status { get; set; }
         public CancellationTokenSource? Analysis { get; set; }
         public CancellationTokenSource? Render { get; set; }
-        public readonly SemaphoreSlim RenderGate = new(1);
+        public CameraRenderRequest? Pending { get; set; }
+        public CameraRenderRequest? Active { get; set; }
+        public bool Draining { get; set; }
+        public bool Gesture { get; set; }
+        public bool GestureChanged { get; set; }
+        public bool Closed { get; set; }
+        public int Generation { get; set; }
+        public long Requested { get; set; }
+        public long Published { get; set; }
+        public int Replaced { get; set; }
+        public int LiveFrames { get; set; }
+        public int QualityFrames { get; set; }
         public Task<bool>? LatestFrame { get; set; }
         public Task<bool>? LatestAnalysis { get; set; }
         public SceneCameraPlan? Plan { get; set; }
+        public SceneCameraPlan? GesturePlan { get; set; }
+        public SceneCameraEffect? Displayed { get; set; }
+        public bool DisplayedGesture { get; set; }
+        public SKBitmap? PinnedDisplay { get; set; }
+        public RgbProfile? PinnedProfile { get; set; }
+        public float BackgroundDepthScale { get; set; } = 1;
         public SceneCameraEffect? PlanBasis { get; set; }
         public SceneCameraFrame? Frame { get; set; }
+        public CameraFrameProfile Profile { get; set; }
     }
 
     private readonly Dictionary<EditorSession, CameraWorkspace> cameraWorkspaces = [];
@@ -104,99 +130,216 @@ public sealed partial class MainWindow
         QueueCameraFrame(workspace);
     }
 
-    private void UpdateCameraOverlay(CameraWorkspace camera)
+    private void UpdateCameraOverlay(CameraWorkspace camera, bool sync = true)
     {
         if (VisibleCamera != camera) return;
         var draft = camera.Draft;
         var pose = draft.Settings.For(draft.Settings.Target);
         var anchor = new SKPoint(pose.Anchor.X * draft.Source.Width, pose.Anchor.Y * draft.Source.Height);
-        if (!camera.Before && draft.Map is { } map)
-        {
-            var basis = draft.Settings.Target == SceneCameraTarget.Background ? draft.BackgroundMap ?? map : map;
-            var projection = new SceneCameraProjection(basis, draft.Source.Width, draft.Source.Height, pose);
-            anchor = projection.Project(anchor, projection.AnchorDepth) ?? anchor;
-        }
+        if (!camera.Before && draft.Ready)
+            anchor = SceneCameraRenderer.ProjectAnchor(camera.Displayed ?? draft.Effect, draft.Settings.Target, camera.BackgroundDepthScale) ?? anchor;
         canvas.ShowCameraEdit(pose, camera.Tool, anchor, camera.LineStart,
-            !camera.Before && camera.ShowMissing ? camera.Frame?.Missing : null, draft.Source.Width, draft.Source.Height);
-        SyncCamera();
+            !camera.Before && camera.ShowMissing && !camera.DisplayedGesture ? camera.Frame?.Missing : null, draft.Source.Width, draft.Source.Height);
+        if (sync) SyncCamera();
     }
 
     private void QueueCameraFrame(CameraWorkspace camera)
     {
-        camera.Render?.Cancel();
         if (!camera.Draft.Ready || camera.Before)
         {
+            DropCameraRequests(camera);
+            camera.Displayed = null;
+            canvas.ShowCameraGestureImage(null);
             camera.Draft.Parent.ShowMockupViewport(camera.Draft.Source);
             camera.LatestFrame = null;
             UpdateCameraOverlay(camera);
             return;
         }
-        var cancellation = new CancellationTokenSource();
-        camera.Render = cancellation;
-        camera.LatestFrame = GenerateCameraFrame(camera, camera.Draft.Effect, cancellation);
+
+        if (camera.Pending is { } pending)
+        {
+            pending.Done.TrySetResult(false);
+            camera.Replaced++;
+        }
+        var request = new CameraRenderRequest(camera.Draft.Effect, camera.Gesture, camera.Generation,
+            ++camera.Requested, Stopwatch.GetTimestamp(), canvas.DisplayProfile, camera.ShowMissing,
+            new(TaskCreationOptions.RunContinuationsAsynchronously));
+        camera.Pending = request;
+        camera.LatestFrame = request.Done.Task;
+        if (camera.Active != null && (!request.Gesture || !camera.Active.Gesture))
+            camera.Render?.Cancel();
+        if (camera.Draining) return;
+        camera.Draining = true;
+        _ = DrainCameraFrames(camera);
     }
 
-    private async Task<bool> GenerateCameraFrame(CameraWorkspace camera, SceneCameraEffect effect, CancellationTokenSource cancellation)
+    private static void DropCameraRequests(CameraWorkspace camera)
     {
-        SceneCameraFrame? frame = null;
+        camera.Generation++;
+        camera.Render?.Cancel();
+        if (camera.Pending is { } pending)
+        {
+            pending.Done.TrySetResult(false);
+            camera.Replaced++;
+        }
+        camera.Pending = null;
+    }
+
+    private async Task DrainCameraFrames(CameraWorkspace camera)
+    {
         try
         {
-            var result = await Task.Run(async () =>
+            while (camera.Pending is { } request)
             {
-                await camera.RenderGate.WaitAsync(cancellation.Token).ConfigureAwait(false);
+                camera.Pending = null;
+                camera.Active = request;
+                using var cancellation = new CancellationTokenSource();
+                camera.Render = cancellation;
+                SceneCameraFrame? frame = null;
+                SKBitmap? display = null;
+                var published = false;
                 try
                 {
-                    cancellation.Token.ThrowIfCancellationRequested();
-                    var basis = camera.PlanBasis;
-                    if (basis == null || !ReferenceEquals(basis.Map, effect.Map) ||
-                        !ReferenceEquals(basis.BackgroundMap, effect.BackgroundMap) ||
-                        basis.Settings.SubjectLayer != effect.Settings.SubjectLayer ||
-                        basis.Settings.SelectedPixels != effect.Settings.SelectedPixels ||
-                        !ReferenceEquals(basis.SubjectSelection, effect.SubjectSelection))
+                    var result = await Task.Run(() => RenderCameraFrame(camera, request, cancellation.Token));
+                    frame = result.Image;
+                    display = result.GestureImage;
+                    // A drag can keep delivering input faster than it can paint. Present any
+                    // completed frame from this live gesture in order. Once released, only
+                    // the final quality request is eligible, even if a gesture frame finished.
+                    if (VisibleCamera != camera || camera.Before || !camera.Draft.IsCurrent ||
+                        camera.Generation != request.Generation ||
+                        (request.Order != camera.Requested && !(request.Gesture && camera.Gesture)))
+                        continue;
+                    var adopt = Stopwatch.GetTimestamp();
+                    if (request.Gesture)
                     {
-                        var next = SceneCameraRenderer.Prepare(camera.Draft.Source, effect, interactive: true, cancellation.Token);
-                        camera.Plan?.Dispose();
-                        camera.Plan = next;
-                        camera.PlanBasis = effect;
+                        canvas.ShowCameraGestureImage(display, result.PinnedImage, new CanvasView.CameraGesturePaint(request.Order, request.Tick));
+                        display = null;
+                        camera.LiveFrames++;
                     }
-                    var image = camera.Plan!.Render(effect.Settings, effect.Fill, includeMissing: true, cancellation.Token);
-                    return (image, camera.Plan.Presentation(image));
+                    else
+                    {
+                        camera.Draft.Parent.ShowMockupViewport(result.Proxy);
+                        canvas.ShowCameraGestureImage(null);
+                        camera.QualityFrames++;
+                    }
+                    camera.Frame = frame;
+                    camera.Displayed = request.Effect;
+                    camera.DisplayedGesture = request.Gesture;
+                    camera.BackgroundDepthScale = result.BackgroundDepthScale;
+                    frame = null;
+                    camera.Published = request.Order;
+                    UpdateCameraOverlay(camera, sync: !request.Gesture);
+                    camera.Profile = new(result.QueueMs, result.PrepareMs, result.RenderMs, result.DisplayMs,
+                        Stopwatch.GetElapsedTime(adopt).TotalMilliseconds, result.Image.Image.Width, request.Gesture);
+                    published = true;
                 }
-                finally { camera.RenderGate.Release(); }
-            });
-            frame = result.image;
-            if (VisibleCamera != camera || camera.Render != cancellation || camera.Before || !camera.Draft.IsCurrent)
-                return false;
-            camera.Draft.Parent.ShowMockupViewport(result.Item2);
-            // A captured Skia overlay may still reference the previous mask. Let its native owners retire with it.
-            camera.Frame = frame;
-            frame = null;
-            UpdateCameraOverlay(camera);
-            return true;
-        }
-        catch (OperationCanceledException) { return false; }
-        catch (Exception error)
-        {
-            if (camera.Render == cancellation)
-            {
-                camera.Status = "Could not render this camera position.";
-                SyncCamera();
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    if (VisibleCamera == camera && camera.Generation == request.Generation && request.Order == camera.Requested)
+                    {
+                        camera.Status = "Could not render this camera position.";
+                        SyncCamera();
+                    }
+                    Trace.TraceWarning("Camera preview failed: {0}", error);
+                }
+                finally
+                {
+                    if (!published) camera.Replaced++;
+                    camera.Render = null;
+                    camera.Active = null;
+                    frame?.Dispose();
+                    display?.Dispose();
+                    request.Done.TrySetResult(published);
+                }
             }
-            System.Diagnostics.Trace.TraceWarning("Camera preview failed: {0}", error);
-            return false;
         }
         finally
         {
-            if (camera.Render == cancellation) camera.Render = null;
-            cancellation.Dispose();
-            frame?.Dispose();
+            camera.Draining = false;
+            if (camera.Closed) DisposeCameraPlans(camera);
         }
     }
+
+    private static CameraRendered RenderCameraFrame(CameraWorkspace camera, CameraRenderRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var prepare = Stopwatch.GetTimestamp();
+        var basis = camera.PlanBasis;
+        var effect = request.Effect;
+        if (basis == null || !ReferenceEquals(basis.Map, effect.Map) ||
+            !ReferenceEquals(basis.BackgroundMap, effect.BackgroundMap) ||
+            basis.Settings.SubjectLayer != effect.Settings.SubjectLayer ||
+            basis.Settings.SelectedPixels != effect.Settings.SelectedPixels ||
+            !ReferenceEquals(basis.SubjectSelection, effect.SubjectSelection))
+        {
+            var next = SceneCameraRenderer.Prepare(camera.Draft.Source, effect, interactive: true, token);
+            DisposeCameraPlans(camera);
+            camera.Plan = next;
+            camera.PlanBasis = effect;
+        }
+        var settled = camera.Plan!;
+        // Warm the gesture source at analysis time, deriving it from the already
+        // composited source rather than evaluating the layer tree a second time.
+        camera.GesturePlan ??= settled.ForGesture(token);
+        if (settled.HasPinned && settled.CanDrawPinnedSeparately &&
+            (camera.PinnedDisplay == null || !request.DisplayProfile.Equals(camera.PinnedProfile)))
+        {
+            camera.PinnedDisplay = settled.RenderPinnedDisplay(request.DisplayProfile);
+            camera.PinnedProfile = request.DisplayProfile;
+        }
+        var plan = request.Gesture ? camera.GesturePlan : settled;
+        var draw = Stopwatch.GetTimestamp();
+        var image = plan.Render(effect.Settings, effect.Fill, includeMissing: true, token);
+        SKBitmap? display = null;
+        try
+        {
+            Document? proxy = null;
+            var composite = Stopwatch.GetTimestamp();
+            SKBitmap? pinned = null;
+            if (request.Gesture && (plan.CanDrawPinnedSeparately || image.Original))
+            {
+                display = SceneCameraPlan.DisplayGesture(image, request.DisplayProfile, request.ShowMissing);
+                if (!image.Original) pinned = camera.PinnedDisplay;
+            }
+            else if (request.Gesture)
+            {
+                var width = image.Image.Width;
+                display = Pixels.NewWorkingColor(width, image.Image.Height, ColorDepth.Eight, request.DisplayProfile);
+                DocumentRenderer.Render(plan.Presentation(image), display, display.Info.Rect, new RenderView(width / (float)effect.Width, SKPoint.Empty));
+                if (request.ShowMissing) SceneCameraPlan.MarkGestureCoverage(display, image);
+            }
+            else proxy = plan.Presentation(image);
+            return new(image, proxy, display, pinned, settled.BackgroundDepthScale, Stopwatch.GetElapsedTime(request.Tick, prepare).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(prepare, draw).TotalMilliseconds, Stopwatch.GetElapsedTime(draw, composite).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(composite).TotalMilliseconds);
+        }
+        catch { image.Dispose(); display?.Dispose(); throw; }
+    }
+
+    private static void DisposeCameraPlans(CameraWorkspace camera)
+    {
+        camera.GesturePlan?.Dispose();
+        camera.GesturePlan = null;
+        camera.Plan?.Dispose();
+        camera.Plan = null;
+        camera.PlanBasis = null;
+        // A published canvas operation can still own this immutable bitmap.
+        camera.PinnedDisplay = null;
+        camera.PinnedProfile = null;
+    }
+
 
     internal Task<bool> WaitForSceneCameraPreview() => VisibleCamera?.LatestFrame ?? Task.FromResult(false);
     internal Task<bool> AnalyzeSceneCamera() => VisibleCamera is { } camera ? QueueCameraAnalysis(camera) : Task.FromResult(false);
     internal Task<bool> WaitForSceneCameraAnalysis() => VisibleCamera?.LatestAnalysis ?? Task.FromResult(false);
     private Task<bool> QueueCameraAnalysis(CameraWorkspace camera) => camera.LatestAnalysis = AnalyzeCamera(camera);
+    internal CameraFrameProfile CameraProfile => VisibleCamera?.Profile ?? default;
+    internal CameraQueueProfile CameraQueue => VisibleCamera is { } camera ? new(camera.Requested, camera.Published,
+        camera.Replaced, camera.LiveFrames, camera.QualityFrames, camera.Pending != null ? 1 : 0) : default;
+    internal SKBitmap? CopyCameraPreviewPixels() => VisibleCamera?.Frame?.Image.Copy();
+    internal SceneCameraEffect? DisplayedSceneCamera => VisibleCamera?.Displayed;
     internal double CameraMissingFraction => VisibleCamera?.Frame?.MissingFraction ?? 0;
 
     private async Task<bool> AnalyzeCamera(CameraWorkspace camera)
@@ -253,18 +396,16 @@ public sealed partial class MainWindow
     {
         camera.Analysis?.Cancel();
         camera.Analysis = null;
-        camera.Render?.Cancel();
-        camera.Render = null;
+        camera.Gesture = false;
+        DropCameraRequests(camera);
         camera.Draft.Parent.ShowMockupViewport(null);
-        if (session == camera.Draft.Parent) canvas.ShowCameraEdit(null);
+        if (session == camera.Draft.Parent)
+        {
+            canvas.ShowCameraGestureImage(null);
+            canvas.ShowCameraEdit(null);
+        }
         camera.Frame = null;
-    }
-
-    private async Task DisposeCameraPlan(CameraWorkspace camera)
-    {
-        await camera.RenderGate.WaitAsync().ConfigureAwait(false);
-        try { camera.Plan?.Dispose(); camera.Plan = null; camera.PlanBasis = null; }
-        finally { camera.RenderGate.Release(); }
+        camera.Displayed = null;
     }
 
     private static bool CanApplyCamera(CameraWorkspace camera) => camera.Draft.Ready && camera.Analysis == null &&
@@ -276,8 +417,9 @@ public sealed partial class MainWindow
         try { if (apply && (!CanApplyCamera(camera) || !camera.Draft.Commit())) return false; }
         catch (Exception error) { ShowProblem(error.Message); return false; }
         cameraWorkspaces.Remove(camera.Draft.Parent);
+        camera.Closed = true;
         StopCameraWork(camera);
-        _ = DisposeCameraPlan(camera);
+        if (!camera.Draining) DisposeCameraPlans(camera);
         RefreshSmartMockupPresentation();
         RefreshDepthPresentation();
         UpdateCameraDock();
@@ -307,11 +449,31 @@ public sealed partial class MainWindow
         UpdateCameraOverlay(camera);
     }
 
+    private void ChangeCameraGesture(bool active)
+    {
+        if (VisibleCamera is not { } camera || camera.Gesture == active) return;
+        camera.Gesture = active;
+        if (active) camera.GestureChanged = false;
+        else if (camera.GestureChanged)
+        {
+            DropCameraRequests(camera);
+            QueueCameraFrame(camera);
+        }
+    }
+
     private void ChangeCameraPose(SceneCameraPose pose)
     {
         if (VisibleCamera is not { } camera) return;
-        camera.Draft.SetPose(camera.Draft.Settings.Target, pose);
-        UpdateCameraOverlay(camera);
+        var target = camera.Draft.Settings.Target;
+        var former = camera.Draft.Settings.For(target);
+        camera.Draft.SetPose(target, pose);
+        if (former == camera.Draft.Settings.For(target)) return;
+        if (camera.Gesture && !camera.GestureChanged)
+        {
+            camera.GestureChanged = true;
+            DropCameraRequests(camera);
+        }
+        if (!camera.Gesture) UpdateCameraOverlay(camera);
         QueueCameraFrame(camera);
     }
 
@@ -472,6 +634,7 @@ public sealed partial class MainWindow
                 if (!syncing) ChangeCameraPose(update(Pose(), (float)n));
             }, step, format, width: 240);
             field.Name = id;
+            field.ScrubStateChanged += ChangeCameraGesture;
             field.Width = double.NaN;
             field.HorizontalAlignment = HorizontalAlignment.Stretch;
             panel.Children.Add(field);

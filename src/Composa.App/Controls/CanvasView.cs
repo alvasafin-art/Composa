@@ -78,7 +78,7 @@ public sealed partial class CanvasView : Decorator
         {
             if (session?.Selection == null && polygon.Count == 0 && session?.TextEdit == null) return;
             // A redraw still pending skips this tick: a slow outline stutters rather than queuing redraws forever.
-            if (antsRedrawPending) return;
+            if (antsRedrawPending || drag == Drag.SceneCamera || cameraGestureImage != null) return;
             antsPhase = (antsPhase + 1) % 8;
             antsRedrawPending = true;
             InvalidateCanvas();
@@ -91,6 +91,7 @@ public sealed partial class CanvasView : Decorator
             antsRedrawPending = false;
             ReleaseNativeBrushCursor();
             ReleaseViewportImage();
+            ShowCameraGestureImage(null);
             ResetStrokePreview();
             strokePreviewScratch?.Dispose();
             strokePreviewScratch = null;
@@ -509,19 +510,24 @@ public sealed partial class CanvasView : Decorator
         var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)displayOrigin.X, (float)displayOrigin.Y));
         var documentRect = new SKRect(0, 0, session.Document.Width, session.Document.Height);
         SKRect previewSource = default, previewTarget = default;
-        rescaledViewportVisible = TryRescaleViewport(view, documentRect, size, out previewSource, out previewTarget);
-        var accelerated = rescaledViewportVisible ? null : CaptureAcceleratedViewport(size, displayOrigin);
+        var gestureImage = cameraGestureImage;
+        var pinnedImage = cameraGesturePinned;
+        var gesturePaint = cameraGesturePaint;
+        rescaledViewportVisible = gestureImage == null && TryRescaleViewport(view, documentRect, size, out previewSource, out previewTarget);
+        var accelerated = gestureImage != null || rescaledViewportVisible ? null : CaptureAcceleratedViewport(size, displayOrigin);
         acceleratedViewportVisible = accelerated != null;
-        var (cache, cacheSource, cacheTarget) = accelerated != null ? (null, default(SKRect), default(SKRect))
+        var (cache, cacheSource, cacheTarget) = gestureImage != null ? (null, cameraGestureSource, view.MapRect(documentRect))
+            : accelerated != null ? (null, default(SKRect), default(SKRect))
             : rescaledViewportVisible ? (viewCache, previewSource, previewTarget) : UpdateViewCache(view, size);
-        var presentation = cache == null ? null : viewportImage ??= new ViewportImage(cache);
+        var presentation = gestureImage ?? (cache == null ? null : viewportImage ??= new ViewportImage(cache));
         presentation?.Retain();
+        pinnedImage?.Retain();
         var overlay = CaptureOverlay(view);
         var rulers = CaptureRulers((float)Scaling);
         var grid = ShowPixelGrid && zoom >= 8;
-        var nearest = zoom >= 1;
+        var nearest = gestureImage == null && zoom >= 1;
         // While the selection is being dragged, the overlay draws it at its new place; the outline it left behind stays hidden.
-        var outline = drag == Drag.MoveSelection ? null : AntsOutline();
+        var outline = drag is Drag.MoveSelection or Drag.SceneCamera ? null : AntsOutline();
         // Reduced views expose more contours at once. Live brush previews also change before batches can be reused.
         var batches = zoom >= 1 && !session.IsPaintingSelection ? OutlineBatches(outline) : null;
         var phase = antsPhase;
@@ -561,6 +567,8 @@ public sealed partial class CanvasView : Decorator
                 canvas.ClipRect(screenRect);
                 canvas.DrawImage(presentation.Image, cacheSource, cacheTarget,
                     new SKSamplingOptions(nearest ? SKFilterMode.Nearest : SKFilterMode.Linear));
+                if (pinnedImage != null)
+                    canvas.DrawImage(pinnedImage.Image, screenRect, new SKSamplingOptions(SKFilterMode.Linear));
                 canvas.Restore();
             }
 
@@ -571,10 +579,11 @@ public sealed partial class CanvasView : Decorator
             if (outline != null) DrawAnts(canvas, outline, view, phase, scaling, batches);
             overlay?.Invoke(canvas);
             rulers?.Invoke(canvas);
+            gesturePaint?.Mark();
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.FrameCompleted();
 #endif
-        }, presentation == null ? null : presentation.Release));
+        }, presentation == null ? null : () => { presentation.Release(); pinnedImage?.Release(); }));
     }
 
     /// <summary>What the ants stroke: the selection's outline, or when zoomed out on a complex one, the outline traced at screen resolution.</summary>

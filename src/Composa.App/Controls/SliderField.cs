@@ -50,6 +50,7 @@ public sealed class SliderField : Control
 
     /// <summary>Raised for every value the user sets, already rounded to <paramref name="step"/> and clamped.</summary>
     public event Action<double>? Changed;
+    internal event Action<bool>? ScrubStateChanged;
 
     public SliderField(string label, double value, double min, double max, double step = 1, string format = "0")
     {
@@ -286,6 +287,7 @@ public sealed class SliderField : Control
         {
             if (Math.Abs(position.X - pressAt.X) < DragThreshold) return false;
             dragging = true;
+            ScrubStateChanged?.Invoke(true);
             lastX = pressAt.X;
             InvalidateVisual();
         }
@@ -319,7 +321,12 @@ public sealed class SliderField : Control
         if (!pressed) return;
         pressed = false;
         lastPressDragged = dragging;
-        if (dragging) { dragging = false; InvalidateVisual(); }
+        if (dragging)
+        {
+            dragging = false;
+            ScrubStateChanged?.Invoke(false);
+            InvalidateVisual();
+        }
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)

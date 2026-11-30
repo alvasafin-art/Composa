@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia.Input;
 using Composa.Model;
 using Composa.Rendering;
@@ -17,6 +18,28 @@ public sealed partial class CanvasView
     private SKPoint cameraAnchor;
     private SKPoint? cameraLineStart;
     private SKBitmap? cameraMissing;
+    private ViewportImage? cameraGestureImage;
+    private ViewportImage? cameraGesturePinned;
+    private SKBitmap? cameraPinnedPixels;
+    private CameraGesturePaint? cameraGesturePaint;
+    internal sealed class CameraGesturePaint(long order, long queued)
+    {
+        private long firstPaint;
+        public long Order { get; } = order;
+        public double? Milliseconds
+        {
+            get
+            {
+                var painted = Volatile.Read(ref firstPaint);
+                return painted == 0 ? null : Stopwatch.GetElapsedTime(queued, painted).TotalMilliseconds;
+            }
+        }
+        public void Mark() => Interlocked.CompareExchange(ref firstPaint, Stopwatch.GetTimestamp(), 0);
+    }
+    internal CameraGesturePaint? LatestCameraPaint => cameraGesturePaint;
+    private SKRect cameraGestureSource;
+    internal SKPoint CameraHandleDocumentPosition => cameraAnchor;
+    internal Action<bool>? CameraGestureChanged;
     internal Action<SKPoint>? CameraPoint;
     internal Action<SceneCameraPose>? CameraChanged;
     internal Action<bool>? CameraFinished;
@@ -35,6 +58,22 @@ public sealed partial class CanvasView
         UpdateCursor();
     }
 
+    internal void ShowCameraGestureImage(SKBitmap? pixels, SKBitmap? pinned = null, CameraGesturePaint? timing = null)
+    {
+        if (cameraGestureImage == null && pixels == null) return;
+        cameraGestureImage?.Release();
+        cameraGestureImage = pixels == null ? null : new ViewportImage(pixels);
+        cameraGestureSource = pixels == null ? default : pixels.Info.Rect;
+        cameraGesturePaint = timing;
+        if (!ReferenceEquals(cameraPinnedPixels, pinned))
+        {
+            cameraGesturePinned?.Release();
+            cameraPinnedPixels = pinned;
+            cameraGesturePinned = pinned == null ? null : new ViewportImage(pinned);
+        }
+        InvalidateCanvas();
+    }
+
     private void BeginCameraPointer()
     {
         if (cameraPose == null) return;
@@ -42,6 +81,7 @@ public sealed partial class CanvasView
         {
             cameraStart = cameraPose;
             drag = Drag.SceneCamera;
+            CameraGestureChanged?.Invoke(true);
             return;
         }
         if (pressDocument.X >= 0 && pressDocument.X <= cameraWidth && pressDocument.Y >= 0 && pressDocument.Y <= cameraHeight)
@@ -59,8 +99,10 @@ public sealed partial class CanvasView
 
     private void EndCameraPointer(bool keep)
     {
-        if (!keep && cameraStart is { } pose) CameraChanged?.Invoke(pose);
+        if (cameraStart == null) return;
+        if (!keep) CameraChanged?.Invoke(cameraStart);
         cameraStart = null;
+        CameraGestureChanged?.Invoke(false);
     }
 
     private bool HandleCameraKey(KeyEventArgs args)

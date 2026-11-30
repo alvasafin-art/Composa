@@ -409,8 +409,14 @@ public sealed partial class CanvasView
         cursorInside = true;
         brushCursorPointer = e.Pointer.Type;
         if (session == null) return;
-        QueueBrushPreparation();
         currentDocument = ToDocument(position);
+        if (drag == Drag.SceneCamera)
+        {
+            ContinueCameraPointer(currentDocument);
+            e.Handled = true;
+            return;
+        }
+        QueueBrushPreparation();
         PointerAt?.Invoke(new SKPointI((int)Math.Floor(currentDocument.X), (int)Math.Floor(currentDocument.Y)));
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
@@ -454,7 +460,6 @@ public sealed partial class CanvasView
             case Drag.WarpNode: DragWarpPoint(shift); break;
             case Drag.SmartMockup: UpdateMockupPointer(currentDocument); break;
             case Drag.SceneDepth: ContinueDepthPointer(currentDocument); break;
-            case Drag.SceneCamera: ContinueCameraPointer(currentDocument); break;
             case Drag.Gradient:
                 if (gradientLayer == null || gradientOriginal == null) break;
                 if (gradientMovesStart) gradientFrom = ConstrainAngle(gradientTo, currentDocument, shift);

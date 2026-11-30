@@ -104,6 +104,21 @@ public sealed class SceneCameraProjection
     internal SKPoint Image(Vector3 point) => new(width * .5f + DestinationFocal * point.X / point.Z,
         height * .5f + DestinationFocal * point.Y / point.Z);
 
+    internal SKPoint? ProjectThrough(SceneCameraProjection whole, SKPoint original, float depth)
+    {
+        if (!(depth > 0)) return null;
+        var cameraPoint = whole.Transform(Transform(BackProject(original.X, original.Y, depth)));
+        return cameraPoint.Z > .0001f && float.IsFinite(cameraPoint.Z) ? ImageThrough(whole, cameraPoint) : null;
+    }
+
+    internal SKPoint ImageThrough(SceneCameraProjection whole, Vector3 cameraPoint)
+    {
+        var image = whole.Image(cameraPoint);
+        var lens = DestinationFocal / SourceFocal;
+        return new(width * .5f + (image.X - width * .5f) * lens * (SourceFocal / whole.SourceFocal),
+            height * .5f + (image.Y - height * .5f) * lens * (SourceFocal / whole.SourceFocal));
+    }
+
     public SKPoint? Project(SKPoint original, float depth)
     {
         if (!(depth > 0)) return null;
