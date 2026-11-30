@@ -715,7 +715,7 @@ public sealed partial class LayersPanel : UserControl
         {
             var effect = layer.SceneDepth?.Kind;
             if (effect != null || layer.Adjustment != null)
-                Add(effect switch { SceneDepthKind.FocusBlur => "Focus Blur by Depth…", SceneDepthKind.Fog => "Distance Fog…", _ => "Depth Range Mask…" },
+                Add(effect switch { SceneDepthKind.FocusBlur => "Focus Blur by Depth…", SceneDepthKind.Fog => "Distance Fog…", SceneDepthKind.SceneLight => "Add Scene Light…", _ => "Depth Range Mask…" },
                     () => SceneDepthRequested?.Invoke(layer, effect ?? SceneDepthKind.RangeMask), !several);
             if (effect == SceneDepthKind.RangeMask)
                 Add("Remove Depth Range Mask", () => current.RemoveSceneDepthMask(layer), !several);

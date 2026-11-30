@@ -103,7 +103,9 @@ public sealed partial class MainWindow
             var cancel = Flat("Cancel", () => FinishSceneDepth(depth, false));
             cancel.Name = "DepthCancel";
             Add(Ui.Label(Locale.T(DepthName(depth.Draft.Kind)), weight: Avalonia.Media.FontWeight.SemiBold),
-                Flat("Properties", ShowSceneDepthProperties), cancel, apply);
+                Flat("Properties", ShowSceneDepthProperties));
+            if (depth.Draft.Kind == SceneDepthKind.SceneLight) Add(Flat("Linked Draft", () => LinkDepth(depth)));
+            Add(cancel, apply);
             toolOptionsHost.Child = row;
             BuildObjectProperties();
             return;

@@ -29,8 +29,10 @@ public static class ProjectFile
     /// 12 retained interpolating Warp surfaces; 13 extended color adjustment data, custom hue ranges and embedded LUTs. Version 14 adds typography and justified paragraphs. Version 15 stores formatting ranges within a text layer. Version 16 adds parametric polygons, stars and independent corner radii.
     /// Version 17 retains auto layout groups, item sizing and image frames. Version 18 stores shared layer styles.
     /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
+    /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// </summary>
-    public const int Version = 21;
+    public const int Version = 22;
+    private const int VersionWithGeometricHarmonize = 21;
     private const int VersionWithCamera = 20;
     private const int VersionWithDepth = 19;
     private const int VersionWithoutEmbeddedDepth = 18;
@@ -297,6 +299,7 @@ public static class ProjectFile
 
         var hasCamera = false;
         var hasGeometricHarmonize = false;
+        var hasSceneLight = false;
         CameraRecord? RecordCamera(SceneCameraEffect? effect)
         {
             if (effect == null) return null;
@@ -309,25 +312,30 @@ public static class ProjectFile
 
         Manifest RecordDocument(Document value)
         {
-            hasGeometricHarmonize |= value.AllLayers().Any(layer => layer.GeometryHarmonize != null);
+            foreach (var layer in value.AllLayers())
+            {
+                hasGeometricHarmonize |= layer.GeometryHarmonize != null;
+                hasSceneLight |= layer.SceneDepth?.Kind == SceneDepthKind.SceneLight;
+            }
             return new()
             {
-            Width = value.Width, Height = value.Height, Resolution = value.Resolution,
-            CanvasColorMode = value.ColorMode == CanvasColorMode.CMYK ? value.ColorMode : null,
-            CanvasLayout = value.Layout != CanvasLayout.Empty ? value.Layout : null,
-            BitDepth = value.WorkingDepth,
-            ColorSpace = value.Profile.Name, ColorProfileFile = StoreProfile(value.Profile),
-            ActiveLayerId = value.ActiveLayerId, Layers = value.Layers.Select(Record).ToList(),
-            SceneCamera = RecordCamera(value.SceneCamera),
-            Styles = value.Styles.Count > 0 ? value.Styles.Values.ToList() : null,
-            PromptRegions = value.PromptRegions.Count > 0 ? value.PromptRegions.ToList() : null,
-            Guides = value.Guides.Count > 0 ? value.Guides.ToList() : null,
-            AlphaChannels = value.AlphaChannels.Count == 0 ? null : value.AlphaChannels.ToDictionary(p => p.Key, p => Store(p.Value, $"{written.Count}.channel.png"))
-        };
+                Width = value.Width, Height = value.Height, Resolution = value.Resolution,
+                CanvasColorMode = value.ColorMode == CanvasColorMode.CMYK ? value.ColorMode : null,
+                CanvasLayout = value.Layout != CanvasLayout.Empty ? value.Layout : null,
+                BitDepth = value.WorkingDepth,
+                ColorSpace = value.Profile.Name, ColorProfileFile = StoreProfile(value.Profile),
+                ActiveLayerId = value.ActiveLayerId, Layers = value.Layers.Select(Record).ToList(),
+                SceneCamera = RecordCamera(value.SceneCamera),
+                Styles = value.Styles.Count > 0 ? value.Styles.Values.ToList() : null,
+                PromptRegions = value.PromptRegions.Count > 0 ? value.PromptRegions.ToList() : null,
+                Guides = value.Guides.Count > 0 ? value.Guides.ToList() : null,
+                AlphaChannels = value.AlphaChannels.Count == 0 ? null : value.AlphaChannels.ToDictionary(p => p.Key, p => Store(p.Value, $"{written.Count}.channel.png"))
+            };
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasGeometricHarmonize) manifest.Version = Version;
+        if (hasSceneLight) manifest.Version = Version;
+        else if (hasGeometricHarmonize) manifest.Version = VersionWithGeometricHarmonize;
         else if (hasCamera) manifest.Version = VersionWithCamera;
         else if (maps.Count > 0) manifest.Version = VersionWithDepth;
         using var manifestStream = Entry("manifest.json").Open();
@@ -508,7 +516,10 @@ public static class ProjectFile
                 if (brush != null && (brush.ColorType != SKColorType.Rgba8888 || Math.Max(brush.Width, brush.Height) > 1536 ||
                     !IsUsableMaskTransform(recordedDepth.BrushPlacement)))
                     throw new InvalidDataException("The scene depth brush has an invalid frame.");
-                layer.SceneDepth = new(recordedDepth.Kind, recordedDepth.Controls.Validated(), recordedDepth.Registration, FetchDepth(recordedDepth.Map), brush, recordedDepth.BrushPlacement);
+                var controls = recordedDepth.Controls.Validated();
+                if (recordedDepth.Kind == SceneDepthKind.SceneLight && controls.Light == null)
+                    throw new InvalidDataException("Scene light controls are missing.");
+                layer.SceneDepth = new(recordedDepth.Kind, controls, recordedDepth.Registration, FetchDepth(recordedDepth.Map), brush, recordedDepth.BrushPlacement);
             }
             if (layer.IsAdjustment && layer.Adjustment == null && layer.SceneDepth == null)
                 throw new InvalidDataException($"Adjustment layer \"{record.Name}\" has no settings.");

@@ -78,9 +78,14 @@ public sealed class GeometryHarmonizeUiTests
                 foreach (var point in corners) Tap(window, point);
                 Assert.True(await window.WaitGeometricHarmonize());
                 Assert.InRange(SKPoint.Distance(draft.Settings.Plane.BottomLeft, corners[3]), 0, 1f);
+                var coverage = window.GetVisualDescendants().OfType<ComboBox>().Single(x => x.Name == "HarmonizeCoverage");
+                Assert.Equal("Within face and layer mask", coverage.SelectedItem);
                 if (scene == "indoor-diffuse")
-                    window.GetVisualDescendants().OfType<ComboBox>().Single(x => x.Name == "HarmonizeCoverage")
-                        .SelectedItem = ShadowReceiver.Continuous;
+                {
+                    coverage.SelectedIndex = (int)ShadowReceiver.Continuous;
+                    Assert.Equal(ShadowReceiver.Continuous, draft.Settings.Coverage);
+                    Assert.Equal("Continuous plane", coverage.SelectedItem);
+                }
                 draft.Set(draft.Settings with
                 {
                     First = new(368, 437), Second = new(399, 437),

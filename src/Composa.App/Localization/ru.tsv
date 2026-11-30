@@ -2435,3 +2435,21 @@ Rendering the shadows…	Расчёт теней…
 Within face and layer mask	В пределах грани и маски слоя
 Continuous plane	Продолжить плоскость
 Apply the shadow draft before closing?	Применить черновик теней перед закрытием?
+Add Scene Light…	Добавить свет в сцену…
+Add Scene Light	Свет в сцене
+Place light	Поставить источник
+Place the light on the canvas.	Укажите положение источника на холсте.
+Set the beam direction on the canvas.	Укажите направление лучей на холсте.
+Drag the light or beam handle.	Перетащите источник или ромб направления лучей.
+Light intensity	Сила света
+Light depth	Глубина источника
+Light softness	Мягкость света
+Light area	Область света
+Light color…	Цвет света…
+Light rays	Световые лучи
+Ray strength	Сила лучей
+Aim rays	Направить лучи
+Ray obstacles	Препятствия для лучей
+Paint obstacle	Нарисовать препятствие
+Erase obstacle	Стереть препятствие
+Show obstacles on canvas	Показать маску препятствий

@@ -1,3 +1,4 @@
+using Composa.ColorManagement;
 using Composa.Model;
 using Composa.Rendering;
 using Composa.Vision;
@@ -11,6 +12,7 @@ public sealed class SceneDepthDraft
     private readonly Guid? original;
     private readonly int revision;
     private bool sourceFresh = true;
+    private SKBitmap? lightGestureBackdrop;
 
     public EditorSession Parent { get; }
     public SceneDepthKind Kind { get; }
@@ -32,7 +34,10 @@ public sealed class SceneDepthDraft
         original = originalLayer?.Id;
         revision = parent.Revision;
         Effect = originalLayer?.SceneDepth;
-        Controls = Effect?.Controls ?? new SceneDepthControls();
+        Controls = Effect?.Controls ?? new SceneDepthControls
+        {
+            Light = kind == SceneDepthKind.SceneLight ? new SceneLightControls() : null
+        };
         Source = Effect?.Registration.SourceLayer;
         BackgroundOnly = originalLayer?.Clipped == true && kind == SceneDepthKind.FocusBlur;
     }
@@ -99,12 +104,63 @@ public sealed class SceneDepthDraft
         return true;
     }
 
-    public Document Preview(bool before)
+    public Document Preview(bool before, bool interactiveLight = false)
     {
         var copy = Parent.Document.Clone();
         copy.SceneCamera = null;
-        if (!before && CanApply) Install(copy);
+        if (Kind == SceneDepthKind.SceneLight) copy.CameraCpuSurface = true;
+        if (!before && CanApply) Install(copy, interactiveLight);
+        else if (Kind == SceneDepthKind.SceneLight && before && original is { } id && copy.Find(id) is { } prior)
+            prior.Visible = false;
         return copy;
+    }
+
+    public static void PreparePreview(Document preview)
+    {
+        foreach (var layer in preview.AllLayers())
+            if (layer.Visible && layer.SceneDepth is { Kind: SceneDepthKind.SceneLight } light)
+                SceneLightRenderer.Prepare(light);
+    }
+
+    public SKBitmap RenderLightGesture(Document preview, RgbProfile profile)
+    {
+        var scale = Math.Min(1f, 496f / Math.Max(preview.Width, preview.Height));
+        var width = Math.Max(1, (int)MathF.Round(preview.Width * scale));
+        var height = Math.Max(1, (int)MathF.Round(preview.Height * scale));
+        var image = Pixels.NewWorkingColor(width, height, ColorDepth.Eight, profile);
+        try
+        {
+            var view = new RenderView(scale, SKPoint.Empty);
+            if (preview.Layers.LastOrDefault() is not { Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal, Clipped: false,
+                    Mask: null, VectorMask: null, Adjustment: null, Visible: true,
+                    SceneDepth: { Kind: SceneDepthKind.SceneLight, InteractiveLight: true } light } layer || !layer.BlendIf.IsIdentity)
+            {
+                DocumentRenderer.Render(preview, image, image.Info.Rect, view);
+                return image;
+            }
+            if (lightGestureBackdrop == null)
+            {
+                var unlit = preview.Clone();
+                unlit.Layers.RemoveAt(unlit.Layers.Count - 1);
+                var backdrop = Pixels.NewWorkingColor(width, height, preview.WorkingDepth, preview.Profile);
+                try { DocumentRenderer.Render(unlit, backdrop, backdrop.Info.Rect, view); }
+                catch { backdrop.Dispose(); throw; }
+                lightGestureBackdrop = backdrop;
+            }
+            var basis = lightGestureBackdrop;
+            using var working = Pixels.Clone(basis);
+            SceneLightRenderer.Apply(light, basis, working, 0, 0, 1 / scale, parallel: true);
+            Pixels.Invalidate(working);
+            using (var canvas = new SKCanvas(image)) canvas.DrawImage(Pixels.ImageOf(working), 0, 0);
+            return image;
+        }
+        catch { image.Dispose(); throw; }
+    }
+
+    public void ReleaseLightGesture()
+    {
+        lightGestureBackdrop?.Dispose();
+        lightGestureBackdrop = null;
     }
 
     internal void Commit()
@@ -120,7 +176,7 @@ public sealed class SceneDepthDraft
         Parent.NotifyLayersChanged();
     }
 
-    private void Install(Document document)
+    private void Install(Document document, bool interactiveLight = false)
     {
         var old = original is { } id ? document.Find(id) : null;
         if (Kind == SceneDepthKind.RangeMask)
@@ -132,7 +188,7 @@ public sealed class SceneDepthDraft
         }
         var priorSource = old?.SceneDepth?.Registration.SourceLayer;
         var placed = old ?? new Layer { Kind = LayerKind.Adjustment, Name = document.UniqueName(Effect!.Label) };
-        placed.SceneDepth = Effect;
+        placed.SceneDepth = interactiveLight && Kind == SceneDepthKind.SceneLight ? Effect! with { InteractiveLight = true } : Effect;
         if (old != null && old.Clipped == BackgroundOnly && (!BackgroundOnly || Source == priorSource))
             return;
 

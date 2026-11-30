@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace Composa.Model;
 
-public enum SceneDepthKind { RangeMask, FocusBlur, Fog }
+public enum SceneDepthKind { RangeMask, FocusBlur, Fog, SceneLight }
 
 /// <summary>Control values on the analysis depth scale, near=0 and far=1. Distances are estimated from one image.</summary>
 public sealed record SceneDepthControls
@@ -19,6 +19,7 @@ public sealed record SceneDepthControls
     public double FogStart { get; init; } = .30;
     public double Density { get; init; } = 1.45;
     public uint FogColor { get; init; } = 0xffb5c9df;
+    public SceneLightControls? Light { get; init; }
 
     internal SceneDepthControls Validated()
     {
@@ -30,7 +31,7 @@ public sealed record SceneDepthControls
             Near = min, Far = Math.Max(min, Limit(Far, .88)), Feather = Limit(Feather, .1),
             Focus = Limit(Focus, .3), FocusRange = Limit(FocusRange, .1),
             Radius = Limit(Radius, 22, 0, 96), FogStart = Limit(FogStart, .3), Density = Limit(Density, 1.45, 0, 5),
-            FogColor = FogColor | 0xff000000
+            FogColor = FogColor | 0xff000000, Light = Light?.Validated()
         };
     }
 }
@@ -46,11 +47,13 @@ public sealed record SceneDepthRegistration(Guid? SourceLayer, int SourceWidth, 
 public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Controls, SceneDepthRegistration Registration,
     MoGeMap Map, SKBitmap? Brush = null, LayerTransform? BrushPlacement = null)
 {
+    [JsonIgnore] internal bool InteractiveLight { get; init; }
     public double SamplingMargin => Kind == SceneDepthKind.FocusBlur ? Math.Clamp(Controls.Radius, 0, 96) + 2 : 0;
     public string Label => Kind switch
     {
         SceneDepthKind.RangeMask => "Depth Range Mask",
         SceneDepthKind.FocusBlur => "Focus Blur by Depth",
+        SceneDepthKind.SceneLight => "Add Scene Light",
         _ => "Distance Fog"
     };
 
@@ -158,6 +161,17 @@ internal readonly struct SceneDepthSampler
             source = (a + (b - a) * dx) * (1 - dy) + (c + (d - c) * dx) * dy;
         }
         return Math.Clamp((source - effect.Registration.NearMetres) / span, 0, 1);
+    }
+
+    public SKPoint MapPoint(SKPoint documentPoint) => mapValid ? toMap.MapPoint(documentPoint) : new(float.NaN, float.NaN);
+
+    public (float Depth, System.Numerics.Vector3 Normal) Surface(SKPoint pixel)
+    {
+        var map = effect.Map;
+        if (!mapValid || !float.IsFinite(pixel.X) || !float.IsFinite(pixel.Y) ||
+            pixel.X < 0 || pixel.Y < 0 || pixel.X >= map.Width || pixel.Y >= map.Height) return default;
+        var index = (int)pixel.Y * map.Width + (int)pixel.X;
+        return (map.Depth[index], new(map.Normal[index * 3], map.Normal[index * 3 + 1], map.Normal[index * 3 + 2]));
     }
 
     public float WithBrush(float x, float y, float value)

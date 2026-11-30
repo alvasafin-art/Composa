@@ -1,0 +1,224 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using Composa.ColorManagement;
+using Composa.Model;
+using SkiaSharp;
+
+namespace Composa.Rendering;
+
+internal static class SceneLightRenderer
+{
+    private static readonly ConditionalWeakTable<SceneDepthEffect, Lazy<LightField>> Fields = new();
+    private static readonly ConditionalWeakTable<RgbProfile, TransferTables> Transfers = new();
+
+    internal static void Prepare(SceneDepthEffect effect)
+    {
+        if (effect.Controls.Light is { Intensity: > .001f }) _ = Field(effect);
+    }
+
+    private static LightField Field(SceneDepthEffect effect) => Fields.GetValue(effect, item => new(() => new(item))).Value;
+
+    internal static void Apply(SceneDepthEffect effect, SKBitmap source, SKBitmap destination,
+        double originX, double originY, double step, bool parallel)
+    {
+        if (effect.Controls.Light is not { Intensity: > .001f } light) return;
+        var field = Field(effect);
+        var profile = Pixels.ProfileOf(source);
+        var transfer = Transfers.GetValue(profile, space => new(space.Transfer));
+        using var converter = new RgbColorConverter(RgbProfile.Srgb, profile);
+        var color = new SKColor(converter.Convert(light.Color));
+        var tint = new Vector3(transfer.Decode(color.Red / 255f, 0), transfer.Decode(color.Green / 255f, 1), transfer.Decode(color.Blue / 255f, 2));
+        var input = new PixelBuffer(source);
+        var output = new PixelBuffer(destination);
+        var startX = (float)(originX + step * .5);
+        var startY = (float)(originY + step * .5);
+        var stride = (float)step;
+        if (parallel && input.Height >= 32) Parallel.For(0, input.Height, Row);
+        else for (var y = 0; y < input.Height; y++) Row(y);
+
+        void Row(int y)
+        {
+            var docY = startY + y * stride;
+            for (var x = 0; x < input.Width; x++)
+            {
+                var sample = field.Evaluate(startX + x * stride, docY);
+                if (sample.X + sample.Y < .0001f) continue;
+                var value = input.Read(x, y);
+                if (value.A <= 0) continue;
+                var original = value.Straight;
+                output.Write(x, y, new PixelValue(Channel(original.R, tint.X, 0, sample),
+                    Channel(original.G, tint.Y, 1, sample), Channel(original.B, tint.Z, 2, sample), value.A).Premultiplied);
+            }
+        }
+
+        float Channel(float encoded, float lamp, int index, Vector2 sample)
+        {
+            var linear = transfer.Decode(encoded, index);
+            // Bound diffuse gain in highlights; add beam scattering before converting back to working RGB.
+            var lit = linear + sample.X * lamp * linear * (1 - linear);
+            lit += sample.Y * lamp * (1 - lit);
+            return transfer.Encode(lit, index);
+        }
+    }
+
+    private sealed class TransferTables
+    {
+        private const int Size = 8192;
+        private readonly float[][] decode = new float[3][];
+        private readonly float[][] encode = new float[3][];
+
+        public TransferTables(RgbTransfer transfer)
+        {
+            for (var c = 0; c < 3; c++)
+            {
+                decode[c] = new float[Size + 1];
+                encode[c] = new float[Size + 1];
+                for (var i = 0; i <= Size; i++)
+                {
+                    var value = i / (double)Size;
+                    decode[c][i] = (float)transfer.Decode(value, c);
+                    encode[c][i] = (float)transfer.Encode(value, c);
+                }
+            }
+        }
+
+        public float Decode(float value, int channel) => Interpolate(decode[channel], value);
+        public float Encode(float value, int channel) => Interpolate(encode[channel], value);
+
+        private static float Interpolate(float[] samples, float value)
+        {
+            var offset = Math.Clamp(value, 0, 1) * Size;
+            var left = Math.Min((int)offset, Size - 1);
+            return samples[left] + (samples[left + 1] - samples[left]) * (offset - left);
+        }
+    }
+
+    /// <summary>The light transport is cached on its sampled field; document pixels are read at native resolution.</summary>
+    private sealed class LightField
+    {
+        private readonly int cols, rows;
+        private readonly float sx, sy;
+        private readonly Vector2[] field;
+
+        public LightField(SceneDepthEffect effect)
+        {
+            var docWidth = effect.Registration.CanvasWidth;
+            var docHeight = effect.Registration.CanvasHeight;
+            var longest = effect.InteractiveLight ? 172 : 560;
+            var scale = Math.Min(1f, longest / (float)Math.Max(docWidth, docHeight));
+            cols = Math.Max(2, (int)MathF.Ceiling(docWidth * scale) + 1);
+            rows = Math.Max(2, (int)MathF.Ceiling(docHeight * scale) + 1);
+            sx = (cols - 1f) / docWidth;
+            sy = (rows - 1f) / docHeight;
+            field = new Vector2[cols * rows];
+
+            var light = effect.Controls.Light!;
+            var sampler = effect.Sampler();
+            var position = new SKPoint(light.Position.X * docWidth, light.Position.Y * docHeight);
+            var aim = new Vector2(light.Aim.X * docWidth - position.X, light.Aim.Y * docHeight - position.Y);
+            aim = aim.LengthSquared() > 1 ? Vector2.Normalize(aim) : Vector2.Zero;
+            var map = effect.Map;
+            var depthSpan = effect.Registration.FarMetres - effect.Registration.NearMetres;
+            var lampDepth = Math.Max(.03f, effect.Registration.NearMetres + depthSpan * light.Depth);
+            var lampPixel = sampler.MapPoint(position);
+            var lamp = CameraPoint(lampPixel, lampDepth);
+            var radiusPx = MathF.Sqrt((float)docWidth * docWidth + (float)docHeight * docHeight) * light.Area;
+            var distanceRef = Math.Max(.04f, .34f * effect.Registration.NearMetres + depthSpan * (.12f + .45f * light.Area));
+            var blockers = light.Rays > .001f && effect.Brush != null ? new BeamOcclusion(sampler, position, radiusPx, scale) : null;
+            var spread = .21f + light.Softness * .30f;
+            var core = MathF.Cos(spread);
+            var edge = MathF.Cos(spread + .04f + light.Softness * .18f);
+
+            Parallel.For(0, rows, y =>
+            {
+                for (var x = 0; x < cols; x++)
+                {
+                    var doc = new SKPoint(x / sx, y / sy);
+                    var dr = new Vector2(doc.X - position.X, doc.Y - position.Y);
+                    var radius = dr.Length();
+                    if (radius >= radiusPx) continue;
+                    var area = 1 - SceneDepthSampler.Smooth(radiusPx * (1 - .72f * light.Softness), radiusPx, radius);
+                    var coord = sampler.MapPoint(doc);
+                    var sample = sampler.Surface(coord);
+                    var gain = 0f;
+                    if (float.IsFinite(sample.Depth) && sample.Depth > 0 && float.IsFinite(sample.Normal.LengthSquared()) &&
+                        sample.Normal.LengthSquared() > .16f)
+                    {
+                        var fromPoint = lamp - CameraPoint(coord, sample.Depth);
+                        var distance = Math.Max(.001f, fromPoint.Length());
+                        var cosine = Vector3.Dot(Vector3.Normalize(sample.Normal), fromPoint / distance);
+                        var softness = light.Softness * .18f;
+                        var diffuse = Math.Max(0, (cosine + softness) / (1 + softness));
+                        var falloff = 1 / (1 + distance * distance / (distanceRef * distanceRef));
+                        gain = 1 - MathF.Exp(-light.Intensity * diffuse * falloff * area * 2);
+                    }
+                    var ray = 0f;
+                    if (light.Rays > .001f && aim != Vector2.Zero && radius > 0)
+                    {
+                        var unit = dr / radius;
+                        var angleWeight = SceneDepthSampler.Smooth(edge, core, Vector2.Dot(unit, aim));
+                        if (angleWeight > 0)
+                        {
+                            var visible = blockers?.Visible(dr, radius) ?? 1;
+                            var launch = SceneDepthSampler.Smooth(0, radiusPx * .025f, radius);
+                            var distanceFade = 1 - SceneDepthSampler.Smooth(.05f * radiusPx, radiusPx, radius);
+                            ray = light.Rays * Math.Min(.5f, light.Intensity * .22f) * angleWeight * launch * distanceFade * visible;
+                        }
+                    }
+                    field[y * cols + x] = new(gain, ray);
+                }
+            });
+
+            Vector3 CameraPoint(SKPoint at, float z) =>
+                new((at.X - map.Width * .5f) * z / map.Focal, (at.Y - map.Height * .5f) * z / map.Focal, z);
+        }
+
+        public Vector2 Evaluate(float x, float y)
+        {
+            var u = Math.Clamp(x * sx, 0, cols - 1f);
+            var v = Math.Clamp(y * sy, 0, rows - 1f);
+            var left = Math.Min((int)u, cols - 2);
+            var top = Math.Min((int)v, rows - 2);
+            var i = top * cols + left;
+            return Vector2.Lerp(Vector2.Lerp(field[i], field[i + 1], u - left),
+                Vector2.Lerp(field[i + cols], field[i + cols + 1], u - left), v - top);
+        }
+    }
+
+    private sealed class BeamOcclusion
+    {
+        private const int Directions = 512;
+        private readonly int length;
+        private readonly float radialScale;
+        private readonly float[] shadow;
+
+        public BeamOcclusion(SceneDepthSampler sampler, SKPoint source, float distance, float resolution)
+        {
+            length = Math.Clamp((int)Math.Ceiling(distance * resolution * 1.5f), 16, 1024);
+            radialScale = (length - 1f) / distance;
+            shadow = new float[Directions * length];
+            Parallel.For(0, Directions, angle =>
+            {
+                var theta = angle * (MathF.Tau / Directions);
+                var dx = MathF.Cos(theta) / radialScale;
+                var dy = MathF.Sin(theta) / radialScale;
+                var blocked = 0f;
+                for (var i = 1; i < length; i++)
+                {
+                    blocked = Math.Max(blocked, sampler.WithBrush(source.X + dx * i, source.Y + dy * i, 0));
+                    shadow[angle * length + i] = blocked;
+                }
+            });
+        }
+
+        public float Visible(Vector2 offset, float distance)
+        {
+            var angle = MathF.Atan2(offset.Y, offset.X) * (Directions / MathF.Tau) + Directions;
+            var i = (int)angle;
+            var range = Math.Min((int)(distance * radialScale), length - 1);
+            var a = shadow[(i % Directions) * length + range];
+            var b = shadow[((i + 1) % Directions) * length + range];
+            return 1 - a - (b - a) * (angle - i);
+        }
+    }
+}

@@ -1,10 +1,12 @@
 using Avalonia.Input;
 using Composa.Editing;
+using Composa.Model;
+using Composa.Rendering;
 using SkiaSharp;
 
 namespace Composa.App.Controls;
 
-internal enum SceneDepthPointer { None, Pick, Add, Subtract }
+internal enum SceneDepthPointer { None, Pick, Add, Subtract, PlaceLight, AimLight }
 
 public sealed partial class CanvasView
 {
@@ -15,19 +17,40 @@ public sealed partial class CanvasView
     private Composa.Model.SceneDepthEffect? depthStrokeStart;
     private float depthBrushRadius;
     private bool depthBefore;
+    private bool showLightMask;
+    private SceneDepthPointer lightDrag;
+    internal CameraGesturePaint? LatestSceneLightPaint { get; set; }
+    private ViewportImage? lightGestureImage;
+    private SKRect lightGestureSource;
+
+    internal void ShowSceneLightGesture(SKBitmap? pixels)
+    {
+        if (lightGestureImage == null && pixels == null) return;
+        lightGestureImage?.Release();
+        lightGestureImage = pixels == null ? null : new ViewportImage(pixels, ownsPixels: true);
+        lightGestureSource = pixels == null ? default : pixels.Info.Rect;
+        InvalidateCanvas();
+    }
 
     internal Action<SKPoint>? DepthPicked;
+    internal Action<SKPoint, bool>? DepthLightPoint;
     internal Action<bool>? DepthFinished;
     internal Action<SKRect?>? DepthDraftChanged;
 
     internal void ShowDepthEdit(SceneDepthDraft? draft, SceneDepthPointer tool = SceneDepthPointer.None,
-        SKPoint? pin = null, float brushRadius = 20, bool before = false)
+        SKPoint? pin = null, float brushRadius = 20, bool before = false, bool obstacles = false)
     {
         depthDraft = draft;
         depthPointer = tool;
         depthPin = pin;
         depthBrushRadius = brushRadius;
         depthBefore = before;
+        showLightMask = obstacles;
+        if (draft?.Kind != SceneDepthKind.SceneLight)
+        {
+            LatestSceneLightPaint = null;
+            ShowSceneLightGesture(null);
+        }
         InvalidateCanvas();
         UpdateCursor();
     }
@@ -40,7 +63,16 @@ public sealed partial class CanvasView
             DepthPicked?.Invoke(pressDocument);
             return;
         }
-        if (depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract)) return;
+        lightDrag = SceneDepthPointer.None;
+        if (depthDraft.Controls.Light is { } lamp && depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract))
+        {
+            var first = SKPoint.Distance(pressDocument, DepthLightPosition(lamp.Position)) * UnitsPerPixel;
+            var second = lamp.Rays > 0 ? SKPoint.Distance(pressDocument, DepthLightPosition(lamp.Aim)) * UnitsPerPixel : double.PositiveInfinity;
+            lightDrag = Math.Min(first, second) <= 15
+                ? first <= second ? SceneDepthPointer.PlaceLight : SceneDepthPointer.AimLight : depthPointer;
+            if (lightDrag is not (SceneDepthPointer.PlaceLight or SceneDepthPointer.AimLight)) return;
+        }
+        else if (depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract)) return;
         depthStrokeStart = depthDraft.Effect;
         depthPrevious = pressDocument;
         drag = Drag.SceneDepth;
@@ -50,6 +82,11 @@ public sealed partial class CanvasView
     private void ContinueDepthPointer(SKPoint to)
     {
         if (depthDraft == null || depthStrokeStart == null) return;
+        if (lightDrag != SceneDepthPointer.None)
+        {
+            DepthLightPoint?.Invoke(to, lightDrag == SceneDepthPointer.AimLight);
+            return;
+        }
         depthDraft.Paint(depthPrevious, to, depthBrushRadius, depthPointer == SceneDepthPointer.Add);
         var dirty = new SKRect(Math.Min(depthPrevious.X, to.X), Math.Min(depthPrevious.Y, to.Y),
             Math.Max(depthPrevious.X, to.X), Math.Max(depthPrevious.Y, to.Y));
@@ -67,6 +104,14 @@ public sealed partial class CanvasView
             DepthDraftChanged?.Invoke(null);
         }
         depthStrokeStart = null;
+        lightDrag = SceneDepthPointer.None;
+        if (keep && depthDraft?.Kind == SceneDepthKind.SceneLight) DepthDraftChanged?.Invoke(null);
+    }
+
+    private SKPoint DepthLightPosition(SKPoint normalized)
+    {
+        var source = depthDraft!.Parent.Document;
+        return new(normalized.X * source.Width, normalized.Y * source.Height);
     }
 
     private bool HandleDepthKey(KeyEventArgs args)
@@ -88,8 +133,23 @@ public sealed partial class CanvasView
         var drawBrush = cursorInside && depthPointer is SceneDepthPointer.Add or SceneDepthPointer.Subtract;
         var pen = view.MapPoint(currentDocument);
         var radius = depthBrushRadius * view.ScaleX;
+        var lamp = depthDraft?.Controls.Light;
+        var lampPoint = lamp == null ? SKPoint.Empty : view.MapPoint(DepthLightPosition(lamp.Position));
+        var aimPoint = lamp == null ? SKPoint.Empty : view.MapPoint(DepthLightPosition(lamp.Aim));
+        var obstacleMask = showLightMask ? depthDraft?.Effect : null;
         steps.Add(canvas =>
         {
+            if (obstacleMask is { Brush: { } obstacle, BrushPlacement: { } placement })
+            {
+                using var grey = SKColorFilter.CreateLumaColor();
+                using var tint = SKColorFilter.CreateBlendMode(new SKColor(255, 100, 140, 120), SKBlendMode.SrcIn);
+                using var combined = SKColorFilter.CreateCompose(tint, grey);
+                using var overlay = new SKPaint { ColorFilter = combined };
+                canvas.Save();
+                canvas.Concat(placement.Matrix(obstacle.Width, obstacle.Height).PostConcat(view));
+                canvas.DrawImage(Pixels.ImageOf(obstacle), 0, 0, new SKSamplingOptions(SKFilterMode.Linear), overlay);
+                canvas.Restore();
+            }
             using var outline = new SKPaint { Color = new SKColor(15, 24, 38), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3.5f * hair };
             using var line = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.3f * hair };
             if (position is { } mark)
@@ -99,6 +159,29 @@ public sealed partial class CanvasView
                 canvas.DrawCircle(mark, 10, line);
                 canvas.DrawLine(mark.X - 15, mark.Y, mark.X + 15, mark.Y, line);
                 canvas.DrawLine(mark.X, mark.Y - 15, mark.X, mark.Y + 15, line);
+            }
+            if (lamp != null)
+            {
+                using var fill = new SKPaint { Color = new SKColor(17, 25, 34), IsAntialias = true };
+                line.Color = new SKColor(255, 209, 115);
+                if (lamp.Rays > 0 || depthPointer == SceneDepthPointer.AimLight)
+                {
+                    using var aim = new SKPath();
+                    aim.AddPoly([new(aimPoint.X, aimPoint.Y - 7), new(aimPoint.X + 7, aimPoint.Y), new(aimPoint.X, aimPoint.Y + 7), new(aimPoint.X - 7, aimPoint.Y)], true);
+                    canvas.DrawLine(lampPoint, aimPoint, outline);
+                    canvas.DrawLine(lampPoint, aimPoint, line);
+                    canvas.DrawPath(aim, fill);
+                    canvas.DrawPath(aim, line);
+                }
+                canvas.DrawCircle(lampPoint, 8, fill);
+                canvas.DrawCircle(lampPoint, 8, line);
+                for (var i = 0; i < 8; i++)
+                {
+                    var angle = i * MathF.PI / 4;
+                    var direction = new SKPoint(MathF.Cos(angle), MathF.Sin(angle));
+                    canvas.DrawLine(lampPoint + new SKPoint(direction.X * 11, direction.Y * 11),
+                        lampPoint + new SKPoint(direction.X * 15, direction.Y * 15), line);
+                }
             }
             if (drawBrush)
             {

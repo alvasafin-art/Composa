@@ -229,6 +229,7 @@ public sealed partial class MainWindow : Window
             else FitSmartMockupDock();
         };
         canvas.DepthPicked = PickDepth;
+        canvas.DepthLightPoint = ChangeLightPoint;
         canvas.HarmonizePoint = HarmonizeClicked;
         canvas.HarmonizeRestore = value => ChangeHarmonize(value);
         canvas.HarmonizeFinished = apply => { if (VisibleHarmonize is { } state) _ = FinishHarmonize(state, apply); };
@@ -488,7 +489,7 @@ public sealed partial class MainWindow : Window
         if (session != next && DepthFor(session) is { } previousDepth)
         {
             session?.ShowMockupViewport(null);
-            if (previousDepth.Analysis != null)
+            if (DepthFor(next) != previousDepth && previousDepth.Analysis != null)
             {
                 CancelDepthAnalysis(previousDepth);
                 previousDepth.Status = "Depth analysis canceled.";
@@ -688,7 +689,11 @@ public sealed partial class MainWindow : Window
             else if (!await CloseHarmonize(shadow)) return false;
         }
         if (CameraFor(item) is { } camera && !await ReviewCameraClose(camera)) return false;
-        if (DepthFor(item) is { } depth && !await ReviewDepthClose(depth)) return false;
+        if (DepthFor(item) is { } depth)
+        {
+            if (depth.Linked == item) { depth.Linked = null; if (session == item) SetSession(depth.Draft.Parent); }
+            else if (!await ReviewDepthClose(depth)) return false;
+        }
         if (depthMaskClipboard is { } clipboard && clipboard.Owner == item) depthMaskClipboard = null;
         if (MockupFor(item) is { } draft)
         {

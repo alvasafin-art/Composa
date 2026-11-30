@@ -338,7 +338,7 @@ public sealed partial class MainWindow
 
         Section("Receiving surface");
         var coverage = Ui.Combo(Enum.GetValues<ShadowReceiver>(), state.Draft.Settings.Coverage,
-            mode => Locale.T(mode == ShadowReceiver.Face ? "Within face and layer mask" : "Continuous plane"),
+            mode => mode == ShadowReceiver.Face ? "Within face and layer mask" : "Continuous plane",
             mode => { if (!syncing) ChangeHarmonize(state.Draft.Settings with { Coverage = mode }); });
         coverage.Name = "HarmonizeCoverage";
         coverage.Width = double.NaN;
@@ -361,7 +361,7 @@ public sealed partial class MainWindow
         {
             syncing = true;
             foreach (var (slider, get) in fields) slider.Value = get(state.Draft.Settings);
-            coverage.SelectedItem = state.Draft.Settings.Coverage;
+            coverage.SelectedIndex = (int)state.Draft.Settings.Coverage;
             status.Text = Locale.T(state.Status ?? "Drag the marks on the canvas.");
             syncing = false;
         };

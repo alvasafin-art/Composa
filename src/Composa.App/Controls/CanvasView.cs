@@ -92,6 +92,7 @@ public sealed partial class CanvasView : Decorator
             ReleaseNativeBrushCursor();
             ReleaseViewportImage();
             ShowCameraGestureImage(null);
+            ShowSceneLightGesture(null);
             ResetStrokePreview();
             strokePreviewScratch?.Dispose();
             strokePreviewScratch = null;
@@ -444,7 +445,7 @@ public sealed partial class CanvasView : Decorator
 
     // Overlay damage can draw the retained document operation many times. Keep
     // the same image (and texture identity) until the canvas publishes new pixels.
-    private sealed class ViewportImage(SKBitmap pixels)
+    private sealed class ViewportImage(SKBitmap pixels, bool ownsPixels = false)
     {
         private SKImage? image;
         private int references = 1;
@@ -464,7 +465,9 @@ public sealed partial class CanvasView : Decorator
 
         public void Release()
         {
-            if (Interlocked.Decrement(ref references) == 0) image?.Dispose();
+            if (Interlocked.Decrement(ref references) != 0) return;
+            image?.Dispose();
+            if (ownsPixels) pixels.Dispose();
         }
     }
 
@@ -510,14 +513,16 @@ public sealed partial class CanvasView : Decorator
         var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)displayOrigin.X, (float)displayOrigin.Y));
         var documentRect = new SKRect(0, 0, session.Document.Width, session.Document.Height);
         SKRect previewSource = default, previewTarget = default;
-        var gestureImage = cameraGestureImage;
+        var gestureImage = cameraGestureImage ?? lightGestureImage;
+        var gestureSource = cameraGestureImage == null ? lightGestureSource : cameraGestureSource;
         var pinnedImage = cameraGesturePinned;
         var gesturePaint = cameraGesturePaint;
         var shadowPaint = LatestHarmonizePaint;
+        var lightPaint = LatestSceneLightPaint;
         rescaledViewportVisible = gestureImage == null && TryRescaleViewport(view, documentRect, size, out previewSource, out previewTarget);
         var accelerated = gestureImage != null || rescaledViewportVisible ? null : CaptureAcceleratedViewport(size, displayOrigin);
         acceleratedViewportVisible = accelerated != null;
-        var (cache, cacheSource, cacheTarget) = gestureImage != null ? (null, cameraGestureSource, view.MapRect(documentRect))
+        var (cache, cacheSource, cacheTarget) = gestureImage != null ? (null, gestureSource, view.MapRect(documentRect))
             : accelerated != null ? (null, default(SKRect), default(SKRect))
             : rescaledViewportVisible ? (viewCache, previewSource, previewTarget) : UpdateViewCache(view, size);
         var presentation = gestureImage ?? (cache == null ? null : viewportImage ??= new ViewportImage(cache));
@@ -582,6 +587,7 @@ public sealed partial class CanvasView : Decorator
             rulers?.Invoke(canvas);
             gesturePaint?.Mark();
             shadowPaint?.Mark();
+            lightPaint?.Mark();
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.FrameCompleted();
 #endif

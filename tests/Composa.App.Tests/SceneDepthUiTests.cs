@@ -268,6 +268,163 @@ public sealed class SceneDepthUiTests
         finally { Close(window, owner, project); }
     }
 
+    [AvaloniaFact]
+    public async Task Scene_light_uses_real_reflectance_and_ray_mask_from_the_native_editor()
+    {
+        if (Environment.GetEnvironmentVariable("COMPOSA_SCENE_LIGHT_QA") is not { } evidence) return;
+        var analyzer = Analyzer(evidence);
+        var window = new MainWindow(analyzer) { Width = 1420, Height = 875 };
+        window.Show();
+        try
+        {
+            foreach (var photo in new[] { "room", "mug" })
+            {
+                var owner = (await window.OpenPath(Fixture(evidence, photo == "room" ? "room-rgb.png" : "mug.jpg")))!;
+                owner.ChangeColorDepth(ColorDepth.Sixteen);
+                owner.ConvertColorProfile(RgbProfile.DisplayP3, flatten: false);
+                using var before = owner.Flatten();
+                Save(before, evidence, photo + "-light-before.png");
+                var clock = Stopwatch.StartNew();
+                var inferences = analyzer.InferenceCount + 1;
+                Menu(window, "Add Scene Light…");
+                var draft = window.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false)!;
+                Assert.NotNull(draft);
+                await Ready(() => draft.CanApply);
+                Assert.True(await window.WaitSceneLight());
+                var analysisMs = clock.Elapsed.TotalMilliseconds;
+                Assert.Equal(inferences, analyzer.InferenceCount);
+                var lamp = draft.Controls.Light! with { Depth = -.20f, Intensity = 2.65f, Area = .84f, Softness = .27f,
+                    Color = photo == "room" ? 0xffc3dbff : 0xfff9dec0, Rays = 0 };
+                draft.SetControls(draft.Controls with { Light = lamp });
+                Press(window, "DepthPick");
+                var from = AtFraction(owner, .255f, .23f);
+                var target = AtFraction(owner, .217f, .13f);
+                var native = new List<double>();
+                var start = Screen(window, from);
+                var end = Screen(window, target);
+                window.MouseDown(start, MouseButton.Left);
+                for (var i = 1; i <= 14; i++)
+                {
+                    var begin = Stopwatch.GetTimestamp();
+                    window.MouseMove(start + (end - start) * (i / 14d), RawInputModifiers.LeftMouseButton);
+                    Assert.True(await window.WaitSceneLight());
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                    using var frame = window.CaptureRenderedFrame();
+                    Assert.NotNull(frame);
+                    native.Add(Stopwatch.GetElapsedTime(begin).TotalMilliseconds);
+                }
+                window.MouseUp(end, MouseButton.Left);
+                Assert.True(await window.WaitSceneLight());
+                var lampOnCanvas = AtFraction(owner, draft.Controls.Light!.Position.X, draft.Controls.Light.Position.Y);
+                var handleErrorPx = SKPoint.Distance(target, lampOnCanvas);
+                Assert.InRange(handleErrorPx, 0, 1.1f);
+                using var diffuse = DocumentRenderer.Flatten(draft.Preview(false));
+                Save(diffuse, evidence, photo + "-diffuse-light.png");
+
+                var aim = AtFraction(owner, .77f, .60f);
+                draft.SetControls(draft.Controls with { Light = draft.Controls.Light with { Rays = .75f } });
+                Press(window, "SceneLightAim");
+                Tap(window, aim);
+                Assert.True(await window.WaitSceneLight());
+                using var free = DocumentRenderer.Flatten(draft.Preview(false));
+                Save(free, evidence, photo + "-rays-free.png");
+                var obstacle = target + new SKPoint((aim.X - target.X) * .31f, (aim.Y - target.Y) * .31f);
+                Press(window, "DepthPaintAdd");
+                Tap(window, obstacle);
+                Assert.True(await window.WaitSceneLight());
+                Assert.NotNull(draft.Effect!.Brush);
+                using var occluded = DocumentRenderer.Flatten(draft.Preview(false));
+                Save(occluded, evidence, photo + "-rays-blocked.png");
+                var behind = target + new SKPoint((aim.X - target.X) * .67f, (aim.Y - target.Y) * .67f);
+                var inFront = target + new SKPoint((aim.X - target.X) * .20f, (aim.Y - target.Y) * .20f);
+                var unblockedRayDelta = MeanChange(diffuse, free, behind, 5);
+                var blockedRayDelta = MeanChange(free, occluded, behind, 5);
+                var beforeObstacle = MeanChange(free, occluded, inFront, 5);
+                var residualBehind = MeanChange(diffuse, occluded, behind, 5);
+                Assert.True(unblockedRayDelta > 5, $"Beam absent behind {photo}: {unblockedRayDelta}.");
+                Assert.True(blockedRayDelta > 3, $"Occlusion absent behind {photo}: {blockedRayDelta}.");
+                Assert.Equal(0, beforeObstacle);
+                Assert.Equal(0, residualBehind);
+                var textured = photo == "room" ? new SKPoint(535, 298) : AtFraction(owner, .44f, .58f);
+                var detailRatio = LocalDetail(diffuse, textured) / Math.Max(.01, LocalDetail(before, textured));
+                Assert.InRange(detailRatio, .74, 1.35);
+                Assert.Equal(inferences, analyzer.InferenceCount);
+                Assert.True(Screenshots.Save(window, "stage7-light-" + photo));
+                var viewportPatch = Screen(window, behind + new SKPoint(0, 18));
+                using var viewportBeforeApply = Capture(window);
+                var project = Path.Combine(evidence, photo + " · scene light.cmps");
+                var expected = draft.Controls;
+                var link = window.GetVisualDescendants().OfType<Button>().First(b => b.Content?.ToString() == "Linked Draft");
+                link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Ready(() => window.Sessions.Count == 2);
+                Assert.True(await window.WaitSceneLight());
+                Assert.Equal(expected, draft.Controls);
+                Press(window, "DepthApply");
+                await Ready(() => window.Sessions.Count == 1);
+                var applied = owner.Document.Layers.Last();
+                Assert.Equal(draft.Effect, applied.SceneDepth);
+                owner.Undo();
+                Assert.Null(owner.Document.Find(applied.Id));
+                owner.Redo();
+                Assert.Equal(expected, owner.Document.Find(applied.Id)!.SceneDepth!.Controls);
+                using var viewportAfterApply = Capture(window);
+                var settledPreviewDelta = MeanChange(viewportBeforeApply, viewportAfterApply,
+                    new SKPoint((float)viewportPatch.X, (float)viewportPatch.Y), 4);
+                Assert.InRange(settledPreviewDelta, 0, 1);
+                var exportMs = SaveExport(owner, evidence, photo + "-light-final.png");
+                using var png = ImageFiles.Load(Path.Combine(evidence, photo + "-light-final.png"), preserveProfile: true);
+                Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(png));
+                Assert.Equal(ColorDepth.Sixteen, Pixels.DepthOf(png));
+                Assert.Equal(occluded.GetPixel((int)behind.X, (int)behind.Y), png.GetPixel((int)behind.X, (int)behind.Y));
+                Assert.Null(await window.SaveTo(owner, project));
+                Menu(window, "Close Project");
+                await Ready(() => !window.Sessions.Contains(owner));
+                var reopened = (await window.OpenPath(project))!;
+                var retained = reopened.Document.Find(applied.Id)!.SceneDepth!;
+                Assert.Equal(expected, retained.Controls);
+                Assert.NotNull(retained.Brush);
+                Assert.Equal(draft.Effect!.Map.SourceSha256, retained.Map.SourceSha256);
+                window.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false);
+                Assert.True(await window.WaitSceneLight());
+                Press(window, "DepthCancel");
+                Menu(window, "Close Project");
+                await Ready(() => !window.Sessions.Contains(reopened));
+                Write(evidence, photo + "-light-metrics.json", new { analysisMs, exportMs, inferences, handleErrorPx, detailRatio,
+                    unblockedRayDelta, blockedRayDelta, residualBehind, beforeObstacle, settledPreviewDelta,
+                    previewP95Ms = P95(native.ToArray()), sampleMs = native, project });
+            }
+        }
+        finally { Close(window, null, "scene-light"); }
+
+        static async Task Ready(Func<bool> predicate)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            while (!predicate() && DateTime.UtcNow < deadline) await Task.Delay(10);
+            Assert.True(predicate());
+        }
+
+        static SKBitmap Capture(MainWindow window)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            using var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            using var stream = new MemoryStream();
+            frame.Save(stream);
+            stream.Position = 0;
+            return SKBitmap.Decode(stream);
+        }
+
+        static double LocalDetail(SKBitmap image, SKPoint at)
+        {
+            double total = 0;
+            for (var y = (int)at.Y - 13; y <= (int)at.Y + 13; y++)
+            for (var x = (int)at.X - 13; x <= (int)at.X + 13; x++)
+                total += Math.Abs(image.GetPixel(x - 1, y).Red - image.GetPixel(x, y).Red);
+            return total / 729;
+        }
+    }
+
     private static string? EvidenceDirectory() => Environment.GetEnvironmentVariable("COMPOSA_SCENE_DEPTH_QA");
     private static string Fixture(string evidence, string name) => Path.Combine(evidence, "inputs", name);
     private static MoGeDepth Analyzer(string evidence) => new(Path.Combine(evidence, "qa-model-cache", Guid.NewGuid().ToString("N")));
