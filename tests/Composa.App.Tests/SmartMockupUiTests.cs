@@ -346,6 +346,243 @@ public sealed class SmartMockupUiTests
     }
 
 
+    [AvaloniaFact]
+    public async Task Mockup_surfaces_from_the_menu_share_editable_artwork_and_a_document_mask()
+    {
+        if (Environment.GetEnvironmentVariable("COMPOSA_MOCKUP_SURFACE_QA") is not { } qa) return;
+        var analyzer = new MoGeDepth(Path.Combine(qa, "cache-" + Guid.NewGuid().ToString("N")));
+        var window = new MainWindow(analyzer) { Width = 1400, Height = 865 };
+        window.Show();
+        try
+        {
+            var art = SurfaceLabel("NORTH FIELD", new SKColor(30, 55, 86));
+            var alternate = SurfaceLabel("FIELD EDITION", new SKColor(76, 48, 105));
+            ProjectFile.Save(art, Path.Combine(qa, "North Field · replaceable artwork.cmps"));
+            foreach (var (file, mode) in new[] { ("boxclean", MockupSurfaceKind.LinkedPlanes), ("cylinder", MockupSurfaceKind.Cylinder), ("fabric", MockupSurfaceKind.Fabric) })
+            {
+                var owner = (await window.OpenPath(Path.Combine(qa, "inputs", file + ".jpg")))!;
+                owner.ChangeColorDepth(ColorDepth.Sixteen);
+                owner.ConvertColorProfile(RgbProfile.DisplayP3, flatten: false);
+                var receiver = owner.ActiveLayer!;
+                using var original = owner.Flatten();
+                Save(original, file + "-before");
+                var width = owner.Document.Width;
+                var height = owner.Document.Height;
+                SKPoint P(float x, float y) => new(x * width, y * height);
+                var quad = mode switch
+                {
+                    MockupSurfaceKind.LinkedPlanes => new MockupQuad(P(.165f,.222f), P(.842f,.228f), P(.842f,.764f), P(.177f,.744f)),
+                    MockupSurfaceKind.Cylinder => new MockupQuad(P(.156f,.254f), P(.815f,.253f), P(.815f,.823f), P(.146f,.823f)),
+                    _ => new MockupQuad(P(.367f,.302f), P(.890f,.347f), P(.843f,.811f), P(.312f,.755f))
+                };
+                Menu("Smart Mockup from Photo…");
+                var draft = window.StartSmartMockup(fromPhoto: true)!;
+                Assert.Equal(receiver.Id, draft.Current.Receiver);
+                draft.ReplaceContent(art);
+                draft.SetSurface(quad);
+                draft.SetLighting(.85);
+                Press(window, "MockupAfter", requireEnabled: false);
+                using var flat = DocumentRenderer.Flatten(draft.Preview(false));
+                Save(flat, file + "-flat");
+                var source = draft.Current.Content;
+                var picker = window.GetVisualDescendants().OfType<ComboBox>().Single(control => control.Name == "MockupSurfaceKind");
+                picker.SelectedIndex = (int)mode;
+                Assert.Equal(mode, draft.SurfaceKind);
+                Assert.Same(source, draft.Current.Content);
+                var profile = draft.Current.Shape!;
+                if (mode == MockupSurfaceKind.LinkedPlanes)
+                    profile = profile with { First = P(.420f,.300f), Second = P(.431f,.940f), Join = .37f };
+                else if (mode == MockupSurfaceKind.Fabric)
+                    profile = profile with { Fabric = profile.Fabric! with { Top = P(.63f,.265f), Right = P(.925f,.552f), Center = P(.625f,.474f) } };
+                else profile = profile with { Arc = 161 };
+                Assert.True(draft.SetSurfaceGeometry(quad, profile));
+                Press(window, "MockupEditCorners");
+                var index = mode == MockupSurfaceKind.Fabric ? 8 : 4;
+                var handle = draft.Handles(draft.Current)[index];
+                var desired = handle + (mode == MockupSurfaceKind.Fabric ? P(.027f,.035f) : mode == MockupSurfaceKind.LinkedPlanes ? P(.010f,.014f) : P(.018f,.022f));
+                var samples = new List<double>();
+                var from = At(window, handle);
+                var to = At(window, desired);
+                window.MouseDown(from, MouseButton.Left);
+                for (var i = 1; i <= 16; i++)
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    window.MouseMove(from + (to - from) * (i / 16.0), RawInputModifiers.LeftMouseButton);
+                    Assert.True(await window.WaitMockupGesture());
+                    Dispatcher.UIThread.RunJobs();
+                    _ = Screenshots.RenderAndReadback(window);
+                    samples.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                }
+                window.MouseUp(to, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                var savedShape = draft.Current.Shape!;
+                var errorPx = SKPoint.Distance(desired, draft.Handles(draft.Current)[index]);
+                Assert.InRange(errorPx, 0, 1.2f);
+                Assert.Equal(0, analyzer.InferenceCount);
+                Press(window, "MockupUndo");
+                Assert.Equal(profile, draft.Current.Shape);
+                Press(window, "MockupRedo");
+                Assert.Equal(savedShape, draft.Current.Shape);
+                draft.SetLighting(0);
+                using var unlit = DocumentRenderer.Flatten(draft.Preview(false));
+                Save(unlit, file + "-surface-no-light");
+                draft.SetLighting(.85);
+                using var lit = DocumentRenderer.Flatten(draft.Preview(false));
+                Save(lit, file + "-surface-with-light");
+                var lightChange = Differences(lit, unlit, quad.Bounds);
+                var warpChange = Differences(lit, flat, quad.Bounds);
+                Assert.True(lightChange.Changed > 250, $"{mode}: light changes {lightChange.Changed}px.");
+                Assert.True(warpChange.Changed > 250, $"{mode}: shape changes {warpChange.Changed}px.");
+
+                var mark = mode switch
+                {
+                    MockupSurfaceKind.LinkedPlanes => P(.31f,.51f), MockupSurfaceKind.Cylinder => P(.51f,.47f), _ => P(.64f,.47f)
+                };
+                Press(window, "MockupHide");
+                Drag(window, mark, mark + P(.012f,.012f));
+                var mask = draft.Current.Cover;
+                Assert.NotNull(mask);
+                using var masked = DocumentRenderer.Flatten(draft.Preview(false));
+                Assert.Equal(original.GetPixel((int)mark.X, (int)mark.Y), masked.GetPixel((int)mark.X, (int)mark.Y));
+                draft.ReplaceContent(alternate);
+                Assert.Equal(savedShape, draft.Current.Shape);
+                Assert.Same(mask, draft.Current.Cover);
+                Assert.True(await window.ReplaceMockupFromPath(Path.Combine(qa, "North Field · replaceable artwork.cmps"), draft, review: false));
+                Assert.Equal(savedShape, draft.Current.Shape);
+                Assert.Same(mask, draft.Current.Cover);
+                Press(window, "MockupEditCorners");
+                Assert.True(Screenshots.Save(window, "stage7-mockup-" + file));
+                if (mode == MockupSurfaceKind.Fabric)
+                {
+                    Press(window, "MockupLinkedDraft");
+                    Assert.Equal(2, window.Sessions.Count);
+                    Assert.Equal(savedShape, draft.Current.Shape);
+                    Assert.Same(mask, draft.Current.Cover);
+                }
+                Press(window, "MockupCompactApply");
+                var applied = owner.ActiveLayer!;
+                Assert.Equal(savedShape, applied.SmartMockup!.Shape);
+                Assert.Equal(quad, applied.SmartMockup.Artwork);
+                Assert.Same(mask, applied.Mask);
+                owner.Undo();
+                Assert.Null(owner.Document.Find(applied.Id));
+                owner.Redo();
+                Assert.NotNull(owner.Document.Find(applied.Id)!.SmartMockup);
+                var output = Path.Combine(qa, file + " · editable surface.cmps");
+                Assert.Null(await window.SaveTo(owner, output));
+                using var final = owner.Flatten();
+                Save(final, file + "-after");
+                Menu("Close Project");
+                Assert.DoesNotContain(owner, window.Sessions);
+                var loaded = (await window.OpenPath(output))!;
+                var restored = loaded.Document.Find(applied.Id)!;
+                Assert.Equal(savedShape, restored.SmartMockup!.Shape);
+                Assert.Equal(ColorDepth.Sixteen, Pixels.DepthOf(restored.Pixels!));
+                Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(restored.Pixels!));
+                Assert.Equal(mask!.Bytes, restored.Mask!.Bytes);
+                using var reopen = loaded.Flatten();
+                var reopenChange = Differences(reopen, final, quad.Bounds);
+                Assert.Equal(0, reopenChange.Changed);
+                var oldSource = restored.SmartObject!;
+                var oldAppearance = restored.Pixels!;
+                var oldTransform = restored.Transform;
+                var oldMask = restored.Mask;
+                loaded.ReplaceSmartObject(oldSource, alternate);
+                var changed = loaded.Document.Find(applied.Id)!;
+                Assert.Equal(oldSource.Id, changed.SmartObject!.Id);
+                Assert.Equal(savedShape, changed.SmartMockup!.Shape);
+                Assert.Equal(oldTransform, changed.Transform);
+                Assert.Same(oldMask, changed.Mask);
+                Assert.NotSame(oldAppearance, changed.Pixels);
+                Assert.False(oldAppearance.Bytes.SequenceEqual(changed.Pixels!.Bytes));
+                loaded.Undo();
+                var editor = window.StartSmartMockup(loaded.Document.Find(applied.Id))!;
+                Assert.Equal(savedShape, editor.Current.Shape);
+                Assert.Equal(quad, editor.Current.Artwork);
+                Press(window, "MockupCompactCancel");
+                loaded.MarkEmbeddedSaved();
+                Menu("Close Project");
+                Assert.DoesNotContain(loaded, window.Sessions);
+                File.WriteAllText(Path.Combine(qa,file + "-metrics.json"), JsonSerializer.Serialize(new
+                {
+                    surface = mode.ToString(), width, height, errorPx, lightChange, warpChange, reopenChange,
+                    p95Ms = samples.Order().ElementAt((int)Math.Ceiling(samples.Count * .95) - 1),
+                    samples, inferenceCount = analyzer.InferenceCount, output
+                }, new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
+            }
+        }
+        finally
+        {
+            if (window.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => button.Name == "MockupCompactCancel") is { } cancel)
+                cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            foreach (var owner in window.Sessions) owner.MarkEmbeddedSaved();
+            window.Close();
+        }
+
+        void Save(SKBitmap bitmap, string name) => ImageFiles.Save(bitmap, Path.Combine(qa, name + ".png"), ExportFormat.Png);
+        void Menu(string name)
+        {
+            window.GetVisualDescendants().OfType<Menu>().Single().Items.OfType<MenuItem>()
+                .SelectMany(item => item.Items.OfType<MenuItem>()).Single(item => item.Header?.ToString() == name)
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        static (int Changed, double MeanDelta) Differences(SKBitmap a, SKBitmap b, SKRect rect)
+        {
+            var count = 0;
+            var total = 0d;
+            var samples = 0;
+            for (var y = Math.Max(0, (int)rect.Top); y < Math.Min(a.Height, (int)rect.Bottom); y += 2)
+            for (var x = Math.Max(0, (int)rect.Left); x < Math.Min(a.Width, (int)rect.Right); x += 2)
+            {
+                var p = a.GetPixel(x,y);
+                var q = b.GetPixel(x,y);
+                var diff = (Math.Abs(p.Red-q.Red) + Math.Abs(p.Green-q.Green) + Math.Abs(p.Blue-q.Blue)) / 3d;
+                if (diff > 2) count++;
+                total += diff;
+                samples++;
+            }
+            return (count, total / Math.Max(1,samples));
+        }
+    }
+
+    private static Document SurfaceLabel(string title, SKColor tone)
+    {
+        var doc = new Document(630, 370) { Depth = ColorDepth.Sixteen, Profile = RgbProfile.DisplayP3 };
+        var image = Pixels.NewWorkingColor(doc.Width, doc.Height, doc.Depth, doc.Profile);
+        using var canvas = new SKCanvas(image);
+        using var paint = new SKPaint { IsAntialias = true, Color = tone.WithAlpha(232) };
+        canvas.DrawRoundRect(new SKRect(8,10,622,360),18,18,paint);
+        paint.Color = new SKColor(241,229,204);
+        paint.StrokeWidth = 3;
+        paint.Style = SKPaintStyle.Stroke;
+        using (var path = new SKPath())
+        {
+            path.MoveTo(38, 258);
+            path.LineTo(128, 175);
+            path.LineTo(189, 221);
+            path.LineTo(280, 156);
+            path.LineTo(353, 217);
+            path.LineTo(417, 173);
+            path.LineTo(522, 244);
+            path.LineTo(588, 201);
+            canvas.DrawPath(path,paint);
+        }
+        canvas.DrawLine(39,277,590,277,paint);
+        foreach (var x in Enumerable.Range(0,12).Select(i => 40 + i * 50))
+            canvas.DrawLine(x,292,x,299,paint);
+        paint.Style = SKPaintStyle.Fill;
+        using var face = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold);
+        using var heading = new SKFont(face, 55);
+        using var label = new SKFont(face, 20);
+        canvas.DrawText(title,38,100,heading,paint);
+        canvas.DrawText("EXPLORATION SERIES  /  023",40,135,label,paint);
+        canvas.DrawText("ATLAS  ·  RESEARCH EDITION",40,333,label,paint);
+        doc.Layers.Add(Layer.Raster("North Field · graphic", image));
+        return doc;
+    }
+
     private static float MaxChannelDelta(byte[] first, byte[] second)
     {
         Assert.Equal(first.Length, second.Length);

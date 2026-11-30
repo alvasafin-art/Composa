@@ -31,7 +31,8 @@ public static class ProjectFile
     /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// </summary>
-    public const int Version = 22;
+    public const int Version = 23;
+    private const int VersionWithSceneLight = 22;
     private const int VersionWithGeometricHarmonize = 21;
     private const int VersionWithCamera = 20;
     private const int VersionWithDepth = 19;
@@ -300,6 +301,7 @@ public static class ProjectFile
         var hasCamera = false;
         var hasGeometricHarmonize = false;
         var hasSceneLight = false;
+        var hasMockupSurface = false;
         CameraRecord? RecordCamera(SceneCameraEffect? effect)
         {
             if (effect == null) return null;
@@ -316,6 +318,7 @@ public static class ProjectFile
             {
                 hasGeometricHarmonize |= layer.GeometryHarmonize != null;
                 hasSceneLight |= layer.SceneDepth?.Kind == SceneDepthKind.SceneLight;
+                hasMockupSurface |= layer.SmartMockup?.Shape != null;
             }
             return new()
             {
@@ -334,7 +337,8 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasSceneLight) manifest.Version = Version;
+        if (hasMockupSurface) manifest.Version = Version;
+        else if (hasSceneLight) manifest.Version = VersionWithSceneLight;
         else if (hasGeometricHarmonize) manifest.Version = VersionWithGeometricHarmonize;
         else if (hasCamera) manifest.Version = VersionWithCamera;
         else if (maps.Count > 0) manifest.Version = VersionWithDepth;
@@ -528,7 +532,11 @@ public static class ProjectFile
             layer.MaskFollowsWarp = record.MaskFollowsWarp;
             if (record.SmartMockup is { } mockup && layer.SmartObject != null && mockup.Surface.IsValid
                 && double.IsFinite(mockup.Lighting) && mockup.Lighting is >= 0 and <= 1)
+            {
+                if (mockup.Shape != null && (mockup.Artwork is not { } placement || !MockupSurfaceMapping.Accepts(placement, mockup.Shape)))
+                    throw new InvalidDataException("Invalid Smart Mockup surface controls.");
                 layer.SmartMockup = mockup;
+            }
             layer.MaskDefault = record.MaskDefault;
             layer.MaskTransform = IsUsableMaskTransform(record.MaskTransform) ? record.MaskTransform : null;
             if (layer.Mask != null && !layer.MaskLinked && layer.MaskTransform == null) layer.PlaceMask(layer.MaskMatrix);

@@ -1,0 +1,191 @@
+using Composa.Editing;
+using Composa.Model;
+using SkiaSharp;
+using static Composa.Model.MockupSurfaceDetails;
+
+namespace Composa.Rendering;
+
+/// <summary>Maps one artwork texture to linked projective faces, a visible cylinder, or a smooth cloth lattice.</summary>
+internal sealed class MockupSurfaceMapping
+{
+    private readonly MockupSurfaceDetails details;
+    private readonly SKMatrix outside, faceLeft, faceRight, leftInverse, rightInverse;
+    private readonly SKPoint down, topAxis, bottomAxis;
+    private readonly float halfArc, edge;
+    private readonly SKPoint[] fabric = [];
+
+    public MockupSurfaceMapping(MockupQuad quad, MockupSurfaceDetails details)
+    {
+        this.details = details;
+        outside = quad.Matrix;
+        var a = outside.MapPoint(.5f, 0);
+        var b = outside.MapPoint(.5f, 1);
+        down = b - a;
+        topAxis = details.First - a - Scale(down, details.Rim);
+        bottomAxis = details.Second - b - Scale(down, details.Rim);
+        halfArc = details.Arc * MathF.PI / 360;
+        edge = MathF.Cos(halfArc);
+        if (details.Kind == MockupSurfaceKind.LinkedPlanes)
+        {
+            var left = new MockupQuad(quad.TopLeft, details.First, details.Second, quad.BottomLeft);
+            var right = new MockupQuad(details.First, quad.TopRight, quad.BottomRight, details.Second);
+            if (!left.IsValid || !right.IsValid) return;
+            faceLeft = left.Matrix;
+            faceRight = right.Matrix;
+            faceLeft.TryInvert(out leftInverse);
+            faceRight.TryInvert(out rightInverse);
+            Valid = true;
+        }
+        else
+        {
+            if (details.Fabric is { } supports)
+                fabric = [supports.Top - a, supports.Right - outside.MapPoint(1, .5f), supports.Bottom - b,
+                    supports.Left - outside.MapPoint(0, .5f), supports.Center - outside.MapPoint(.5f, .5f)];
+            Valid = details.Kind is MockupSurfaceKind.Cylinder or MockupSurfaceKind.Fabric && CheckSurface();
+        }
+    }
+
+    public bool Valid { get; }
+
+    private bool CheckSurface()
+    {
+        if (details.Kind == MockupSurfaceKind.Fabric && fabric.Length != 5 ||
+            details.Kind == MockupSurfaceKind.Cylinder && (details.Arc is < 25 or > 178 || details.Rim is < 0 or > .24f))
+            return false;
+        const int divisions = 10;
+        var expected = MathF.Sign(Cross(outside.MapPoint(1, 0) - outside.MapPoint(0, 0), outside.MapPoint(0, 1) - outside.MapPoint(0, 0)));
+        for (var y = 0; y < divisions; y++)
+        for (var x = 0; x < divisions; x++)
+        {
+            var a = Point(x / (float)divisions, y / (float)divisions);
+            var b = Point((x + 1) / (float)divisions, y / (float)divisions);
+            var c = Point((x + 1) / (float)divisions, (y + 1) / (float)divisions);
+            var d = Point(x / (float)divisions, (y + 1) / (float)divisions);
+            if (!(Cross(b - a, c - a) * expected > .001f && Cross(c - a, d - a) * expected > .001f))
+                return false;
+        }
+        return true;
+    }
+
+    public static bool Accepts(MockupQuad quad, MockupSurfaceDetails? value) => value == null ||
+        (quad.IsValid && value.ExtraPoints.All(point => float.IsFinite(point.X) && float.IsFinite(point.Y)) &&
+            float.IsFinite(value.Join) && value.Join is >= .10f and <= .90f && float.IsFinite(value.Arc) && float.IsFinite(value.Rim) &&
+            new MockupSurfaceMapping(quad, value).Valid);
+
+    private static float Cross(SKPoint a, SKPoint b) => a.X * b.Y - a.Y * b.X;
+    private static SKPoint Lerp(SKPoint a, SKPoint b, float amount) => a + Scale(b - a, amount);
+
+    public SKPoint Point(float u, float v)
+    {
+        if (details.Kind == MockupSurfaceKind.LinkedPlanes)
+        {
+            var seam = Lerp(details.First, details.Second, v);
+            // Both faces use the same world point on the edge for a given V.
+            return u <= details.Join
+                ? faceLeft.MapPoint(u / details.Join, leftInverse.MapPoint(seam).Y)
+                : faceRight.MapPoint((u - details.Join) / (1 - details.Join), rightInverse.MapPoint(seam).Y);
+        }
+        if (details.Kind == MockupSurfaceKind.Cylinder)
+        {
+            var theta = (2 * u - 1) * halfArc;
+            var offset = (1 + MathF.Sin(theta) / MathF.Sin(halfArc)) * .5f;
+            var arc = (MathF.Cos(theta) - edge) / Math.Max(.0001f, 1 - edge);
+            var axial = Scale(Lerp(topAxis, bottomAxis, v), 1 - MathF.Abs(2 * offset - 1));
+            return outside.MapPoint(offset, v) + axial + Scale(down, arc * details.Rim);
+        }
+        var um = 4 * u * (1 - u);
+        var vm = 4 * v * (1 - v);
+        return outside.MapPoint(u, v) + Scale(fabric[0], um * (1 - v) * (1 - 2 * v)) +
+            Scale(fabric[1], u * (2 * u - 1) * vm) + Scale(fabric[2], um * v * (2 * v - 1)) +
+            Scale(fabric[3], (1 - u) * (1 - 2 * u) * vm) + Scale(fabric[4], um * vm);
+    }
+
+    public SKPoint[][] Lines()
+    {
+        var horizontal = details.Kind == MockupSurfaceKind.Fabric ? new[] { 0f, .25f, .5f, .75f, 1f } : [0f, 1f];
+        var vertical = details.Kind switch
+        {
+            MockupSurfaceKind.LinkedPlanes => new[] { 0f, details.Join, 1f },
+            MockupSurfaceKind.Cylinder => [0f, .5f, 1f],
+            _ => [0f, .25f, .5f, .75f, 1f]
+        };
+        return horizontal.Select(v => Enumerable.Range(0, 33).Select(i => Point(i / 32f, v)).ToArray())
+            .Concat(vertical.Select(u => Enumerable.Range(0, 25).Select(i => Point(u, i / 24f)).ToArray())).ToArray();
+    }
+
+    public WarpedPixels RenderLit(SKBitmap texture, SKRectI canvasBounds, bool interactive, MockupIllumination? illumination,
+        SKMatrix photoPlacement, double strength)
+    {
+        var mapped = Render(texture, canvasBounds, interactive);
+        if (illumination == null || strength <= 0) return mapped;
+        try
+        {
+            var bounds = mapped.Bounds;
+            var placement = SKMatrix.CreateScale(bounds.Width, bounds.Height)
+                .PostConcat(SKMatrix.CreateTranslation(bounds.Left, bounds.Top));
+            var lit = illumination.Apply(mapped.Bitmap, placement, photoPlacement, strength);
+            if (ReferenceEquals(lit, mapped.Bitmap)) return mapped;
+            mapped.Dispose();
+            return new(lit, bounds);
+        }
+        catch { mapped.Dispose(); throw; }
+    }
+
+    public WarpedPixels Render(SKBitmap texture, SKRectI canvasBounds, bool interactive)
+    {
+        var nx = interactive ? 28 : 80;
+        var ny = interactive ? 12 : 40;
+        var positions = new SKPoint[(nx + 1) * (ny + 1)];
+        var uv = new SKPoint[positions.Length];
+        var indices = new ushort[nx * ny * 6];
+        for (var y = 0; y <= ny; y++)
+        for (var x = 0; x <= nx; x++)
+        {
+            var v = y / (float)ny;
+            var u = x / (float)nx;
+            if (details.Kind == MockupSurfaceKind.LinkedPlanes)
+                u = x <= nx / 2 ? u * 2 * details.Join : details.Join + (u * 2 - 1) * (1 - details.Join);
+            var i = y * (nx + 1) + x;
+            positions[i] = Point(u, v);
+            uv[i] = new(u * texture.Width, v * texture.Height);
+        }
+        var at = 0;
+        for (var y = 0; y < ny; y++)
+        for (var x = 0; x < nx; x++)
+        {
+            var a = (ushort)(y * (nx + 1) + x);
+            var b = (ushort)(a + 1);
+            var d = (ushort)(a + nx + 1);
+            var c = (ushort)(d + 1);
+            indices[at++] = a;
+            indices[at++] = b;
+            indices[at++] = c;
+            indices[at++] = a;
+            indices[at++] = c;
+            indices[at++] = d;
+        }
+        var extent = new SKRect(positions.Min(p => p.X), positions.Min(p => p.Y), positions.Max(p => p.X), positions.Max(p => p.Y));
+        extent.Inflate(2, 2);
+        extent.Intersect((SKRect)canvasBounds);
+        var bounds = extent.IsEmpty ? SKRectI.Create(1, 1) : Geometry.RoundOut(extent);
+        var scale = interactive ? Math.Min(1f, 285f / Math.Max(bounds.Width, bounds.Height)) : 1;
+        var w = Math.Max(1, (int)MathF.Ceiling(bounds.Width * scale));
+        var h = Math.Max(1, (int)MathF.Ceiling(bounds.Height * scale));
+        if (!DocumentLimits.FitsSurface(w, h, texture.BytesPerPixel))
+            throw new InvalidOperationException("The mockup surface exceeds the supported surface dimensions.");
+        var image = Pixels.NewLike(texture, w, h);
+        try
+        {
+            using var canvas = new SKCanvas(image);
+            canvas.Scale((float)w / bounds.Width, (float)h / bounds.Height);
+            canvas.Translate(-bounds.Left, -bounds.Top);
+            using var shader = Pixels.ImageOf(texture).ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
+            using var paint = new SKPaint { Shader = shader, Color = SKColors.White, BlendMode = SKBlendMode.Src };
+            using var mesh = SKVertices.CreateCopy(SKVertexMode.Triangles, positions, uv, null, indices);
+            canvas.DrawVertices(mesh, SKBlendMode.Modulate, paint);
+            canvas.Flush();
+            return new(image, bounds);
+        }
+        catch { image.Dispose(); throw; }
+    }
+}

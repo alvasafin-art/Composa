@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Composa.ColorManagement;
 using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
@@ -40,7 +41,7 @@ public readonly record struct MockupQuad(SKPoint TopLeft, SKPoint TopRight, SKPo
 public sealed class SmartMockupDraft
 {
     public sealed record State(Guid Receiver, MockupQuad Artwork, MockupQuad Surface, SmartObjectSource? Content,
-        SKBitmap? Cover, LayerTransform? CoverPlacement, double Light);
+        SKBitmap? Cover, LayerTransform? CoverPlacement, double Light, MockupSurfaceDetails? Shape = null);
 
     private readonly EditorSession parent;
     private readonly Layer? original;
@@ -51,7 +52,11 @@ public sealed class SmartMockupDraft
     private SKBitmap? receiverPixels;
     private MockupIllumination? illumination;
     private SKBitmap? shaded;
+    private (SKBitmap Texture, MockupQuad Artwork, MockupSurfaceDetails Shape, Guid Receiver, double Light, bool Reduced)? mappedKey;
+    private (SKBitmap Pixels, SKRectI Bounds) mappedAppearance;
     private (SKBitmap Texture, MockupQuad Artwork, Guid Receiver, double Strength) shadeKey;
+    private readonly object appearanceLock = new();
+    private SKBitmap? gestureBackdrop;
     private readonly Stack<State> undo = [];
     private readonly Stack<State> redo = [];
 
@@ -74,13 +79,13 @@ public sealed class SmartMockupDraft
         var bounds = SKRect.Intersect(receiver.Bounds, new(0, 0, parent.Document.Width, parent.Document.Height));
         if (bounds.IsEmpty) bounds = new(0, 0, parent.Document.Width, parent.Document.Height);
         bounds.Inflate(-bounds.Width * .28f, -bounds.Height * .28f);
-        var quad = hasExistingMockup && original?.Pixels is { } pixels
-            ? MockupQuad.FromCorners(original.Transform.Corners(pixels.Width, pixels.Height)) : MockupQuad.FromRect(bounds);
+        var quad = original?.SmartMockup?.Artwork ?? (hasExistingMockup && original?.Pixels is { } pixels
+            ? MockupQuad.FromCorners(original.Transform.Corners(pixels.Width, pixels.Height)) : MockupQuad.FromRect(bounds));
         var content = original == null ? null : hasExistingMockup ? original.SmartObject : ArtworkFromLayer(original);
         var mask = hasExistingMockup ? original?.Mask : null;
         Current = new(receiver.Id, quad, original?.SmartMockup?.Surface ?? quad, content, mask,
             mask == null ? null : LayerTransform.FromMatrix(original!.MaskMatrix, mask.Width, mask.Height),
-            original?.SmartMockup?.Lighting ?? 0);
+            original?.SmartMockup?.Lighting ?? 0, original?.SmartMockup?.Shape);
     }
 
     public static bool CanReceive(Layer layer) => layer.Kind == LayerKind.Raster && layer.Pixels != null &&
@@ -156,17 +161,53 @@ public sealed class SmartMockupDraft
 
     public void SetLighting(double amount) => Change(Current with { Light = Math.Clamp(amount, 0, 1) });
 
+    public MockupSurfaceKind SurfaceKind => Current.Shape?.Kind ?? MockupSurfaceKind.Flat;
+
+    public SKPoint[] Handles(State state) => state.Shape == null ? state.Artwork.Corners
+        : [.. state.Artwork.Corners, .. state.Shape.ExtraPoints];
+
+    public SKPoint[][] SurfaceLines() => Current.Shape == null ? []
+        : new MockupSurfaceMapping(Current.Artwork, Current.Shape).Lines();
+
+    public void ChooseSurface(MockupSurfaceKind kind)
+    {
+        if (SurfaceKind != kind) Change(Current with { Shape = MockupSurfaceDetails.Create(kind, Current.Artwork) });
+    }
+
+    public bool SetSurfaceGeometry(MockupQuad plane, MockupSurfaceDetails? shape)
+    {
+        if (!plane.IsValid || !MockupSurfaceMapping.Accepts(plane, shape)) return false;
+        Change(Current with { Artwork = plane, Surface = plane, Shape = shape });
+        return true;
+    }
+
     public void SetSurface(MockupQuad plane)
     {
-        if (plane.IsValid) Change(Current with { Artwork = plane, Surface = plane });
+        if (plane.IsValid) SetSurfaceGeometry(plane, Reposition(Current.Shape, Current.Artwork, plane));
+    }
+
+    private static MockupSurfaceDetails? Reposition(MockupSurfaceDetails? shape, MockupQuad before, MockupQuad after)
+    {
+        if (shape == null || !before.Matrix.TryInvert(out var inverse)) return shape;
+        var forward = after.Matrix;
+        return shape.Map(point => forward.MapPoint(inverse.MapPoint(point)));
     }
 
     public void SetCorner(State start, int index, SKPoint position)
     {
         var corners = start.Artwork.Corners;
+        if (index >= corners.Length)
+        {
+            if (start.Shape == null || index - corners.Length >= start.Shape.ExtraPoints.Length) return;
+            var shape = start.Shape.WithPoint(index - corners.Length, position);
+            if (MockupSurfaceMapping.Accepts(start.Artwork, shape)) Current = start with { Shape = shape };
+            return;
+        }
         corners[index] = position;
         var next = MockupQuad.FromCorners(corners);
-        if (next.IsValid) Current = start with { Artwork = next, Surface = next };
+        if (!next.IsValid) return;
+        var movedShape = Reposition(start.Shape, start.Artwork, next);
+        if (MockupSurfaceMapping.Accepts(next, movedShape)) Current = start with { Artwork = next, Surface = next, Shape = movedShape };
     }
 
     public void Slide(State start, SKPoint from, SKPoint to)
@@ -177,8 +218,9 @@ public sealed class SmartMockupDraft
         var moved = start.Artwork.Corners.Select(point => plane.MapPoint(inverse.MapPoint(point) + delta)).ToArray();
         var quad = MockupQuad.FromCorners(moved);
         var bounds = quad.Bounds;
-        if (quad.IsValid && bounds.Width <= parent.Document.Width * 4 && bounds.Height <= parent.Document.Height * 4)
-            Current = start with { Artwork = quad };
+        if (!quad.IsValid || bounds.Width > parent.Document.Width * 4 || bounds.Height > parent.Document.Height * 4) return;
+        var shape = start.Shape?.Map(point => plane.MapPoint(inverse.MapPoint(point) + delta));
+        if (MockupSurfaceMapping.Accepts(quad, shape)) Current = start with { Artwork = quad, Shape = shape };
     }
 
     public void ClearOcclusion() => Change(Current with { Cover = null, CoverPlacement = null });
@@ -221,20 +263,64 @@ public sealed class SmartMockupDraft
     {
         var copy = parent.Document.Clone();
         copy.SceneCamera = null;
+        if (Current.Shape != null) copy.CameraCpuSurface = true;
         if (before)
         {
             if (hasExistingMockup && original != null) copy.SiblingsOf(original.Id)?.RemoveAll(layer => layer.Id == original.Id);
         }
         else if (Current.Content != null)
         {
-            Insert(copy, BuildLayer(dragging));
+            lock (appearanceLock) Insert(copy, BuildLayer(Current, dragging), Current.Receiver);
         }
         return copy;
     }
 
-    private Layer BuildLayer(bool dragging)
+    public SKBitmap RenderGesture(State state, RgbProfile display)
     {
-        var state = Current;
+        lock (appearanceLock)
+        {
+            var frame = parent.Document.Clone();
+            frame.SceneCamera = null;
+            frame.CameraCpuSurface = true;
+            var decal = BuildLayer(state, dragging: true);
+            Insert(frame, decal, state.Receiver);
+            var scale = Math.Min(1f, 540f / Math.Max(frame.Width, frame.Height));
+            var width = Math.Max(1, (int)MathF.Round(frame.Width * scale));
+            var height = Math.Max(1, (int)MathF.Round(frame.Height * scale));
+            var image = Pixels.NewWorkingColor(width, height, ColorDepth.Eight, display);
+            try
+            {
+                var view = new RenderView(scale, SKPoint.Empty);
+                if (ReferenceEquals(frame.Layers.LastOrDefault(), decal))
+                {
+                    if (gestureBackdrop == null)
+                    {
+                        var basis = frame.Clone();
+                        basis.Layers.RemoveAt(basis.Layers.Count - 1);
+                        gestureBackdrop = Pixels.NewWorkingColor(width, height, basis.WorkingDepth, basis.Profile);
+                        try { DocumentRenderer.Render(basis, gestureBackdrop, gestureBackdrop.Info.Rect, view); }
+                        catch { gestureBackdrop.Dispose(); gestureBackdrop = null; throw; }
+                    }
+                    DocumentRenderer.RenderMoveBands(frame, image, image.Info.Rect, image.Info.Rect, view, [decal], gestureBackdrop);
+                }
+                else DocumentRenderer.Render(frame, image, image.Info.Rect, view);
+                return image;
+            }
+            catch { image.Dispose(); throw; }
+        }
+    }
+
+    public void ReleaseGesture()
+    {
+        lock (appearanceLock)
+        {
+            gestureBackdrop?.Dispose();
+            gestureBackdrop = null;
+        }
+    }
+
+    private Layer BuildLayer(State state, bool dragging)
+    {
         var source = state.Content!;
         if (!ReferenceEquals(textureSource, source))
         {
@@ -245,21 +331,42 @@ public sealed class SmartMockupDraft
         }
         var image = texture!;
         var receiver = parent.Document.Find(state.Receiver);
-        if (receiver?.Pixels is { } photo && state.Light > 0)
+        if (receiver?.Pixels is { } photo && state.Light > 0 && !ReferenceEquals(receiverPixels, photo))
         {
-            if (!ReferenceEquals(receiverPixels, photo))
+            illumination = new MockupIllumination(photo);
+            receiverPixels = photo;
+            shaded = null;
+            mappedKey = null;
+        }
+        LayerTransform transform;
+        if (state.Shape is { } shape)
+        {
+            var key = (image, state.Artwork, shape, state.Receiver, state.Light, dragging);
+            if (mappedKey != key)
             {
-                illumination = new MockupIllumination(photo);
-                receiverPixels = photo;
-                shaded = null;
+                var mapped = new MockupSurfaceMapping(state.Artwork, shape).RenderLit(image, parent.Document.Bounds, dragging,
+                    receiver?.Pixels == null ? null : illumination, receiver?.Matrix ?? SKMatrix.Identity, state.Light);
+                mappedAppearance = (mapped.Bitmap, mapped.Bounds);
+                mappedKey = key;
             }
-            var key = (image, state.Artwork, state.Receiver, state.Light);
-            if ((!dragging || shaded == null) && (shaded == null || shadeKey != key))
+            image = mappedAppearance.Pixels;
+            var bounds = mappedAppearance.Bounds;
+            transform = new LayerTransform { X = bounds.Left, Y = bounds.Top, Width = bounds.Width, Height = bounds.Height };
+        }
+        else
+        {
+            if (receiver?.Pixels != null && state.Light > 0)
             {
-                shaded = illumination!.Apply(image, state.Artwork.Matrix, receiver.Matrix, state.Light);
-                shadeKey = key;
+                var key = (image, state.Artwork, state.Receiver, state.Light);
+                if ((!dragging || shaded == null) && (shaded == null || shadeKey != key))
+                {
+                    shaded = illumination!.Apply(image, state.Artwork.Matrix, receiver.Matrix, state.Light);
+                    shadeKey = key;
+                }
+                image = shaded ?? image;
             }
-            image = shaded ?? image;
+            transform = LayerTransform.FromMatrix(SKMatrix.CreateScale(1f / image.Width, 1f / image.Height)
+                .PostConcat(state.Artwork.Matrix), image.Width, image.Height);
         }
 
         var layer = original == null ? Layer.Raster(parent.Document.UniqueName("Smart Mockup"), image)
@@ -276,9 +383,12 @@ public sealed class SmartMockupDraft
             };
         layer.Pixels = image;
         layer.SmartObject = source;
-        layer.SmartMockup = new(state.Receiver, state.Surface, state.Light);
-        layer.Transform = LayerTransform.FromMatrix(SKMatrix.CreateScale(1f / image.Width, 1f / image.Height)
-            .PostConcat(state.Artwork.Matrix), image.Width, image.Height);
+        layer.SmartMockup = new(state.Receiver, state.Surface, state.Light)
+        {
+            Artwork = state.Shape == null ? null : state.Artwork,
+            Shape = state.Shape
+        };
+        layer.Transform = transform;
         layer.Mask = state.Cover;
         layer.MaskLinked = false;
         layer.MaskTransform = state.CoverPlacement;
@@ -286,12 +396,12 @@ public sealed class SmartMockupDraft
         return layer;
     }
 
-    private void Insert(Document document, Layer layer)
+    private void Insert(Document document, Layer layer, Guid receiver)
     {
         if (original != null && document.SiblingsOf(original.Id) is { } current)
         {
             var index = current.FindIndex(item => item.Id == original.Id);
-            if (original.SmartMockup?.Receiver == Current.Receiver)
+            if (original.SmartMockup?.Receiver == receiver)
             {
                 current[index] = layer;
                 document.SetActive(layer.Id);
@@ -299,8 +409,8 @@ public sealed class SmartMockupDraft
             }
             current.RemoveAt(index);
         }
-        var siblings = document.SiblingsOf(Current.Receiver) ?? throw new InvalidOperationException("The photo layer is unavailable.");
-        var target = siblings.FindIndex(item => item.Id == Current.Receiver) + 1;
+        var siblings = document.SiblingsOf(receiver) ?? throw new InvalidOperationException("The photo layer is unavailable.");
+        var target = siblings.FindIndex(item => item.Id == receiver) + 1;
         while (target < siblings.Count && siblings[target].Clipped) target++;
         siblings.Insert(target, layer);
         document.SetActive(layer.Id);
@@ -309,12 +419,14 @@ public sealed class SmartMockupDraft
     internal void Commit()
     {
         if (!CanApply) throw new InvalidOperationException("The document changed or the artwork is missing.");
-        var layer = BuildLayer(dragging: false);
+        var state = Current;
+        Layer layer;
+        lock (appearanceLock) layer = BuildLayer(state, dragging: false);
         var candidate = parent.Document.Clone();
-        Insert(candidate, layer);
+        Insert(candidate, layer, state.Receiver);
         if (candidate.RasterPixels() > DocumentLimits.DocumentPixelBudget)
             throw new InvalidOperationException("The mockup would exceed this document's pixel budget.");
-        parent.Apply("Smart Mockup", () => Insert(parent.Document, layer));
+        parent.Apply("Smart Mockup", () => Insert(parent.Document, layer, state.Receiver));
         parent.EditingMask = false;
         parent.InvalidateAll();
         parent.NotifyLayersChanged();

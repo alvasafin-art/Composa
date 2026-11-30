@@ -2453,3 +2453,15 @@ Ray obstacles	Препятствия для лучей
 Paint obstacle	Нарисовать препятствие
 Erase obstacle	Стереть препятствие
 Show obstacles on canvas	Показать маску препятствий
+Mockup surface	Поверхность мокапа
+One plane	Одна плоскость
+Linked faces	Связанные грани
+Cylinder	Цилиндр
+Fabric surface	Ткань
+Artwork at edge · %	Рисунок до ребра · %
+Visible arc · °	Видимая дуга · °
+Rim curve · %	Изгиб кромки · %
+Edit surface handles	Править ручки поверхности
+Drag the diamonds onto the shared edge.	Перетащите ромбы на общее ребро.
+Align the round supports with the top and bottom of the cylinder axis.	Совместите круглые опоры с верхом и низом оси цилиндра.
+Align the round supports with the folds while keeping the mesh open.	Поставьте круглые опоры на складки, избегая пересечений сетки.

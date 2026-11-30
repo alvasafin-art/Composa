@@ -23,6 +23,11 @@ public sealed partial class MainWindow
         public MockupTool Tool { get; set; }
         public bool Before { get; set; }
         public float Radius { get; set; } = 22;
+        public long RenderOrder;
+        public bool Running;
+        public Task<bool>? GestureFrame;
+        public (SmartMockupDraft.State State, Composa.ColorManagement.RgbProfile Profile,
+            CanvasView.CameraGesturePaint Paint, TaskCompletionSource<bool> Ready)? Pending;
     }
 
     private readonly Dictionary<EditorSession, MockupWorkspace> mockups = [];
@@ -111,10 +116,67 @@ public sealed partial class MainWindow
     private void RepaintSmartMockup(MockupWorkspace state, SKRect? area = null, bool dragging = false)
     {
         if (session is not { } shown || VisibleMockup != state) return;
-        shown.ShowMockupViewport(state.Draft.Preview(state.Before, dragging), area);
-        if (!dragging) syncMockupProperties?.Invoke();
+        var paint = new CanvasView.CameraGesturePaint(++state.RenderOrder, System.Diagnostics.Stopwatch.GetTimestamp());
+        state.Pending?.Ready.TrySetResult(false);
+        state.Pending = null;
+        if (dragging && !state.Before && state.Draft.Current is { Shape: not null, Content: not null } current)
+        {
+            var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            state.Pending = (current, canvas.DisplayProfile, paint, ready);
+            state.GestureFrame = ready.Task;
+            if (!state.Running)
+            {
+                state.Running = true;
+                _ = DrainMockupGesture(state);
+            }
+        }
+        else
+        {
+            var frame = state.Draft.Preview(state.Before, dragging);
+            shown.ShowMockupViewport(frame, area);
+            canvas.ShowMockupGesture(null);
+            canvas.LatestMockupPaint = paint;
+            state.GestureFrame = Task.FromResult(true);
+            if (!dragging) syncMockupProperties?.Invoke();
+        }
         canvas.InvalidateCanvas();
     }
+
+    private async Task DrainMockupGesture(MockupWorkspace state)
+    {
+        try
+        {
+            while (state.Pending is { } current)
+            {
+                state.Pending = null;
+                try
+                {
+                    var image = await Task.Run(() => state.Draft.RenderGesture(current.State, current.Profile));
+                    var publish = VisibleMockup == state && state.Draft.IsCurrent && state.RenderOrder == current.Paint.Order;
+                    if (publish)
+                    {
+                        canvas.LatestMockupPaint = current.Paint;
+                        canvas.ShowMockupGesture(image);
+                    }
+                    else image.Dispose();
+                    current.Ready.TrySetResult(publish);
+                }
+                catch (Exception error)
+                {
+                    state.Status = error.Message;
+                    syncMockupProperties?.Invoke();
+                    current.Ready.TrySetResult(false);
+                }
+            }
+        }
+        finally
+        {
+            state.Running = false;
+            if (!mockups.ContainsKey(state.Draft.Parent)) state.Draft.ReleaseGesture();
+        }
+    }
+
+    internal Task<bool> WaitMockupGesture() => VisibleMockup?.GestureFrame ?? Task.FromResult(false);
 
     private void SmartMockupChanged(SKRect? area, bool dragging)
     {
@@ -262,6 +324,9 @@ public sealed partial class MainWindow
         }
         CancelSmartMockupAnalysis(state);
         mockups.Remove(state.Draft.Parent);
+        state.Pending?.Ready.TrySetResult(false);
+        state.Pending = null;
+        if (!state.Running) state.Draft.ReleaseGesture();
         state.Draft.Parent.ShowMockupViewport(null);
         if (state.Linked is { } linked)
         {
@@ -331,10 +396,47 @@ public sealed partial class MainWindow
         photos.HorizontalAlignment = HorizontalAlignment.Stretch;
         var plane = ActionButton("Suggest plane", "MockupSuggestPlane", () => SetMockupTool(state, MockupTool.Plane));
         var corners = ActionButton("Edit four corners", "MockupEditCorners", () => SetMockupTool(state, MockupTool.Corners));
+        var categories = Enum.GetValues<MockupSurfaceKind>();
+        var surface = Ui.Combo(categories, draft.SurfaceKind, value => value switch
+        {
+            MockupSurfaceKind.LinkedPlanes => "Linked faces",
+            MockupSurfaceKind.Cylinder => "Cylinder",
+            MockupSurfaceKind.Fabric => "Fabric surface",
+            _ => "One plane"
+        }, value =>
+        {
+            if (syncing) return;
+            draft.ChooseSurface(value);
+            SetMockupTool(state, MockupTool.Corners);
+        }, double.NaN);
+        surface.Name = "MockupSurfaceKind";
+        surface.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+        SliderField Parameter(string label, string id, double value, double min, double max,
+            Func<MockupSurfaceDetails, float, MockupSurfaceDetails> change)
+        {
+            var slider = Ui.SliderField(label, value, min, max, input =>
+            {
+                if (!syncing && draft.Current.Shape is { } shape &&
+                    draft.SetSurfaceGeometry(draft.Current.Artwork, change(shape, (float)input)))
+                    RepaintSmartMockup(state);
+            }, width: 230);
+            slider.Name = id;
+            slider.Width = double.NaN;
+            slider.HorizontalAlignment = HorizontalAlignment.Stretch;
+            return slider;
+        }
+
+        var join = Parameter("Artwork at edge · %", "MockupSurfaceJoin", 50, 10, 90, (s, n) => s with { Join = n / 100 });
+        var arc = Parameter("Visible arc · °", "MockupCylinderArc", 145, 25, 178, (s, n) => s with { Arc = n });
+        var rim = Parameter("Rim curve · %", "MockupCylinderRim", 7, 0, 24, (s, n) => s.WithRim(draft.Current.Artwork, n / 100));
         var message = Ui.Label("", Palette.Secondary, 11);
         message.Name = "MockupAnalysisStatus";
         message.TextWrapping = TextWrapping.Wrap;
-        body.Children.AddRange([photos, Pair(plane, corners), message, ActionButton("Replace artwork", "MockupReplaceArtwork", () => _ = PickMockupContent(state))]);
+        body.Children.Add(photos);
+        Title("Mockup surface");
+        body.Children.AddRange([surface, Pair(plane, corners), join, arc, rim, message,
+            ActionButton("Replace artwork", "MockupReplaceArtwork", () => _ = PickMockupContent(state))]);
         Rule();
         Title("Occlusion");
         var hide = ActionButton("Hide with brush", "MockupHide", () => SetMockupTool(state, MockupTool.Hide));
@@ -372,19 +474,36 @@ public sealed partial class MainWindow
             syncing = true;
             photos.SelectedIndex = Array.FindIndex(receivers, layer => layer.Id == draft.Current.Receiver);
             light.Value = draft.Current.Light * 100;
+            surface.SelectedIndex = Array.IndexOf(categories, draft.SurfaceKind);
+            join.IsVisible = draft.SurfaceKind == MockupSurfaceKind.LinkedPlanes;
+            arc.IsVisible = rim.IsVisible = draft.SurfaceKind == MockupSurfaceKind.Cylinder;
+            if (draft.Current.Shape is { } shape)
+            {
+                join.Value = shape.Join * 100;
+                arc.Value = shape.Arc;
+                rim.Value = shape.Rim * 100;
+            }
+            corners.Content = new TextBlock { Text = Locale.T(draft.SurfaceKind == MockupSurfaceKind.Flat ? "Edit four corners" : "Edit surface handles"),
+                TextWrapping = TextWrapping.Wrap, TextAlignment = Avalonia.Media.TextAlignment.Center };
             syncing = false;
             apply.IsEnabled = draft.CanApply;
-            plane.IsEnabled = MoGeDepth.Available;
+            plane.IsEnabled = draft.SurfaceKind == MockupSurfaceKind.Flat && MoGeDepth.Available;
             hide.IsEnabled = reveal.IsEnabled = draft.Current.Content != null;
             clear.IsEnabled = draft.Current.Cover != null;
             undo.IsEnabled = draft.CanUndo;
             redo.IsEnabled = draft.CanRedo;
             before.IsEnabled = !state.Before;
             after.IsEnabled = state.Before;
-            message.Text = Locale.T(state.Status ?? (!MoGeDepth.Available ? "MoGe-2 is unavailable. Adjust the four corners by hand."
-                : state.Tool == MockupTool.Hide ? "Paint over what should overlap the artwork."
+            message.Text = Locale.T(state.Status ?? (state.Tool == MockupTool.Hide ? "Paint over what should overlap the artwork."
                 : state.Tool == MockupTool.Reveal ? "Paint to show the artwork again."
-                : "Drag a square corner or the round move handle."));
+                : draft.SurfaceKind switch
+                {
+                    MockupSurfaceKind.LinkedPlanes => "Drag the diamonds onto the shared edge.",
+                    MockupSurfaceKind.Cylinder => "Align the round supports with the top and bottom of the cylinder axis.",
+                    MockupSurfaceKind.Fabric => "Align the round supports with the folds while keeping the mesh open.",
+                    _ when !MoGeDepth.Available => "MoGe-2 is unavailable. Adjust the four corners by hand.",
+                    _ => "Drag a square corner or the round move handle."
+                }));
         };
         syncMockupProperties();
     }

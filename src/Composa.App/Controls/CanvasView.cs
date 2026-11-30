@@ -93,6 +93,7 @@ public sealed partial class CanvasView : Decorator
             ReleaseViewportImage();
             ShowCameraGestureImage(null);
             ShowSceneLightGesture(null);
+            ShowMockupGesture(null);
             ResetStrokePreview();
             strokePreviewScratch?.Dispose();
             strokePreviewScratch = null;
@@ -513,12 +514,13 @@ public sealed partial class CanvasView : Decorator
         var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)displayOrigin.X, (float)displayOrigin.Y));
         var documentRect = new SKRect(0, 0, session.Document.Width, session.Document.Height);
         SKRect previewSource = default, previewTarget = default;
-        var gestureImage = cameraGestureImage ?? lightGestureImage;
-        var gestureSource = cameraGestureImage == null ? lightGestureSource : cameraGestureSource;
+        var gestureImage = cameraGestureImage ?? lightGestureImage ?? mockupGestureImage;
+        var gestureSource = cameraGestureImage != null ? cameraGestureSource : lightGestureImage != null ? lightGestureSource : mockupGestureSource;
         var pinnedImage = cameraGesturePinned;
         var gesturePaint = cameraGesturePaint;
         var shadowPaint = LatestHarmonizePaint;
         var lightPaint = LatestSceneLightPaint;
+        var mockupPaint = LatestMockupPaint;
         rescaledViewportVisible = gestureImage == null && TryRescaleViewport(view, documentRect, size, out previewSource, out previewTarget);
         var accelerated = gestureImage != null || rescaledViewportVisible ? null : CaptureAcceleratedViewport(size, displayOrigin);
         acceleratedViewportVisible = accelerated != null;
@@ -588,6 +590,7 @@ public sealed partial class CanvasView : Decorator
             gesturePaint?.Mark();
             shadowPaint?.Mark();
             lightPaint?.Mark();
+            mockupPaint?.Mark();
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.FrameCompleted();
 #endif
