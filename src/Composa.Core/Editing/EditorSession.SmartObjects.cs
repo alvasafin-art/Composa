@@ -107,8 +107,11 @@ public sealed partial class EditorSession
                     target.SmartFilterMask = Resample(filterMask, width, height);
                     target.SmartFilterMaskX *= sx; target.SmartFilterMaskY *= sy;
                 }
-                target.SmartObject = replacement; target.Pixels = preview;
-                if (layer.FilterSource != null) target.FilterSource = preview;
+                var view = preview;
+                if (target.SmartMockup is { Lighting: > 0 } mockup && document.Find(mockup.Receiver) is { Pixels: { } photo } receiver)
+                    view = new MockupIllumination(photo).Apply(preview, target.Transform.Matrix(1, 1), receiver.Matrix, mockup.Lighting);
+                target.SmartObject = replacement; target.Pixels = view;
+                if (layer.FilterSource != null) target.FilterSource = view;
                 target.FilterPaddingX = target.FilterPaddingY = 0;
                 if (layer.MaskLinked && layer.MaskTransform != null) target.PlaceMask(layer.MaskMatrix);
             }

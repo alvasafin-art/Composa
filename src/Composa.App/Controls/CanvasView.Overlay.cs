@@ -47,6 +47,11 @@ public sealed partial class CanvasView
         var phase = antsPhase;
 
         CaptureGuidesAndGrid(steps, view, hair);
+        if (mockup != null)
+        {
+            CaptureMockupOverlay(steps, view, hair);
+            return canvas => { foreach (var step in steps) step(canvas); };
+        }
         if (session.WarpEdit != null)
         {
             CaptureWarpOverlay(steps, view, hair);

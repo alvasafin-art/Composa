@@ -21,7 +21,7 @@ internal sealed class DockGroup : UserControl
     public Grid Header { get; } = new() { Name = "DockTabStrip", ColumnDefinitions = new ColumnDefinitions("*,Auto"),
         Height = 40, Margin = new Thickness(8, 0), Background = Brushes.Transparent };
     public bool IsCompact => visible.Length == 1 && Active.CompactHeight.HasValue;
-    public bool Collapsed => !IsCompact && Active.State.Collapsed;
+    public bool Collapsed => !IsCompact && (Active.State.Collapsed || Active.TemporarilyCollapsed);
     public bool ContainsLayers => visible.Any(section => section.Title == "Layers");
     public double PreferredHeight => IsCompact ? MinimumHeight : Math.Max(MinimumHeight, visible.Max(section => section.State.Height) + Active.ExtraHeight);
     public double MinimumHeight => IsCompact ? Active.CompactHeight!.Value : ContainsLayers ? 252 : DockSection.MinHeight;

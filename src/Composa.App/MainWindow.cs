@@ -221,6 +221,11 @@ public sealed partial class MainWindow : Window
         layers.EditBlendingRequested += layer => _ = EditBlending(layer);
         layers.EditMaskPropertiesRequested += layer => _ = EditMaskProperties(layer);
         layers.EditSmartObjectRequested += layer => OpenSmartObject(layer);
+        layers.SmartMockupRequested += (layer, fromPhoto) => StartSmartMockup(layer, fromPhoto);
+        SizeChanged += (_, _) => FitSmartMockupDock();
+        canvas.MockupChanged = SmartMockupChanged;
+        canvas.MockupPickPlane = point => _ = SuggestSmartMockup(point);
+        canvas.MockupFinish = apply => { if (VisibleMockup is { } state) FinishSmartMockup(state, apply); };
         layers.ReplaceSmartObjectRequested += (layer, relink) => _ = ChooseSmartObjectFile(relink, layer, relink);
         layers.UpdateLinkedSmartObjectRequested += layer => _ = UpdateLinkedFromUi(layer);
         layers.LinkedSourceInfoRequested += layer => _ = LinkedSourceInfo(layer);
@@ -454,6 +459,15 @@ public sealed partial class MainWindow : Window
         var tool = session?.Tool ?? Tool.Move;
         previewRevision++;
         previewContext = null;
+        if (session != next && MockupFor(session) is { } previousDraft)
+        {
+            session?.ShowMockupViewport(null);
+            if (MockupFor(next) != previousDraft && previousDraft.Analysis != null)
+            {
+                CancelSmartMockupAnalysis(previousDraft);
+                previousDraft.Status = "Analysis canceled. Manual corners are available.";
+            }
+        }
         session = next;
         TrackAiEditorInput(null);
         libraryPanel.TrackInput(null);
@@ -471,6 +485,7 @@ public sealed partial class MainWindow : Window
         history.Session = session;
         channels.Session = session;
         navigator.Session = session;
+        RefreshSmartMockupPresentation();
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Switch tab panels", panelsStart);
 #endif
@@ -632,6 +647,15 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CloseSession(EditorSession item)
     {
         if (!sessions.Contains(item)) return true;
+        if (MockupFor(item) is { } draft)
+        {
+            if (draft.Linked == item)
+            {
+                draft.Linked = null;
+                if (session == item) SetSession(draft.Draft.Parent);
+            }
+            else if (!await ReviewSmartMockupClose(draft)) return false;
+        }
         item.CommitChannelControlEdit();
         if (!CommitWarp(item)) return false;
         // Contents must be resolved before the parent's save prompt, including nested tabs.
@@ -752,6 +776,21 @@ public sealed partial class MainWindow : Window
         {
             e.Cancel = true; automationCancellation?.Cancel();
             ShowProblem("Stop the running script before closing the editor."); return;
+        }
+        if (mockups.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingMockupClose) return;
+            reviewingMockupClose = true;
+            try
+            {
+                foreach (var draft in mockups.Values.ToArray())
+                    if (!await ReviewSmartMockupClose(draft)) return;
+                restartForUpdate = applyUpdate;
+                Close();
+            }
+            finally { reviewingMockupClose = false; }
+            return;
         }
         RememberWindow();
         foreach (var item in sessions)

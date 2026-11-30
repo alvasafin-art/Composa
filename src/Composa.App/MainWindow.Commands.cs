@@ -112,8 +112,8 @@ public sealed partial class MainWindow
             recentMenu.IsEnabled = recentMenu.Items.Count > 0;
         };
 
-        undoItem = Item("Undo", () => session!.Undo(), Key.Z, ctrl, () => session!.CanUndo);
-        redoItem = Item("Redo", () => session!.Redo(), Key.Z, ctrl | shift, () => session!.CanRedo);
+        undoItem = Item("Undo", () => session!.Undo(), Key.Z, ctrl, () => VisibleMockup?.Draft.CanUndo ?? session!.CanUndo);
+        redoItem = Item("Redo", () => session!.Redo(), Key.Z, ctrl | shift, () => VisibleMockup?.Draft.CanRedo ?? session!.CanRedo);
         commands.Add(new Shortcut("Redo (Ctrl+Y)", "Redo", "Menus", new KeyGesture(Key.Y, ctrl), () => session!.Redo(), () => HasDocument && session!.CanRedo, hidden: true));
         Top("_Edit", undoItem, redoItem, Line(),
             Item("Cut", () => _ = Cut(), Key.X, ctrl, () => session!.CanCopy, unavailableReason: "Select a layer or channel to copy."),
@@ -212,6 +212,8 @@ public sealed partial class MainWindow
             Line(),
             Item("Transform Layer", () => { canvas.ShowTransformControls = true; SelectTool(Tool.Move); canvas.TargetTransformSelection(); }, Key.T, ctrl),
             Item("Warp…", StartWarp, enabled: () => session!.CanWarp),
+            Item("Smart Mockup…", () => StartSmartMockup(), enabled: () => SceneGeometryChannel.Enabled && CanStartSmartMockup, viewOnly: true),
+            Item("Smart Mockup from Photo…", () => StartSmartMockup(fromPhoto: true), enabled: () => SceneGeometryChannel.Enabled && CanStartSmartMockup, viewOnly: true),
             Item("Duplicate Layer / Layer via Copy", () => session!.LayerViaCopy(), Key.J, ctrl, () => session!.ActiveLayer != null),
             Item("Rename Layer…", layers.BeginRename, Key.F2, enabled: () => session!.ActiveLayer != null),
             Item("Delete Layer", layers.DeleteLayerOrMask, enabled: () => session!.ActiveLayer != null),
@@ -481,6 +483,16 @@ public sealed partial class MainWindow
     {
         if (Content is Control { IsEnabled: false }) return;
         if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (VisibleMockup is { } draft && !command.ViewOnly)
+        {
+            if (command.Title is "Undo" or "Redo")
+            {
+                draft.Draft.Undo(command.Title == "Redo");
+                SmartMockupChanged(null, false);
+            }
+            else ShowNote("Apply or cancel the Smart Mockup draft to edit the document.");
+            return;
+        }
         problem = note = null;
         try { if (!command.ViewOnly) { session?.CommitChannelControlEdit(); if (session != null && !CommitWarp(session)) return; } command.Run(); }
         catch (Exception error) { _ = Prompts.Alert(this, command.Title, error.Message); }

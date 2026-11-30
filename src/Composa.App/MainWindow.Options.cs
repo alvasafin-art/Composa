@@ -39,6 +39,7 @@ public sealed partial class MainWindow
     /// <summary>Rebuilds the bar under the tabs with the current tool's settings.</summary>
     private void RebuildOptions(bool updateLayout = true)
     {
+        syncMockupProperties = null;
         refreshOptions = null;
         refreshTransformFields = null;
         optionsHost.Height = double.NaN;
@@ -57,6 +58,7 @@ public sealed partial class MainWindow
         var propertiesPanel = dock.Section("Properties");
         var inspectorHeight = optionsLayoutInspector switch
         {
+            _ when VisibleMockup != null => 460,
             LayoutInspector.Group => 264,
             LayoutInspector.Child when session?.ActiveLayer?.SupportsLayoutImageFrame == true => 304,
             _ when session?.ActiveLayer?.Text?.Path != null => 342,
@@ -73,6 +75,20 @@ public sealed partial class MainWindow
         StackPanel? appearance = null;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
+        if (VisibleMockup is { } mockup)
+        {
+            Add(Ui.Label(Locale.T("Smart Mockup"), weight: Avalonia.Media.FontWeight.SemiBold));
+            var props = Flat("Properties", ShowSmartMockupProperties);
+            props.Name = "MockupShowProperties";
+            var cancel = Flat("Cancel", () => FinishSmartMockup(mockup, false));
+            cancel.Name = "MockupCompactCancel";
+            var apply = Ui.TextButton("Apply", () => FinishSmartMockup(mockup, true), accent: true);
+            apply.Name = "MockupCompactApply";
+            Add(props, cancel, apply);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
         void AddFindObject()
         {
             var find = Flat("Find object", SelectSubject);

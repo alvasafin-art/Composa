@@ -73,6 +73,7 @@ public sealed partial class LayersPanel : UserControl
     public event Action<Layer>? EditTextRequested;
     public event Action<Layer>? EditShapeRequested;
     public event Action<Layer>? EditSmartObjectRequested;
+    public event Action<Layer, bool>? SmartMockupRequested;
     public event Action<Layer, bool>? ReplaceSmartObjectRequested;
     public event Action? AutoLayoutRequested;
     internal event Action? SaveLibraryElementRequested;
@@ -709,6 +710,10 @@ public sealed partial class LayersPanel : UserControl
         Add("Tags…", () => EditTagsRequested?.Invoke(layer), !several);
         Add("Blending Options…", () => EditBlendingRequested?.Invoke(layer), !several);
         if (layer.IsAdjustment) Add("Edit Adjustment…", () => EditAdjustmentRequested?.Invoke(layer));
+        if (SceneGeometryChannel.Enabled && (layer.SmartMockup != null || SmartMockupDraft.CanUseArtwork(layer)))
+            Add("Smart Mockup…", () => SmartMockupRequested?.Invoke(layer, false), !several);
+        if (SceneGeometryChannel.Enabled && SmartMockupDraft.CanReceive(layer))
+            Add("Smart Mockup from Photo…", () => SmartMockupRequested?.Invoke(layer, true), !several);
         if (layer.Shape != null) Add("Shape Properties…", () => EditShapeRequested?.Invoke(layer));
         if (current.CanCreateTextOnPath(layer)) Add("Text on Path…", () =>
         {

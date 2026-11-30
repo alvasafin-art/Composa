@@ -80,6 +80,7 @@ public static class ProjectFile
         public BlendMode Blend { get; set; }
         public LayerTransform? Transform { get; set; }
         public WarpMesh? Warp { get; set; }
+        public SmartMockupSettings? SmartMockup { get; set; }
         public string? ImageFile { get; set; }
         public string? MaskFile { get; set; }
         public bool MaskLinked { get; set; } = true;
@@ -234,6 +235,7 @@ public static class ProjectFile
             BlendIf = layer.BlendIf.IsIdentity ? null : layer.BlendIf,
             Transform = layer.Pixels != null ? layer.Transform : null,
             Warp = layer.Warp,
+            SmartMockup = layer.SmartMockup,
             ImageFile = layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
             FilterSourceFile = layer.FilterSource != null ? Store(layer.FilterSource, $"{written.Count}.filter-source.png") : null,
             SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters,
@@ -427,6 +429,9 @@ public static class ProjectFile
             if (record.MaskFile != null) layer.Mask = Fetch(record.MaskFile, mask: true);
             layer.MaskLinked = record.MaskLinked;
             layer.MaskFollowsWarp = record.MaskFollowsWarp;
+            if (record.SmartMockup is { } mockup && layer.SmartObject != null && mockup.Surface.IsValid
+                && double.IsFinite(mockup.Lighting) && mockup.Lighting is >= 0 and <= 1)
+                layer.SmartMockup = mockup;
             layer.MaskDefault = record.MaskDefault;
             layer.MaskTransform = IsUsableMaskTransform(record.MaskTransform) ? record.MaskTransform : null;
             if (layer.Mask != null && !layer.MaskLinked && layer.MaskTransform == null) layer.PlaceMask(layer.MaskMatrix);

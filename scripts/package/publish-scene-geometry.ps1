@@ -90,6 +90,8 @@ try {
 
     $env:TEMP = "$root/temp"
     $env:TMP = "$root/temp"
+    $env:TMPDIR = $env:TMP
+    $env:VELOPACK_TEMP = "$root/temp/velopack"
     $env:DOTNET_CLI_HOME = "$root/dotnet-home"
     $env:NUGET_PACKAGES = "$root/nuget"
     $env:NUGET_HTTP_CACHE_PATH = "$root/nuget-http"
@@ -110,6 +112,7 @@ try {
         'efficient_sam_vits_encoder.onnx' = '4cacbb23c6903b1acf87f1d77ed806b840800c5fcd4ac8f650cbffed474b8896'
         'efficient_sam_vits_decoder.onnx' = '4727baf23dacfb51d4c16795b2ac382c403505556d0284e84c6ff3d4e8e36f22'
         'vitmatte_small.onnx' = 'bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225'
+        'moge2_vits_normal.onnx' = '7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086'
     }
     foreach ($model in $models.Keys) {
         $inputPath = "$source/src/Composa.Core/Models/$model"
@@ -118,7 +121,7 @@ try {
     }
     & $DotnetExe publish "$snapshot/src/Composa.App/Composa.App.csproj" -c Release -r $rid --self-contained true -o $tree '-p:UseDirectML=true' "-p:DirectMLRid=$rid" '-p:DebugType=none' '-p:MinVerSkip=true' "-p:Version=$version" "-p:SourceRevisionId=$sha" '-p:UpdateChannel=scene-geometry-preview' "-p:SceneDepthFeed=$feed" "-p:SceneDepthCommit=$sha" "-p:SceneDepthChange=$change"
     if ($LASTEXITCODE) { throw 'dotnet publish failed.' }
-    foreach ($file in 'composa.exe','onnxruntime.dll','DirectML.dll','THIRD-PARTY-NOTICES.txt','ImageMagick-NOTICE.txt','DirectML-LICENSE.txt','DirectML-ThirdPartyNotices.txt') {
+    foreach ($file in 'composa.exe','onnxruntime.dll','DirectML.dll','THIRD-PARTY-NOTICES.txt','ImageMagick-NOTICE.txt','DirectML-LICENSE.txt','DirectML-ThirdPartyNotices.txt','model-licenses/MoGe-2-model.txt','model-licenses/MoGe-MIT.txt','model-licenses/DINOv2-Apache-2.0.txt','model-licenses/utils3d-MIT.txt') {
         if ((Get-Item -LiteralPath "$tree/$file").Length -le 0) { throw "Publish is missing $file." }
     }
     foreach ($model in $models.Keys) {

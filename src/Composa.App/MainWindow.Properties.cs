@@ -82,6 +82,7 @@ public sealed partial class MainWindow
         if (session is not { } s || !dock.Section("Properties").State.Visible) return;
         var body = new StackPanel { Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
         propertiesView.Content = body;
+        if (VisibleMockup is { } mockup) { BuildSmartMockupProperties(body, mockup); return; }
         var layer = s.ActiveLayer;
         if (optionsLayoutInspector is LayoutInspector.Offer or LayoutInspector.Preview)
         {

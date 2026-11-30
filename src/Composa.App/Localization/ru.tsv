@@ -2279,3 +2279,33 @@ Resource	Ресурс
 Expanded	Раскрыта
 Collapsed	Свёрнута
 Drop to save to the library	Отпустите, чтобы сохранить ресурс
+Smart Mockup…	Smart Mockup…
+Receiving photo	Принимающая фотография
+Suggest plane	Подсказать плоскость
+Edit four corners	Править четыре угла
+Replace artwork	Заменить содержимое
+Occlusion	Перекрытие
+Hide with brush	Скрыть кистью
+Restore with brush	Вернуть кистью
+Clear mask	Очистить маску
+Lighting	Светотень
+Open linked draft	Открыть связанный черновик
+Return to document	Вернуться к документу
+Smart Mockup Draft	Черновик Smart Mockup
+Discard Draft	Отбросить черновик
+Click a point inside the flat face.	Щёлкните внутри плоской грани.
+Drag a square corner or the round move handle.	Квадрат меняет угол. Круглая ручка перемещает макет.
+MoGe-2 is unavailable. Adjust the four corners by hand.	MoGe-2 недоступна. Углы можно поправить вручную.
+Analysis canceled. Manual corners are available.	Анализ отменён. Углы можно поправить вручную.
+Analyzing the photo on this device…	Анализ фотографии на этом устройстве…
+Click a point on the receiving photo.	Щёлкните по принимающей фотографии.
+No reliable flat face was found. Adjust the corners or try another point.	Уверенно определить грань не удалось. Поправьте углы или выберите другую точку.
+Plane suggested. Check the four corners.	Плоскость предложена. Проверьте четыре угла.
+Could not analyze the photo. Adjust the four corners by hand.	Анализ фотографии завершился ошибкой. Поправьте углы вручную.
+Paint over what should overlap the artwork.	Закрасьте то, что должно перекрывать макет.
+Paint to show the artwork again.	Проведите кистью, чтобы снова показать макет.
+Choose artwork before applying.	Выберите содержимое макета.
+The document changed. Close this draft and start again.	Документ изменился. Закройте черновик и начните заново.
+Apply the Smart Mockup draft before closing?	Применить черновик Smart Mockup перед закрытием?
+Apply or cancel the Smart Mockup draft to edit the document.	Примените или отмените черновик, чтобы редактировать документ.
+Smart Mockup from Photo…	Smart Mockup из фотографии…
