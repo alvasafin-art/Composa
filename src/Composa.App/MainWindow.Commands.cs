@@ -348,6 +348,7 @@ public sealed partial class MainWindow
             aiControl,
             Line(),
             Item("About Composa", () => _ = Prompts.Alert(this, "About Composa",
+            SceneGeometryChannel.Enabled ? SceneGeometryChannel.Identity :
             $"Composa {AppInfo.Version}\n\nA layer-based image editor for compositing and retouching, built with .NET, Avalonia and Skia. " +
             "It is a from-scratch implementation of the open-source macOS app Compositor by Robbie Tilton (MIT license)."), needsDocument: false));
         BuildToolKeys();

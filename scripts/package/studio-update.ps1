@@ -4,7 +4,10 @@ param(
     [Parameter(Mandatory)][string]$Version,
     [ValidateSet('win-x64','win-arm64')][string]$Rid = 'win-x64',
     [string]$Vpk = 'vpk',
-    [string]$PreviousPackage
+    [string]$PreviousPackage,
+    [string]$PackageId = 'ComposaStudio',
+    [string]$PackTitle = 'Composa Studio',
+    [string]$Channel = $Rid
 )
 $ErrorActionPreference = 'Stop'
 $treePath = (Resolve-Path -LiteralPath $Tree).Path
@@ -14,15 +17,15 @@ $outputPath = [IO.Directory]::CreateDirectory($Output).FullName
 if (Get-ChildItem -LiteralPath $outputPath -File) { throw 'Choose an empty output directory for this release.' }
 if ($PreviousPackage) {
     $base = Get-Item -LiteralPath $PreviousPackage
-    if ($base.Name -notlike "ComposaStudio-*-$Rid-full.nupkg") { throw "Wrong delta baseline for $Rid" }
-    $baseVersion = $base.Name.Substring('ComposaStudio-'.Length).Replace("-$Rid-full.nupkg",'')
+    if ($base.Name -notlike "$PackageId-*-$Channel-full.nupkg") { throw "Wrong delta baseline for $Rid" }
+    $baseVersion = $base.Name.Substring($PackageId.Length + 1).Replace("-$Channel-full.nupkg",'')
     if ([semver]$baseVersion -ge [semver]$Version) { throw 'The baseline must precede this release.' }
     Copy-Item -LiteralPath $base.FullName -Destination $outputPath
 }
 $icon = Join-Path $PSScriptRoot '../../packaging/icons/composa.ico'
-& $Vpk pack -u ComposaStudio -v $Version -p $treePath -o $outputPath -c $Rid -r $Rid -e composa.exe --packTitle 'Composa Studio' --icon $icon
+& $Vpk pack -u $PackageId -v $Version -p $treePath -o $outputPath -c $Channel -r $Rid -e composa.exe --packTitle $PackTitle --icon $icon
 if ($LASTEXITCODE) { throw 'Velopack packaging failed.' }
-$feed = Join-Path $outputPath "releases.$Rid.json"
+$feed = Join-Path $outputPath "releases.$Channel.json"
 $index = Get-Content -Raw -LiteralPath $feed | ConvertFrom-Json
 $entries = @($index.Assets | Where-Object Version -eq $Version)
 $full = @($entries | Where-Object Type -eq 'Full')
@@ -39,7 +42,7 @@ foreach ($entry in $entries) {
     }
 }
 # Keep only metadata unique to the full package and checksums for its installed files.
-$portable = Join-Path $outputPath "ComposaStudio-$Rid-Portable.zip"
+$portable = Join-Path $outputPath "$PackageId-$Channel-Portable.zip"
 $archive = [IO.Compression.ZipFile]::Open($portable, [IO.Compression.ZipArchiveMode]::Update)
 $package = [IO.Compression.ZipFile]::OpenRead((Join-Path $outputPath $full[0].FileName))
 try {
@@ -59,7 +62,7 @@ try {
             $leaf = $path.Substring(8)
             $source = switch ($leaf) {
                 'Squirrel.exe' { 'Update.exe' }
-                'Composa Studio_ExecutionStub.exe' { 'Composa Studio.exe' }
+                "$($PackTitle)_ExecutionStub.exe" { "$PackTitle.exe" }
                 default { "current/$leaf" }
             }
         }

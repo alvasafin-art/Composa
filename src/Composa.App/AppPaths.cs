@@ -12,7 +12,8 @@ public static class AppPaths
     /// <summary>The config directory (preferences) and the cache directory (recovery copies) for one platform.</summary>
     public readonly record struct Folders(string Config, string Cache);
 
-    private static readonly Folders current = For(
+    private static readonly Folders current = SceneGeometryChannel.Enabled
+        ? SceneGeometryChannel.Profile(AppContext.BaseDirectory) : For(
         OperatingSystem.IsWindows() ? Platform.Windows : OperatingSystem.IsMacOS() ? Platform.MacOS : Platform.Linux,
         Environment.GetEnvironmentVariable, Environment.GetFolderPath);
 
