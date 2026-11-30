@@ -275,14 +275,16 @@ public static partial class DocumentRenderer
     /// <summary>The widest halo any visible adjustment layer needs around an area rendered on its own, in document pixels.</summary>
     public static double SamplingMargin(Document document, RenderOptions? options = null)
     {
-        double margin = 0;
+        double margin = 0, depthMargin = 0;
         foreach (var layer in document.AllLayers())
         {
             var shown = Resolve(layer, options);
             if (shown.Adjustment is { SamplingMargin: > 0 } adjustment && shown.Visible && shown.Opacity > 0 && document.IsEffectivelyVisible(shown))
                 margin = Math.Max(margin, adjustment.SamplingMargin);
+            if (shown.SceneDepth is { SamplingMargin: > 0 } sceneDepth && shown.Visible && shown.Opacity > 0 && document.IsEffectivelyVisible(shown))
+                depthMargin += sceneDepth.SamplingMargin;
         }
-        return margin;
+        return margin + depthMargin;
     }
 
     internal static unsafe void CopyRows(SKBitmap from, SKPointI fromOrigin, SKBitmap to, SKRectI area)
@@ -691,7 +693,10 @@ public static partial class DocumentRenderer
 
     private static void ApplyAdjustment(Layer layer, Tile tile)
     {
-        if (layer.Adjustment == null || layer.Adjustment.IsIdentity) return;
+        var depth = layer.SceneDepth;
+        var adjustment = layer.Adjustment;
+        if (depth == null && (adjustment == null || adjustment.IsIdentity)) return;
+        if (depth?.Kind == SceneDepthKind.RangeMask && (adjustment == null || adjustment.IsIdentity)) return;
         tile.Canvas.Flush();
 #if CANVAS_PERFORMANCE
         var copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -703,7 +708,9 @@ public static partial class DocumentRenderer
         var adjustmentStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
         // Bands already run side by side, so the adjustment itself stays on this thread.
-        layer.Adjustment.Apply(adjusted, new SKRectI(0, 0, adjusted.Width, adjusted.Height), originX, originY, step, parallel: tile.Area.Height * (long)tile.Area.Width > 2_000_000);
+        var parallel = tile.Area.Height * (long)tile.Area.Width > 2_000_000;
+        adjustment?.Apply(adjusted, adjusted.Info.Rect, originX, originY, step, parallel);
+        if (depth != null) SceneDepthRenderer.Apply(depth, tile.Bitmap, adjusted, originX, originY, step, parallel);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Adjustment kernel", adjustmentStart);
         var mixStart = System.Diagnostics.Stopwatch.GetTimestamp();

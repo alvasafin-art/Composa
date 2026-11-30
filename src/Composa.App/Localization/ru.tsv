@@ -2309,3 +2309,50 @@ The document changed. Close this draft and start again.	Документ изм�
 Apply the Smart Mockup draft before closing?	Применить черновик Smart Mockup перед закрытием?
 Apply or cancel the Smart Mockup draft to edit the document.	Примените или отмените черновик, чтобы редактировать документ.
 Smart Mockup from Photo…	Smart Mockup из фотографии…
+Depth Range Mask	Маска по глубине
+Depth Range Mask…	По глубине…
+Copy Depth Range Mask	Копировать маску глубины
+Paste Depth Range Mask	Вставить маску глубины
+Remove Depth Range Mask	Удалить маску глубины
+Focus Blur by Depth	Размытие по глубине
+Focus Blur by Depth…	Размытие по глубине…
+Distance Fog	Дистанционный туман
+Distance Fog…	Дистанционный туман…
+Depth source	Источник глубины
+Merged scene	Сведённая сцена
+Analyze again	Пересчитать
+Cancel analysis	Отменить анализ
+Depth analysis canceled.	Анализ глубины отменён.
+Depth ready. Pick a point on the canvas.	Карта готова. Укажите точку на холсте.
+Depth point sampled.	Глубина в точке измерена.
+Pick a depth point on the canvas.	Укажите точку на холсте.
+There is no valid depth at this point.	В этой точке нет оценки глубины.
+Depth eyedropper	Пипетка
+Pick focus point	Точка фокуса
+Pick fog start	Указать начало
+Near depth	Ближняя граница, %
+Far depth	Дальняя граница, %
+Range softness	Плавность, %
+Focus depth	Глубина фокуса, %
+Sharp range	Диапазон резкости, %
+Blur radius	Радиус, px
+Fog starts at	Начало, %
+Fog density	Плотность
+Fog color…	Цвет тумана…
+Blur only this background layer	Размывать только этот слой фона
+Manual refinement	Ручная правка
+Blur with brush	Размыть кистью
+Keep sharp with brush	Сохранить резкость
+Add with brush	Добавить кистью
+Subtract with brush	Исключить кистью
+Clear brush corrections	Очистить правки кисти
+Relative depth · estimated {0:0.00}–{1:0.00} m	Относительная глубина · оценка {0:0.00}–{1:0.00} м
+Analyze the current depth source before applying.	Перед применением проанализируйте текущий источник.
+Apply or cancel the scene depth edit to edit the document.	Примените или отмените правку глубины.
+Apply the scene depth edit before closing?	Применить правку глубины перед закрытием?
+Could not analyze the current depth source.	Не удалось проанализировать текущий источник.
+The document changed. Reopen the depth edit.	Документ изменился. Откройте правку глубины заново.
+MoGe-2 is unavailable. Existing project maps remain editable.	MoGe‑2 недоступна. Сохранённые карты можно редактировать.
+Scene Depth	Глубина сцены
+Verifying the source of the saved depth map…	Проверяется источник сохранённой карты…
+The depth source changed. Analyze it again.	Источник глубины изменился. Пересчитайте карту.

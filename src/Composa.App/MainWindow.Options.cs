@@ -40,6 +40,7 @@ public sealed partial class MainWindow
     private void RebuildOptions(bool updateLayout = true)
     {
         syncMockupProperties = null;
+        syncDepthProperties = null;
         refreshOptions = null;
         refreshTransformFields = null;
         optionsHost.Height = double.NaN;
@@ -58,6 +59,7 @@ public sealed partial class MainWindow
         var propertiesPanel = dock.Section("Properties");
         var inspectorHeight = optionsLayoutInspector switch
         {
+            _ when VisibleDepthEdit != null => 502,
             _ when VisibleMockup != null => 460,
             LayoutInspector.Group => 264,
             LayoutInspector.Child when session?.ActiveLayer?.SupportsLayoutImageFrame == true => 304,
@@ -75,6 +77,18 @@ public sealed partial class MainWindow
         StackPanel? appearance = null;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
+        if (VisibleDepthEdit is { } depth)
+        {
+            var apply = Ui.TextButton("Apply", () => FinishSceneDepth(depth, true), accent: true);
+            apply.Name = "DepthApply";
+            var cancel = Flat("Cancel", () => FinishSceneDepth(depth, false));
+            cancel.Name = "DepthCancel";
+            Add(Ui.Label(Locale.T(DepthName(depth.Draft.Kind)), weight: Avalonia.Media.FontWeight.SemiBold),
+                Flat("Properties", ShowSceneDepthProperties), cancel, apply);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
         if (VisibleMockup is { } mockup)
         {
             Add(Ui.Label(Locale.T("Smart Mockup"), weight: Avalonia.Media.FontWeight.SemiBold));

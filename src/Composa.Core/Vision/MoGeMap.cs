@@ -9,6 +9,8 @@ public sealed class MoGeMap(int width, int height, float focal, float[] depth, f
     public int Width { get; } = width;
     public int Height { get; } = height;
     public float Focal { get; } = focal;
+    public string SourceSha256 { get; internal set; } = "";
+    internal byte[]? SourceWitness { get; set; }
     internal float[] Depth { get; } = depth;
     internal float[] Normal { get; } = normal;
 
@@ -142,5 +144,30 @@ public sealed class MoGeMap(int width, int height, float focal, float[] depth, f
             var pixel = Project(origin + horizontal * x + vertical * y);
             return new(pixel.X / Width, pixel.Y / Height);
         }
+    }
+}
+
+/// <summary>The exact analysis input, plus a small comparison sample for RGB16 project quantization.</summary>
+public sealed class MoGeSourceStamp
+{
+    public string Sha256 { get; }
+    internal byte[] Witness { get; }
+    internal MoGeSourceStamp(string sha256, byte[] witness) { Sha256 = sha256; Witness = witness; }
+
+    public bool Matches(MoGeMap map)
+    {
+        if (map.SourceSha256 == Sha256) return true;
+        if (map.SourceWitness is not { } previous || previous.Length != Witness.Length) return false;
+        var total = 0;
+        var different = 0;
+        for (var i = 0; i < Witness.Length; i++)
+        {
+            var delta = Math.Abs(Witness[i] - previous[i]);
+            if (delta > 3) return false;
+            if (delta > 1) different++;
+            total += delta;
+        }
+        // Default CMPS uses 16-bit PNG, which can move a few final RGB8 samples across a rounding boundary.
+        return total <= Witness.Length / 5 && different <= Witness.Length / 200;
     }
 }

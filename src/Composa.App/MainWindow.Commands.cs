@@ -181,7 +181,10 @@ public sealed partial class MainWindow
             Item("Flip Canvas Horizontal", () => session!.FlipCanvas(true)),
             Item("Flip Canvas Vertical", () => session!.FlipCanvas(false)));
 
-        Top("F_ilter", new object[] { Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify), Line(), Sub("Add Smart Filter", Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = SmartFilter(kind), enabled: () => session!.CanSmartFilter, id: "Smart Filter: " + kind)).ToArray()), Line() }
+        Top("F_ilter", new object[] {
+            Item("Focus Blur by Depth…", () => StartSceneDepth(SceneDepthKind.FocusBlur), enabled: () => SceneGeometryChannel.Enabled && CanStartDepth(SceneDepthKind.FocusBlur), viewOnly: true),
+            Item("Distance Fog…", () => StartSceneDepth(SceneDepthKind.Fog), enabled: () => SceneGeometryChannel.Enabled && CanStartDepth(SceneDepthKind.Fog), viewOnly: true),
+            Line(), Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify), Line(), Sub("Add Smart Filter", Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = SmartFilter(kind), enabled: () => session!.CanSmartFilter, id: "Smart Filter: " + kind)).ToArray()), Line() }
             .Concat(Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = Filter(kind), enabled: () => session!.CanEditPixels, unavailableReason: "Select an unlocked pixel layer or mask."))).ToArray());
 
         var assistantItem = Item("Assistant…", ShowAssistant, enabled: () => false, needsDocument: false);
@@ -218,6 +221,10 @@ public sealed partial class MainWindow
             Item("Rename Layer…", layers.BeginRename, Key.F2, enabled: () => session!.ActiveLayer != null),
             Item("Delete Layer", layers.DeleteLayerOrMask, enabled: () => session!.ActiveLayer != null),
             Line(),
+            Sub("Masks",
+                Item("Depth Range Mask…", () => StartSceneDepth(SceneDepthKind.RangeMask), enabled: () => SceneGeometryChannel.Enabled && CanStartDepth(SceneDepthKind.RangeMask), viewOnly: true),
+                Item("Copy Depth Range Mask", CopyDepthMask, enabled: () => SceneGeometryChannel.Enabled && session!.ActiveLayer?.SceneDepth?.Kind == SceneDepthKind.RangeMask),
+                Item("Paste Depth Range Mask", PasteDepthMask, enabled: () => SceneGeometryChannel.Enabled && CanPasteDepth(session!.ActiveLayer))),
             Item("Add Layer Mask", () => session!.AddMask(session.ActiveLayer!), enabled: () => session!.ActiveLayer is { Mask: null }),
             Item("Link Layer Mask", () => session!.SetMaskLinked(session.ActiveLayer!, true), enabled: () => session!.ActiveLayer is { Mask: not null, MaskLinked: false }),
             Item("Unlink Layer Mask", () => session!.SetMaskLinked(session.ActiveLayer!, false), enabled: () => session!.ActiveLayer is { Mask: not null, MaskLinked: true }),
@@ -483,6 +490,11 @@ public sealed partial class MainWindow
     {
         if (Content is Control { IsEnabled: false }) return;
         if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (VisibleDepthEdit != null && !command.ViewOnly && command.Title != "Close Project")
+        {
+            ShowNote("Apply or cancel the scene depth edit to edit the document.");
+            return;
+        }
         if (VisibleMockup is { } draft && !command.ViewOnly)
         {
             if (command.Title is "Undo" or "Redo")

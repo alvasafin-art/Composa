@@ -1,0 +1,222 @@
+using Composa.Model;
+using Composa.Rendering;
+using Composa.Vision;
+using SkiaSharp;
+
+namespace Composa.Editing;
+
+/// <summary>A temporary depth operation. Applying it makes one ordinary layer edit in the parent session.</summary>
+public sealed class SceneDepthDraft
+{
+    private readonly Guid? original;
+    private readonly int revision;
+    private bool sourceFresh = true;
+
+    public EditorSession Parent { get; }
+    public SceneDepthKind Kind { get; }
+    public Guid? Source { get; private set; }
+    public bool BackgroundOnly { get; private set; }
+    public SceneDepthEffect? Effect { get; private set; }
+    public SceneDepthControls Controls { get; private set; }
+    public bool IsCurrent => Parent.Revision == revision;
+    public bool MatchesSource => sourceFresh && Effect is { } effect && effect.Registration.SourceLayer == Source &&
+        effect.MatchesGeometry(Parent.Document);
+    public void ConfirmSourceFingerprint(bool matches) => sourceFresh = matches;
+    public bool CanApply => IsCurrent && MatchesSource && Effect != null;
+    public bool HasOriginal => original.HasValue;
+
+    public SceneDepthDraft(EditorSession parent, SceneDepthKind kind, Layer? originalLayer = null)
+    {
+        Parent = parent;
+        Kind = kind;
+        original = originalLayer?.Id;
+        revision = parent.Revision;
+        Effect = originalLayer?.SceneDepth;
+        Controls = Effect?.Controls ?? new SceneDepthControls();
+        Source = Effect?.Registration.SourceLayer;
+        BackgroundOnly = originalLayer?.Clipped == true && kind == SceneDepthKind.FocusBlur;
+    }
+
+    public static bool IsPhoto(Layer layer) => layer is { Kind: LayerKind.Raster, Pixels: not null, Text: null, Shape: null, HasWarp: false };
+
+    public void SetSource(Guid? layer, bool backgroundOnly)
+    {
+        if (layer.HasValue && (Parent.Document.Find(layer.Value) is not { } source || !IsPhoto(source)))
+            throw new InvalidOperationException("Choose a photographic layer as the depth source.");
+        Source = layer;
+        BackgroundOnly = backgroundOnly && Kind == SceneDepthKind.FocusBlur && layer.HasValue;
+    }
+
+    public void SetControls(SceneDepthControls value)
+    {
+        Controls = value.Validated();
+        if (Effect != null) Effect = Effect with { Controls = Controls };
+    }
+
+    public void ClearBrush()
+    {
+        if (Effect != null) Effect = Effect with { Brush = null, BrushPlacement = null };
+    }
+
+    public void Restore(SceneDepthEffect originalEffect)
+    {
+        Effect = originalEffect;
+        Controls = originalEffect.Controls;
+    }
+
+    public void Paint(SKPoint start, SKPoint end, float radius, bool reveal)
+    {
+        if (Effect != null && IsCurrent && MatchesSource) Effect = Effect.Paint(start, end, radius, reveal);
+    }
+
+    /// <summary>Captures the source before this operation. Merged analysis ignores installed depth effects
+    /// on the stack; this keeps the same MoGe input when several depth tools share the document.</summary>
+    public SceneDepthInput CaptureInput()
+    {
+        if (!IsCurrent) throw new InvalidOperationException("The document changed. Close this depth edit and reopen it.");
+        var doc = Parent.Document;
+        if (Source is { } id && doc.Find(id) is { Pixels: { } image } photo)
+            return new(image, null, photo.Matrix, image.Width, image.Height, doc.Width, doc.Height, id, revision);
+        if (Source.HasValue) throw new InvalidOperationException("The analyzed layer was removed. Choose a new source.");
+        var snapshot = doc.Clone();
+        foreach (var layer in snapshot.AllLayers())
+            if (layer.SceneDepth != null || layer.Id == original) layer.Visible = false;
+        return new(null, snapshot, SKMatrix.Identity, doc.Width, doc.Height, doc.Width, doc.Height, null, revision);
+    }
+
+    public bool Adopt(SceneDepthInput input, MoGeMap map)
+    {
+        if (!IsCurrent || input.Revision != revision || input.Source != Source) return false;
+        var next = SceneDepthEffect.Capture(Kind, Controls, map, Source, input.SourceWidth, input.SourceHeight,
+            input.CanvasWidth, input.CanvasHeight, revision, input.ToDocument);
+        // Manual strokes are already in document coordinates. Keep them when refreshing the same canvas.
+        if (Effect is { } previous && previous.Registration.CanvasWidth == input.CanvasWidth &&
+            previous.Registration.CanvasHeight == input.CanvasHeight)
+            next = next with { Brush = previous.Brush, BrushPlacement = previous.BrushPlacement };
+        Effect = next;
+        sourceFresh = true;
+        return true;
+    }
+
+    public Document Preview(bool before)
+    {
+        var copy = Parent.Document.Clone();
+        if (!before && CanApply) Install(copy);
+        return copy;
+    }
+
+    internal void Commit()
+    {
+        if (!CanApply) throw new InvalidOperationException("Analyze the current depth source before applying.");
+        var candidate = Parent.Document.Clone();
+        Install(candidate);
+        if (candidate.RasterPixels() > DocumentLimits.DocumentPixelBudget)
+            throw new InvalidOperationException("The depth brush would exceed the project pixel budget.");
+        Parent.Apply(Effect!.Label, () => Install(Parent.Document));
+        Parent.EditingMask = false;
+        Parent.InvalidateAll();
+        Parent.NotifyLayersChanged();
+    }
+
+    private void Install(Document document)
+    {
+        var old = original is { } id ? document.Find(id) : null;
+        if (Kind == SceneDepthKind.RangeMask)
+        {
+            if (old?.Adjustment == null) throw new InvalidOperationException("Select an editable adjustment layer.");
+            old.SceneDepth = Effect;
+            document.SetActive(old.Id);
+            return;
+        }
+        var priorSource = old?.SceneDepth?.Registration.SourceLayer;
+        var placed = old ?? new Layer { Kind = LayerKind.Adjustment, Name = document.UniqueName(Effect!.Label) };
+        placed.SceneDepth = Effect;
+        if (old != null && old.Clipped == BackgroundOnly && (!BackgroundOnly || Source == priorSource))
+            return;
+
+        var previous = original is { } actual ? document.SiblingsOf(actual) : null;
+        previous?.Remove(placed);
+        placed.Clipped = BackgroundOnly;
+        if (BackgroundOnly && Source is { } photo && document.SiblingsOf(photo) is { } siblings)
+        {
+            var index = siblings.FindIndex(layer => layer.Id == photo);
+            // Do not move the independent foreground above this adjustment or make it part of this clipping group.
+            siblings.Insert(index + 1, placed);
+            document.SetActive(placed.Id);
+        }
+        else
+        {
+            document.Layers.Add(placed);
+            document.SetActive(placed.Id);
+        }
+    }
+}
+
+/// <summary>The immutable source read by the async analyzer without reaching back into the live document.</summary>
+public sealed class SceneDepthInput
+{
+    private readonly SKBitmap? pixels;
+    private readonly Document? snapshot;
+    public SKMatrix ToDocument { get; }
+    public Guid? Source { get; }
+    public int SourceWidth { get; }
+    public int SourceHeight { get; }
+    public int CanvasWidth { get; }
+    public int CanvasHeight { get; }
+    public int Revision { get; }
+
+    internal SceneDepthInput(SKBitmap? pixels, Document? snapshot, SKMatrix matrix, int width, int height,
+        int canvasWidth, int canvasHeight, Guid? source, int revision)
+    {
+        this.pixels = pixels; this.snapshot = snapshot;
+        ToDocument = matrix; Source = source; SourceWidth = width; SourceHeight = height;
+        CanvasWidth = canvasWidth; CanvasHeight = canvasHeight; Revision = revision;
+    }
+
+    public async Task<MoGeMap> Analyze(MoGeDepth analyzer, CancellationToken cancellation)
+    {
+        if (pixels != null) return await analyzer.Analyze(pixels, cancellation).ConfigureAwait(false);
+        using var reduced = await Task.Run(() => RenderSource(cancellation), cancellation).ConfigureAwait(false);
+        return await analyzer.Analyze(reduced, cancellation).ConfigureAwait(false);
+    }
+
+    public Task<MoGeSourceStamp> Fingerprint(CancellationToken cancellation) => Task.Run(() =>
+    {
+        if (pixels != null) return MoGeDepth.Stamp(pixels);
+        using var reduced = RenderSource(cancellation);
+        return MoGeDepth.Stamp(reduced);
+    }, cancellation);
+
+    private SKBitmap RenderSource(CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var doc = snapshot!;
+        var scale = Math.Min(1, (double)MoGeDepth.AnalysisEdge / Math.Max(doc.Width, doc.Height));
+        var w = Math.Max(1, (int)Math.Round(doc.Width * scale));
+        var h = Math.Max(1, (int)Math.Round(doc.Height * scale));
+        var small = Pixels.NewWorkingColor(w, h, doc.WorkingDepth, doc.Profile);
+        try
+        {
+            DocumentRenderer.Render(doc, small, small.Info.Rect, new RenderView((float)scale, SKPoint.Empty));
+            return small;
+        }
+        catch { small.Dispose(); throw; }
+    }
+}
+
+public sealed partial class EditorSession
+{
+    public void ApplySceneDepth(SceneDepthDraft draft)
+    {
+        if (draft.Parent != this) throw new InvalidOperationException("The depth edit belongs to another document.");
+        draft.Commit();
+    }
+
+    public void RemoveSceneDepthMask(Layer layer)
+    {
+        if (Document.Find(layer.Id) != layer || layer.SceneDepth?.Kind != SceneDepthKind.RangeMask || PixelsLocked(layer)) return;
+        Apply("Remove Depth Range Mask", () => layer.SceneDepth = null);
+        InvalidateAll();
+        NotifyLayersChanged();
+    }
+}

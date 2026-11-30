@@ -16,7 +16,7 @@ public sealed class MoGeDepth(string cacheDirectory)
         "https://github.com/microsoft/MoGe/tree/74fbce054ebed49800de42d0ad0e83495065719a",
         "https://huggingface.co/Ruicheng/moge-2-vits-normal/tree/26b477f41595707c5db6770294c0d1721e8ed4ed");
 
-    private const int Edge = 640;
+    public const int AnalysisEdge = 640;
     private const int Tokens = 1200;
     private const int Header = 0x3147444d;
     private static readonly OnnxModel model = new DepthFile();
@@ -25,6 +25,7 @@ public sealed class MoGeDepth(string cacheDirectory)
     private int runs;
     private (string Key, MoGeMap Map)? last;
 
+    public static string ModelSha256 => model.Sha256;
     public static bool Available => model.IsInstalled && ModelRunner.IsAvailable;
     public int InferenceCount => Volatile.Read(ref runs);
 
@@ -33,9 +34,9 @@ public sealed class MoGeDepth(string cacheDirectory)
 
     internal static (int Width, int Height, byte[] Pixels) PrepareInput(SKBitmap photo)
     {
-        var scale = Math.Min(1, (double)Edge / Math.Max(photo.Width, photo.Height));
-        var w = Math.Clamp((int)Math.Round(photo.Width * scale), 32, Edge);
-        var h = Math.Clamp((int)Math.Round(photo.Height * scale), 32, Edge);
+        var scale = Math.Min(1, (double)AnalysisEdge / Math.Max(photo.Width, photo.Height));
+        var w = Math.Clamp((int)Math.Round(photo.Width * scale), 32, AnalysisEdge);
+        var h = Math.Clamp((int)Math.Round(photo.Height * scale), 32, AnalysisEdge);
         var area = w * h;
         var color = new SKColor[area];
         using (var small = Pixels.NewColor(w, h))
@@ -59,10 +60,34 @@ public sealed class MoGeDepth(string cacheDirectory)
         return (w, h, pixels);
     }
 
+    internal const int SourceSampleSide = 64;
+    internal const int SourceSampleBytes = SourceSampleSide * SourceSampleSide * 3;
+
+    internal static MoGeSourceStamp Stamp(SKBitmap photo)
+    {
+        var (width, height, pixels) = PrepareInput(photo);
+        return Stamp(width, height, pixels);
+    }
+
+    private static MoGeSourceStamp Stamp(int width, int height, byte[] pixels)
+    {
+        var witness = new byte[SourceSampleBytes];
+        for (var channel = 0; channel < 3; channel++)
+        for (var y = 0; y < SourceSampleSide; y++)
+        for (var x = 0; x < SourceSampleSide; x++)
+        {
+            var px = (2 * x + 1) * width / (2 * SourceSampleSide);
+            var py = (2 * y + 1) * height / (2 * SourceSampleSide);
+            witness[(channel * SourceSampleSide + y) * SourceSampleSide + x] = pixels[8 + channel * width * height + py * width + px];
+        }
+        return new(Convert.ToHexStringLower(SHA256.HashData(pixels)), witness);
+    }
+
     private MoGeMap Run(SKBitmap photo, CancellationToken cancellation)
     {
         var (w, h, pixels) = PrepareInput(photo);
-        var key = model.Sha256[..16] + "-" + Convert.ToHexStringLower(SHA256.HashData(pixels));
+        var stamp = Stamp(w, h, pixels);
+        var key = model.Sha256[..16] + "-" + stamp.Sha256;
         var path = Path.Combine(cacheDirectory, key + ".moge");
         serial.Wait(cancellation);
         try
@@ -95,6 +120,8 @@ public sealed class MoGeDepth(string cacheDirectory)
                 Save(path, map, cancellation);
             }
             cancellation.ThrowIfCancellationRequested();
+            map.SourceSha256 = stamp.Sha256;
+            map.SourceWitness = stamp.Witness;
             last = (key, map);
             return map;
         }

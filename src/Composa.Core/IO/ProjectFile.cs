@@ -7,6 +7,7 @@ using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
 using Composa.ColorManagement;
+using Composa.Vision;
 
 namespace Composa.IO;
 
@@ -28,7 +29,8 @@ public static class ProjectFile
     /// 12 retained interpolating Warp surfaces; 13 extended color adjustment data, custom hue ranges and embedded LUTs. Version 14 adds typography and justified paragraphs. Version 15 stores formatting ranges within a text layer. Version 16 adds parametric polygons, stars and independent corner radii.
     /// Version 17 retains auto layout groups, item sizing and image frames. Version 18 stores shared layer styles.
     /// </summary>
-    public const int Version = 18;
+    public const int Version = 19;
+    private const int VersionWithoutEmbeddedDepth = 18;
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -41,7 +43,7 @@ public static class ProjectFile
     private sealed class Manifest
     {
         public string Format { get; set; } = ProjectFile.Format;
-        public int Version { get; set; } = ProjectFile.Version;
+        public int Version { get; set; } = VersionWithoutEmbeddedDepth;
         public string ColorSpace { get; set; } = "sRGB";
         public string? ColorProfileFile { get; set; }
         public ColorDepth BitDepth { get; set; } = ColorDepth.Eight;
@@ -67,6 +69,9 @@ public static class ProjectFile
         public Manifest Content { get; set; } = new();
     }
 
+    private sealed record DepthRecord(SceneDepthKind Kind, SceneDepthControls Controls, SceneDepthRegistration Registration,
+        string Map, string? Brush, LayerTransform? BrushPlacement);
+
     private sealed class LayerRecord
     {
         public Guid Id { get; set; }
@@ -81,6 +86,7 @@ public static class ProjectFile
         public LayerTransform? Transform { get; set; }
         public WarpMesh? Warp { get; set; }
         public SmartMockupSettings? SmartMockup { get; set; }
+        public DepthRecord? SceneDepth { get; set; }
         public string? ImageFile { get; set; }
         public string? MaskFile { get; set; }
         public bool MaskLinked { get; set; } = true;
@@ -151,6 +157,9 @@ public static class ProjectFile
         var objects = new Dictionary<string, SmartRecord>();
         var profiles = new Dictionary<RgbProfile, string>();
         var lookups = new Dictionary<string, string>(); long lookupBytes = 0;
+        var maps = new Dictionary<MoGeMap, string>(ReferenceEqualityComparer.Instance);
+        var analyzed = new Dictionary<string, string>(StringComparer.Ordinal);
+        long mapBytes = 0;
 
         ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
         {
@@ -167,6 +176,20 @@ public static class ProjectFile
             if (lookupBytes > DocumentLimits.MaxDocumentLutBytes) throw new InvalidDataException($"The project LUTs exceed {DocumentLimits.MaxDocumentLutBytes / 1024 / 1024} MB.");
             var name = lookups.Count + ".lut"; lookups.Add(table.Fingerprint, name);
             using var entry = Entry("lookups/" + name).Open(); table.WriteBinary(entry); return name;
+        }
+
+        string StoreDepth(MoGeMap map)
+        {
+            if (maps.TryGetValue(map, out var existing)) return existing;
+            if (map.SourceSha256.Length == 64 && analyzed.TryGetValue(map.SourceSha256, out existing)) return existing;
+            mapBytes += SceneDepthAsset.Size(map);
+            if (mapBytes > DocumentLimits.MaxDocumentDepthBytes) throw new InvalidDataException("The project depth maps exceed the supported memory budget.");
+            var name = maps.Count + ".dmap";
+            maps.Add(map, name);
+            if (map.SourceSha256.Length == 64) analyzed[map.SourceSha256] = name;
+            using var entry = Entry("depth/" + name, CompressionLevel.Fastest).Open();
+            SceneDepthAsset.Write(entry, map);
+            return name;
         }
 
         string? StoreProfile(RgbProfile profile)
@@ -236,6 +259,9 @@ public static class ProjectFile
             Transform = layer.Pixels != null ? layer.Transform : null,
             Warp = layer.Warp,
             SmartMockup = layer.SmartMockup,
+            SceneDepth = layer.SceneDepth is { } depth ? new DepthRecord(depth.Kind, depth.Controls, depth.Registration,
+                StoreDepth(depth.Map), depth.Brush == null ? null : Store(depth.Brush, $"{written.Count}.depth-brush.png"),
+                depth.BrushPlacement) : null,
             ImageFile = layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
             FilterSourceFile = layer.FilterSource != null ? Store(layer.FilterSource, $"{written.Count}.filter-source.png") : null,
             SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters,
@@ -274,6 +300,7 @@ public static class ProjectFile
         };
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
+        if (maps.Count > 0) manifest.Version = Version;
         using var manifestStream = Entry("manifest.json").Open();
         JsonSerializer.Serialize(manifestStream, manifest, Json);
         cancellationToken.ThrowIfCancellationRequested();
@@ -320,6 +347,8 @@ public static class ProjectFile
         var visiting = new HashSet<string>();
         var profiles = new Dictionary<(string File, string Name), RgbProfile>();
         var lookups = new Dictionary<string, CubeLut>(); long lookupBytes = 0;
+        var maps = new Dictionary<string, MoGeMap>(StringComparer.Ordinal);
+        long mapBytes = 0;
         long allocatedPixels = 0;
         var count = 0;
 
@@ -331,6 +360,20 @@ public static class ProjectFile
             if (entry.Length < 1 || entry.Length > DocumentLimits.MaxLutBytes + DocumentLimits.MaxLutLineLength + 128 || lookupBytes + entry.Length > DocumentLimits.MaxDocumentLutBytes)
                 throw new InvalidDataException("The project LUTs exceed the supported memory budget.");
             using var input = entry.Open(); var table = CubeLut.ReadBinary(input); lookupBytes += entry.Length; lookups.Add(name, table); return table;
+        }
+
+        MoGeMap FetchDepth(string name)
+        {
+            if (!name.EndsWith(".dmap", StringComparison.Ordinal) || !int.TryParse(name.AsSpan(0, name.Length - 5), out var index) || index < 0)
+                throw new InvalidDataException("The project refers to an unsafe depth map path.");
+            if (maps.TryGetValue(name, out var known)) return known;
+            var entry = zip.GetEntry("depth/" + name) ?? throw new InvalidDataException("The project depth map is missing.");
+            if (entry.Length < 80 || entry.Length > SceneDepthAsset.MaxBytes || mapBytes + entry.Length > DocumentLimits.MaxDocumentDepthBytes)
+                throw new InvalidDataException("The project depth maps exceed the supported memory budget.");
+            using var input = entry.Open();
+            var map = SceneDepthAsset.Read(input, entry.Length);
+            mapBytes += entry.Length;
+            return maps[name] = map;
         }
 
         RgbProfile FetchProfile(string? name, string title)
@@ -425,7 +468,19 @@ public static class ProjectFile
                 if (record.Effects is { } effects && !effects.IsEmpty) layer.Effects = effects.Clamped();
             }
             else if (record.Kind == LayerKind.Raster) throw new InvalidDataException($"Layer \"{record.Name}\" has no image.");
-            if (record.Kind == LayerKind.Adjustment && record.Adjustment == null) throw new InvalidDataException($"Adjustment layer \"{record.Name}\" has no settings.");
+            if (record.SceneDepth is { } recordedDepth)
+            {
+                if (!layer.IsAdjustment || !Enum.IsDefined(recordedDepth.Kind) || !recordedDepth.Registration.IsValid ||
+                    !IsUsableMaskTransform(recordedDepth.Registration.MapPlacement) || (recordedDepth.Kind == SceneDepthKind.RangeMask) != (adjustment != null))
+                    throw new InvalidDataException("The project contains invalid scene depth settings.");
+                var brush = recordedDepth.Brush == null ? null : Fetch(recordedDepth.Brush, mask: false);
+                if (brush != null && (brush.ColorType != SKColorType.Rgba8888 || Math.Max(brush.Width, brush.Height) > 1536 ||
+                    !IsUsableMaskTransform(recordedDepth.BrushPlacement)))
+                    throw new InvalidDataException("The scene depth brush has an invalid frame.");
+                layer.SceneDepth = new(recordedDepth.Kind, recordedDepth.Controls.Validated(), recordedDepth.Registration, FetchDepth(recordedDepth.Map), brush, recordedDepth.BrushPlacement);
+            }
+            if (layer.IsAdjustment && layer.Adjustment == null && layer.SceneDepth == null)
+                throw new InvalidDataException($"Adjustment layer \"{record.Name}\" has no settings.");
             if (record.MaskFile != null) layer.Mask = Fetch(record.MaskFile, mask: true);
             layer.MaskLinked = record.MaskLinked;
             layer.MaskFollowsWarp = record.MaskFollowsWarp;

@@ -169,6 +169,7 @@ public sealed class Document
             if (layer.SmartFilterMask != null) into.Add(layer.SmartFilterMask);
             if (layer.SmartFilterMask != null) into.Add(layer.SmartFilterMask);
             if (layer.Mask != null) into.Add(layer.Mask);
+            if (layer.SceneDepth?.Brush is { } depthBrush) into.Add(depthBrush);
             layer.SmartObject?.CollectBitmaps(into, visited);
         }
         if (includeSelection && Selection != null) into.Add(Selection);

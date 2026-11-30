@@ -222,7 +222,15 @@ public sealed partial class MainWindow : Window
         layers.EditMaskPropertiesRequested += layer => _ = EditMaskProperties(layer);
         layers.EditSmartObjectRequested += layer => OpenSmartObject(layer);
         layers.SmartMockupRequested += (layer, fromPhoto) => StartSmartMockup(layer, fromPhoto);
-        SizeChanged += (_, _) => FitSmartMockupDock();
+        SizeChanged += (_, _) =>
+        {
+            if (VisibleDepthEdit != null) FitDepthDock();
+            else FitSmartMockupDock();
+        };
+        canvas.DepthPicked = PickDepth;
+        canvas.DepthDraftChanged = area => { if (VisibleDepthEdit is { } depth) RepaintDepth(depth, area); };
+        canvas.DepthFinished = apply => { if (VisibleDepthEdit is { } depth) FinishSceneDepth(depth, apply); };
+        layers.SceneDepthRequested += (layer, kind) => StartSceneDepth(kind, layer);
         canvas.MockupChanged = SmartMockupChanged;
         canvas.MockupPickPlane = point => _ = SuggestSmartMockup(point);
         canvas.MockupFinish = apply => { if (VisibleMockup is { } state) FinishSmartMockup(state, apply); };
@@ -468,6 +476,15 @@ public sealed partial class MainWindow : Window
                 previousDraft.Status = "Analysis canceled. Manual corners are available.";
             }
         }
+        if (session != next && DepthFor(session) is { } previousDepth)
+        {
+            session?.ShowMockupViewport(null);
+            if (previousDepth.Analysis != null)
+            {
+                CancelDepthAnalysis(previousDepth);
+                previousDepth.Status = "Depth analysis canceled.";
+            }
+        }
         session = next;
         TrackAiEditorInput(null);
         libraryPanel.TrackInput(null);
@@ -486,6 +503,7 @@ public sealed partial class MainWindow : Window
         channels.Session = session;
         navigator.Session = session;
         RefreshSmartMockupPresentation();
+        RefreshDepthPresentation();
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Switch tab panels", panelsStart);
 #endif
@@ -647,6 +665,8 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CloseSession(EditorSession item)
     {
         if (!sessions.Contains(item)) return true;
+        if (DepthFor(item) is { } depth && !await ReviewDepthClose(depth)) return false;
+        if (depthMaskClipboard is { } clipboard && clipboard.Owner == item) depthMaskClipboard = null;
         if (MockupFor(item) is { } draft)
         {
             if (draft.Linked == item)
@@ -776,6 +796,21 @@ public sealed partial class MainWindow : Window
         {
             e.Cancel = true; automationCancellation?.Cancel();
             ShowProblem("Stop the running script before closing the editor."); return;
+        }
+        if (depthWorkspaces.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingDepthClose) return;
+            reviewingDepthClose = true;
+            try
+            {
+                foreach (var depth in depthWorkspaces.Values.ToArray())
+                    if (!await ReviewDepthClose(depth)) return;
+                restartForUpdate = applyUpdate;
+                Close();
+            }
+            finally { reviewingDepthClose = false; }
+            return;
         }
         if (mockups.Count > 0 && !closingConfirmed)
         {
