@@ -28,8 +28,10 @@ public static class ProjectFile
     /// 11 explicit Normal/Pass Through groups, Blend If ranges and non-destructive raster mask properties,
     /// 12 retained interpolating Warp surfaces; 13 extended color adjustment data, custom hue ranges and embedded LUTs. Version 14 adds typography and justified paragraphs. Version 15 stores formatting ranges within a text layer. Version 16 adds parametric polygons, stars and independent corner radii.
     /// Version 17 retains auto layout groups, item sizing and image frames. Version 18 stores shared layer styles.
+    /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
     /// </summary>
-    public const int Version = 19;
+    public const int Version = 20;
+    private const int VersionWithDepth = 19;
     private const int VersionWithoutEmbeddedDepth = 18;
 
     private static readonly JsonSerializerOptions Json = new()
@@ -52,6 +54,7 @@ public static class ProjectFile
         public double Resolution { get; set; } = 72;
         public CanvasColorMode? CanvasColorMode { get; set; }
         public CanvasLayout? CanvasLayout { get; set; }
+        public CameraRecord? SceneCamera { get; set; }
         public Guid? ActiveLayerId { get; set; }
         public List<LayerRecord> Layers { get; set; } = [];
         public List<LayerStyleDefinition>? Styles { get; set; }
@@ -71,6 +74,9 @@ public static class ProjectFile
 
     private sealed record DepthRecord(SceneDepthKind Kind, SceneDepthControls Controls, SceneDepthRegistration Registration,
         string Map, string? Brush, LayerTransform? BrushPlacement);
+
+    private sealed record CameraRecord(SceneCameraSettings Settings, int Width, int Height, int Revision,
+        string Map, string? BackgroundMap, string? SubjectSelection, string? Fill);
 
     private sealed class LayerRecord
     {
@@ -285,6 +291,17 @@ public static class ProjectFile
             SmartObject = layer.SmartObject is { } source ? StoreSource(source) : null
         };
 
+        var hasCamera = false;
+        CameraRecord? RecordCamera(SceneCameraEffect? effect)
+        {
+            if (effect == null) return null;
+            hasCamera = true;
+            return new(effect.Settings, effect.Width, effect.Height, effect.SourceRevision, StoreDepth(effect.Map),
+                effect.BackgroundMap is { } back ? StoreDepth(back) : null,
+                effect.SubjectSelection is { } selection ? Store(selection, $"{written.Count}.camera-selection.png") : null,
+                effect.Fill is { } fill ? Store(fill, $"{written.Count}.camera-fill.png") : null);
+        }
+
         Manifest RecordDocument(Document value) => new()
         {
             Width = value.Width, Height = value.Height, Resolution = value.Resolution,
@@ -293,6 +310,7 @@ public static class ProjectFile
             BitDepth = value.WorkingDepth,
             ColorSpace = value.Profile.Name, ColorProfileFile = StoreProfile(value.Profile),
             ActiveLayerId = value.ActiveLayerId, Layers = value.Layers.Select(Record).ToList(),
+            SceneCamera = RecordCamera(value.SceneCamera),
             Styles = value.Styles.Count > 0 ? value.Styles.Values.ToList() : null,
             PromptRegions = value.PromptRegions.Count > 0 ? value.PromptRegions.ToList() : null,
             Guides = value.Guides.Count > 0 ? value.Guides.ToList() : null,
@@ -300,7 +318,8 @@ public static class ProjectFile
         };
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (maps.Count > 0) manifest.Version = Version;
+        if (hasCamera) manifest.Version = Version;
+        else if (maps.Count > 0) manifest.Version = VersionWithDepth;
         using var manifestStream = Entry("manifest.json").Open();
         JsonSerializer.Serialize(manifestStream, manifest, Json);
         cancellationToken.ThrowIfCancellationRequested();
@@ -524,6 +543,17 @@ public static class ProjectFile
                 Depth = value.BitDepth == ColorDepth.Sixteen ? ColorDepth.Sixteen : ColorDepth.Eight,
                 Profile = FetchProfile(value.ColorProfileFile, value.ColorSpace) };
             foreach (var record in value.Layers) result.Layers.Add(Build(record, 0, value.Version));
+            if (value.SceneCamera is { } camera)
+            {
+                if (!DocumentLimits.FitsSurface(camera.Width, camera.Height) || camera.Settings == null || string.IsNullOrEmpty(camera.Map))
+                    throw new InvalidDataException("Invalid scene camera registration.");
+                var mask = camera.SubjectSelection is { } selection ? Fetch(selection, mask: true) : null;
+                if (camera.Settings.SelectedPixels && (mask == null || mask.Width != camera.Width || mask.Height != camera.Height))
+                    throw new InvalidDataException("Invalid scene camera selection.");
+                result.SceneCamera = new(camera.Settings.Validated(), FetchDepth(camera.Map), camera.Width, camera.Height,
+                    camera.Revision, mask, camera.Fill is { } fill ? Fetch(fill, mask: false) : null,
+                    camera.BackgroundMap is { } background ? FetchDepth(background) : null);
+            }
             if (value.Styles is { } styles)
             {
                 if (styles.Count > DocumentLimits.MaxLayerStyles) throw new InvalidDataException("The project has too many layer styles.");

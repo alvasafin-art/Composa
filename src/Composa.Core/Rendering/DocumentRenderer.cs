@@ -111,6 +111,13 @@ public static partial class DocumentRenderer
     {
         area = Geometry.Intersect(area, new SKRectI(0, 0, target.Width, target.Height));
         if (area.IsEmpty) return false;
+        if (document.SceneCamera is { HasMotion: true } effect && effect.Fits(document))
+        {
+            using var plan = SceneCameraRenderer.Prepare(document, effect, interactive: false, options: options);
+            using var frame = plan.Render(effect.Settings, effect.Fill, includeMissing: false, CancellationToken.None);
+            RenderViewport(plan.Presentation(frame), target, area, view, null, viewport, parallelizeLayerStrips);
+            return false;
+        }
         if (TryCopyRasterViewport(document, target, area, view, options))
         {
             Pixels.Invalidate(target);
@@ -180,7 +187,7 @@ public static partial class DocumentRenderer
     /// <summary>Updates complete bands on the same grid as the previous full CPU render.</summary>
     internal static bool TryRefreshVisibility(Document document, SKBitmap target, SKRectI viewport, RenderView view, SKRect bounds)
     {
-        if (!(view.Scale > 0 && view.Scale <= 1) || SamplingMargin(document) > 0) return false;
+        if (document.SceneCamera is { HasMotion: true } || !(view.Scale > 0 && view.Scale <= 1) || SamplingMargin(document) > 0) return false;
         var mapped = new SKRect(
             (bounds.Left - view.Origin.X) * view.Scale, (bounds.Top - view.Origin.Y) * view.Scale,
             (bounds.Right - view.Origin.X) * view.Scale, (bounds.Bottom - view.Origin.Y) * view.Scale);

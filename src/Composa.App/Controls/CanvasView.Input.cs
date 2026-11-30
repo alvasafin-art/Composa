@@ -11,7 +11,7 @@ namespace Composa.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, ShapeParameter, LayoutGap, LayoutReorder }
+    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, ShapeParameter, LayoutGap, LayoutReorder }
     private bool brushPreparationRequested;
     public Func<bool>? AiToolsAvailable { get; set; }
     public event Action<Composa.AI.AiTaskKind>? AiSelectionCompleted;
@@ -155,6 +155,7 @@ public sealed partial class CanvasView
             case Drag.WarpNode: EndWarpPoint(keep: false); break;
             case Drag.SmartMockup: EndMockupPointer(keep: false); break;
             case Drag.SceneDepth: EndDepthPointer(keep: false); break;
+            case Drag.SceneCamera: EndCameraPointer(keep: false); break;
             case Drag.TextPathStart: session.TextEdit?.EndPathStartDrag(keep: false); break;
             case Drag.Stroke: session.CancelStroke(); break;
             case Drag.Patch: session.CancelPreview(); break;
@@ -181,7 +182,7 @@ public sealed partial class CanvasView
         if (session != null)
         {
             if (spaceDown || drag == Drag.Pan) type = StandardCursorType.Hand;
-            else if (depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
+            else if (cameraPose != null || depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
             else if (temporaryMove || (controlHover && drag == Drag.None && session.Tool != Tool.Pen)) type = StandardCursorType.SizeAll; // The four-way move arrow says what Ctrl will do.
             else if (session.ColorRange != null) type = StandardCursorType.Cross; // Every click picks a color while the panel is open.
             else if (session.Tool == Tool.Eyedropper || session.Tool == Tool.Brush && (drag == Drag.Eyedropper || drag == Drag.None && altHover))
@@ -222,9 +223,9 @@ public sealed partial class CanvasView
         base.OnPointerPressed(e);
         Focus();
         if (session == null || drag != Drag.None && !(drag == Drag.Lasso && session.LassoKind == LassoKind.Polygonal)) return;
-        if (session.Tool == Tool.RemoveObject && AiToolsAvailable?.Invoke() != true)
+        if (cameraPose == null && session.Tool == Tool.RemoveObject && AiToolsAvailable?.Invoke() != true)
         { Problem?.Invoke(Locale.T("Check the Remove Object connection in AI Settings and wait for the current operation to finish.")); return; }
-        if (session.Tool == Tool.Wand && session.WandMode == WandMode.Object
+        if (cameraPose == null && session.Tool == Tool.Wand && session.WandMode == WandMode.Object
             && ObjectSelectionAvailable?.Invoke() == false)
         { Problem?.Invoke(Locale.T("Wait for selection to finish or check the Object Selection connection in AI Settings.")); return; }
         var point = e.GetCurrentPoint(this);
@@ -237,13 +238,14 @@ public sealed partial class CanvasView
         dragModifiers = e.KeyModifiers;
         e.Pointer.Capture(this);
 
-        if (point.Properties.IsMiddleButtonPressed || spaceDown || (session.Tool == Tool.Hand && point.Properties.IsLeftButtonPressed))
+        if (point.Properties.IsMiddleButtonPressed || spaceDown || (cameraPose == null && session.Tool == Tool.Hand && point.Properties.IsLeftButtonPressed))
         {
             drag = Drag.Pan;
             UpdateCursor();
             return;
         }
         if (!point.Properties.IsLeftButtonPressed) return;
+        if (cameraPose != null) { BeginCameraPointer(); e.Handled = true; return; }
         if (depthDraft != null) { BeginDepthPointer(); e.Handled = true; return; }
         if (mockup != null) { BeginMockupPointer(); e.Handled = true; return; }
         if (session.WarpEdit != null) { BeginWarpPoint(point.Position); e.Handled = true; return; }
@@ -452,6 +454,7 @@ public sealed partial class CanvasView
             case Drag.WarpNode: DragWarpPoint(shift); break;
             case Drag.SmartMockup: UpdateMockupPointer(currentDocument); break;
             case Drag.SceneDepth: ContinueDepthPointer(currentDocument); break;
+            case Drag.SceneCamera: ContinueCameraPointer(currentDocument); break;
             case Drag.Gradient:
                 if (gradientLayer == null || gradientOriginal == null) break;
                 if (gradientMovesStart) gradientFrom = ConstrainAngle(gradientTo, currentDocument, shift);
@@ -535,6 +538,7 @@ public sealed partial class CanvasView
         var releasePosition = e.GetPosition(this);
         if (drag == Drag.SmartMockup && releasePosition != cursorScreen) UpdateMockupPointer(ToDocument(releasePosition));
         if (drag == Drag.SceneDepth && releasePosition != cursorScreen) ContinueDepthPointer(ToDocument(releasePosition));
+        if (drag == Drag.SceneCamera && releasePosition != cursorScreen) ContinueCameraPointer(ToDocument(releasePosition));
         var moved = Distance(pressTopLevel, e.GetPosition(TopLevel.GetTopLevel(this))) > 2;
         var copyToLibrary = moved && IsOverLibraryCopyTarget(releasePosition);
         var wasOverLibrary = libraryCopyOver;
@@ -588,6 +592,7 @@ public sealed partial class CanvasView
             case Drag.WarpNode: guides.Clear(); EndWarpPoint(keep: true); break;
             case Drag.SmartMockup: EndMockupPointer(keep: true); break;
             case Drag.SceneDepth: EndDepthPointer(keep: true); break;
+            case Drag.SceneCamera: EndCameraPointer(keep: true); break;
             case Drag.Pan: UpdateCursor(); break;
             case Drag.Stroke: session.EndStroke(); QueueBrushPreparation(); break;
             case Drag.PenNode:
@@ -1347,6 +1352,7 @@ public sealed partial class CanvasView
     /// <summary>Tool keys that depend on what the canvas is doing. Returns true when the key was used.</summary>
     public bool HandleKeyDown(KeyEventArgs e)
     {
+        if (cameraPose != null && HandleCameraKey(e)) return true;
         if (depthDraft != null && HandleDepthKey(e)) return true;
         if (mockup != null && HandleMockupKey(e)) return true;
         if (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None && drag == Drag.None

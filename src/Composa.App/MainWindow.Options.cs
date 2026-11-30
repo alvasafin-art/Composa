@@ -41,6 +41,8 @@ public sealed partial class MainWindow
     {
         syncMockupProperties = null;
         syncDepthProperties = null;
+        syncCameraProperties = null;
+        syncCameraToolbar = null;
         refreshOptions = null;
         refreshTransformFields = null;
         optionsHost.Height = double.NaN;
@@ -59,6 +61,7 @@ public sealed partial class MainWindow
         var propertiesPanel = dock.Section("Properties");
         var inspectorHeight = optionsLayoutInspector switch
         {
+            _ when VisibleCamera != null => 550,
             _ when VisibleDepthEdit != null => 502,
             _ when VisibleMockup != null => 460,
             LayoutInspector.Group => 264,
@@ -77,6 +80,13 @@ public sealed partial class MainWindow
         StackPanel? appearance = null;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
+        if (VisibleCamera is { } camera)
+        {
+            BuildCameraToolbar(row, camera);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
         if (VisibleDepthEdit is { } depth)
         {
             var apply = Ui.TextButton("Apply", () => FinishSceneDepth(depth, true), accent: true);

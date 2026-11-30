@@ -8,7 +8,7 @@ public static partial class DocumentRenderer
 {
     internal static bool TryRenderGpu(Document document, SKBitmap target, SKRectI area, RenderView view, RenderOptions? options)
     {
-        if (!GpuAcceleration.EditorEnabled || options?.EffectPatch != null || view.Scale != 1
+        if (!GpuAcceleration.EditorEnabled || document.CameraCpuSurface || document.SceneCamera is { HasMotion: true } || options?.EffectPatch != null || view.Scale != 1
             || !Whole(view.Origin.X) || !Whole(view.Origin.Y)) return false;
         var depth = document.WorkingDepth;
         var colorType = depth == ColorDepth.Sixteen ? SKColorType.RgbaF32 : SKColorType.Rgba8888;

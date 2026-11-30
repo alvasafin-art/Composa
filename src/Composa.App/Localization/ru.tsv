@@ -2356,3 +2356,57 @@ MoGe-2 is unavailable. Existing project maps remain editable.	MoGe‑2 недо�
 Scene Depth	Глубина сцены
 Verifying the source of the saved depth map…	Проверяется источник сохранённой карты…
 The depth source changed. Analyze it again.	Источник глубины изменился. Пересчитайте карту.
+Change Viewpoint…	Изменить ракурс…
+Change Viewpoint	Изменить ракурс
+Whole scene	Вся сцена
+Camera target	Цель камеры
+Object source	Источник объекта
+No separate object	Нет отдельного объекта
+Selected pixels	Выделенные пиксели
+Set anchor	Задать опору
+Drag camera	Движение камеры
+Orbit anchor	Вращать вокруг опоры
+Camera movement	Движение камеры
+Left / right · % depth	Влево / вправо · % глубины
+Up / down · % depth	Вверх / вниз · % глубины
+Back / forward · % depth	Назад / вперёд · % глубины
+Keep size in frame (dolly zoom)	Сохранять размер в кадре (dolly zoom)
+Rotation around anchor	Поворот вокруг опоры
+Yaw · °	Влево / вправо · °
+Pitch · °	Вверх / вниз · °
+Roll · °	Наклон кадра · °
+Camera lens	Объектив
+Horizontal view · °	Угол обзора по горизонтали · °
+Refine the source camera	Уточнить исходную камеру
+Mark two endpoints on the original image for each guide.	Укажите две точки каждой линии на исходном фото.
+Mark horizon	Отметить горизонт
+Direction 1 · line A	Направление 1 · A
+Direction 1 · line B	Направление 1 · B
+Direction 2 · line A	Направление 2 · A
+Direction 2 · line B	Направление 2 · B
+Mark known segment	Отметить отрезок
+Known length · m	Известная длина · м
+Clear calibration	Сбросить калибровку
+Missing image areas	Отсутствующие области
+Show missing areas on canvas	Показать пропуски на холсте
+Reduce movement	Уменьшить движение
+Reset this camera	Сбросить эту камеру
+Fill from another photo	Заполнить другим фото
+Fill horizontal · %	Сдвиг фото · X, %
+Fill vertical · %	Сдвиг фото · Y, %
+Fill scale · %	Масштаб фото · %
+Remove fill photo	Убрать фото заполнения
+Apply or cancel the camera edit to edit the document.	Примените или отмените изменение ракурса.
+Apply the camera changes before closing?	Применить изменение ракурса перед закрытием?
+Could not render this camera position.	Не удалось отобразить это положение камеры.
+Depth ready. Drag to change the shooting camera.	Глубина готова. Перетащите на холсте, чтобы изменить съёмочную камеру.
+The document changed. Reopen the camera edit.	Документ изменился. Откройте настройку ракурса заново.
+Choose an object layer or select its pixels.	Выберите слой объекта или выделите его пиксели.
+Analyze depth to preview the camera.	Для просмотра ракурса рассчитайте глубину.
+Source · {0:0.0}° from guides	Исходный угол по направляющим · {0:0.0}°
+Estimated source · {0:0.0}° horizontal	Оценка исходного угла · {0:0.0}° по горизонтали
+Anchor depth from known size · {0:0.00} m	Глубина опоры по известному размеру · {0:0.00} м
+Missing coverage appears after rendering.	Доля пропусков появится после расчёта.
+Missing coverage · {0:P1} of the frame	Пропуски · {0:P1} кадра
+Export missing areas mask	Сохранить маску пропусков
+Exported the missing areas mask.	Маска пропусков сохранена.

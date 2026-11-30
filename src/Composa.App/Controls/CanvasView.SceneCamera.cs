@@ -1,0 +1,139 @@
+using Avalonia.Input;
+using Composa.Model;
+using Composa.Rendering;
+using SkiaSharp;
+
+namespace Composa.App.Controls;
+
+internal enum CameraCanvasTool { Move, Orbit, Anchor, Horizon, VanishFirstA, VanishFirstB, VanishSecondA, VanishSecondB, Measure }
+
+public sealed partial class CanvasView
+{
+    private CameraCanvasTool cameraTool;
+    private int cameraWidth;
+    private int cameraHeight;
+    private SceneCameraPose? cameraPose;
+    private SceneCameraPose? cameraStart;
+    private SKPoint cameraAnchor;
+    private SKPoint? cameraLineStart;
+    private SKBitmap? cameraMissing;
+    internal Action<SKPoint>? CameraPoint;
+    internal Action<SceneCameraPose>? CameraChanged;
+    internal Action<bool>? CameraFinished;
+
+    internal void ShowCameraEdit(SceneCameraPose? pose, CameraCanvasTool tool = CameraCanvasTool.Move,
+        SKPoint anchor = default, SKPoint? lineStart = null, SKBitmap? mask = null, int width = 0, int height = 0)
+    {
+        cameraPose = pose;
+        cameraTool = tool;
+        cameraAnchor = anchor;
+        cameraLineStart = lineStart;
+        cameraMissing = mask;
+        cameraWidth = width;
+        cameraHeight = height;
+        InvalidateCanvas();
+        UpdateCursor();
+    }
+
+    private void BeginCameraPointer()
+    {
+        if (cameraPose == null) return;
+        if (cameraTool is CameraCanvasTool.Move or CameraCanvasTool.Orbit)
+        {
+            cameraStart = cameraPose;
+            drag = Drag.SceneCamera;
+            return;
+        }
+        if (pressDocument.X >= 0 && pressDocument.X <= cameraWidth && pressDocument.Y >= 0 && pressDocument.Y <= cameraHeight)
+            CameraPoint?.Invoke(new(pressDocument.X / cameraWidth, pressDocument.Y / cameraHeight));
+    }
+
+    private void ContinueCameraPointer(SKPoint to)
+    {
+        if (cameraStart is not { } original || cameraWidth <= 0 || cameraHeight <= 0) return;
+        var delta = to - pressDocument;
+        if (cameraTool == CameraCanvasTool.Orbit)
+            CameraChanged?.Invoke(original with { Yaw = original.Yaw + 60 * delta.X / cameraWidth, Pitch = original.Pitch - 60 * delta.Y / cameraHeight });
+        else CameraChanged?.Invoke(original with { X = original.X - delta.X / cameraWidth, Y = original.Y - delta.Y / cameraHeight });
+    }
+
+    private void EndCameraPointer(bool keep)
+    {
+        if (!keep && cameraStart is { } pose) CameraChanged?.Invoke(pose);
+        cameraStart = null;
+    }
+
+    private bool HandleCameraKey(KeyEventArgs args)
+    {
+        if (args.Key == Key.Escape)
+        {
+            if (drag == Drag.SceneCamera) CancelInteraction();
+            else CameraFinished?.Invoke(false);
+            return true;
+        }
+        if (args.Key == Key.Enter && !IsDragging) { CameraFinished?.Invoke(true); return true; }
+        return false;
+    }
+
+    private void CaptureCameraOverlay(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
+    {
+        if (cameraPose == null) return;
+        var coverage = cameraMissing;
+        var mask = coverage == null ? null : Pixels.ImageOf(coverage);
+        var frame = view.MapRect(new SKRect(0, 0, cameraWidth, cameraHeight));
+        var anchor = view.MapPoint(cameraAnchor);
+        var cal = cameraPose.Calibration;
+        var lines = new[] { cal.Horizon, cal.FirstA, cal.FirstB, cal.SecondA, cal.SecondB, cal.KnownSegment };
+        var first = cameraLineStart;
+        var pointer = view.MapPoint(currentDocument);
+        var active = cameraTool;
+        SKPoint Point(SKPoint normalized) => view.MapPoint(new(normalized.X * cameraWidth, normalized.Y * cameraHeight));
+        var positions = lines.Select(line => line is { } value ? (Point(value.A), Point(value.B)) : ((SKPoint, SKPoint)?)null).ToArray();
+        var lineStart = first is { } p ? Point(p) : (SKPoint?)null;
+        steps.Add(canvas =>
+        {
+            if (mask != null)
+            {
+                canvas.Save();
+                canvas.ClipRect(frame);
+                canvas.SaveLayer(frame, null);
+                using var pattern = new SKPaint { Color = new SKColor(221, 44, 160, 94) };
+                canvas.DrawRect(frame, pattern);
+                pattern.Color = new SKColor(252, 104, 206, 175);
+                pattern.StrokeWidth = 1.5f * hair;
+                var clip = canvas.LocalClipBounds;
+                for (var x = clip.Left - clip.Height; x < clip.Right; x += 8 * hair)
+                    canvas.DrawLine(x, clip.Bottom, x + clip.Height, clip.Top, pattern);
+                using var alpha = new SKPaint { BlendMode = SKBlendMode.DstIn };
+                canvas.DrawImage(mask, frame, new SKSamplingOptions(SKFilterMode.Nearest), alpha);
+                canvas.Restore();
+                canvas.Restore();
+                GC.KeepAlive(coverage);
+            }
+            using var halo = new SKPaint { Color = new SKColor(10, 20, 32), StrokeWidth = 4 * hair, IsAntialias = true, Style = SKPaintStyle.Stroke };
+            using var line = new SKPaint { Color = Accent, StrokeWidth = 1.4f * hair, IsAntialias = true, Style = SKPaintStyle.Stroke };
+            canvas.DrawCircle(anchor, 9 * hair, halo);
+            canvas.DrawCircle(anchor, 9 * hair, line);
+            canvas.DrawLine(anchor.X - 13 * hair, anchor.Y, anchor.X + 13 * hair, anchor.Y, line);
+            canvas.DrawLine(anchor.X, anchor.Y - 13 * hair, anchor.X, anchor.Y + 13 * hair, line);
+            if (active is CameraCanvasTool.Move or CameraCanvasTool.Orbit) return;
+            for (var i = 0; i < positions.Length; i++)
+            {
+                if (positions[i] is not { } guide) continue;
+                line.Color = i switch
+                {
+                    0 => SKColors.White,
+                    1 or 2 => new SKColor(86, 202, 251),
+                    3 or 4 => new SKColor(175, 139, 255),
+                    _ => new SKColor(247, 190, 86)
+                };
+                canvas.DrawLine(guide.Item1, guide.Item2, halo);
+                canvas.DrawLine(guide.Item1, guide.Item2, line);
+            }
+            if (lineStart is not { } start) return;
+            line.Color = SKColors.White;
+            canvas.DrawCircle(start, 4 * hair, line);
+            canvas.DrawLine(start, pointer, line);
+        });
+    }
+}

@@ -79,6 +79,7 @@ public sealed class SceneDepthDraft
             return new(image, null, photo.Matrix, image.Width, image.Height, doc.Width, doc.Height, id, revision);
         if (Source.HasValue) throw new InvalidOperationException("The analyzed layer was removed. Choose a new source.");
         var snapshot = doc.Clone();
+        snapshot.SceneCamera = null;
         foreach (var layer in snapshot.AllLayers())
             if (layer.SceneDepth != null || layer.Id == original) layer.Visible = false;
         return new(null, snapshot, SKMatrix.Identity, doc.Width, doc.Height, doc.Width, doc.Height, null, revision);
@@ -101,6 +102,7 @@ public sealed class SceneDepthDraft
     public Document Preview(bool before)
     {
         var copy = Parent.Document.Clone();
+        copy.SceneCamera = null;
         if (!before && CanApply) Install(copy);
         return copy;
     }

@@ -225,9 +225,13 @@ public sealed partial class MainWindow : Window
         SizeChanged += (_, _) =>
         {
             if (VisibleDepthEdit != null) FitDepthDock();
+            if (VisibleCamera != null) UpdateCameraDock();
             else FitSmartMockupDock();
         };
         canvas.DepthPicked = PickDepth;
+        canvas.CameraPoint = SetCameraPoint;
+        canvas.CameraChanged = ChangeCameraPose;
+        canvas.CameraFinished = apply => { if (VisibleCamera is { } camera) FinishSceneCamera(camera, apply); };
         canvas.DepthDraftChanged = area => { if (VisibleDepthEdit is { } depth) RepaintDepth(depth, area); };
         canvas.DepthFinished = apply => { if (VisibleDepthEdit is { } depth) FinishSceneDepth(depth, apply); };
         layers.SceneDepthRequested += (layer, kind) => StartSceneDepth(kind, layer);
@@ -485,6 +489,7 @@ public sealed partial class MainWindow : Window
                 previousDepth.Status = "Depth analysis canceled.";
             }
         }
+        if (session != next && CameraFor(session) is { } previousCamera) StopCameraWork(previousCamera);
         session = next;
         TrackAiEditorInput(null);
         libraryPanel.TrackInput(null);
@@ -504,6 +509,7 @@ public sealed partial class MainWindow : Window
         navigator.Session = session;
         RefreshSmartMockupPresentation();
         RefreshDepthPresentation();
+        RefreshCameraPresentation();
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Switch tab panels", panelsStart);
 #endif
@@ -665,6 +671,7 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CloseSession(EditorSession item)
     {
         if (!sessions.Contains(item)) return true;
+        if (CameraFor(item) is { } camera && !await ReviewCameraClose(camera)) return false;
         if (DepthFor(item) is { } depth && !await ReviewDepthClose(depth)) return false;
         if (depthMaskClipboard is { } clipboard && clipboard.Owner == item) depthMaskClipboard = null;
         if (MockupFor(item) is { } draft)
@@ -796,6 +803,21 @@ public sealed partial class MainWindow : Window
         {
             e.Cancel = true; automationCancellation?.Cancel();
             ShowProblem("Stop the running script before closing the editor."); return;
+        }
+        if (cameraWorkspaces.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingCameraClose) return;
+            reviewingCameraClose = true;
+            try
+            {
+                foreach (var camera in cameraWorkspaces.Values.ToArray())
+                    if (!await ReviewCameraClose(camera)) return;
+                restartForUpdate = applyUpdate;
+                Close();
+            }
+            finally { reviewingCameraClose = false; }
+            return;
         }
         if (depthWorkspaces.Count > 0 && !closingConfirmed)
         {

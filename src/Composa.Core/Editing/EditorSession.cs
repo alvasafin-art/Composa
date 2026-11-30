@@ -528,7 +528,7 @@ public sealed partial class EditorSession
     public bool CanRetainVisibilityBands(RenderView view) => CanUseRegularViewport && view.Scale > 0 && view.Scale <= 1;
 
     public DocumentRenderer.ViewportScene? CaptureGpuViewport(SKSizeI size, RenderView view, bool movingLayer) =>
-        GpuAcceleration.EditorEnabled && mockupViewport == null && (CanUseRegularViewport || movingLayer && Transform != null &&
+        GpuAcceleration.EditorEnabled && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform != null &&
             !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All &&
             SoloLayerId == null && comparisonGroup == null && fontSample == null)
             ? DocumentRenderer.CaptureViewport(document, size, view) : null;

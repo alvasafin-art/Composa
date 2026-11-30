@@ -220,6 +220,7 @@ public sealed class SmartMockupDraft
     public Document Preview(bool before, bool dragging = false)
     {
         var copy = parent.Document.Clone();
+        copy.SceneCamera = null;
         if (before)
         {
             if (hasExistingMockup && original != null) copy.SiblingsOf(original.Id)?.RemoveAll(layer => layer.Id == original.Id);

@@ -215,6 +215,7 @@ public sealed partial class MainWindow
             Line(),
             Item("Transform Layer", () => { canvas.ShowTransformControls = true; SelectTool(Tool.Move); canvas.TargetTransformSelection(); }, Key.T, ctrl),
             Item("Warp…", StartWarp, enabled: () => session!.CanWarp),
+            Item("Change Viewpoint…", () => StartSceneCamera(), enabled: () => SceneGeometryChannel.Enabled && CanStartCamera, viewOnly: true),
             Item("Smart Mockup…", () => StartSmartMockup(), enabled: () => SceneGeometryChannel.Enabled && CanStartSmartMockup, viewOnly: true),
             Item("Smart Mockup from Photo…", () => StartSmartMockup(fromPhoto: true), enabled: () => SceneGeometryChannel.Enabled && CanStartSmartMockup, viewOnly: true),
             Item("Duplicate Layer / Layer via Copy", () => session!.LayerViaCopy(), Key.J, ctrl, () => session!.ActiveLayer != null),
@@ -490,6 +491,11 @@ public sealed partial class MainWindow
     {
         if (Content is Control { IsEnabled: false }) return;
         if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (VisibleCamera != null && !command.ViewOnly && command.Title != "Close Project")
+        {
+            ShowNote("Apply or cancel the camera edit to edit the document.");
+            return;
+        }
         if (VisibleDepthEdit != null && !command.ViewOnly && command.Title != "Close Project")
         {
             ShowNote("Apply or cancel the scene depth edit to edit the document.");

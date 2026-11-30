@@ -32,6 +32,9 @@ public sealed class Document
     public List<PromptRegion> PromptRegions { get; } = [];
     public List<Guide> Guides { get; init; } = [];
 
+    public SceneCameraEffect? SceneCamera { get; set; }
+    internal bool CameraCpuSurface { get; set; }
+
     public Document(int width, int height)
     {
         Width = Math.Clamp(width, 1, MaxSide);
@@ -54,7 +57,8 @@ public sealed class Document
         var copy = new Document(Width, Height)
         {
             Resolution = Resolution, Depth = Depth, Profile = Profile, ColorMode = ColorMode, Layout = Layout,
-            ActiveLayerId = ActiveLayerId, SelectionAnchorId = SelectionAnchorId, Selection = Selection
+            ActiveLayerId = ActiveLayerId, SelectionAnchorId = SelectionAnchorId, Selection = Selection, SceneCamera = SceneCamera,
+            CameraCpuSurface = CameraCpuSurface
         };
         foreach (var layer in Layers) copy.Layers.Add(layer.Clone());
         foreach (var id in SelectedLayerIds) copy.SelectedLayerIds.Add(id);
@@ -172,6 +176,8 @@ public sealed class Document
             if (layer.SceneDepth?.Brush is { } depthBrush) into.Add(depthBrush);
             layer.SmartObject?.CollectBitmaps(into, visited);
         }
+        if (SceneCamera?.SubjectSelection is { } cameraMask) into.Add(cameraMask);
+        if (SceneCamera?.Fill is { } cameraFill) into.Add(cameraFill);
         if (includeSelection && Selection != null) into.Add(Selection);
         foreach (var channel in AlphaChannels.Values) into.Add(channel);
     }
