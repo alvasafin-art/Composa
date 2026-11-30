@@ -1,4 +1,5 @@
 using System.Numerics;
+using Composa.ColorManagement;
 using Composa.Model;
 using Composa.Rendering;
 using Composa.Vision;
@@ -97,6 +98,124 @@ public sealed class SceneModelDraft
         layer.Transform = new LayerTransform { X = crop.Left / scale, Y = crop.Top / scale, Width = crop.Width / scale, Height = crop.Height / scale };
         layer.SceneModel = effect;
         return layer;
+    }
+
+    // Reused within one draft revision. The worker is the sole user of this cache.
+    public sealed class GestureComposite(SceneModelDraft draft, int edge) : IDisposable
+    {
+        private readonly float scale = Math.Min(1f, edge / (float)Math.Max(draft.reference.Width, draft.reference.Height));
+        private SKBitmap? backdrop;
+        private RgbProfile? backdropProfile;
+
+        public void Warm(Layer layer, RgbProfile display)
+        {
+            if (backdrop != null && display.Equals(backdropProfile)) return;
+            var frame = draft.Preview(layer);
+            if (CanPatch(frame, layer)) CacheBackdrop(layer, display);
+        }
+
+        private void CacheBackdrop(Layer layer, RgbProfile display)
+        {
+            // Keep the node in the stack. Removing it could rebind clipped
+            // followers to an unrelated layer.
+            var hidden = layer.Clone();
+            hidden.Visible = false;
+            var frame = draft.Preview(hidden);
+            var replacement = RenderFull(frame, new RenderView(scale, SKPoint.Empty), display);
+            backdrop?.Dispose();
+            backdrop = replacement;
+            backdropProfile = display;
+        }
+
+        public SKBitmap Render(Layer layer, RgbProfile display)
+        {
+            var frame = draft.Preview(layer);
+            var view = new RenderView(scale, SKPoint.Empty);
+            if (!CanPatch(frame, layer)) return RenderFull(frame, view, display);
+            if (backdrop == null || !display.Equals(backdropProfile)) CacheBackdrop(layer, display);
+
+            var image = Pixels.Clone(backdrop!);
+            try
+            {
+                if (layer.Visible && layer.Opacity > 0)
+                    DocumentRenderer.RenderLocalPatches(frame, image, Damage(layer, image.Info.Rect), view);
+                return image;
+            }
+            catch { image.Dispose(); throw; }
+        }
+
+        private List<SKRectI> Damage(Layer layer, SKRectI canvas)
+        {
+            // A perspective shadow can span most of the frame even though the
+            // depth test left little visible ink. Use actual premultiplied alpha.
+            const int block = 24;
+            var bitmap = layer.Pixels!;
+            var pixels = new PixelBuffer(bitmap);
+            var cols = (canvas.Width + block - 1) / block;
+            var rows = (canvas.Height + block - 1) / block;
+            var dirty = new bool[cols * rows];
+            var mapping = layer.Matrix.PostConcat(SKMatrix.CreateScale(scale, scale));
+            for (var y = 0; y < bitmap.Height; y += block)
+            for (var x = 0; x < bitmap.Width; x += block)
+            {
+                var right = Math.Min(x + block, bitmap.Width);
+                var bottom = Math.Min(y + block, bitmap.Height);
+                int minX = right, minY = bottom, maxX = x, maxY = y;
+                for (var py = y; py < bottom; py++)
+                for (var px = x; px < right; px++)
+                {
+                    if (pixels.Read(px, py).A <= 0) continue;
+                    minX = Math.Min(minX, px);
+                    minY = Math.Min(minY, py);
+                    maxX = Math.Max(maxX, px + 1);
+                    maxY = Math.Max(maxY, py + 1);
+                }
+                if (maxX <= minX) continue;
+                var bounds = mapping.MapRect(new SKRect(minX, minY, maxX, maxY));
+                bounds.Inflate(Tile.SamplingFringe, Tile.SamplingFringe);
+                var area = Geometry.Intersect(Geometry.RoundOut(bounds), canvas);
+                if (area.IsEmpty) continue;
+                for (var row = area.Top / block; row <= (area.Bottom - 1) / block; row++)
+                for (var col = area.Left / block; col <= (area.Right - 1) / block; col++)
+                    dirty[row * cols + col] = true;
+            }
+
+            var patches = new List<SKRectI>();
+            for (var row = 0; row < rows; row++)
+            for (var col = 0; col < cols;)
+            {
+                if (!dirty[row * cols + col]) { col++; continue; }
+                var first = col++;
+                while (col < cols && dirty[row * cols + col]) col++;
+                patches.Add(new(first * block, row * block, Math.Min(canvas.Right, col * block),
+                    Math.Min(canvas.Bottom, (row + 1) * block)));
+            }
+            return patches;
+        }
+
+        private static bool CanPatch(Document frame, Layer layer) =>
+            frame.Layers.Contains(layer) && layer is { Kind: LayerKind.Raster, HasWarp: false, HasSmartFilterMask: false,
+                LayoutFrame: null, Clipped: false, Effects: null, Pixels: not null } &&
+            DocumentRenderer.SamplingMargin(frame) == 0;
+
+        private SKBitmap RenderFull(Document frame, RenderView view, RgbProfile display)
+        {
+            var width = Math.Max(1, (int)MathF.Round(frame.Width * scale));
+            var height = Math.Max(1, (int)MathF.Round(frame.Height * scale));
+            var image = Pixels.NewWorkingColor(width, height, ColorDepth.Eight, display);
+            try
+            {
+                DocumentRenderer.Render(frame, image, image.Info.Rect, view);
+                return image;
+            }
+            catch { image.Dispose(); throw; }
+        }
+
+        public void Dispose()
+        {
+            backdrop?.Dispose();
+            backdrop = null;
+        }
     }
 
     public Document Preview(Layer? layer)

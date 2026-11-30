@@ -10,6 +10,18 @@ internal enum ModelHandle { None, Move, Rotate, Scale }
 public sealed partial class CanvasView
 {
     private SceneModelDraft? sceneModelDraft;
+    private ViewportImage? modelGestureImage;
+    private SKRect modelGestureSource;
+
+    internal void ShowSceneModelGesture(SKBitmap? pixels, bool invalidate = true)
+    {
+        if (modelGestureImage == null && pixels == null) return;
+        modelGestureImage?.Release();
+        modelGestureImage = pixels == null ? null : new ViewportImage(pixels, ownsPixels: true);
+        modelGestureSource = pixels == null ? default : pixels.Info.Rect;
+        if (invalidate) InvalidateCanvas();
+    }
+
     private bool sceneModelPlace, sceneModelBefore;
     private ModelHandle modelHandle;
     private SceneModelControls? modelStart;
@@ -20,6 +32,8 @@ public sealed partial class CanvasView
 
     internal void ShowSceneModel(SceneModelDraft? draft, bool place, bool before)
     {
+        if (!ReferenceEquals(sceneModelDraft, draft) || before)
+            ShowSceneModelGesture(null, invalidate: false);
         sceneModelDraft = draft;
         sceneModelPlace = place;
         sceneModelBefore = before;

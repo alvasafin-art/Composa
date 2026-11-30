@@ -62,7 +62,9 @@ public sealed partial class CanvasView : Decorator
         {
             ArgumentNullException.ThrowIfNull(value);
             if (displayProfile.Equals(value)) return;
-            displayProfile = value; viewCache = null; viewStale = true; ClearVisibilityFrames(); InvalidateCanvas();
+            displayProfile = value; viewCache = null; viewStale = true; ClearVisibilityFrames();
+            ShowSceneModelGesture(null, invalidate: false);
+            InvalidateCanvas();
         }
     }
 
@@ -79,7 +81,7 @@ public sealed partial class CanvasView : Decorator
             if (session?.Selection == null && polygon.Count == 0 && session?.TextEdit == null) return;
             // A redraw still pending skips this tick: a slow outline stutters rather than queuing redraws forever.
             if (antsRedrawPending || drag == Drag.SceneCamera || cameraGestureImage != null ||
-                lightGestureImage != null || mockupGestureImage != null) return;
+                lightGestureImage != null || mockupGestureImage != null || modelGestureImage != null) return;
             antsPhase = (antsPhase + 1) % 8;
             antsRedrawPending = true;
             InvalidateCanvas();
@@ -95,6 +97,7 @@ public sealed partial class CanvasView : Decorator
             ShowCameraGestureImage(null);
             ShowSceneLightGesture(null);
             ShowMockupGesture(null);
+            ShowSceneModelGesture(null);
             ResetStrokePreview();
             strokePreviewScratch?.Dispose();
             strokePreviewScratch = null;
@@ -515,20 +518,24 @@ public sealed partial class CanvasView : Decorator
         var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)displayOrigin.X, (float)displayOrigin.Y));
         var documentRect = new SKRect(0, 0, session.Document.Width, session.Document.Height);
         SKRect previewSource = default, previewTarget = default;
-        var gestureImage = cameraGestureImage ?? lightGestureImage ?? mockupGestureImage;
-        var gestureSource = cameraGestureImage != null ? cameraGestureSource : lightGestureImage != null ? lightGestureSource : mockupGestureSource;
+        var gestureImage = cameraGestureImage ?? lightGestureImage ?? mockupGestureImage ?? modelGestureImage;
+        var gestureSource = cameraGestureImage != null ? cameraGestureSource : lightGestureImage != null
+            ? lightGestureSource : mockupGestureImage != null ? mockupGestureSource : modelGestureSource;
         var pinnedImage = cameraGesturePinned;
         var gesturePaint = cameraGesturePaint;
         var shadowPaint = LatestHarmonizePaint;
         var lightPaint = LatestSceneLightPaint;
         var mockupPaint = LatestMockupPaint;
         var modelPaint = LatestSceneModelPaint;
+        modelPaint?.ModelPrepare();
         rescaledViewportVisible = gestureImage == null && TryRescaleViewport(view, documentRect, size, out previewSource, out previewTarget);
         var accelerated = gestureImage != null || rescaledViewportVisible ? null : CaptureAcceleratedViewport(size, displayOrigin);
         acceleratedViewportVisible = accelerated != null;
+        modelPaint?.ModelCacheStart();
         var (cache, cacheSource, cacheTarget) = gestureImage != null ? (null, gestureSource, view.MapRect(documentRect))
             : accelerated != null ? (null, default(SKRect), default(SKRect))
             : rescaledViewportVisible ? (viewCache, previewSource, previewTarget) : UpdateViewCache(view, size);
+        modelPaint?.ModelCacheEnd();
         var presentation = gestureImage ?? (cache == null ? null : viewportImage ??= new ViewportImage(cache));
         presentation?.Retain();
         pinnedImage?.Retain();
@@ -548,8 +555,10 @@ public sealed partial class CanvasView : Decorator
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("canvas prepare", preparing);
 #endif
+        modelPaint?.ModelSubmit();
         context.Custom(new DrawOperation(new Rect(size), (canvas, graphics) =>
         {
+            modelPaint?.ModelDraw();
             var canDrawTexture = DetectViewportGraphics(graphics);
 #if CANVAS_PERFORMANCE
             var backdropStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -582,6 +591,7 @@ public sealed partial class CanvasView : Decorator
                 canvas.Restore();
             }
 
+            modelPaint?.ModelImageDrawn();
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("canvas image draw", displaying);
 #endif

@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Composa.App.Controls;
 using Composa.App.Dialogs;
+using Composa.ColorManagement;
 using Composa.Editing;
 using Composa.Model;
 using Composa.Vision;
@@ -13,12 +14,17 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    private const int ModelGestureEdge = 384;
+
     private sealed class ModelWorkspace(SceneModelDraft draft)
     {
         public SceneModelDraft Draft { get; } = draft;
+        public SceneModelDraft.GestureComposite Gesture { get; } = new(draft, ModelGestureEdge);
+        public bool Closed;
         public EditorSession? Linked;
         public CancellationTokenSource? Analysis;
-        public (SceneModelControls Recipe, bool Before, int Edge, CanvasView.CameraGesturePaint Paint, TaskCompletionSource<bool> Ready)? Pending;
+        public (SceneModelControls Recipe, bool Before, bool Gesture, RgbProfile Display,
+            CanvasView.CameraGesturePaint Paint, TaskCompletionSource<bool> Ready)? Pending;
         public Task<bool>? Latest;
         public bool Running, Finishing, Before, Placing = true;
         public long Order;
@@ -150,7 +156,7 @@ public sealed partial class MainWindow
         state.Pending?.Ready.TrySetResult(false);
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var paint = new CanvasView.CameraGesturePaint(++state.Order, System.Diagnostics.Stopwatch.GetTimestamp());
-        state.Pending = (state.Draft.Controls, state.Before, gesture ? 480 : 1120, paint, ready);
+        state.Pending = (state.Draft.Controls, state.Before, gesture, canvas.DisplayProfile, paint, ready);
         state.Latest = ready.Task;
         if (state.Running) return;
         state.Running = true;
@@ -165,24 +171,45 @@ public sealed partial class MainWindow
             {
                 state.Pending = null;
                 Layer? layer = null;
+                SKBitmap? display = null;
                 try
                 {
-                    if (!item.Before) layer = await Task.Run(() =>
+                    if (!item.Before)
                     {
-                        item.Paint.BeginRender();
-                        var result = state.Draft.Bake(item.Recipe, item.Edge, item.Edge < 500);
-                        item.Paint.EndRender();
-                        return result;
-                    });
+                        await Task.Run(() =>
+                        {
+                            item.Paint.BeginRender();
+                            var edge = item.Gesture ? ModelGestureEdge : 1120;
+                            layer = state.Draft.Bake(item.Recipe, edge, item.Gesture);
+                            item.Paint.ModelBaked();
+                            if (item.Gesture) display = state.Gesture.Render(layer, item.Display);
+                            else state.Gesture.Warm(layer, item.Display);
+                            item.Paint.EndRender();
+                        });
+                    }
                     var publish = VisibleSceneModel == state && session != null && state.Draft.IsCurrent &&
                         state.Order == item.Paint.Order && !state.Finishing;
+                    if (publish && display != null && !item.Display.Equals(canvas.DisplayProfile))
+                    {
+                        QueueSceneModel(state, item.Gesture);
+                        publish = false;
+                    }
                     if (publish)
                     {
                         item.Paint.Adopt();
                         canvas.LatestSceneModelPaint = item.Paint;
-                        session!.ShowMockupViewport(state.Draft.Preview(layer));
-                        layer = null;
-                        syncModel?.Invoke();
+                        if (display != null)
+                        {
+                            canvas.ShowSceneModelGesture(display);
+                            display = null;
+                        }
+                        else
+                        {
+                            canvas.ShowSceneModelGesture(null, invalidate: false);
+                            session!.ShowMockupViewport(state.Draft.Preview(layer));
+                            layer = null;
+                            syncModel?.Invoke();
+                        }
                     }
                     item.Ready.TrySetResult(publish);
                 }
@@ -191,10 +218,18 @@ public sealed partial class MainWindow
                     if (VisibleSceneModel == state) { state.Status = error.Message; syncModel?.Invoke(); }
                     item.Ready.TrySetResult(false);
                 }
-                finally { layer?.Pixels?.Dispose(); }
+                finally
+                {
+                    display?.Dispose();
+                    layer?.Pixels?.Dispose();
+                }
             }
         }
-        finally { state.Running = false; }
+        finally
+        {
+            state.Running = false;
+            if (state.Closed) state.Gesture.Dispose();
+        }
     }
 
     internal Task<bool> WaitSceneModel() => VisibleSceneModel?.Latest ?? Task.FromResult(false);
@@ -240,6 +275,8 @@ public sealed partial class MainWindow
             state.Pending?.Ready.TrySetResult(false);
             state.Pending = null;
             modelWorkspaces.Remove(state.Draft.Parent);
+            state.Closed = true;
+            if (!state.Running) state.Gesture.Dispose();
             state.Draft.Parent.ShowMockupViewport(null);
             if (state.Linked is { } linked)
             {

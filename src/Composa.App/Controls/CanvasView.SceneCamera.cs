@@ -26,6 +26,23 @@ public sealed partial class CanvasView
     {
         private long firstPaint;
         private long started, computed, adopted;
+        private long baked, prepared, cacheStarted, cacheFinished, submitted, drawing, imageDrawn;
+        public long BakedAt => Volatile.Read(ref baked);
+        public long PreparedAt => Volatile.Read(ref prepared);
+        public long CacheStartedAt => Volatile.Read(ref cacheStarted);
+        public long CacheFinishedAt => Volatile.Read(ref cacheFinished);
+        public long SubmittedAt => Volatile.Read(ref submitted);
+        public long DrawingAt => Volatile.Read(ref drawing);
+        public long ImageDrawnAt => Volatile.Read(ref imageDrawn);
+        public void ModelBaked() => Volatile.Write(ref baked, Stopwatch.GetTimestamp());
+        public void ModelPrepare() => First(ref prepared);
+        public void ModelCacheStart() => First(ref cacheStarted);
+        public void ModelCacheEnd() => First(ref cacheFinished);
+        public void ModelSubmit() => First(ref submitted);
+        public void ModelDraw() => First(ref drawing);
+        public void ModelImageDrawn() => First(ref imageDrawn);
+        private static void First(ref long stamp) =>
+            Interlocked.CompareExchange(ref stamp, Stopwatch.GetTimestamp(), 0);
         public long Order { get; } = order;
         public long QueuedAt { get; } = queued;
         public long StartedAt => Volatile.Read(ref started);
@@ -40,7 +57,7 @@ public sealed partial class CanvasView
             get
             {
                 var painted = Volatile.Read(ref firstPaint);
-                return painted == 0 ? null : Stopwatch.GetElapsedTime(queued, painted).TotalMilliseconds;
+                return painted == 0 ? null : Stopwatch.GetElapsedTime(QueuedAt, painted).TotalMilliseconds;
             }
         }
         public void Mark() => Interlocked.CompareExchange(ref firstPaint, Stopwatch.GetTimestamp(), 0);

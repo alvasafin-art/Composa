@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using Composa.ColorManagement;
 using Composa.Editing;
+using Composa.Filters;
 using Composa.IO;
 using Composa.Model;
 using Composa.Rendering;
@@ -103,6 +104,7 @@ public sealed class SceneModelTests
         Assert.Null(owner.Document.Find(layer.Id));
         owner.Redo();
         Assert.NotNull(owner.Document.Find(layer.Id));
+        CheckGestureStack(owner.Document, layer, asset);
         using var before = owner.Flatten();
         owner.Document.SceneCamera = new(new SceneCameraSettings
         {
@@ -158,6 +160,61 @@ public sealed class SceneModelTests
                 }
             shapeColors[angle] = (colors.Coral, colors.Jade, transparent, partial);
         }
+    }
+
+    private static void CheckGestureStack(Document original, Layer model, SceneModelAsset asset)
+    {
+        var document = original.Clone();
+        // Part of the page is transparent, and a regular photo layer is above the
+        // model. A clipped follower must still belong to the model at every pose.
+        document.Layers[0].Opacity = .63;
+        using var cover = Pixels.NewWorkingColor(95, 88, ColorDepth.Sixteen, document.Profile);
+        cover.Erase(new SKColor(221, 148, 36, 184));
+        using var mask = Pixels.NewMask(95, 88, 171);
+        var follower = Layer.Raster("Clipped colour", cover, 330, 290);
+        follower.Clipped = true;
+        follower.Mask = mask;
+        var occluder = Layer.Raster("Foreground", cover, 300, 340);
+        occluder.Mask = mask;
+        document.Layers.Add(follower);
+        document.Layers.Add(occluder);
+        var stored = document.Find(model.Id)!;
+        var draft = new SceneModelDraft(new EditorSession(document), asset, model.Name, stored);
+        const int edge = 384;
+        using var gesture = new SceneModelDraft.GestureComposite(draft, edge);
+        gesture.Warm(stored, RgbProfile.Srgb);
+        foreach (var movement in new[] { 0f, .17f, -.18f })
+        {
+            var pose = draft.Controls with { Position = draft.Controls.Position + new SKPoint(movement, 0) };
+            var preview = draft.Bake(pose, edge, interactive: true);
+            using var modelPixels = preview.Pixels;
+            using var actual = gesture.Render(preview, RgbProfile.Srgb);
+            using var expected = Pixels.NewWorkingColor(actual.Width, actual.Height, ColorDepth.Eight, RgbProfile.Srgb);
+            var view = new RenderView(edge / (float)document.Width, SKPoint.Empty);
+            DocumentRenderer.Render(draft.Preview(preview), expected, expected.Info.Rect, view);
+            var got = actual.Pixels;
+            var want = expected.Pixels;
+            Assert.Equal(want.Length, got.Length);
+            for (var i = 0; i < want.Length; i++)
+            {
+                Assert.InRange(Math.Abs(want[i].Alpha - got[i].Alpha), 0, 1);
+                Assert.InRange(Math.Abs(want[i].Red - got[i].Red), 0, 2);
+                Assert.InRange(Math.Abs(want[i].Green - got[i].Green), 0, 2);
+                Assert.InRange(Math.Abs(want[i].Blue - got[i].Blue), 0, 2);
+            }
+        }
+        // A spatial adjustment requires neighboring pixels. It uses the same
+        // full temporary compositor as a regular reduced render.
+        document.Layers.Add(new Layer { Kind = LayerKind.Adjustment, Adjustment = new GaussianBlurAdjustment { Radius = 9 } });
+        var blurred = new SceneModelDraft(new EditorSession(document), asset, model.Name, stored);
+        using var blurGesture = new SceneModelDraft.GestureComposite(blurred, edge);
+        var blurModel = blurred.Bake(blurred.Controls, edge, interactive: true);
+        using var blurPixels = blurModel.Pixels;
+        using var blurActual = blurGesture.Render(blurModel, RgbProfile.Srgb);
+        using var blurExpected = Pixels.NewWorkingColor(blurActual.Width, blurActual.Height, ColorDepth.Eight, RgbProfile.Srgb);
+        DocumentRenderer.Render(blurred.Preview(blurModel), blurExpected, blurExpected.Info.Rect,
+            new RenderView(edge / (float)document.Width, SKPoint.Empty));
+        Assert.Equal(blurExpected.Pixels, blurActual.Pixels);
     }
 
     private static (int Coral, int Jade) CountColors(SKBitmap frame)

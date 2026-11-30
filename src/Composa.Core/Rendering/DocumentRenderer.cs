@@ -198,6 +198,26 @@ public static partial class DocumentRenderer
         return true;
     }
 
+    // Used only with a cached full frame and an effect stack without neighborhood sampling.
+    internal static void RenderLocalPatches(Document document, SKBitmap target, List<SKRectI> patches, RenderView view)
+    {
+        if (patches.Count > 1)
+        {
+            Pixels.PrepareLevels(document.Layers, view.Scale);
+            Parallel.ForEach(patches, RenderPatch);
+        }
+        else if (patches.Count == 1) RenderPatch(patches[0]);
+        Pixels.Invalidate(target);
+
+        void RenderPatch(SKRectI patch)
+        {
+            using var tile = new Tile(patch, view, depth: document.WorkingDepth, profile: document.Profile);
+            RenderNodes(document.Layers, tile, null);
+            tile.Canvas.Flush();
+            CopyRows(tile.Bitmap, SKPointI.Empty, target, patch);
+        }
+    }
+
     internal static void RenderMoveBands(Document document, SKBitmap target, SKRectI viewport, SKRectI changed,
         RenderView view, IReadOnlyList<Layer> layers, SKBitmap? backdrop = null) =>
         RenderCpu(document, target, viewport, changed, view, null, 0, layers, backdrop);
