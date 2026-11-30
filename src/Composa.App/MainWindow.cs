@@ -102,7 +102,7 @@ public sealed partial class MainWindow : Window
         }
         aiTasks.StateChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiState);
         assistantServer = new LlamaServerHost(settings);
-        Title = SceneGeometryChannel.Enabled ? $"{SceneGeometryChannel.Title} {AppInfo.Version}" : "Composa";
+        Title = SceneGeometryChannel.Enabled ? SceneGeometryChannel.WindowTitle : "Composa";
         Width = Math.Clamp(settings.WindowWidth, 800, 10000);
         Height = Math.Clamp(settings.WindowHeight, 520, 10000);
         if (settings.Maximized) WindowState = WindowState.Maximized;
@@ -533,7 +533,7 @@ public sealed partial class MainWindow : Window
             folder.IsEnabled = item.FilePath != null;
         }
         UpdateDocumentInfo();
-        var appTitle = SceneGeometryChannel.Enabled ? $"{SceneGeometryChannel.Title} {AppInfo.Version}" : "Composa";
+        var appTitle = SceneGeometryChannel.Enabled ? SceneGeometryChannel.WindowTitle : "Composa";
         Title = session == null ? appTitle : $"{session.Title}{(session.IsModified ? " •" : "")} - {appTitle}";
     }
 

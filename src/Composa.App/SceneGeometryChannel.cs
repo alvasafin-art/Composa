@@ -20,6 +20,7 @@ internal static class SceneGeometryChannel
     public static string Commit => Metadata("SceneDepthCommit");
     public static string ShortCommit => Commit.Length >= 8 ? Commit[..8] : Commit;
     public static string Change => Metadata("SceneDepthChange");
+    public static string WindowTitle => $"{Title} {AppInfo.Version} · {ShortCommit}";
     public static string SourceDirectory => Metadata("SceneDepthFeed");
     public static string Identity => $"Канал: {Branch}\nВерсия: {AppInfo.Version}\nКоммит: {ShortCommit}\n{Change}";
     public static string RecoveryText => $"Полный portable ZIP этого канала доступен в {SourceDirectory}.";
