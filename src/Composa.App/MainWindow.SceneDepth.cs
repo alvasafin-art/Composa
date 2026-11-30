@@ -105,6 +105,11 @@ public sealed partial class MainWindow
             var current = await input.Fingerprint(cancellation.Token);
             if (workspace.Analysis != cancellation || VisibleDepthEdit != workspace || !workspace.Draft.IsCurrent) return;
             workspace.Draft.ConfirmSourceFingerprint(current.Matches(saved));
+            if (workspace.Draft.MatchesSource && workspace.Draft.Effect is { Coverage: null, Kind: SceneDepthKind.Fog or SceneDepthKind.RangeMask })
+            {
+                await AnalyzeSceneDepth(workspace);
+                return;
+            }
             workspace.Status = workspace.Draft.MatchesSource ? "Depth ready. Pick a point on the canvas."
                 : "The depth source changed. Analyze it again.";
             RepaintDepth(workspace);
@@ -156,8 +161,17 @@ public sealed partial class MainWindow
                 }
                 analysis = await input.Analyze(MockupDepthAnalyzer, cancellation.Token);
             }
+            SceneDepthCoverage? coverage = null;
+            if (workspace.Draft.Kind is SceneDepthKind.Fog or SceneDepthKind.RangeMask)
+            {
+                coverage = document.AllLayers().Select(layer => layer.SceneDepth).Prepend(workspace.Draft.Effect)
+                    .FirstOrDefault(effect => effect?.Coverage != null && effect.Registration.SourceLayer == input.Source &&
+                        ReferenceEquals(effect.Map, analysis) && effect.Registration.SourceWidth == input.SourceWidth &&
+                        effect.Registration.SourceHeight == input.SourceHeight)?.Coverage;
+                coverage ??= await input.Refine(analysis, cancellation.Token);
+            }
             if (workspace.Analysis != cancellation || VisibleDepthEdit != workspace ||
-                !workspace.Draft.Adopt(input, analysis)) return false;
+                !workspace.Draft.Adopt(input, analysis, coverage)) return false;
             workspace.Status = workspace.Draft.Kind == SceneDepthKind.SceneLight
                 ? "Drag the light or beam handle." : "Depth ready. Pick a point on the canvas.";
             RepaintDepth(workspace);
@@ -209,10 +223,12 @@ public sealed partial class MainWindow
     private void RepaintDepth(DepthWorkspace workspace, SKRect? changed = null, bool interactiveLight = false)
     {
         if (session == null || VisibleDepthEdit != workspace) return;
-        if (workspace.Draft.Kind == SceneDepthKind.SceneLight)
+        var kind = workspace.Draft.Kind;
+        var gesture = !workspace.Before && (interactiveLight || canvas.IsDragging);
+        if (kind == SceneDepthKind.SceneLight ||
+            (kind is SceneDepthKind.Fog or SceneDepthKind.RangeMask && (gesture || workspace.RunningLight || canvas.HasDepthGesture)))
         {
-            var gesture = !workspace.Before && (interactiveLight || canvas.IsDragging);
-            var preview = workspace.Draft.Preview(workspace.Before, gesture);
+            var preview = workspace.Draft.Preview(workspace.Before, gesture && kind == SceneDepthKind.SceneLight);
             workspace.PendingLight?.Ready.TrySetResult(false);
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var paint = new CanvasView.CameraGesturePaint(++workspace.LightOrder, System.Diagnostics.Stopwatch.GetTimestamp());
@@ -242,7 +258,7 @@ public sealed partial class MainWindow
                     var display = await Task.Run(() =>
                     {
                         item.Paint.BeginRender();
-                        var result = item.Display == null ? null : workspace.Draft.RenderLightGesture(item.Frame, item.Display);
+                        var result = item.Display == null ? null : workspace.Draft.RenderGesture(item.Frame, item.Display);
                         if (result == null) SceneDepthDraft.PreparePreview(item.Frame);
                         item.Paint.EndRender();
                         return result;
@@ -462,7 +478,7 @@ public sealed partial class MainWindow
                 draft.SetControls(write(draft.Controls, value));
                 RepaintDepth(workspace, interactiveLight: scrubbing);
             }, step, format, width: 240);
-            if (kind == SceneDepthKind.SceneLight)
+            if (kind is SceneDepthKind.SceneLight or SceneDepthKind.Fog or SceneDepthKind.RangeMask)
                 field.ScrubStateChanged += down => { scrubbing = down; if (!down) RepaintDepth(workspace); };
             field.Name = id; field.Width = double.NaN; field.HorizontalAlignment = HorizontalAlignment.Stretch;
             body.Children.Add(field);

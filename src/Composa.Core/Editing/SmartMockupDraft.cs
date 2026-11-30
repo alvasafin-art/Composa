@@ -1,7 +1,9 @@
 using System.Text.Json.Serialization;
+using System.Runtime.CompilerServices;
 using Composa.ColorManagement;
 using Composa.Model;
 using Composa.Rendering;
+using Composa.Vision;
 using SkiaSharp;
 
 namespace Composa.Editing;
@@ -41,8 +43,9 @@ public readonly record struct MockupQuad(SKPoint TopLeft, SKPoint TopRight, SKPo
 public sealed class SmartMockupDraft
 {
     public sealed record State(Guid Receiver, MockupQuad Artwork, MockupQuad Surface, SmartObjectSource? Content,
-        SKBitmap? Cover, LayerTransform? CoverPlacement, double Light, MockupSurfaceDetails? Shape = null);
+        SKBitmap? Cover, LayerTransform? CoverPlacement, double Light, MockupSurfaceDetails? Shape = null, MoGeMap? Geometry = null);
 
+    private static readonly ConditionalWeakTable<SKBitmap, byte[]> PhotoProjectionPixels = new();
     private readonly EditorSession parent;
     private readonly Layer? original;
     private readonly bool hasExistingMockup;
@@ -85,7 +88,7 @@ public sealed class SmartMockupDraft
         var mask = hasExistingMockup ? original?.Mask : null;
         Current = new(receiver.Id, quad, original?.SmartMockup?.Surface ?? quad, content, mask,
             mask == null ? null : LayerTransform.FromMatrix(original!.MaskMatrix, mask.Width, mask.Height),
-            original?.SmartMockup?.Lighting ?? 0, original?.SmartMockup?.Shape);
+            original?.SmartMockup?.Lighting ?? 0, original?.SmartMockup?.Shape, original?.SmartMockup?.PhotoDepth);
     }
 
     public static bool CanReceive(Layer layer) => layer.Kind == LayerKind.Raster && layer.Pixels != null &&
@@ -154,7 +157,8 @@ public sealed class SmartMockupDraft
         if (id == Current.Receiver) return;
         if (parent.Document.Find(id) is not { } receiver || !CanReceive(receiver) || !parent.Document.IsEffectivelyVisible(receiver))
             throw new InvalidOperationException("Choose a visible photographic layer.");
-        Change(Current with { Receiver = id, Cover = null, CoverPlacement = null });
+        Change(Current with { Receiver = id, Cover = null, CoverPlacement = null, Geometry = null,
+            Shape = SurfaceKind == MockupSurfaceKind.PhotoSurface ? null : Current.Shape });
     }
 
     public void ReplaceContent(Document content) => Change(Current with { Content = SmartObjectSource.Create(content) });
@@ -171,13 +175,15 @@ public sealed class SmartMockupDraft
 
     public void ChooseSurface(MockupSurfaceKind kind)
     {
-        if (SurfaceKind != kind) Change(Current with { Shape = MockupSurfaceDetails.Create(kind, Current.Artwork) });
+        if (SurfaceKind != kind && kind != MockupSurfaceKind.PhotoSurface)
+            Change(Current with { Shape = MockupSurfaceDetails.Create(kind, Current.Artwork), Geometry = null });
     }
 
     public bool SetSurfaceGeometry(MockupQuad plane, MockupSurfaceDetails? shape)
     {
         if (!plane.IsValid || !MockupSurfaceMapping.Accepts(plane, shape)) return false;
-        Change(Current with { Artwork = plane, Surface = plane, Shape = shape });
+        Change(Current with { Artwork = plane, Surface = plane, Shape = shape,
+            Geometry = shape?.Kind == MockupSurfaceKind.PhotoSurface ? Current.Geometry : null });
         return true;
     }
 
@@ -207,11 +213,76 @@ public sealed class SmartMockupDraft
         var next = MockupQuad.FromCorners(corners);
         if (!next.IsValid) return;
         var movedShape = Reposition(start.Shape, start.Artwork, next);
-        if (MockupSurfaceMapping.Accepts(next, movedShape)) Current = start with { Artwork = next, Surface = next, Shape = movedShape };
+        if (MockupSurfaceMapping.Accepts(next, movedShape)) Current = start with { Artwork = next,
+            Surface = start.Shape?.Kind == MockupSurfaceKind.PhotoSurface ? start.Surface : next, Shape = movedShape };
+    }
+
+    public State? ProposePhotoSurface(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument, SKPoint point)
+    {
+        return FitPhotoSurface(start, map, photo, photoToDocument, point, orientFromPhoto: true);
+    }
+
+    public bool ApplyPhotoSurface(State expected, State fitted)
+    {
+        if (!IsCurrent || Current != expected || fitted.Receiver != Current.Receiver) return false;
+        Change(fitted);
+        return true;
+    }
+
+    private static State? FitPhotoSurface(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument,
+        SKPoint point, bool orientFromPhoto = false, PhotoSurfaceMesh? dimensions = null)
+    {
+        var old = start.Shape?.Photo;
+        var aspect = start.Content is { Preview: { } artwork } ? artwork.Width / (float)artwork.Height : 1.75f;
+        var projection = new PhotoSurfaceProjection(map, photoToDocument, photo.Width, photo.Height);
+        var guide = PhotoProjectionPixels.GetValue(photo, bitmap => MoGeDepth.PrepareInput(bitmap).Pixels);
+        var fitted = projection.Fit(point, Math.Min(map.Width, map.Height) * .22f, aspect, dimensions ?? old, guide, orientFromPhoto);
+        if (fitted == null || !fitted.Corners.IsValid) return null;
+        var basis = fitted.Corners;
+        var quad = basis;
+        if (old != null && start.Surface != start.Artwork && start.Surface.Matrix.TryInvert(out var oldBasis))
+        {
+            var frame = basis.Matrix;
+            quad = MockupQuad.FromCorners(start.Artwork.Corners.Select(p => frame.MapPoint(oldBasis.MapPoint(p))).ToArray());
+            if (!quad.IsValid || !basis.Matrix.TryInvert(out var inverse)) return null;
+            fitted = fitted.MovePoints(p => quad.Matrix.MapPoint(inverse.MapPoint(p)));
+        }
+        var shape = new MockupSurfaceDetails(MockupSurfaceKind.PhotoSurface, default, default, Photo: fitted);
+        return MockupSurfaceMapping.Accepts(quad, shape)
+            ? start with { Artwork = quad, Surface = basis, Shape = shape, Geometry = map }
+            : null;
+    }
+
+    public bool SetPhotoSizeAndAngle(float scale, float angle, bool remember)
+    {
+        var start = Current;
+        if (!float.IsFinite(scale) || !float.IsFinite(angle) || start.Shape?.Photo is not { } photoMesh ||
+            start.Geometry is not { } map || parent.Document.Find(start.Receiver) is not { Pixels: { } photo } receiver)
+            return false;
+        scale = Math.Clamp(scale, .25f, 3);
+        angle = Math.Clamp(angle, -180, 180);
+        if (photoMesh.ManualScale == scale && photoMesh.ManualAngle == angle) return false;
+        var ratio = scale / photoMesh.ManualScale;
+        var dimensions = photoMesh with
+        {
+            WorldWidth = photoMesh.WorldWidth * ratio, WorldHeight = photoMesh.WorldHeight * ratio,
+            ManualScale = scale, ManualAngle = angle
+        };
+        if (FitPhotoSurface(start, map, photo, receiver.Matrix, photoMesh.Anchor, dimensions: dimensions) is not { } fitted)
+            return false;
+        if (remember) Change(fitted);
+        else Current = fitted;
+        return true;
     }
 
     public void Slide(State start, SKPoint from, SKPoint to)
     {
+        if (start.Shape?.Photo is { } fit && start.Geometry is { } map &&
+            parent.Document.Find(start.Receiver) is { Pixels: { } photo } receiver)
+        {
+            if (FitPhotoSurface(start, map, photo, receiver.Matrix, fit.Anchor + to - from) is { } next) Current = next;
+            return;
+        }
         var plane = start.Surface.Matrix;
         if (!plane.TryInvert(out var inverse)) return;
         var delta = inverse.MapPoint(to) - inverse.MapPoint(from);
@@ -386,7 +457,8 @@ public sealed class SmartMockupDraft
         layer.SmartMockup = new(state.Receiver, state.Surface, state.Light)
         {
             Artwork = state.Shape == null ? null : state.Artwork,
-            Shape = state.Shape
+            Shape = state.Shape,
+            PhotoDepth = state.Geometry
         };
         layer.Transform = transform;
         layer.Mask = state.Cover;

@@ -171,8 +171,10 @@ public sealed class SmartMockupUiTests
             Assert.Equal(suggestion, draft.Current.Artwork);
             Assert.InRange(suggestion.Bounds.Left, 680, 740);
             Assert.InRange(suggestion.Bounds.Right, 800, 851);
+            OpenManualControls(window);
+            var manualCorners = window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == "MockupEditCorners");
             var canceled = window.SuggestSmartMockup(new(782, 557));
-            Press(window, "MockupEditCorners");
+            manualCorners.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.False(await canceled);
             Assert.Equal(suggestion, draft.Current.Artwork);
             Assert.True(Screenshots.Save(window, "mockup-box-model-suggestion"));
@@ -295,6 +297,7 @@ public sealed class SmartMockupUiTests
             Assert.Equal(2, visual.Layers.Count);
             Assert.Equal(layerId, visual.ActiveLayer!.Id);
             Assert.NotEqual(originalTransform, visual.ActiveLayer.Transform);
+            Press(window, "MockupEditCorners");
             Press(window, "MockupApply");
             Assert.Equal(2, owner.Document.Layers.Count);
             Assert.Equal(before + 1, owner.History.Count);
@@ -385,6 +388,7 @@ public sealed class SmartMockupUiTests
                 using var flat = DocumentRenderer.Flatten(draft.Preview(false));
                 Save(flat, file + "-flat");
                 var source = draft.Current.Content;
+                OpenManualControls(window);
                 var picker = window.GetVisualDescendants().OfType<ComboBox>().Single(control => control.Name == "MockupSurfaceKind");
                 picker.SelectedIndex = (int)mode;
                 Assert.Equal(mode, draft.SurfaceKind);
@@ -604,8 +608,17 @@ public sealed class SmartMockupUiTests
         return document;
     }
 
+    private static void OpenManualControls(MainWindow window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        var toggle = window.GetVisualDescendants().OfType<Expander>().Single(control => control.Name == "MockupManualControls");
+        toggle.IsExpanded = true;
+        Dispatcher.UIThread.RunJobs();
+    }
+
     private static void Press(MainWindow window, string id, bool requireEnabled = true)
     {
+        if (id is "MockupEditCorners" or "MockupSuggestPlane") OpenManualControls(window);
         Dispatcher.UIThread.RunJobs();
         var control = window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == id);
         if (requireEnabled) Assert.True(control.IsEnabled, id);

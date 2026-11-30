@@ -22,6 +22,7 @@ public sealed partial class CanvasView
     internal CameraGesturePaint? LatestSceneLightPaint { get; set; }
     private ViewportImage? lightGestureImage;
     private SKRect lightGestureSource;
+    internal bool HasDepthGesture => lightGestureImage != null;
 
     internal void ShowSceneLightGesture(SKBitmap? pixels)
     {
@@ -40,13 +41,14 @@ public sealed partial class CanvasView
     internal void ShowDepthEdit(SceneDepthDraft? draft, SceneDepthPointer tool = SceneDepthPointer.None,
         SKPoint? pin = null, float brushRadius = 20, bool before = false, bool obstacles = false)
     {
+        var changedDraft = depthDraft != draft;
         depthDraft = draft;
         depthPointer = tool;
         depthPin = pin;
         depthBrushRadius = brushRadius;
         depthBefore = before;
         showLightMask = obstacles;
-        if (draft?.Kind != SceneDepthKind.SceneLight)
+        if (changedDraft || draft?.Kind is not (SceneDepthKind.SceneLight or SceneDepthKind.Fog or SceneDepthKind.RangeMask))
         {
             LatestSceneLightPaint = null;
             ShowSceneLightGesture(null);

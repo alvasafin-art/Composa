@@ -41,7 +41,7 @@ internal sealed class MockupSurfaceMapping
             if (details.Fabric is { } supports)
                 fabric = [supports.Top - a, supports.Right - outside.MapPoint(1, .5f), supports.Bottom - b,
                     supports.Left - outside.MapPoint(0, .5f), supports.Center - outside.MapPoint(.5f, .5f)];
-            Valid = details.Kind is MockupSurfaceKind.Cylinder or MockupSurfaceKind.Fabric && CheckSurface();
+            Valid = details.Kind is MockupSurfaceKind.Cylinder or MockupSurfaceKind.Fabric or MockupSurfaceKind.PhotoSurface && CheckSurface();
         }
     }
 
@@ -49,10 +49,12 @@ internal sealed class MockupSurfaceMapping
 
     private bool CheckSurface()
     {
-        if (details.Kind == MockupSurfaceKind.Fabric && fabric.Length != 5 ||
+        if (details.Kind == MockupSurfaceKind.PhotoSurface && details.Photo?.IsValid != true ||
+            details.Kind == MockupSurfaceKind.Fabric && fabric.Length != 5 ||
             details.Kind == MockupSurfaceKind.Cylinder && (details.Arc is < 25 or > 178 || details.Rim is < 0 or > .24f))
             return false;
-        const int divisions = 10;
+        if (details.Photo?.Atlas is { IsValid: true }) return true;
+        var divisions = details.Kind == MockupSurfaceKind.PhotoSurface ? PhotoSurfaceMesh.Side - 1 : 10;
         var expected = MathF.Sign(Cross(outside.MapPoint(1, 0) - outside.MapPoint(0, 0), outside.MapPoint(0, 1) - outside.MapPoint(0, 0)));
         for (var y = 0; y < divisions; y++)
         for (var x = 0; x < divisions; x++)
@@ -77,6 +79,7 @@ internal sealed class MockupSurfaceMapping
 
     public SKPoint Point(float u, float v)
     {
+        if (details.Kind == MockupSurfaceKind.PhotoSurface) return details.Photo!.At(u, v).Point;
         if (details.Kind == MockupSurfaceKind.LinkedPlanes)
         {
             var seam = Lerp(details.First, details.Second, v);
@@ -102,7 +105,8 @@ internal sealed class MockupSurfaceMapping
 
     public SKPoint[][] Lines()
     {
-        var horizontal = details.Kind == MockupSurfaceKind.Fabric ? new[] { 0f, .25f, .5f, .75f, 1f } : [0f, 1f];
+        if (details.Photo?.Atlas is { } atlas) return atlas.Seams;
+        var horizontal = details.Kind is MockupSurfaceKind.Fabric or MockupSurfaceKind.PhotoSurface ? new[] { 0f, .25f, .5f, .75f, 1f } : [0f, 1f];
         var vertical = details.Kind switch
         {
             MockupSurfaceKind.LinkedPlanes => new[] { 0f, details.Join, 1f },
@@ -133,10 +137,16 @@ internal sealed class MockupSurfaceMapping
 
     public WarpedPixels Render(SKBitmap texture, SKRectI canvasBounds, bool interactive)
     {
-        var nx = interactive ? 28 : 80;
-        var ny = interactive ? 12 : 40;
+        var photo = details.Kind == MockupSurfaceKind.PhotoSurface ? details.Photo : null;
+        if (photo?.Atlas is { } atlas)
+            return RenderTriangles(texture, canvasBounds, interactive, atlas.Points,
+                atlas.UV.Select(p => new SKPoint(p.X * texture.Width, p.Y * texture.Height)).ToArray(),
+                atlas.Coverage.Select(a => SKColors.White.WithAlpha(a)).ToArray(), atlas.Triangles);
+        var nx = photo != null ? PhotoSurfaceMesh.Side - 1 : interactive ? 28 : 80;
+        var ny = photo != null ? PhotoSurfaceMesh.Side - 1 : interactive ? 12 : 40;
         var positions = new SKPoint[(nx + 1) * (ny + 1)];
         var uv = new SKPoint[positions.Length];
+        var coverage = photo == null ? null : new SKColor[positions.Length];
         var indices = new ushort[nx * ny * 6];
         for (var y = 0; y <= ny; y++)
         for (var x = 0; x <= nx; x++)
@@ -146,7 +156,8 @@ internal sealed class MockupSurfaceMapping
             if (details.Kind == MockupSurfaceKind.LinkedPlanes)
                 u = x <= nx / 2 ? u * 2 * details.Join : details.Join + (u * 2 - 1) * (1 - details.Join);
             var i = y * (nx + 1) + x;
-            positions[i] = Point(u, v);
+            positions[i] = photo == null ? Point(u, v) : photo.Points[i];
+            if (coverage != null) coverage[i] = SKColors.White.WithAlpha(photo!.Coverage[i]);
             uv[i] = new(u * texture.Width, v * texture.Height);
         }
         var at = 0;
@@ -164,6 +175,12 @@ internal sealed class MockupSurfaceMapping
             indices[at++] = c;
             indices[at++] = d;
         }
+        return RenderTriangles(texture, canvasBounds, interactive, positions, uv, coverage, indices);
+    }
+
+    private static WarpedPixels RenderTriangles(SKBitmap texture, SKRectI canvasBounds, bool interactive,
+        SKPoint[] positions, SKPoint[] uv, SKColor[]? coverage, ushort[] indices)
+    {
         var extent = new SKRect(positions.Min(p => p.X), positions.Min(p => p.Y), positions.Max(p => p.X), positions.Max(p => p.Y));
         extent.Inflate(2, 2);
         extent.Intersect((SKRect)canvasBounds);
@@ -181,7 +198,7 @@ internal sealed class MockupSurfaceMapping
             canvas.Translate(-bounds.Left, -bounds.Top);
             using var shader = Pixels.ImageOf(texture).ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
             using var paint = new SKPaint { Shader = shader, Color = SKColors.White, BlendMode = SKBlendMode.Src };
-            using var mesh = SKVertices.CreateCopy(SKVertexMode.Triangles, positions, uv, null, indices);
+            using var mesh = SKVertices.CreateCopy(SKVertexMode.Triangles, positions, uv, coverage, indices);
             canvas.DrawVertices(mesh, SKBlendMode.Modulate, paint);
             canvas.Flush();
             return new(image, bounds);

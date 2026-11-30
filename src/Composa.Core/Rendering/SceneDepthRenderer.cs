@@ -1,5 +1,7 @@
 using System.Buffers;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using Composa.Vision;
 using Composa.ColorManagement;
 using Composa.Model;
 using SkiaSharp;
@@ -9,6 +11,41 @@ namespace Composa.Rendering;
 /// <summary>Evaluates depth in document space and leaves all overlay feedback to the editor.</summary>
 internal static class SceneDepthRenderer
 {
+    private static readonly ConditionalWeakTable<RgbProfile, FogTransfer> FogTransfers = new();
+    private static readonly ConditionalWeakTable<SceneDepthControls, float[]> FogCurves = new();
+    private const int DepthLevels = 4096;
+
+    private sealed class FogTransfer(RgbTransfer transfer)
+    {
+        private const int Steps = 4096;
+        private readonly float[][] decode = Build(transfer, encode: false);
+        private readonly float[][] encode = Build(transfer, encode: true);
+
+        private static float[][] Build(RgbTransfer transfer, bool encode)
+        {
+            var tables = new float[3][];
+            for (var c = 0; c < tables.Length; c++)
+            {
+                var table = tables[c] = new float[Steps + 1];
+                for (var i = 0; i <= Steps; i++)
+                {
+                    var value = i / (double)Steps;
+                    table[i] = (float)(encode ? transfer.Encode(value, c) : transfer.Decode(value, c));
+                }
+            }
+            return tables;
+        }
+
+        private static float Lookup(float[] values, float value)
+        {
+            var x = Math.Clamp(value, 0, 1) * Steps;
+            var a = Math.Min((int)x, Steps - 1);
+            return values[a] + (values[a + 1] - values[a]) * (x - a);
+        }
+
+        public float Decode(float v, int c) => Lookup(decode[c], v);
+        public float Encode(float v, int c) => Lookup(encode[c], v);
+    }
     public static void Apply(SceneDepthEffect effect, SKBitmap backdrop, SKBitmap adjusted,
         double originX, double originY, double step, bool parallel)
     {
@@ -27,13 +64,25 @@ internal static class SceneDepthRenderer
         var output = new PixelBuffer(adjusted);
         var settings = effect.Controls;
         var fog = effect.Kind == SceneDepthKind.Fog;
-        var profile = Pixels.ProfileOf(backdrop);
-        using var converter = new RgbColorConverter(RgbProfile.Srgb, profile);
-        var converted = new SKColor(converter.Convert(settings.FogColor));
-        var transfer = profile.Transfer;
-        var rFog = transfer.Decode(converted.Red / 255d, 0);
-        var gFog = transfer.Decode(converted.Green / 255d, 1);
-        var bFog = transfer.Decode(converted.Blue / 255d, 2);
+        var tint = Vector3.Zero;
+        FogTransfer? transfer = null;
+        float[]? curve = null;
+        if (fog)
+        {
+            var profile = Pixels.ProfileOf(backdrop);
+            using var converter = new RgbColorConverter(RgbProfile.Srgb, profile);
+            var converted = new SKColor(converter.Convert(settings.FogColor));
+            transfer = FogTransfers.GetValue(profile, p => new(p.Transfer));
+            tint = new(transfer.Decode(converted.Red / 255f, 0), transfer.Decode(converted.Green / 255f, 1),
+                transfer.Decode(converted.Blue / 255f, 2));
+            curve = FogCurves.GetValue(settings, settings =>
+            {
+                var values = new float[DepthLevels + 1];
+                for (var i = 0; i <= DepthLevels; i++)
+                    values[i] = (float)(1 - Math.Exp(-settings.Density * Math.Max(0, i / (double)DepthLevels - settings.FogStart)));
+                return values;
+            });
+        }
         Rows(input.Height, parallel, y =>
         {
             var docY = (float)(originY + (y + .5) * step);
@@ -42,23 +91,50 @@ internal static class SceneDepthRenderer
                 var v = input.Read(x, y);
                 if (v.A <= 0) continue;
                 var docX = (float)(originX + (x + .5) * step);
-                var distance = sampler.Depth(docX, docY);
+                var weightAtDepth = DepthWeight(docX, docY);
                 if (!fog)
                 {
-                    var weight = sampler.WithBrush(docX, docY, SceneDepthSampler.Range(distance, settings));
+                    var weight = sampler.WithBrush(docX, docY, weightAtDepth);
                     if (weight < 1) output.Write(x, y, Mix(v, output.Read(x, y), weight));
                     continue;
                 }
-                if (!float.IsFinite(distance)) continue;
-                var opacity = 1 - Math.Exp(-settings.Density * Math.Max(0, distance - settings.FogStart));
+                var opacity = weightAtDepth;
                 if (opacity <= 0) continue;
                 var straight = v.Straight;
-                double Blend(double original, double tint, int channel) =>
-                    transfer.Encode(transfer.Decode(original, channel) * (1 - opacity) + tint * opacity, channel);
-                output.Write(x, y, new PixelValue((float)Blend(straight.R, rFog, 0), (float)Blend(straight.G, gFog, 1),
-                    (float)Blend(straight.B, bFog, 2), v.A).Premultiplied);
+                float Blend(float original, float fogColor, int channel) =>
+                    transfer!.Encode(transfer.Decode(original, channel) * (1 - opacity) + fogColor * opacity, channel);
+                output.Write(x, y, new PixelValue(Blend(straight.R, tint.X, 0), Blend(straight.G, tint.Y, 1),
+                    Blend(straight.B, tint.Z, 2), v.A).Premultiplied);
             }
         });
+
+        float DepthWeight(float x, float y)
+        {
+            if (!sampler.HasCoverage) return Weight(sampler.Depth(x, y));
+            if (step <= 1.35) return CoverageWeight(x, y);
+            var offset = (float)(step * .25);
+            return .25f * (CoverageWeight(x - offset, y - offset) + CoverageWeight(x + offset, y - offset) +
+                CoverageWeight(x - offset, y + offset) + CoverageWeight(x + offset, y + offset));
+        }
+
+        float CoverageWeight(float x, float y)
+        {
+            var (near, far, fraction) = sampler.Layers(x, y);
+            if (fraction >= 1 || near == far) return Weight(near);
+            if (fraction <= 0) return Weight(far);
+            return Weight(near) * fraction + Weight(far) * (1 - fraction);
+        }
+
+        float Weight(float z)
+        {
+            if (!fog) return SceneDepthSampler.Range(SceneDepthCoverage.Sample.RangeDepth(z), settings);
+            // An invalid top-connected sky is the existing atmospheric backdrop.
+            // Fog increases along finite surfaces and preserves the original sky.
+            if (!float.IsFinite(z)) return 0;
+            var p = Math.Clamp(z, 0, 1) * DepthLevels;
+            var i = Math.Min((int)p, DepthLevels - 1);
+            return curve![i] + (curve[i + 1] - curve[i]) * (p - i);
+        }
     }
 
     private static PixelValue Mix(PixelValue p, PixelValue q, float weight) =>

@@ -48,6 +48,7 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
     MoGeMap Map, SKBitmap? Brush = null, LayerTransform? BrushPlacement = null)
 {
     [JsonIgnore] internal bool InteractiveLight { get; init; }
+    [JsonIgnore] public SceneDepthCoverage? Coverage { get; init; }
     public double SamplingMargin => Kind == SceneDepthKind.FocusBlur ? Math.Clamp(Controls.Radius, 0, 96) + 2 : 0;
     public string Label => Kind switch
     {
@@ -60,15 +61,19 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
     public static SceneDepthEffect Capture(SceneDepthKind kind, SceneDepthControls controls, MoGeMap map,
         Guid? source, int sourceWidth, int sourceHeight, int canvasWidth, int canvasHeight, int revision, SKMatrix sourceToDocument)
     {
-        var depths = map.Depth.Where(value => float.IsFinite(value) && value > 0).Order().ToArray();
-        if (depths.Length < 4) throw new InvalidDataException("The analysis did not find a usable depth range.");
-        var low = depths[depths.Length / 50];
-        var high = depths[depths.Length * 49 / 50];
-        high = Math.Max(high, low + .001f);
+        var (low, high) = DepthBounds(map);
         var matrix = SKMatrix.CreateScale((float)sourceWidth / map.Width, (float)sourceHeight / map.Height).PostConcat(sourceToDocument);
         var registration = new SceneDepthRegistration(source, sourceWidth, sourceHeight, canvasWidth, canvasHeight, revision,
             LayerTransform.FromMatrix(matrix, map.Width, map.Height), low, high);
         return new(kind, controls.Validated(), registration, map);
+    }
+
+    internal static (float Near, float Far) DepthBounds(MoGeMap map)
+    {
+        var depths = map.Depth.Where(value => float.IsFinite(value) && value > 0).Order().ToArray();
+        if (depths.Length < 4) throw new InvalidDataException("The analysis did not find a usable depth range.");
+        var low = depths[depths.Length / 50];
+        return (low, Math.Max(depths[depths.Length * 49 / 50], low + .001f));
     }
 
     public bool MatchesGeometry(Document document)
@@ -115,6 +120,8 @@ internal readonly struct SceneDepthSampler
 {
     private readonly SceneDepthEffect effect;
     private readonly SKMatrix toMap;
+    private readonly SKMatrix toCoverage;
+    public bool HasCoverage { get; }
     private readonly SKMatrix toBrush;
     private readonly PixelBuffer brush;
     private readonly bool mapValid, brushValid;
@@ -122,7 +129,13 @@ internal readonly struct SceneDepthSampler
     public SceneDepthSampler(SceneDepthEffect effect)
     {
         this.effect = effect;
-        mapValid = effect.Registration.MapPlacement.Matrix(effect.Map.Width, effect.Map.Height).TryInvert(out toMap);
+        var placementMatrix = effect.Registration.MapPlacement.Matrix(effect.Map.Width, effect.Map.Height);
+        mapValid = placementMatrix.TryInvert(out toMap);
+        HasCoverage = false;
+        toCoverage = default;
+        if (effect.Coverage is { } coverage)
+            HasCoverage = SKMatrix.CreateScale((float)effect.Map.Width / coverage.Width, (float)effect.Map.Height / coverage.Height)
+                .PostConcat(placementMatrix).TryInvert(out toCoverage);
         brush = default;
         toBrush = default;
         brushValid = false;
@@ -134,8 +147,20 @@ internal readonly struct SceneDepthSampler
         }
     }
 
+    public SceneDepthCoverage.Sample Layers(float x, float y)
+    {
+        if (HasCoverage && effect.Coverage is { } coverage)
+        {
+            var p = toCoverage.MapPoint(x, y);
+            return coverage.At(p.X, p.Y);
+        }
+        var d = Depth(x, y);
+        return new(d, d, 1);
+    }
+
     public float Depth(float x, float y)
     {
+        if (HasCoverage) return Layers(x, y).Dominant;
         if (!mapValid) return float.NaN;
         var pixel = toMap.MapPoint(x, y);
         var map = effect.Map;

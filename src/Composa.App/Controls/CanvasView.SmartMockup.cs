@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace Composa.App.Controls;
 
-internal enum MockupTool { Corners, Plane, Hide, Reveal }
+internal enum MockupTool { Corners, Plane, Hide, Reveal, PhotoSurface }
 
 public sealed partial class CanvasView
 {
@@ -20,6 +20,7 @@ public sealed partial class CanvasView
 
     internal Action<SKRect?, bool>? MockupChanged;
     internal Action<SKPoint>? MockupPickPlane;
+    internal Action<SKPoint>? MockupFitSurface;
     internal Action<bool>? MockupFinish;
     internal CameraGesturePaint? LatestMockupPaint { get; set; }
     private ViewportImage? mockupGestureImage;
@@ -66,9 +67,10 @@ public sealed partial class CanvasView
     {
         var draft = mockup!;
         if (mockupBefore || !draft.IsCurrent) return;
-        if (mockupTool == MockupTool.Plane)
+        if (mockupTool is MockupTool.Plane or MockupTool.PhotoSurface)
         {
-            MockupPickPlane?.Invoke(pressDocument);
+            if (mockupTool == MockupTool.PhotoSurface) MockupFitSurface?.Invoke(pressDocument);
+            else MockupPickPlane?.Invoke(pressDocument);
             return;
         }
         if (mockupTool == MockupTool.Corners)
@@ -146,7 +148,7 @@ public sealed partial class CanvasView
 
     private void CaptureMockupOverlay(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
     {
-        if (mockupBefore || mockup == null) return;
+        if (mockupBefore || mockup == null || mockupTool == MockupTool.PhotoSurface) return;
         var marks = mockup.Handles(mockup.Current).Select(view.MapPoint).ToArray();
         var lines = mockup.SurfaceLines().Select(path => path.Select(view.MapPoint).ToArray()).ToArray();
         var surface = mockup.SurfaceKind;

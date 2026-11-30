@@ -246,6 +246,7 @@ public sealed partial class MainWindow : Window
         layers.SceneDepthRequested += (layer, kind) => StartSceneDepth(kind, layer);
         canvas.MockupChanged = SmartMockupChanged;
         canvas.MockupPickPlane = point => _ = SuggestSmartMockup(point);
+        canvas.MockupFitSurface = point => _ = FitSmartMockupSurface(point);
         canvas.MockupFinish = apply => { if (VisibleMockup is { } state) FinishSmartMockup(state, apply); };
         layers.SceneModelRequested += layer => EditSceneModel(layer);
         layers.ReplaceSmartObjectRequested += (layer, relink) => _ = ChooseSmartObjectFile(relink, layer, relink);

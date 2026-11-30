@@ -79,6 +79,11 @@ public sealed partial class MainWindow
         var receiver = receivingBelow ?? available.FirstOrDefault(item => item.Id == original?.SmartMockup?.Receiver)
             ?? available.FirstOrDefault(item => item == selected) ?? available.First();
         var state = new MockupWorkspace(new SmartMockupDraft(active, receiver, original));
+        if (original?.SmartMockup == null && state.Draft.Current.Content != null && MoGeDepth.Available)
+        {
+            state.Tool = MockupTool.PhotoSurface;
+            state.Status = "Click where the artwork center should sit.";
+        }
         mockups.Add(active, state);
         RefreshSmartMockupPresentation();
         ShowSmartMockupProperties();
@@ -134,7 +139,8 @@ public sealed partial class MainWindow
         else
         {
             paint.BeginRender();
-            var frame = state.Draft.Preview(state.Before, dragging);
+            var frame = state.Draft.Preview(state.Before || state.Tool == MockupTool.PhotoSurface &&
+                state.Draft.SurfaceKind != MockupSurfaceKind.PhotoSurface, dragging);
             paint.EndRender();
             paint.Adopt();
             shown.ShowMockupViewport(frame, area);
@@ -206,7 +212,12 @@ public sealed partial class MainWindow
         if (state.Analysis != null) CancelSmartMockupAnalysis(state);
         state.Tool = tool;
         state.Before = false;
-        state.Status = tool == MockupTool.Plane ? "Click a point inside the flat face." : null;
+        state.Status = tool switch
+        {
+            MockupTool.Plane => "Click a point inside the flat face.",
+            MockupTool.PhotoSurface => "Click where the artwork center should sit.",
+            _ => null
+        };
         RefreshSmartMockupPresentation();
     }
 
@@ -215,9 +226,12 @@ public sealed partial class MainWindow
         if (!mockups.TryGetValue(draft.Parent, out var state) || state.Draft != draft) return false;
         using var input = await ReadSmartObjectFile(path, review);
         if (input == null || !mockups.TryGetValue(draft.Parent, out var current) || current != state || !draft.IsCurrent) return false;
+        var first = draft.Current.Content == null;
         draft.ReplaceContent(input.Document);
         input.Adopt();
-        RepaintSmartMockup(state);
+        if (first && draft.SurfaceKind == MockupSurfaceKind.Flat && MoGeDepth.Available)
+            SetMockupTool(state, MockupTool.PhotoSurface);
+        else RepaintSmartMockup(state);
         return true;
     }
 
@@ -241,7 +255,11 @@ public sealed partial class MainWindow
         state.Analysis = null;
     }
 
-    internal async Task<bool> SuggestSmartMockup(SKPoint point)
+    internal Task<bool> SuggestSmartMockup(SKPoint point) => AnalyzeMockupPlacement(point, fitSurface: false);
+
+    internal Task<bool> FitSmartMockupSurface(SKPoint point) => AnalyzeMockupPlacement(point, fitSurface: true);
+
+    private async Task<bool> AnalyzeMockupPlacement(SKPoint point, bool fitSurface)
     {
         if (VisibleMockup is not { } state || !state.Draft.IsCurrent ||
             state.Draft.Parent.Document.Find(state.Draft.Current.Receiver) is not { Pixels: { } photo } receiver ||
@@ -261,17 +279,35 @@ public sealed partial class MainWindow
         }
 
         var normalized = new SKPoint(local.X / photo.Width, local.Y / photo.Height);
+        var start = state.Draft.Current;
+        var photoToDocument = receiver.Matrix;
         CancelSmartMockupAnalysis(state);
         using var cancellation = new CancellationTokenSource();
         state.Analysis = cancellation;
-        state.Tool = MockupTool.Corners;
+        state.Tool = fitSurface ? MockupTool.PhotoSurface : MockupTool.Corners;
         state.Status = "Analyzing the photo on this device…";
         RefreshSmartMockupPresentation();
         try
         {
+            await Task.Yield();
+            cancellation.Token.ThrowIfCancellationRequested();
             var maps = await MockupDepthAnalyzer.Analyze(photo, cancellation.Token);
             if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent ||
                 state.Draft.Current.Receiver != receiver.Id) return false;
+            if (fitSurface)
+            {
+                var fitted = await Task.Run(() => state.Draft.ProposePhotoSurface(start, maps, photo, photoToDocument, point), cancellation.Token);
+                if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent) return false;
+                if (fitted == null || !state.Draft.ApplyPhotoSurface(start, fitted))
+                {
+                    state.Status = "No continuous surface at that point. Try another point or edit the corners.";
+                    return false;
+                }
+                state.Status = "Surface fitted. Drag the round handle to follow the photo.";
+                state.Tool = MockupTool.Corners;
+                RefreshSmartMockupPresentation();
+                return true;
+            }
             var suggested = await Task.Run(() => maps.Suggest(normalized), cancellation.Token);
             if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent ||
                 state.Draft.Current.Receiver != receiver.Id) return false;
@@ -324,6 +360,12 @@ public sealed partial class MainWindow
         if (canvas.IsDragging) return false;
         if (apply)
         {
+            if (state.Tool == MockupTool.PhotoSurface && state.Draft.SurfaceKind != MockupSurfaceKind.PhotoSurface)
+            {
+                state.Status = "Click where the artwork center should sit.";
+                syncMockupProperties?.Invoke();
+                return false;
+            }
             if (!state.Draft.CanApply)
             {
                 state.Status = state.Draft.IsCurrent ? "Choose artwork before applying." : "The document changed. Close this draft and start again.";
@@ -401,13 +443,14 @@ public sealed partial class MainWindow
             CancelSmartMockupAnalysis(state);
             draft.ChooseReceiver(layer.Id);
             state.Status = null;
-            SetMockupTool(state, MockupTool.Corners);
+            SetMockupTool(state, draft.Current.Content != null && MoGeDepth.Available ? MockupTool.PhotoSurface : MockupTool.Corners);
         }, double.NaN);
         photos.Name = "MockupReceivingPhoto";
         photos.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var fit = ActionButton("Place on photo", "MockupFitPhotoSurface", () => SetMockupTool(state, MockupTool.PhotoSurface));
         var plane = ActionButton("Suggest plane", "MockupSuggestPlane", () => SetMockupTool(state, MockupTool.Plane));
         var corners = ActionButton("Edit four corners", "MockupEditCorners", () => SetMockupTool(state, MockupTool.Corners));
-        var categories = Enum.GetValues<MockupSurfaceKind>();
+        var categories = Enum.GetValues<MockupSurfaceKind>().Where(kind => kind != MockupSurfaceKind.PhotoSurface).ToArray();
         var surface = Ui.Combo(categories, draft.SurfaceKind, value => value switch
         {
             MockupSurfaceKind.LinkedPlanes => "Linked faces",
@@ -441,13 +484,48 @@ public sealed partial class MainWindow
         var join = Parameter("Artwork at edge · %", "MockupSurfaceJoin", 50, 10, 90, (s, n) => s with { Join = n / 100 });
         var arc = Parameter("Visible arc · °", "MockupCylinderArc", 145, 25, 178, (s, n) => s with { Arc = n });
         var rim = Parameter("Rim curve · %", "MockupCylinderRim", 7, 0, 24, (s, n) => s.WithRim(draft.Current.Artwork, n / 100));
+        SliderField PhotoPlacementField(string label, string id, double initial, double min, double max, bool size)
+        {
+            SmartMockupDraft.State? start = null;
+            var field = Ui.SliderField(label, initial, min, max, value =>
+            {
+                if (syncing || draft.Current.Shape?.Photo is not { } recipe) return;
+                if (draft.SetPhotoSizeAndAngle(size ? (float)value / 100 : recipe.ManualScale,
+                        size ? recipe.ManualAngle : (float)value, remember: start == null))
+                    RepaintSmartMockup(state, dragging: start != null);
+            }, width: 230);
+            field.Name = id;
+            field.Width = double.NaN;
+            field.ScrubStateChanged += down =>
+            {
+                if (down) start = draft.Current;
+                else if (start is { } original)
+                {
+                    start = null;
+                    draft.Remember(original);
+                    RepaintSmartMockup(state);
+                }
+            };
+            return field;
+        }
+
+        var photoSize = PhotoPlacementField("Artwork size · %", "MockupPhotoSize", 100, 25, 300, size: true);
+        var photoAngle = PhotoPlacementField("Artwork rotation · °", "MockupPhotoAngle", 0, -180, 180, size: false);
         var message = Ui.Label("", Palette.Secondary, 11);
         message.Name = "MockupAnalysisStatus";
         message.TextWrapping = TextWrapping.Wrap;
-        body.Children.Add(photos);
-        Title("Mockup surface");
-        body.Children.AddRange([surface, Pair(plane, corners), join, arc, rim, message,
-            ActionButton("Replace artwork", "MockupReplaceArtwork", () => _ = PickMockupContent(state))]);
+        var replace = ActionButton("Choose artwork…", "MockupReplaceArtwork", () => _ = PickMockupContent(state));
+        var manualControls = new StackPanel { Spacing = 6 };
+        manualControls.Children.AddRange([corners, surface, plane, join, arc, rim]);
+        var manual = new Expander
+        {
+            Name = "MockupManualControls",
+            Header = Locale.T("Manual corrections"),
+            Content = manualControls,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsExpanded = draft.Current.Shape is { Kind: not MockupSurfaceKind.PhotoSurface }
+        };
+        body.Children.AddRange([photos, replace, fit, photoSize, photoAngle, message, manual]);
         Rule();
         Title("Occlusion");
         var hide = ActionButton("Hide with brush", "MockupHide", () => SetMockupTool(state, MockupTool.Hide));
@@ -486,6 +564,12 @@ public sealed partial class MainWindow
             photos.SelectedIndex = Array.FindIndex(receivers, layer => layer.Id == draft.Current.Receiver);
             light.Value = draft.Current.Light * 100;
             surface.SelectedIndex = Array.IndexOf(categories, draft.SurfaceKind);
+            photoSize.IsVisible = photoAngle.IsVisible = draft.Current.Shape?.Photo != null;
+            if (draft.Current.Shape?.Photo is { } placement)
+            {
+                photoSize.Value = placement.ManualScale * 100;
+                photoAngle.Value = placement.ManualAngle;
+            }
             join.IsVisible = draft.SurfaceKind == MockupSurfaceKind.LinkedPlanes;
             arc.IsVisible = rim.IsVisible = draft.SurfaceKind == MockupSurfaceKind.Cylinder;
             if (draft.Current.Shape is { } shape)
@@ -497,7 +581,11 @@ public sealed partial class MainWindow
             corners.Content = new TextBlock { Text = Locale.T(draft.SurfaceKind == MockupSurfaceKind.Flat ? "Edit four corners" : "Edit surface handles"),
                 TextWrapping = TextWrapping.Wrap, TextAlignment = Avalonia.Media.TextAlignment.Center };
             syncing = false;
-            apply.IsEnabled = draft.CanApply;
+            apply.IsEnabled = draft.CanApply && (state.Tool != MockupTool.PhotoSurface ||
+                draft.SurfaceKind == MockupSurfaceKind.PhotoSurface);
+            fit.IsEnabled = draft.Current.Content != null && MoGeDepth.Available;
+            replace.Content = new TextBlock { Text = Locale.T(draft.Current.Content == null ? "Choose artwork…" : "Replace artwork"),
+                TextWrapping = TextWrapping.Wrap, TextAlignment = Avalonia.Media.TextAlignment.Center };
             plane.IsEnabled = draft.SurfaceKind == MockupSurfaceKind.Flat && MoGeDepth.Available;
             hide.IsEnabled = reveal.IsEnabled = draft.Current.Content != null;
             clear.IsEnabled = draft.Current.Cover != null;
@@ -512,8 +600,10 @@ public sealed partial class MainWindow
                     MockupSurfaceKind.LinkedPlanes => "Drag the diamonds onto the shared edge.",
                     MockupSurfaceKind.Cylinder => "Align the round supports with the top and bottom of the cylinder axis.",
                     MockupSurfaceKind.Fabric => "Align the round supports with the folds while keeping the mesh open.",
+                    MockupSurfaceKind.PhotoSurface => "Drag the round handle to follow the photo. The corners stay editable.",
                     _ when !MoGeDepth.Available => "MoGe-2 is unavailable. Adjust the four corners by hand.",
-                    _ => "Drag a square corner or the round move handle."
+                    _ when draft.Current.Content == null => "Choose the artwork to place on the photo.",
+                    _ => "Click where the artwork center should sit."
                 }));
         };
         syncMockupProperties();

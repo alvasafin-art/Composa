@@ -12,7 +12,7 @@ public sealed class SceneDepthDraft
     private readonly Guid? original;
     private readonly int revision;
     private bool sourceFresh = true;
-    private SKBitmap? lightGestureBackdrop;
+    private SKBitmap? depthGestureBackdrop;
 
     public EditorSession Parent { get; }
     public SceneDepthKind Kind { get; }
@@ -90,11 +90,11 @@ public sealed class SceneDepthDraft
         return new(null, snapshot, SKMatrix.Identity, doc.Width, doc.Height, doc.Width, doc.Height, null, revision);
     }
 
-    public bool Adopt(SceneDepthInput input, MoGeMap map)
+    public bool Adopt(SceneDepthInput input, MoGeMap map, SceneDepthCoverage? coverage = null)
     {
         if (!IsCurrent || input.Revision != revision || input.Source != Source) return false;
         var next = SceneDepthEffect.Capture(Kind, Controls, map, Source, input.SourceWidth, input.SourceHeight,
-            input.CanvasWidth, input.CanvasHeight, revision, input.ToDocument);
+            input.CanvasWidth, input.CanvasHeight, revision, input.ToDocument) with { Coverage = coverage };
         // Manual strokes are already in document coordinates. Keep them when refreshing the same canvas.
         if (Effect is { } previous && previous.Registration.CanvasWidth == input.CanvasWidth &&
             previous.Registration.CanvasHeight == input.CanvasHeight)
@@ -122,9 +122,10 @@ public sealed class SceneDepthDraft
                 SceneLightRenderer.Prepare(light);
     }
 
-    public SKBitmap RenderLightGesture(Document preview, RgbProfile profile)
+    public SKBitmap RenderGesture(Document preview, RgbProfile profile)
     {
-        var scale = Math.Min(1f, 496f / Math.Max(preview.Width, preview.Height));
+        var edge = Kind == SceneDepthKind.SceneLight ? 496f : 432f;
+        var scale = Math.Min(1f, edge / Math.Max(preview.Width, preview.Height));
         var width = Math.Max(1, (int)MathF.Round(preview.Width * scale));
         var height = Math.Max(1, (int)MathF.Round(preview.Height * scale));
         var image = Pixels.NewWorkingColor(width, height, ColorDepth.Eight, profile);
@@ -132,24 +133,25 @@ public sealed class SceneDepthDraft
         {
             var view = new RenderView(scale, SKPoint.Empty);
             if (preview.Layers.LastOrDefault() is not { Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal, Clipped: false,
-                    Mask: null, VectorMask: null, Adjustment: null, Visible: true,
-                    SceneDepth: { Kind: SceneDepthKind.SceneLight, InteractiveLight: true } light } layer || !layer.BlendIf.IsIdentity)
+                    Mask: null, VectorMask: null, Visible: true, SceneDepth: { } depth } layer || depth.Kind != Kind ||
+                !layer.BlendIf.IsIdentity || layer.Adjustment is { SamplingMargin: > 0 } || depth.SamplingMargin > 0)
             {
                 DocumentRenderer.Render(preview, image, image.Info.Rect, view);
                 return image;
             }
-            if (lightGestureBackdrop == null)
+            if (depthGestureBackdrop == null)
             {
                 var unlit = preview.Clone();
                 unlit.Layers.RemoveAt(unlit.Layers.Count - 1);
                 var backdrop = Pixels.NewWorkingColor(width, height, preview.WorkingDepth, preview.Profile);
                 try { DocumentRenderer.Render(unlit, backdrop, backdrop.Info.Rect, view); }
                 catch { backdrop.Dispose(); throw; }
-                lightGestureBackdrop = backdrop;
+                depthGestureBackdrop = backdrop;
             }
-            var basis = lightGestureBackdrop;
+            var basis = depthGestureBackdrop;
             using var working = Pixels.Clone(basis);
-            SceneLightRenderer.Apply(light, basis, working, 0, 0, 1 / scale, parallel: true);
+            layer.Adjustment?.Apply(working, working.Info.Rect, 0, 0, 1d / scale, parallel: true);
+            SceneDepthRenderer.Apply(depth, basis, working, 0, 0, 1d / scale, parallel: true);
             Pixels.Invalidate(working);
             using (var canvas = new SKCanvas(image)) canvas.DrawImage(Pixels.ImageOf(working), 0, 0);
             return image;
@@ -159,8 +161,8 @@ public sealed class SceneDepthDraft
 
     public void ReleaseLightGesture()
     {
-        lightGestureBackdrop?.Dispose();
-        lightGestureBackdrop = null;
+        depthGestureBackdrop?.Dispose();
+        depthGestureBackdrop = null;
     }
 
     internal void Commit()
@@ -245,11 +247,21 @@ public sealed class SceneDepthInput
         return MoGeDepth.Stamp(reduced);
     }, cancellation);
 
-    private SKBitmap RenderSource(CancellationToken cancellation)
+    public Task<SceneDepthCoverage> Refine(MoGeMap map, CancellationToken cancellation) => Task.Run(() =>
+    {
+        var (near, far) = SceneDepthEffect.DepthBounds(map);
+        if (pixels != null) return SceneDepthCoverage.Build(pixels, map, near, far, cancellation);
+        var doc = snapshot!;
+        var scale = Math.Min(1, Math.Sqrt(SceneDepthCoverage.MaxPixels / ((double)doc.Width * doc.Height)));
+        using var original = RenderSource(cancellation, scale);
+        return SceneDepthCoverage.Build(original, map, near, far, cancellation);
+    }, cancellation);
+
+    private SKBitmap RenderSource(CancellationToken cancellation, double? resolution = null)
     {
         cancellation.ThrowIfCancellationRequested();
         var doc = snapshot!;
-        var scale = Math.Min(1, (double)MoGeDepth.AnalysisEdge / Math.Max(doc.Width, doc.Height));
+        var scale = resolution ?? Math.Min(1, (double)MoGeDepth.AnalysisEdge / Math.Max(doc.Width, doc.Height));
         var w = Math.Max(1, (int)Math.Round(doc.Width * scale));
         var h = Math.Max(1, (int)Math.Round(doc.Height * scale));
         var small = Pixels.NewWorkingColor(w, h, doc.WorkingDepth, doc.Profile);

@@ -1,10 +1,11 @@
 using System.Text.Json.Serialization;
 using Composa.Editing;
+using Composa.Vision;
 using SkiaSharp;
 
 namespace Composa.Model;
 
-public enum MockupSurfaceKind { Flat, LinkedPlanes, Cylinder, Fabric }
+public enum MockupSurfaceKind { Flat, LinkedPlanes, Cylinder, Fabric, PhotoSurface }
 
 /// <summary>Five independent fabric supports, in document coordinates, between the four outer corners.</summary>
 public sealed record MockupFabricSupports(SKPoint Top, SKPoint Right, SKPoint Bottom, SKPoint Left, SKPoint Center)
@@ -22,9 +23,14 @@ public sealed record MockupFabricSupports(SKPoint Top, SKPoint Right, SKPoint Bo
 
 /// <summary>One continuous artwork UV range across the seam or a curved surface.</summary>
 public sealed record MockupSurfaceDetails(MockupSurfaceKind Kind, SKPoint First, SKPoint Second,
-    float Join = .5f, float Arc = 145, float Rim = .07f, MockupFabricSupports? Fabric = null)
+    float Join = .5f, float Arc = 145, float Rim = .07f, MockupFabricSupports? Fabric = null, PhotoSurfaceMesh? Photo = null)
 {
-    [JsonIgnore] public SKPoint[] ExtraPoints => Kind == MockupSurfaceKind.Fabric ? Fabric?.Points ?? [] : [First, Second];
+    [JsonIgnore] public SKPoint[] ExtraPoints => Kind switch
+    {
+        MockupSurfaceKind.Fabric => Fabric?.Points ?? [],
+        MockupSurfaceKind.PhotoSurface => [],
+        _ => [First, Second]
+    };
 
     public static MockupSurfaceDetails? Create(MockupSurfaceKind kind, MockupQuad quad)
     {
@@ -48,8 +54,12 @@ public sealed record MockupSurfaceDetails(MockupSurfaceKind Kind, SKPoint First,
         return this with { Rim = rim, First = First + offset, Second = Second + offset };
     }
 
-    internal MockupSurfaceDetails Map(Func<SKPoint, SKPoint> map) => Kind == MockupSurfaceKind.Fabric
-        ? this with { Fabric = Fabric?.Map(map) } : this with { First = map(First), Second = map(Second) };
+    internal MockupSurfaceDetails Map(Func<SKPoint, SKPoint> map) => Kind switch
+    {
+        MockupSurfaceKind.Fabric => this with { Fabric = Fabric?.Map(map) },
+        MockupSurfaceKind.PhotoSurface => this with { Photo = Photo?.MovePoints(map) },
+        _ => this with { First = map(First), Second = map(Second) }
+    };
 
     internal MockupSurfaceDetails WithPoint(int index, SKPoint point) => Kind == MockupSurfaceKind.Fabric
         ? this with { Fabric = Fabric!.With(index, point) } : index == 0 ? this with { First = point } : this with { Second = point };
@@ -62,4 +72,5 @@ public sealed record SmartMockupSettings(Guid Receiver, MockupQuad Surface, doub
 {
     public MockupQuad? Artwork { get; init; }
     public MockupSurfaceDetails? Shape { get; init; }
+    [JsonIgnore] public MoGeMap? PhotoDepth { get; init; }
 }
