@@ -60,6 +60,26 @@ public sealed partial class SceneDepthCoverage
         }
     }
 
+    internal static float[] RangeResponse(SceneDepthControls controls)
+    {
+        var response = new float[Missing + 1];
+        for (uint code = 0; code <= Missing; code++)
+            response[code] = SceneDepthSampler.Range(Sample.RangeDepth(Decode(code)), controls);
+        return response;
+    }
+
+    internal float RangeAt(float x, float y, float[] response, float smoothing)
+    {
+        if (!(x >= 0 && y >= 0 && x < Width && y < Height)) return 0;
+        var index = (int)y * Width + (int)x;
+        var packed = samples[index];
+        var near = packed & Missing;
+        var far = (packed >> 12) & Missing;
+        if (near == far) return response[near];
+        var front = Foreground(index, smoothing);
+        return response[near] * front + response[far] * (1 - front);
+    }
+
     private float Foreground(int index, float smoothing)
     {
         var raw = (samples[index] >> 24) * (1f / 255);

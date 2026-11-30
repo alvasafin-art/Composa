@@ -1,4 +1,5 @@
 using Composa.ColorManagement;
+using Composa.Filters;
 using Composa.Model;
 using Composa.Rendering;
 using Composa.Vision;
@@ -13,6 +14,7 @@ public sealed class SceneDepthDraft
     private readonly int revision;
     private bool sourceFresh = true;
     private SKBitmap? depthGestureBackdrop;
+    private (Adjustment Settings, SKBitmap Pixels)? depthGestureGrade;
 
     public EditorSession Parent { get; }
     public SceneDepthKind Kind { get; }
@@ -149,9 +151,30 @@ public sealed class SceneDepthDraft
                 depthGestureBackdrop = backdrop;
             }
             var basis = depthGestureBackdrop;
-            using var working = Pixels.Clone(basis);
-            layer.Adjustment?.Apply(working, working.Info.Rect, 0, 0, 1d / scale, parallel: true);
-            SceneDepthRenderer.Apply(depth, basis, working, 0, 0, 1d / scale, parallel: true);
+            var step = 1d / scale;
+            var range = step > 1.35 && depth.Kind == SceneDepthKind.RangeMask && depth.Coverage is { IsCurrent: true }
+                && depth.Sampler().HasCoverage && layer.Adjustment != null;
+            using var working = range ? Pixels.NewLike(basis) : Pixels.Clone(basis);
+            if (range)
+            {
+                // The range and brush change during the gesture; the underlying
+                // adjustment result is unchanged and can be reused.
+                var settings = layer.Adjustment!;
+                if (depthGestureGrade is not { } cached || !ReferenceEquals(cached.Settings, settings))
+                {
+                    var graded = Pixels.Clone(basis);
+                    try { settings.Apply(graded, graded.Info.Rect, 0, 0, step, parallel: true); }
+                    catch { graded.Dispose(); throw; }
+                    depthGestureGrade?.Pixels.Dispose();
+                    depthGestureGrade = (settings, graded);
+                }
+                SceneDepthRenderer.ApplyRangeGesture(depth, basis, depthGestureGrade.Value.Pixels, working, step);
+            }
+            else
+            {
+                layer.Adjustment?.Apply(working, working.Info.Rect, 0, 0, step, parallel: true);
+                SceneDepthRenderer.Apply(depth, basis, working, 0, 0, step, parallel: true);
+            }
             Pixels.Invalidate(working);
             using (var canvas = new SKCanvas(image)) canvas.DrawImage(Pixels.ImageOf(working), 0, 0);
             return image;
@@ -163,6 +186,8 @@ public sealed class SceneDepthDraft
     {
         depthGestureBackdrop?.Dispose();
         depthGestureBackdrop = null;
+        depthGestureGrade?.Pixels.Dispose();
+        depthGestureGrade = null;
     }
 
     internal void Commit()

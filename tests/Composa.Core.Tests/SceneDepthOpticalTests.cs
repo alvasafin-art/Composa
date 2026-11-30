@@ -116,5 +116,54 @@ public sealed class SceneDepthOpticalTests
         static float Decode(float value) => value <= .04045f ? value / 12.92f : MathF.Pow((value + .055f) / 1.055f, 2.4f);
         static PixelValue Color(Vector3 value) => new(Encode(value.X), Encode(value.Y), Encode(value.Z), 1);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(.86)]
+    [InlineData(1)]
+    public void Gesture_range_reuses_the_same_four_optical_samples_and_brush(double smoothing)
+    {
+        const int width = 180, height = 120, step = 3;
+        var profile = Composa.ColorManagement.RgbProfile.DisplayP3;
+        using var source = Pixels.NewWorkingColor(width, height, ColorDepth.Sixteen, profile);
+        var colors = new PixelBuffer(source);
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var t = Math.Clamp((x - 59.25f - .13f * y) / 2.3f, 0, 1);
+            var a = y < 8 ? .27f : 1;
+            colors.Write(x, y, new PixelValue(a * (.46f - .29f * t), a * (.31f - .19f * t), a * (.08f + .32f * t), a));
+        }
+        Pixels.Invalidate(source);
+        var depths = new float[30*20];
+        for (var y = 0; y < 20; y++)
+        for (var x = 0; x < 30; x++)
+            depths[y*30 + x] = (x + .5f)*6 < 60 + .13f * (y + .5f)*6 ? 2 : 9;
+        var map = new MoGeMap(30, 20, 30, depths, new float[depths.Length*3]);
+        var controls = new SceneDepthControls { Near = .17, Far = 1, Feather = .11, EdgeSmoothing = smoothing };
+        var depth = SceneDepthEffect.Capture(SceneDepthKind.RangeMask, controls, map, null, width, height,
+            width, height, 0, SKMatrix.Identity) with { Coverage = SceneDepthCoverage.Build(source, map, 2, 9, CancellationToken.None) };
+        depth = depth.Paint(new SKPoint(55, 39), new SKPoint(67, 65), 9, true);
+        using var backdrop = Pixels.NewWorkingColor(width / step, height / step, ColorDepth.Sixteen, profile);
+        using (var canvas = new SKCanvas(backdrop))
+            canvas.DrawImage(Pixels.ImageOf(source), SKRect.Create(backdrop.Width, backdrop.Height), new SKSamplingOptions(SKFilterMode.Linear));
+        using var grade = Pixels.Clone(backdrop);
+        new ExposureAdjustment { Exposure = .78 }.Apply(grade, grade.Info.Rect, 0, 0, step, parallel: false);
+        using var expected = Pixels.Clone(grade);
+        SceneDepthRenderer.Apply(depth, backdrop, expected, 0, 0, step, parallel: false);
+        using var gesture = Pixels.NewLike(backdrop);
+        SceneDepthRenderer.ApplyRangeGesture(depth, backdrop, grade, gesture, step);
+        var aPixels = new PixelBuffer(expected);
+        var bPixels = new PixelBuffer(gesture);
+        for (var y = 0; y < gesture.Height; y++)
+        for (var x = 0; x < gesture.Width; x++)
+        {
+            var a = aPixels.Read(x, y);
+            var b = bPixels.Read(x, y);
+            Assert.InRange(Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B), 0, .00001);
+            Assert.Equal(a.A,b.A);
+        }
+    }
+
 }
 

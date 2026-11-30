@@ -148,6 +148,29 @@ internal static class SceneDepthRenderer
         }
     }
 
+    internal static void ApplyRangeGesture(SceneDepthEffect effect, SKBitmap backdrop, SKBitmap adjusted,
+        SKBitmap output, double step)
+    {
+        var sampler = effect.Sampler();
+        var input = new PixelBuffer(backdrop);
+        var graded = new PixelBuffer(adjusted);
+        var pixels = new PixelBuffer(output);
+        var response = SceneDepthCoverage.RangeResponse(effect.Controls);
+        var offset = (float)(step * .25);
+        Rows(input.Height, true, y =>
+        {
+            var dy = (float)((y + .5) * step);
+            for (var x = 0; x < input.Width; x++)
+            {
+                var value = input.Read(x, y);
+                if (value.A <= 0) { pixels.Write(x, y, value); continue; }
+                var dx = (float)((x + .5) * step);
+                var weight = sampler.WithBrush(dx, dy, sampler.RangeGesture(dx, dy, offset, response));
+                pixels.Write(x, y, weight <= 0 ? value : Mix(value, graded.Read(x, y), weight));
+            }
+        });
+    }
+
     private static PixelValue Mix(PixelValue p, PixelValue q, float weight) =>
         new(p.R + (q.R - p.R) * weight, p.G + (q.G - p.G) * weight, p.B + (q.B - p.B) * weight, p.A);
 

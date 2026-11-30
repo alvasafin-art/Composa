@@ -157,6 +157,22 @@ internal readonly struct SceneDepthSampler
         return effect.Coverage!.Evaluate(pixel.X, pixel.Y, response, (float)effect.Controls.EdgeSmoothing, interpolate, splitColor);
     }
 
+    public float RangeGesture(float x, float y, float offset, float[] response)
+    {
+        var coverage = effect.Coverage!;
+        var smoothing = (float)effect.Controls.EdgeSmoothing;
+        return .25f * (Read(x - offset, y - offset, coverage, toCoverage, response, smoothing) +
+            Read(x + offset, y - offset, coverage, toCoverage, response, smoothing) +
+            Read(x - offset, y + offset, coverage, toCoverage, response, smoothing) +
+            Read(x + offset, y + offset, coverage, toCoverage, response, smoothing));
+
+        static float Read(float x, float y, SceneDepthCoverage coverage, SKMatrix transform, float[] response, float smoothing)
+        {
+            var p = transform.MapPoint(x, y);
+            return coverage.RangeAt(p.X, p.Y, response, smoothing);
+        }
+    }
+
     public SceneDepthCoverage.Sample Layers(float x, float y)
     {
         if (HasCoverage && effect.Coverage is { } coverage)
