@@ -1,0 +1,1627 @@
+{
+  "shore": {
+    "controls": {
+      "FogStart": 0.12,
+      "Density": 1.05,
+      "FogColor": "C6D5E7"
+    },
+    "region": "roof",
+    "representative": "rgb-box-guard",
+    "rgb_dimension": [
+      1200,
+      1271
+    ],
+    "depth_range_metres": [
+      3.000903367996216,
+      223.30384826660156
+    ],
+    "groups": {
+      "sky": {
+        "centres": [
+          [
+            148,
+            405
+          ],
+          [
+            625,
+            268
+          ],
+          [
+            726,
+            400
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 0.0,
+          "raw_depth_metres_median": null,
+          "raw_depth_normalized_median": null,
+          "sky_fraction": 1.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "forest": {
+        "centres": [
+          [
+            310,
+            566
+          ],
+          [
+            510,
+            577
+          ],
+          [
+            598,
+            581
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 239.6233673095703,
+          "raw_depth_normalized_median": 1.0,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              127.90666961669922,
+              130.24000549316406,
+              130.18666076660156
+            ],
+            "B_delta_rgb": [
+              127.90666961669922,
+              130.24000549316406,
+              130.18666076660156
+            ],
+            "A_delta_y": 129.7400665283203,
+            "B_delta_y": 129.7400665283203,
+            "A_fog_opacity": 0.9889795208922489,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              108.4800033569336,
+              104.62666320800781,
+              99.78666687011719
+            ],
+            "B_delta_rgb": [
+              108.4800033569336,
+              104.62666320800781,
+              99.78666687011719
+            ],
+            "A_delta_y": 105.096435546875,
+            "B_delta_y": 105.096435546875,
+            "A_fog_opacity": 0.6030718511741175,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "roof": {
+        "centres": [
+          [
+            1007,
+            470
+          ],
+          [
+            1022,
+            516
+          ],
+          [
+            1010,
+            531
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 45.008358001708984,
+          "raw_depth_normalized_median": 0.1906803995370865,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 1.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              26.8799991607666,
+              37.20000076293945,
+              28.8799991607666
+            ],
+            "B_delta_rgb": [
+              26.8799991607666,
+              37.20000076293945,
+              28.8799991607666
+            ],
+            "A_delta_y": 34.4052619934082,
+            "B_delta_y": 34.4052619934082,
+            "A_fog_opacity": 0.42137524578606567,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              7.186666488647461,
+              8.973333358764648,
+              6.400000095367432
+            ],
+            "B_delta_rgb": [
+              7.186666488647461,
+              8.973333358764648,
+              6.400000095367432
+            ],
+            "A_delta_y": 8.407694816589355,
+            "B_delta_y": 8.407694816589355,
+            "A_fog_opacity": 0.07248095209051751,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "rocks": {
+        "centres": [
+          [
+            1098,
+            716
+          ],
+          [
+            750,
+            704
+          ],
+          [
+            233,
+            675
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 28.180368423461914,
+          "raw_depth_normalized_median": 0.11429472267627716,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              21.106666564941406,
+              19.85333251953125,
+              16.46666717529297
+            ],
+            "B_delta_rgb": [
+              21.106666564941406,
+              19.85333251953125,
+              16.46666717529297
+            ],
+            "A_delta_y": 19.875274658203125,
+            "B_delta_y": 19.875274658203125,
+            "A_fog_opacity": 0.19912600548692752,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              3.3466665744781494,
+              2.2933332920074463,
+              0.3333333432674408
+            ],
+            "B_delta_rgb": [
+              3.3466665744781494,
+              2.2933332920074463,
+              0.3333333432674408
+            ],
+            "A_delta_y": 2.3757598400115967,
+            "B_delta_y": 2.3757598400115967,
+            "A_fog_opacity": 0.02700187733782084,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      }
+    },
+    "base_crop_jumps": 37,
+    "variants": {
+      "rgb-auto-guard": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 37
+      },
+      "rgb-auto-optical": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 37
+      },
+      "rgb-auto-raw": {
+        "changed_pixels": 5,
+        "crop_changed_pixels": 5,
+        "crop_peak_rgb8": 1.0,
+        "crop_mean_rgb8": 1.1661807548080105e-05,
+        "crop_jumps": 37
+      },
+      "rgb-box-guard": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 37
+      },
+      "rgb-box-optical": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 37
+      },
+      "rgb-box-raw": {
+        "changed_pixels": 54,
+        "crop_changed_pixels": 54,
+        "crop_peak_rgb8": 2.0,
+        "crop_mean_rgb8": 0.0001347586658084765,
+        "crop_jumps": 37
+      },
+      "rgb-click-guard": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 37
+      },
+      "rgb-click-optical": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 37
+      },
+      "rgb-click-raw": {
+        "changed_pixels": 63,
+        "crop_changed_pixels": 63,
+        "crop_peak_rgb8": 2.0,
+        "crop_mean_rgb8": 0.00018011014617513865,
+        "crop_jumps": 37
+      }
+    }
+  },
+  "kitchen": {
+    "controls": {
+      "FogStart": 0.12,
+      "Density": 1.05,
+      "FogColor": "C6D5E7"
+    },
+    "region": "chairs",
+    "representative": "rgb-box-guard",
+    "rgb_dimension": [
+      736,
+      1077
+    ],
+    "depth_range_metres": [
+      1.878601312637329,
+      7.000704765319824
+    ],
+    "groups": {
+      "chair": {
+        "centres": [
+          [
+            222,
+            657
+          ],
+          [
+            231,
+            660
+          ],
+          [
+            249,
+            662
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 3.462324619293213,
+          "raw_depth_normalized_median": 0.3091939091682434,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 1.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              27.786666870117188,
+              74.4000015258789,
+              118.12000274658203
+            ],
+            "B_delta_rgb": [
+              27.786666870117188,
+              74.4000015258789,
+              118.12000274658203
+            ],
+            "A_delta_y": 67.64659881591797,
+            "B_delta_y": 67.64659881591797,
+            "A_fog_opacity": 0.6796415271976869,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              12.386666297912598,
+              29.81333351135254,
+              50.813331604003906
+            ],
+            "B_delta_rgb": [
+              12.386666297912598,
+              29.81333351135254,
+              50.813331604003906
+            ],
+            "A_delta_y": 27.62462615966797,
+            "B_delta_y": 27.62462615966797,
+            "A_fog_opacity": 0.18309758139163884,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "rods": {
+        "centres": [
+          [
+            162,
+            615
+          ],
+          [
+            186,
+            613
+          ],
+          [
+            209,
+            610
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 3.8668320178985596,
+          "raw_depth_normalized_median": 0.3881668150424957,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.6312156915664673
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              29.18666648864746,
+              79.13333129882812,
+              128.81333923339844
+            ],
+            "B_delta_rgb": [
+              29.053333282470703,
+              78.6933364868164,
+              128.25332641601562
+            ],
+            "A_delta_y": 72.10157012939453,
+            "B_delta_y": 71.71810150146484,
+            "A_fog_opacity": 0.7445074073401561,
+            "B_vs_A_rgb8_peak": 4.0,
+            "changed_pixels": 31
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              14.65333366394043,
+              35.90666580200195,
+              64.01333618164062
+            ],
+            "B_delta_rgb": [
+              14.520000457763672,
+              35.49333190917969,
+              63.3466682434082
+            ],
+            "A_delta_y": 33.41751480102539,
+            "B_delta_y": 33.045413970947266,
+            "A_fog_opacity": 0.2251725074704242,
+            "B_vs_A_rgb8_peak": 4.0,
+            "changed_pixels": 32
+          }
+        }
+      },
+      "openings": {
+        "centres": [
+          [
+            174,
+            613
+          ],
+          [
+            198,
+            613
+          ],
+          [
+            220,
+            609
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 3.880040168762207,
+          "raw_depth_normalized_median": 0.39074549078941345,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.29678431153297424
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              20.1200008392334,
+              58.86666488647461,
+              96.5199966430664
+            ],
+            "B_delta_rgb": [
+              20.106666564941406,
+              58.86666488647461,
+              96.586669921875
+            ],
+            "A_delta_y": 53.34769821166992,
+            "B_delta_y": 53.34967803955078,
+            "A_fog_opacity": 0.7607660200179652,
+            "B_vs_A_rgb8_peak": 1.0,
+            "changed_pixels": 9
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              11.479999542236328,
+              26.68000030517578,
+              45.54666519165039
+            ],
+            "B_delta_rgb": [
+              11.493332862854004,
+              26.719999313354492,
+              45.560001373291016
+            ],
+            "A_delta_y": 24.810653686523438,
+            "B_delta_y": 24.843059539794922,
+            "A_fog_opacity": 0.2353529432120004,
+            "B_vs_A_rgb8_peak": 1.0,
+            "changed_pixels": 13
+          }
+        }
+      },
+      "wall": {
+        "centres": [
+          [
+            479,
+            382
+          ],
+          [
+            649,
+            443
+          ],
+          [
+            522,
+            323
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 6.02091646194458,
+          "raw_depth_normalized_median": 0.8087136149406433,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              -3.8533332347869873,
+              53.426666259765625,
+              105.21333312988281
+            ],
+            "B_delta_rgb": [
+              -3.8533332347869873,
+              53.426666259765625,
+              105.21333312988281
+            ],
+            "A_delta_y": 44.98793411254883,
+            "B_delta_y": 44.98793411254883,
+            "A_fog_opacity": 0.9741367800676815,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              7.360000133514404,
+              39.9466667175293,
+              73.36000061035156
+            ],
+            "B_delta_rgb": [
+              7.360000133514404,
+              39.9466667175293,
+              73.36000061035156
+            ],
+            "A_delta_y": 35.431182861328125,
+            "B_delta_y": 35.431182861328125,
+            "A_fog_opacity": 0.5296454568479797,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "lamps": {
+        "centres": [
+          [
+            280,
+            312
+          ],
+          [
+            200,
+            342
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 4.647052764892578,
+          "raw_depth_normalized_median": 0.5404911041259766,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              -43.7599983215332,
+              -6.880000114440918,
+              57.70000076293945
+            ],
+            "B_delta_rgb": [
+              -43.7599983215332,
+              -6.880000114440918,
+              57.70000076293945
+            ],
+            "A_delta_y": -10.058011054992676,
+            "B_delta_y": -10.058011054992676,
+            "A_fog_opacity": 0.9140428857173002,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              -11.0,
+              2.440000057220459,
+              34.02000045776367
+            ],
+            "B_delta_rgb": [
+              -11.0,
+              2.440000057220459,
+              34.02000045776367
+            ],
+            "A_delta_y": 1.86273193359375,
+            "B_delta_y": 1.86273193359375,
+            "A_fog_opacity": 0.39071618735629093,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      }
+    },
+    "base_crop_jumps": 4,
+    "variants": {
+      "rgb-auto-guard": {
+        "changed_pixels": 278,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 4
+      },
+      "rgb-auto-optical": {
+        "changed_pixels": 241,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 4
+      },
+      "rgb-auto-raw": {
+        "changed_pixels": 3131,
+        "crop_changed_pixels": 230,
+        "crop_peak_rgb8": 3.0,
+        "crop_mean_rgb8": 0.0017826887778937817,
+        "crop_jumps": 4
+      },
+      "rgb-box-guard": {
+        "changed_pixels": 5047,
+        "crop_changed_pixels": 5047,
+        "crop_peak_rgb8": 12.0,
+        "crop_mean_rgb8": 0.03503990173339844,
+        "crop_jumps": 4
+      },
+      "rgb-box-optical": {
+        "changed_pixels": 4362,
+        "crop_changed_pixels": 4362,
+        "crop_peak_rgb8": 12.0,
+        "crop_mean_rgb8": 0.031985267996788025,
+        "crop_jumps": 4
+      },
+      "rgb-box-raw": {
+        "changed_pixels": 15654,
+        "crop_changed_pixels": 15654,
+        "crop_peak_rgb8": 16.0,
+        "crop_mean_rgb8": 0.15985020995140076,
+        "crop_jumps": 22
+      },
+      "rgb-click-guard": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 4
+      },
+      "rgb-click-optical": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 4
+      },
+      "rgb-click-raw": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 4
+      }
+    }
+  },
+  "cow": {
+    "controls": {
+      "FogStart": 0.12,
+      "Density": 1.05,
+      "FogColor": "C6D5E7"
+    },
+    "region": "fur",
+    "representative": "rgb-box-guard",
+    "rgb_dimension": [
+      640,
+      960
+    ],
+    "depth_range_metres": [
+      3.8159899711608887,
+      18.2027530670166
+    ],
+    "groups": {
+      "animal": {
+        "centres": [
+          [
+            343,
+            479
+          ],
+          [
+            334,
+            590
+          ],
+          [
+            359,
+            646
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 5.105187892913818,
+          "raw_depth_normalized_median": 0.0896100103855133,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 1.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              1.9199999570846558,
+              8.479999542236328,
+              22.31999969482422
+            ],
+            "B_delta_rgb": [
+              1.9199999570846558,
+              8.479999542236328,
+              22.31999969482422
+            ],
+            "A_delta_y": 8.08459186553955,
+            "B_delta_y": 8.08459186553955,
+            "A_fog_opacity": 0.031977008795782996,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "furEdge": {
+        "centres": [
+          [
+            540,
+            522
+          ],
+          [
+            554,
+            547
+          ],
+          [
+            547,
+            576
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 6.48090934753418,
+          "raw_depth_normalized_median": 0.18523412942886353,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.6061699986457825
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              18.986665725708008,
+              50.21333312988281,
+              103.36000061035156
+            ],
+            "B_delta_rgb": [
+              19.626667022705078,
+              50.9466667175293,
+              104.2933349609375
+            ],
+            "A_delta_y": 47.4117317199707,
+            "B_delta_y": 48.1396598815918,
+            "A_fog_opacity": 0.5091447891985377,
+            "B_vs_A_rgb8_peak": 7.0,
+            "changed_pixels": 20
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              10.58666706085205,
+              19.8266658782959,
+              42.21333312988281
+            ],
+            "B_delta_rgb": [
+              11.359999656677246,
+              20.920000076293945,
+              43.91999816894531
+            ],
+            "A_delta_y": 19.478561401367188,
+            "B_delta_y": 20.548145294189453,
+            "A_fog_opacity": 0.12331880622259805,
+            "B_vs_A_rgb8_peak": 12.0,
+            "changed_pixels": 19
+          }
+        }
+      },
+      "forest": {
+        "centres": [
+          [
+            470,
+            243
+          ],
+          [
+            510,
+            306
+          ],
+          [
+            570,
+            334
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 16.803447723388672,
+          "raw_depth_normalized_median": 0.9027366042137146,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              131.4933319091797,
+              148.3333282470703,
+              206.93333435058594
+            ],
+            "B_delta_rgb": [
+              131.4933319091797,
+              148.3333282470703,
+              206.93333435058594
+            ],
+            "A_delta_y": 148.98406982421875,
+            "B_delta_y": 148.98406982421875,
+            "A_fog_opacity": 0.9820115944076268,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              106.8133316040039,
+              116.17333221435547,
+              164.53334045410156
+            ],
+            "B_delta_rgb": [
+              106.8133316040039,
+              116.17333221435547,
+              164.53334045410156
+            ],
+            "A_delta_y": 117.67498779296875,
+            "B_delta_y": 117.67498779296875,
+            "A_fog_opacity": 0.5591525553206796,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      }
+    },
+    "base_crop_jumps": 670,
+    "variants": {
+      "rgb-auto-guard": {
+        "changed_pixels": 8819,
+        "crop_changed_pixels": 1540,
+        "crop_peak_rgb8": 101.0,
+        "crop_mean_rgb8": 0.08330120146274567,
+        "crop_jumps": 638
+      },
+      "rgb-auto-optical": {
+        "changed_pixels": 7982,
+        "crop_changed_pixels": 1502,
+        "crop_peak_rgb8": 101.0,
+        "crop_mean_rgb8": 0.08246184885501862,
+        "crop_jumps": 639
+      },
+      "rgb-auto-raw": {
+        "changed_pixels": 18323,
+        "crop_changed_pixels": 4092,
+        "crop_peak_rgb8": 124.0,
+        "crop_mean_rgb8": 0.5926345586776733,
+        "crop_jumps": 566
+      },
+      "rgb-box-guard": {
+        "changed_pixels": 9709,
+        "crop_changed_pixels": 1776,
+        "crop_peak_rgb8": 114.0,
+        "crop_mean_rgb8": 0.11512048542499542,
+        "crop_jumps": 627
+      },
+      "rgb-box-optical": {
+        "changed_pixels": 8807,
+        "crop_changed_pixels": 1737,
+        "crop_peak_rgb8": 114.0,
+        "crop_mean_rgb8": 0.1142449826002121,
+        "crop_jumps": 629
+      },
+      "rgb-box-raw": {
+        "changed_pixels": 19366,
+        "crop_changed_pixels": 4076,
+        "crop_peak_rgb8": 125.0,
+        "crop_mean_rgb8": 0.4868755042552948,
+        "crop_jumps": 554
+      },
+      "rgb-click-guard": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 670
+      },
+      "rgb-click-optical": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 670
+      },
+      "rgb-click-raw": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 670
+      }
+    }
+  },
+  "tram": {
+    "controls": {
+      "FogStart": 0.12,
+      "Density": 1.05,
+      "FogColor": "C6D5E7"
+    },
+    "region": "tram",
+    "representative": "rgb-auto-optical",
+    "rgb_dimension": [
+      736,
+      1104
+    ],
+    "depth_range_metres": [
+      6.76894474029541,
+      230.12203979492188
+    ],
+    "groups": {
+      "sky": {
+        "centres": [
+          [
+            140,
+            219
+          ],
+          [
+            300,
+            237
+          ],
+          [
+            578,
+            295
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 0.0,
+          "raw_depth_metres_median": null,
+          "raw_depth_normalized_median": null,
+          "sky_fraction": 1.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "bridge": {
+        "centres": [
+          [
+            551,
+            471
+          ],
+          [
+            615,
+            459
+          ],
+          [
+            686,
+            444
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 0.49333333333333335,
+          "raw_depth_metres_median": 89.03358459472656,
+          "raw_depth_normalized_median": 0.36831656098365784,
+          "sky_fraction": 0.4974117577075958,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              52.13333511352539,
+              50.06666564941406,
+              48.413333892822266
+            ],
+            "B_delta_rgb": [
+              52.13333511352539,
+              50.06666564941406,
+              48.413333892822266
+            ],
+            "A_delta_y": 50.38667297363281,
+            "B_delta_y": 50.38667297363281,
+            "A_fog_opacity": 0.378120532102645,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              26.933332443237305,
+              23.479999542236328,
+              21.0
+            ],
+            "B_delta_rgb": [
+              26.933332443237305,
+              23.479999542236328,
+              21.0
+            ],
+            "A_delta_y": 24.03512191772461,
+            "B_delta_y": 24.03512191772461,
+            "A_fog_opacity": 0.11398078708953373,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "tram": {
+        "centres": [
+          [
+            323,
+            815
+          ],
+          [
+            309,
+            867
+          ],
+          [
+            263,
+            812
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 9.719840049743652,
+          "raw_depth_normalized_median": 0.013211795128881931,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 1.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "embankment": {
+        "centres": [
+          [
+            641,
+            558
+          ],
+          [
+            662,
+            712
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 131.8828582763672,
+          "raw_depth_normalized_median": 0.5601620078086853,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              86.91999816894531,
+              88.91999816894531,
+              93.41999816894531
+            ],
+            "B_delta_rgb": [
+              86.91999816894531,
+              88.91999816894531,
+              93.41999816894531
+            ],
+            "A_delta_y": 88.81970977783203,
+            "B_delta_y": 88.81970977783203,
+            "A_fog_opacity": 0.8793297595840659,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              59.720001220703125,
+              56.20000076293945,
+              54.97999954223633
+            ],
+            "B_delta_rgb": [
+              59.720001220703125,
+              56.20000076293945,
+              54.97999954223633
+            ],
+            "A_delta_y": 56.86027526855469,
+            "B_delta_y": 56.86027526855469,
+            "A_fog_opacity": 0.36857602441494214,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      }
+    },
+    "base_crop_jumps": 127,
+    "variants": {
+      "rgb-auto-guard": {
+        "changed_pixels": 2582,
+        "crop_changed_pixels": 2582,
+        "crop_peak_rgb8": 62.0,
+        "crop_mean_rgb8": 0.032486043870449066,
+        "crop_jumps": 140
+      },
+      "rgb-auto-optical": {
+        "changed_pixels": 2355,
+        "crop_changed_pixels": 2355,
+        "crop_peak_rgb8": 62.0,
+        "crop_mean_rgb8": 0.02776467241346836,
+        "crop_jumps": 136
+      },
+      "rgb-auto-raw": {
+        "changed_pixels": 4181,
+        "crop_changed_pixels": 4181,
+        "crop_peak_rgb8": 94.0,
+        "crop_mean_rgb8": 0.14015524089336395,
+        "crop_jumps": 175
+      },
+      "rgb-box-guard": {
+        "changed_pixels": 3237,
+        "crop_changed_pixels": 3234,
+        "crop_peak_rgb8": 66.0,
+        "crop_mean_rgb8": 0.04456141218543053,
+        "crop_jumps": 138
+      },
+      "rgb-box-optical": {
+        "changed_pixels": 2962,
+        "crop_changed_pixels": 2961,
+        "crop_peak_rgb8": 66.0,
+        "crop_mean_rgb8": 0.03891608491539955,
+        "crop_jumps": 138
+      },
+      "rgb-box-raw": {
+        "changed_pixels": 5431,
+        "crop_changed_pixels": 5239,
+        "crop_peak_rgb8": 128.0,
+        "crop_mean_rgb8": 0.17445971071720123,
+        "crop_jumps": 176
+      },
+      "rgb-click-guard": {
+        "changed_pixels": 3257,
+        "crop_changed_pixels": 3253,
+        "crop_peak_rgb8": 61.0,
+        "crop_mean_rgb8": 0.0454198457300663,
+        "crop_jumps": 140
+      },
+      "rgb-click-optical": {
+        "changed_pixels": 2982,
+        "crop_changed_pixels": 2980,
+        "crop_peak_rgb8": 61.0,
+        "crop_mean_rgb8": 0.03924208879470825,
+        "crop_jumps": 140
+      },
+      "rgb-click-raw": {
+        "changed_pixels": 5373,
+        "crop_changed_pixels": 5188,
+        "crop_peak_rgb8": 128.0,
+        "crop_mean_rgb8": 0.17113739252090454,
+        "crop_jumps": 157
+      }
+    }
+  },
+  "bear": {
+    "controls": {
+      "FogStart": 0.12,
+      "Density": 1.05,
+      "FogColor": "C6D5E7"
+    },
+    "region": "crown",
+    "representative": "rgb-click-guard",
+    "rgb_dimension": [
+      2528,
+      1696
+    ],
+    "depth_range_metres": [
+      3.996029853820801,
+      1309.8944091796875
+    ],
+    "groups": {
+      "crown": {
+        "centres": [
+          [
+            587,
+            700
+          ],
+          [
+            613,
+            793
+          ],
+          [
+            628,
+            673
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 40.61753463745117,
+          "raw_depth_normalized_median": 0.028043150901794434,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.9941961765289307
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              0.4399999976158142,
+              0.4533333480358124,
+              0.653333306312561
+            ],
+            "B_delta_rgb": [
+              0.4399999976158142,
+              0.4533333480358124,
+              0.653333306312561
+            ],
+            "A_delta_y": 0.4649386703968048,
+            "B_delta_y": 0.4649386703968048,
+            "A_fog_opacity": 0.0009991880530633036,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              0.09333333373069763,
+              0.09333333373069763,
+              0.13333334028720856
+            ],
+            "B_delta_rgb": [
+              0.09333333373069763,
+              0.09333333373069763,
+              0.13333334028720856
+            ],
+            "A_delta_y": 0.09622133523225784,
+            "B_delta_y": 0.09622133523225784,
+            "A_fog_opacity": 0.00015261003507524798,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "pockets": {
+        "centres": [
+          [
+            638,
+            695
+          ],
+          [
+            603,
+            744
+          ],
+          [
+            635,
+            802
+          ],
+          [
+            622,
+            754
+          ],
+          [
+            611,
+            641
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 41.120426177978516,
+          "raw_depth_normalized_median": 0.02842824161052704,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.7253332734107971
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              66.39199829101562,
+              61.69599914550781,
+              60.04800033569336
+            ],
+            "B_delta_rgb": [
+              62.0880012512207,
+              57.19200134277344,
+              55.3120002746582
+            ],
+            "A_delta_y": 62.57538604736328,
+            "B_delta_y": 58.09714889526367,
+            "A_fog_opacity": 0.21414195842400147,
+            "B_vs_A_rgb8_peak": 33.0,
+            "changed_pixels": 49
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              12.991999626159668,
+              9.760000228881836,
+              8.232000350952148
+            ],
+            "B_delta_rgb": [
+              10.696000099182129,
+              7.800000190734863,
+              6.271999835968018
+            ],
+            "A_delta_y": 10.336801528930664,
+            "B_delta_y": 8.305367469787598,
+            "A_fog_opacity": 0.020203953130258485,
+            "B_vs_A_rgb8_peak": 22.0,
+            "changed_pixels": 24
+          }
+        }
+      },
+      "forest": {
+        "centres": [
+          [
+            687,
+            698
+          ],
+          [
+            757,
+            625
+          ],
+          [
+            772,
+            726
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 1.0,
+          "raw_depth_metres_median": 219.04025268554688,
+          "raw_depth_normalized_median": 0.16467148065567017,
+          "sky_fraction": 0.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.00010457517055328935
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              92.46666717529297,
+              81.16000366210938,
+              79.4000015258789
+            ],
+            "B_delta_rgb": [
+              92.46666717529297,
+              81.16000366210938,
+              79.4000015258789
+            ],
+            "A_delta_y": 83.43672180175781,
+            "B_delta_y": 83.43672180175781,
+            "A_fog_opacity": 0.3326027163696584,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              31.773332595825195,
+              20.893333435058594,
+              17.373332977294922
+            ],
+            "B_delta_rgb": [
+              31.773332595825195,
+              20.893333435058594,
+              17.373332977294922
+            ],
+            "A_delta_y": 22.95227813720703,
+            "B_delta_y": 22.95227813720703,
+            "A_fog_opacity": 0.044491513410813074,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      },
+      "sky": {
+        "centres": [
+          [
+            1265,
+            382
+          ],
+          [
+            1748,
+            427
+          ],
+          [
+            1952,
+            460
+          ]
+        ],
+        "support": {
+          "raw_valid_fraction": 0.0,
+          "raw_depth_metres_median": null,
+          "raw_depth_normalized_median": null,
+          "sky_fraction": 1.0,
+          "missing_fraction": 0.0,
+          "independent_rgb_alpha": 0.0
+        },
+        "presets": {
+          "fog": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          },
+          "moderate": {
+            "A_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "B_delta_rgb": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "A_delta_y": 0.0,
+            "B_delta_y": 0.0,
+            "A_fog_opacity": 0.0,
+            "B_vs_A_rgb8_peak": 0.0,
+            "changed_pixels": 0
+          }
+        }
+      }
+    },
+    "base_crop_jumps": 25,
+    "variants": {
+      "rgb-auto-guard": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 25
+      },
+      "rgb-auto-optical": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 25
+      },
+      "rgb-auto-raw": {
+        "changed_pixels": 0,
+        "crop_changed_pixels": 0,
+        "crop_peak_rgb8": 0.0,
+        "crop_mean_rgb8": 0.0,
+        "crop_jumps": 25
+      },
+      "rgb-box-guard": {
+        "changed_pixels": 4293,
+        "crop_changed_pixels": 4106,
+        "crop_peak_rgb8": 43.0,
+        "crop_mean_rgb8": 0.3204379081726074,
+        "crop_jumps": 146
+      },
+      "rgb-box-optical": {
+        "changed_pixels": 2710,
+        "crop_changed_pixels": 2654,
+        "crop_peak_rgb8": 41.0,
+        "crop_mean_rgb8": 0.14928755164146423,
+        "crop_jumps": 146
+      },
+      "rgb-box-raw": {
+        "changed_pixels": 6867,
+        "crop_changed_pixels": 6116,
+        "crop_peak_rgb8": 45.0,
+        "crop_mean_rgb8": 0.7061176300048828,
+        "crop_jumps": 184
+      },
+      "rgb-click-guard": {
+        "changed_pixels": 4366,
+        "crop_changed_pixels": 4180,
+        "crop_peak_rgb8": 43.0,
+        "crop_mean_rgb8": 0.30643582344055176,
+        "crop_jumps": 124
+      },
+      "rgb-click-optical": {
+        "changed_pixels": 2814,
+        "crop_changed_pixels": 2749,
+        "crop_peak_rgb8": 42.0,
+        "crop_mean_rgb8": 0.14279471337795258,
+        "crop_jumps": 123
+      },
+      "rgb-click-raw": {
+        "changed_pixels": 6926,
+        "crop_changed_pixels": 6139,
+        "crop_peak_rgb8": 45.0,
+        "crop_mean_rgb8": 0.6948370933532715,
+        "crop_jumps": 182
+      }
+    }
+  }
+}

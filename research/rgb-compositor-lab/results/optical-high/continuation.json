@@ -1,0 +1,74 @@
+[
+  {
+    "variant": "auto",
+    "radius": 6.8999999999999995,
+    "front_seed": 41111,
+    "back_seed": 39635,
+    "seconds": 0.05324330017901957,
+    "variants": {
+      "raw": {
+        "pixels": 10755,
+        "peak": 1.0,
+        "fractional": 0.08293816829381682
+      },
+      "guard": {
+        "pixels": 9895,
+        "peak": 1.0,
+        "fractional": 0.09014653865588682
+      },
+      "optical": {
+        "pixels": 1499,
+        "peak": 1.0,
+        "fractional": 0.5937291527685123
+      }
+    }
+  },
+  {
+    "variant": "click",
+    "radius": 6.8999999999999995,
+    "front_seed": 42910,
+    "back_seed": 38624,
+    "seconds": 0.04366989992558956,
+    "variants": {
+      "raw": {
+        "pixels": 12461,
+        "peak": 1.0,
+        "fractional": 0.14132092127437607
+      },
+      "guard": {
+        "pixels": 11344,
+        "peak": 1.0,
+        "fractional": 0.15523624823695345
+      },
+      "optical": {
+        "pixels": 2400,
+        "peak": 1.0,
+        "fractional": 0.7075
+      }
+    }
+  },
+  {
+    "variant": "oracle",
+    "radius": 6.8999999999999995,
+    "front_seed": 42779,
+    "back_seed": 38078,
+    "seconds": 0.04323459998704493,
+    "variants": {
+      "raw": {
+        "pixels": 13175,
+        "peak": 1.0,
+        "fractional": 0.11825426944971537
+      },
+      "guard": {
+        "pixels": 11629,
+        "peak": 1.0,
+        "fractional": 0.13053572964141372
+      },
+      "optical": {
+        "pixels": 2365,
+        "peak": 1.0,
+        "fractional": 0.6414376321353066
+      }
+    }
+  }
+]

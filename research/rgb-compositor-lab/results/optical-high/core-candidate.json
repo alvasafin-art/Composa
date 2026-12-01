@@ -1,0 +1,38 @@
+{
+  "rgb-auto-guard": [
+    13.2943,
+    13.2896
+  ],
+  "rgb-auto-optical": [
+    13.4095,
+    14.5812
+  ],
+  "rgb-auto-raw": [
+    13.2567,
+    13.0886
+  ],
+  "rgb-click-guard": [
+    13.2258,
+    13.1739
+  ],
+  "rgb-click-optical": [
+    13.653,
+    13.2555
+  ],
+  "rgb-click-raw": [
+    13.2219,
+    13.545
+  ],
+  "rgb-oracle-guard": [
+    13.5492,
+    13.393
+  ],
+  "rgb-oracle-optical": [
+    13.2849,
+    13.5267
+  ],
+  "rgb-oracle-raw": [
+    13.9136,
+    13.8173
+  ]
+}

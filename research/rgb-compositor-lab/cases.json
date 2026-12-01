@@ -1,0 +1,20 @@
+[
+  {
+    "Id": "optical-high",
+    "File": "optical-high.png",
+    "Point": [
+      110,
+      120
+    ],
+    "Synthetic": true
+  },
+  {
+    "Id": "optical-low",
+    "File": "optical-low.png",
+    "Point": [
+      110,
+      120
+    ],
+    "Synthetic": true
+  }
+]

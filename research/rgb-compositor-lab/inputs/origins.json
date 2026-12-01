@@ -1,0 +1,16 @@
+{
+  "synthetic": {
+    "source": "Synthetic optical calibration authored for the experiment",
+    "files": [
+      "optical-high-alpha.npy",
+      "optical-high-fog-reference.png",
+      "optical-high.png",
+      "optical-high.truth-depth",
+      "optical-low-alpha.npy",
+      "optical-low-fog-reference.png",
+      "optical-low.png",
+      "optical-low.truth-depth"
+    ]
+  },
+  "photographs": "Five locally supplied photographs were measured. The publishable material contains their aggregate metrics."
+}

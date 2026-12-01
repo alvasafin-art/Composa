@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RGB-альфа для тумана · сравнение с depth.16</title>
+<style>
+:root { color-scheme:dark; font:15px/1.45 system-ui,sans-serif; color:#f0efeb; background:#15171a; }
+* { box-sizing:border-box; }
+body { margin:0; }
+header, main { width:min(100% - 36px,1490px); margin-inline:auto; }
+header { padding:29px 0 23px; border-bottom:1px solid #45464a; }
+h1 { font-size:clamp(26px,4vw,42px); letter-spacing:-.042em; margin:0 0 7px; font-weight:660; }
+header p,.small { margin:0; color:#bbc1c7; }
+a { color:#aadefb; }
+main { padding:21px 0 42px; }
+nav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:19px; }
+button, select { color:#f5f4ef; background:#262a2f; border:1px solid #555b62; border-radius:5px; font:inherit; padding:8px 11px; }
+button[aria-pressed="true"] { background:#d3e9dd; border-color:#ecfff4; color:#1a3025; }
+button { cursor:pointer; }
+button:focus-visible, select:focus-visible, a:focus-visible { outline:2px solid #aadefb; outline-offset:3px; }
+.controls { display:flex; align-items:end; flex-wrap:wrap; gap:10px 18px; margin-bottom:18px; }
+label { display:grid; gap:5px; color:#c4c9cc; font-size:13px; }
+select { min-width:130px; }
+section { border-top:1px solid #3e4146; margin:21px 0 0; padding-top:14px; }
+h2 { margin:0 0 12px; font-size:18px; font-weight:650; }
+.three { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+figure { min-width:0; margin:0; }
+figure>a { display:block; }
+figure img { display:block; width:100%; height:auto; background:#0d1012; }
+figure.full img { aspect-ratio:var(--photo-aspect); object-fit:contain; max-height:520px; }
+figcaption { font-size:13px; color:#c9ccce; margin-top:6px; }
+.region { overflow-x:auto; border:1px solid #494c52; border-radius:5px; background:#0d1012; }
+.region img { display:block; max-width:none; }
+.meta { display:flex; flex-wrap:wrap; gap:7px 17px; }
+#numbers { margin: 11px 0 0; }
+details { border-top:1px solid #383b3e; margin-top:20px; padding-top:12px; }
+summary { cursor:pointer; }
+@media (max-width:650px) { header,main { width:calc(100% - 22px); } .three{gap:6px;} select { min-width:115px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>RGB-альфа для тумана</h1>
+  <p>Оригинал, depth.16 и экспериментальный вход того же Core. <a href="REPORT.md">Отчёт</a> · <a href="metrics.json">Измерения</a> · <a href="MODERATE.md">Умеренный туман</a></p>
+</header>
+<main>
+  <nav id="scenes" aria-label="Сцены"></nav>
+  <div class="controls">
+    <label>Эффект<select id="effect"><option value="fog">Сильный туман</option><option value="range">Диапазон глубины</option></select></label>
+    <label>RGB-маска<select id="mode"></select></label>
+    <label>Область применения<select id="gate"><option value="guard">С проверкой глубины</option><option value="optical">Только дробная кромка</option><option value="raw">Без локальной проверки</option></select></label>
+    <label>Фрагмент<select id="zone"></select></label>
+    <label>Пиксели PNG<select id="zoom"><option>100</option><option selected>200</option></select></label>
+  </div>
+  <section>
+    <h2>Полный кадр</h2>
+    <div class="three">
+      <figure class="full"><a id="orig-link" target="_blank"><img id="orig" alt="Оригинал"></a><figcaption>Оригинал</figcaption></figure>
+      <figure class="full"><a id="base-link" target="_blank"><img id="base" alt="depth.16"></a><figcaption>depth.16</figcaption></figure>
+      <figure class="full"><a id="candidate-link" target="_blank"><img id="candidate" alt="Эксперимент"></a><figcaption id="variant-title">Эксперимент</figcaption></figure>
+    </div>
+    <p id="numbers" class="small"></p>
+  </section>
+  <section>
+    <h2>Один фрагмент в трёх версиях</h2>
+    <p class="small">Слева оригинал, в центре depth.16, справа эксперимент. 200% использует ближайшего соседа.</p>
+    <div class="region"><img id="crop" alt="Точное пиксельное сравнение трёх версий"></div>
+    <p class="meta"><a id="crop-link" target="_blank">Открыть PNG фрагмента</a><a id="mask-link" target="_blank">RGB-альфа</a>
+      <a id="continued-link" target="_blank">Продолженный RGB фона</a><a id="influence-link" target="_blank">Область влияния</a>
+      <a id="all-masks-link" target="_blank">Все маски сцены</a></p>
+  </section>
+  <details><summary>Настройки сравнения</summary><p>Туман с началом 0,08, плотностью 4,90, цветом B5C9DF. Умеренный туман с началом 0,12, плотностью 1,05, цветом C6D5E7. Диапазон 0,105–0,80, плавность 0,032, экспозиция +1,3. Маски U²‑NetP и EfficientSAM Ti уточнены ViTMatte независимо от глубины. «Эталонная альфа» доступна на синтетических сценах.</p></details>
+</main>
+<script>
+const catalog={"optical-high": {"title": "Эталон · контрастная кромка", "modes": ["auto", "click", "oracle"], "regions": ["edge"], "aspect": "360 / 240", "metrics": {"depth16": {"fog": [0, {"edge": 909}], "range": [0, {"edge": 390}]}, "rgb-auto-raw": {"fog": [2750, {"edge": 103}], "range": [1810, {"edge": 0}]}, "rgb-auto-guard": {"fog": [2712, {"edge": 214}], "range": [1807, {"edge": 1}]}, "rgb-auto-optical": {"fog": [1261, {"edge": 976}], "range": [1027, {"edge": 425}]}, "rgb-click-raw": {"fog": [3338, {"edge": 208}], "range": [1811, {"edge": 0}]}, "rgb-click-guard": {"fog": [3290, {"edge": 229}], "range": [1807, {"edge": 0}]}, "rgb-click-optical": {"fog": [1990, {"edge": 978}], "range": [1122, {"edge": 431}]}, "rgb-oracle-raw": {"fog": [2699, {"edge": 325}], "range": [1812, {"edge": 0}]}, "rgb-oracle-guard": {"fog": [2606, {"edge": 330}], "range": [1870, {"edge": 1}]}, "rgb-oracle-optical": {"fog": [1957, {"edge": 1037}], "range": [1123, {"edge": 441}]}}}, "optical-low": {"title": "Эталон · мягкая малоконтрастная кромка", "modes": ["auto", "click", "oracle"], "regions": ["edge"], "aspect": "360 / 240", "metrics": {"depth16": {"fog": [0, {"edge": 504}], "range": [0, {"edge": 856}]}, "rgb-auto-raw": {"fog": [2416, {"edge": 357}], "range": [1687, {"edge": 248}]}, "rgb-auto-guard": {"fog": [2148, {"edge": 350}], "range": [1547, {"edge": 317}]}, "rgb-auto-optical": {"fog": [1484, {"edge": 353}], "range": [1154, {"edge": 539}]}, "rgb-click-raw": {"fog": [4227, {"edge": 494}], "range": [2595, {"edge": 0}]}, "rgb-click-guard": {"fog": [4137, {"edge": 491}], "range": [2583, {"edge": 129}]}, "rgb-click-optical": {"fog": [2900, {"edge": 670}], "range": [1840, {"edge": 554}]}, "rgb-oracle-raw": {"fog": [3426, {"edge": 840}], "range": [2596, {"edge": 0}]}, "rgb-oracle-guard": {"fog": [3346, {"edge": 701}], "range": [2659, {"edge": 9}]}, "rgb-oracle-optical": {"fog": [2049, {"edge": 1242}], "range": [1369, {"edge": 996}]}}}};
+const byId=id=>document.getElementById(id);
+const effectLabels={fog:"Сильный туман",moderate:"Умеренный туман",range:"Диапазон глубины"};
+const labels={auto:"Автоматическая",click:"Один клик",box:"Один прямоугольник",oracle:"Эталонная альфа"};
+const regionLabels={roof:"Крыша",horizon:"Лес и горизонт",rocks:"Камни и берег",chairs:"Стулья",pendants:"Лампы и подвесы",wall:"Кухонный фон",horns:"Рога",fur:"Шерсть",grass:"Трава и ноги",wire:"Провод",bridge:"Мост",tram:"Трамвай",crown:"Крона",skyline:"Хребет и небо",bear:"Медведь",edge:"Кромка и просветы"};
+let active=Object.hasOwn(catalog,"bear")?"bear":Object.keys(catalog)[0], lastEffect="fog";
+function options(field, values, captions, defaultValue) {
+  const current=field.value;
+  field.replaceChildren(...values.map(v => {
+    const option=document.createElement("option");option.value=v;option.textContent=captions[v]||v;return option;
+  }));
+  field.value=values.includes(current)?current:defaultValue&&values.includes(defaultValue)?defaultValue:values[0];
+}
+function picture(id,src) {
+  byId(id).src=src;
+  byId(id+"-link").href=src;
+}
+function render(reset) {
+  const entry=catalog[active];
+  options(byId("effect"),entry.moderateRegion?["fog","moderate","range"]:["fog","range"],effectLabels,"fog");
+  const tag=byId("effect").value;
+  options(byId("mode"),entry.modes,labels,"auto");
+  if(reset || tag==="moderate" && lastEffect!==tag) byId("mode").value=tag==="moderate"?entry.moderateVariant.split("-")[1]:active==="bear"?"click":"auto";
+  if(tag==="moderate" && (reset || lastEffect!==tag)) byId("gate").value=entry.moderateVariant.split("-")[2];
+  lastEffect=tag;
+  const gate=byId("gate").value;
+  const mode=byId("mode").value;
+  const zones=tag==="moderate"?[entry.moderateRegion]:gate==="raw"?entry.regions.slice(0,1):entry.regions;
+  options(byId("zone"),zones,regionLabels);
+  const zone=byId("zone").value, zoom=byId("zoom").value;
+  const version="rgb-"+mode+"-"+gate, root="results/"+active+"/";
+  for(const b of byId("scenes").children)b.setAttribute("aria-pressed",String(b.dataset.key===active));
+  document.documentElement.style.setProperty("--photo-aspect",entry.aspect);
+  picture("orig",root+"original.png");
+  picture("base",root+"depth16-"+tag+".png");
+  picture("candidate",root+version+"-"+tag+".png");
+  picture("crop","gallery/"+active+"-"+tag+"-"+zone+"-"+version+"-"+zoom+".png");
+  byId("variant-title").textContent=labels[mode]+" · "+({guard:"с проверкой глубины",optical:"только дробная кромка",raw:"без локальной проверки"}[gate]);
+  byId("mask-link").href=root+mode+"-alpha.png";
+  byId("all-masks-link").href="gallery/"+active+"-masks.png";
+  byId("continued-link").href=root+mode+"-continued-background.png";
+  byId("influence-link").href=root+mode+"-influence.png";
+  const stat=entry.metrics[version]?.[tag];
+  byId("numbers").textContent=stat ? "Изменено пикселей относительно depth.16 — "+stat[0].toLocaleString("ru-RU")+
+    ". Резких RGB-переходов в выбранном кропе — "+entry.metrics.depth16[tag][1][zone]+" → "+stat[1][zone]+"." : "";
+}
+Object.keys(catalog).forEach(key=>{
+  const item=document.createElement("button");item.type="button";item.dataset.key=key;item.textContent=catalog[key].title;
+  item.onclick=()=>{active=key;render(true);};byId("scenes").append(item);
+});
+for(const field of ["effect","mode","gate","zone","zoom"])byId(field).onchange=()=>render(false);
+render(true);
+</script>
+</body>
+</html>

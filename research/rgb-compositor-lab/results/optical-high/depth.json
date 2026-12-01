@@ -1,0 +1,22 @@
+{
+  "Id": "optical-high",
+  "Width": 360,
+  "Height": 240,
+  "mapWidth": 60,
+  "mapHeight": 40,
+  "Focal": 54,
+  "near": 2,
+  "far": 8.999999,
+  "mapHash": "589D1EC3C723F065A0CED1DA0EF11592B15A68C66380C86D8E1C1B73D5719180",
+  "inferenceMs": 7.185,
+  "coverageMs": 3.6983,
+  "renderMs": [
+    15.4464,
+    14.5629
+  ],
+  "inferences": 0,
+  "backend": "known geometry, area-reduced",
+  "bits": 32,
+  "valid": 2400,
+  "workingSet": 1374175232
+}

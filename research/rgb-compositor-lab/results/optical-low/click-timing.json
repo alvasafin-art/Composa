@@ -1,0 +1,12 @@
+{
+  "Id": "optical-low",
+  "mask": "click",
+  "initialMs": 1253.2922,
+  "refineMs": 710.4025,
+  "radius": 6,
+  "Point": [
+    110,
+    120
+  ],
+  "WorkingSetMiB": 3987.91796875
+}
