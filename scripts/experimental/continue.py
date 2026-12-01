@@ -226,6 +226,13 @@ def rgb_distance(a, b):
     return np.sqrt(np.mean((a - b)**2, axis=-1))
 
 
+def store_pure_background(p, q, solid, depth, image):
+    color = np.rint(encode(image[solid])*255).astype(np.uint32)
+    z = np.broadcast_to(depth, p.shape)[solid].astype(np.uint32)
+    p[solid] = z | (MISSING << 12) | (255 << 24)
+    q[solid] = (255 << 24) | (color[:,0] << 16) | (color[:,1] << 8) | color[:,2]
+
+
 def rgb_matte(image, front, back):
     direction = front - back
     energy = np.sum(direction**2, axis=-1)
@@ -387,7 +394,7 @@ def flying_matte(near, far, rgb):
     fg, error, energy = rgb_matte(rgb[y, x], F, B)
     gap = back.astype(np.int32)-front
     flat = np.maximum(variation.ravel()[i], variation.ravel()[j])
-    accepted = (gap >= 160) & (flat < 12+gap*.055) & (energy >= .016) & (error < .041)
+    accepted = (gap >= 200) & (flat < 12+gap*.055) & (energy >= .016) & (error < .041)
     if not accepted.any():
         return None
     y, x, dx, dy, F, B, fg, front, back = (a[accepted] for a in (y, x, dx, dy, F, B, fg, front, back))
@@ -419,10 +426,28 @@ def flying_matte(near, far, rgb):
     # A mixed sample must be supported by a local RGB transition. Flat pixels
     # throughout the ramp receive the matching plateau, with no depth blending.
     foreground = np.where(crossing <= 3, fg, (fg >= .5).astype(np.float32))
+    edge = (crossing <= 3) & (foreground > .02) & (foreground < .98)
+    if edge.any():
+        # Local RGB trimap with fixed plateau samples and only the genuinely
+        # mixed crossing allowed to change. Independent objects share this pass.
+        anchors = np.zeros(z.shape, bool)
+        anchors[y,x] = True
+        _, lookup = sample_continuation(anchors)
+        matte = np.zeros(z.shape, np.float32)
+        matte[y,x] = foreground
+        extrapolated = matte.ravel()[lookup]
+        y0,y1 = max(0,y.min()-8),min(h,y.max()+9)
+        x0,x1 = max(0,x.min()-8),min(w,x.max()+9)
+        area = np.s_[y0:y1,x0:x1]
+        guided = guided_rgb(rgb[area], extrapolated[area], radius=3)[y[edge]-y0,x[edge]-x0]
+        foreground[edge] = .8*foreground[edge]+.2*guided
+    B = np.minimum(B, rgb[y,x]/np.maximum(1-foreground[:,None], .001))
     before = z[y, x]
     front = np.rint(before + strength*(front-before))
     back = np.rint(before + strength*(back-before))
-    return y, x, *pack_matte(front, back, foreground, B), B, strength
+    p, q = pack_matte(front, back, foreground, B)
+    store_pure_background(p, q, foreground <= .02, back, rgb[y,x])
+    return y, x, p, q, B, strength
 
 
 def sparse_lowpass(shape, y, x, correction, alpha):
@@ -534,6 +559,35 @@ def bound_steps(primary,optical,y,x,packed,g,linear,original,relax,joint=False):
         attenuate[idx]=np.maximum(attenuate[idx],smooth(0,4/255,excess))
     return g*(1-attenuate*(1-relax))
 
+def low_horizon_sky(primary, optical):
+    """Treat sky seen through substantial structures as low atmospheric air."""
+    near, far = depth_planes(primary)
+    sky = (near == SKY) | (far == SKY)
+    if not sky.any():
+        return np.zeros_like(sky)
+    alpha = (.14*(primary >> 24)+.86*(optical >> 24))/255
+    solid = (near <= FAR) & ((alpha >= .86) | (far <= FAR))
+    # A wire or a single antialiased sample is not an overhead deck. A
+    # horizontal core and a distant finite surface below triangulate the gap.
+    span = max(7, round(primary.shape[1]*.014)) | 1
+    overhead = cv2.morphologyEx(solid.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, span), np.uint8)) > 0
+    above = np.maximum.accumulate(overhead, axis=0)
+    distant = solid & (near >= 2370)
+    distant = cv2.morphologyEx(distant.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 7), np.uint8))
+    distant = cv2.dilate(distant, np.ones((1, span*2+1), np.uint8)).astype(bool)
+    below = np.maximum.accumulate(distant[::-1], axis=0)[::-1]
+    low = above & below & (np.arange(primary.shape[0])[:, None] >= .34*primary.shape[0])
+    selected = low & sky
+    if selected.any():
+        dist, lookup = sample_continuation(selected & ((near == SKY) | (alpha < .18)))
+        if lookup is not None:
+            missing = (near == MISSING) & (far == MISSING)
+            # These small holes can contain sky, distant rooftops or the
+            # silhouette of the bridge. None should render unattenuated.
+            selected |= low & missing & (dist <= max(10, span*2+3))
+    return selected
+
+
 def prepare_scene(primary,optical,linear):
     near, far = depth_planes(primary)
     p, q = primary.copy(), optical.copy()
@@ -545,8 +599,52 @@ def prepare_scene(primary,optical,linear):
             y, x, p_new, q_new, color, strength = result
             p[y, x], q[y, x] = p_new, q_new
             background[y, x], confidence[y, x] = color, strength
+    low = low_horizon_sky(p, q)
+    n, f = depth_planes(p)
+    behind = low & (n < SKY) & (f == SKY)
+    p[behind] = (p[behind] & np.uint32(~(MISSING << 12) & 0xffffffff)) | (FAR << 12)
+    single = low & (n >= SKY)
+    if single.any():
+        store_pure_background(p, q, single, FAR, linear)
+    confidence[low] = 1
     y, x = np.nonzero((p != primary) | (q != optical))
     return y, x, p[y, x], q[y, x], background[y, x], confidence[y, x]
+
+
+def unmasked_foreground(alpha, near, front, far_seed, rgb):
+    """Find near surfaces that have their own visible, connected interior."""
+    _, reference = sample_continuation(far_seed)
+    if reference is None:
+        return np.zeros_like(alpha, dtype=bool)
+    guide = np.sqrt(np.maximum(0, box_mean(rgb, 2)))
+    contrast = rgb_distance(guide, guide.reshape(-1, 3)[reference])
+    local_far = near.ravel()[reference].astype(np.int32)
+    z = near.astype(np.int32)
+    possible = (alpha < .075) & (near <= FAR) & (z <= front.astype(np.int32)+420) & (local_far-z >= 420)
+    independent = possible & (box_mean(contrast, 4) > .046)
+    independent = cv2.morphologyEx(independent.astype(np.uint8), cv2.MORPH_CLOSE, _ELLIPSE_7).astype(bool) & possible
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(independent.astype(np.uint8), connectivity=8)
+    thick = cv2.distanceTransform(independent.astype(np.uint8), cv2.DIST_L2, 5) >= 12.5
+    solid = np.bincount(labels[thick & (contrast>.055)], minlength=len(stats)) >= 18
+    rim = np.concatenate((labels[0], labels[-1], labels[:,0], labels[:,-1]))
+    touches = np.bincount(rim, minlength=len(stats)) >= 12
+    retained = solid | (touches & (stats[:,cv2.CC_STAT_AREA] >= 400))
+    retained[0] = False
+    marked = retained[labels]
+    # Carry the protection through small color gaps in a border-connected
+    # foreground surface, without including a separate halo at the same depth.
+    geometry = cv2.morphologyEx(possible.astype(np.uint8), cv2.MORPH_OPEN, _ELLIPSE_7)
+    _, components, regions, _ = cv2.connectedComponentsWithStats(geometry, connectivity=8)
+    rim = np.concatenate((components[0], components[-1], components[:,0], components[:,-1]))
+    boundary_support = np.bincount(rim, minlength=len(regions))
+    votes = np.bincount(components[marked], minlength=len(regions))
+    anchored = (boundary_support >= 18) & (votes >= np.maximum(80, .15*regions[:,cv2.CC_STAT_AREA]))
+    anchored[0] = False
+    to_marked = cv2.distanceTransform((~marked).astype(np.uint8), cv2.DIST_L2, 5)
+    holes = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29,29))
+    filled = cv2.morphologyEx(marked.astype(np.uint8), cv2.MORPH_CLOSE, holes).astype(bool)
+    supported = filled | (anchored[components] & (to_marked <= 40))
+    return cv2.dilate(supported.astype(np.uint8), _ELLIPSE_7).astype(bool) & possible & (box_mean(contrast,2) > .014)
 
 
 def exterior_halo(alpha, primary, optical, linear):
@@ -560,6 +658,9 @@ def exterior_halo(alpha, primary, optical, linear):
     distance, _ = sample_continuation(subject)
     radius = max(96, int(max(alpha.shape)*.12))
     minimum, maximum = np.percentile(near[core], (5, 95))
+    # Wide ramps are clear evidence of a halo only when the subject's depth
+    # is consistent. A subject extending in depth can have real soft layers.
+    coherent_core = 1-smooth(520,950,maximum-minimum)
     front = near.ravel()[core_index]
     z = near.astype(np.int32)
     # A far alpha-zero sample is usable even when the far background naturally
@@ -576,10 +677,17 @@ def exterior_halo(alpha, primary, optical, linear):
     inner &= (z > front.astype(np.int32)+min(740, max(360, (maximum-minimum)*.25)))
     inner &= z >= floor-260
     seed = outer | inner
+    distant = seed & (z >= np.maximum(floor-160, front.astype(np.int32)+620))
+    protected = unmasked_foreground(alpha, near, front, distant, linear)
+    seed &= ~protected
     seed_distance, seed_index = sample_continuation(seed)
+    if seed_index is None:
+        return None
     candidate = (alpha < .99) & (distance <= radius) & (core_distance <= radius*1.25)
-    candidate &= finite & (far != SKY) & (seed_distance <= radius*2)
-    candidate &= (alpha > .01) | (z <= np.maximum(front.astype(np.int32)+1200, maximum+230))
+    candidate &= finite & (far != SKY) & (seed_distance <= radius*2) & ~protected
+    exterior_distance = cv2.distanceTransform((alpha < .05).astype(np.uint8), cv2.DIST_L2, 5)
+    reach_in_depth = 1200 + 1000*coherent_core*smooth(6,12,exterior_distance)
+    candidate &= (alpha > .01) | (z <= np.maximum(front.astype(np.int32)+reach_in_depth, maximum+230))
     y, x = np.nonzero(candidate)
     if not len(y):
         return None
@@ -649,7 +757,6 @@ def exterior_halo(alpha, primary, optical, linear):
     # Confirm a broad exterior leak before changing the old two-layer matte.
     # Normal camera antialiasing provides no deep/color-matched swath outside
     # the soft silhouette and is already handled by the local optical pass.
-    exterior_distance = cv2.distanceTransform((alpha < .05).astype(np.uint8), cv2.DIST_L2, 5)
     confirmed = (a <= .01) & (exterior_distance[y, x] >= 6) & confident
     confirmed &= np.isfinite(best) & (order >= .8) & (back.astype(np.int32)-before >= 375)
     exterior_support = np.zeros(alpha.shape, np.uint8)
@@ -668,7 +775,13 @@ def exterior_halo(alpha, primary, optical, linear):
     support = np.zeros(alpha.shape, np.float32)
     support[y, x] = good
     density = box_mean(support, 5)[y, x]
-    strength = smooth(.42, .88, density)*order
+    pure = a < .05
+    color_weight = np.where(pure, 1-smooth(.045, .105, bg_error), 1-smooth(.052, .095, residual))
+    reach_weight = 1-smooth(radius*.74, radius, distance[y, x])
+    coherent = 1-smooth(.024,.063,bg_error)
+    outer_weight = np.where(pure & confident, .92*coherent*smooth(.17,.60,density), 0)
+    broad = np.maximum(smooth(.34, .88, density),outer_weight)*color_weight*reach_weight
+    strength = (coherent_core*broad+(1-coherent_core)*smooth(.42, .88, density))*order
     active = np.isfinite(best) & usable & (best < .15) & (strength > .015)
     active &= (a < .05) | fractional | confident
     # Average coherent finite samples in the footprint so individual seed
@@ -681,14 +794,16 @@ def exterior_halo(alpha, primary, optical, linear):
     stable_back = np.rint(back + np.clip(average-back, -500, 500)*.85).astype(np.int32)
     back = np.where(back <= FAR, np.maximum(original+1, stable_back), back)
     softened_depth = np.rint(before + strength*(back-before))
-    pure_finite = (mixture <= .02) & (back <= FAR)
+    pure_finite = pure | (mixture <= .02)
     fg_depth = np.where(pure_finite, softened_depth, fg_depth)
     back = np.where(pure_finite, softened_depth, back)
     mixture = np.where(pure_finite, 1, 1-strength*(1-mixture))
     B = np.minimum(B, I/np.maximum(1-mixture[:, None], .001))
     # Keep the front on its stable side of the camera ramp.
     fg_depth = np.minimum(back, fg_depth)
-    return y[active], x[active], *pack_matte(fg_depth[active], back[active], mixture[active], B[active]), B[active]
+    pp, qq = pack_matte(fg_depth[active], back[active], mixture[active], B[active])
+    store_pure_background(pp, qq, pure[active], softened_depth[active], I[active])
+    return y[active], x[active], pp, qq, B[active]
 
 
 def candidate_for_subject(variant,alpha,primary,optical,linear,norm,valid,ratio):
@@ -761,6 +876,14 @@ def candidate_for_subject(variant,alpha,primary,optical,linear,norm,valid,ratio)
     err=np.sqrt(np.mean((I-B-proj[:,None]*difference)**2,axis=1))
     match=1-smooth(.063+.027*natural,.21+.10*natural,err)
     proof=smooth(.004,.045,energy)*(1-smooth(.028,.16,err))
+    clear_background = (aa <= .18) & (proj <= .042) & (rgb_distance(I,B) < .022)
+    clear_background &= (err < .017) & (energy > .025) & plateau & (gas >= 300) & (zb <= FAR)
+    # A color match alone cannot collapse a soft edge on a subject that spans
+    # several depths. Those edges retain the continuous color-guided matte.
+    clear_background &= np.ptp(np.percentile(old_near[fg_seed],(5,95))) <= 700
+    confirmed_background = np.zeros(alpha.shape,np.float32)
+    confirmed_background[y,x] = clear_background
+    clear_background &= box_mean(confirmed_background,2)[y,x] >= .12
     if variant!="oracle":
         aa=np.clip(aa+.34*np.clip(proj-aa,-.35,.25)*proof*direction,0,1)
         disagree=smooth(.19,.49,np.abs(aa-proj))
@@ -792,7 +915,114 @@ def candidate_for_subject(variant,alpha,primary,optical,linear,norm,valid,ratio)
     correction=sparse_lowpass(alpha.shape,y,x,correction,aa)
     clean=np.minimum(np.clip(B+correction,0,1),I/np.maximum(1-a,.0001))
     clean=np.where(a<=.04,I,clean)
-    return y,x,zf,zb,aa,clean,confidence,gas,direction,plateau,natural,inset,I,F_own,fg_seed,bg_seed
+    return y,x,zf,zb,aa,clean,confidence,gas,direction,plateau,natural,inset,I,F_own,fg_seed,bg_seed,clear_background
+
+
+def subject_gaps(alpha, primary, optical, rgb):
+    """Recover a distant surface in negative space between thin foreground parts."""
+    near, far = depth_planes(primary)
+    h, w = near.shape
+    core = cv2.erode((alpha >= .88).astype(np.uint8), _ELLIPSE_7).astype(bool) & (near <= FAR)
+    distance, index = sample_continuation(core)
+    if index is None:
+        return None
+    local_front = near.ravel()[index].astype(np.int32)
+    z = near.astype(np.int32)
+    back_seed = (alpha <= .02) & (near <= FAR) & (z >= local_front+415)
+    bg_distance, background = sample_continuation(back_seed)
+    if background is None:
+        return None
+    protected = unmasked_foreground(alpha, near, local_front, back_seed, rgb)
+    k = np.ones((5,5), np.uint8)
+    stable = cv2.dilate(near,k)-cv2.erode(near,k) < 115
+    fore_seed = (core | ((distance <= 17) & (z <= local_front+110))) & stable & (near <= FAR)
+    _, foreground = sample_continuation(fore_seed)
+    if foreground is None:
+        return None
+    reach = int(np.clip(max(h,w)*.07, 34, 78))
+    y,x = np.nonzero((alpha < .42) & (far != SKY) & (distance <= reach) & (bg_distance <= reach)
+                     & (near <= FAR) & (z <= local_front+445) & ~protected)
+    if not len(y):
+        return None
+    I = rgb[y,x]
+    source = rgb.reshape(-1,3)
+    F = source[foreground[y,x]]
+    front = near.ravel()[foreground[y,x]]
+    original = z[y,x]
+    original_alpha = (.14*(primary[y,x]>>24)+.86*(optical[y,x]>>24))/255
+    old_back = far[y,x]
+    before = np.where(old_back<=FAR,original*original_alpha+old_back*(1-original_alpha),original)
+    optimal = np.full(len(y),np.inf,np.float32)
+    pick = background[y,x].copy()
+
+    def consider(seed, limit):
+        spatial = np.hypot(seed//w-y,seed%w-x)
+        deep = near.ravel()[seed].astype(np.int32)
+        score = rgb_distance(I,source[seed])+.04*spatial/reach
+        eligible = (deep-before >= 430) & (spatial <= limit) & (deep-front.astype(np.int32) >= 500)
+        better = eligible & (score < optimal)
+        pick[better], optimal[better] = seed[better], score[better]
+
+    for dy,dx in ((0,0),(-18,0),(18,0),(0,-18),(0,18)):
+        consider(background[np.clip(y+dy,0,h-1),np.clip(x+dx,0,w-1)],reach)
+
+    # Compare against the color clusters of actual far samples. Nearest-only
+    # spatial support often picks one dark truss even beside a pale building.
+    palette = np.flatnonzero(back_seed & (distance <= 2.35*reach))[::3]
+    if len(palette) >= 8:
+        spatial_weight = .15/reach
+
+        def features(colors, rows, columns):
+            return np.column_stack((np.sqrt(colors), rows*spatial_weight, columns*spatial_weight)).astype(np.float32)
+
+        cloud = features(source[palette],palette//w,palette%w)
+        # FLANN randomizes its trees. A scene rendered in a batch must use the
+        # same color neighbors when the desktop worker renders it on its own.
+        cv2.setRNGSeed(0)
+        knn = cv2.flann_Index(cloud,dict(algorithm=1,trees=3))
+        matches,_ = knn.knnSearch(features(I,y,x),8,params=dict(checks=24))
+        for neighbors in matches.T:
+            consider(palette[neighbors],reach*1.45)
+    B = source[pick]
+    depth = near.ravel()[pick]
+    mix, residual, energy = rgb_matte(I,F,B)
+    bg_error, fg_error = rgb_distance(I,B),rgb_distance(I,F)
+    # A solid bright/dark mismatch alone can be a sign or a specular highlight.
+    # Compare both local color clusters and demand spatially consistent support.
+    affinity = smooth(.025,.085,fg_error-bg_error)
+    likelihood = affinity*(1-smooth(.033,.064,bg_error))*(1-smooth(.12,.35,mix))
+    likelihood *= (1-smooth(.023,.065,residual))*smooth(.012,.055,energy)
+    likelihood *= np.isfinite(optimal)*(1-smooth(reach*.7,reach,distance[y,x]))
+    # A coherent near plateau can have materials absent from the subject
+    # mask, such as a dark roof frame around its light-colored sign.
+    likelihood *= smooth(70,126,original-local_front[y,x])
+    field = np.zeros(near.shape,np.float32)
+    field[y,x] = likelihood
+    support = box_mean(field,2)[y,x]
+    strength = likelihood*smooth(.10,.40,support)
+    selected = strength >= .42
+    if not selected.any():
+        return None
+    # Fine hair can match a distant patch by chance. A background opening
+    # needs an interior supported by more than a one-pixel contour.
+    pockets = np.zeros(near.shape,np.uint8)
+    pockets[y[selected],x[selected]] = 1
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(pockets,connectivity=8)
+    interior = cv2.distanceTransform(pockets,cv2.DIST_L2,5) >= 2.2
+    cores = np.bincount(labels[interior],minlength=count)
+    accepted = (stats[:,cv2.CC_STAT_AREA] >= 28) & (cores >= 2)
+    selected &= accepted[labels[y,x]]
+    if not selected.any():
+        return None
+    y,x,front,depth,B,strength,mix,before = (a[selected] for a in (y,x,front,depth,B,strength,mix,before))
+    remainder = np.clip(1-strength+strength*mix,0,1)
+    B = np.minimum(B,rgb[y,x]/np.maximum(1-remainder[:,None],.001))
+    p,q=pack_matte(front,depth,remainder,B)
+    correction = smooth(.42,.86,strength)*(1-mix)
+    repaired = np.rint(before + correction*(depth-before))
+    store_pure_background(p, q, alpha[y,x]<.05, repaired, rgb[y,x])
+    return y,x,p,q
+
 
 def make_candidate(case, folder, variant, alpha, primary, optical, linear, original_rgb, norm, metric, valid, ratio,
                    scene=None, tiers=("raw", "guard", "optical")):
@@ -807,10 +1037,11 @@ def make_candidate(case, folder, variant, alpha, primary, optical, linear, origi
     use=(alpha[sy,sx]<=.01)
     sy,sx,sp,sq,scolor,sg=(v[use] for v in (sy,sx,sp,sq,scolor,sg))
     halo=exterior_halo(alpha,primary,optical,linear)
+    gaps=subject_gaps(alpha,primary,optical,linear) if variant!='oracle' else None
     subject=candidate_for_subject(variant,alpha,primary,optical,linear,norm,valid,ratio)
     metrics={}
     if subject is not None:
-        y,x,zf,zb,a,color,confidence,gap,direction,plateau,natural,pockets,I,F,fg_seed,bg_seed=subject
+        y,x,zf,zb,a,color,confidence,gap,direction,plateau,natural,pockets,I,F,fg_seed,bg_seed,clear_background=subject
         p,q=primary[y,x],optical[y,x]
         raw=(gap>6)*np.minimum(1,direction*1.25)*np.where(plateau,1,.65)
         if variant=="oracle":
@@ -844,6 +1075,19 @@ def make_candidate(case, folder, variant, alpha, primary, optical, linear, origi
             hy,hx,hp,hq,_=halo
             # At the selected subject edge the clean backdrop takes priority.
             candidate_p[hy,hx],candidate_q[hy,hx]=hp,hq
+        if gaps is not None:
+            gy,gx,gp,gq=gaps
+            candidate_p[gy,gx],candidate_q[gy,gx]=gp,gq
+        if subject is not None and variant != 'oracle' and clear_background.any():
+            # Low trimap coverage can survive outside real fur as a dark line.
+            # Where RGB confirms the background, store just its finite depth.
+            yy,xx=y[clear_background],x[clear_background]
+            current, current_far = depth_planes(candidate_p[yy,xx])
+            stable = (current_far == MISSING) & (current <= FAR)
+            depth = np.maximum(zb[clear_background],np.where(stable,current,0))
+            pp,qq=candidate_p[yy,xx],candidate_q[yy,xx]
+            store_pure_background(pp,qq,np.ones(len(yy),bool),depth,linear[yy,xx])
+            candidate_p[yy,xx],candidate_q[yy,xx]=pp,qq
         metrics[label]=dict(halo_pixels=len(halo[0]) if halo is not None else 0,pixels=int(changed.sum()),scene_edge_pixels=int(np.count_nonzero(sg>=.006)) if variant!="oracle" else 0)
         pack_seconds+=perf_counter()-packing
         write_coverage(folder/f"rgb-{variant}-{label}.dcov",candidate_p,candidate_q)
