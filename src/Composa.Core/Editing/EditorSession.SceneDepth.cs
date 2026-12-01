@@ -2,6 +2,7 @@ using Composa.ColorManagement;
 using Composa.Filters;
 using Composa.Model;
 using Composa.Rendering;
+using Composa.Selections;
 using Composa.Vision;
 using SkiaSharp;
 
@@ -82,14 +83,15 @@ public sealed class SceneDepthDraft
     {
         if (!IsCurrent) throw new InvalidOperationException("The document changed. Close this depth edit and reopen it.");
         var doc = Parent.Document;
+        var selection = WideBandDepthCoverage.Enabled ? doc.Selection : null;
         if (Source is { } id && doc.Find(id) is { Pixels: { } image } photo)
-            return new(image, null, photo.Matrix, image.Width, image.Height, doc.Width, doc.Height, id, revision);
+            return new(image, null, photo.Matrix, image.Width, image.Height, doc.Width, doc.Height, id, revision, selection);
         if (Source.HasValue) throw new InvalidOperationException("The analyzed layer was removed. Choose a new source.");
         var snapshot = doc.Clone();
         snapshot.SceneCamera = null;
         foreach (var layer in snapshot.AllLayers())
             if (layer.SceneDepth != null || layer.SceneModel != null || layer.Id == original) layer.Visible = false;
-        return new(null, snapshot, SKMatrix.Identity, doc.Width, doc.Height, doc.Width, doc.Height, null, revision);
+        return new(null, snapshot, SKMatrix.Identity, doc.Width, doc.Height, doc.Width, doc.Height, null, revision, selection);
     }
 
     public bool Adopt(SceneDepthInput input, MoGeMap map, SceneDepthCoverage? coverage = null)
@@ -242,6 +244,7 @@ public sealed class SceneDepthInput
 {
     private readonly SKBitmap? pixels;
     private readonly Document? snapshot;
+    private readonly SKBitmap? foregroundSelection;
     public SKMatrix ToDocument { get; }
     public Guid? Source { get; }
     public int SourceWidth { get; }
@@ -249,11 +252,13 @@ public sealed class SceneDepthInput
     public int CanvasWidth { get; }
     public int CanvasHeight { get; }
     public int Revision { get; }
+    public bool UsesExperimentalCoverage => WideBandDepthCoverage.Enabled;
 
     internal SceneDepthInput(SKBitmap? pixels, Document? snapshot, SKMatrix matrix, int width, int height,
-        int canvasWidth, int canvasHeight, Guid? source, int revision)
+        int canvasWidth, int canvasHeight, Guid? source, int revision, SKBitmap? foregroundSelection = null)
     {
         this.pixels = pixels; this.snapshot = snapshot;
+        this.foregroundSelection = foregroundSelection;
         ToDocument = matrix; Source = source; SourceWidth = width; SourceHeight = height;
         CanvasWidth = canvasWidth; CanvasHeight = canvasHeight; Revision = revision;
     }
@@ -275,12 +280,23 @@ public sealed class SceneDepthInput
     public Task<SceneDepthCoverage> Refine(MoGeMap map, CancellationToken cancellation) => Task.Run(() =>
     {
         var (near, far) = SceneDepthEffect.DepthBounds(map);
-        if (pixels != null) return SceneDepthCoverage.Build(pixels, map, near, far, cancellation);
+        if (pixels != null) return WideBandDepthCoverage.Build(pixels, map, near, far, SubjectBounds(1), cancellation);
         var doc = snapshot!;
         var scale = Math.Min(1, Math.Sqrt(SceneDepthCoverage.MaxPixels / ((double)doc.Width * doc.Height)));
+        if (UsesExperimentalCoverage) scale = Math.Min(scale, WideBandDepthCoverage.Scale(doc.Width, doc.Height));
         using var original = RenderSource(cancellation, scale);
-        return SceneDepthCoverage.Build(original, map, near, far, cancellation);
+        return WideBandDepthCoverage.Build(original, map, near, far, SubjectBounds(scale), cancellation);
     }, cancellation);
+
+    private SKRectI? SubjectBounds(double scale)
+    {
+        if (foregroundSelection == null || !ToDocument.TryInvert(out var toSource)) return null;
+        var selection = SelectionMask.Bounds(foregroundSelection);
+        if (selection.IsEmpty || selection == new SKRectI(0, 0, CanvasWidth, CanvasHeight)) return null;
+        var box = toSource.MapRect(SKRect.Create(selection.Left, selection.Top, selection.Width, selection.Height));
+        return new SKRectI((int)Math.Floor(box.Left * scale), (int)Math.Floor(box.Top * scale),
+            (int)Math.Ceiling(box.Right * scale), (int)Math.Ceiling(box.Bottom * scale));
+    }
 
     private SKBitmap RenderSource(CancellationToken cancellation, double? resolution = null)
     {

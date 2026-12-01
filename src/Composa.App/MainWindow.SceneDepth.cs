@@ -166,7 +166,7 @@ public sealed partial class MainWindow
             SceneDepthCoverage? coverage = null;
             if (workspace.Draft.Kind is SceneDepthKind.Fog or SceneDepthKind.RangeMask)
             {
-                coverage = document.AllLayers().Select(layer => layer.SceneDepth).Prepend(workspace.Draft.Effect)
+                if (!input.UsesExperimentalCoverage) coverage = document.AllLayers().Select(layer => layer.SceneDepth).Prepend(workspace.Draft.Effect)
                     .FirstOrDefault(effect => effect?.Coverage is { IsCurrent: true } && effect.Registration.SourceLayer == input.Source &&
                         ReferenceEquals(effect.Map, analysis) && effect.Registration.SourceWidth == input.SourceWidth &&
                         effect.Registration.SourceHeight == input.SourceHeight)?.Coverage;

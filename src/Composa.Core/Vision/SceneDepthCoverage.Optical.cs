@@ -19,7 +19,8 @@ public sealed partial class SceneDepthCoverage
         public EffectSample Scale(float amount) => new(Opacity * amount, DistantTransmission * amount, DistantColor * amount);
     }
 
-    internal EffectSample Evaluate(float x, float y, Func<float, float> response, float smoothing, bool interpolate, bool splitColor)
+    internal EffectSample Evaluate(float x, float y, Func<float, float> response, float smoothing, bool interpolate,
+        bool splitColor, float? skyOpacity = null)
     {
         if (!(x >= 0 && y >= 0 && x < Width && y < Height)) return default;
         var colors = splitColor && optical != null ? LinearSrgb.Value : null;
@@ -44,10 +45,10 @@ public sealed partial class SceneDepthCoverage
             var near = packed & Missing;
             var far = (packed >> 12) & Missing;
             var front = Foreground(index, smoothing);
-            if (front >= 1 || near == far) return new(response(Decode(near)), 0, default);
-            if (front <= 0) return new(response(Decode(far)), 0, default);
-            var a = response(Decode(near));
-            var b = response(Decode(far));
+            if (front >= 1 || near == far) return new(Response(near), 0, default);
+            if (front <= 0) return new(Response(far), 0, default);
+            var a = Response(near);
+            var b = Response(far);
             var opacity = a * front + b * (1 - front);
             var color = optical == null ? 0 : optical[index] & 0x00ffffff;
             if (colors == null || color == 0) return new(opacity, 0, default);
@@ -58,6 +59,8 @@ public sealed partial class SceneDepthCoverage
                 colors[(int)color & 255]);
             return new(opacity, factor, linear * factor);
         }
+
+        float Response(uint code) => code == SkyCode && skyOpacity.HasValue ? skyOpacity.Value : response(Decode(code));
     }
 
     internal static float[] RangeResponse(SceneDepthControls controls)

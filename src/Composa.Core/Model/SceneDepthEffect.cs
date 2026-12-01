@@ -151,10 +151,19 @@ internal readonly struct SceneDepthSampler
         }
     }
 
-    public SceneDepthCoverage.EffectSample EvaluateCoverage(float x, float y, Func<float, float> response, bool interpolate, bool splitColor)
+    public SceneDepthCoverage.EffectSample EvaluateCoverage(float x, float y, Func<float, float> response, bool interpolate,
+        bool splitColor, (float Upper, float Lower)? skyFog = null)
     {
         var pixel = toCoverage.MapPoint(x, y);
-        return effect.Coverage!.Evaluate(pixel.X, pixel.Y, response, (float)effect.Controls.EdgeSmoothing, interpolate, splitColor);
+        var coverage = effect.Coverage!;
+        float? skyOpacity = null;
+        if (skyFog is { } haze)
+        {
+            // Keep the gradient registered to the source, independently of zoom and canvas placement.
+            var height = Smooth(0, .58f, pixel.Y / coverage.Height);
+            skyOpacity = haze.Upper + (haze.Lower - haze.Upper) * height;
+        }
+        return coverage.Evaluate(pixel.X, pixel.Y, response, (float)effect.Controls.EdgeSmoothing, interpolate, splitColor, skyOpacity);
     }
 
     public float RangeGesture(float x, float y, float offset, float[] response)

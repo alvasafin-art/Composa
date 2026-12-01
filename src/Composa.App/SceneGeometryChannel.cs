@@ -14,7 +14,7 @@ internal static class SceneGeometryChannel
     public const string PackageId = "ComposaSceneDepth";
     public const string Channel = "scene-geometry-win-x64";
     public const string Branch = "codex/scene-geometry-preview";
-    public const string Title = "Composa · Depth Preview";
+    public const string Title = "Composa · Depth Wide Bands";
     public static bool Enabled => UpdateCheck.Channel == UpdateChannel.SceneGeometryPreview;
 
     public static string Commit => Metadata("SceneDepthCommit");

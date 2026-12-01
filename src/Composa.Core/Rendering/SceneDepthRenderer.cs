@@ -69,6 +69,7 @@ internal static class SceneDepthRenderer
         FogTransfer? transfer = null;
         LinearRgbTransform? matteColor = null;
         float[]? curve = null;
+        (float Upper, float Lower)? skyFog = null;
         if (fog)
         {
             var profile = Pixels.ProfileOf(backdrop);
@@ -86,6 +87,10 @@ internal static class SceneDepthRenderer
                     values[i] = (float)(1 - Math.Exp(-settings.Density * Math.Max(0, i / (double)DepthLevels - settings.FogStart)));
                 return values;
             });
+            // An atmospheric background still picks up haze, with more haze
+            // toward the horizon than overhead. Missing depth stays separate.
+            var skyExposure = settings.Density * Math.Max(0, 1 - settings.FogStart);
+            skyFog = ((float)(1 - Math.Exp(-.10 * skyExposure)), (float)(1 - Math.Exp(-.55 * skyExposure)));
         }
         Func<float, float> opacityAtDepth = Weight;
         Rows(input.Height, parallel, y =>
@@ -107,7 +112,7 @@ internal static class SceneDepthRenderer
                 if (opacity <= 0) continue;
                 var straight = v.Straight;
                 var differential = weightAtDepth.DistantTransmission;
-                var (r, g, b) = differential > 0 && matteColor != null
+                var (r, g, b) = differential != 0 && matteColor != null
                     ? matteColor.Map(weightAtDepth.DistantColor.X, weightAtDepth.DistantColor.Y, weightAtDepth.DistantColor.Z)
                     : default;
                 // C = aF + (1-a)B. Remove the estimated old distant
@@ -117,7 +122,9 @@ internal static class SceneDepthRenderer
                 float Blend(float original, float fogColor, double distant, int channel)
                 {
                     var source = transfer!.Decode(original, channel);
-                    var inherited = Math.Clamp((float)distant, 0, Math.Min(differential, source));
+                    var limit = Math.Min(MathF.Abs(differential), source);
+                    var signedLimit = MathF.CopySign(limit, differential);
+                    var inherited = Math.Clamp((float)distant, Math.Min(0, signedLimit), Math.Max(0, signedLimit));
                     return transfer.Encode(source * (1 - opacity + differential) + fogColor * opacity - inherited, channel);
                 }
                 output.Write(x, y, new PixelValue(Blend(straight.R, tint.X, r, 0), Blend(straight.G, tint.Y, g, 1),
@@ -128,19 +135,18 @@ internal static class SceneDepthRenderer
         SceneDepthCoverage.EffectSample DepthWeight(float x, float y)
         {
             if (!sampler.HasCoverage) return new(Weight(sampler.Depth(x, y)), 0, default);
-            if (step <= 1.35) return sampler.EvaluateCoverage(x, y, opacityAtDepth, interpolate: true, splitColor: fog);
+            if (step <= 1.35) return sampler.EvaluateCoverage(x, y, opacityAtDepth, interpolate: true, splitColor: fog, skyFog);
             var offset = (float)(step * .25);
-            return sampler.EvaluateCoverage(x - offset, y - offset, opacityAtDepth, interpolate: false, splitColor: fog)
-                .Add(sampler.EvaluateCoverage(x + offset, y - offset, opacityAtDepth, interpolate: false, splitColor: fog))
-                .Add(sampler.EvaluateCoverage(x - offset, y + offset, opacityAtDepth, interpolate: false, splitColor: fog))
-                .Add(sampler.EvaluateCoverage(x + offset, y + offset, opacityAtDepth, interpolate: false, splitColor: fog)).Scale(.25f);
+            return sampler.EvaluateCoverage(x - offset, y - offset, opacityAtDepth, interpolate: false, splitColor: fog, skyFog)
+                .Add(sampler.EvaluateCoverage(x + offset, y - offset, opacityAtDepth, interpolate: false, splitColor: fog, skyFog))
+                .Add(sampler.EvaluateCoverage(x - offset, y + offset, opacityAtDepth, interpolate: false, splitColor: fog, skyFog))
+                .Add(sampler.EvaluateCoverage(x + offset, y + offset, opacityAtDepth, interpolate: false, splitColor: fog, skyFog)).Scale(.25f);
         }
 
         float Weight(float z)
         {
             if (!fog) return SceneDepthSampler.Range(SceneDepthCoverage.Sample.RangeDepth(z), settings);
-            // An invalid top-connected sky is the existing atmospheric backdrop.
-            // Fog increases along finite surfaces and preserves the original sky.
+            // Covered sky uses its own atmospheric response. Unclassified depth has no fog.
             if (!float.IsFinite(z)) return 0;
             var p = Math.Clamp(z, 0, 1) * DepthLevels;
             var i = Math.Min((int)p, DepthLevels - 1);
