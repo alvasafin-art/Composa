@@ -46,9 +46,12 @@ public sealed class UpdateNotice : Border
     /// <summary>The user does not want to hear about this particular version again.</summary>
     public event Action? Skip;
 
-    public void Show(ReleaseVersion version, bool canInstall = false)
+    public void Show(ReleaseVersion version, bool canInstall = false, string? notes = null, string? commit = null)
     {
-        message.Text = $"Composa {version} is available. You are running {AppInfo.Version}.";
+        message.Text = SceneGeometryChannel.Enabled
+            ? $"Depth Preview {version}{(commit == null ? "" : $" · {commit}")} доступен. Установлено {AppInfo.Version}."
+              + (string.IsNullOrWhiteSpace(notes) ? "" : $" {notes}")
+            : $"Composa {version} is available. You are running {AppInfo.Version}.";
         IsVisible = true;
         install.IsVisible = canInstall;
         SetAction("Download changes", true);

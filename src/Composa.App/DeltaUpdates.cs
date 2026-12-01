@@ -53,13 +53,20 @@ internal sealed class DeltaUpdates(IUpdateSource source) : UpdateManager(source,
     public static DeltaUpdates? ForInstallation()
     {
         if (!OperatingSystem.IsWindows() || UpdateCheck.Channel == UpdateChannel.Managed) return null;
-        var updater = new DeltaUpdates(new DeltaGithubSource(ReleaseVersion.TryParse(AppInfo.Version, out var v) && v.IsPreRelease));
-        return updater.IsInstalled ? updater : null;
+        var preview = SceneGeometryChannel.Enabled;
+        IUpdateSource source = preview ? new SceneGeometryFileSource(SceneGeometryChannel.SourceDirectory)
+            : new DeltaGithubSource(ReleaseVersion.TryParse(AppInfo.Version, out var v) && v.IsPreRelease);
+        var updater = new DeltaUpdates(source);
+        if (!updater.IsInstalled) return null;
+        if (preview && (!updater.IsPortable || updater.AppId != SceneGeometryChannel.PackageId
+            || updater.Channel != SceneGeometryChannel.Channel)) return null;
+        return updater;
     }
 
     public async Task<ReleaseInfo?> Latest(CancellationToken cancel)
     {
         var update = await CheckForUpdatesAsync().WaitAsync(cancel);
+        if (source is SceneGeometryFileSource local) return await local.Latest(cancel);
         var version = update?.TargetFullRelease.Version ?? UpdatePendingRestart?.Version ?? CurrentVersion!;
         return new ReleaseInfo("v" + version, AppInfo.ReleasesUrl + "/tag/v" + version, version.IsPrerelease);
     }
@@ -68,12 +75,14 @@ internal sealed class DeltaUpdates(IUpdateSource source) : UpdateManager(source,
     {
         if (UpdatePendingRestart is {} ready && ready.Version.ToString() == expected.ToString()) return ready;
         if (IsPortable)
-            await Task.Run(() => PortableBaseline.Ensure(Locator.RootAppDir!, Locator.PackagesDir!, CurrentVersion!.ToString(), Channel, cancel), cancel);
+            await Task.Run(() => PortableBaseline.Ensure(Locator.RootAppDir!, Locator.PackagesDir!, CurrentVersion!.ToString(), Channel, cancel, AppId!), cancel);
         var update = await CheckForUpdatesAsync().WaitAsync(cancel);
         if (update?.TargetFullRelease.Version.ToString() != expected.ToString())
             throw new InvalidOperationException("The release has changed. Check for updates again.");
         if (update!.BaseRelease == null || update.DeltasToTarget.Length == 0)
-            throw new InvalidOperationException("No incremental package is available for this installation. See the release notes for installation options.");
+            throw new InvalidOperationException(SceneGeometryChannel.Enabled
+                ? "Для этой версии нет цепочки дельт. " + SceneGeometryChannel.RecoveryText
+                : "No incremental package is available for this installation. See the release notes for installation options.");
         await DownloadUpdatesAsync(update, progress, cancelToken: cancel);
         return update.TargetFullRelease;
     }

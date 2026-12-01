@@ -82,6 +82,11 @@ public sealed partial class MainWindow
         if (session is not { } s || !dock.Section("Properties").State.Visible) return;
         var body = new StackPanel { Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
         propertiesView.Content = body;
+        if (VisibleSceneModel is { } model) { ModelProperties(body, model); return; }
+        if (VisibleHarmonize is { } shadow) { BuildHarmonizeProperties(body, shadow); return; }
+        if (VisibleCamera is { } camera) { BuildCameraProperties(body, camera); return; }
+        if (VisibleDepthEdit is { } depth) { BuildDepthProperties(body, depth); return; }
+        if (VisibleMockup is { } mockup) { BuildSmartMockupProperties(body, mockup); return; }
         var layer = s.ActiveLayer;
         if (optionsLayoutInspector is LayoutInspector.Offer or LayoutInspector.Preview)
         {
@@ -168,6 +173,16 @@ public sealed partial class MainWindow
             return;
         }
         body.Children.Add(Ui.Label(layer.Name, weight: Avalonia.Media.FontWeight.SemiBold));
+        if (SceneGeometryChannel.Enabled && layer.IsAdjustment)
+        {
+            if (layer.SceneDepth is { } effect)
+            {
+                body.Children.Add(Flat(DepthName(effect.Kind) + "…", () => StartSceneDepth(effect.Kind, layer)));
+                if (effect.Kind == SceneDepthKind.RangeMask) body.Children.Add(Flat("Remove Depth Range Mask", () => s.RemoveSceneDepthMask(layer)));
+            }
+            else if (layer.Adjustment != null)
+                body.Children.Add(Flat("Depth Range Mask…", () => StartSceneDepth(SceneDepthKind.RangeMask, layer)));
+        }
         var layerId = layer.Id;
         // Avalonia can retain detached controls. Resolve their target on demand so an
         // old inspector cannot keep a closed layer's bitmap alive.

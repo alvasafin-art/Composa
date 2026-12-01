@@ -76,3 +76,16 @@ check mobile_sam_decoder.onnx 22cf85e35d14182f4b4712364264c06b22edbef63f06518958
 check efficient_sam_vitt_encoder.onnx 7a73ee65aa2c37237c89b4b18e73082f757ffb173899609c5d97a2bbd4ebb02d
 check efficient_sam_vitt_decoder.onnx e1afe46232c3bfa3470a6a81c7d3181836a94ea89528aff4e0f2d2c611989efd
 fi
+
+# Depth Preview only. Accept the separately produced local MIT checkpoint export.
+if [ -n "${COMPOSA_MOGE_EXPORT:-}" ]; then
+  moge_hash=7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086
+  if [ "$(sha256sum "$COMPOSA_MOGE_EXPORT" | cut -d ' ' -f 1)" != "$moge_hash" ]; then
+    echo "fetch.sh: the local MoGe-2 export does not match the preview catalog" >&2
+    exit 1
+  fi
+  target=src/Composa.Core/Models/moge2_vits_normal.onnx
+  if [ ! -f "$target" ] || [ "$(sha256sum "$target" | cut -d ' ' -f 1)" != "$moge_hash" ]; then
+    cp -- "$COMPOSA_MOGE_EXPORT" "$target"
+  fi
+fi

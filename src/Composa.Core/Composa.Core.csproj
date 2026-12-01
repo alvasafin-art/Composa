@@ -13,11 +13,15 @@
     <PackageReference Include="Microsoft.AI.DirectML" Version="1.15.4" GeneratePathProperty="true" ExcludeAssets="build" Condition="'$(UseDirectML)' == 'true'" />
     <Content Include="Models/efficient_sam_vits_*.onnx" Link="models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Models/vitmatte_small.onnx" Link="models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="Models/*.onnx" Exclude="Models/efficient_sam_vits_*.onnx;Models/vitmatte_small.onnx" Link="models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <Content Include="Models/*.onnx" Exclude="Models/efficient_sam_vits_*.onnx;Models/vitmatte_small.onnx;Models/moge2_vits_normal.onnx" Link="models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
     <Content Include="../../packaging/model-licenses/*" Link="model-licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Composa.Core.Tests" />
     <EmbeddedResource Include="IO/Psd/sRGB2014.icc" />
     <Content Include="IO/Psd/sRGB2014-LICENSE.txt" Link="sRGB2014-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UpdateChannel)' == 'scene-geometry-preview'">
+    <Content Include="Models/moge2_vits_normal.onnx" Link="models/moge2_vits_normal.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('Models/moge2_vits_normal.onnx')" />
+    <Content Include="../../packaging/scene-depth-model-licenses/*" Link="model-licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup Condition="'$(UseDirectML)' == 'true'">
     <DirectMLRid>$(RuntimeIdentifier)</DirectMLRid>

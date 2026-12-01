@@ -112,8 +112,8 @@ public sealed partial class MainWindow
             recentMenu.IsEnabled = recentMenu.Items.Count > 0;
         };
 
-        undoItem = Item("Undo", () => session!.Undo(), Key.Z, ctrl, () => session!.CanUndo);
-        redoItem = Item("Redo", () => session!.Redo(), Key.Z, ctrl | shift, () => session!.CanRedo);
+        undoItem = Item("Undo", () => session!.Undo(), Key.Z, ctrl, () => VisibleMockup?.Draft.CanUndo ?? session!.CanUndo);
+        redoItem = Item("Redo", () => session!.Redo(), Key.Z, ctrl | shift, () => VisibleMockup?.Draft.CanRedo ?? session!.CanRedo);
         commands.Add(new Shortcut("Redo (Ctrl+Y)", "Redo", "Menus", new KeyGesture(Key.Y, ctrl), () => session!.Redo(), () => HasDocument && session!.CanRedo, hidden: true));
         Top("_Edit", undoItem, redoItem, Line(),
             Item("Cut", () => _ = Cut(), Key.X, ctrl, () => session!.CanCopy, unavailableReason: "Select a layer or channel to copy."),
@@ -181,7 +181,11 @@ public sealed partial class MainWindow
             Item("Flip Canvas Horizontal", () => session!.FlipCanvas(true)),
             Item("Flip Canvas Vertical", () => session!.FlipCanvas(false)));
 
-        Top("F_ilter", new object[] { Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify), Line(), Sub("Add Smart Filter", Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = SmartFilter(kind), enabled: () => session!.CanSmartFilter, id: "Smart Filter: " + kind)).ToArray()), Line() }
+        Top("F_ilter", new object[] {
+            Item("Focus Blur by Depth…", () => StartSceneDepth(SceneDepthKind.FocusBlur), enabled: () => SceneGeometryChannel.Enabled && CanStartDepth(SceneDepthKind.FocusBlur), viewOnly: true),
+            Item("Distance Fog…", () => StartSceneDepth(SceneDepthKind.Fog), enabled: () => SceneGeometryChannel.Enabled && CanStartDepth(SceneDepthKind.Fog), viewOnly: true),
+            Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight), enabled: () => SceneGeometryChannel.Enabled && CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),
+            Line(), Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify), Line(), Sub("Add Smart Filter", Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = SmartFilter(kind), enabled: () => session!.CanSmartFilter, id: "Smart Filter: " + kind)).ToArray()), Line() }
             .Concat(Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = Filter(kind), enabled: () => session!.CanEditPixels, unavailableReason: "Select an unlocked pixel layer or mask."))).ToArray());
 
         var assistantItem = Item("Assistant…", ShowAssistant, enabled: () => false, needsDocument: false);
@@ -194,6 +198,7 @@ public sealed partial class MainWindow
             Item("Generative Expand", () => ChooseAiOperation(AiTaskKind.GenerativeExpand), enabled: () => CanRunAi(AiTaskKind.GenerativeExpand)),
             Item("Change Background…", () => ChooseAiOperation(AiTaskKind.ChangeBackground), enabled: () => CanRunAi(AiTaskKind.ChangeBackground), viewOnly: true),
             Item("Harmonize…", () => ChooseAiOperation(AiTaskKind.Harmonize), enabled: () => CanRunAi(AiTaskKind.Harmonize), viewOnly: true),
+            Item("Geometric Harmonize…", () => StartGeometricHarmonize(), enabled: () => SceneGeometryChannel.Enabled && CanStartHarmonize, viewOnly: true),
             Item("Relight…", () => ChooseAiOperation(AiTaskKind.Relight), enabled: () => CanRunAi(AiTaskKind.Relight)),
             Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => CanRunAi(AiTaskKind.Upscale)),
             Item("Object Selection", () => ChooseAiOperation(AiTaskKind.ObjectSelection), enabled: () => CanRunAi(AiTaskKind.ObjectSelection)),
@@ -212,10 +217,19 @@ public sealed partial class MainWindow
             Line(),
             Item("Transform Layer", () => { canvas.ShowTransformControls = true; SelectTool(Tool.Move); canvas.TargetTransformSelection(); }, Key.T, ctrl),
             Item("Warp…", StartWarp, enabled: () => session!.CanWarp),
+            Item("Place 3D Model…", () => _ = PickSceneModel(), enabled: () => SceneGeometryChannel.Enabled && CanOpenModel && VisibleSceneModel == null, viewOnly: true),
+            Item("Edit 3D Model…", () => EditSceneModel(), enabled: () => SceneGeometryChannel.Enabled && CanOpenModel && session?.ActiveLayer?.SceneModel != null, viewOnly: true),
+            Item("Change Viewpoint…", () => StartSceneCamera(), enabled: () => SceneGeometryChannel.Enabled && CanStartCamera, viewOnly: true),
+            Item("Smart Mockup…", () => StartSmartMockup(), enabled: () => SceneGeometryChannel.Enabled && CanStartSmartMockup, viewOnly: true),
+            Item("Smart Mockup from Photo…", () => StartSmartMockup(fromPhoto: true), enabled: () => SceneGeometryChannel.Enabled && CanStartSmartMockup, viewOnly: true),
             Item("Duplicate Layer / Layer via Copy", () => session!.LayerViaCopy(), Key.J, ctrl, () => session!.ActiveLayer != null),
             Item("Rename Layer…", layers.BeginRename, Key.F2, enabled: () => session!.ActiveLayer != null),
             Item("Delete Layer", layers.DeleteLayerOrMask, enabled: () => session!.ActiveLayer != null),
             Line(),
+            Sub("Masks",
+                Item("Depth Range Mask…", () => StartSceneDepth(SceneDepthKind.RangeMask), enabled: () => SceneGeometryChannel.Enabled && CanStartDepth(SceneDepthKind.RangeMask), viewOnly: true),
+                Item("Copy Depth Range Mask", CopyDepthMask, enabled: () => SceneGeometryChannel.Enabled && session!.ActiveLayer?.SceneDepth?.Kind == SceneDepthKind.RangeMask),
+                Item("Paste Depth Range Mask", PasteDepthMask, enabled: () => SceneGeometryChannel.Enabled && CanPasteDepth(session!.ActiveLayer))),
             Item("Add Layer Mask", () => session!.AddMask(session.ActiveLayer!), enabled: () => session!.ActiveLayer is { Mask: null }),
             Item("Link Layer Mask", () => session!.SetMaskLinked(session.ActiveLayer!, true), enabled: () => session!.ActiveLayer is { Mask: not null, MaskLinked: false }),
             Item("Unlink Layer Mask", () => session!.SetMaskLinked(session.ActiveLayer!, false), enabled: () => session!.ActiveLayer is { Mask: not null, MaskLinked: true }),
@@ -348,6 +362,7 @@ public sealed partial class MainWindow
             aiControl,
             Line(),
             Item("About Composa", () => _ = Prompts.Alert(this, "About Composa",
+            SceneGeometryChannel.Enabled ? SceneGeometryChannel.Identity :
             $"Composa {AppInfo.Version}\n\nA layer-based image editor for compositing and retouching, built with .NET, Avalonia and Skia. " +
             "It is a from-scratch implementation of the open-source macOS app Compositor by Robbie Tilton (MIT license)."), needsDocument: false));
         BuildToolKeys();
@@ -480,6 +495,36 @@ public sealed partial class MainWindow
     {
         if (Content is Control { IsEnabled: false }) return;
         if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (VisibleSceneModel != null && !command.ViewOnly && command.Title != "Close Project")
+        {
+            ShowNote("Apply or cancel the 3D model draft first.");
+            return;
+        }
+        if (VisibleHarmonize != null && !command.ViewOnly && command.Title != "Close Project")
+        {
+            ShowNote("Apply or cancel the shadow draft first.");
+            return;
+        }
+        if (VisibleCamera != null && !command.ViewOnly && command.Title != "Close Project")
+        {
+            ShowNote("Apply or cancel the camera edit to edit the document.");
+            return;
+        }
+        if (VisibleDepthEdit != null && !command.ViewOnly && command.Title != "Close Project")
+        {
+            ShowNote("Apply or cancel the scene depth edit to edit the document.");
+            return;
+        }
+        if (VisibleMockup is { } draft && !command.ViewOnly)
+        {
+            if (command.Title is "Undo" or "Redo")
+            {
+                draft.Draft.Undo(command.Title == "Redo");
+                SmartMockupChanged(null, false);
+            }
+            else ShowNote("Apply or cancel the Smart Mockup draft to edit the document.");
+            return;
+        }
         problem = note = null;
         try { if (!command.ViewOnly) { session?.CommitChannelControlEdit(); if (session != null && !CommitWarp(session)) return; } command.Run(); }
         catch (Exception error) { _ = Prompts.Alert(this, command.Title, error.Message); }

@@ -14,12 +14,16 @@ public static class McpPipe
 {
     public const string Variable = "COMPOSA_MCP_PIPE";
 
-    public static string Name => Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } name ? name : Default;
+    public static string Name => Environment.GetEnvironmentVariable(SceneGeometryChannel.Enabled ? "COMPOSA_DEPTH_MCP_PIPE" : Variable)
+        is { Length: > 0 } name ? name : Default;
 
-    public static string Default => OperatingSystem.IsWindows() ? WindowsName("composa-mcp", UserSid()) : Path.Combine(AppPaths.Cache, "mcp.sock");
+    public static string Default => OperatingSystem.IsWindows() ? WindowsName(Prefix("composa-mcp"), UserSid()) : Path.Combine(AppPaths.Cache, "mcp.sock");
 
-    public static string ExchangeName => Environment.GetEnvironmentVariable("COMPOSA_EXCHANGE_PIPE") is { Length: > 0 } name ? name :
-        OperatingSystem.IsWindows() ? WindowsName("composa-image-exchange", UserSid()) : Path.Combine(AppPaths.Cache, "image-exchange.sock");
+    public static string ExchangeName => Environment.GetEnvironmentVariable(SceneGeometryChannel.Enabled ? "COMPOSA_DEPTH_EXCHANGE_PIPE" : "COMPOSA_EXCHANGE_PIPE")
+        is { Length: > 0 } name ? name :
+        OperatingSystem.IsWindows() ? WindowsName(Prefix("composa-image-exchange"), UserSid()) : Path.Combine(AppPaths.Cache, "image-exchange.sock");
+
+    private static string Prefix(string name) => SceneGeometryChannel.Enabled ? SceneGeometryChannel.PipePrefix(name) : name;
 
     internal static string WindowsName(string prefix, string sid) => prefix + "-" + sid;
 

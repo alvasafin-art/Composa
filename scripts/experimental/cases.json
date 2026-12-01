@@ -1,0 +1,137 @@
+[
+  {
+    "Id": "shore",
+    "File": "shore.jpg",
+    "Point": [
+      1000,
+      550
+    ],
+    "Synthetic": false,
+    "Box": [
+      807,
+      241,
+      1167,
+      642
+    ]
+  },
+  {
+    "Id": "kitchen",
+    "File": "kitchen.jpg",
+    "Point": [
+      222,
+      657
+    ],
+    "Synthetic": false,
+    "Box": [
+      128,
+      554,
+      292,
+      895
+    ]
+  },
+  {
+    "Id": "cow",
+    "File": "cow.jpg",
+    "Point": [
+      343,
+      479
+    ],
+    "Synthetic": false,
+    "Box": [
+      131,
+      218,
+      587,
+      891
+    ]
+  },
+  {
+    "Id": "tram",
+    "File": "tram.jpg",
+    "Point": [
+      323,
+      815
+    ],
+    "Synthetic": false,
+    "Box": [
+      171,
+      520,
+      608,
+      972
+    ]
+  },
+  {
+    "Id": "bear",
+    "File": "bear.png",
+    "Point": [
+      600,
+      675
+    ],
+    "Synthetic": false,
+    "Box": [
+      512,
+      616,
+      676,
+      860
+    ]
+  },
+  {
+    "Id": "optical-high",
+    "File": "optical-high.png",
+    "Point": [
+      110,
+      120
+    ],
+    "Synthetic": true
+  },
+  {
+    "Id": "optical-low",
+    "File": "optical-low.png",
+    "Point": [
+      110,
+      120
+    ],
+    "Synthetic": true
+  },
+  {
+    "Id": "portrait",
+    "File": "portrait.png",
+    "Point": [
+      294,
+      278
+    ],
+    "Synthetic": false,
+    "Box": [
+      24,
+      15,
+      849,
+      1279
+    ]
+  },
+  {
+    "Id": "hair",
+    "File": "hair.png",
+    "Point": [
+      180,
+      136
+    ],
+    "Synthetic": true
+  },
+  {
+    "Id": "branch",
+    "File": "branch.png",
+    "Point": [
+      143,
+      137
+    ],
+    "Synthetic": true
+  },
+  {
+    "Id": "glass",
+    "File": "glass.png",
+    "Point": [
+      168,
+      137
+    ],
+    "Synthetic": true
+  }
+]

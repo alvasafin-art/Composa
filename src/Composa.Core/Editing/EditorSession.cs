@@ -521,14 +521,14 @@ public sealed partial class EditorSession
         NotifyCanvasChanged(null);
     }
 
-    private bool CanUseRegularViewport => !IsInteracting && strokeLayer == null && finishingStrokeEffect == null &&
+    private bool CanUseRegularViewport => mockupViewport == null && !IsInteracting && strokeLayer == null && finishingStrokeEffect == null &&
         SoloLayerId == null && comparisonGroup == null && fontSample == null &&
         !IsEditingAlphaChannel && VisibleRgbChannels == RgbChannels.All;
 
     public bool CanRetainVisibilityBands(RenderView view) => CanUseRegularViewport && view.Scale > 0 && view.Scale <= 1;
 
     public DocumentRenderer.ViewportScene? CaptureGpuViewport(SKSizeI size, RenderView view, bool movingLayer) =>
-        GpuAcceleration.EditorEnabled && (CanUseRegularViewport || movingLayer && Transform != null &&
+        GpuAcceleration.EditorEnabled && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform != null &&
             !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All &&
             SoloLayerId == null && comparisonGroup == null && fontSample == null)
             ? DocumentRenderer.CaptureViewport(document, size, view) : null;
@@ -541,11 +541,16 @@ public sealed partial class EditorSession
 
     /// <summary>Renders newly exposed pixels on a stable viewport grid during panning.</summary>
     public void RenderPanStrip(SKBitmap target, SKRectI area, RenderView view) =>
-        DocumentRenderer.RenderViewport(document, target, area, view, DisplayOptions(), parallelizeLayerStrips: true);
+        DocumentRenderer.RenderViewport(mockupViewport ?? document, target, area, view, mockupViewport == null ? DisplayOptions() : null, parallelizeLayerStrips: true);
 
     /// <summary>Renders the viewport and reports whether a full frame can be refreshed in CPU bands.</summary>
     public bool RenderViewportFrame(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp = false, SKRectI? bandExtent = null)
     {
+        if (mockupViewport is { } scene)
+        {
+            DocumentRenderer.RenderViewport(scene, target, area, view, options: null);
+            return false;
+        }
         if (IsEditingAlphaChannel || VisibleRgbChannels != RgbChannels.All)
         {
             RenderChannelView(target, area, view);

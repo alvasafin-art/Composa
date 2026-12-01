@@ -85,6 +85,7 @@ public sealed partial class EditorSession
             {
                 var target = candidate.Find(layer.Id)!;
                 var oldSource = layer.FilterSource ?? layer.Pixels!;
+                var mappedSurface = target.SmartMockup?.Shape != null;
                 if (layer.FilterSource != null)
                 {
                     target.Transform = SmartFilterSourceTransform(layer);
@@ -92,14 +93,14 @@ public sealed partial class EditorSession
                         target.VectorMask = vector with { Nodes = vector.Nodes.Select(n => new BezierNode((n.X * layer.Pixels!.Width - layer.FilterPaddingX) / oldSource.Width, (n.Y * layer.Pixels.Height - layer.FilterPaddingY) / oldSource.Height,
                             (n.InX * layer.Pixels.Width - layer.FilterPaddingX) / oldSource.Width, (n.InY * layer.Pixels.Height - layer.FilterPaddingY) / oldSource.Height, (n.OutX * layer.Pixels.Width - layer.FilterPaddingX) / oldSource.Width, (n.OutY * layer.Pixels.Height - layer.FilterPaddingY) / oldSource.Height) { StartsContour = n.StartsContour, StartsUnion = n.StartsUnion }).ToArray() };
                 }
-                if (layer.MaskTransform == null && layer.Mask is { } mask)
+                if (!mappedSurface && layer.MaskTransform == null && layer.Mask is { } mask)
                 {
                     var resized = Pixels.NewMask(replacement.Width, replacement.Height);
                     using var canvas = new SKCanvas(resized);
                     var sx = (float)replacement.Width / oldSource.Width; var sy = (float)replacement.Height / oldSource.Height;
                     canvas.Scale(sx, sy); canvas.DrawBitmap(mask, -layer.FilterPaddingX, -layer.FilterPaddingY); target.Mask = resized;
                 }
-                if (layer.SmartFilterMask is { } filterMask && (oldSource.Width != replacement.Width || oldSource.Height != replacement.Height))
+                if (!mappedSurface && layer.SmartFilterMask is { } filterMask && (oldSource.Width != replacement.Width || oldSource.Height != replacement.Height))
                 {
                     var sx = (double)replacement.Width / oldSource.Width; var sy = (double)replacement.Height / oldSource.Height;
                     var width = Math.Max(1, (int)Math.Round(filterMask.Width * sx)); var height = Math.Max(1, (int)Math.Round(filterMask.Height * sy));
@@ -107,8 +108,24 @@ public sealed partial class EditorSession
                     target.SmartFilterMask = Resample(filterMask, width, height);
                     target.SmartFilterMaskX *= sx; target.SmartFilterMaskY *= sy;
                 }
-                target.SmartObject = replacement; target.Pixels = preview;
-                if (layer.FilterSource != null) target.FilterSource = preview;
+                var view = preview;
+                if (target.SmartMockup is { } mockup)
+                {
+                    var receiver = document.Find(mockup.Receiver);
+                    var lighting = mockup.Lighting > 0 && receiver?.Pixels is { } photo ? new MockupIllumination(photo) : null;
+                    if (mockup is { Shape: { } shape, Artwork: { } quad })
+                    {
+                        var baked = new MockupSurfaceMapping(quad, shape).RenderLit(preview, document.Bounds, interactive: false,
+                            lighting, receiver?.Matrix ?? SKMatrix.Identity, mockup.Lighting);
+                        view = baked.Bitmap;
+                        var bounds = baked.Bounds;
+                        target.Transform = new LayerTransform { X = bounds.Left, Y = bounds.Top, Width = bounds.Width, Height = bounds.Height };
+                    }
+                    else if (lighting != null)
+                        view = lighting.Apply(preview, target.Transform.Matrix(1, 1), receiver!.Matrix, mockup.Lighting);
+                }
+                target.SmartObject = replacement; target.Pixels = view;
+                if (layer.FilterSource != null) target.FilterSource = view;
                 target.FilterPaddingX = target.FilterPaddingY = 0;
                 if (layer.MaskLinked && layer.MaskTransform != null) target.PlaceMask(layer.MaskMatrix);
             }

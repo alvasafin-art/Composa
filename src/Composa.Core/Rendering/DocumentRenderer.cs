@@ -111,6 +111,13 @@ public static partial class DocumentRenderer
     {
         area = Geometry.Intersect(area, new SKRectI(0, 0, target.Width, target.Height));
         if (area.IsEmpty) return false;
+        if (document.SceneCamera is { HasMotion: true } effect && effect.Fits(document))
+        {
+            using var plan = SceneCameraRenderer.Prepare(document, effect, interactive: false, options: options);
+            using var frame = plan.Render(effect.Settings, effect.Fill, includeMissing: false, CancellationToken.None);
+            RenderViewport(plan.Presentation(frame), target, area, view, null, viewport, parallelizeLayerStrips);
+            return false;
+        }
         if (TryCopyRasterViewport(document, target, area, view, options))
         {
             Pixels.Invalidate(target);
@@ -180,7 +187,7 @@ public static partial class DocumentRenderer
     /// <summary>Updates complete bands on the same grid as the previous full CPU render.</summary>
     internal static bool TryRefreshVisibility(Document document, SKBitmap target, SKRectI viewport, RenderView view, SKRect bounds)
     {
-        if (!(view.Scale > 0 && view.Scale <= 1) || SamplingMargin(document) > 0) return false;
+        if (document.SceneCamera is { HasMotion: true } || !(view.Scale > 0 && view.Scale <= 1) || SamplingMargin(document) > 0) return false;
         var mapped = new SKRect(
             (bounds.Left - view.Origin.X) * view.Scale, (bounds.Top - view.Origin.Y) * view.Scale,
             (bounds.Right - view.Origin.X) * view.Scale, (bounds.Bottom - view.Origin.Y) * view.Scale);
@@ -189,6 +196,26 @@ public static partial class DocumentRenderer
         if (mapped.IntersectsWith(viewportBounds))
             RenderCpu(document, target, viewport, Geometry.RoundOut(SKRect.Intersect(mapped, viewportBounds)), view, null, 0);
         return true;
+    }
+
+    // Used only with a cached full frame and an effect stack without neighborhood sampling.
+    internal static void RenderLocalPatches(Document document, SKBitmap target, List<SKRectI> patches, RenderView view)
+    {
+        if (patches.Count > 1)
+        {
+            Pixels.PrepareLevels(document.Layers, view.Scale);
+            Parallel.ForEach(patches, RenderPatch);
+        }
+        else if (patches.Count == 1) RenderPatch(patches[0]);
+        Pixels.Invalidate(target);
+
+        void RenderPatch(SKRectI patch)
+        {
+            using var tile = new Tile(patch, view, depth: document.WorkingDepth, profile: document.Profile);
+            RenderNodes(document.Layers, tile, null);
+            tile.Canvas.Flush();
+            CopyRows(tile.Bitmap, SKPointI.Empty, target, patch);
+        }
     }
 
     internal static void RenderMoveBands(Document document, SKBitmap target, SKRectI viewport, SKRectI changed,
@@ -275,14 +302,16 @@ public static partial class DocumentRenderer
     /// <summary>The widest halo any visible adjustment layer needs around an area rendered on its own, in document pixels.</summary>
     public static double SamplingMargin(Document document, RenderOptions? options = null)
     {
-        double margin = 0;
+        double margin = 0, depthMargin = 0;
         foreach (var layer in document.AllLayers())
         {
             var shown = Resolve(layer, options);
             if (shown.Adjustment is { SamplingMargin: > 0 } adjustment && shown.Visible && shown.Opacity > 0 && document.IsEffectivelyVisible(shown))
                 margin = Math.Max(margin, adjustment.SamplingMargin);
+            if (shown.SceneDepth is { SamplingMargin: > 0 } sceneDepth && shown.Visible && shown.Opacity > 0 && document.IsEffectivelyVisible(shown))
+                depthMargin += sceneDepth.SamplingMargin;
         }
-        return margin;
+        return margin + depthMargin;
     }
 
     internal static unsafe void CopyRows(SKBitmap from, SKPointI fromOrigin, SKBitmap to, SKRectI area)
@@ -314,6 +343,22 @@ public static partial class DocumentRenderer
         RenderNodes(layers.ToList(), tile, null);
         tile.Canvas.Flush();
         return Pixels.Clone(tile.Bitmap);
+    }
+
+    internal static SKBitmap RenderCoverage(Document document, Layer layer, SKRectI area, SKSizeI size, float scale)
+    {
+        // Render the layer in isolation so only its own masks and transparency receive the shadow.
+        var isolated = layer.Clone();
+        isolated.Effects = null;
+        isolated.Blend = BlendMode.Normal;
+        isolated.BlendIf = new();
+        using var tile = new Tile(SKRectI.Create(size.Width, size.Height), new RenderView(scale, new SKPoint(area.Left, area.Top)),
+            depth: document.WorkingDepth, profile: document.Profile);
+        RenderNodes([isolated], tile, null);
+        var mask = Pixels.NewMask(size.Width, size.Height);
+        using var canvas = new SKCanvas(mask);
+        canvas.DrawImage(Pixels.ImageOf(tile.Bitmap), 0, 0);
+        return mask;
     }
 
     private static Layer Resolve(Layer layer, RenderOptions? options) =>
@@ -691,7 +736,10 @@ public static partial class DocumentRenderer
 
     private static void ApplyAdjustment(Layer layer, Tile tile)
     {
-        if (layer.Adjustment == null || layer.Adjustment.IsIdentity) return;
+        var depth = layer.SceneDepth;
+        var adjustment = layer.Adjustment;
+        if (depth == null && (adjustment == null || adjustment.IsIdentity)) return;
+        if (depth?.Kind == SceneDepthKind.RangeMask && (adjustment == null || adjustment.IsIdentity)) return;
         tile.Canvas.Flush();
 #if CANVAS_PERFORMANCE
         var copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -703,7 +751,9 @@ public static partial class DocumentRenderer
         var adjustmentStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
         // Bands already run side by side, so the adjustment itself stays on this thread.
-        layer.Adjustment.Apply(adjusted, new SKRectI(0, 0, adjusted.Width, adjusted.Height), originX, originY, step, parallel: tile.Area.Height * (long)tile.Area.Width > 2_000_000);
+        var parallel = tile.Area.Height * (long)tile.Area.Width > 2_000_000;
+        adjustment?.Apply(adjusted, adjusted.Info.Rect, originX, originY, step, parallel);
+        if (depth != null) SceneDepthRenderer.Apply(depth, tile.Bitmap, adjusted, originX, originY, step, parallel);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Adjustment kernel", adjustmentStart);
         var mixStart = System.Diagnostics.Stopwatch.GetTimestamp();

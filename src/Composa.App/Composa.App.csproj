@@ -55,6 +55,9 @@
       not nag about them. Anything else, including a developer build, is "github".
     -->
     <AssemblyMetadata Include="UpdateChannel" Value="$(UpdateChannel)" Condition="'$(UpdateChannel)' != ''" />
+    <AssemblyMetadata Include="SceneDepthFeed" Value="$(SceneDepthFeed)" Condition="'$(UpdateChannel)' == 'scene-geometry-preview'" />
+    <AssemblyMetadata Include="SceneDepthCommit" Value="$(SceneDepthCommit)" Condition="'$(UpdateChannel)' == 'scene-geometry-preview'" />
+    <AssemblyMetadata Include="SceneDepthChange" Value="$(SceneDepthChange)" Condition="'$(UpdateChannel)' == 'scene-geometry-preview'" />
   </ItemGroup>
   <!--
     SkiaSharp and HarfBuzzSharp ship debug symbols for their native Windows libraries, 105 MB of them,

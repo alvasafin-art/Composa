@@ -10,7 +10,8 @@ public sealed partial class MainWindow
     private Velopack.VelopackAsset? preparedUpdate;
     private bool downloadingUpdate, restartForUpdate;
     private readonly CancellationTokenSource updateLifetime = new();
-    private UpdateCheck NewUpdateCheck() => new((IReleaseSource?)deltaUpdates ?? new GitHubReleaseSource(), settings);
+    private UpdateCheck NewUpdateCheck() => new((IReleaseSource?)deltaUpdates ?? (SceneGeometryChannel.Enabled
+        ? new SceneGeometryFileSource(SceneGeometryChannel.SourceDirectory) : new GitHubReleaseSource()), settings);
 
     /// <summary>
     /// Started once the window is up, on a background task, and never awaited. A slow or
@@ -24,7 +25,8 @@ public sealed partial class MainWindow
         Closed += (_, _) => updateLifetime.Cancel();
         var check = NewUpdateCheck();
 
-        updateNotice.OpenReleasePage += () => UpdateNotice.OpenInBrowser(pendingUpdateUrl ?? AppInfo.ReleasesUrl);
+        updateNotice.OpenReleasePage += () => UpdateNotice.OpenInBrowser(pendingUpdateUrl
+            ?? (SceneGeometryChannel.Enabled ? SceneGeometryChannel.SourceDirectory : AppInfo.ReleasesUrl));
         updateNotice.Install += () => _ = InstallUpdate();
         updateNotice.Skip += () =>
         {
@@ -38,7 +40,8 @@ public sealed partial class MainWindow
         if (deltaUpdates?.UpdatePendingRestart is { } staged
             && ReleaseVersion.TryParse(staged.Version.ToString(), out var version)
             && settings.SkippedVersion != version.ToString())
-            OfferUpdate(new UpdateResult(UpdateOutcome.Available, version, AppInfo.ReleasesUrl + "/tag/v" + version));
+            OfferUpdate(new UpdateResult(UpdateOutcome.Available, version, SceneGeometryChannel.Enabled
+                ? SceneGeometryChannel.SourceDirectory : AppInfo.ReleasesUrl + "/tag/v" + version));
 
         if (check.RunsAutomatically) UpdateNotice.RunInBackground(check, result =>
         {
@@ -56,7 +59,7 @@ public sealed partial class MainWindow
         pendingUpdateUrl = result.Url;
         preparedUpdate = deltaUpdates?.UpdatePendingRestart;
         if (preparedUpdate?.Version.ToString() != result.Version.ToString()) preparedUpdate = null;
-        updateNotice.Show(result.Version, deltaUpdates != null);
+        updateNotice.Show(result.Version, deltaUpdates != null, result.Notes, result.Commit);
         if (preparedUpdate != null)
         {
             if (preparedUpdate.Version.ToString() == Program.FailedUpdateVersion) updateNotice.ShowApplyFailure(result.Version);
@@ -113,10 +116,14 @@ public sealed partial class MainWindow
             case UpdateOutcome.Failed:
                 // Someone who asked deserves an answer, even when the answer is that it did not work.
                 await Prompts.Alert(this, "Check for Updates",
-                    "Could not reach the release page to check for a newer version. Please try again later.");
+                    SceneGeometryChannel.Enabled
+                        ? $"Не удалось прочитать тестовый канал. Проверьте доступ к {SceneGeometryChannel.SourceDirectory} и повторите."
+                        : "Could not reach the release page to check for a newer version. Please try again later.");
                 break;
             default:
-                await Prompts.Alert(this, "Check for Updates", $"Composa {AppInfo.Version} is the latest version.");
+                await Prompts.Alert(this, "Check for Updates", SceneGeometryChannel.Enabled
+                    ? $"Доступных обновлений нет.\n{SceneGeometryChannel.Identity}"
+                    : $"Composa {AppInfo.Version} is the latest version.");
                 break;
         }
     }

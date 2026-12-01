@@ -2279,3 +2279,222 @@ Resource	Ресурс
 Expanded	Раскрыта
 Collapsed	Свёрнута
 Drop to save to the library	Отпустите, чтобы сохранить ресурс
+Smart Mockup…	Smart Mockup…
+Receiving photo	Принимающая фотография
+Suggest plane	Подсказать плоскость
+Edit four corners	Править четыре угла
+Replace artwork	Заменить содержимое
+Occlusion	Перекрытие
+Hide with brush	Скрыть кистью
+Restore with brush	Вернуть кистью
+Clear mask	Очистить маску
+Lighting	Светотень
+Open linked draft	Открыть связанный черновик
+Return to document	Вернуться к документу
+Smart Mockup Draft	Черновик Smart Mockup
+Discard Draft	Отбросить черновик
+Click a point inside the flat face.	Щёлкните внутри плоской грани.
+Drag a square corner or the round move handle.	Квадрат меняет угол. Круглая ручка перемещает макет.
+MoGe-2 is unavailable. Adjust the four corners by hand.	MoGe-2 недоступна. Углы можно поправить вручную.
+Analysis canceled. Manual corners are available.	Анализ отменён. Углы можно поправить вручную.
+Analyzing the photo on this device…	Анализ фотографии на этом устройстве…
+Click a point on the receiving photo.	Щёлкните по принимающей фотографии.
+No reliable flat face was found. Adjust the corners or try another point.	Уверенно определить грань не удалось. Поправьте углы или выберите другую точку.
+Plane suggested. Check the four corners.	Плоскость предложена. Проверьте четыре угла.
+Could not analyze the photo. Adjust the four corners by hand.	Анализ фотографии завершился ошибкой. Поправьте углы вручную.
+Paint over what should overlap the artwork.	Закрасьте то, что должно перекрывать макет.
+Paint to show the artwork again.	Проведите кистью, чтобы снова показать макет.
+Choose artwork before applying.	Выберите содержимое макета.
+The document changed. Close this draft and start again.	Документ изменился. Закройте черновик и начните заново.
+Apply the Smart Mockup draft before closing?	Применить черновик Smart Mockup перед закрытием?
+Apply or cancel the Smart Mockup draft to edit the document.	Примените или отмените черновик, чтобы редактировать документ.
+Smart Mockup from Photo…	Smart Mockup из фотографии…
+Depth Range Mask	Маска по глубине
+Depth Range Mask…	По глубине…
+Copy Depth Range Mask	Копировать маску глубины
+Paste Depth Range Mask	Вставить маску глубины
+Remove Depth Range Mask	Удалить маску глубины
+Focus Blur by Depth	Размытие по глубине
+Focus Blur by Depth…	Размытие по глубине…
+Distance Fog	Дистанционный туман
+Distance Fog…	Дистанционный туман…
+Depth source	Источник глубины
+Merged scene	Сведённая сцена
+Analyze again	Пересчитать
+Cancel analysis	Отменить анализ
+Depth analysis canceled.	Анализ глубины отменён.
+Depth ready. Pick a point on the canvas.	Карта готова. Укажите точку на холсте.
+Depth point sampled.	Глубина в точке измерена.
+Pick a depth point on the canvas.	Укажите точку на холсте.
+There is no valid depth at this point.	В этой точке нет оценки глубины.
+Depth eyedropper	Пипетка
+Pick focus point	Точка фокуса
+Pick fog start	Указать начало
+Near depth	Ближняя граница, %
+Far depth	Дальняя граница, %
+Range softness	Плавность, %
+Focus depth	Глубина фокуса, %
+Sharp range	Диапазон резкости, %
+Blur radius	Радиус, px
+Fog starts at	Начало, %
+Fog density	Плотность
+Fog color…	Цвет тумана…
+Blur only this background layer	Размывать только этот слой фона
+Manual refinement	Ручная правка
+Blur with brush	Размыть кистью
+Keep sharp with brush	Сохранить резкость
+Add with brush	Добавить кистью
+Subtract with brush	Исключить кистью
+Clear brush corrections	Очистить правки кисти
+Relative depth · estimated {0:0.00}–{1:0.00} m	Относительная глубина · оценка {0:0.00}–{1:0.00} м
+Analyze the current depth source before applying.	Перед применением проанализируйте текущий источник.
+Apply or cancel the scene depth edit to edit the document.	Примените или отмените правку глубины.
+Apply the scene depth edit before closing?	Применить правку глубины перед закрытием?
+Could not analyze the current depth source.	Не удалось проанализировать текущий источник.
+The document changed. Reopen the depth edit.	Документ изменился. Откройте правку глубины заново.
+MoGe-2 is unavailable. Existing project maps remain editable.	MoGe‑2 недоступна. Сохранённые карты можно редактировать.
+Scene Depth	Глубина сцены
+Verifying the source of the saved depth map…	Проверяется источник сохранённой карты…
+The depth source changed. Analyze it again.	Источник глубины изменился. Пересчитайте карту.
+Change Viewpoint…	Изменить ракурс…
+Change Viewpoint	Изменить ракурс
+Whole scene	Вся сцена
+Camera target	Цель камеры
+Object source	Источник объекта
+No separate object	Нет отдельного объекта
+Selected pixels	Выделенные пиксели
+Set anchor	Задать опору
+Drag camera	Движение камеры
+Orbit anchor	Вращать вокруг опоры
+Camera movement	Движение камеры
+Left / right · % depth	Влево / вправо · % глубины
+Up / down · % depth	Вверх / вниз · % глубины
+Back / forward · % depth	Назад / вперёд · % глубины
+Keep size in frame (dolly zoom)	Сохранять размер в кадре (dolly zoom)
+Rotation around anchor	Поворот вокруг опоры
+Yaw · °	Влево / вправо · °
+Pitch · °	Вверх / вниз · °
+Roll · °	Наклон кадра · °
+Camera lens	Объектив
+Horizontal view · °	Угол обзора по горизонтали · °
+Refine the source camera	Уточнить исходную камеру
+Mark two endpoints on the original image for each guide.	Укажите две точки каждой линии на исходном фото.
+Mark horizon	Отметить горизонт
+Direction 1 · line A	Направление 1 · A
+Direction 1 · line B	Направление 1 · B
+Direction 2 · line A	Направление 2 · A
+Direction 2 · line B	Направление 2 · B
+Mark known segment	Отметить отрезок
+Known length · m	Известная длина · м
+Clear calibration	Сбросить калибровку
+Missing image areas	Отсутствующие области
+Show missing areas on canvas	Показать пропуски на холсте
+Reduce movement	Уменьшить движение
+Reset this camera	Сбросить эту камеру
+Fill from another photo	Заполнить другим фото
+Fill horizontal · %	Сдвиг фото · X, %
+Fill vertical · %	Сдвиг фото · Y, %
+Fill scale · %	Масштаб фото · %
+Remove fill photo	Убрать фото заполнения
+Apply or cancel the camera edit to edit the document.	Примените или отмените изменение ракурса.
+Apply the camera changes before closing?	Применить изменение ракурса перед закрытием?
+Could not render this camera position.	Не удалось отобразить это положение камеры.
+Depth ready. Drag to change the shooting camera.	Глубина готова. Перетащите на холсте, чтобы изменить съёмочную камеру.
+The document changed. Reopen the camera edit.	Документ изменился. Откройте настройку ракурса заново.
+Choose an object layer or select its pixels.	Выберите слой объекта или выделите его пиксели.
+Analyze depth to preview the camera.	Для просмотра ракурса рассчитайте глубину.
+Source · {0:0.0}° from guides	Исходный угол по направляющим · {0:0.0}°
+Estimated source · {0:0.0}° horizontal	Оценка исходного угла · {0:0.0}° по горизонтали
+Anchor depth from known size · {0:0.00} m	Глубина опоры по известному размеру · {0:0.00} м
+Missing coverage appears after rendering.	Доля пропусков появится после расчёта.
+Missing coverage · {0:P1} of the frame	Пропуски · {0:P1} кадра
+Export missing areas mask	Сохранить маску пропусков
+Exported the missing areas mask.	Маска пропусков сохранена.
+Geometric Harmonize…	Геометрический Harmonize…
+Geometric Harmonize	Геометрический Harmonize
+Shadow end	Конец тени
+Receiving surface	Поверхность
+Suggest a plane	Подсказать плоскость
+Mark four corners	Отметить четыре угла
+First contact	Первая точка контакта
+Second contact	Вторая точка контакта
+Light position	Положение источника
+Contact points and source	Контакт и источник
+Cast length · %	Длина падающей тени · %
+Strength · %	Сила · %
+Softness · px	Мягкость · px
+Linked Draft	Связанный черновик
+Receiver plane set.	Плоскость задана.
+The four corners must form a convex plane.	Углы должны образовывать выпуклый четырёхугольник.
+Receiver corners · {0}/4	Отмечено углов · {0}/4
+No stable plane here. Mark the four corners.	Не удалось оценить плоскость. Отметьте четыре угла.
+Mark the four corners in order, from the upper left.	Отметьте четыре угла по порядку, начиная с левого верхнего.
+Drag the marks on the canvas.	Перетаскивайте ручки на холсте.
+Apply or cancel the shadow draft first.	Примените или отмените черновик теней.
+Rendering the shadows…	Расчёт теней…
+Within face and layer mask	В пределах грани и маски слоя
+Continuous plane	Продолжить плоскость
+Apply the shadow draft before closing?	Применить черновик теней перед закрытием?
+Add Scene Light…	Добавить свет в сцену…
+Add Scene Light	Свет в сцене
+Place light	Поставить источник
+Place the light on the canvas.	Укажите положение источника на холсте.
+Set the beam direction on the canvas.	Укажите направление лучей на холсте.
+Drag the light or beam handle.	Перетащите источник или ромб направления лучей.
+Light intensity	Сила света
+Light depth	Глубина источника
+Light softness	Мягкость света
+Light area	Область света
+Light color…	Цвет света…
+Light rays	Световые лучи
+Ray strength	Сила лучей
+Aim rays	Направить лучи
+Ray obstacles	Препятствия для лучей
+Paint obstacle	Нарисовать препятствие
+Erase obstacle	Стереть препятствие
+Show obstacles on canvas	Показать маску препятствий
+Mockup surface	Поверхность мокапа
+One plane	Одна плоскость
+Linked faces	Связанные грани
+Cylinder	Цилиндр
+Fabric surface	Ткань
+Artwork at edge · %	Рисунок до ребра · %
+Visible arc · °	Видимая дуга · °
+Rim curve · %	Изгиб кромки · %
+Edit surface handles	Править ручки поверхности
+Drag the diamonds onto the shared edge.	Перетащите ромбы на общее ребро.
+Align the round supports with the top and bottom of the cylinder axis.	Совместите круглые опоры с верхом и низом оси цилиндра.
+Align the round supports with the folds while keeping the mesh open.	Поставьте круглые опоры на складки, избегая пересечений сетки.
+Place 3D Model…	Поместить 3D-модель…
+Edit 3D Model…	Редактировать 3D-модель…
+3D Model	3D-модель
+Place 3D Model	Поместить 3D-модель
+{0:N0} triangles · {1} materials · {2} textures	{0:N0} треуг. · {1} мат. · {2} текст.
+Place base on canvas	Поставить основание на холсте
+Model position	Положение модели
+Photo occlusion and shadow	Перекрытие и тень
+Occlude using photo depth	Учитывать перекрытие по глубине фото
+Occlusion tolerance · %	Допуск перекрытия · %
+Shadow strength · %	Сила тени · %
+Click the floor or tabletop under the model.	Щёлкните по полу или столешнице под моделью.
+Drag the base, rotation ring or scale square.	Перетащите крест основания, круг вращения или квадрат масштаба.
+Apply the 3D model before closing?	Применить 3D-модель перед закрытием?
+Apply or cancel the 3D model draft first.	Примените или отмените черновик 3D-модели.
+Fit to photo surface	По поверхности фото
+Photo surface	Поверхность фото
+Click where the artwork center should sit.	Укажите на фото центр рисунка.
+No continuous surface at that point. Try another point or edit the corners.	В этой точке поверхность прерывается. Выберите другую точку или поправьте углы.
+Surface fitted. Drag the round handle to follow the photo.	Рисунок привязан к поверхности. Круглая ручка перемещает его по фото.
+Drag the round handle to follow the photo. The corners stay editable.	Круглая ручка перемещает рисунок по фото. Углы можно править.
+Place on photo	Разместить на фото
+Choose artwork…	Выбрать рисунок…
+Choose the artwork to place on the photo.	Выберите рисунок для размещения на фото.
+Manual corrections	Ручные поправки
+Artwork size · %	Размер рисунка · %
+Artwork rotation · °	Поворот рисунка · °
+Refresh surface coverage	Обновить покрытие поверхности
+Surface coverage refreshed. The artwork keeps its placement.	Покрытие обновлено. Положение рисунка сохранено.
+The saved surface could not be refreshed. The draft is unchanged.	Не удалось обновить сохранённую поверхность. Черновик сохранён без изменений.
+Refresh depth coverage	Обновить покрытие по глубине
+Refresh depth coverage to update the saved edges.	Обновите покрытие по глубине, чтобы пересчитать края.
+Depth edge smoothing	Сглаживание края

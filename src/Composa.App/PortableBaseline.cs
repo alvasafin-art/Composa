@@ -9,9 +9,10 @@ internal static class PortableBaseline
     private sealed record Entry(string Path, string? Source, string? Hash, string? Data);
     private sealed record Recipe(string Version, string Package, Entry[] Entries);
 
-    public static void Ensure(string root, string cache, string version, string channel, CancellationToken token)
+    public static void Ensure(string root, string cache, string version, string channel, CancellationToken token,
+        string packageId = "ComposaStudio")
     {
-        var name = $"ComposaStudio-{version}-{channel}-full.nupkg";
+        var name = $"{packageId}-{version}-{channel}-full.nupkg";
         var destination = Path.Combine(cache, name);
         var recipePath = Path.Combine(root, "portable-baseline.json");
         if (File.Exists(destination) || !File.Exists(recipePath)) return;

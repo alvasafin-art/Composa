@@ -11,10 +11,12 @@ public enum UpdateChannel
     /// <summary>Downloaded from the releases page: nothing else will tell the user a new version exists.</summary>
     GitHub,
     /// <summary>Installed by apt, dnf or similar. The package manager owns updates and this must stay quiet.</summary>
-    Managed
+    Managed,
+    /// <summary>The isolated Windows portable scene geometry test channel.</summary>
+    SceneGeometryPreview
 }
 
-public sealed record ReleaseInfo(string Tag, string Url, bool PreRelease);
+public sealed record ReleaseInfo(string Tag, string Url, bool PreRelease, string? Notes = null, string? Commit = null);
 
 /// <summary>The network half, kept behind an interface so the rules below can be tested without it.</summary>
 public interface IReleaseSource
@@ -47,7 +49,8 @@ public sealed class GitHubReleaseSource : IReleaseSource
 
 public enum UpdateOutcome { Available, UpToDate, Skipped, Disabled, TooSoon, Failed }
 
-public sealed record UpdateResult(UpdateOutcome Outcome, ReleaseVersion Version = default, string Url = "")
+public sealed record UpdateResult(UpdateOutcome Outcome, ReleaseVersion Version = default, string Url = "",
+    string? Notes = null, string? Commit = null)
 {
     public bool ShouldNotify => Outcome == UpdateOutcome.Available;
 }
@@ -76,9 +79,12 @@ public sealed class UpdateCheck(IReleaseSource source, Settings settings, Func<D
     /// </summary>
     public static UpdateChannel Channel { get; } =
         typeof(UpdateCheck).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .FirstOrDefault(a => a.Key == "UpdateChannel")?.Value?.Equals("managed", StringComparison.OrdinalIgnoreCase) == true
-            ? UpdateChannel.Managed
-            : UpdateChannel.GitHub;
+            .FirstOrDefault(a => a.Key == "UpdateChannel")?.Value?.ToLowerInvariant() switch
+        {
+            "managed" => UpdateChannel.Managed,
+            "scene-geometry-preview" => UpdateChannel.SceneGeometryPreview,
+            _ => UpdateChannel.GitHub,
+        };
 
     /// <summary>A packager can switch the check off without patching code.</summary>
     public static bool DisabledByEnvironment =>
@@ -87,14 +93,14 @@ public sealed class UpdateCheck(IReleaseSource source, Settings settings, Func<D
 
     /// <summary>Whether the check runs by itself at launch. A manual check is always allowed.</summary>
     public bool RunsAutomatically =>
-        Channel == UpdateChannel.GitHub && settings.CheckForUpdates && !DisabledByEnvironment;
+        Channel != UpdateChannel.Managed && settings.CheckForUpdates && !DisabledByEnvironment;
 
     public async Task<UpdateResult> Run(bool manual, CancellationToken cancel = default)
     {
         if (!manual)
         {
             if (!RunsAutomatically) return new UpdateResult(UpdateOutcome.Disabled);
-            if (settings.LastUpdateCheck is { } last && now() - last < Interval)
+            if (Channel != UpdateChannel.SceneGeometryPreview && settings.LastUpdateCheck is { } last && now() - last < Interval)
                 return new UpdateResult(UpdateOutcome.TooSoon);
         }
 
@@ -126,6 +132,6 @@ public sealed class UpdateCheck(IReleaseSource source, Settings settings, Func<D
         if (!manual && settings.SkippedVersion == available.ToString())
             return new UpdateResult(UpdateOutcome.Skipped, available, latest.Url);
 
-        return new UpdateResult(UpdateOutcome.Available, available, latest.Url);
+        return new UpdateResult(UpdateOutcome.Available, available, latest.Url, latest.Notes, latest.Commit);
     }
 }

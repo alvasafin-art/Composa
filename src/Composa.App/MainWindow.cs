@@ -102,7 +102,7 @@ public sealed partial class MainWindow : Window
         }
         aiTasks.StateChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiState);
         assistantServer = new LlamaServerHost(settings);
-        Title = "Composa";
+        Title = SceneGeometryChannel.Enabled ? SceneGeometryChannel.WindowTitle : "Composa";
         Width = Math.Clamp(settings.WindowWidth, 800, 10000);
         Height = Math.Clamp(settings.WindowHeight, 520, 10000);
         if (settings.Maximized) WindowState = WindowState.Maximized;
@@ -221,6 +221,34 @@ public sealed partial class MainWindow : Window
         layers.EditBlendingRequested += layer => _ = EditBlending(layer);
         layers.EditMaskPropertiesRequested += layer => _ = EditMaskProperties(layer);
         layers.EditSmartObjectRequested += layer => OpenSmartObject(layer);
+        layers.SmartMockupRequested += (layer, fromPhoto) => StartSmartMockup(layer, fromPhoto);
+        SizeChanged += (_, _) =>
+        {
+            if (VisibleDepthEdit != null) FitDepthDock();
+            if (VisibleCamera != null) UpdateCameraDock();
+            else FitSmartMockupDock();
+        };
+        canvas.ModelPlace = SceneModelPlace;
+        canvas.ModelChanged = SceneModelChange;
+        canvas.ModelEnded = apply => { if (VisibleSceneModel is { } model) _ = FinishSceneModel(model, apply); };
+        canvas.DepthPicked = PickDepth;
+        canvas.DepthLightPoint = ChangeLightPoint;
+        canvas.HarmonizePoint = HarmonizeClicked;
+        canvas.HarmonizeRestore = value => ChangeHarmonize(value);
+        canvas.HarmonizeFinished = apply => { if (VisibleHarmonize is { } state) _ = FinishHarmonize(state, apply); };
+        canvas.HarmonizeSettled = () => { if (VisibleHarmonize is { } state) QueueHarmonize(state, true); };
+        canvas.CameraPoint = SetCameraPoint;
+        canvas.CameraChanged = ChangeCameraPose;
+        canvas.CameraGestureChanged = ChangeCameraGesture;
+        canvas.CameraFinished = apply => { if (VisibleCamera is { } camera) FinishSceneCamera(camera, apply); };
+        canvas.DepthDraftChanged = area => { if (VisibleDepthEdit is { } depth) RepaintDepth(depth, area); };
+        canvas.DepthFinished = apply => { if (VisibleDepthEdit is { } depth) FinishSceneDepth(depth, apply); };
+        layers.SceneDepthRequested += (layer, kind) => StartSceneDepth(kind, layer);
+        canvas.MockupChanged = SmartMockupChanged;
+        canvas.MockupPickPlane = point => _ = SuggestSmartMockup(point);
+        canvas.MockupFitSurface = point => _ = FitSmartMockupSurface(point);
+        canvas.MockupFinish = apply => { if (VisibleMockup is { } state) FinishSmartMockup(state, apply); };
+        layers.SceneModelRequested += layer => EditSceneModel(layer);
         layers.ReplaceSmartObjectRequested += (layer, relink) => _ = ChooseSmartObjectFile(relink, layer, relink);
         layers.UpdateLinkedSmartObjectRequested += layer => _ = UpdateLinkedFromUi(layer);
         layers.LinkedSourceInfoRequested += layer => _ = LinkedSourceInfo(layer);
@@ -454,6 +482,35 @@ public sealed partial class MainWindow : Window
         var tool = session?.Tool ?? Tool.Move;
         previewRevision++;
         previewContext = null;
+        if (session != next && MockupFor(session) is { } previousDraft)
+        {
+            session?.ShowMockupViewport(null);
+            if (MockupFor(next) != previousDraft && previousDraft.Analysis != null)
+            {
+                CancelSmartMockupAnalysis(previousDraft);
+                previousDraft.Status = "Analysis canceled. Manual corners are available.";
+            }
+        }
+        if (session != next && DepthFor(session) is { } previousDepth)
+        {
+            session?.ShowMockupViewport(null);
+            if (DepthFor(next) != previousDepth && previousDepth.Analysis != null)
+            {
+                CancelDepthAnalysis(previousDepth);
+                previousDepth.Status = "Depth analysis canceled.";
+            }
+        }
+        if (session != next && ModelFor(session) is { } oldModel)
+        {
+            session?.ShowMockupViewport(null);
+            if (ModelFor(next) != oldModel) oldModel.Analysis?.Cancel();
+        }
+        if (session != next && HarmonizeFor(session) is { } shadow)
+        {
+            session?.ShowMockupViewport(null);
+            if (HarmonizeFor(next) != shadow) shadow.Analysis?.Cancel();
+        }
+        if (session != next && CameraFor(session) is { } previousCamera) StopCameraWork(previousCamera);
         session = next;
         TrackAiEditorInput(null);
         libraryPanel.TrackInput(null);
@@ -471,6 +528,11 @@ public sealed partial class MainWindow : Window
         history.Session = session;
         channels.Session = session;
         navigator.Session = session;
+        RefreshSmartMockupPresentation();
+        RefreshDepthPresentation();
+        RefreshCameraPresentation();
+        RefreshHarmonize();
+        RefreshSceneModel();
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Switch tab panels", panelsStart);
 #endif
@@ -533,7 +595,8 @@ public sealed partial class MainWindow : Window
             folder.IsEnabled = item.FilePath != null;
         }
         UpdateDocumentInfo();
-        Title = session == null ? "Composa" : $"{session.Title}{(session.IsModified ? " •" : "")} - Composa";
+        var appTitle = SceneGeometryChannel.Enabled ? SceneGeometryChannel.WindowTitle : "Composa";
+        Title = session == null ? appTitle : $"{session.Title}{(session.IsModified ? " •" : "")} - {appTitle}";
     }
 
     private void RebuildTabs()
@@ -631,6 +694,32 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CloseSession(EditorSession item)
     {
         if (!sessions.Contains(item)) return true;
+        if (ModelFor(item) is { } model)
+        {
+            if (model.Linked == item) { model.Linked = null; if (session == item) SetSession(model.Draft.Parent); }
+            else if (!await ReviewSceneModelClose(model)) return false;
+        }
+        if (HarmonizeFor(item) is { } shadow)
+        {
+            if (shadow.Linked == item) { shadow.Linked = null; if (session == item) SetSession(shadow.Draft.Parent); }
+            else if (!await CloseHarmonize(shadow)) return false;
+        }
+        if (CameraFor(item) is { } camera && !await ReviewCameraClose(camera)) return false;
+        if (DepthFor(item) is { } depth)
+        {
+            if (depth.Linked == item) { depth.Linked = null; if (session == item) SetSession(depth.Draft.Parent); }
+            else if (!await ReviewDepthClose(depth)) return false;
+        }
+        if (depthMaskClipboard is { } clipboard && clipboard.Owner == item) depthMaskClipboard = null;
+        if (MockupFor(item) is { } draft)
+        {
+            if (draft.Linked == item)
+            {
+                draft.Linked = null;
+                if (session == item) SetSession(draft.Draft.Parent);
+            }
+            else if (!await ReviewSmartMockupClose(draft)) return false;
+        }
         item.CommitChannelControlEdit();
         if (!CommitWarp(item)) return false;
         // Contents must be resolved before the parent's save prompt, including nested tabs.
@@ -751,6 +840,78 @@ public sealed partial class MainWindow : Window
         {
             e.Cancel = true; automationCancellation?.Cancel();
             ShowProblem("Stop the running script before closing the editor."); return;
+        }
+        if (modelWorkspaces.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingModel) return;
+            reviewingModel = true;
+            try
+            {
+                foreach (var model in modelWorkspaces.Values.ToArray()) if (!await ReviewSceneModelClose(model)) return;
+                Close();
+            }
+            finally { reviewingModel = false; }
+            return;
+        }
+        if (geometricHarmonize.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingHarmonize) return;
+            reviewingHarmonize = true;
+            try
+            {
+                foreach (var state in geometricHarmonize.Values.ToArray()) if (!await CloseHarmonize(state)) return;
+                restartForUpdate = applyUpdate;
+                Close();
+            }
+            finally { reviewingHarmonize = false; }
+            return;
+        }
+        if (cameraWorkspaces.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingCameraClose) return;
+            reviewingCameraClose = true;
+            try
+            {
+                foreach (var camera in cameraWorkspaces.Values.ToArray())
+                    if (!await ReviewCameraClose(camera)) return;
+                restartForUpdate = applyUpdate;
+                Close();
+            }
+            finally { reviewingCameraClose = false; }
+            return;
+        }
+        if (depthWorkspaces.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingDepthClose) return;
+            reviewingDepthClose = true;
+            try
+            {
+                foreach (var depth in depthWorkspaces.Values.ToArray())
+                    if (!await ReviewDepthClose(depth)) return;
+                restartForUpdate = applyUpdate;
+                Close();
+            }
+            finally { reviewingDepthClose = false; }
+            return;
+        }
+        if (mockups.Count > 0 && !closingConfirmed)
+        {
+            e.Cancel = true;
+            if (reviewingMockupClose) return;
+            reviewingMockupClose = true;
+            try
+            {
+                foreach (var draft in mockups.Values.ToArray())
+                    if (!await ReviewSmartMockupClose(draft)) return;
+                restartForUpdate = applyUpdate;
+                Close();
+            }
+            finally { reviewingMockupClose = false; }
+            return;
         }
         RememberWindow();
         foreach (var item in sessions)

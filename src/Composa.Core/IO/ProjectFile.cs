@@ -7,6 +7,7 @@ using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
 using Composa.ColorManagement;
+using Composa.Vision;
 
 namespace Composa.IO;
 
@@ -27,8 +28,17 @@ public static class ProjectFile
     /// 11 explicit Normal/Pass Through groups, Blend If ranges and non-destructive raster mask properties,
     /// 12 retained interpolating Warp surfaces; 13 extended color adjustment data, custom hue ranges and embedded LUTs. Version 14 adds typography and justified paragraphs. Version 15 stores formatting ranges within a text layer. Version 16 adds parametric polygons, stars and independent corner radii.
     /// Version 17 retains auto layout groups, item sizing and image frames. Version 18 stores shared layer styles.
+    /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
+    /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// </summary>
-    public const int Version = 18;
+    public const int Version = 24;
+    private const int VersionWithSurfaces = 23;
+    private const long MaxProjectGlbBytes = 128L * 1024 * 1024;
+    private const int VersionWithSceneLight = 22;
+    private const int VersionWithGeometricHarmonize = 21;
+    private const int VersionWithCamera = 20;
+    private const int VersionWithDepth = 19;
+    private const int VersionWithoutEmbeddedDepth = 18;
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -41,7 +51,7 @@ public static class ProjectFile
     private sealed class Manifest
     {
         public string Format { get; set; } = ProjectFile.Format;
-        public int Version { get; set; } = ProjectFile.Version;
+        public int Version { get; set; } = VersionWithoutEmbeddedDepth;
         public string ColorSpace { get; set; } = "sRGB";
         public string? ColorProfileFile { get; set; }
         public ColorDepth BitDepth { get; set; } = ColorDepth.Eight;
@@ -50,6 +60,7 @@ public static class ProjectFile
         public double Resolution { get; set; } = 72;
         public CanvasColorMode? CanvasColorMode { get; set; }
         public CanvasLayout? CanvasLayout { get; set; }
+        public CameraRecord? SceneCamera { get; set; }
         public Guid? ActiveLayerId { get; set; }
         public List<LayerRecord> Layers { get; set; } = [];
         public List<LayerStyleDefinition>? Styles { get; set; }
@@ -67,6 +78,14 @@ public static class ProjectFile
         public Manifest Content { get; set; } = new();
     }
 
+    private sealed record DepthRecord(SceneDepthKind Kind, SceneDepthControls Controls, SceneDepthRegistration Registration,
+        string Map, string? Brush, LayerTransform? BrushPlacement, string? Coverage = null);
+
+    private sealed record SceneModelRecord(SceneModelControls Controls, int Width, int Height, string Map, string Model);
+
+    private sealed record CameraRecord(SceneCameraSettings Settings, int Width, int Height, int Revision,
+        string Map, string? BackgroundMap, string? SubjectSelection, string? Fill);
+
     private sealed class LayerRecord
     {
         public Guid Id { get; set; }
@@ -80,6 +99,12 @@ public static class ProjectFile
         public BlendMode Blend { get; set; }
         public LayerTransform? Transform { get; set; }
         public WarpMesh? Warp { get; set; }
+        public SmartMockupSettings? SmartMockup { get; set; }
+        public string? SmartMockupDepth { get; set; }
+        public DepthRecord? SceneDepth { get; set; }
+        public GeometryHarmonizeSettings? GeometryHarmonize { get; set; }
+        public Guid? ShadowOwner { get; set; }
+        public SceneModelRecord? SceneModel { get; set; }
         public string? ImageFile { get; set; }
         public string? MaskFile { get; set; }
         public bool MaskLinked { get; set; } = true;
@@ -150,6 +175,10 @@ public static class ProjectFile
         var objects = new Dictionary<string, SmartRecord>();
         var profiles = new Dictionary<RgbProfile, string>();
         var lookups = new Dictionary<string, string>(); long lookupBytes = 0;
+        var maps = new Dictionary<MoGeMap, string>(ReferenceEqualityComparer.Instance);
+        var coverings = new Dictionary<SceneDepthCoverage, string>(ReferenceEqualityComparer.Instance);
+        var analyzed = new Dictionary<string, string>(StringComparer.Ordinal);
+        long mapBytes = 0;
 
         ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
         {
@@ -166,6 +195,46 @@ public static class ProjectFile
             if (lookupBytes > DocumentLimits.MaxDocumentLutBytes) throw new InvalidDataException($"The project LUTs exceed {DocumentLimits.MaxDocumentLutBytes / 1024 / 1024} MB.");
             var name = lookups.Count + ".lut"; lookups.Add(table.Fingerprint, name);
             using var entry = Entry("lookups/" + name).Open(); table.WriteBinary(entry); return name;
+        }
+
+        var savedModels = new Dictionary<SceneModelAsset, string>();
+        long savedModelBytes = 0;
+        string StoreModel(SceneModelAsset asset)
+        {
+            if (savedModels.TryGetValue(asset, out var existing)) return existing;
+            savedModelBytes += asset.Data.Length;
+            if (savedModelBytes > MaxProjectGlbBytes) throw new InvalidDataException("The project GLBs exceed the supported memory budget.");
+            var name = savedModels.Count + ".glb";
+            using var entry = Entry("models/" + name, CompressionLevel.Fastest).Open();
+            entry.Write(asset.Data.Span);
+            return savedModels[asset] = name;
+        }
+
+        string StoreDepth(MoGeMap map)
+        {
+            if (maps.TryGetValue(map, out var existing)) return existing;
+            if (map.SourceSha256.Length == 64 && analyzed.TryGetValue(map.SourceSha256, out existing)) return existing;
+            mapBytes += SceneDepthAsset.Size(map);
+            if (mapBytes > DocumentLimits.MaxDocumentDepthBytes) throw new InvalidDataException("The project depth maps exceed the supported memory budget.");
+            var name = maps.Count + ".dmap";
+            maps.Add(map, name);
+            if (map.SourceSha256.Length == 64) analyzed[map.SourceSha256] = name;
+            using var entry = Entry("depth/" + name, CompressionLevel.Fastest).Open();
+            SceneDepthAsset.Write(entry, map);
+            return name;
+        }
+
+        string StoreCoverage(SceneDepthCoverage coverage)
+        {
+            if (coverings.TryGetValue(coverage, out var existing)) return existing;
+            mapBytes += coverage.Size;
+            if (mapBytes > DocumentLimits.MaxDocumentDepthBytes)
+                throw new InvalidDataException("The project depth maps exceed the supported memory budget.");
+            var name = coverings.Count + ".dcov";
+            coverings.Add(coverage, name);
+            using var entry = Entry("depth/" + name, CompressionLevel.Fastest).Open();
+            coverage.Write(entry);
+            return name;
         }
 
         string? StoreProfile(RgbProfile profile)
@@ -234,6 +303,13 @@ public static class ProjectFile
             BlendIf = layer.BlendIf.IsIdentity ? null : layer.BlendIf,
             Transform = layer.Pixels != null ? layer.Transform : null,
             Warp = layer.Warp,
+            SmartMockup = layer.SmartMockup,
+            SmartMockupDepth = layer.SmartMockup?.PhotoDepth is { } surfaceDepth ? StoreDepth(surfaceDepth) : null,
+            GeometryHarmonize = layer.GeometryHarmonize, ShadowOwner = layer.ShadowOwner,
+            SceneModel = layer.SceneModel is { } model ? new(model.Controls, model.Width, model.Height, StoreDepth(model.Map), StoreModel(model.Asset)) : null,
+            SceneDepth = layer.SceneDepth is { } depth ? new DepthRecord(depth.Kind, depth.Controls, depth.Registration,
+                StoreDepth(depth.Map), depth.Brush == null ? null : Store(depth.Brush, $"{written.Count}.depth-brush.png"),
+                depth.BrushPlacement, depth.Coverage is { } coverage ? StoreCoverage(coverage) : null) : null,
             ImageFile = layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
             FilterSourceFile = layer.FilterSource != null ? Store(layer.FilterSource, $"{written.Count}.filter-source.png") : null,
             SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters,
@@ -257,21 +333,51 @@ public static class ProjectFile
             SmartObject = layer.SmartObject is { } source ? StoreSource(source) : null
         };
 
-        Manifest RecordDocument(Document value) => new()
+        var hasCamera = false;
+        var hasGeometricHarmonize = false;
+        var hasSceneLight = false;
+        var hasMockupSurface = false;
+        CameraRecord? RecordCamera(SceneCameraEffect? effect)
         {
-            Width = value.Width, Height = value.Height, Resolution = value.Resolution,
-            CanvasColorMode = value.ColorMode == CanvasColorMode.CMYK ? value.ColorMode : null,
-            CanvasLayout = value.Layout != CanvasLayout.Empty ? value.Layout : null,
-            BitDepth = value.WorkingDepth,
-            ColorSpace = value.Profile.Name, ColorProfileFile = StoreProfile(value.Profile),
-            ActiveLayerId = value.ActiveLayerId, Layers = value.Layers.Select(Record).ToList(),
-            Styles = value.Styles.Count > 0 ? value.Styles.Values.ToList() : null,
-            PromptRegions = value.PromptRegions.Count > 0 ? value.PromptRegions.ToList() : null,
-            Guides = value.Guides.Count > 0 ? value.Guides.ToList() : null,
-            AlphaChannels = value.AlphaChannels.Count == 0 ? null : value.AlphaChannels.ToDictionary(p => p.Key, p => Store(p.Value, $"{written.Count}.channel.png"))
-        };
+            if (effect == null) return null;
+            hasCamera = true;
+            return new(effect.Settings, effect.Width, effect.Height, effect.SourceRevision, StoreDepth(effect.Map),
+                effect.BackgroundMap is { } back ? StoreDepth(back) : null,
+                effect.SubjectSelection is { } selection ? Store(selection, $"{written.Count}.camera-selection.png") : null,
+                effect.Fill is { } fill ? Store(fill, $"{written.Count}.camera-fill.png") : null);
+        }
+
+        Manifest RecordDocument(Document value)
+        {
+            foreach (var layer in value.AllLayers())
+            {
+                hasGeometricHarmonize |= layer.GeometryHarmonize != null;
+                hasSceneLight |= layer.SceneDepth?.Kind == SceneDepthKind.SceneLight;
+                hasMockupSurface |= layer.SmartMockup?.Shape != null;
+            }
+            return new()
+            {
+                Width = value.Width, Height = value.Height, Resolution = value.Resolution,
+                CanvasColorMode = value.ColorMode == CanvasColorMode.CMYK ? value.ColorMode : null,
+                CanvasLayout = value.Layout != CanvasLayout.Empty ? value.Layout : null,
+                BitDepth = value.WorkingDepth,
+                ColorSpace = value.Profile.Name, ColorProfileFile = StoreProfile(value.Profile),
+                ActiveLayerId = value.ActiveLayerId, Layers = value.Layers.Select(Record).ToList(),
+                SceneCamera = RecordCamera(value.SceneCamera),
+                Styles = value.Styles.Count > 0 ? value.Styles.Values.ToList() : null,
+                PromptRegions = value.PromptRegions.Count > 0 ? value.PromptRegions.ToList() : null,
+                Guides = value.Guides.Count > 0 ? value.Guides.ToList() : null,
+                AlphaChannels = value.AlphaChannels.Count == 0 ? null : value.AlphaChannels.ToDictionary(p => p.Key, p => Store(p.Value, $"{written.Count}.channel.png"))
+            };
+        }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
+        if (savedModels.Count > 0) manifest.Version = Version;
+        else if (hasMockupSurface) manifest.Version = VersionWithSurfaces;
+        else if (hasSceneLight) manifest.Version = VersionWithSceneLight;
+        else if (hasGeometricHarmonize) manifest.Version = VersionWithGeometricHarmonize;
+        else if (hasCamera) manifest.Version = VersionWithCamera;
+        else if (maps.Count > 0) manifest.Version = VersionWithDepth;
         using var manifestStream = Entry("manifest.json").Open();
         JsonSerializer.Serialize(manifestStream, manifest, Json);
         cancellationToken.ThrowIfCancellationRequested();
@@ -318,6 +424,9 @@ public static class ProjectFile
         var visiting = new HashSet<string>();
         var profiles = new Dictionary<(string File, string Name), RgbProfile>();
         var lookups = new Dictionary<string, CubeLut>(); long lookupBytes = 0;
+        var maps = new Dictionary<string, MoGeMap>(StringComparer.Ordinal);
+        var coverings = new Dictionary<string, SceneDepthCoverage>(StringComparer.Ordinal);
+        long mapBytes = 0;
         long allocatedPixels = 0;
         var count = 0;
 
@@ -329,6 +438,53 @@ public static class ProjectFile
             if (entry.Length < 1 || entry.Length > DocumentLimits.MaxLutBytes + DocumentLimits.MaxLutLineLength + 128 || lookupBytes + entry.Length > DocumentLimits.MaxDocumentLutBytes)
                 throw new InvalidDataException("The project LUTs exceed the supported memory budget.");
             using var input = entry.Open(); var table = CubeLut.ReadBinary(input); lookupBytes += entry.Length; lookups.Add(name, table); return table;
+        }
+
+        var embeddedModels = new Dictionary<string, SceneModelAsset>(StringComparer.Ordinal);
+        long modelBytes = 0;
+        SceneModelAsset FetchModel(string name)
+        {
+            if (!name.EndsWith(".glb", StringComparison.Ordinal) || !int.TryParse(name.AsSpan(0, name.Length - 4), out var index) || index < 0)
+                throw new InvalidDataException("The project refers to an unsafe model path.");
+            if (embeddedModels.TryGetValue(name, out var known)) return known;
+            var entry = zip.GetEntry("models/" + name) ?? throw new InvalidDataException("The embedded GLB is missing.");
+            if (entry.Length > SceneModelAsset.MaxFileSize || modelBytes + entry.Length > MaxProjectGlbBytes)
+                throw new InvalidDataException("The project GLBs exceed the supported memory budget.");
+            using var input = entry.Open();
+            var model = SceneModelAsset.Read(input, entry.Length);
+            modelBytes += entry.Length;
+            allocatedPixels += model.Bitmaps.Sum(image => ((long)image.ByteCount + 3) / 4);
+            if (allocatedPixels > DocumentLimits.DocumentPixelBudget) throw new InvalidDataException("The project exceeds the document raster budget.");
+            return embeddedModels[name] = model;
+        }
+
+        MoGeMap FetchDepth(string name)
+        {
+            if (!name.EndsWith(".dmap", StringComparison.Ordinal) || !int.TryParse(name.AsSpan(0, name.Length - 5), out var index) || index < 0)
+                throw new InvalidDataException("The project refers to an unsafe depth map path.");
+            if (maps.TryGetValue(name, out var known)) return known;
+            var entry = zip.GetEntry("depth/" + name) ?? throw new InvalidDataException("The project depth map is missing.");
+            if (entry.Length < 80 || entry.Length > SceneDepthAsset.MaxBytes || mapBytes + entry.Length > DocumentLimits.MaxDocumentDepthBytes)
+                throw new InvalidDataException("The project depth maps exceed the supported memory budget.");
+            using var input = entry.Open();
+            var map = SceneDepthAsset.Read(input, entry.Length);
+            mapBytes += entry.Length;
+            return maps[name] = map;
+        }
+
+        SceneDepthCoverage FetchCoverage(string name)
+        {
+            if (!name.EndsWith(".dcov", StringComparison.Ordinal) ||
+                !int.TryParse(name.AsSpan(0, name.Length - 5), out var index) || index < 0)
+                throw new InvalidDataException("The project refers to an unsafe scene depth coverage path.");
+            if (coverings.TryGetValue(name, out var known)) return known;
+            var entry = zip.GetEntry("depth/" + name) ?? throw new InvalidDataException("The embedded scene depth coverage is missing.");
+            if (entry.Length > DocumentLimits.MaxDocumentDepthBytes - mapBytes)
+                throw new InvalidDataException("The project depth maps exceed the supported memory budget.");
+            using var input = entry.Open();
+            var coverage = SceneDepthCoverage.Read(input, entry.Length);
+            mapBytes += entry.Length;
+            return coverings[name] = coverage;
         }
 
         RgbProfile FetchProfile(string? name, string title)
@@ -423,10 +579,52 @@ public static class ProjectFile
                 if (record.Effects is { } effects && !effects.IsEmpty) layer.Effects = effects.Clamped();
             }
             else if (record.Kind == LayerKind.Raster) throw new InvalidDataException($"Layer \"{record.Name}\" has no image.");
-            if (record.Kind == LayerKind.Adjustment && record.Adjustment == null) throw new InvalidDataException($"Adjustment layer \"{record.Name}\" has no settings.");
+            if (record.GeometryHarmonize is { IsValid: true } lighting) layer.GeometryHarmonize = lighting.Validated();
+            layer.ShadowOwner = record.ShadowOwner;
+            if (record.SceneModel is { } storedModel)
+            {
+                if (layer.Kind != LayerKind.Raster || layer.Pixels == null || storedModel.Controls == null ||
+                    storedModel.Width is < 1 or > DocumentLimits.MaxSide || storedModel.Height is < 1 or > DocumentLimits.MaxSide)
+                    throw new InvalidDataException("Invalid embedded scene model layer.");
+                layer.SceneModel = new(FetchModel(storedModel.Model), storedModel.Controls.Validated(),
+                    FetchDepth(storedModel.Map), storedModel.Width, storedModel.Height);
+            }
+            if (record.SceneDepth is { } recordedDepth)
+            {
+                if (!layer.IsAdjustment || !Enum.IsDefined(recordedDepth.Kind) || !recordedDepth.Registration.IsValid ||
+                    !IsUsableMaskTransform(recordedDepth.Registration.MapPlacement) || (recordedDepth.Kind == SceneDepthKind.RangeMask) != (adjustment != null))
+                    throw new InvalidDataException("The project contains invalid scene depth settings.");
+                var brush = recordedDepth.Brush == null ? null : Fetch(recordedDepth.Brush, mask: false);
+                if (brush != null && (brush.ColorType != SKColorType.Rgba8888 || Math.Max(brush.Width, brush.Height) > 1536 ||
+                    !IsUsableMaskTransform(recordedDepth.BrushPlacement)))
+                    throw new InvalidDataException("The scene depth brush has an invalid frame.");
+                var controls = recordedDepth.Controls.Validated();
+                if (recordedDepth.Kind == SceneDepthKind.SceneLight && controls.Light == null)
+                    throw new InvalidDataException("Scene light controls are missing.");
+                var coverage = recordedDepth.Coverage == null ? null : FetchCoverage(recordedDepth.Coverage);
+                if (coverage != null && (recordedDepth.Kind is not (SceneDepthKind.Fog or SceneDepthKind.RangeMask) ||
+                    coverage.Width > recordedDepth.Registration.SourceWidth || coverage.Height > recordedDepth.Registration.SourceHeight))
+                    throw new InvalidDataException("The scene depth coverage has an invalid source grid.");
+                layer.SceneDepth = new SceneDepthEffect(recordedDepth.Kind, controls, recordedDepth.Registration,
+                    FetchDepth(recordedDepth.Map), brush, recordedDepth.BrushPlacement) { Coverage = coverage };
+            }
+            if (layer.IsAdjustment && layer.Adjustment == null && layer.SceneDepth == null)
+                throw new InvalidDataException($"Adjustment layer \"{record.Name}\" has no settings.");
             if (record.MaskFile != null) layer.Mask = Fetch(record.MaskFile, mask: true);
             layer.MaskLinked = record.MaskLinked;
             layer.MaskFollowsWarp = record.MaskFollowsWarp;
+            if (record.SmartMockup is { } mockup && layer.SmartObject != null && mockup.Surface.IsValid
+                && double.IsFinite(mockup.Lighting) && mockup.Lighting is >= 0 and <= 1)
+            {
+                if (mockup.Shape != null && (mockup.Artwork is not { } placement || !MockupSurfaceMapping.Accepts(placement, mockup.Shape)))
+                    throw new InvalidDataException("Invalid Smart Mockup surface controls.");
+                if ((record.SmartMockupDepth != null) != (mockup.Shape?.Kind == MockupSurfaceKind.PhotoSurface))
+                    throw new InvalidDataException("The Smart Mockup photo geometry is missing or invalid.");
+                layer.SmartMockup = mockup with
+                {
+                    PhotoDepth = record.SmartMockupDepth is { } depthName ? FetchDepth(depthName) : null
+                };
+            }
             layer.MaskDefault = record.MaskDefault;
             layer.MaskTransform = IsUsableMaskTransform(record.MaskTransform) ? record.MaskTransform : null;
             if (layer.Mask != null && !layer.MaskLinked && layer.MaskTransform == null) layer.PlaceMask(layer.MaskMatrix);
@@ -464,6 +662,17 @@ public static class ProjectFile
                 Depth = value.BitDepth == ColorDepth.Sixteen ? ColorDepth.Sixteen : ColorDepth.Eight,
                 Profile = FetchProfile(value.ColorProfileFile, value.ColorSpace) };
             foreach (var record in value.Layers) result.Layers.Add(Build(record, 0, value.Version));
+            if (value.SceneCamera is { } camera)
+            {
+                if (!DocumentLimits.FitsSurface(camera.Width, camera.Height) || camera.Settings == null || string.IsNullOrEmpty(camera.Map))
+                    throw new InvalidDataException("Invalid scene camera registration.");
+                var mask = camera.SubjectSelection is { } selection ? Fetch(selection, mask: true) : null;
+                if (camera.Settings.SelectedPixels && (mask == null || mask.Width != camera.Width || mask.Height != camera.Height))
+                    throw new InvalidDataException("Invalid scene camera selection.");
+                result.SceneCamera = new(camera.Settings.Validated(), FetchDepth(camera.Map), camera.Width, camera.Height,
+                    camera.Revision, mask, camera.Fill is { } fill ? Fetch(fill, mask: false) : null,
+                    camera.BackgroundMap is { } background ? FetchDepth(background) : null);
+            }
             if (value.Styles is { } styles)
             {
                 if (styles.Count > DocumentLimits.MaxLayerStyles) throw new InvalidDataException("The project has too many layer styles.");
