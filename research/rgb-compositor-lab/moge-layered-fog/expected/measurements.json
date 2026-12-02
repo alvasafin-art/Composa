@@ -1,0 +1,211 @@
+{
+  "density_per_m": 0.009,
+  "probes": {
+    "gap1": {
+      "x": 620,
+      "y": 396,
+      "before": [
+        187,
+        214,
+        237
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "gap2": {
+      "x": 584,
+      "y": 405,
+      "before": [
+        202,
+        245,
+        255
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "gap3": {
+      "x": 577,
+      "y": 420,
+      "before": [
+        169,
+        217,
+        246
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "gap4": {
+      "x": 608,
+      "y": 430,
+      "before": [
+        178,
+        225,
+        252
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "gap5": {
+      "x": 571,
+      "y": 441,
+      "before": [
+        180,
+        220,
+        236
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "gap6": {
+      "x": 571,
+      "y": 450,
+      "before": [
+        176,
+        203,
+        222
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "gap7": {
+      "x": 562,
+      "y": 461,
+      "before": [
+        178,
+        223,
+        249
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "gap8": {
+      "x": 549,
+      "y": 473,
+      "before": [
+        194,
+        231,
+        254
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "open_sky": {
+      "x": 585,
+      "y": 350,
+      "before": [
+        255,
+        255,
+        255
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "nearby_sky": {
+      "x": 559,
+      "y": 428,
+      "before": [
+        255,
+        255,
+        255
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "hill": {
+      "x": 597,
+      "y": 550,
+      "before": [
+        255,
+        255,
+        255
+      ],
+      "after": [
+        255,
+        255,
+        255
+      ],
+      "steel_alpha": 0.0
+    },
+    "tram": {
+      "x": 285,
+      "y": 700,
+      "before": [
+        243,
+        165,
+        79
+      ],
+      "after": [
+        243,
+        165,
+        79
+      ],
+      "steel_alpha": 0.0
+    }
+  },
+  "regions": {
+    "opaque_steel": {
+      "pixels": 14690,
+      "max_delta": 0,
+      "changed": 0,
+      "white_after": 0
+    },
+    "tram_body": {
+      "pixels": 97825,
+      "max_delta": 1,
+      "changed": 6,
+      "white_after": 19
+    },
+    "hill_patch": {
+      "pixels": 2200,
+      "max_delta": 13,
+      "changed": 2196,
+      "white_after": 1
+    },
+    "sky_gaps": {
+      "pixels": 5957,
+      "max_delta": 94,
+      "changed": 1875,
+      "white_after": 5957
+    }
+  }
+}
