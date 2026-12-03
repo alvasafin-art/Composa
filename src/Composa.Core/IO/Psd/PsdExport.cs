@@ -49,7 +49,7 @@ public static partial class PsdExport
         return notes;
     }
 
-    private static bool NeedsAppearance(Document document) => document.AllLayers().Any(l => l.IsAdjustment);
+    private static bool NeedsAppearance(Document document) => document.SceneCamera is { HasMotion: true } || document.AllLayers().Any(l => l.IsAdjustment);
 
     /// <summary>Writes beside the destination and replaces it only after a complete, flushed file exists.</summary>
     public static void Save(Document document, string path, Action? beforeReplace = null)

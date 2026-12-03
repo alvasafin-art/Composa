@@ -372,8 +372,10 @@ public sealed record GrainAdjustment : Adjustment
         int x0 = (int)MathF.Floor(x), y0 = (int)MathF.Floor(y);
         float fx = x - x0, fy = y - y0;
         fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
-        var top = Hash(x0, y0, seed) + (Hash(x0 + 1, y0, seed) - Hash(x0, y0, seed)) * fx;
-        var bottom = Hash(x0, y0 + 1, seed) + (Hash(x0 + 1, y0 + 1, seed) - Hash(x0, y0 + 1, seed)) * fx;
+        var topLeft = Hash(x0, y0, seed);
+        var bottomLeft = Hash(x0, y0 + 1, seed);
+        var top = topLeft + (Hash(x0 + 1, y0, seed) - topLeft) * fx;
+        var bottom = bottomLeft + (Hash(x0 + 1, y0 + 1, seed) - bottomLeft) * fx;
         return top + (bottom - top) * fy;
     }
 
@@ -381,9 +383,8 @@ public sealed record GrainAdjustment : Adjustment
     // would make the picture look far grainier than it exports.
     internal override PixelOp? CreateOp(double step) => (this with { Amount = Amount * Math.Min(1, Math.Max(Size, 1) / step) }).CreateOp();
 
-    internal override PixelOp CreateOp()
+    internal Func<int, int, float> NoiseSampler()
     {
-        var amount = (float)(Math.Clamp(Amount, 0, 100) / 100 * 96);
         var size = (float)Math.Clamp(Size, 0.5, 20);
         // Roughness adds smaller, less regular particles, as Photoshop does, but their size follows the Size control
         // instead of collapsing to one-pixel noise, so Size still shows at any Roughness.
@@ -391,12 +392,22 @@ public sealed record GrainAdjustment : Adjustment
         var rough = (float)(Math.Clamp(Roughness, 0, 100) / 100);
         var seed = Seed;
         var fineSeed = seed ^ 0x9E3779B9u;
-        return [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)] (ref int r, ref int g, ref int b, int x, int y) =>
+        return (x, y) =>
         {
-            // Blending lattice values narrows the spread; 1.6 restores about the lattice's own.
             var smooth = Smooth(x / size, y / size, seed) * 1.6f;
             var fine = Smooth(x / detail, y / detail, fineSeed) * 1.6f;
-            var noise = smooth + (fine - smooth) * rough;
+            return smooth + (fine - smooth) * rough;
+        };
+    }
+
+    internal override PixelOp CreateOp() => ByteOp(NoiseSampler());
+
+    internal PixelOp ByteOp(Func<int, int, float> noiseAt)
+    {
+        var amount = (float)(Math.Clamp(Amount, 0, 100) / 100 * 96);
+        return [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)] (ref int r, ref int g, ref int b, int x, int y) =>
+        {
+            var noise = noiseAt(x, y);
             var luma = (r * 54 + g * 183 + b * 19) / 65280f;
             var weight = 4 * luma * (1 - luma) * 0.75f + 0.25f;
             var delta = (int)MathF.Round(noise * amount * weight);

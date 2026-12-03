@@ -122,7 +122,7 @@ public sealed partial class Layer
                             // A black filter mask must reproduce the original warp independently of the filter's
                             // growing border/tessellation. Both textures still land in the same output pixel grid.
                             var originalGeometry = new WarpGeometry(Warp!, raw.Width, raw.Height, region);
-                            before = WarpRenderer.RenderRegion(raw, originalGeometry, SKPoint.Empty, mask, coverage, scale, appearance.Bounds, interactive: interactive);
+                            before = WarpRenderer.RenderRegion(raw, originalGeometry, SKPoint.Empty, mask, coverage, scale, appearance.Bounds, interactive: interactive, renderClip: crop);
                         }
                     }
                 }

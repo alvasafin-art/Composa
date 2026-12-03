@@ -1,0 +1,208 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using Composa.Rendering;
+using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
+using SkiaSharp;
+
+namespace Composa.Vision;
+
+/// <summary>Local MoGe-2 ViT-S Normal and a content-addressed cache of calibrated maps.</summary>
+public sealed class MoGeDepth(string cacheDirectory)
+{
+    private sealed record DepthFile() : OnnxModel("moge2-vits-normal", "MoGe-2 ViT-S Normal", "moge2_vits_normal.onnx",
+        "7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086", 140830436, "MIT", "Microsoft and the MoGe authors",
+        "https://github.com/microsoft/MoGe/tree/74fbce054ebed49800de42d0ad0e83495065719a",
+        "https://huggingface.co/Ruicheng/moge-2-vits-normal/tree/26b477f41595707c5db6770294c0d1721e8ed4ed");
+
+    public const int AnalysisEdge = 640;
+    private const int Tokens = 1200;
+    internal const int DetailedAnalysisEdge = 1024;
+    private const int DetailedTokens = 2500;
+    private const int Header = 0x3147444d;
+    private const int DetailedHeader = 0x3247444d;
+    private static readonly OnnxModel model = new DepthFile();
+    private static readonly SemaphoreSlim serial = new(1);
+    private static readonly string[] names = ["points", "normal", "mask", "metric_scale"];
+    private int runs;
+    private (string Key, MoGeMap Map)? last;
+
+    public static string ModelSha256 => model.Sha256;
+    public static bool Available => model.IsInstalled && ModelRunner.IsAvailable;
+    public int InferenceCount => Volatile.Read(ref runs);
+
+    public Task<MoGeMap> Analyze(SKBitmap photo, CancellationToken cancellation) => Analyze(photo, cancellation, detailed: false);
+
+    internal Task<MoGeMap> Analyze(SKBitmap photo, CancellationToken cancellation, bool detailed) =>
+        Task.Run(() => Run(photo, detailed, cancellation), cancellation);
+
+    internal static (int Width, int Height, byte[] Pixels) PrepareInput(SKBitmap photo, int edge = AnalysisEdge)
+    {
+        var scale = Math.Min(1, (double)edge / Math.Max(photo.Width, photo.Height));
+        var w = Math.Clamp((int)Math.Round(photo.Width * scale), 32, edge);
+        var h = Math.Clamp((int)Math.Round(photo.Height * scale), 32, edge);
+        return PrepareInput(photo, w, h);
+    }
+
+    internal static (int Width, int Height, byte[] Pixels) PrepareInput(SKBitmap photo, int w, int h)
+    {
+        var area = checked(w * h);
+        var color = new SKColor[area];
+        using (var small = Pixels.NewColor(w, h))
+        {
+            using var canvas = new SKCanvas(small);
+            canvas.Clear(SKColors.White);
+            canvas.DrawImage(Pixels.ImageOf(photo), SKRect.Create(w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            canvas.Flush();
+            var inputPixels = small.Pixels;
+            Array.Copy(inputPixels, color, area);
+        }
+        var pixels = new byte[8 + area * 3];
+        BinaryPrimitives.WriteInt32LittleEndian(pixels, w);
+        BinaryPrimitives.WriteInt32LittleEndian(pixels.AsSpan(4), h);
+        for (var i = 0; i < area; i++)
+        {
+            pixels[8 + i] = color[i].Red;
+            pixels[8 + area + i] = color[i].Green;
+            pixels[8 + area * 2 + i] = color[i].Blue;
+        }
+        return (w, h, pixels);
+    }
+
+    internal const int SourceSampleSide = 64;
+    internal const int SourceSampleBytes = SourceSampleSide * SourceSampleSide * 3;
+
+    internal static MoGeSourceStamp Stamp(SKBitmap photo)
+    {
+        var (width, height, pixels) = PrepareInput(photo);
+        return Stamp(width, height, pixels);
+    }
+
+    private static MoGeSourceStamp Stamp(int width, int height, byte[] pixels)
+    {
+        var witness = new byte[SourceSampleBytes];
+        for (var channel = 0; channel < 3; channel++)
+        for (var y = 0; y < SourceSampleSide; y++)
+        for (var x = 0; x < SourceSampleSide; x++)
+        {
+            var px = (2 * x + 1) * width / (2 * SourceSampleSide);
+            var py = (2 * y + 1) * height / (2 * SourceSampleSide);
+            witness[(channel * SourceSampleSide + y) * SourceSampleSide + x] = pixels[8 + channel * width * height + py * width + px];
+        }
+        return new(Convert.ToHexStringLower(SHA256.HashData(pixels)), witness);
+    }
+
+    private MoGeMap Run(SKBitmap photo, bool detailed, CancellationToken cancellation)
+    {
+        var (w, h, pixels) = PrepareInput(photo, detailed ? DetailedAnalysisEdge : AnalysisEdge);
+        var input = Stamp(w, h, pixels);
+        var stamp = detailed && Math.Max(w, h) > AnalysisEdge ? Stamp(photo) : input;
+        var tokenBudget = detailed ? DetailedTokens : Tokens;
+        var key = model.Sha256[..16] + "-" + (detailed ? $"{tokenBudget}-" : "") + input.Sha256;
+        var path = Path.Combine(cacheDirectory, key + ".moge");
+        serial.Wait(cancellation);
+        try
+        {
+            if (last is { } cached && cached.Key == key) return cached.Map;
+            var map = Load(path, w, h, detailed);
+            if (map == null)
+            {
+                var tensor = new DenseTensor<float>(pixels.AsSpan(8).ToArray().Select(value => value / 255f).ToArray(), [1, 3, h, w]);
+                var tokens = new DenseTensor<long>(new long[] { tokenBudget }, []);
+                NamedOnnxValue[] inputs = [NamedOnnxValue.CreateFromTensor("image", tensor),
+                    NamedOnnxValue.CreateFromTensor("num_tokens", tokens)];
+                Interlocked.Increment(ref runs);
+                var raw = ModelRunner.Execute(model, session =>
+                {
+                    using var options = new RunOptions();
+                    using var stop = cancellation.Register(() => options.Terminate = true);
+                    try
+                    {
+                        using var results = session.Run(inputs, names, options);
+                        return results.Select(output => output.AsTensor<float>().ToArray()).ToArray();
+                    }
+                    catch (OnnxRuntimeException) when (cancellation.IsCancellationRequested)
+                    {
+                        throw new OperationCanceledException(cancellation);
+                    }
+                }, cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                map = MoGeMap.Calibrate(w, h, raw[0], raw[1], raw[2], raw[3][0], cancellation);
+                Save(path, map, detailed, cancellation);
+            }
+            cancellation.ThrowIfCancellationRequested();
+            map.SourceSha256 = stamp.Sha256;
+            map.SourceWitness = stamp.Witness;
+            last = (key, map);
+            return map;
+        }
+        finally { serial.Release(); }
+    }
+
+    private static MoGeMap? Load(string path, int width, int height, bool detailed)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using var file = File.OpenRead(path);
+            using var stream = new BrotliStream(file, CompressionMode.Decompress);
+            using var reader = new BinaryReader(stream);
+            if (reader.ReadInt32() != (detailed ? DetailedHeader : Header) || reader.ReadInt32() != width || reader.ReadInt32() != height) return null;
+            var focal = reader.ReadSingle();
+            if (!float.IsFinite(focal) || focal <= 0) return null;
+            var depth = new float[width * height];
+            var normal = new float[depth.Length * 3];
+            for (var i = 0; i < depth.Length; i++) depth[i] = reader.ReadSingle();
+            for (var i = 0; i < normal.Length; i++) normal[i] = reader.ReadSingle();
+            try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            float[]? validity = detailed ? new float[depth.Length] : null;
+            if (validity != null)
+                for (var i = 0; i < validity.Length; i++) validity[i] = reader.ReadSingle();
+            return new MoGeMap(width, height, focal, depth, normal) { Validity = validity };
+        }
+        catch (IOException) { return null; }
+        catch (InvalidDataException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    private static void Save(string path, MoGeMap map, bool detailed, CancellationToken cancellation)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            var directory = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using (var file = File.Create(temporary))
+            using (var stream = new BrotliStream(file, CompressionLevel.Fastest))
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write(detailed ? DetailedHeader : Header);
+                writer.Write(map.Width);
+                writer.Write(map.Height);
+                writer.Write(map.Focal);
+                foreach (var value in map.Depth) writer.Write(value);
+                foreach (var value in map.Normal) writer.Write(value);
+                if (detailed)
+                    foreach (var value in map.Validity!) writer.Write(value);
+            }
+            cancellation.ThrowIfCancellationRequested();
+            File.Move(temporary, path, true);
+            long total = 0;
+            foreach (var file in directory.EnumerateFiles("*.moge").OrderByDescending(file => file.LastWriteTimeUtc))
+            {
+                total += file.Length;
+                if (total > 128 * 1024 * 1024) file.Delete();
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+}

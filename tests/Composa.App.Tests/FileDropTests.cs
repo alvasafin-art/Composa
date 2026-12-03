@@ -28,13 +28,7 @@ public class FileDropTests
             var target = route switch { "chrome" => bar.Children.OfType<Button>().First(), "window" => (Control)window, _ => bar };
             using var data = Files(window, paths);
             var point = route == "window" ? bar.TranslatePoint(new Point(2, 2), window)!.Value : new Point(2, 2);
-            if (route != "window")
-            {
-                var over = new DragEventArgs(DragDrop.DragOverEvent, data, target, point, KeyModifiers.None)
-                    { DragEffects = DragDropEffects.Copy | DragDropEffects.Move };
-                target.RaiseEvent(over);
-                Assert.True(over.Handled); Assert.Equal(DragDropEffects.Copy, over.DragEffects);
-            }
+            AcceptsFiles(target, data, point);
             var drop = new DragEventArgs(DragDrop.DropEvent, data, target, point, KeyModifiers.None);
             target.RaiseEvent(drop); Dispatcher.UIThread.RunJobs();
             Assert.True(drop.Handled);
@@ -77,7 +71,10 @@ public class FileDropTests
         {
             var canvas = window.GetVisualDescendants().OfType<CanvasView>().Single();
             using var data = Files(window, paths);
-            canvas.RaiseEvent(new DragEventArgs(DragDrop.DropEvent, data, canvas, new Point(150, 150), KeyModifiers.None));
+            var point = new Point(150, 150);
+            AcceptsFiles(canvas, data, point);
+            canvas.RaiseEvent(new DragEventArgs(DragDrop.DropEvent, data, canvas, point, KeyModifiers.None)
+                { DragEffects = DragDropEffects.Copy });
             Dispatcher.UIThread.RunJobs();
             await WaitFor(() => original.Document.Layers.Count == 3);
             Assert.Single(window.Sessions); Assert.Same(original, window.Session);
@@ -96,13 +93,28 @@ public class FileDropTests
             try
             {
                 using var data = Files(empty, paths.Take(1));
-                empty.RaiseEvent(new DragEventArgs(DragDrop.DropEvent, data, empty, new Point(200, 200), KeyModifiers.None));
+                var point = new Point(200, 200);
+                AcceptsFiles(empty, data, point);
+                empty.RaiseEvent(new DragEventArgs(DragDrop.DropEvent, data, empty, point, KeyModifiers.None)
+                    { DragEffects = DragDropEffects.Copy });
                 Dispatcher.UIThread.RunJobs();
                 await WaitFor(() => empty.Sessions.Count == 1);
                 Assert.Single(empty.Sessions); Assert.Equal(31, empty.Session!.Document.Width);
             }
             finally { foreach (var session in empty.Sessions) session.MarkEmbeddedSaved(); empty.Close(); }
         });
+    }
+
+    private static void AcceptsFiles(Control target, DataTransfer data, Point point)
+    {
+        foreach (var routedEvent in new[] { DragDrop.DragEnterEvent, DragDrop.DragOverEvent })
+        {
+            var drag = new DragEventArgs(routedEvent, data, target, point, KeyModifiers.None)
+                { DragEffects = DragDropEffects.Copy | DragDropEffects.Move };
+            target.RaiseEvent(drag);
+            Assert.True(drag.Handled);
+            Assert.Equal(DragDropEffects.Copy, drag.DragEffects);
+        }
     }
 
     private static async Task WaitFor(Func<bool> loaded)

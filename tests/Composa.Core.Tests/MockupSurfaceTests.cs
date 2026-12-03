@@ -1,0 +1,157 @@
+using Composa.ColorManagement;
+using Composa.Editing;
+using Composa.Model;
+using Composa.Rendering;
+using SkiaSharp;
+
+namespace Composa.Core.Tests;
+
+public sealed class MockupSurfaceTests(Xunit.Abstractions.ITestOutputHelper output)
+{
+    [Theory]
+    [InlineData(MockupSurfaceKind.Fabric)]
+    [InlineData(MockupSurfaceKind.Cylinder)]
+    [InlineData(MockupSurfaceKind.LinkedPlanes)]
+    public void Oblique_silhouette_has_subpixel_coverage_without_interior_cracks(MockupSurfaceKind kind)
+    {
+        var quad = new MockupQuad(new(8.2f, 18.3f), new(613.2f, 56.4f),
+            new(605.2f, 233.1f), new(3.3f, 207.6f));
+        var shape = MockupSurfaceDetails.Create(kind, quad)!;
+        if (shape.Fabric is { } cloth)
+            shape = shape with { Fabric = cloth with { Center = cloth.Center + new SKPoint(9, -28) } };
+        using var art = Pixels.NewColor(50, 40);
+        art.Erase(SKColors.White);
+        var surface = new MockupSurfaceMapping(quad, shape);
+        using var drawn = surface.Render(art, SKRectI.Create(630, 250), false);
+        int fractional = 0;
+        for (var x = 15; x < 600; x++)
+        {
+            var localX = x - drawn.Bounds.Left;
+            Assert.Equal(255, drawn.Bitmap.GetPixel(localX, 125 - drawn.Bounds.Top).Alpha);
+            for (var y = 0; y < 110 - drawn.Bounds.Top; y++)
+                if (drawn.Bitmap.GetPixel(localX, y).Alpha is > 0 and < 255) fractional++;
+        }
+        output.WriteLine($"{kind}: {fractional} partially covered pixels along the upper edge.");
+        Assert.True(fractional > 350, $"Only {fractional} partially covered pixels along the upper edge.");
+    }
+
+    [Fact]
+    public void Narrow_print_lines_preserve_average_linear_intensity_when_reduced()
+    {
+        var quad = new MockupQuad(new(4, 4), new(20, 4), new(20, 12), new(4, 12));
+        var flat = new MockupSurfaceDetails(MockupSurfaceKind.LinkedPlanes, new(12, 4), new(12, 12));
+        using var art = Pixels.NewColor(128, 64);
+        art.Erase(SKColors.Black);
+        using (var canvas = new SKCanvas(art))
+        using (var white = new SKPaint { Color = SKColors.White })
+            for (var x = 0; x < art.Width; x += 8) canvas.DrawRect(x, 0, 4, art.Height, white);
+        using var result = new MockupSurfaceMapping(quad, flat).Render(art, SKRectI.Create(24, 16), false);
+        // Equal areas of opaque black and white encode to approximately 188 sRGB.
+        var pixel = result.Bitmap.GetPixel(10 - result.Bounds.Left, 8 - result.Bounds.Top);
+        Assert.InRange((int)pixel.Red, 183, 191);
+        Assert.Equal(255, pixel.Alpha);
+    }
+
+    [Fact]
+    public void Cylinder_rows_follow_a_perspective_camera_through_both_rim_controls()
+    {
+        const float halfArc = 72 * MathF.PI / 180;
+        SKPoint Project(float u, float v)
+        {
+            var theta = (2 * u - 1) * halfArc;
+            var depth = 1 - .0526f * MathF.Cos(theta);
+            return new(204 + 144 * MathF.Sin(theta) / depth, -180 + (342 + 228 * v) / depth);
+        }
+        var quad = new MockupQuad(Project(0, 0), Project(1, 0), Project(1, 1), Project(0, 1));
+        var shape = new MockupSurfaceDetails(MockupSurfaceKind.Cylinder, Project(.5f, 0), Project(.5f, 1), Arc: 144);
+        var mapping = new MockupSurfaceMapping(quad, shape);
+        Assert.True(mapping.Valid);
+        for (var row = 0; row <= 4; row++)
+        for (var col = 0; col <= 20; col++)
+        {
+            var u = col / 20f;
+            var v = row / 4f;
+            Assert.InRange(SKPoint.Distance(mapping.Point(u, v), Project(u, v)), 0, .004f);
+        }
+    }
+
+    [Fact]
+    public void Folded_planes_preserve_the_projective_spacing_of_printed_rows()
+    {
+        SKPoint Project(float u, float v)
+        {
+            var depth = 2.4f + MathF.Abs(u - .5f) * .7f + .42f * v;
+            return new(200 + (u - .5f) * 400 / depth, 90 + (v - .5f) * 320 / depth);
+        }
+        var quad = new MockupQuad(Project(0, 0), Project(1, 0), Project(1, 1), Project(0, 1));
+        var shape = new MockupSurfaceDetails(MockupSurfaceKind.LinkedPlanes, Project(.5f, 0), Project(.5f, 1));
+        var mapping = new MockupSurfaceMapping(quad, shape);
+        Assert.True(mapping.Valid);
+        foreach (var u in new[] { .15f, .499f, .5f, .501f, .82f })
+        foreach (var v in new[] { .25f, .5f, .75f })
+            Assert.InRange(SKPoint.Distance(mapping.Point(u, v), Project(u, v)), 0, .004f);
+    }
+
+    [Fact]
+    public void Fabric_light_carries_a_narrow_fold_shadow_through_translucent_ink()
+    {
+        using var photo = Pixels.NewColor(768, 48);
+        photo.Erase(new SKColor(185, 185, 185));
+        using (var canvas = new SKCanvas(photo))
+        using (var pen = new SKPaint { Color = new SKColor(65, 65, 65) })
+            canvas.DrawRect(SKRect.Create(350, 0, 7, 48), pen);
+        using var ink = Pixels.NewColor(photo.Width, photo.Height);
+        ink.Erase(new SKColor(130, 100, 80, 180));
+        var placement = SKMatrix.CreateScale(photo.Width, photo.Height);
+        using var broad = new MockupIllumination(photo).Apply(ink, placement, SKMatrix.Identity, 1);
+        using var cloth = new MockupIllumination(photo, fabric: true).Apply(ink, placement, SKMatrix.Identity, 1);
+        var fold = cloth.GetPixel(353, 20);
+        Assert.Equal(180, fold.Alpha);
+        Assert.True(fold.Red + 12 < broad.GetPixel(353, 20).Red);
+        Assert.InRange(Math.Abs(cloth.GetPixel(310, 20).Red - broad.GetPixel(310, 20).Red), 0, 2);
+    }
+
+    [Fact]
+    public void Linked_faces_share_an_unbroken_edge_and_preserve_texture_alpha()
+    {
+        var boundary = new MockupQuad(new(10, 35), new(204, 10), new(225, 151), new(1, 144));
+        var shape = new MockupSurfaceDetails(MockupSurfaceKind.LinkedPlanes, new(80, 53), new(77, 158), .35f);
+        Assert.True(MockupSurfaceMapping.Accepts(boundary, shape));
+        var joined = new MockupSurfaceMapping(boundary, shape);
+        var seam = joined.Point(.35f, .7f);
+        var axis = shape.Second - shape.First;
+        Assert.InRange(Math.Abs((seam.X - shape.First.X) * axis.Y - (seam.Y - shape.First.Y) * axis.X) / axis.Length, 0, .004);
+        Assert.InRange(SKPoint.Distance(joined.Point(.34999f, .7f), joined.Point(.35001f, .7f)), 0, .025);
+        using var art = Pixels.NewWorkingColor(82, 71, ColorDepth.Sixteen, RgbProfile.DisplayP3);
+        art.Erase(new SKColor(129, 41, 225, 157));
+        using var result = joined.Render(art, SKRectI.Create(230, 164), interactive: false);
+        foreach (var u in new[] { .20f, .34f, .35f, .36f, .79f })
+        {
+            var p = joined.Point(u,.58f);
+            Assert.Equal(157, result.Bitmap.GetPixel((int)p.X - result.Bounds.Left, (int)p.Y - result.Bounds.Top).Alpha);
+        }
+        Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(result.Bitmap));
+        Assert.Equal(ColorDepth.Sixteen, Pixels.DepthOf(result.Bitmap));
+    }
+
+    [Fact]
+    public void Cylinder_foreshortens_the_edges_and_fabric_hits_its_support_without_a_foldover()
+    {
+        var quad = MockupQuad.FromRect(new SKRect(30, 40, 290, 235));
+        var cylinder = MockupSurfaceDetails.Create(MockupSurfaceKind.Cylinder, quad)! with { Arc = 165 };
+        Assert.True(MockupSurfaceMapping.Accepts(quad, cylinder));
+        var mapping = new MockupSurfaceMapping(quad, cylinder);
+        var edge = SKPoint.Distance(mapping.Point(.00f,.5f), mapping.Point(.08f,.5f));
+        var middle = SKPoint.Distance(mapping.Point(.46f,.5f), mapping.Point(.54f,.5f));
+        Assert.InRange(edge / middle, .10, .32);
+        Assert.InRange(SKPoint.Distance(cylinder.First, mapping.Point(.5f, 0)), 0, .0005);
+        Assert.InRange(SKPoint.Distance(cylinder.Second, mapping.Point(.5f, 1)), 0, .0005);
+        var fabric = MockupSurfaceDetails.Create(MockupSurfaceKind.Fabric, quad)!;
+        var center = new SKPoint(179, 106);
+        fabric = fabric with { Fabric = fabric.Fabric! with { Center = center } };
+        var cloth = new MockupSurfaceMapping(quad, fabric);
+        Assert.True(cloth.Valid);
+        Assert.InRange(SKPoint.Distance(center, cloth.Point(.5f,.5f)), 0, .0005);
+        Assert.False(MockupSurfaceMapping.Accepts(quad, fabric with { Fabric = fabric.Fabric! with { Center = new(303, 18) } }));
+    }
+}

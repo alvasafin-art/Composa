@@ -9,6 +9,24 @@ internal readonly record struct GpuBrushPixels(SKBitmap Source, SKBitmap Destina
 
 internal sealed unsafe partial class OpenClDevice
 {
+    private DeviceBuffer paintMask, paintColor, paintInput, paintFalloff;
+    private float[]? loadedFalloff;
+
+    private void ClearPaintBuffers()
+    {
+        Clear(ref paintMask);
+        Clear(ref paintColor);
+        Clear(ref paintInput);
+        Clear(ref paintFalloff);
+        loadedFalloff = null;
+    }
+
+    private void PaintFailure(InvalidOperationException error)
+    {
+        ClearPaintBuffers();
+        if (error is ClFailure { Fatal: true }) Dispose();
+    }
+
     internal bool HasPaint => paint != 0;
 
     internal bool TryBrushCoverage(StrokeCoverage coverage, SKRectI area, SKPoint center, float radius, float hardness,
@@ -28,11 +46,19 @@ internal sealed unsafe partial class OpenClDevice
             if (disposed) return false;
             staging = ArrayPool<ushort>.Shared.Rent(pixels);
             coverage.CopyTo(area, staging.AsSpan(0, pixels));
-            fixed (ushort* data = staging) mask = Buffer((nuint)bytes, (nint)data);
-            fixed (float* data = falloff) table = Buffer((nuint)falloff.Length * sizeof(float), (nint)data);
+            mask = Reserve(ref paintMask, (nuint)bytes);
+            fixed (ushort* data = staging) WriteBuffer(mask, (nuint)bytes, (nint)data);
+            var tableBytes = (nuint)falloff.Length * sizeof(float);
+            table = Reserve(ref paintFalloff, tableBytes);
+            if (!ReferenceEquals(falloff, loadedFalloff))
+            {
+                if (loadedFalloff == null || !falloff.AsSpan().SequenceEqual(loadedFalloff))
+                    fixed (float* data = falloff) WriteBuffer(table, tableBytes, (nint)data);
+                loadedFalloff = falloff;
+            }
             if (paintPixels is { } job)
             {
-                color = Buffer((nuint)paintBytes, 0);
+                color = Reserve(ref paintColor, (nuint)paintBytes);
                 WriteRows(color, job.Source, area);
             }
             Arg(brushCoverage, 0, mask); Arg(brushCoverage, 1, table);
@@ -52,19 +78,12 @@ internal sealed unsafe partial class OpenClDevice
         catch (InvalidOperationException error)
         {
             Trace.WriteLine($"OpenCL brush coverage fell back to CPU: {error.Message}");
-            Release("clReleaseMemObject", table);
-            Release("clReleaseMemObject", mask);
-            Release("clReleaseMemObject", color);
-            table = mask = color = 0;
-            Dispose();
+            PaintFailure(error);
             return false;
         }
         finally
         {
             if (staging != null) ArrayPool<ushort>.Shared.Return(staging);
-            Release("clReleaseMemObject", table);
-            Release("clReleaseMemObject", mask);
-            Release("clReleaseMemObject", color);
             Monitor.Exit(gate);
         }
     }
@@ -81,12 +100,13 @@ internal sealed unsafe partial class OpenClDevice
         try
         {
             if (disposed) return false;
-            input = Buffer((nuint)bytes, 0);
+            input = Reserve(ref paintInput, (nuint)bytes);
             var amounts = ArrayPool<ushort>.Shared.Rent(pixels);
             try
             {
                 coverage.CopyTo(area, amounts.AsSpan(0, pixels));
-                fixed (ushort* pointer = amounts) mask = Buffer((nuint)coverageBytes, (nint)pointer);
+                mask = Reserve(ref paintMask, (nuint)coverageBytes);
+                fixed (ushort* pointer = amounts) WriteBuffer(mask, (nuint)coverageBytes, (nint)pointer);
             }
             finally { ArrayPool<ushort>.Shared.Return(amounts); }
 
@@ -99,17 +119,12 @@ internal sealed unsafe partial class OpenClDevice
         catch (InvalidOperationException error)
         {
             Trace.WriteLine($"OpenCL brush fell back to CPU: {error.Message}");
-            Release("clReleaseMemObject", mask);
-            Release("clReleaseMemObject", input);
-            mask = input = 0;
-            Dispose();
+            PaintFailure(error);
             GC.KeepAlive(source);
             return false;
         }
         finally
         {
-            Release("clReleaseMemObject", mask);
-            Release("clReleaseMemObject", input);
             Monitor.Exit(gate);
         }
     }

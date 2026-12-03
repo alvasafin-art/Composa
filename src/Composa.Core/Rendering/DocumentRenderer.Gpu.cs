@@ -8,8 +8,7 @@ public static partial class DocumentRenderer
 {
     internal static bool TryRenderGpu(Document document, SKBitmap target, SKRectI area, RenderView view, RenderOptions? options)
     {
-        if (!GpuAcceleration.EditorEnabled || options?.EffectPatch != null || view.Scale != 1
-            || !Whole(view.Origin.X) || !Whole(view.Origin.Y)) return false;
+        if (!GpuAcceleration.EditorEnabled || document.CameraCpuSurface || document.SceneCamera is { HasMotion: true } || options?.EffectPatch != null || !float.IsFinite(view.Scale) || view.Scale <= 0) return false;
         var depth = document.WorkingDepth;
         var colorType = depth == ColorDepth.Sixteen ? SKColorType.RgbaF32 : SKColorType.Rgba8888;
         var pixelBytes = depth == ColorDepth.Sixteen ? 16 : 4;
@@ -17,9 +16,8 @@ public static partial class DocumentRenderer
         if (pixelCount < (depth == ColorDepth.Sixteen ? 720_000 : 400_000)
             || pixelCount * pixelBytes > OpenClDevice.MaxCompositeBytes) return false;
         var layers = new List<GpuCompositeLayer>();
-        var documentX = (int)view.Origin.X + area.Left;
-        var documentY = (int)view.Origin.Y + area.Top;
-        var viewport = SKRectI.Create(documentX, documentY, area.Width, area.Height);
+        var offset = view.OutputOffset ?? new SKPoint(-view.Origin.X * view.Scale, -view.Origin.Y * view.Scale);
+        if (!float.IsFinite(offset.X) || !float.IsFinite(offset.Y)) return false;
 #if CANVAS_PERFORMANCE
         var collecting = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
@@ -88,10 +86,23 @@ public static partial class DocumentRenderer
                 else if (layer.Mask != null || layer.VectorMask != null || layer.FillOpacity != 1) return false;
                 if (pixels.ColorType != colorType || pixels.AlphaType != SKAlphaType.Premul
                     || !RgbProfile.SameSpace(pixels.ColorSpace, document.Profile.Space)) return false;
-                var overlap = Geometry.Intersect(viewport, SKRectI.Create(x, y, pixels.Width, pixels.Height));
-                if (overlap.IsEmpty) continue;
-                layers.Add(new(pixels, SKRectI.Create(overlap.Left - x, overlap.Top - y, overlap.Width, overlap.Height),
-                    new(overlap.Left - documentX, overlap.Top - documentY)));
+                var left = x * view.Scale + offset.X;
+                var top = y * view.Scale + offset.Y;
+                var footprint = new SKRect(left, top, left + pixels.Width * view.Scale, top + pixels.Height * view.Scale);
+                if (!footprint.IntersectsWith(area)) continue;
+                int Edge(float edge, int min, int max) => (int)Math.Clamp(Math.Ceiling((double)edge - .5), min, max);
+                var targetRect = new SKRectI(Edge(footprint.Left, area.Left, area.Right), Edge(footprint.Top, area.Top, area.Bottom),
+                    Edge(footprint.Right, area.Left, area.Right), Edge(footprint.Bottom, area.Top, area.Bottom));
+                if (targetRect.IsEmpty) continue;
+                float step = 1 / view.Scale;
+                float firstX = (targetRect.Left + .5f - left) * step - .5f;
+                float firstY = (targetRect.Top + .5f - top) * step - .5f;
+                var sample = new SKRectI(Math.Clamp((int)Math.Floor(firstX), 0, pixels.Width - 1),
+                    Math.Clamp((int)Math.Floor(firstY), 0, pixels.Height - 1),
+                    Math.Clamp((int)Math.Ceiling(firstX + (targetRect.Width - 1) * step) + 1, 1, pixels.Width),
+                    Math.Clamp((int)Math.Ceiling(firstY + (targetRect.Height - 1) * step) + 1, 1, pixels.Height));
+                layers.Add(new(pixels, sample, new(targetRect.Left - area.Left, targetRect.Top - area.Top),
+                    new(targetRect.Width, targetRect.Height), new(firstX - sample.Left, firstY - sample.Top), step));
             }
             return true;
         }

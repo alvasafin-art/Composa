@@ -19,6 +19,8 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     private readonly RgbProfile displayProfile;
     private readonly LiquifyHistory history;
     private LiquifyField current;
+    private LiquifyField? renderedField;
+    private SKBitmap? draftPixels;
     private readonly MaskRefineView view;
     private readonly TextBlock status = new() { Name = "LiquifyStatus", Text = "Preparing preview…", Foreground = Palette.Secondary };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(45) };
@@ -143,7 +145,19 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     }
     private SKBitmap DrawPreview(LiquifyField appearance, LiquifyField field, bool marks, int maxSide, CancellationToken token)
     {
-        using var rendered = appearance.Render(source, maxSide, token);
+        using var native = maxSide == 0 ? appearance.Render(source, token: token) : null;
+        if (native == null)
+        {
+            try
+            {
+                var dirty = draftPixels != null && renderedField != null
+                    ? appearance.ChangedPreviewBounds(renderedField, draftPixels.Width, draftPixels.Height) : (SKRectI?)null;
+                draftPixels = appearance.Render(source, maxSide, token, draftPixels, dirty);
+                renderedField = appearance;
+            }
+            catch { renderedField = null; throw; }
+        }
+        var rendered = native ?? draftPixels!;
         var result = Pixels.NewWorkingColor(rendered.Width, rendered.Height, Model.ColorDepth.Eight, Pixels.ProfileOf(source));
         try
         {
@@ -226,6 +240,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     {
         closed = true; timer.Stop(); lifetime.Cancel(); previewCancellation?.Cancel();
         while (tasks.Count > 0) await Task.WhenAll(tasks.ToArray());
+        draftPixels?.Dispose();
         view.ReleaseBitmap(); Result?.Dispose(); Result = null; renderGate.Dispose(); lifetime.Dispose();
     }
 }

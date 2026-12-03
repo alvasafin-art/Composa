@@ -446,6 +446,8 @@ public sealed partial class EditorSession
     {
         var closed = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         var inUse = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
+        DiscardPreparedBrushDab();
+        Volatile.Write(ref filterPrefix, null);
         document.CollectBitmaps(closed);
         History.CollectBitmaps(closed);
         foreach (var other in remaining)
@@ -521,14 +523,14 @@ public sealed partial class EditorSession
         NotifyCanvasChanged(null);
     }
 
-    private bool CanUseRegularViewport => !IsInteracting && strokeLayer == null && finishingStrokeEffect == null &&
+    private bool CanUseRegularViewport => mockupViewport == null && !IsInteracting && strokeLayer == null && finishingStrokeEffect == null &&
         SoloLayerId == null && comparisonGroup == null && fontSample == null &&
         !IsEditingAlphaChannel && VisibleRgbChannels == RgbChannels.All;
 
     public bool CanRetainVisibilityBands(RenderView view) => CanUseRegularViewport && view.Scale > 0 && view.Scale <= 1;
 
     public DocumentRenderer.ViewportScene? CaptureGpuViewport(SKSizeI size, RenderView view, bool movingLayer) =>
-        GpuAcceleration.EditorEnabled && (CanUseRegularViewport || movingLayer && Transform != null &&
+        GpuAcceleration.EditorEnabled && !IsEditingText && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform != null &&
             !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All &&
             SoloLayerId == null && comparisonGroup == null && fontSample == null)
             ? DocumentRenderer.CaptureViewport(document, size, view) : null;
@@ -537,15 +539,30 @@ public sealed partial class EditorSession
     public bool TryRefreshVisibilityBands(SKBitmap target, SKRectI viewport, RenderView view, SKRect bounds) =>
         CanRetainVisibilityBands(view) && DocumentRenderer.TryRefreshVisibility(document, target, viewport, view, bounds);
 
+    public EditorSession CaptureNavigatorView()
+    {
+        if (mockupViewport != null) return new(mockupViewport.Clone());
+        return new EditorSession(document.Clone())
+        {
+            editingAlphaChannel = editingAlphaChannel, VisibleRgbChannels = VisibleRgbChannels, AlphaChannelOverlay = AlphaChannelOverlay,
+            SoloLayerId = SoloLayerId, comparisonGroup = comparisonGroup, fontSample = fontSample?.Clone()
+        };
+    }
+
     public void RenderView(SKBitmap target, SKRectI area, RenderView view) => RenderViewportFrame(target, area, view);
 
     /// <summary>Renders newly exposed pixels on a stable viewport grid during panning.</summary>
     public void RenderPanStrip(SKBitmap target, SKRectI area, RenderView view) =>
-        DocumentRenderer.RenderViewport(document, target, area, view, DisplayOptions(), parallelizeLayerStrips: true);
+        DocumentRenderer.RenderViewport(mockupViewport ?? document, target, area, view, mockupViewport == null ? DisplayOptions() : null, parallelizeLayerStrips: true);
 
     /// <summary>Renders the viewport and reports whether a full frame can be refreshed in CPU bands.</summary>
     public bool RenderViewportFrame(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp = false, SKRectI? bandExtent = null)
     {
+        if (mockupViewport is { } scene)
+        {
+            DocumentRenderer.RenderViewport(scene, target, area, view, options: null);
+            return false;
+        }
         if (IsEditingAlphaChannel || VisibleRgbChannels != RgbChannels.All)
         {
             RenderChannelView(target, area, view);

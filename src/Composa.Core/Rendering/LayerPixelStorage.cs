@@ -123,15 +123,101 @@ internal static class LayerPixelStorage
 
     // The editor guarantees that existing document pixels are immutable, including while
     // a background save is reading them. Only the new private view is ever written.
-    internal static SKBitmap? TryPrepareStrokeCopy(SKBitmap source)
+    internal sealed class PreparedStroke
+    {
+        private readonly SKBitmap source;
+        private readonly int columns;
+        private readonly int[] states;
+        private readonly int[] needed;
+        internal SKBitmap Bitmap { get; }
+        internal Task Completion { get; }
+        private int abandoned;
+
+        internal PreparedStroke(SKBitmap source, SKBitmap target, int[] tiles)
+        {
+            this.source = source;
+            Bitmap = target;
+            columns = (source.Width + Tile - 1) / Tile;
+            needed = tiles;
+            states = tiles.Length == 0 ? [] : new int[columns * ((source.Height + Tile - 1) / Tile)];
+            foreach (int index in tiles) states[index] = 1;
+            Completion = tiles.Length == 0 ? Task.CompletedTask : Task.Run(() =>
+            {
+                foreach (var index in needed)
+                {
+                    if (Volatile.Read(ref abandoned) != 0) break;
+                    Copy(index);
+                }
+            });
+        }
+
+        internal void Ensure(SKRectI bounds)
+        {
+            bounds = SKRectI.Intersect(bounds, source.Info.Rect);
+            if (bounds.IsEmpty) return;
+            for (var y = bounds.Top / Tile; y <= (bounds.Bottom - 1) / Tile; y++)
+            for (var x = bounds.Left / Tile; x <= (bounds.Right - 1) / Tile; x++) Copy(y * columns + x);
+        }
+
+        private void Copy(int index)
+        {
+            int state = Interlocked.CompareExchange(ref states[index], 2, 1);
+            if (state == 1)
+            {
+                try
+                {
+                    var x = index % columns * Tile;
+                    var y = index / columns * Tile;
+                    var w = Math.Min(source.Width - x, Tile) * source.BytesPerPixel;
+                    var end = Math.Min(source.Height, y + Tile);
+                    var offset = x * source.BytesPerPixel;
+                    var input = source.GetPixelSpan();
+                    var output = Bitmap.GetPixelSpan();
+                    for (var row = y; row < end; row++)
+                        input.Slice(row * source.RowBytes + offset, w).CopyTo(output.Slice(row * Bitmap.RowBytes + offset, w));
+                }
+                finally { Volatile.Write(ref states[index], 0); }
+            }
+            else if (state == 2)
+            {
+                SpinWait spin = default;
+                while (Volatile.Read(ref states[index]) == 2) spin.SpinOnce();
+            }
+        }
+
+        internal async Task Discard()
+        {
+            Volatile.Write(ref abandoned, 1);
+            try { await Completion.ConfigureAwait(false); }
+            finally { Bitmap.Dispose(); }
+        }
+    }
+
+    internal static PreparedStroke? PrepareStroke(SKBitmap source)
     {
         var info = source.Info;
         var bytes = (long)info.RowBytes * info.Height;
-        if (!Eligible(info) || bytes > 128L * 1024 * 1024 || Interlocked.Read(ref privateViewBytes) + bytes > ExtendedCopyBudget
-            || !surfaces.TryGetValue(source, out var storage) || !storage.Owns(source, info)
-            || storage.Changed is { } tiles && tiles.Count > Math.Min(32, storage.InheritedLimit))
+        if (bytes < MinimumBytes || bytes > ExtendedCopyBudget / 2 || Interlocked.Read(ref privateViewBytes) + bytes > ExtendedCopyBudget)
             return null;
-        try { return Fork(source, storage, info); }
+        try
+        {
+            SKBitmap copy;
+            int[] needed;
+            if (surfaces.TryGetValue(source, out var storage) && storage.Owns(source, info) &&
+                (storage.Changed == null || storage.Changed.Count <= storage.InheritedLimit))
+            {
+                var changed = storage.Changed == null ? [] : new HashSet<int>(storage.Changed);
+                copy = Map(storage.Section, info, changed);
+                needed = [.. changed.Order()];
+            }
+            else
+            {
+                copy = Allocate(info);
+                needed = Enumerable.Range(0, ((info.Width + Tile - 1) / Tile) * ((info.Height + Tile - 1) / Tile)).ToArray();
+            }
+            Pixels.RetainProfile(source, copy);
+            return new PreparedStroke(source, copy, needed);
+        }
         catch (Exception ex) when (MappingUnavailable(ex)) { return null; }
     }
 

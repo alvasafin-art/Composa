@@ -130,18 +130,15 @@ internal static class HighPrecisionAdjustment
         };
     }
 
-    private static FloatPixelOp Grain(GrainAdjustment settings)
+    private static FloatPixelOp Grain(GrainAdjustment settings) => Grain(settings, settings.NoiseSampler());
+
+    internal static FloatPixelOp Grain(GrainAdjustment settings, Func<int, int, float> noiseAt)
     {
         var amount = (float)(Math.Clamp(settings.Amount, 0, 100) / 100 * 96 / 255);
-        var size = (float)Math.Clamp(settings.Size, .5, 20);
-        var detail = Math.Max(.5f, size * .35f);
-        var rough = (float)(Math.Clamp(settings.Roughness, 0, 100) / 100);
         return (ref double r, ref double g, ref double b, int x, int y) =>
         {
-            var smooth = GrainAdjustment.Smooth(x / size, y / size, settings.Seed) * 1.6f;
-            var fine = GrainAdjustment.Smooth(x / detail, y / detail, settings.Seed ^ 0x9E3779B9u) * 1.6f;
             var luma = (r * 54 + g * 183 + b * 19) / 256;
-            var delta = (smooth + (fine - smooth) * rough) * amount * (4 * luma * (1 - luma) * .75 + .25);
+            var delta = noiseAt(x, y) * amount * (4 * luma * (1 - luma) * .75 + .25);
             r = Math.Clamp(r + delta, 0, 1); g = Math.Clamp(g + delta, 0, 1); b = Math.Clamp(b + delta, 0, 1);
         };
     }

@@ -1,0 +1,378 @@
+using System.Numerics;
+using Composa.Model;
+using Composa.Editing;
+using SkiaSharp;
+
+namespace Composa.Vision;
+
+/// <summary>Transports a rectangular artwork through measured tangents in camera space.</summary>
+internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photoToDocument, int photoWidth, int photoHeight)
+{
+    private readonly SKMatrix toDocument = SKMatrix.CreateScale(photoWidth / (float)map.Width, photoHeight / (float)map.Height)
+        .PostConcat(photoToDocument);
+    private static readonly Vector3 ViewX = Vector3.UnitX;
+    private const int Side = PhotoSurfaceMesh.Side;
+    private const int Mid = PhotoSurfaceMesh.Center;
+
+    public PhotoSurfaceMesh? Fit(SKPoint documentPoint, float imageWidth, float aspect, PhotoSurfaceMesh? previous,
+        byte[]? photoPlanes = null, bool orientFromPhoto = true)
+    {
+        if (!toDocument.TryInvert(out var inverse)) return null;
+        var center = inverse.MapPoint(documentPoint);
+        if (!Measure(center, out var origin, out var normal)) return null;
+        var h = Normalize(ViewX - normal * Vector3.Dot(normal, ViewX));
+        if (h == Vector3.Zero) return null;
+        var nearPixel = Screen(origin + h * origin.Z * .025f);
+        var axis = nearPixel - center;
+        if (axis.Length < .55f) return null;
+        var horizontalAngle = MathF.Atan2(axis.Y, axis.X);
+        var derivative = axis.Length / (origin.Z * .025f);
+        var width = previous?.WorldWidth ?? imageWidth / derivative;
+        var height = previous?.WorldHeight ?? width / Math.Clamp(aspect, .16f, 7f);
+        var vertical = Down(normal, h);
+        var curvature = Curvature(origin, normal, h, vertical, width, height);
+        var planar = curvature <= .002f;
+        var roll = previous?.Roll ?? 0;
+        var verticalCorrection = previous?.VerticalCorrection ?? 0;
+        GuideAxes? guides = null;
+        if (photoPlanes != null && curvature < .6f && orientFromPhoto)
+        {
+            var down = Screen(origin + vertical * origin.Z * .025f) - center;
+            var verticalAngle = MathF.Atan2(down.Y, down.X);
+            var projectedHeight = height * down.Length / (origin.Z * .025f);
+            guides = GuideFrame(photoPlanes, center, horizontalAngle, verticalAngle, width * derivative, projectedHeight);
+            if (guides is { } axes) roll = axes.Horizontal.Angle - horizontalAngle;
+            else if (MaterialHeading(photoPlanes, center, horizontalAngle, imageWidth) is { } heading)
+                roll = heading - horizontalAngle;
+        }
+        if (curvature < .80f && (guides.HasValue || previous is { Planar: true } && previous.Anchor == documentPoint))
+            planar = true;
+        // Lift an image direction onto the estimated tangent plane. The second
+        // axis stays orthogonal in 3D even when the projected axes are skewed.
+        h = Lift(horizontalAngle + (previous?.ManualAngle is null or 0 ? roll : 0));
+        if (h == Vector3.Zero) return null;
+        vertical = Down(normal, h);
+        var downStep = Screen(origin + vertical * origin.Z * .025f) - center;
+        var physicalVertical = MathF.Atan2(downStep.Y, downStep.X);
+        if (guides is { } fittedAxes) verticalCorrection = Math.Clamp(fittedAxes.Vertical.Angle - physicalVertical, -.21f, .21f);
+        var guidedVertical = Lift(physicalVertical + verticalCorrection);
+        if (previous?.ManualAngle is null or 0 && guidedVertical != Vector3.Zero && MathF.Abs(Vector3.Dot(h, guidedVertical)) < .27f) vertical = guidedVertical;
+        var manualScale = previous?.ManualScale ?? 1;
+        var manualAngle = previous?.ManualAngle ?? 0;
+        if (manualAngle != 0)
+        {
+            var rotation = Quaternion.CreateFromAxisAngle(normal, -manualAngle * (MathF.PI / 180));
+            h = Vector3.Transform(h, rotation);
+            vertical = Vector3.Transform(vertical, rotation);
+            if (roll != 0)
+            {
+                // The guide angle and the editor angle share the image-space reference.
+                h = Lift(horizontalAngle + manualAngle * MathF.PI / 180);
+                vertical = Down(normal, h);
+            }
+        }
+
+        Vector3 Lift(float angle)
+        {
+            var ray = Ray(center + new SKPoint(MathF.Cos(angle) * 8, MathF.Sin(angle) * 8));
+            var denominator = Vector3.Dot(normal, ray);
+            return MathF.Abs(denominator) < .01f ? default : Normalize(ray * (Vector3.Dot(origin, normal) / denominator) - origin);
+        }
+        // A closed axial receiver constrains its camera independently of the
+        // artwork footprint. Resolve it before the local chart classification.
+        if (photoPlanes?.Length == 8 + 3 * map.Width * map.Height &&
+            (ReceiverFromOutline(center, photoPlanes)?.At(center, map, origin, normal) ??
+             CylindricalWall(center, origin, normal, photoPlanes)) is { } calibrated &&
+            ProjectRoundSurface(calibrated, documentPoint, origin.Z, width, height, manualScale, manualAngle,
+                previous?.ReferenceDepthRatio ?? 0) is { } fittedReceiver)
+            return fittedReceiver;
+        if (!planar && FitFaces(documentPoint, center, origin, normal, h, vertical, width, height, roll, width * derivative, photoPlanes, previous == null, imageWidth) is { } faces)
+            return faces with { VerticalCorrection = verticalCorrection, ManualScale = manualScale, ManualAngle = manualAngle };
+        var rounded = FitRoundSurface(center, origin, normal, imageWidth > 0 ? imageWidth : width * derivative / manualScale, photoPlanes);
+        if (rounded is { } surface &&
+            ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, previous?.ReferenceDepthRatio ?? 0) is { } projected)
+            return projected;
+        if (curvature > .80f)
+        {
+            var macro = SheetNormal(center, origin, normal, Math.Max(imageWidth, width * derivative / manualScale));
+            var across = Normalize(ViewX - macro * macro.X);
+            var turn = manualAngle != 0 ? manualAngle * MathF.PI / 180 : roll;
+            h = Vector3.Transform(across, Quaternion.CreateFromAxisAngle(macro, -turn));
+            vertical = Down(macro, h);
+            if (previous == null)
+            {
+                var macroStep = Screen(origin + across * origin.Z * .025f) - center;
+                width = imageWidth * origin.Z * .025f / Math.Max(.55f, macroStep.Length);
+                height = width / Math.Clamp(aspect, .16f, 7f);
+            }
+        }
+        if (previous == null && !planar && guides == null && Math.Abs(roll) > .02f)
+        {
+            // When texture supplies the sheet axes, lift the initial screen
+            // rectangle into that frame. Preserve its aspect and both lifted extents.
+            var extentX = 0f;
+            var extentY = 0f;
+            foreach (var sx in new[] { -.5f, .5f })
+                foreach (var sy in new[] { -.5f, .5f })
+                {
+                    var ray = Ray(center + new SKPoint(imageWidth * sx, imageWidth * sy / aspect));
+                    var denom = Vector3.Dot(normal, ray);
+                    if (Math.Abs(denom) < .1f) continue;
+                    var delta = ray * (Vector3.Dot(normal, origin) / denom) - origin;
+                    extentX = Math.Max(extentX, 2 * Math.Abs(Vector3.Dot(delta, h)));
+                    extentY = Math.Max(extentY, 2 * Math.Abs(Vector3.Dot(delta, vertical)));
+                }
+            var fit = Math.Clamp(Math.Max(extentX / width, extentY / height), 1, 2);
+            width *= fit;
+            height *= fit;
+        }
+        var positions = new SKPoint[Side * Side];
+        var alpha = new byte[positions.Length];
+        var chart = new SurfacePoint[positions.Length];
+        var deltaX = width / (Side - 1);
+        var deltaY = height / (Side - 1);
+        chart[Mid * Side + Mid] = new(origin, normal);
+        if (!planar)
+        {
+            for (var direction = -1; direction <= 1; direction += 2)
+                for (var y = Mid + direction; y >= 0 && y < Side; y += direction)
+                    chart[y * Side + Mid] = Advance(chart[(y - direction) * Side + Mid], h, vertical, direction * deltaY);
+        }
+        var visible = 0;
+        for (var y = 0; y < Side; y++)
+        {
+            if (!planar)
+                for (var direction = -1; direction <= 1; direction += 2)
+                    for (var x = Mid + direction; x >= 0 && x < Side; x += direction)
+                        chart[y * Side + x] = Advance(chart[y * Side + x - direction], vertical, h, direction * deltaX);
+            for (var x = 0; x < Side; x++)
+            {
+                var i = y * Side + x;
+                var planarPoint = origin + h * ((x - Mid) * deltaX) + vertical * ((y - Mid) * deltaY);
+                var world = planar ? planarPoint : Vector3.Lerp(planarPoint, chart[i].Position, curvature);
+                if (!float.IsFinite(world.Z) || world.Z <= 0) return null;
+                var pixel = Screen(world);
+                positions[i] = toDocument.MapPoint(pixel);
+                alpha[i] = Visibility(pixel, world, planar ? normal : chart[i].Normal);
+                if (alpha[i] > 100) visible++;
+            }
+        }
+        if (photoPlanes != null && curvature > .8f && manualAngle == 0 && Oscillates(chart))
+            RegisterMaterialRow(positions, chart, alpha, photoPlanes, inverse);
+        if (visible < positions.Length * .26f) return null;
+        if (!planar && !Unfold(positions, chart, alpha, inverse)) return null;
+        return new(documentPoint, width, height, roll, planar, positions, alpha,
+            VerticalCorrection: verticalCorrection, ManualScale: manualScale, ManualAngle: manualAngle, VisibilityVersion: 1);
+    }
+
+    private bool Unfold(SKPoint[] points, SurfacePoint[] chart, byte[] coverage, SKMatrix inverse)
+    {
+        var outline = new MockupQuad(points[0], points[Side - 1], points[^1], points[^Side]);
+        if (!outline.IsValid) return false;
+        var basis = outline.Matrix;
+        var winding = MathF.Sign(Cross(outline.TopRight - outline.TopLeft, outline.BottomLeft - outline.TopLeft));
+        var correction = new bool[points.Length];
+        for (var pass = 0; pass < 7; pass++)
+        {
+            Array.Clear(correction);
+            var folded = false;
+            for (var y = 0; y < Side - 1; y++)
+                for (var x = 0; x < Side - 1; x++)
+                {
+                    var a = y * Side + x;
+                    var b = a + 1;
+                    var c = a + Side;
+                    var d = c + 1;
+                    if (Cross(points[b] - points[a], points[d] - points[a]) * winding > .01f &&
+                        Cross(points[d] - points[a], points[c] - points[a]) * winding > .01f) continue;
+                    folded = true;
+                    correction[a] = correction[b] = correction[c] = correction[d] = true;
+                }
+            if (!folded) return true;
+            for (var y = 0; y < Side; y++)
+                for (var x = 0; x < Side; x++)
+                {
+                    var i = y * Side + x;
+                    if (!correction[i] || (x == Mid && y == Mid)) continue;
+                    var regular = basis.MapPoint(x / (float)(Side - 1), y / (float)(Side - 1));
+                    points[i] += MockupSurfaceDetails.Scale(regular - points[i], .59f);
+                    var measured = inverse.MapPoint(points[i]);
+                    coverage[i] = Visibility(measured, Ray(measured) * chart[i].Position.Z, chart[i].Normal);
+                }
+        }
+        return false;
+
+        static float Cross(SKPoint a, SKPoint b) => a.X * b.Y - a.Y * b.X;
+    }
+
+    private readonly record struct SurfacePoint(Vector3 Position, Vector3 Normal);
+    private static Vector3 Normalize(Vector3 value) => value.LengthSquared() > 1e-8f ? Vector3.Normalize(value) : default;
+    private static Vector3 Down(Vector3 n, Vector3 h)
+    {
+        var p = Normalize(Vector3.Cross(n, h));
+        return p.Y < 0 ? -p : p;
+    }
+    private Vector3 Ray(SKPoint p) => new((p.X - map.Width * .5f) / map.Focal, (p.Y - map.Height * .5f) / map.Focal, 1);
+    private SKPoint Screen(Vector3 p) => new(map.Width * .5f + map.Focal * p.X / p.Z, map.Height * .5f + map.Focal * p.Y / p.Z);
+
+    private Vector3 SheetNormal(SKPoint center, Vector3 origin, Vector3 local, float pixelsWide)
+    {
+        var positive = Vector3.Zero;
+        var negative = Vector3.Zero;
+        var positiveCount = 0;
+        var negativeCount = 0;
+        var radius = Math.Clamp(pixelsWide * .65f, 8, Math.Min(map.Width, map.Height) * .45f);
+        for (var y = -8; y <= 8; y++)
+            for (var x = -8; x <= 8; x++)
+            {
+                if (x * x + y * y > 64 || !Measure(center + new SKPoint(x * radius / 8, y * radius / 8), out var p, out var n) ||
+                    Math.Abs(p.Z - origin.Z) > .30f * origin.Z || n.Z >= 0) continue;
+                if (n.X > 0) { positive += n; positiveCount++; }
+                else { negative += n; negativeCount++; }
+            }
+        var sum = positive + negative;
+        if (Math.Min(positiveCount, negativeCount) > (positiveCount + negativeCount) * .15f)
+            sum = positive / positiveCount + negative / negativeCount;
+        return sum.LengthSquared() > 0 ? Normalize(sum) : local;
+    }
+
+    private SurfacePoint Advance(SurfacePoint last, Vector3 sectionNormal, Vector3 axis, float length)
+    {
+        Vector3 Tangent(Vector3 n)
+        {
+            var t = Normalize(Vector3.Cross(sectionNormal, n));
+            return Vector3.Dot(t, axis) < 0 ? -t : t;
+        }
+        var steps = Math.Clamp((int)MathF.Ceiling(Math.Abs(length) * map.Focal / (2 * last.Position.Z)), 1, 32);
+        var ds = length / steps;
+        var offset = Vector3.Dot(last.Position, sectionNormal);
+        for (var i = 0; i < steps; i++)
+        {
+            var tangent = Tangent(last.Normal);
+            var mid = last.Position + tangent * (.5f * ds);
+            if (mid.Z > 0 && Measure(Screen(mid), out var measuredMid, out var midNormal) &&
+                Math.Abs(measuredMid.Z - mid.Z) < last.Position.Z * .035f)
+                tangent = Tangent(midNormal);
+            var predicted = last.Position + tangent * ds;
+            if (predicted.Z <= 0 || !Measure(Screen(predicted), out var point, out var normal) ||
+                Math.Abs(point.Z - predicted.Z) > .035f * predicted.Z)
+            {
+                last = new(predicted, last.Normal);
+                continue;
+            }
+            // Intersect the measured tangent plane with the section plane.
+            var correction = sectionNormal - normal * Vector3.Dot(normal, sectionNormal);
+            if (correction.LengthSquared() > .16f)
+                point -= correction * ((Vector3.Dot(point, sectionNormal) - offset) / correction.LengthSquared());
+            last = new(point, normal);
+        }
+        return last;
+    }
+
+    private float Curvature(Vector3 origin, Vector3 n, Vector3 h, Vector3 v, float width, float height)
+    {
+        Span<float> deviation = stackalloc float[25];
+        var index = 0;
+        for (var y = -2; y <= 2; y++)
+            for (var x = -2; x <= 2; x++)
+            {
+                var p = origin + h * (width * x * .205f) + v * (height * y * .205f);
+                deviation[index++] = Measure(Screen(p), out var actual, out var normal)
+                    ? MathF.Max(MathF.Abs(Vector3.Dot(actual - origin, n)) / (origin.Z * .017f),
+                        (1 - Vector3.Dot(normal, n)) / .034f)
+                    : 3;
+            }
+        deviation.Sort();
+        return Ramp(.05f, 1.5f, deviation[19]);
+    }
+
+    private byte Visibility(SKPoint pixel, Vector3 expected, Vector3 normal) =>
+        (byte)MathF.Round(255 * Ramp(-.42f, .42f, VisibilityField(pixel, expected, normal)));
+
+    // Confidence in the fitted surface is not opacity. Clipping requires a
+    // spatially supported depth contradiction, not a residual at one vertex.
+    private float VisibilityField(SKPoint pixel, Vector3 expected, Vector3 normal, bool onFace = false)
+    {
+        if (!(pixel.X >= 0 && pixel.Y >= 0 && pixel.X < map.Width && pixel.Y < map.Height)) return -1;
+        var cx = (int)pixel.X;
+        var cy = (int)pixel.Y;
+        var centerDepth = map.Depth[cy * map.Width + cx];
+        var plane = Vector3.Dot(normal, expected);
+        float weight = 0, exposed = 0;
+        for (var y = Math.Max(0, cy - 1); y <= Math.Min(map.Height - 1, cy + 1); y++)
+            for (var x = Math.Max(0, cx - 1); x <= Math.Min(map.Width - 1, cx + 1); x++)
+            {
+                var index = y * map.Width + x;
+                var depth = map.Depth[index];
+                var dx = x + .5f - pixel.X;
+                var dy = y + .5f - pixel.Y;
+                var importance = 1 / (.65f + dx * dx + dy * dy);
+                var ray = Ray(new SKPoint(x + .5f, y + .5f));
+                var slope = Vector3.Dot(normal, ray);
+                var predicted = MathF.Abs(slope) > .08f ? plane / slope : expected.Z;
+                var relative = (depth - predicted) / predicted;
+                var observed = Normal(index);
+                var agreement = MathF.Abs(Vector3.Dot(observed, normal));
+                // The far limit recognizes the background of a silhouette; the near
+                // limit recognizes an intervening surface even when parallel.
+                var obstruction = depth <= 0
+                    ? 1
+                    : Math.Max(
+                        Ramp(.085f, .133f, -relative),
+                        Ramp(.145f, .23f, relative) * Math.Max(1 - Ramp(.81f, .95f, agreement), Ramp(.14f, .22f, relative)));
+                if (onFace && depth > 0)
+                {
+                    // A foreground surface with a different orientation needs less
+                    // depth separation than a parallel occluder.
+                    obstruction = Math.Max(obstruction, Ramp(.012f, .045f, -relative) *
+                        (1 - Ramp(.74f, .92f, agreement)));
+                }
+                // An isolated invalid or wildly different sample is not an edge.
+                if (centerDepth > 0 && depth <= 0) obstruction *= .73f;
+                exposed += importance * (1 - obstruction);
+                weight += importance;
+            }
+        return 2 * (exposed / weight - .49f);
+    }
+
+    private static float Ramp(float a, float b, float x)
+    {
+        var t = Math.Clamp((x - a) / (b - a), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    private bool Measure(SKPoint pixel, out Vector3 point, out Vector3 normal)
+    {
+        point = normal = default;
+        if (!(pixel.X >= 0 && pixel.Y >= 0 && pixel.X < map.Width && pixel.Y < map.Height)) return false;
+        var cx = (int)pixel.X;
+        var cy = (int)pixel.Y;
+        var source = cy * map.Width + cx;
+        var reference = map.Depth[source];
+        if (!(reference > 0 && float.IsFinite(reference))) return false;
+        var n = Normal(source);
+        if (n.LengthSquared() < .3f) return false;
+        float depth = 0, mass = 0;
+        for (var y = Math.Max(0, cy - 2); y <= Math.Min(map.Height - 1, cy + 2); y++)
+            for (var x = Math.Max(0, cx - 2); x <= Math.Min(map.Width - 1, cx + 2); x++)
+            {
+                var i = y * map.Width + x;
+                var z = map.Depth[i];
+                var nn = Normal(i);
+                if (z <= 0 || MathF.Abs(z - reference) > reference * .023f || Vector3.Dot(n, nn) < .59f) continue;
+                var dx = x + .5f - pixel.X;
+                var dy = y + .5f - pixel.Y;
+                var weight = 1 / (1 + dx * dx + dy * dy);
+                depth += z * weight;
+                normal += nn * weight;
+                mass += weight;
+            }
+        if (mass <= 0) return false;
+        point = Ray(pixel) * (depth / mass);
+        normal = Normalize(normal);
+        return normal != Vector3.Zero;
+    }
+
+    private Vector3 Normal(int i) => new(map.Normal[i * 3], map.Normal[i * 3 + 1], map.Normal[i * 3 + 2]);
+
+}

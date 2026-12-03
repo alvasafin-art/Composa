@@ -27,6 +27,27 @@ public class LiquifyWorkspaceTests
         Assert.Equal(new SKRectI(3, 4, 13, 7), Pixels.ContentBounds(bitmap));
     }
 
+    [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public void Draft_dirty_tiles_match_a_fresh_preview_after_move_and_undo(ColorDepth depth)
+    {
+        using var original = Source(depth, 640, 480);
+        var before = new LiquifyField(original.Width, original.Height);
+        var after = Move(before);
+        const int side = 319;
+        using var buffer = before.Render(original, side);
+        var dirty = after.ChangedPreviewBounds(before, buffer.Width, buffer.Height);
+        Assert.False(dirty.IsEmpty);
+        Assert.NotEqual(buffer.Info.Rect, dirty);
+        Assert.Same(buffer, after.Render(original, side, target: buffer, dirtyPreviewRect: dirty));
+        using var expected = after.Render(original, side);
+        Assert.True(expected.GetPixelSpan().SequenceEqual(buffer.GetPixelSpan()));
+        before.Render(original, side, target: buffer, dirtyPreviewRect: before.ChangedPreviewBounds(after, buffer.Width, buffer.Height));
+        using var restored = before.Render(original, side);
+        Assert.True(restored.GetPixelSpan().SequenceEqual(buffer.GetPixelSpan()));
+    }
+
     private static SKBitmap Source(ColorDepth depth, int width = 240, int height = 160)
     {
         var source = Pixels.NewWorkingColor(width, height, depth, RgbProfile.DisplayP3); var p = new PixelBuffer(source);

@@ -5,9 +5,31 @@ namespace Composa.Painting;
 
 public sealed partial class LiquifyField
 {
+    /// <summary>Bounds of changed flow samples, including bilinear neighbours, in the preview grid.</summary>
+    public SKRectI ChangedPreviewBounds(LiquifyField previous, int width, int height)
+    {
+        if (Width != previous.Width || Height != previous.Height) return SKRectI.Create(width, height);
+        var dirty = SKRectI.Empty;
+        foreach (var (key, tile) in tiles)
+            if (tile.Flow != previous.tiles.GetValueOrDefault(key)?.Flow) Include(key);
+        foreach (var (key, tile) in previous.tiles)
+            if (tile.Flow != null && !tiles.ContainsKey(key)) Include(key);
+        return SKRectI.Intersect(dirty, SKRectI.Create(width, height));
+
+        void Include(int key)
+        {
+            var x = key % columns * TileSide;
+            var y = key / columns * TileSide;
+            var rect = new SKRectI((int)Math.Floor((x - 1d) * width / Width), (int)Math.Floor((y - 1d) * height / Height),
+                (int)Math.Ceiling((x + TileSide + 1d) * width / Width), (int)Math.Ceiling((y + TileSide + 1d) * height / Height));
+            dirty = dirty.IsEmpty ? rect : SKRectI.Union(dirty, rect);
+        }
+    }
+
     /// <summary>An owned working-depth/profile image sampled from the immutable original, once.
     /// An identity full-size result is a byte-exact copy, including untouched float pixels.</summary>
-    public SKBitmap Render(SKBitmap source, int maxSide = 0, CancellationToken token = default)
+    public SKBitmap Render(SKBitmap source, int maxSide = 0, CancellationToken token = default,
+        SKBitmap? target = null, SKRectI? dirtyPreviewRect = null)
     {
         if (source.Width != Width || source.Height != Height || source.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32))
             throw new ArgumentException("The Liquify source must match its working RGB grid.", nameof(source));
@@ -19,11 +41,16 @@ public sealed partial class LiquifyField
 #if CANVAS_PERFORMANCE
         var prepareStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        var result = full ? Pixels.Clone(source) : Pixels.NewLike(source, width, height);
+        if (target != null && (target == source || target.Width != width || target.Height != height ||
+            target.ColorType != source.ColorType || !Pixels.ProfileOf(source).Equals(Pixels.ProfileOf(target))))
+            throw new ArgumentException("Preview target must match the output grid and format.", nameof(target));
+        var result = target ?? (full ? Pixels.Clone(source) : Pixels.NewLike(source, width, height));
+        var area = target != null && dirtyPreviewRect is { } dirty ? SKRectI.Intersect(dirty, result.Info.Rect) : result.Info.Rect;
+        if (area.IsEmpty) return result;
         SKBitmap? reduced = null;
         try
         {
-            if (full)
+            if (full && target == null)
             {
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("Liquify source copy", prepareStart);
@@ -54,9 +81,9 @@ public sealed partial class LiquifyField
             CanvasPerformanceTrace.StageCompleted("Liquify preview raster preparation", prepareStart);
             var previewStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            Parallel.For(0, height, new ParallelOptions { CancellationToken = token }, y =>
+            Parallel.For(area.Top, area.Bottom, new ParallelOptions { CancellationToken = token }, y =>
             {
-                for (var x = 0; x < width; x++)
+                for (var x = area.Left; x < area.Right; x++)
                 {
                     if ((x & 255) == 0) token.ThrowIfCancellationRequested();
                     var px = (x + .5) * sx - .5; var py = (y + .5) * sy - .5;
@@ -70,7 +97,7 @@ public sealed partial class LiquifyField
 #endif
             Pixels.Invalidate(result); GC.KeepAlive(source); GC.KeepAlive(sample); return result;
         }
-        catch { result.Dispose(); throw; }
+        catch { if (target == null) result.Dispose(); throw; }
         finally { reduced?.Dispose(); }
     }
 

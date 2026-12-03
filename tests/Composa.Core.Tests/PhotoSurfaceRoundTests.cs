@@ -1,0 +1,79 @@
+using System.Numerics;
+using Composa.Model;
+using Composa.Rendering;
+using Composa.Vision;
+using SkiaSharp;
+
+namespace Composa.Core.Tests;
+
+public class PhotoSurfaceRoundTests
+{
+    [Theory]
+    [InlineData(true, 0, 0, true)]
+    [InlineData(true, 0, 0, false)]
+    [InlineData(true, 50, 0, true)]
+    [InlineData(true, 50, 0, false)]
+    [InlineData(false, 0, 14, false)]
+    [InlineData(false, 50, 14, false)]
+    public void Photo_fit_projects_a_metric_grid_and_clips_the_far_side(bool sphere, int azimuth, int cameraRoll, bool noisyDepth)
+    {
+        const int w = 400, h = 320;
+        const float focal = 350, radius = 1, distance = 4, width = 1.2f, height = .7f;
+        var slope = sphere ? 0 : .24f;
+        var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, cameraRoll * MathF.PI / 180);
+        var depth = new float[w*h];
+        var normals = new float[3*w*h];
+        var photo = new byte[8 + 3*w*h];
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            var ray = Vector3.Transform(new Vector3((x + .5f - w/2)/focal, (y + .5f - h/2)/focal, 1),
+                Quaternion.Conjugate(rotation));
+            var a = sphere ? ray.LengthSquared() : 1 + ray.X*ray.X - slope*slope*ray.Y*ray.Y;
+            var b = -2*(distance + radius*slope*ray.Y);
+            var discriminant = b*b - 4*a*(distance*distance - radius*radius);
+            if (discriminant <= 0) continue;
+            var z = (-b - MathF.Sqrt(discriminant))/(2*a);
+            var local = ray*z - new Vector3(0, 0, distance);
+            var n = sphere ? local : new Vector3(local.X, -slope*(radius + slope*local.Y), local.Z);
+            n = Vector3.Transform(Vector3.Normalize(n), rotation);
+            var i = y*w + x;
+            depth[i] = noisyDepth ? z + .28f*(z - (distance-radius)) : z;
+            for (var channel = 0; channel < 3; channel++) photo[8+channel*w*h+i]=180;
+            if (noisyDepth) n = Vector3.Normalize(new(n.X*1.25f, n.Y*.85f, n.Z));
+            normals[i*3] = n.X; normals[i*3+1] = n.Y; normals[i*3+2] = n.Z;
+        }
+
+        var anchor = Project(.5f, .5f).Pixel;
+        var projection = new PhotoSurfaceProjection(new(w, h, focal, depth, normals), SKMatrix.Identity, w, h);
+        var size = new PhotoSurfaceMesh(anchor, width, height, 0, false, [], []);
+        var fit = projection.Fit(anchor, 105, width/height, size, photo);
+        Assert.NotNull(fit);
+        var mapping = new MockupSurfaceDetails(MockupSurfaceKind.PhotoSurface, default, default, Photo: fit);
+        Assert.True(MockupSurfaceMapping.Accepts(fit.Corners, mapping));
+        for (var i = 0; i < fit.Points.Length; i++)
+        {
+            var truth = Project(i%17 / 16f, i/17 / 16f);
+            if (truth.Facing < -.03f) Assert.Equal(0, fit.Coverage[i]);
+            if (truth.Facing > .02f) Assert.InRange(SKPoint.Distance(truth.Pixel, fit.Points[i]), 0, noisyDepth ? 2.5f : .55f);
+        }
+        if (azimuth > 0)
+        {
+            Assert.NotNull(fit.Atlas);
+            Assert.All(fit.Atlas.UV, uv => Assert.True(Project(uv.X, uv.Y).Facing >= (noisyDepth ? -.08f : -.018f)));
+        }
+
+        (SKPoint Pixel, float Facing) Project(float u, float v)
+        {
+            var theta = azimuth*MathF.PI/180 + (u-.5f)*width/radius;
+            var radial = new Vector3(MathF.Sin(theta), 0, -MathF.Cos(theta));
+            var meridian = (v-.5f)*height;
+            var y = sphere ? radius*MathF.Sin(meridian/radius) : meridian/MathF.Sqrt(1+slope*slope);
+            var r = sphere ? radius*MathF.Cos(meridian/radius) : radius + slope*y;
+            var displacement = radial*r + Vector3.UnitY*y;
+            var n = Vector3.Transform(Vector3.Normalize(sphere ? displacement : radial - Vector3.UnitY*slope), rotation);
+            var p = Vector3.Transform(displacement, rotation) + new Vector3(0, 0, distance);
+            return (new(w*.5f + focal*p.X/p.Z, h*.5f + focal*p.Y/p.Z), -Vector3.Dot(n,p));
+        }
+    }
+}

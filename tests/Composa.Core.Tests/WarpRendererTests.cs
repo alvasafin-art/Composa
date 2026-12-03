@@ -7,6 +7,31 @@ namespace Composa.Core.Tests;
 
 public class WarpRendererTests
 {
+    [Fact]
+    public void Regional_linked_coverage_samples_the_same_texture_as_a_full_warp()
+    {
+        using var source = Pixels.NewColor(321, 213);
+        source.Erase(SKColors.Orange);
+        using var mask = Pixels.NewMask(321, 213);
+        var alpha = mask.GetPixelSpan();
+        for (var y = 0; y < mask.Height; y++)
+        for (var x = 0; x < mask.Width; x++) alpha[y * mask.RowBytes + x] = (byte)((x + 3 * y) & 255);
+        var mesh = WarpMesh.Create().WithPoint(5, new(.31, .25)).WithPoint(10, new(.71, .8));
+        var geometry = new WarpGeometry(mesh, 321, 213, SKRect.Create(321, 213));
+        var origin = new SKPoint(-5, -7);
+        var placement = SKMatrix.CreateTranslation(-2.5f, -3.5f);
+        using var full = WarpRenderer.RenderRegion(source, geometry, origin, mask, placement, interactive: true);
+        var clip = new SKRectI(221, 142, 261, 181);
+        using var part = WarpRenderer.RenderRegion(source, geometry, origin, mask, placement,
+            outputBounds: clip, interactive: true, renderClip: clip);
+        for (var y = 1; y < part.Bitmap.Height - 1; y++)
+        for (var x = 1; x < part.Bitmap.Width - 1; x++)
+        {
+            var expected = full.Bitmap.GetPixel(clip.Left + x - full.Bounds.Left, clip.Top + y - full.Bounds.Top);
+            Assert.InRange(Math.Abs(expected.Alpha - part.Bitmap.GetPixel(x, y).Alpha), 0, 1);
+        }
+    }
+
     [Theory]
     [InlineData(ColorDepth.Eight)]
     [InlineData(ColorDepth.Sixteen)]

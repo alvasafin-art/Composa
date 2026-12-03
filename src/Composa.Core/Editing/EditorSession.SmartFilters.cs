@@ -149,6 +149,11 @@ public sealed partial class EditorSession
         catch { thumbnail.Dispose(); throw; }
     }
 
+    private sealed record FilterStep(SmartFilter Filter, SKBitmap Output, int GrowX, int GrowY);
+    private sealed record FilterPrefix(SKImage Generation, bool CoversCanvas, FilterStep[] Steps);
+    private FilterPrefix? filterPrefix;
+    private const long PrefixByteLimit = 128L * 1024 * 1024;
+
     private void RenderSmartFilters(Layer layer, Document? budgetDocument = null)
     {
         var source = layer.FilterSource!; var old = layer.Pixels!;
@@ -160,20 +165,48 @@ public sealed partial class EditorSession
         var coversCanvas = SmartFilterSourceCoversCanvas(working, layer);
         var lockAlpha = EffectiveLocks(working, layer).HasFlag(LayerLocks.Transparency);
         var result = source; var growX = 0; var growY = 0;
+        bool ownsResult = false;
         try
         {
             if (Pixels.DepthOf(source) != working.WorkingDepth || !Pixels.ProfileOf(source).Equals(working.Profile))
                 result = source = Pixels.ConvertWorking(source, working.WorkingDepth, working.Profile);
-            foreach (var filter in layer.SmartFilters.Where(f => f.Enabled && !f.Settings.IsIdentity))
+            var filters = layer.SmartFilters.Where(f => f.Enabled && !f.Settings.IsIdentity).ToArray();
+            var generation = filters.Length > 1 ? Pixels.ImageOf(source) : null;
+            var cached = Volatile.Read(ref filterPrefix);
+            List<FilterStep> steps = [];
+            long bytes = 0;
+            if (cached != null && ReferenceEquals(cached.Generation, generation) && cached.CoversCanvas == coversCanvas)
+            {
+                foreach (var step in cached.Steps)
+                {
+                    if (steps.Count >= filters.Length - 1 || step.Filter != filters[steps.Count]) break;
+                    steps.Add(step);
+                    result = step.Output;
+                    growX = step.GrowX;
+                    growY = step.GrowY;
+                    bytes += result.ByteCount;
+                }
+            }
+            for (var i = steps.Count; i < filters.Length; i++)
             {
 #if CANVAS_PERFORMANCE
                 var runStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                var next = RunSmartFilter(result, filter, coversCanvas);
+                var next = RunSmartFilter(result, filters[i], coversCanvas);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("Smart Filter kernel and output", runStart);
 #endif
-                if (!ReferenceEquals(result, source)) result.Dispose(); result = next.Result; growX += next.GrowX; growY += next.GrowY;
+                if (ownsResult) result.Dispose();
+                result = next.Result;
+                growX += next.GrowX;
+                growY += next.GrowY;
+                ownsResult = true;
+                if (i == steps.Count && i + 1 < filters.Length && bytes + result.ByteCount <= PrefixByteLimit)
+                {
+                    steps.Add(new(filters[i], result, growX, growY));
+                    bytes += result.ByteCount;
+                    ownsResult = false;
+                }
             }
             if (lockAlpha && !ReferenceEquals(result, old))
             {
@@ -182,13 +215,18 @@ public sealed partial class EditorSession
                 using (var paint = new SKPaint { BlendMode = SKBlendMode.Src })
                     canvas.DrawImage(Pixels.ImageOf(result), layer.FilterPaddingX - growX, layer.FilterPaddingY - growY, paint);
                 var locked = Pixels.WithAlphaOf(aligned, old);
-                if (!ReferenceEquals(result, source)) result.Dispose();
+                if (ownsResult) result.Dispose();
                 result = locked;
+                ownsResult = true;
                 growX = layer.FilterPaddingX; growY = layer.FilterPaddingY;
             }
-            var candidate = (budgetDocument ?? document).Clone();
-            var proposed = candidate.Find(layer.Id)!; proposed.Pixels = result; proposed.FilterSource = source;
-            if (candidate.RasterPixels() > DocumentLimits.DocumentPixelBudget)
+            var resizeMask = maskPlacement == null && layer.Mask != null && (old.Width != result.Width ||
+                old.Height != result.Height || growX != layer.FilterPaddingX || growY != layer.FilterPaddingY);
+            var retained = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance) { result, source };
+            working.CollectBitmaps(retained, new(), includeSelection: false, replacingRaster: layer);
+            if (!resizeMask && layer.Mask != null) retained.Add(layer.Mask);
+            var maskUnits = resizeMask ? ((long)result.Width * result.Height + 3) / 4 : 0;
+            if (maskUnits + retained.Sum(bitmap => ((long)bitmap.ByteCount + 3) / 4) > DocumentLimits.DocumentPixelBudget)
                 throw new InvalidOperationException("The smart filter exceeds the document raster budget.");
             var center = sourceTransform.Matrix(source.Width, source.Height).MapPoint(result.Width / 2f - growX, result.Height / 2f - growY);
             var w = sourceWidth * result.Width / source.Width; var h = sourceHeight * result.Height / source.Height;
@@ -208,10 +246,11 @@ public sealed partial class EditorSession
                 : sourceTransform with { X = center.X - w / 2, Y = center.Y - h / 2, Width = w, Height = h };
             layer.Pixels = result; layer.FilterSource = source; layer.FilterPaddingX = growX; layer.FilterPaddingY = growY;
             if (layer.MaskLinked && maskPlacement is { } placement) layer.PlaceMask(placement);
+            Volatile.Write(ref filterPrefix, steps.Count == 0 ? null : new FilterPrefix(generation!, coversCanvas, [.. steps]));
         }
         catch
         {
-            if (!ReferenceEquals(result, source)) result.Dispose();
+            if (ownsResult) result.Dispose();
             if (!ReferenceEquals(source, originalSource)) source.Dispose();
             throw;
         }

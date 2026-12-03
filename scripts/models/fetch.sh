@@ -7,15 +7,15 @@
 #   usage: scripts/models/fetch.sh [--all]
 #
 # Nothing here runs at application run time: Composa never downloads a model. The packaging scripts
-# and the workflows fetch SAM Quality and ViTMatte. --all also verifies legacy development fixtures;
-# those weights never ship in release packages. BiRefNet runs on the connected ComfyUI server.
+# and the workflows fetch SAM Quality, ViTMatte and the MoGe-2 ONNX export.
+# --all also verifies legacy development fixtures. BiRefNet runs on the connected ComfyUI server.
 #
 # The subject pins are the community ONNX conversions Lolly uses, hashed on 2026-10-01 against Lolly's pins:
 #   u2netp.onnx  is in git (4.6 MB), from rembg's release page; upstream xuebinqin/U-2-Net, Apache-2.0.
 #   modnet.onnx  26 MB, from Xenova/modnet on Hugging Face; upstream ZHKKKe/MODNet, Apache-2.0.
 # ViTMatte is pinned separately in Vision/RefinementModels.cs. Real-ESRGAN is not bundled.
-# MobileSAM and EfficientSAM Ti are committed development fixtures. EfficientSAM S and ViTMatte
-# are fetched with fixed hashes. Provenance and licenses travel with the application.
+# MobileSAM remains a development fixture. The scene-depth trimap uses U-2-Net and EfficientSAM Ti.
+# EfficientSAM S and ViTMatte are fetched with fixed hashes. Provenance and licenses travel with the application.
 # A new model goes here, into its Vision catalog and packaging/THIRD-PARTY-NOTICES.txt in one change,
 # and only with weights under a permissive licence (Apache-2.0, MIT or BSD): BRIA's RMBG models are
 # non-commercial and never ship.
@@ -61,18 +61,22 @@ fetch vitmatte_small.onnx \
   "https://huggingface.co/Xenova/vitmatte-small-composition-1k/resolve/6bc1297f6140f055a227b6d2cfe8c093281f35d2/onnx/model.onnx" \
   bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225 103885865
 
+fetch moge2_vits_normal.onnx \
+  "https://github.com/alvasafin-art/Composa/releases/download/models-moge-2-v1/moge2_vits_normal.onnx" \
+  7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086 140830436
+
 # These are committed; this only confirms the checkout still carries the right files.
 check() {
-  if [ "$(sha256sum "$DIR/$1" | cut -d' ' -f1)" != "$2" ]; then
+  if [ ! -f "$DIR/$1" ] || [ "$(sha256sum "$DIR/$1" | cut -d' ' -f1)" != "$2" ]; then
     echo "fetch.sh: src/Composa.Core/Models/$1 is not the file the catalog names." >&2
     exit 1
   fi
   echo "fetch.sh: $1 is present and verified"
 }
-if [ "${1:-}" = "--all" ]; then
 check u2netp.onnx 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
-check mobile_sam_encoder.onnx 20deef402855b31222b528f52b04807e41ebe47216ac0e39a0729f43491a0209
-check mobile_sam_decoder.onnx 22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325
 check efficient_sam_vitt_encoder.onnx 7a73ee65aa2c37237c89b4b18e73082f757ffb173899609c5d97a2bbd4ebb02d
 check efficient_sam_vitt_decoder.onnx e1afe46232c3bfa3470a6a81c7d3181836a94ea89528aff4e0f2d2c611989efd
+if [ "${1:-}" = "--all" ]; then
+check mobile_sam_encoder.onnx 20deef402855b31222b528f52b04807e41ebe47216ac0e39a0729f43491a0209
+check mobile_sam_decoder.onnx 22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325
 fi

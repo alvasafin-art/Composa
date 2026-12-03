@@ -211,7 +211,7 @@ public sealed class HistoryPanel : UserControl
         "Spot Healing Brush" or "Content-Aware Fill" or "New Retouch Layer" => Icons.Heal,
         "New Path" or "Edit Path" or "Edit Text Curve" => Icons.Line,
         "Add Smart Filter" or "Change Smart Filter" or "Delete Smart Filter" or "Smart Filter Blending" or "Reorder Smart Filters" => Icons.Effects,
-        "Liquify" => Icons.Liquify,
+        "Liquify" or "Change Viewpoint" => Icons.Liquify,
         "Blur" or "Fill" => Icons.Drop,
         "Smudge" => Icons.Smudge,
         "Dodge" => Icons.Dodge,

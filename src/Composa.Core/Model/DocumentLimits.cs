@@ -10,6 +10,7 @@ namespace Composa.Model;
 /// </summary>
 public static class DocumentLimits
 {
+    public const long MaxDocumentDepthBytes = 128L * 1024 * 1024;
     public const int MaxLayerStyles = 1024;
     public const long MinimumGenerationPixels = 1_000_000;
     public const long MaxRetouchPixels = 16_000_000;

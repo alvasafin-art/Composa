@@ -25,6 +25,25 @@ public sealed partial class CanvasView
         float PixelSize, bool Nearest, RenderView View);
     private sealed record StrokePreviewTile(SKBitmap Bitmap, SKRectI Pixels, SKRect Bounds);
     private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile> Tiles, SKRect Bounds);
+    private static readonly Dictionary<(int Width, int Height), Stack<SKBitmap>> freeStrokeTiles = [];
+    private static int freeTileCount;
+    private static readonly Stack<Dictionary<SKPointI, StrokePreviewTile>> freeUpdates = new();
+
+    private static SKBitmap RentStrokeTile(int w, int h)
+    {
+        lock (freeStrokeTiles)
+        {
+            if (freeStrokeTiles.TryGetValue((w, h), out var stack))
+            {
+                var bitmap = stack.Pop();
+                freeTileCount--;
+                if (stack.Count == 0) freeStrokeTiles.Remove((w, h));
+                return bitmap;
+            }
+        }
+        return Pixels.NewColor(w, h);
+    }
+
     private static readonly object ClearStrokePreview = new();
 
     private void ResetStrokePreview()
@@ -109,14 +128,15 @@ public sealed partial class CanvasView
             strokePreviewScratch = scratch = Pixels.NewColor(viewKey.Width, viewKey.Height);
         }
         session.RenderViewportFrame(scratch, covered, frame.View, bandExtent: new SKRectI(0, 0, viewKey.Width, viewKey.Height));
-        var replacements = new Dictionary<SKPointI, StrokePreviewTile>();
+        Dictionary<SKPointI, StrokePreviewTile> replacements;
+        lock (freeUpdates) replacements = freeUpdates.TryPop(out var saved) ? saved : [];
         var input = scratch.GetPixelSpan();
         var stride = scratch.RowBytes;
         for (var y = covered.Top / side * side; y < covered.Bottom; y += side)
         for (var x = covered.Left / side * side; x < covered.Right; x += side)
         {
             var part = Geometry.Intersect(SKRectI.Create(x, y, side, side), covered);
-            var tile = Pixels.NewColor(part.Width, part.Height);
+            var tile = RentStrokeTile(part.Width, part.Height);
             var bytes = part.Width * 4;
             var output = tile.GetPixelSpan();
             var tileStride = tile.RowBytes;
@@ -174,6 +194,8 @@ public sealed partial class CanvasView
     {
         private readonly Dictionary<SKPointI, StrokePreviewTile> tiles = [];
         private StrokePreviewFrame? frame;
+        private SKShader? checkerShader;
+        private SKPoint checkerOrigin;
 
         public override void OnMessage(object message)
         {
@@ -185,12 +207,16 @@ public sealed partial class CanvasView
                     if (tiles.Remove(key, out var previous)) Release(previous);
                     tiles.Add(key, tile);
                 }
+                update.Tiles.Clear();
+                lock (freeUpdates) if (freeUpdates.Count < 4) freeUpdates.Push(update.Tiles);
                 Invalidate(FromSkia(update.Bounds).Inflate(2 / frame.Scaling));
             }
             else if (ReferenceEquals(message, ClearStrokePreview))
             {
                 foreach (var tile in tiles.Values) Release(tile);
                 tiles.Clear();
+                checkerShader?.Dispose();
+                checkerShader = null;
                 frame = null;
             }
         }
@@ -200,6 +226,17 @@ public sealed partial class CanvasView
         private static void Release(StrokePreviewTile tile)
         {
             Pixels.Invalidate(tile.Bitmap);
+            lock (freeStrokeTiles)
+            {
+                if (freeTileCount < 256)
+                {
+                    var key = (tile.Bitmap.Width, tile.Bitmap.Height);
+                    if (!freeStrokeTiles.TryGetValue(key, out var stack)) freeStrokeTiles.Add(key, stack = new());
+                    stack.Push(tile.Bitmap);
+                    freeTileCount++;
+                    return;
+                }
+            }
             tile.Bitmap.Dispose();
         }
 
@@ -211,8 +248,14 @@ public sealed partial class CanvasView
             canvas.Save();
             canvas.ClipRect(frame.Screen);
             var sampling = new SKSamplingOptions(frame.Nearest ? SKFilterMode.Nearest : SKFilterMode.Linear);
-            using var shader = CheckerShader(frame.Screen);
-            using var checker = new SKPaint { Shader = shader };
+            var origin = new SKPoint(frame.Screen.Left, frame.Screen.Top);
+            if (checkerShader == null || checkerOrigin != origin)
+            {
+                checkerShader?.Dispose();
+                checkerShader = CheckerShader(frame.Screen);
+                checkerOrigin = origin;
+            }
+            using var checker = new SKPaint { Shader = checkerShader };
             var clip = canvas.LocalClipBounds;
             foreach (var tile in tiles.Values)
             {

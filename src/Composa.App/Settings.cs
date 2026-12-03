@@ -18,6 +18,7 @@ public sealed class Settings
     public List<Dialogs.CanvasPreset> RecentCanvasPresets { get; set; } = [];
     public List<Dialogs.CanvasPreset> UserCanvasPresets { get; set; } = [];
     public AI.WorkflowPreferences Workflows { get; set; } = new();
+    public string? SceneCameraRepairModelKey { get; set; }
     public bool RememberAiPrompts { get; set; } = true;
     public double WindowWidth { get; set; } = 1280;
     public double WindowHeight { get; set; } = 820;

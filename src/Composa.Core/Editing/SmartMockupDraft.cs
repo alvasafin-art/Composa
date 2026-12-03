@@ -1,0 +1,559 @@
+using System.Text.Json.Serialization;
+using System.Runtime.CompilerServices;
+using Composa.ColorManagement;
+using Composa.Model;
+using Composa.Rendering;
+using Composa.Vision;
+using SkiaSharp;
+
+namespace Composa.Editing;
+
+/// <summary>The four corners in image order, in document coordinates.</summary>
+public readonly record struct MockupQuad(SKPoint TopLeft, SKPoint TopRight, SKPoint BottomRight, SKPoint BottomLeft)
+{
+    [JsonIgnore] public SKPoint[] Corners => [TopLeft, TopRight, BottomRight, BottomLeft];
+    [JsonIgnore] public SKMatrix Matrix => Geometry.RectToQuad(1, 1, Corners);
+    [JsonIgnore] public SKRect Bounds => new(Corners.Min(p => p.X), Corners.Min(p => p.Y), Corners.Max(p => p.X), Corners.Max(p => p.Y));
+
+    public static MockupQuad FromCorners(IReadOnlyList<SKPoint> points) => new(points[0], points[1], points[2], points[3]);
+
+    public static MockupQuad FromRect(SKRect rect) => new(new(rect.Left, rect.Top), new(rect.Right, rect.Top),
+        new(rect.Right, rect.Bottom), new(rect.Left, rect.Bottom));
+
+    [JsonIgnore] public bool IsValid
+    {
+        get
+        {
+            var corners = Corners;
+            if (!corners.All(p => float.IsFinite(p.X) && float.IsFinite(p.Y)) || !Geometry.IsConvex(corners)) return false;
+            for (var i = 0; i < 4; i++)
+                if (SKPoint.Distance(corners[i], corners[(i + 1) % 4]) < 2) return false;
+            var matrix = Matrix;
+            var box = new SKRect(0, 0, 1, 1);
+            return Geometry.HasProjectiveCoverage(matrix, box) && matrix.TryInvert(out _) &&
+                SKPoint.Distance(matrix.MapPoint(0, 0), TopLeft) < .03f &&
+                SKPoint.Distance(matrix.MapPoint(1, 0), TopRight) < .03f &&
+                SKPoint.Distance(matrix.MapPoint(1, 1), BottomRight) < .03f &&
+                SKPoint.Distance(matrix.MapPoint(0, 1), BottomLeft) < .03f;
+        }
+    }
+}
+
+/// <summary>A draft with an independent, photo-aligned occlusion mask and a retained editable artwork source.</summary>
+public sealed class SmartMockupDraft
+{
+    public sealed record State(Guid Receiver, MockupQuad Artwork, MockupQuad Surface, SmartObjectSource? Content,
+        SKBitmap? Cover, LayerTransform? CoverPlacement, double Light, MockupSurfaceDetails? Shape = null, MoGeMap? Geometry = null,
+        float ManualScale = 1, float ManualAngle = 0);
+
+    private static readonly ConditionalWeakTable<SKBitmap, System.Collections.Concurrent.ConcurrentDictionary<(int Width, int Height), byte[]>> PhotoProjectionPixels = new();
+    private readonly EditorSession parent;
+    private readonly Layer? original;
+    private readonly bool hasExistingMockup;
+    private readonly int revision;
+    private SKBitmap? texture;
+    private SmartObjectSource? textureSource;
+    private SKBitmap? receiverPixels;
+    private MockupIllumination? illumination;
+    private SKBitmap? shaded;
+    private (SKBitmap Texture, MockupQuad Artwork, MockupSurfaceDetails Shape, Guid Receiver, double Light, bool Reduced)? mappedKey;
+    private (SKBitmap Pixels, SKRectI Bounds) mappedAppearance;
+    private (SKBitmap Texture, MockupQuad Artwork, Guid Receiver, double Strength) shadeKey;
+    private readonly object appearanceLock = new();
+    private SKBitmap? gestureBackdrop;
+    private readonly Stack<State> undo = [];
+    private readonly Stack<State> redo = [];
+
+    public EditorSession Parent => parent;
+    public State Current { get; private set; }
+    public bool IsCurrent => parent.Revision == revision;
+    public bool CanApply => IsCurrent && Current.Content != null && Current.Artwork.IsValid;
+    public bool CanUndo => undo.Count > 0;
+    public bool IsEdited => CanUndo || original != null && !hasExistingMockup;
+    public bool CanRedo => redo.Count > 0;
+
+    public SmartMockupDraft(EditorSession parent, Layer receiver, Layer? original = null)
+    {
+        this.parent = parent;
+        this.original = original;
+        hasExistingMockup = original?.SmartMockup != null;
+        revision = parent.Revision;
+        if (!CanReceive(receiver) || parent.Document.Find(receiver.Id) != receiver)
+            throw new InvalidOperationException("Choose a visible photographic layer.");
+        var bounds = SKRect.Intersect(receiver.Bounds, new(0, 0, parent.Document.Width, parent.Document.Height));
+        if (bounds.IsEmpty) bounds = new(0, 0, parent.Document.Width, parent.Document.Height);
+        bounds.Inflate(-bounds.Width * .28f, -bounds.Height * .28f);
+        var quad = original?.SmartMockup?.Artwork ?? (hasExistingMockup && original?.Pixels is { } pixels
+            ? MockupQuad.FromCorners(original.Transform.Corners(pixels.Width, pixels.Height)) : MockupQuad.FromRect(bounds));
+        var content = original == null ? null : hasExistingMockup ? original.SmartObject : ArtworkFromLayer(original);
+        var mask = hasExistingMockup ? original?.Mask : null;
+        Current = new(receiver.Id, quad, original?.SmartMockup?.Surface ?? quad, content, mask,
+            mask == null ? null : LayerTransform.FromMatrix(original!.MaskMatrix, mask.Width, mask.Height),
+            original?.SmartMockup?.Lighting ?? 0, original?.SmartMockup?.Shape, original?.SmartMockup?.PhotoDepth,
+            original?.SmartMockup?.ManualScale ?? 1, original?.SmartMockup?.ManualAngle ?? 0);
+    }
+
+    public static bool CanReceive(Layer layer) => layer.Kind == LayerKind.Raster && layer.Pixels != null &&
+        layer.SmartMockup == null && layer.SceneModel == null && layer.Text == null && layer.Shape == null;
+
+    public static bool CanUseArtwork(Layer layer) => layer.Kind == LayerKind.Raster && layer.Pixels != null &&
+        !layer.HasWarp && layer.SceneModel == null && layer.LayoutFrame == null && layer.Text?.Path == null && !layer.Clipped;
+
+    private SmartObjectSource ArtworkFromLayer(Layer artwork)
+    {
+        var pixels = artwork.Pixels!;
+        if (artwork.SmartObject is { } embedded && artwork.Mask == null && artwork.VectorMask == null &&
+            artwork.FilterSource == null && artwork.Effects == null)
+            return embedded;
+
+        var content = new Document(pixels.Width, pixels.Height)
+        {
+            Resolution = parent.Document.Resolution,
+            Depth = parent.Document.WorkingDepth,
+            Profile = parent.Document.Profile
+        };
+        var inner = artwork.Clone(newIds: true);
+        inner.Transform = LayerTransform.Identity(pixels.Width, pixels.Height);
+        inner.Opacity = 1;
+        inner.FillOpacity = 1;
+        inner.Blend = BlendMode.Normal;
+        inner.BlendIf = new();
+        inner.SharedTextStyle = inner.SharedAppearanceStyle = null;
+        inner.Locks = LayerLocks.None;
+        if (inner.Mask != null && artwork.Matrix.TryInvert(out var inverse))
+        {
+            var maskMatrix = artwork.MaskMatrix.PostConcat(inverse);
+            inner.MaskLinked = false;
+            inner.PlaceMask(maskMatrix);
+        }
+        content.InsertAboveActive(inner);
+        return SmartObjectSource.Create(content);
+    }
+
+    public void Restore(State state) => Current = state;
+
+    public void Remember(State start)
+    {
+        if (start == Current) return;
+        if (undo.Count >= 20)
+        {
+            var keep = undo.Take(19).Reverse().ToArray();
+            undo.Clear();
+            foreach (var entry in keep) undo.Push(entry);
+        }
+        undo.Push(start);
+        redo.Clear();
+    }
+
+    public void Undo(bool forward)
+    {
+        var source = forward ? redo : undo;
+        var destination = forward ? undo : redo;
+        if (!source.TryPop(out var previous)) return;
+        destination.Push(Current);
+        Current = previous;
+    }
+
+    public void ChooseReceiver(Guid id)
+    {
+        if (id == Current.Receiver) return;
+        if (parent.Document.Find(id) is not { } receiver || !CanReceive(receiver) || !parent.Document.IsEffectivelyVisible(receiver))
+            throw new InvalidOperationException("Choose a visible photographic layer.");
+        Change(Current with { Receiver = id, Cover = null, CoverPlacement = null, Geometry = null,
+            Shape = SurfaceKind == MockupSurfaceKind.PhotoSurface ? null : Current.Shape });
+    }
+
+    public void ReplaceContent(Document content) => Change(Current with { Content = SmartObjectSource.Create(content) });
+
+    public bool SetLighting(double amount, bool remember = true)
+    {
+        var next = Current with { Light = Math.Clamp(amount, 0, 1) };
+        if (next == Current) return false;
+        if (remember) Change(next);
+        else Current = next;
+        return true;
+    }
+
+    public MockupSurfaceKind SurfaceKind => Current.Shape?.Kind ?? MockupSurfaceKind.Flat;
+
+    public SKPoint[] Handles(State state) => state.Shape == null ? state.Artwork.Corners
+        : [.. state.Artwork.Corners, .. state.Shape.ExtraPoints];
+
+    public SKPoint[][] SurfaceLines() => Current.Shape == null ? []
+        : new MockupSurfaceMapping(Current.Artwork, Current.Shape).Lines();
+
+    public void ChooseSurface(MockupSurfaceKind kind)
+    {
+        if (SurfaceKind != kind && kind != MockupSurfaceKind.PhotoSurface)
+            Change(Current with { Shape = MockupSurfaceDetails.Create(kind, Current.Artwork), Geometry = null });
+    }
+
+    public bool SetSurfaceGeometry(MockupQuad plane, MockupSurfaceDetails? shape, bool remember = true)
+    {
+        if (!plane.IsValid || !MockupSurfaceMapping.Accepts(plane, shape)) return false;
+        var next = Current with { Artwork = plane, Surface = plane, Shape = shape,
+            Geometry = shape?.Kind == MockupSurfaceKind.PhotoSurface ? Current.Geometry : null };
+        if (next == Current) return false;
+        if (remember) Change(next);
+        else Current = next;
+        return true;
+    }
+
+    public bool SetArtworkSizeAndAngle(float scale, float angle, bool remember)
+    {
+        if (!float.IsFinite(scale) || !float.IsFinite(angle)) return false;
+        if (SurfaceKind == MockupSurfaceKind.PhotoSurface) return SetPhotoSizeAndAngle(scale, angle, remember);
+        var start = Current;
+        scale = Math.Clamp(scale, PhotoSurfaceMesh.MinScale, PhotoSurfaceMesh.MaxScale);
+        angle = Math.Clamp(angle, -180, 180);
+        if (scale == start.ManualScale && angle == start.ManualAngle) return false;
+        var center = start.Artwork.Matrix.MapPoint(.5f, .5f);
+        var ratio = scale / start.ManualScale;
+        var resize = SKMatrix.CreateScale(ratio, ratio, center.X, center.Y);
+        var rotate = SKMatrix.CreateRotationDegrees(angle - start.ManualAngle, center.X, center.Y);
+        SKPoint Transform(SKPoint point) => rotate.MapPoint(resize.MapPoint(point));
+        var artwork = MockupQuad.FromCorners(start.Artwork.Corners.Select(Transform).ToArray());
+        var shape = start.Shape?.Map(Transform);
+        if (!artwork.IsValid || !MockupSurfaceMapping.Accepts(artwork, shape)) return false;
+        var next = start with { Artwork = artwork, Surface = artwork, Shape = shape, ManualScale = scale, ManualAngle = angle };
+        if (remember) Change(next);
+        else Current = next;
+        return true;
+    }
+
+    public void SetSurface(MockupQuad plane)
+    {
+        if (plane.IsValid) SetSurfaceGeometry(plane, Reposition(Current.Shape, Current.Artwork, plane));
+    }
+
+    private static MockupSurfaceDetails? Reposition(MockupSurfaceDetails? shape, MockupQuad before, MockupQuad after)
+    {
+        if (shape == null || !before.Matrix.TryInvert(out var inverse)) return shape;
+        var forward = after.Matrix;
+        return shape.Map(point => forward.MapPoint(inverse.MapPoint(point)));
+    }
+
+    public void SetCorner(State start, int index, SKPoint position)
+    {
+        var corners = start.Artwork.Corners;
+        if (index >= corners.Length)
+        {
+            if (start.Shape == null || index - corners.Length >= start.Shape.ExtraPoints.Length) return;
+            var shape = start.Shape.WithPoint(index - corners.Length, position);
+            if (MockupSurfaceMapping.Accepts(start.Artwork, shape)) Current = start with { Shape = shape };
+            return;
+        }
+        corners[index] = position;
+        var next = MockupQuad.FromCorners(corners);
+        if (!next.IsValid) return;
+        var movedShape = Reposition(start.Shape, start.Artwork, next);
+        if (MockupSurfaceMapping.Accepts(next, movedShape)) Current = start with { Artwork = next,
+            Surface = start.Shape?.Kind == MockupSurfaceKind.PhotoSurface ? start.Surface : next, Shape = movedShape };
+    }
+
+    public State? ProposePhotoSurface(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument, SKPoint point)
+    {
+        return FitPhotoSurface(start, map, photo, photoToDocument, point, orientFromPhoto: true);
+    }
+
+    public static bool PhotoMapMatches(SKBitmap photo, MoGeMap map) => MoGeDepth.Stamp(photo).Matches(map);
+
+    public State? ProposePhotoCoverage(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument)
+    {
+        if (start.Shape?.Photo is not { } old ||
+            FitPhotoSurface(start, map, photo, photoToDocument, old.Anchor) is not { Shape.Photo: { } updated } fitted ||
+            (old.Atlas?.FaceCount ?? 1) != (updated.Atlas?.FaceCount ?? 1) ||
+            !fitted.Artwork.Matrix.TryInvert(out var inverse)) return null;
+        var frame = start.Artwork.Matrix;
+        updated = updated.MovePoints(p => frame.MapPoint(inverse.MapPoint(p)));
+        var shape = start.Shape with { Photo = updated };
+        return MockupSurfaceMapping.Accepts(start.Artwork, shape) ? start with { Shape = shape, Geometry = map } : null;
+    }
+
+    public bool ApplyPhotoSurface(State expected, State fitted)
+    {
+        if (!IsCurrent || Current != expected || fitted.Receiver != Current.Receiver) return false;
+        Change(fitted);
+        return true;
+    }
+
+    private static State? FitPhotoSurface(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument,
+        SKPoint point, bool orientFromPhoto = false, PhotoSurfaceMesh? dimensions = null)
+    {
+        var old = start.Shape?.Photo;
+        var aspect = start.Content is { Preview: { } artwork } ? artwork.Width / (float)artwork.Height : 1.75f;
+        var projection = new PhotoSurfaceProjection(map, photoToDocument, photo.Width, photo.Height);
+        var guide = PhotoProjectionPixels.GetOrCreateValue(photo).GetOrAdd((map.Width, map.Height),
+            size => MoGeDepth.PrepareInput(photo, size.Width, size.Height).Pixels);
+        var fitted = projection.Fit(point, Math.Min(map.Width, map.Height) * .22f, aspect, dimensions ?? old, guide, orientFromPhoto);
+        if (fitted == null || !fitted.Corners.IsValid) return null;
+        var basis = fitted.Corners;
+        var quad = basis;
+        if (old != null && start.Surface != start.Artwork && start.Surface.Matrix.TryInvert(out var oldBasis))
+        {
+            var frame = basis.Matrix;
+            quad = MockupQuad.FromCorners(start.Artwork.Corners.Select(p => frame.MapPoint(oldBasis.MapPoint(p))).ToArray());
+            if (!quad.IsValid || !basis.Matrix.TryInvert(out var inverse)) return null;
+            fitted = fitted.MovePoints(p => quad.Matrix.MapPoint(inverse.MapPoint(p)));
+        }
+        var shape = new MockupSurfaceDetails(MockupSurfaceKind.PhotoSurface, default, default, Photo: fitted);
+        return MockupSurfaceMapping.Accepts(quad, shape)
+            ? start with { Artwork = quad, Surface = basis, Shape = shape, Geometry = map }
+            : null;
+    }
+
+    public bool SetPhotoSizeAndAngle(float scale, float angle, bool remember)
+    {
+        var start = Current;
+        if (!float.IsFinite(scale) || !float.IsFinite(angle) || start.Shape?.Photo is not { } photoMesh ||
+            start.Geometry is not { } map || parent.Document.Find(start.Receiver) is not { Pixels: { } photo } receiver)
+            return false;
+        scale = Math.Clamp(scale, PhotoSurfaceMesh.MinScale, PhotoSurfaceMesh.MaxScale);
+        angle = Math.Clamp(angle, -180, 180);
+        if (photoMesh.ManualScale == scale && photoMesh.ManualAngle == angle) return false;
+        var ratio = scale / photoMesh.ManualScale;
+        var dimensions = photoMesh with
+        {
+            WorldWidth = photoMesh.WorldWidth * ratio, WorldHeight = photoMesh.WorldHeight * ratio,
+            ManualScale = scale, ManualAngle = angle
+        };
+        if (FitPhotoSurface(start, map, photo, receiver.Matrix, photoMesh.Anchor, dimensions: dimensions) is not { } fitted)
+            return false;
+        if (remember) Change(fitted);
+        else Current = fitted;
+        return true;
+    }
+
+    public void Slide(State start, SKPoint from, SKPoint to)
+    {
+        if (start.Shape?.Photo is { } fit && start.Geometry is { } map &&
+            parent.Document.Find(start.Receiver) is { Pixels: { } photo } receiver)
+        {
+            if (FitPhotoSurface(start, map, photo, receiver.Matrix, fit.Anchor + to - from) is { } next) Current = next;
+            return;
+        }
+        var plane = start.Surface.Matrix;
+        if (!plane.TryInvert(out var inverse)) return;
+        var delta = inverse.MapPoint(to) - inverse.MapPoint(from);
+        var moved = start.Artwork.Corners.Select(point => plane.MapPoint(inverse.MapPoint(point) + delta)).ToArray();
+        var quad = MockupQuad.FromCorners(moved);
+        var bounds = quad.Bounds;
+        if (!quad.IsValid || bounds.Width > parent.Document.Width * 4 || bounds.Height > parent.Document.Height * 4) return;
+        var shape = start.Shape?.Map(point => plane.MapPoint(inverse.MapPoint(point) + delta));
+        if (MockupSurfaceMapping.Accepts(quad, shape)) Current = start with { Artwork = quad, Shape = shape };
+    }
+
+    public void ClearOcclusion() => Change(Current with { Cover = null, CoverPlacement = null });
+
+    public void Paint(SKPoint from, SKPoint to, float radius, bool reveal)
+    {
+        var width = parent.Document.Width;
+        var height = parent.Document.Height;
+        var scale = Math.Min(1f, 1536f / Math.Max(width, height));
+        var cover = Current.Cover;
+        var placement = Current.CoverPlacement;
+        if (cover == null)
+        {
+            if (reveal) return;
+            cover = Pixels.NewMask(Math.Max(1, (int)MathF.Ceiling(width * scale)), Math.Max(1, (int)MathF.Ceiling(height * scale)), 255);
+            placement = new LayerTransform { Width = width, Height = height };
+        }
+        else cover = Pixels.Clone(cover);
+        var inverse = placement!.Matrix(cover.Width, cover.Height);
+        if (!inverse.TryInvert(out inverse)) return;
+        using var canvas = new SKCanvas(cover);
+        canvas.SetMatrix(inverse);
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White,
+            BlendMode = reveal ? SKBlendMode.SrcOver : SKBlendMode.DstOut, StrokeWidth = radius * 2, StrokeCap = SKStrokeCap.Round };
+        if (from == to) canvas.DrawCircle(from, radius, paint);
+        else canvas.DrawLine(from, to, paint);
+        canvas.Flush();
+        Pixels.Invalidate(cover);
+        Current = Current with { Cover = cover, CoverPlacement = placement };
+    }
+
+    private void Change(State next)
+    {
+        var before = Current;
+        Current = next;
+        Remember(before);
+    }
+
+    public Document Preview(bool before, bool dragging = false)
+    {
+        var copy = parent.Document.Clone();
+        copy.SceneCamera = null;
+        if (Current.Shape != null) copy.CameraCpuSurface = true;
+        if (before)
+        {
+            if (hasExistingMockup && original != null) copy.SiblingsOf(original.Id)?.RemoveAll(layer => layer.Id == original.Id);
+        }
+        else if (Current.Content != null)
+        {
+            lock (appearanceLock) Insert(copy, BuildLayer(Current, dragging), Current.Receiver);
+        }
+        return copy;
+    }
+
+    public SKBitmap RenderGesture(State state, RgbProfile display)
+    {
+        lock (appearanceLock)
+        {
+            var frame = parent.Document.Clone();
+            frame.SceneCamera = null;
+            frame.CameraCpuSurface = true;
+            var decal = BuildLayer(state, dragging: true);
+            Insert(frame, decal, state.Receiver);
+            var scale = Math.Min(1f, 540f / Math.Max(frame.Width, frame.Height));
+            var width = Math.Max(1, (int)MathF.Round(frame.Width * scale));
+            var height = Math.Max(1, (int)MathF.Round(frame.Height * scale));
+            var image = Pixels.NewWorkingColor(width, height, ColorDepth.Eight, display);
+            try
+            {
+                var view = new RenderView(scale, SKPoint.Empty);
+                if (ReferenceEquals(frame.Layers.LastOrDefault(), decal))
+                {
+                    if (gestureBackdrop == null)
+                    {
+                        var basis = frame.Clone();
+                        basis.Layers.RemoveAt(basis.Layers.Count - 1);
+                        gestureBackdrop = Pixels.NewWorkingColor(width, height, basis.WorkingDepth, basis.Profile);
+                        try { DocumentRenderer.Render(basis, gestureBackdrop, gestureBackdrop.Info.Rect, view); }
+                        catch { gestureBackdrop.Dispose(); gestureBackdrop = null; throw; }
+                    }
+                    DocumentRenderer.RenderMoveBands(frame, image, image.Info.Rect, image.Info.Rect, view, [decal], gestureBackdrop);
+                }
+                else DocumentRenderer.Render(frame, image, image.Info.Rect, view);
+                return image;
+            }
+            catch { image.Dispose(); throw; }
+        }
+    }
+
+    public void ReleaseGesture()
+    {
+        lock (appearanceLock)
+        {
+            gestureBackdrop?.Dispose();
+            gestureBackdrop = null;
+        }
+    }
+
+    private Layer BuildLayer(State state, bool dragging)
+    {
+        var source = state.Content!;
+        if (!ReferenceEquals(textureSource, source))
+        {
+            textureSource = source;
+            texture = Pixels.DepthOf(source.Preview) == parent.Document.WorkingDepth && Pixels.ProfileOf(source.Preview).Equals(parent.Document.Profile)
+                ? source.Preview : Pixels.ConvertWorking(source.Preview, parent.Document.WorkingDepth, parent.Document.Profile);
+            shaded = null;
+        }
+        var image = texture!;
+        var receiver = parent.Document.Find(state.Receiver);
+        var fabric = state.Shape?.Kind == MockupSurfaceKind.Fabric;
+        if (receiver?.Pixels is { } photo && state.Light > 0 &&
+            (!ReferenceEquals(receiverPixels, photo) || illumination?.Fabric != fabric))
+        {
+            illumination = new MockupIllumination(photo, fabric);
+            receiverPixels = photo;
+            shaded = null;
+            mappedKey = null;
+        }
+        LayerTransform transform;
+        if (state.Shape is { } shape)
+        {
+            var key = (image, state.Artwork, shape, state.Receiver, state.Light, dragging);
+            if (mappedKey != key)
+            {
+                var mapped = new MockupSurfaceMapping(state.Artwork, shape).RenderLit(image, parent.Document.Bounds, dragging,
+                    receiver?.Pixels == null ? null : illumination, receiver?.Matrix ?? SKMatrix.Identity, state.Light);
+                mappedAppearance = (mapped.Bitmap, mapped.Bounds);
+                mappedKey = key;
+            }
+            image = mappedAppearance.Pixels;
+            var bounds = mappedAppearance.Bounds;
+            transform = new LayerTransform { X = bounds.Left, Y = bounds.Top, Width = bounds.Width, Height = bounds.Height };
+        }
+        else
+        {
+            if (receiver?.Pixels != null && state.Light > 0)
+            {
+                var key = (image, state.Artwork, state.Receiver, state.Light);
+                if ((!dragging || shaded == null) && (shaded == null || shadeKey != key))
+                {
+                    shaded = illumination!.Apply(image, state.Artwork.Matrix, receiver.Matrix, state.Light);
+                    shadeKey = key;
+                }
+                image = shaded ?? image;
+            }
+            transform = LayerTransform.FromMatrix(SKMatrix.CreateScale(1f / image.Width, 1f / image.Height)
+                .PostConcat(state.Artwork.Matrix), image.Width, image.Height);
+        }
+
+        var layer = original == null ? Layer.Raster(parent.Document.UniqueName("Smart Mockup"), image)
+            : hasExistingMockup ? original.Clone() : new Layer
+            {
+                Id = original.Id,
+                Kind = LayerKind.Raster,
+                Name = original.Name,
+                Opacity = original.Opacity,
+                FillOpacity = original.FillOpacity,
+                Blend = original.Blend,
+                BlendIf = original.BlendIf,
+                Tags = new HashSet<string>(original.Tags, StringComparer.OrdinalIgnoreCase)
+            };
+        layer.Pixels = image;
+        layer.SmartObject = source;
+        layer.SmartMockup = new(state.Receiver, state.Surface, state.Light)
+        {
+            Artwork = state.Shape == null ? null : state.Artwork,
+            Shape = state.Shape,
+            ManualScale = state.ManualScale,
+            ManualAngle = state.ManualAngle,
+            PhotoDepth = state.Geometry
+        };
+        layer.Transform = transform;
+        layer.Mask = state.Cover;
+        layer.MaskLinked = false;
+        layer.MaskTransform = state.CoverPlacement;
+        layer.MaskDefault = 255;
+        return layer;
+    }
+
+    private void Insert(Document document, Layer layer, Guid receiver)
+    {
+        if (original != null && document.SiblingsOf(original.Id) is { } current)
+        {
+            var index = current.FindIndex(item => item.Id == original.Id);
+            if (original.SmartMockup?.Receiver == receiver)
+            {
+                current[index] = layer;
+                document.SetActive(layer.Id);
+                return;
+            }
+            current.RemoveAt(index);
+        }
+        var siblings = document.SiblingsOf(receiver) ?? throw new InvalidOperationException("The photo layer is unavailable.");
+        var target = siblings.FindIndex(item => item.Id == receiver) + 1;
+        while (target < siblings.Count && siblings[target].Clipped) target++;
+        siblings.Insert(target, layer);
+        document.SetActive(layer.Id);
+    }
+
+    internal void Commit()
+    {
+        if (!CanApply) throw new InvalidOperationException("The document changed or the artwork is missing.");
+        var state = Current;
+        Layer layer;
+        lock (appearanceLock) layer = BuildLayer(state, dragging: false);
+        var candidate = parent.Document.Clone();
+        Insert(candidate, layer, state.Receiver);
+        if (candidate.RasterPixels() > DocumentLimits.DocumentPixelBudget)
+            throw new InvalidOperationException("The mockup would exceed this document's pixel budget.");
+        parent.Apply("Smart Mockup", () => Insert(parent.Document, layer, state.Receiver));
+        parent.EditingMask = false;
+        parent.InvalidateAll();
+        parent.NotifyLayersChanged();
+    }
+}

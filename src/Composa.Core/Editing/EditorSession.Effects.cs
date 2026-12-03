@@ -45,8 +45,10 @@ public sealed partial class EditorSession
     public void SetEffects(Layer layer, LayerEffects? effects)
     {
         if (IsLocked(layer) || !CanHaveEffects(layer)) return;
+        var next = effects == null || effects.IsEmpty ? null : effects.Clamped();
+        if (layer.Effects == next) return;
         var before = AffectedArea(layer);
-        layer.Effects = effects == null || effects.IsEmpty ? null : effects.Clamped();
+        layer.Effects = next;
         Invalidate(Geometry.Union(before, AffectedArea(layer)));
     }
 

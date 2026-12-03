@@ -49,9 +49,9 @@ public sealed partial class LayersPanel
     private long listVersion;
 
     // A short search or scroll often brings back the same raster rows. Keep a bounded
-    // set of detached presenters for that navigation, and release it on every edit.
+    // set of detached presenters and revalidate each one against its layer on a model change.
     private const int RecentRowLimit = 32;
-    private sealed record RecentRow(Entry Entry, RowHost Host);
+    private sealed record RecentRow(Layer Layer, Entry Entry, RowHost Host);
     private readonly Dictionary<Layer, LinkedListNode<RecentRow>> recentRows = [];
     private readonly LinkedList<RecentRow> recentOrder = new();
 
@@ -69,10 +69,10 @@ public sealed partial class LayersPanel
             host.Main == null || host.Main.ContextMenu?.IsOpen == true || !ReferenceEquals(host.Child, host.Main) ||
             TopLevel.GetTopLevel(this) == null || !ReferenceEquals(session.Document.Find(layer.Id), layer)) return;
         if (recentRows.Remove(layer, out var previous)) recentOrder.Remove(previous);
-        recentRows.Add(layer, recentOrder.AddLast(new RecentRow(entry, host)));
+        recentRows.Add(layer, recentOrder.AddLast(new RecentRow(layer, entry, host)));
         if (recentOrder.Count <= RecentRowLimit) return;
         var oldest = recentOrder.First!;
-        recentRows.Remove(oldest.Value.Entry.Layer);
+        recentRows.Remove(oldest.Value.Layer);
         recentOrder.RemoveFirst();
     }
 
