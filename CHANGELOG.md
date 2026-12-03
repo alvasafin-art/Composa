@@ -4,7 +4,7 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-## [1.3.0-preview.4.studio.17.24] - 2026-12-03
+## [1.3.0-preview.4.studio.17.24] - 2026-12-04
 
 - Import files from Windows Explorer by dropping them on the canvas or opening an empty workspace. A drop over a document tab places the image in that document.
 - Add editable distance fog, scene lighting and depth blur with local depth analysis.

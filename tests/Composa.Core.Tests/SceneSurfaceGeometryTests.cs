@@ -202,7 +202,7 @@ public sealed class SceneSurfaceGeometryTests
         var fog = new Layer { Kind = LayerKind.Adjustment, Name = "Distance Fog", SceneDepth = detail };
         doc.Layers.Add(fog);
         using var finished = DocumentRenderer.Flatten(doc);
-        Assert.Equal(rgb.GetPixel(166, 19), finished.GetPixel(166, 19));
+        Assert.InRange(finished.GetPixel(166, 19).Red - rgb.GetPixel(166, 19).Red, 1, 50);
         Assert.True(finished.GetPixel(166, 95).Red > rgb.GetPixel(166, 95).Red + 40);
         Assert.Equal(rgb.GetPixel(166, h - 9), finished.GetPixel(166, h - 9));
         var exposure = new Layer { Kind = LayerKind.Adjustment, Name = "Depth Range Mask",
