@@ -50,6 +50,9 @@
     added along with the CHANGELOG.md section when a release is cut; see RELEASING.md.
   -->
   <releases>
+    <release version="1.3.0-preview.4.studio.17.24" date="2026-12-04" type="development">
+      <description><p>Restore file drops from Windows Explorer and add distance fog, scene lighting, depth blur, Smart Mockup and viewpoint controls.</p></description>
+    </release>
     <release version="1.3.0-preview.4.studio.17.23" date="2026-11-29" type="development">
       <description><p>Correct Camera Raw tonal adjustments, improve live adjustment previews and Motion Blur, and fix Smart Filters, transparency locking, and library drops.</p></description>
     </release>

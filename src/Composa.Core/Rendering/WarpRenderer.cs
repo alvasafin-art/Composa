@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using Composa.Model;
 using SkiaSharp;
 
@@ -17,6 +19,8 @@ public static class WarpRenderer
 {
     private const double Tolerance = .2;
     private const int ChunkDivisions = 32; // Each native vertex buffer stays well below the ushort index ceiling.
+
+    private static readonly ConcurrentDictionary<(int Width, int Height), ushort[]> Indices = new();
 
     public static WarpedPixels Render(SKBitmap source, WarpMesh mesh, SKBitmap? linkedMask = null, double scale = 1,
         CancellationToken cancellationToken = default)
@@ -52,10 +56,16 @@ public static class WarpRenderer
 #endif
         var result = Pixels.NewWorkingColor(width, height, Pixels.DepthOf(source), Pixels.ProfileOf(source));
         SKBitmap? covered = null;
+        var textureOrigin = sourceOrigin;
         try
         {
             if (linkedMask != null)
-                covered = ApplyCoverage(source, linkedMask, sourceOrigin, maskPlacement);
+            {
+                var region = renderClip is { } clipped ? CoverageRegion(source, geometry, sourceOrigin, clipped) : source.Info.Rect;
+                if (region.IsEmpty) return new(result, bounds);
+                covered = ApplyCoverage(source, linkedMask, sourceOrigin, maskPlacement, region);
+                textureOrigin += new SKPoint(region.Left, region.Top);
+            }
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("Warp raster preparation", prepareStart);
             var warpStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -64,7 +74,7 @@ public static class WarpRenderer
             canvas.Scale((float)width / bounds.Width, (float)height / bounds.Height); canvas.Translate(-bounds.Left, -bounds.Top);
             var sampling = geometry.Mesh.IsIdentity && width == bounds.Width && height == bounds.Height
                 ? new SKSamplingOptions(SKFilterMode.Nearest) : new SKSamplingOptions(SKFilterMode.Linear);
-            using var imageShader = Pixels.ImageOf(covered ?? source).ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, sampling, SKMatrix.CreateTranslation(sourceOrigin.X, sourceOrigin.Y));
+            using var imageShader = Pixels.ImageOf(covered ?? source).ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, sampling, SKMatrix.CreateTranslation(textureOrigin.X, textureOrigin.Y));
             // This is one material, rather than translucent triangle layers. Src also keeps native scan-conversion
             // overlaps at shared subpixel edges from accumulating alpha. In folds the last surface wins.
             using var paint = new SKPaint { Shader = imageShader, Color = SKColors.White, IsAntialias = false, BlendMode = SKBlendMode.Src };
@@ -98,11 +108,30 @@ public static class WarpRenderer
         finally { if (covered != null) { Pixels.Invalidate(covered); covered.Dispose(); } }
     }
 
-    internal static SKBitmap ApplyCoverage(SKBitmap source, SKBitmap mask, SKPoint origin, SKMatrix? maskPlacement)
+    private static SKRectI CoverageRegion(SKBitmap source, WarpGeometry geometry, SKPoint origin, SKRectI clip)
     {
+        // The control hull test is conservative even for folds. Include the complete texture domain
+        // of every surviving patch, plus texels on either side for bilinear sampling.
+        var region = SKRectI.Empty;
+        foreach (var patch in geometry.Patches)
+        {
+            if (Outside(patch, clip)) continue;
+            var first = geometry.SourcePoint(patch, 0, 0);
+            var last = geometry.SourcePoint(patch, 1, 1);
+            var rect = new SKRectI((int)Math.Floor(first.X - origin.X) - 1, (int)Math.Floor(first.Y - origin.Y) - 1,
+                (int)Math.Ceiling(last.X - origin.X) + 1, (int)Math.Ceiling(last.Y - origin.Y) + 1);
+            region = region.IsEmpty ? rect : SKRectI.Union(region, rect);
+        }
+        return SKRectI.Intersect(region, source.Info.Rect);
+    }
+
+    internal static SKBitmap ApplyCoverage(SKBitmap source, SKBitmap mask, SKPoint origin, SKMatrix? maskPlacement, SKRectI? region = null)
+    {
+        var crop = region ?? source.Info.Rect;
         var placement = (maskPlacement ?? SKMatrix.CreateTranslation(origin.X, origin.Y))
-            .PostConcat(SKMatrix.CreateTranslation(-origin.X, -origin.Y));
-        var covered = Pixels.Clone(source);
+            .PostConcat(SKMatrix.CreateTranslation(-origin.X - crop.Left, -origin.Y - crop.Top));
+        using var subset = crop == source.Info.Rect ? null : Pixels.Subset(source, crop);
+        var covered = Pixels.Clone(subset ?? source);
         try
         {
             using var canvas = new SKCanvas(covered);
@@ -134,7 +163,6 @@ public static class WarpRenderer
         int startX, int startY, int divisions, SKRectI? clip)
     {
         var nx = Math.Min(ChunkDivisions, divisions - startX); var ny = Math.Min(ChunkDivisions, divisions - startY);
-        var positions = new SKPoint[(nx + 1) * (ny + 1)]; var texture = new SKPoint[positions.Length]; var indices = new ushort[nx * ny * 6];
         Span<WarpPoint> columns = stackalloc WarpPoint[(ChunkDivisions + 1) * 4];
         Span<float> sourceX = stackalloc float[ChunkDivisions + 1];
         for (var x = 0; x <= nx; x++)
@@ -143,34 +171,69 @@ public static class WarpRenderer
             patch.EvaluateColumn(u, columns.Slice(x * 4, 4));
             sourceX[x] = (float)geometry.SourcePoint(patch, u, 0).X;
         }
-        for (var y = 0; y <= ny; y++)
-        {
-            var v = (double)(startY + y) / divisions;
-            var sourceY = (float)geometry.SourcePoint(patch, 0, v).Y;
-            for (var x = 0; x <= nx; x++)
-            {
-                var point = WarpGeometry.Patch.EvaluateRow(columns.Slice(x * 4, 4), v);
-                var index = y * (nx + 1) + x;
-                positions[index] = new((float)point.X, (float)point.Y);
-                texture[index] = new(sourceX[x], sourceY);
-            }
-        }
         if (clip is { } bounds)
         {
-            var extent = new SKRect(bounds.Left - 1f, bounds.Top - 1f, bounds.Right + 1f, bounds.Bottom + 1f);
-            var positionBounds = SKRect.Create(positions[0].X, positions[0].Y, 0, 0);
-            foreach (var point in positions)
-                positionBounds = new(Math.Min(positionBounds.Left, point.X), Math.Min(positionBounds.Top, point.Y),
-                    Math.Max(positionBounds.Right, point.X), Math.Max(positionBounds.Bottom, point.Y));
-            if (!extent.IntersectsWith(positionBounds)) return;
+            // Each tessellated column stays in the convex hull of its restricted cubic.
+            var v0 = (double)startY / divisions;
+            var v1 = (double)(startY + ny) / divisions;
+            var extent = new SKRect(float.PositiveInfinity, float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity);
+            for (var x = 0; x <= nx; x++)
+            {
+                var control = columns.Slice(x * 4, 4);
+                var a = WarpGeometry.Patch.EvaluateRow(control, v0);
+                var b = WarpGeometry.Patch.EvaluateRow(control, v1);
+                Include(a); Include(b);
+                Include(a + Tangent(control, v0) * (v1 - v0));
+                Include(b - Tangent(control, v1) * (v1 - v0));
+            }
+            extent.Inflate(1, 1);
+            if (!extent.IntersectsWith(bounds)) return;
+            void Include(WarpPoint p) => extent = new(Math.Min(extent.Left, (float)p.X), Math.Min(extent.Top, (float)p.Y),
+                Math.Max(extent.Right, (float)p.X), Math.Max(extent.Bottom, (float)p.Y));
         }
+        var count = (nx + 1) * (ny + 1);
+        var positions = ArrayPool<SKPoint>.Shared.Rent(count);
+        var texture = ArrayPool<SKPoint>.Shared.Rent(count);
+        try
+        {
+            for (var y = 0; y <= ny; y++)
+            {
+                var v = (double)(startY + y) / divisions;
+                var sourceY = (float)geometry.SourcePoint(patch, 0, v).Y;
+                for (var x = 0; x <= nx; x++)
+                {
+                    var point = WarpGeometry.Patch.EvaluateRow(columns.Slice(x * 4, 4), v);
+                    var index = y * (nx + 1) + x;
+                    positions[index] = new((float)point.X, (float)point.Y);
+                    texture[index] = new(sourceX[x], sourceY);
+                }
+            }
+            // SkiaSharp's array overload infers vertexCount from Length. Bound unused vertices to the mesh.
+            positions.AsSpan(count).Fill(positions[0]);
+            texture.AsSpan(count).Fill(texture[0]);
+            var indices = Indices.GetOrAdd((nx, ny), static size => BuildIndices(size.Width, size.Height));
+            using var vertices = SKVertices.CreateCopy(SKVertexMode.Triangles, positions, texture, null, indices);
+            canvas.DrawVertices(vertices, SKBlendMode.Modulate, paint);
+        }
+        finally
+        {
+            ArrayPool<SKPoint>.Shared.Return(texture);
+            ArrayPool<SKPoint>.Shared.Return(positions);
+        }
+    }
+
+    private static WarpPoint Tangent(ReadOnlySpan<WarpPoint> p, double t) =>
+        (p[1] - p[0]) * ((1-t)*(1-t)) + (p[2] - p[1]) * (2*t*(1-t)) + (p[3] - p[2]) * (t*t);
+
+    private static ushort[] BuildIndices(int nx, int ny)
+    {
+        var indices = new ushort[nx * ny * 6];
         var at = 0;
         for (var y = 0; y < ny; y++) for (var x = 0; x < nx; x++)
         {
             var a = (ushort)(y * (nx + 1) + x); var b = (ushort)(a + 1); var c = (ushort)(a + nx + 2); var d = (ushort)(a + nx + 1);
             indices[at++] = a; indices[at++] = b; indices[at++] = c; indices[at++] = a; indices[at++] = c; indices[at++] = d;
         }
-        using var vertices = SKVertices.CreateCopy(SKVertexMode.Triangles, positions, texture, null, indices);
-        canvas.DrawVertices(vertices, SKBlendMode.Modulate, paint);
+        return indices;
     }
 }

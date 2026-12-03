@@ -44,6 +44,30 @@ public sealed class LayerEffectsPerformanceTests
         AssertExact(expected, actual);
     }
 
+    [Fact]
+    public void Local_inner_styles_and_gradient_match_the_same_pixels_in_a_full_layer()
+    {
+        using var input = Pixels.NewColor(480, 380);
+        using (var canvas = new SKCanvas(input))
+        using (var paint = new SKPaint { Color = SKColors.Teal })
+            canvas.DrawOval(new SKRect(60, 30, 410, 340), paint);
+        var effects = new LayerEffects { InnerShadow = new() { Angle = 30, Blur = 16, Distance = 8 },
+            InnerGlow = new() { Size = 11 }, GradientOverlay = new() { Angle = 42 } };
+        var layer = Layer.Raster("Styled", input);
+        layer.Effects = effects;
+        Assert.NotNull(LayerEffectsRenderer.PatchEffects(layer));
+        var reference = LayerEffectsRenderer.Render(input, null, effects)!.Value;
+        using var full = reference.Image;
+        var dirty = new SKRectI(73, 113, 163, 183);
+        var padded = dirty;
+        var halo = LayerEffectsRenderer.PatchHalo(effects);
+        padded.Inflate(halo, halo);
+        using var patch = LayerEffectsRenderer.RenderBrushArea(input, null, effects, 1, padded);
+        for (var y = dirty.Top; y < dirty.Bottom; y++)
+        for (var x = dirty.Left; x < dirty.Right; x++)
+            Assert.Equal(full.GetPixel(x + reference.Inset, y + reference.Inset), patch.GetPixel(x - padded.Left, y - padded.Top));
+    }
+
     [Theory]
     [InlineData(90, 19, 45)]
     [InlineData(37, 37, 67)]

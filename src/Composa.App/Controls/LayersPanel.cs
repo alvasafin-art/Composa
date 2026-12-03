@@ -70,9 +70,12 @@ public sealed partial class LayersPanel : UserControl
         CanDragLibrarySelection?.Invoke() == true;
 
     public event Action<Layer>? EditAdjustmentRequested;
+    public event Action<Layer, SceneDepthKind>? SceneDepthRequested;
     public event Action<Layer>? EditTextRequested;
     public event Action<Layer>? EditShapeRequested;
     public event Action<Layer>? EditSmartObjectRequested;
+    public event Action<Layer, bool>? SmartMockupRequested;
+    public event Action<Layer>? SceneModelRequested;
     public event Action<Layer, bool>? ReplaceSmartObjectRequested;
     public event Action? AutoLayoutRequested;
     internal event Action? SaveLibraryElementRequested;
@@ -283,7 +286,18 @@ public sealed partial class LayersPanel : UserControl
         var active = session?.Document.ActiveLayerId;
         var reveal = active != observedActiveLayer || session?.UpdatingLayerSelection == true;
         observedActiveLayer = active;
-        ForgetRecentRows();
+        for (var node = recentOrder.First; node != null;)
+        {
+            var next = node.Next;
+            var layer = node.Value.Layer;
+            if (session?.Document.Find(layer.Id) != layer || layer.IsLive || layer.Mask != null ||
+                layer.Effects != null || layer.Kind != LayerKind.Raster)
+            {
+                recentRows.Remove(layer);
+                recentOrder.Remove(node);
+            }
+            node = next;
+        }
         Rebuild();
         if (reveal) RevealActiveLayer();
 #if CANVAS_PERFORMANCE
@@ -624,10 +638,72 @@ public sealed partial class LayersPanel : UserControl
         return border;
     }
 
-    private unsafe Bitmap Thumbnail(SKBitmap source)
+    private readonly HashSet<(Dictionary<RgbProfile, Bitmap>, RgbProfile)> thumbnailJobs = [];
+
+    private bool thumbnailRefreshPending;
+
+    private async Task RefreshAfterEdit()
+    {
+        if (thumbnailRefreshPending) return;
+        thumbnailRefreshPending = true;
+        try
+        {
+            while (session?.IsInteracting == true && TopLevel.GetTopLevel(this) != null)
+                await Task.Delay(100);
+        }
+        finally { thumbnailRefreshPending = false; }
+        if (TopLevel.GetTopLevel(this) != null) RefreshRows();
+    }
+
+    private Bitmap? Thumbnail(SKBitmap source)
     {
         var profiles = Thumbnails.GetValue(source, _ => new());
         if (profiles.TryGetValue(displayProfile, out var cached)) return cached;
+        var profile = displayProfile;
+        if ((long)source.Width * source.Height > 512 * 512)
+        {
+            if (session?.IsInteracting == true)
+            {
+                _ = RefreshAfterEdit();
+                return null;
+            }
+            if (thumbnailJobs.Add((profiles, profile))) _ = BuildAsync();
+            return null;
+        }
+        var bitmap = BuildThumbnail(source, profile);
+        Store(bitmap);
+        return bitmap;
+
+        void Store(Bitmap image)
+        {
+            profiles[profile] = image;
+            while (profiles.Count > 4) profiles.Remove(profiles.Keys.First(p => !p.Equals(profile)));
+        }
+
+        async Task BuildAsync()
+        {
+            try
+            {
+                using var retained = new SKBitmap();
+                if (!source.ExtractSubset(retained, source.Info.Rect)) return;
+                var image = await Task.Run(() => BuildThumbnail(retained, profile));
+                if (Thumbnails.TryGetValue(source, out var current) && ReferenceEquals(current, profiles))
+                {
+                    Store(image);
+                    if (displayProfile.Equals(profile))
+                        foreach (var entry in entries)
+                            if (entry.Host is { } host && (entry.Layer.Pixels == source || entry.Layer.Mask == source ||
+                                entry.Layer.SmartFilterMask == source || entry.Layer.HasWarp)) RefreshHost(entry, host);
+                }
+                else image.Dispose();
+            }
+            catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
+            finally { thumbnailJobs.Remove((profiles, profile)); }
+        }
+    }
+
+    private static unsafe Bitmap BuildThumbnail(SKBitmap source, RgbProfile displayProfile)
+    {
 #if CANVAS_PERFORMANCE
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
@@ -652,9 +728,6 @@ public sealed partial class LayersPanel : UserControl
             }
         }
         var bitmap = new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Premul, small.GetPixels(), new PixelSize(w, h), new Vector(96, 96), small.RowBytes);
-        profiles[displayProfile] = bitmap;
-        // Old render operations may still own an evicted image, so leave disposal to their references/GC.
-        while (profiles.Count > 4) profiles.Remove(profiles.Keys.First(p => !p.Equals(displayProfile)));
 #if CANVAS_PERFORMANCE
         Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Layers panel thumbnail", started);
 #endif
@@ -708,7 +781,22 @@ public sealed partial class LayersPanel : UserControl
         menu.Items.Add(locks);
         Add("Tags…", () => EditTagsRequested?.Invoke(layer), !several);
         Add("Blending Options…", () => EditBlendingRequested?.Invoke(layer), !several);
-        if (layer.IsAdjustment) Add("Edit Adjustment…", () => EditAdjustmentRequested?.Invoke(layer));
+        if (layer.Adjustment != null) Add("Edit Adjustment…", () => EditAdjustmentRequested?.Invoke(layer));
+        if (layer.IsAdjustment)
+        {
+            var effect = layer.SceneDepth?.Kind;
+            if (effect != null || layer.Adjustment != null)
+                Add(effect switch { SceneDepthKind.FocusBlur => "Focus Blur by Depth…", SceneDepthKind.Fog => "Distance Fog…", SceneDepthKind.SceneLight => "Add Scene Light…", _ => "Depth Range Mask…" },
+                    () => SceneDepthRequested?.Invoke(layer, effect ?? SceneDepthKind.RangeMask), !several);
+            if (effect == SceneDepthKind.RangeMask)
+                Add("Remove Depth Range Mask", () => current.RemoveSceneDepthMask(layer), !several);
+        }
+        if (layer.SceneModel != null)
+            Add("Edit 3D Model…", () => SceneModelRequested?.Invoke(layer), !several);
+        if ((layer.SmartMockup != null || SmartMockupDraft.CanUseArtwork(layer)))
+            Add("Smart Mockup…", () => SmartMockupRequested?.Invoke(layer, false), !several);
+        if (SmartMockupDraft.CanReceive(layer))
+            Add("Smart Mockup from Photo…", () => SmartMockupRequested?.Invoke(layer, true), !several);
         if (layer.Shape != null) Add("Shape Properties…", () => EditShapeRequested?.Invoke(layer));
         if (current.CanCreateTextOnPath(layer)) Add("Text on Path…", () =>
         {
@@ -791,7 +879,8 @@ public sealed partial class LayersPanel : UserControl
         if (e.ClickCount == 2)
         {
             // Selecting on the first click rebuilt the rows, so the control's own double-tap never sees both clicks.
-            if (layer.IsAdjustment) EditAdjustmentRequested?.Invoke(layer);
+            if (layer.SceneDepth is { } depth) SceneDepthRequested?.Invoke(layer, depth.Kind);
+            else if (layer.Adjustment != null) EditAdjustmentRequested?.Invoke(layer);
             else if (layer.IsSmartObject && e.Source is Image) EditSmartObjectRequested?.Invoke(layer);
             else if (layer.Text != null && e.Source is Image) EditTextRequested?.Invoke(layer); // Double-click the thumbnail to edit, the name to rename.
             else { renaming = layer.Id; Rebuild(); }

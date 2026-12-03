@@ -9,7 +9,7 @@ public sealed partial class EditorSession
 {
     private BrushStroke? stroke;
     private SKBitmap? checkedBrushTarget;
-    private SKBitmap? preparedBrushCopy;
+    private LayerPixelStorage.PreparedStroke? preparedBrushCopy;
     private static int warmedBrushInput;
 
     /// <summary>Compiles the first-dab path off the input thread when a canvas is opened.</summary>
@@ -29,7 +29,7 @@ public sealed partial class EditorSession
         if (source == null || ReferenceEquals(source, checkedBrushTarget)) return;
         DiscardPreparedBrushDab();
         checkedBrushTarget = source;
-        preparedBrushCopy = LayerPixelStorage.TryPrepareStrokeCopy(source);
+        preparedBrushCopy = LayerPixelStorage.PrepareStroke(source);
     }
 
     private static void WarmBrushInput()
@@ -52,22 +52,18 @@ public sealed partial class EditorSession
 
     public void DiscardPreparedBrushDab()
     {
-        preparedBrushCopy?.Dispose();
-        preparedBrushCopy = checkedBrushTarget = null;
+        if (preparedBrushCopy != null) _ = preparedBrushCopy.Discard();
+        preparedBrushCopy = null;
+        checkedBrushTarget = null;
     }
 
-    private SKBitmap TakeStrokeCopy(SKBitmap target)
+    private LayerPixelStorage.PreparedStroke? TakePreparedStroke(SKBitmap target)
     {
-        if (ReferenceEquals(target, checkedBrushTarget) && preparedBrushCopy is { } ready)
-        {
-#if CANVAS_PERFORMANCE
-            CanvasPerformanceTrace.StageCompleted("prepared brush copy used", System.Diagnostics.Stopwatch.GetTimestamp());
-#endif
-            preparedBrushCopy = checkedBrushTarget = null;
-            return ready;
-        }
-        DiscardPreparedBrushDab();
-        return LayerPixelStorage.CopyForStroke(target);
+        if (!ReferenceEquals(target, checkedBrushTarget)) DiscardPreparedBrushDab();
+        var ready = preparedBrushCopy;
+        preparedBrushCopy = null;
+        checkedBrushTarget = null;
+        return ready;
     }
     private Layer? strokeLayer;
     private SKBitmap? strokeOriginal;
@@ -240,7 +236,17 @@ public sealed partial class EditorSession
 #if CANVAS_PERFORMANCE
         var snapshotting = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        stroke = new BrushStroke(target, Brush, mode.Value, color, scale, TakeStrokeCopy(target))
+        var prepared = TakePreparedStroke(target);
+        var earlyDab = prepared != null && !prepared.Completion.IsCompleted && !lineFromLast &&
+            mode is BrushMode.Paint or BrushMode.Erase && Brush.TipRoundness == 1;
+        var firstPoint = strokeToLayer.MapPoint(point);
+        if (earlyDab)
+        {
+            var radius = (float)Math.Max(1, Brush.Size / (2 * Math.Max(scale, 1e-6))) + 4;
+            prepared!.Ensure(Geometry.RoundOut(new SKRect(firstPoint.X - radius, firstPoint.Y - radius, firstPoint.X + radius, firstPoint.Y + radius)));
+        }
+        else prepared?.Completion.GetAwaiter().GetResult();
+        stroke = new BrushStroke(target, Brush, mode.Value, color, scale, prepared?.Bitmap ?? LayerPixelStorage.CopyForStroke(target))
         {
             Selection = document.Selection, ToDocument = matrix, CloneSource = source, CloneOffset = offset, CloneFraction = fraction,
             LockTransparency = !IsEditingMask && (IsEditingComponent || EffectiveLocks(layer).HasFlag(LayerLocks.Transparency))
@@ -258,6 +264,8 @@ public sealed partial class EditorSession
             retouchDonor = (document.Clone(), CurrentOptions());
         }
         strokeMode = mode.Value;
+        var firstDamage = earlyDab ? stroke.AddPoint(firstPoint, PressureSensitive ? pressure : 1) : SKRectI.Empty;
+        prepared?.Completion.GetAwaiter().GetResult();
         SetTarget(layer, stroke.Working, constrainChannels: false);
         Pixels.SetLive(stroke.Working, true);
         if (lineFromLast && lastStrokeEnd is { } from)
@@ -268,7 +276,12 @@ public sealed partial class EditorSession
         // The first dab always lands; from here on Smoothing decides how the brush follows.
         smoothingAnchor = smoothingPointer = point;
         strokePressure = pressure;
-        Paint(point, pressure);
+        if (earlyDab)
+        {
+            lastStrokeEnd = point;
+            PublishStrokeDamage(stroke, firstDamage);
+        }
+        else Paint(point, pressure);
         if (lineFromLast) Invalidate(AffectedArea(layer));
         return true;
     }
@@ -430,6 +443,7 @@ public sealed partial class EditorSession
             SetTarget(layer, strokeOriginal!, constrainChannels: false);
             CloseStroke();
             Cancel();
+            PrepareFirstBrushDab();
             return;
         }
         if (strokeMode is BrushMode.Heal or BrushMode.Healing)
@@ -509,6 +523,7 @@ public sealed partial class EditorSession
             finishingStrokeEffect = layer.Id;
         Commit();
         LayersChanged?.Invoke();
+        PrepareFirstBrushDab();
     }
 
     public void CancelStroke()
@@ -517,6 +532,7 @@ public sealed partial class EditorSession
         finishingStrokeEffect = null;
         CloseStroke();
         Cancel();
+        PrepareFirstBrushDab();
     }
 
     private void CloseStroke(bool reuseLevels = false)

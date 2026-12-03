@@ -15,6 +15,7 @@ public sealed class DockSection(string title, Control content, DockPanelState st
     internal double? CompactHeight { get; } = compactHeight;
     public DockPanelState State { get; set; } = state;
     internal double ExtraHeight { get; set; }
+    internal bool TemporarilyCollapsed { get; set; }
     internal Control? Frame { get; set; }
 }
 
@@ -67,6 +68,15 @@ public sealed class SideDock : UserControl
             Column(section).FitHeight();
         }
         ChangedPresentation();
+    }
+
+    internal void SetTemporaryCollapse(DockSection section, bool collapsed)
+    {
+        if (section.TemporarilyCollapsed == collapsed) return;
+        section.TemporarilyCollapsed = collapsed;
+        if (!groups.TryGetValue(section, out var group) || group.Active != section) return;
+        group.Display(section);
+        Column(section).FitHeight();
     }
 
     public void SetExtraHeight(DockSection section, double height)

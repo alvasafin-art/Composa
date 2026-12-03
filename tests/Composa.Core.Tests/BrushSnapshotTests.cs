@@ -9,6 +9,24 @@ namespace Composa.Core.Tests;
 public class BrushSnapshotTests
 {
     [Fact]
+    public async Task Prepared_tiles_can_be_painted_while_the_other_tiles_are_copied()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var source = Pixels.NewColor(2304, 1856);
+        source.Erase(SKColors.Teal);
+        var pending = Assert.IsType<LayerPixelStorage.PreparedStroke>(LayerPixelStorage.PrepareStroke(source));
+        using var result = pending.Bitmap;
+        var start = new SKRectI(125, 125, 140, 140);
+        pending.Ensure(start);
+        result.Erase(SKColors.Yellow, start);
+        await pending.Completion;
+        Assert.Equal(SKColors.Yellow, result.GetPixel(128, 128));
+        Assert.Equal(SKColors.Teal, result.GetPixel(138, 141));
+        Assert.Equal(SKColors.Teal, result.GetPixel(2280, 1840));
+        Assert.Equal(SKColors.Teal, source.GetPixel(128, 128));
+    }
+
+    [Fact]
     public void A_prepared_brush_copy_does_not_follow_a_change_of_target()
     {
         var session = EditorSession.NewCanvas(2304, 1856, SKColors.CornflowerBlue);

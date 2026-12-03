@@ -366,7 +366,9 @@ public static class LayerEffectsRenderer
     // pixels for rounding the windows and for a fractional shadow offset.
     internal static int PatchHalo(LayerEffects effects) => (int)Math.Ceiling(Math.Max(
         Math.Max(effects.Stroke?.Size ?? 0, (effects.OuterGlow?.Size ?? 0) * 1.5),
-        (effects.Shadow?.Distance ?? 0) + (effects.Shadow?.Blur ?? 0) * 1.5)) + 4;
+        Math.Max((effects.Shadow?.Distance ?? 0) + (effects.Shadow?.Blur ?? 0) * 1.5,
+            Math.Max((effects.InnerShadow?.Distance ?? 0) + (effects.InnerShadow?.Blur ?? 0) * 1.5,
+                (effects.InnerGlow?.Size ?? 0) * 1.5)))) + 4;
 
     /// <summary>Only translated raster content with spatially local effects takes the patch path.</summary>
     internal static LayerEffects? PatchEffects(Layer layer)
@@ -377,7 +379,7 @@ public static class LayerEffectsRenderer
         if (m.ScaleX != 1 || m.ScaleY != 1 || m.SkewX != 0 || m.SkewY != 0 || m.Persp0 != 0 || m.Persp1 != 0 || m.Persp2 != 1
             || m.TransX != MathF.Round(m.TransX) || m.TransY != MathF.Round(m.TransY)) return null;
         var effects = layer.Effects?.Visible();
-        return effects is { IsEmpty: false, GradientOverlay: null, InnerShadow: null, InnerGlow: null }
+        return effects is { IsEmpty: false }
             ? effects : null;
     }
 
@@ -472,7 +474,7 @@ public static class LayerEffectsRenderer
     {
         // Outside effects are entirely behind opaque paint. Once the whole padded patch
         // is opaque, copying its color pixels produces the same image as rendering the styles.
-        if (mask == null && fillOpacity == 1 && effects.Stroke?.Inside != true && effects.ColorOverlay == null && IsOpaquePatch(pixels, area))
+        if (mask == null && fillOpacity == 1 && effects.Stroke?.Inside != true && effects.ColorOverlay == null && effects.GradientOverlay == null && effects.InnerGlow == null && effects.InnerShadow == null && IsOpaquePatch(pixels, area))
         {
             var opaque = Pixels.NewLike(pixels, area.Width, area.Height);
             DocumentRenderer.CopyRows(pixels, new SKPointI(area.Left, area.Top), opaque, opaque.Info.Rect);
@@ -533,7 +535,8 @@ public static class LayerEffectsRenderer
         using var canvas = new SKCanvas(result);
 
         // The layer as it is shown: its pixels through its mask, with room around them for the effects.
-        using var shown = Pixels.NewLike(pixels, width, height);
+        using var shownLease = ScratchBitmaps.Like(pixels, width, height);
+        var shown = shownLease.Bitmap;
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.SurfaceAllocated("effect result", result);
         CanvasPerformanceTrace.SurfaceAllocated("effect masked source", shown);
@@ -550,24 +553,29 @@ public static class LayerEffectsRenderer
             }
         }
         // Its coverage: white where the layer is.
-        using var coverage = Pixels.NewMask((int)width, (int)height);
+        using var coverageLease = ScratchBitmaps.Mask(width, height);
+        var coverage = coverageLease.Bitmap;
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.SurfaceAllocated("effect coverage", coverage);
 #endif
         using (var coverageCanvas = new SKCanvas(coverage)) DrawBorrowed(coverageCanvas, shown);
-        coverage.SetImmutable();
+
 
         if (visible.Shadow is { Opacity: > 0 } shadow)
         {
             var (dx, dy) = shadow.Offset;
-            using var moved = Shifted(coverage, (float)dx, (float)dy, (float)(shadow.Blur / 2));
+            using var movedLease = ScratchBitmaps.Mask(width, height);
+            var moved = movedLease.Bitmap;
+            Shifted(coverage, moved, (float)dx, (float)dy, (float)(shadow.Blur / 2));
             Tint(canvas, moved, shadow.Color, shadow.Opacity, pixels.ColorSpace);
         }
         if (visible.OuterGlow is { Opacity: > 0, Size: > 0 } glow)
         {
             // The shape softened on every side, with the shape itself cut out so a translucent layer is not lit from
             // behind by its own glow. Half the size as sigma puts the visible edge of the glow about a size away.
-            using var soft = Shifted(coverage, 0, 0, (float)(glow.Size / 2));
+            using var softLease = ScratchBitmaps.Mask(width, height);
+            var soft = softLease.Bitmap;
+            Shifted(coverage, soft, 0, 0, (float)(glow.Size / 2));
             using (var cutCanvas = new SKCanvas(soft))
             using (var cut = new SKPaint { BlendMode = SKBlendMode.DstOut })
                 cutCanvas.DrawBitmap(coverage, 0, 0, cut);
@@ -578,7 +586,9 @@ public static class LayerEffectsRenderer
         var stroke = visible.Stroke is { Size: > 0, Opacity: > 0 } s ? s : null;
         if (stroke is { Inside: false })
         {
-            using var ring = Ring(coverage, stroke);
+            using var ringLease = ScratchBitmaps.Mask(width, height);
+            var ring = ringLease.Bitmap;
+            FillRing(coverage, stroke, ring);
             Tint(canvas, ring, stroke.Color, stroke.Opacity, pixels.ColorSpace);
         }
         if (visible.GradientOverlay is { Opacity: > 0 } gradient)
@@ -605,8 +615,11 @@ public static class LayerEffectsRenderer
         if (visible.InnerGlow is { Opacity: > 0, Size: > 0 } innerGlow)
         {
             // The shape softened inward: what is inside it but not inside its blurred self, kept to the layer's own shape.
-            using var soft = Shifted(coverage, 0, 0, (float)(innerGlow.Size / 2));
-            using var inside = Pixels.NewMask((int)width, (int)height);
+            using var softLease = ScratchBitmaps.Mask(width, height);
+            var soft = softLease.Bitmap;
+            Shifted(coverage, soft, 0, 0, (float)(innerGlow.Size / 2));
+            using var insideLease = ScratchBitmaps.Mask(width, height);
+            var inside = insideLease.Bitmap;
             using (var insideCanvas = new SKCanvas(inside))
             {
                 insideCanvas.DrawBitmap(coverage, 0, 0);
@@ -619,8 +632,11 @@ public static class LayerEffectsRenderer
         {
             // What lies outside the layer, moved and softened, kept to the layer's own shape.
             var (dx, dy) = inner.Offset;
-            using var moved = Shifted(coverage, (float)dx, (float)dy, (float)(inner.Blur / 2));
-            using var inside = Pixels.NewMask((int)width, (int)height);
+            using var movedLease = ScratchBitmaps.Mask(width, height);
+            var moved = movedLease.Bitmap;
+            Shifted(coverage, moved, (float)dx, (float)dy, (float)(inner.Blur / 2));
+            using var insideLease = ScratchBitmaps.Mask(width, height);
+            var inside = insideLease.Bitmap;
             using (var insideCanvas = new SKCanvas(inside))
             {
                 insideCanvas.DrawBitmap(coverage, 0, 0);
@@ -631,7 +647,9 @@ public static class LayerEffectsRenderer
         }
         if (stroke is { Inside: true })
         {
-            using var ring = Ring(coverage, stroke);
+            using var ringLease = ScratchBitmaps.Mask(width, height);
+            var ring = ringLease.Bitmap;
+            FillRing(coverage, stroke, ring);
             Tint(canvas, ring, stroke.Color, stroke.Opacity, pixels.ColorSpace);
         }
         canvas.Flush();
@@ -680,12 +698,12 @@ public static class LayerEffectsRenderer
     }
 
     /// <summary>The coverage moved by an offset and softened by a Gaussian of <paramref name="sigma"/>.</summary>
-    private static SKBitmap Shifted(SKBitmap coverage, float dx, float dy, float sigma)
+    private static void Shifted(SKBitmap coverage, SKBitmap moved, float dx, float dy, float sigma)
     {
 #if CANVAS_PERFORMANCE
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        var moved = Pixels.NewMask(coverage.Width, coverage.Height);
+
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.SurfaceAllocated("effect shifted coverage", moved);
 #endif
@@ -694,7 +712,7 @@ public static class LayerEffectsRenderer
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted(dx == 0 && dy == 0 ? "stationary blur" : "offset blur", started);
 #endif
-        return moved;
+
     }
 
     internal static void DrawShifted(SKBitmap coverage, SKBitmap target, float dx, float dy, float sigma)
@@ -712,11 +730,16 @@ public static class LayerEffectsRenderer
     /// </summary>
     internal static SKBitmap Ring(SKBitmap coverage, StrokeEffect stroke)
     {
-        var reach = Math.Max(1, (int)Math.Round(stroke.Size));
         var ring = Pixels.NewMask(coverage.Width, coverage.Height);
+        FillRing(coverage, stroke, ring);
+        return ring;
+    }
+
+    private static void FillRing(SKBitmap coverage, StrokeEffect stroke, SKBitmap ring)
+    {
+        var reach = Math.Max(1, (int)Math.Round(stroke.Size));
         if (!GpuAcceleration.TryStrokeRing(coverage, ring, reach, stroke.Inside))
             DrawStrokeRing(coverage, ring, reach, stroke.Inside);
-        return ring;
     }
 
     internal static void DrawStrokeRing(SKBitmap coverage, SKBitmap ring, int reach, bool inside)
@@ -728,7 +751,9 @@ public static class LayerEffectsRenderer
         {
             // Work on the actual Alpha8 plane. Skia's general image-filter path for
             // morphology runs in color, even though every sample here is coverage.
-            using var edge = DilateStrokeCoverage(coverage, reach);
+            using var edgeLease = ScratchBitmaps.Mask(coverage.Width, coverage.Height);
+            var edge = edgeLease.Bitmap;
+            DilateStrokeCoverage(coverage, reach, edge);
             DrawBorrowed(canvas, edge);
             canvas.DrawBitmap(coverage, 0, 0, cut);
         }
@@ -752,11 +777,11 @@ public static class LayerEffectsRenderer
     // passes and clamp at the edge, like the Skia filter. Use the same Skia
     // DstOut blend in Ring for exact partial-alpha and antialiased coverage.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static SKBitmap DilateStrokeCoverage(SKBitmap coverage, int reach)
+    private static void DilateStrokeCoverage(SKBitmap coverage, int reach, SKBitmap result)
     {
         int width = coverage.Width, height = coverage.Height;
-        using var across = new SKBitmap(coverage.Info);
-        var result = new SKBitmap(coverage.Info);
+        using var acrossLease = ScratchBitmaps.Mask(width, height);
+        var across = acrossLease.Bitmap;
         var source = coverage.GetPixelSpan();
         var horizontal = across.GetPixelSpan();
         var output = result.GetPixelSpan();
@@ -799,7 +824,6 @@ public static class LayerEffectsRenderer
                 for (; x < width; x++) row[x] = Math.Max(row[x], input[x]);
             }
         }
-        return result;
 
         byte Edge(int x, ReadOnlySpan<byte> row)
         {
@@ -815,7 +839,7 @@ public static class LayerEffectsRenderer
     private static void Tint(SKCanvas canvas, SKBitmap coverage, uint color, double opacity, SKColorSpace? workingSpace)
     {
         var tint = new SKColor(color).WithAlpha((byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255));
-        coverage.SetImmutable();
+
         // The color-filter overload only accepts implicit sRGB. Compose shaders so wide-gamut
         // working colors survive, and the coverage still supplies exactly the mask's alpha.
         using var mask = coverage.ToShader();

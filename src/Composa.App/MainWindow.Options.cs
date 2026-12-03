@@ -39,6 +39,12 @@ public sealed partial class MainWindow
     /// <summary>Rebuilds the bar under the tabs with the current tool's settings.</summary>
     private void RebuildOptions(bool updateLayout = true)
     {
+        syncMockupProperties = null;
+        syncDepthProperties = null;
+        syncHarmonize = null;
+        syncModel = null;
+        syncCameraProperties = null;
+        syncCameraToolbar = null;
         refreshOptions = null;
         refreshTransformFields = null;
         optionsHost.Height = double.NaN;
@@ -57,6 +63,11 @@ public sealed partial class MainWindow
         var propertiesPanel = dock.Section("Properties");
         var inspectorHeight = optionsLayoutInspector switch
         {
+            _ when VisibleSceneModel != null => 540,
+            _ when VisibleHarmonize != null => 530,
+            _ when VisibleCamera != null => 550,
+            _ when VisibleDepthEdit != null => 502,
+            _ when VisibleMockup != null => 460,
             LayoutInspector.Group => 264,
             LayoutInspector.Child when session?.ActiveLayer?.SupportsLayoutImageFrame == true => 304,
             _ when session?.ActiveLayer?.Text?.Path != null => 342,
@@ -73,6 +84,55 @@ public sealed partial class MainWindow
         StackPanel? appearance = null;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
+        if (VisibleSceneModel is { } model)
+        {
+            ModelToolbar(row, model);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
+        if (VisibleHarmonize is { } shadow)
+        {
+            BuildHarmonizeToolbar(row, shadow);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
+        if (VisibleCamera is { } camera)
+        {
+            BuildCameraToolbar(row, camera);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
+        if (VisibleDepthEdit is { } depth)
+        {
+            var apply = Ui.TextButton("Apply", () => FinishSceneDepth(depth, true), accent: true);
+            apply.Name = "DepthApply";
+            var cancel = Flat("Cancel", () => FinishSceneDepth(depth, false));
+            cancel.Name = "DepthCancel";
+            Add(Ui.Label(Locale.T(DepthName(depth.Draft.Kind)), weight: Avalonia.Media.FontWeight.SemiBold),
+                Flat("Properties", ShowSceneDepthProperties));
+            if (depth.Draft.Kind == SceneDepthKind.SceneLight) Add(Flat("Linked Draft", () => LinkDepth(depth)));
+            Add(cancel, apply);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
+        if (VisibleMockup is { } mockup)
+        {
+            Add(Ui.Label(Locale.T("Smart Mockup"), weight: Avalonia.Media.FontWeight.SemiBold));
+            var props = Flat("Properties", ShowSmartMockupProperties);
+            props.Name = "MockupShowProperties";
+            var cancel = Flat("Cancel", () => FinishSmartMockup(mockup, false));
+            cancel.Name = "MockupCompactCancel";
+            var apply = Ui.TextButton("Apply", () => FinishSmartMockup(mockup, true), accent: true);
+            apply.Name = "MockupCompactApply";
+            Add(props, cancel, apply);
+            toolOptionsHost.Child = row;
+            BuildObjectProperties();
+            return;
+        }
         void AddFindObject()
         {
             var find = Flat("Find object", SelectSubject);

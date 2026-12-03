@@ -19,14 +19,7 @@ mkdir -p "$WORK/$NAME"
 dotnet publish "$ROOT/src/Composa.App" -c Release -r "$RID" --self-contained true \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none \
   -p:UpdateChannel=github -o "$WORK/$NAME"
-for model in "$WORK/$NAME"/models/*.onnx; do
-  case "$(basename "$model")" in
-    efficient_sam_vits_encoder.onnx|efficient_sam_vits_decoder.onnx|vitmatte_small.onnx) ;;
-    *) echo "tarball.sh: obsolete model in published build: $model" >&2; exit 1 ;;
-  esac
-done
-test -f "$WORK/$NAME/models/efficient_sam_vits_encoder.onnx" && test -f "$WORK/$NAME/models/efficient_sam_vits_decoder.onnx"
-test -f "$WORK/$NAME/models/vitmatte_small.onnx"
+verify_bundled_models "$WORK/$NAME"
 mkdir -p "$WORK/$NAME/docs"
 cp -R "$ROOT/docs/images" "$WORK/$NAME/docs/"
 cp "$ROOT/docs/headless-card-batch.md" "$WORK/$NAME/docs/"

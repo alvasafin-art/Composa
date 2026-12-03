@@ -85,7 +85,11 @@ public static partial class DocumentRenderer
                     continue;
                 }
                 if (layer.Kind != LayerKind.Raster || layer.HasWarp || layer.HasSmartFilterMask) return false;
-                if (layer.Pixels is not { } pixels) continue;
+                if (layer.Pixels is not { } pixels)
+                {
+                    if (layer.Text != null || layer.Shape != null || layer.IsSmartObject) return false;
+                    continue;
+                }
                 if (layer.Transform.Distort != null)
                 {
                     var source = SKRect.Create(pixels.Width, pixels.Height);

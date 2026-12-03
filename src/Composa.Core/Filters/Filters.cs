@@ -296,16 +296,25 @@ public static unsafe partial class ImageFilters
                 int x0 = (int)Math.Floor(sx), y0 = (int)Math.Floor(sy);
                 if (x0 < -1 || y0 < -1 || x0 >= w || y0 >= h) continue;
                 float tx = (float)(sx - x0), ty = (float)(sy - y0);
-                for (var c = 0; c < 4; c++)
-                {
-                    float Sample(int px, int py) => px < 0 || py < 0 || px >= w || py >= h ? 0 : src[(long)py * source.RowBytes + px * 4 + c];
-                    var value = (Sample(x0, y0) * (1 - tx) + Sample(x0 + 1, y0) * tx) * (1 - ty) + (Sample(x0, y0 + 1) * (1 - tx) + Sample(x0 + 1, y0 + 1) * tx) * ty;
-                    o[c] = (byte)Math.Clamp(value + 0.5f, 0, 255);
-                }
+                SampleRgba(src, source.RowBytes, w, h, x0, y0, tx, ty, o);
                 for (var c = 0; c < 3; c++) if (o[c] > o[3]) o[c] = o[3];
             }
         });
         return result;
+    }
+
+    private static void SampleRgba(byte* source, int stride, int width, int height, int x, int y, float tx, float ty, byte* output)
+    {
+        uint zero = 0;
+        byte* Pixel(int px, int py, byte* transparent) => (uint)px < width && (uint)py < height
+            ? source + (long)py * stride + px * 4 : transparent;
+        var a = Pixel(x, y, (byte*)&zero);
+        var b = Pixel(x + 1, y, (byte*)&zero);
+        var c = Pixel(x, y + 1, (byte*)&zero);
+        var d = Pixel(x + 1, y + 1, (byte*)&zero);
+        float wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wc = (1 - tx) * ty, wd = tx * ty;
+        for (var k = 0; k < 4; k++)
+            output[k] = (byte)Math.Clamp(a[k] * wa + b[k] * wb + c[k] * wc + d[k] * wd + .5f, 0, 255);
     }
 
     // ---- Finishing filters --------------------------------------------------------------------------------------

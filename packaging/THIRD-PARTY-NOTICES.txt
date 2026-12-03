@@ -28,7 +28,7 @@ Composa uses the weights through ONNX Runtime; no upstream Python implementation
 ONNX Runtime 1.30.0, Copyright (c) Microsoft Corporation, MIT licence.
 Source: https://github.com/microsoft/onnxruntime
 
-Legacy development/test weights below are not included in release packages (U²-Net, MODNet, MobileSAM and EfficientSAM Ti).
+Local scene geometry uses MoGe-2 ViT-S Normal (MIT) for depth, normals and camera calibration. The export provenance and the MoGe, DINOv2 and utils3d licences are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM Ti. MODNet and MobileSAM remain development fixtures.
 
 models/u2netp.onnx: U²-Net lite, Copyright (c) 2020 Xuebin Qin et al., Apache-2.0.
 Source: https://github.com/xuebinqin/U-2-Net

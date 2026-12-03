@@ -4,6 +4,14 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.24] - 2026-12-04
+
+- Import files from Windows Explorer by dropping them on the canvas or opening an empty workspace. A drop over a document tab places the image in that document.
+- Add editable distance fog, scene lighting and depth blur with local depth analysis.
+- Fit Smart Mockup artwork to a photo, or choose a plane, connected faces, a cylinder or fabric. Hold Ctrl to adjust placement handles.
+- Change the viewpoint with depth-based camera controls. Restore the full transformed frame using a configured image-editing model and apply it as a separate layer.
+- Reduce rendering and brush-preview work in complex documents and use rounded rectangular controls on the new scene panels.
+
 ## [1.3.0-preview.4.studio.17.23] - 2026-11-29
 
 - Keep light and dark tones ordered in Camera Raw and retain highlight detail while adjusting Exposure. Weight Auto White Balance by opacity and show Custom after a manual change.

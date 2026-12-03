@@ -295,6 +295,7 @@ public sealed partial class MainWindow
             shownConnection == aiTasks.ConnectionState)
             RefreshAiProgress();
         else RefreshAiUi();
+        if (VisibleCamera != null) SyncCamera();
     }
 
     private void RefreshAiProgress()

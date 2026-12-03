@@ -34,6 +34,69 @@ public static unsafe class TrimapMatting
         catch { result.Dispose(); throw; }
     }
 
+    /// <summary>Infer at native resolution from an explicit scene-depth trimap.</summary>
+    internal static SKBitmap RefineDepthTrimap(SKBitmap image, SKBitmap trimap, CancellationToken cancellation)
+    {
+        if (image.Width != trimap.Width || image.Height != trimap.Height || trimap.ColorType != SKColorType.Alpha8 || !Pixels.IsSrgb8(image))
+            throw new ArgumentException("Depth matting requires matching sRGB8 and Alpha8 images.");
+        cancellation.ThrowIfCancellationRequested();
+        var result = Pixels.Clone(trimap);
+        try
+        {
+            var bounds = UnknownBounds(trimap, trimap.Info.Rect, cancellation);
+            if (bounds.IsEmpty) return result;
+            const int context = 128;
+            var region = Padded(bounds, context, image.Info.Rect);
+            if (region.Width <= WorkSide && region.Height <= WorkSide)
+            {
+                using var crop = Pixels.NewColor(region.Width, region.Height);
+                using var local = Pixels.NewMask(region.Width, region.Height);
+                using (var canvas = new SKCanvas(crop)) canvas.DrawBitmap(image, -region.Left, -region.Top);
+                CopyMask(trimap, local, region, 0, 0, cancellation);
+                using var solve = Infer(crop, local, cancellation);
+                CopyMask(solve, result, local.Info.Rect, region.Left, region.Top, cancellation);
+                Pixels.Invalidate(result);
+            }
+            else RefineDetails(image, trimap, result, cancellation, null, depthCrops: true);
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
+    private static void CopyMask(SKBitmap from, SKBitmap to, SKRectI rect, int left, int top, CancellationToken token)
+    {
+        var source = (byte*)from.GetPixels();
+        var target = (byte*)to.GetPixels();
+        for (var row = 0; row < rect.Height; row++)
+        {
+            token.ThrowIfCancellationRequested();
+            new ReadOnlySpan<byte>(source + (rect.Top + row) * from.RowBytes + rect.Left, rect.Width)
+                .CopyTo(new Span<byte>(target + (top + row) * to.RowBytes + left, rect.Width));
+        }
+    }
+
+    private static SKRectI UnknownBounds(SKBitmap trimap, SKRectI within, CancellationToken token)
+    {
+        var mask = (byte*)trimap.GetPixels();
+        var bounds = new SKRectI(within.Right, within.Bottom, within.Left, within.Top);
+        for (var y = within.Top; y < within.Bottom; y++)
+        {
+            token.ThrowIfCancellationRequested();
+            var row = new ReadOnlySpan<byte>(mask + y * trimap.RowBytes + within.Left, within.Width);
+            var first = row.IndexOf((byte)128);
+            if (first < 0) continue;
+            bounds.Left = Math.Min(bounds.Left, within.Left + first);
+            bounds.Right = Math.Max(bounds.Right, within.Left + row.LastIndexOf((byte)128) + 1);
+            bounds.Top = Math.Min(bounds.Top, y);
+            bounds.Bottom = y + 1;
+        }
+        return bounds.Left >= bounds.Right ? SKRectI.Empty : bounds;
+    }
+
+    private static SKRectI Padded(SKRectI area, int pad, SKRectI limit) => new(
+        Math.Max(limit.Left, area.Left - pad), Math.Max(limit.Top, area.Top - pad),
+        Math.Min(limit.Right, area.Right + pad), Math.Min(limit.Bottom, area.Bottom + pad));
+
     private static SKBitmap Infer(SKBitmap image, SKBitmap trimap, CancellationToken cancellation)
     {
         var (input, paddedWidth, paddedHeight) = Pack(image, trimap);
@@ -59,7 +122,8 @@ public static unsafe class TrimapMatting
         catch { coarse.Dispose(); throw; }
     }
 
-    private static void RefineDetails(SKBitmap image, SKBitmap trimap, SKBitmap result, CancellationToken cancellation, IProgress<(int Done, int Total)>? progress)
+    private static void RefineDetails(SKBitmap image, SKBitmap trimap, SKBitmap result, CancellationToken cancellation,
+        IProgress<(int Done, int Total)>? progress, bool depthCrops = false)
     {
         const int step = 512, context = 256, overlap = 64;
         var width = image.Width; var height = image.Height; var original = (byte*)trimap.GetPixels(); var stride = trimap.RowBytes;
@@ -80,7 +144,9 @@ public static unsafe class TrimapMatting
         foreach (var (core, output) in tiles)
         {
             cancellation.ThrowIfCancellationRequested(); progress?.Report((done, tiles.Count));
-            var area = new SKRectI(Math.Max(0, core.Left - context), Math.Max(0, core.Top - context), Math.Min(width, core.Right + context), Math.Min(height, core.Bottom + context));
+            var area = Padded(core, context, image.Info.Rect);
+            if (depthCrops)
+                area = Padded(UnknownBounds(trimap, output, cancellation), 128, image.Info.Rect);
             using var crop = Pixels.NewColor(area.Width, area.Height); using var local = Pixels.NewMask(area.Width, area.Height);
             using (var canvas = new SKCanvas(crop)) canvas.DrawBitmap(image, -area.Left, -area.Top);
             var data = (byte*)local.GetPixels(); var localStride = local.RowBytes;

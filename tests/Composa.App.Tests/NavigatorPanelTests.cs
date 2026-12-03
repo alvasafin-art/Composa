@@ -33,7 +33,7 @@ public class NavigatorPanelTests
         try
         {
             Pump();
-            navigator.RefreshThumbnail();
+            await navigator.RefreshThumbnail();
             var builds = navigator.ThumbnailBuilds;
             Assert.True(builds > 0);
             Border RgbRow() => channels.GetVisualDescendants().OfType<Border>().Single(row => row.Name == "ChannelRGB");
@@ -78,7 +78,7 @@ public class NavigatorPanelTests
         try
         {
             var source = session.ActiveLayer!.Pixels!; var bytes = source.Bytes; using var before = session.Flatten(); var state = session.History.CurrentId; var panel = Panel(window);
-            await UseDisplayProfile(window, profilePath); panel.RefreshThumbnail(); Assert.True(Screenshots.Save(window, "navigator-color-managed")); Assert.Equal(RgbProfile.Rgb1998, window.DisplayProfile);
+            await UseDisplayProfile(window, profilePath); await panel.RefreshThumbnail(); Assert.True(Screenshots.Save(window, "navigator-color-managed")); Assert.Equal(RgbProfile.Rgb1998, window.DisplayProfile);
             var point = Preview(panel).TranslatePoint(panel.ImageBounds.Center, window)!.Value; using var shot = SKBitmap.Decode(Path.Combine(Screenshots.Folder, "navigator-color-managed.png")); var actual = shot.GetPixel((int)point.X, (int)point.Y); var expected = RgbProfile.DisplayP3.ConvertColor(color, RgbProfile.Rgb1998);
             Assert.InRange(Math.Abs(actual.Red - expected.Red), 0, 2); Assert.InRange(Math.Abs(actual.Green - expected.Green), 0, 2); Assert.InRange(Math.Abs(actual.Blue - expected.Blue), 0, 2);
             using var after = session.Flatten(); Assert.Equal(before.Bytes, after.Bytes); Assert.Equal(bytes, source.Bytes); Assert.Equal(state, session.History.CurrentId);
@@ -87,12 +87,12 @@ public class NavigatorPanelTests
     }
 
     [AvaloniaFact]
-    public void Real_pointer_drag_preserves_the_grab_offset_and_clamps_to_the_image_without_history_or_thumbnail_work()
+    public async Task Real_pointer_drag_preserves_the_grab_offset_and_clamps_to_the_image_without_history_or_thumbnail_work()
     {
         var window = new MainWindow { Width = 1280, Height = 900 }; window.Show(); var session = Scene(); window.AddSession(session); Toggle(window);
         try
         {
-            Pump(); var panel = Panel(window); panel.RefreshThumbnail(); var view = window.Canvas; view.ZoomTo(2); view.CenterOn(new(600, 400)); Pump();
+            Pump(); var panel = Panel(window); await panel.RefreshThumbnail(); var view = window.Canvas; view.ZoomTo(2); view.CenterOn(new(600, 400)); Pump();
             var state = session.History.CurrentId; var pixels = session.ActiveLayer!.Pixels!; var bytes = pixels.Bytes; var builds = panel.ThumbnailBuilds;
             var target = Preview(panel); var box = panel.ImageBounds; var center = view.ViewportCenter;
             var at = target.TranslatePoint(panel.ViewFrame.Center + new Vector(4, 2), window)!.Value;
@@ -100,7 +100,7 @@ public class NavigatorPanelTests
             window.MouseMove(at + new Vector(20, 6), RawInputModifiers.LeftMouseButton); window.MouseUp(at + new Vector(20, 6), MouseButton.Left); Pump();
             Assert.InRange(Math.Abs(view.ViewportCenter.X - center.X - 20 * session.Document.Width / box.Width), 0, .01);
             Assert.InRange(Math.Abs(view.ViewportCenter.Y - center.Y - 6 * session.Document.Height / box.Height), 0, .01);
-            Assert.Equal(state, session.History.CurrentId); Assert.Equal(bytes, pixels.Bytes); panel.RefreshThumbnail(); Assert.Equal(builds, panel.ThumbnailBuilds);
+            Assert.Equal(state, session.History.CurrentId); Assert.Equal(bytes, pixels.Bytes); await panel.RefreshThumbnail(); Assert.Equal(builds, panel.ThumbnailBuilds);
             var edge = target.TranslatePoint(new Point(box.Right - 1, box.Bottom - 1), window)!.Value; window.MouseDown(edge, MouseButton.Left); window.MouseMove(edge + new Vector(500, 500), RawInputModifiers.LeftMouseButton); window.MouseUp(edge + new Vector(500, 500), MouseButton.Left); Pump();
             Assert.InRange(Math.Abs(view.VisibleDocumentRect.Right - session.Document.Width), 0, .01); Assert.InRange(Math.Abs(view.VisibleDocumentRect.Bottom - session.Document.Height), 0, .01);
             var frame = panel.ViewFrame; Assert.True(frame.Right <= box.Right + .01 && frame.Bottom <= box.Bottom + .01);
@@ -110,7 +110,7 @@ public class NavigatorPanelTests
     }
 
     [AvaloniaFact]
-    public void Zoom_buttons_number_wheel_keyboard_and_rulers_track_the_same_view_without_dirtying_the_document()
+    public async Task Zoom_buttons_number_wheel_keyboard_and_rulers_track_the_same_view_without_dirtying_the_document()
     {
         var window = new MainWindow { Width = 1280, Height = 900 }; window.Show(); var session = Scene(); window.AddSession(session); Toggle(window);
         try
@@ -123,7 +123,7 @@ public class NavigatorPanelTests
             view.CenterOn(new(600, 400)); var old = view.ViewportCenter; preview.Focus(); window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None); Pump(); Assert.True(view.ViewportCenter.X > old.X);
             session.View = session.View with { ShowRulers = true }; view.ViewOptionsChanged(false); Pump(); var a = view.ToDocument(new Point(CanvasView.RulerThickness, CanvasView.RulerThickness)); var rect = view.VisibleDocumentRect; Assert.InRange(Math.Abs(rect.Left - a.X), 0, .001); Assert.InRange(Math.Abs(rect.Top - a.Y), 0, .001);
             ClickButton(panel, "NavigatorFit"); Pump(); Assert.InRange(Math.Abs(view.VisibleDocumentRect.Width - session.Document.Width), 0, .001); Assert.InRange(Math.Abs(panel.ViewFrame.Width - panel.ImageBounds.Width), 0, .001);
-            panel.RefreshThumbnail(); Assert.Equal(state, session.History.CurrentId); Assert.True(Screenshots.Save(window, "navigator-fitted-rulers"));
+            await panel.RefreshThumbnail(); Assert.Equal(state, session.History.CurrentId); Assert.True(Screenshots.Save(window, "navigator-fitted-rulers"));
         }
         finally { session.MarkSaved("navigator.cmps", session.History.CurrentId); window.Close(); }
     }
@@ -135,16 +135,16 @@ public class NavigatorPanelTests
         var profilePath = Path.Combine(Path.GetTempPath(), "navigator-" + Guid.NewGuid().ToString("N") + ".icc");
         try
         {
-            Pump(); var panel = Panel(window); panel.RefreshThumbnail(); var count = panel.ThumbnailBuilds; Assert.True(count > 0);
-            first.SetVisible(first.ActiveLayer!, false); first.SetVisible(first.ActiveLayer!, true); panel.RefreshThumbnail(); Assert.Equal(count + 1, panel.ThumbnailBuilds);
-            Toggle(window); Pump(); Assert.False(window.Settings.Dock["Navigator"].Visible); first.SetVisible(first.ActiveLayer!, false); panel.RefreshThumbnail(); Assert.Equal(count + 1, panel.ThumbnailBuilds);
-            Toggle(window); Pump(); panel.RefreshThumbnail(); Assert.Equal(count + 2, panel.ThumbnailBuilds);
+            Pump(); var panel = Panel(window); await panel.RefreshThumbnail(); var count = panel.ThumbnailBuilds; Assert.True(count > 0);
+            first.SetVisible(first.ActiveLayer!, false); first.SetVisible(first.ActiveLayer!, true); await panel.RefreshThumbnail(); Assert.Equal(count + 1, panel.ThumbnailBuilds);
+            Toggle(window); Pump(); Assert.False(window.Settings.Dock["Navigator"].Visible); first.SetVisible(first.ActiveLayer!, false); await panel.RefreshThumbnail(); Assert.Equal(count + 1, panel.ThumbnailBuilds);
+            Toggle(window); Pump(); await panel.RefreshThumbnail(); Assert.Equal(count + 2, panel.ThumbnailBuilds);
             var header = window.GetVisualDescendants().OfType<Button>().Single(b => ToolTip.GetTip(b) is "Collapse Navigator"); var at = header.TranslatePoint(new Point(20, 10), window)!.Value; window.MouseDown(at, MouseButton.Left); window.MouseUp(at, MouseButton.Left); Pump(); Assert.True(window.Settings.Dock["Navigator"].Collapsed);
-            var collapsed = panel.ThumbnailBuilds; first.SetVisible(first.ActiveLayer!, true); panel.RefreshThumbnail(); Assert.Equal(collapsed, panel.ThumbnailBuilds);
-            header = window.GetVisualDescendants().OfType<Button>().Single(b => ToolTip.GetTip(b) is "Expand Navigator"); at = header.TranslatePoint(new Point(20, 10), window)!.Value; window.MouseDown(at, MouseButton.Left); window.MouseUp(at, MouseButton.Left); Pump(); panel.RefreshThumbnail();
-            var second = EditorSession.NewCanvas(300, 300, SKColors.OrangeRed); window.AddSession(second); Pump(); panel.RefreshThumbnail(); Assert.Same(second, panel.Session); Assert.InRange(Math.Abs(panel.ImageBounds.Width - panel.ImageBounds.Height), 0, .001);
-            await UseDisplayProfile(window, profilePath); panel.RefreshThumbnail(); Assert.Equal(RgbProfile.Rgb1998, panel.DisplayProfile);
-            typeof(MainWindow).GetMethod("SetSession", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, [first]); Pump(); panel.RefreshThumbnail(); Assert.Same(first, panel.Session); Assert.Equal(RgbProfile.DisplayP3, first.Document.Profile);
+            var collapsed = panel.ThumbnailBuilds; first.SetVisible(first.ActiveLayer!, true); await panel.RefreshThumbnail(); Assert.Equal(collapsed, panel.ThumbnailBuilds);
+            header = window.GetVisualDescendants().OfType<Button>().Single(b => ToolTip.GetTip(b) is "Expand Navigator"); at = header.TranslatePoint(new Point(20, 10), window)!.Value; window.MouseDown(at, MouseButton.Left); window.MouseUp(at, MouseButton.Left); Pump(); await panel.RefreshThumbnail();
+            var second = EditorSession.NewCanvas(300, 300, SKColors.OrangeRed); window.AddSession(second); Pump(); await panel.RefreshThumbnail(); Assert.Same(second, panel.Session); Assert.InRange(Math.Abs(panel.ImageBounds.Width - panel.ImageBounds.Height), 0, .001);
+            await UseDisplayProfile(window, profilePath); await panel.RefreshThumbnail(); Assert.Equal(RgbProfile.Rgb1998, panel.DisplayProfile);
+            typeof(MainWindow).GetMethod("SetSession", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, [first]); Pump(); await panel.RefreshThumbnail(); Assert.Same(first, panel.Session); Assert.Equal(RgbProfile.DisplayP3, first.Document.Profile);
             Assert.True(Screenshots.Save(window, "navigator-display-profile"));
         }
         finally { foreach (var session in window.Sessions) session.MarkSaved("navigator.cmps", session.History.CurrentId); window.Close(); File.Delete(profilePath); }

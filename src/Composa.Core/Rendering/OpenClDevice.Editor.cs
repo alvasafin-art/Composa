@@ -176,19 +176,39 @@ internal sealed unsafe partial class OpenClDevice
             }
         }
 
+        float4 color_at(__global const uchar* src, int at, int fp)
+        {
+            if (fp) return ((__global const float4*)src)[at];
+            return convert_float4(((__global const uchar4*)src)[at]);
+        }
+
         __kernel void composite_normal(__global const uchar* source, __global uchar* destination,
                                        int width, int stride, int x, int y, int float_pixels,
-                                       int source_stride, int source_x, int source_y)
+                                       int source_stride, int source_x, int source_y, int sw, int sh,
+                                       float step_size, float first_x, float first_y)
         {
             int i = get_global_id(0);
             int d = (y + i / width) * stride + x + i % width;
-            int s_at = (source_y + i / width) * source_stride + source_x + i % width;
+            float px = clamp(first_x + (i % width) * step_size, 0.0f, (float)(sw - 1));
+            float py = clamp(first_y + (i / width) * step_size, 0.0f, (float)(sh - 1));
+            int origin = source_y * source_stride + source_x;
+            float4 sampled;
+            if (step_size <= 1.0f) {
+                sampled = color_at(source, origin + (int)floor(py+.5f)*source_stride + (int)floor(px+.5f), float_pixels);
+            } else {
+                int x0 = (int)px, y0 = (int)py, x1 = min(x0+1, sw-1), y1 = min(y0+1, sh-1);
+                float4 a = mix(color_at(source, origin+y0*source_stride+x0, float_pixels),
+                               color_at(source, origin+y0*source_stride+x1, float_pixels), px-x0);
+                float4 b = mix(color_at(source, origin+y1*source_stride+x0, float_pixels),
+                               color_at(source, origin+y1*source_stride+x1, float_pixels), px-x0);
+                sampled = mix(a, b, py-y0);
+            }
             if (float_pixels) {
-                float4 s = ((__global const float4*)source)[s_at];
+                float4 s = sampled;
                 __global float4* out = (__global float4*)destination;
                 out[d] = s + out[d] * (1.0f - s.w);
             } else {
-                uint4 s = convert_uint4(((__global const uchar4*)source)[s_at]);
+                uint4 s = convert_uint4_sat_rte(sampled);
                 __global uchar4* out = (__global uchar4*)destination;
                 uint4 b = convert_uint4(out[d]);
                 out[d] = convert_uchar4_sat(s + (b * (255 - s.w) + 127) / 255);

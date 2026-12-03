@@ -148,6 +148,7 @@ public static partial class AiDialogs
         var resetContext = Ui.TextButton("Reset to factory default", () => contextPercent.Value = AutomaticAiMask.DefaultContextPercent);
         resetContext.VerticalAlignment = VerticalAlignment.Center;
         var taskDrafts = new Dictionary<string, string>(settings.AiTaskEngineIds);
+        var cameraRepairModelKey = settings.SceneCameraRepairModelKey;
         var url = new TextBox { Text = settings.ComfyServerUrl };
         var imageConnection = new ImageConnectionFields(settings, service, url, lifetime.Token, firstRun);
         var timeout = Ui.Number(settings.ComfyConnectionTimeoutSeconds, 1, 120, _ => { }, 1, "0", double.NaN);
@@ -1270,6 +1271,26 @@ public static partial class AiDialogs
                 operationTable.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
             }
 
+            var repairOptions = OperationChoices(AiTaskKind.ImageEdit, OperationDefault(AiTaskKind.ImageEdit))
+                .Where(choice => choice.Available).ToArray();
+            var repairLabels = new[] { Locale.T("Use the image editing default model") }.Concat(repairOptions.Select(choice =>
+                $"{Locale.T(choice.Name)} · {Locale.T(choice.ConnectionLabel)}")).ToList();
+            var selectedRepair = Array.FindIndex(repairOptions, choice => choice.SelectionKey == cameraRepairModelKey) + 1;
+            if (selectedRepair == 0 && cameraRepairModelKey != null)
+            {
+                selectedRepair = repairLabels.Count;
+                repairLabels.Add(Locale.T("Saved model is unavailable"));
+            }
+            var repairPicker = new ComboBox { Name = "DefaultModelCameraRestore", ItemsSource = repairLabels, SelectedIndex = selectedRepair };
+            repairPicker.SelectionChanged += (_, _) =>
+            {
+                if (repairPicker.SelectedIndex == 0) cameraRepairModelKey = null;
+                else if (repairPicker.SelectedIndex > 0 && repairPicker.SelectedIndex <= repairOptions.Length)
+                    cameraRepairModelKey = repairOptions[repairPicker.SelectedIndex - 1].SelectionKey;
+            };
+            SetupInput(repairPicker);
+            operationTable.Children.Add(InsetRow(SetupField("Restore Viewpoint with AI", repairPicker), Palette.PanelRaised, vertical: 12));
+
             Border OperationRow(Control content, Action open, bool expanded = false, bool enabled = true)
             {
                 var row = RowButton(content, open);
@@ -1641,6 +1662,7 @@ public static partial class AiDialogs
         settings.AiModelRoutes = routeDrafts;
         settings.RegionModes = regionModes;
         settings.AiTaskEngineIds = taskDrafts;
+        settings.SceneCameraRepairModelKey = cameraRepairModelKey;
         settings.UseSelectionGpu = selectionGpu.IsChecked == true;
         Composa.Vision.ModelRunner.PreferGpu = settings.UseSelectionGpu;
         settings.UseRasterFilterGpu = rasterGpu.IsChecked == true;

@@ -123,22 +123,42 @@ public sealed partial class CanvasView
         if (scene == null) return null;
 
         var target = new SKRect((float)(left / scaling), (float)(top / scaling), (float)(right / scaling), (float)(bottom / scaling));
-        return new AcceleratedViewport(scene, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul, ViewportSrgb), target);
+        return new AcceleratedViewport(viewportSurface, scene, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul, ViewportSrgb), target);
     }
 
-    private sealed class AcceleratedViewport(DocumentRenderer.ViewportScene scene, SKImageInfo info, SKRect target)
+    private ViewportSurface viewportSurface = new();
+
+    // Accessed only during playback on the composition thread. Recorded operations share this slot.
+    private sealed class ViewportSurface
+    {
+        private SKSurface? surface;
+        private SKImageInfo format;
+        private GRContext? owner;
+        internal bool Hardware { get; private set; }
+
+        internal SKSurface? Get(SKImageInfo info, GRContext? context)
+        {
+            if (context?.IsAbandoned == true) context = null;
+            if (surface != null && format == info && ReferenceEquals(context, owner)) return surface;
+            surface?.Dispose();
+            owner = context;
+            format = info;
+            surface = context == null ? null : SKSurface.Create(context, true, info);
+            Hardware = surface != null;
+            return surface ??= SKSurface.Create(info);
+        }
+    }
+
+    private sealed class AcceleratedViewport(ViewportSurface cache, DocumentRenderer.ViewportScene scene, SKImageInfo info, SKRect target)
     {
         public bool Draw(SKCanvas destination, GRContext? graphics, SKRect page)
         {
 #if CANVAS_PERFORMANCE
             var allocating = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            using var texture = graphics is { IsAbandoned: false } ? SKSurface.Create(graphics, true, info) : null;
-            // The rendering backend can change between recording and playing back an operation.
-            using var raster = texture == null ? SKSurface.Create(info) : null;
-            if ((texture ?? raster) is not { } surface) return false;
+            if (cache.Get(info, graphics) is not { } surface) return false;
 #if CANVAS_PERFORMANCE
-            CanvasPerformanceTrace.StageCompleted(texture == null ? "Skia raster viewport surface" : "Skia texture viewport surface", allocating);
+            CanvasPerformanceTrace.StageCompleted(!cache.Hardware ? "Skia raster viewport surface" : "Skia texture viewport surface", allocating);
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
             surface.Canvas.Clear(SKColors.Transparent);
@@ -149,9 +169,9 @@ public sealed partial class CanvasView
             destination.DrawImage(image, target, new SKSamplingOptions(SKFilterMode.Linear));
             destination.Restore();
 #if CANVAS_PERFORMANCE
-            if (texture != null) CanvasPerformanceTrace.StageCompleted("GPU texture viewport", started);
+            if (cache.Hardware) CanvasPerformanceTrace.StageCompleted("GPU texture viewport", started);
 #endif
-            return texture != null;
+            return cache.Hardware;
         }
     }
 }

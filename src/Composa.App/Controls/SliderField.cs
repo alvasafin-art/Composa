@@ -50,6 +50,7 @@ public sealed class SliderField : Control
 
     /// <summary>Raised for every value the user sets, already rounded to <paramref name="step"/> and clamped.</summary>
     public event Action<double>? Changed;
+    internal event Action<bool>? ScrubStateChanged;
 
     public SliderField(string label, double value, double min, double max, double step = 1, string format = "0")
     {
@@ -66,6 +67,11 @@ public sealed class SliderField : Control
     }
 
     public string Label => label;
+    internal bool ThinTrack { get; set; }
+    internal string Unit { get; set; } = "";
+    private const double NumberWidth = 57;
+    private double TrackLeft => Math.Min(116, Bounds.Width * .46);
+    private double TrackRight => Math.Max(TrackLeft + 1, Bounds.Width - NumberWidth - 8);
 
     private Control? labelIcon;
     internal void UseIcon(Icons.Icon icon)
@@ -167,7 +173,7 @@ public sealed class SliderField : Control
         }
         Row(0, "Change", "Drag left or right");
         Row(1, "Fine steps", "Hold Alt while dragging");
-        Row(2, "Exact value", "Double-click to type");
+        Row(2, "Exact value", ThinTrack ? "Click the value to type" : "Double-click to type");
         Row(3, $"Step by {unit}", "Arrow keys or scroll wheel");
         if (reset != null) Row(4, "Reset", "Double-click, then Reset");
         return grid;
@@ -184,7 +190,7 @@ public sealed class SliderField : Control
     protected override Size ArrangeOverride(Size finalSize)
     {
         // The Reset button takes the left of the box while it shows; the editor has the rest.
-        var left = IsResetVisible ? ResetWidth + ResetMargin * 2 : 0;
+        var left = ThinTrack ? Math.Max(0, finalSize.Width - NumberWidth) : IsResetVisible ? ResetWidth + ResetMargin * 2 : 0;
         resetButton?.Arrange(new Rect(ResetMargin, ResetMargin, ResetWidth, Math.Max(0, finalSize.Height - ResetMargin * 2)));
         labelIcon?.Arrange(new Rect(8, (finalSize.Height - 16) / 2, 16, 16));
         editor?.Arrange(new Rect(left, 0, Math.Max(0, finalSize.Width - left), finalSize.Height));
@@ -201,6 +207,7 @@ public sealed class SliderField : Control
 
     public override void Render(DrawingContext context)
     {
+        if (ThinTrack) { RenderThinTrack(context); return; }
         var bounds = new Rect(Bounds.Size);
         var radius = 4.0;
         var outline = bounds.Deflate(0.5);
@@ -249,6 +256,31 @@ public sealed class SliderField : Control
             context.DrawRectangle(null, dragging || editing || IsFocused ? FocusPen : HoverPen, outline, radius, radius);
     }
 
+    private void RenderThinTrack(DrawingContext context)
+    {
+        var middle = Bounds.Height / 2;
+        var span = TrackRight - TrackLeft;
+        double X(double n) => TrackLeft + span * Math.Clamp((n - min) / Math.Max(max - min, double.Epsilon), 0, 1);
+        var x = X(value);
+        var origin = min < 0 && max > 0 ? X(0) : TrackLeft;
+        using var opacity = context.PushOpacity(IsEnabled ? 1 : .45);
+        context.DrawRectangle(Palette.Edge, null, new Rect(TrackLeft, middle - 1, span, 2), 1, 1);
+        context.DrawRectangle(Palette.Foreground, null, new Rect(Math.Min(x, origin), middle - 1, Math.Abs(x - origin), 2), 1, 1);
+        context.DrawEllipse(Palette.Foreground, null, new Point(x, middle), 5, 5);
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var labelText = new FormattedText(Locale.T(label), culture, FlowDirection.LeftToRight, new Typeface(TextElement.GetFontFamily(this)), 11, Palette.Secondary)
+        {
+            MaxTextWidth = Math.Max(1, TrackLeft - 8)
+        };
+        context.DrawText(labelText, new Point(0, middle - labelText.Height / 2));
+        if (!editing)
+        {
+            var number = new FormattedText(Text + Unit, culture, FlowDirection.LeftToRight, new Typeface("monospace"), 12, Palette.Foreground);
+            context.DrawText(number, new Point(Bounds.Width - number.Width - 2, middle - number.Height / 2));
+        }
+        if (IsFocused && !editing) context.DrawRectangle(null, FocusPen, new Rect(Bounds.Size).Deflate(1), 4, 4);
+    }
+
     protected override void OnPointerEntered(PointerEventArgs e) { base.OnPointerEntered(e); hovered = true; InvalidateVisual(); }
     protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); hovered = false; InvalidateVisual(); }
 
@@ -258,6 +290,7 @@ public sealed class SliderField : Control
     {
         base.OnPointerPressed(e);
         if (editing || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (ThinTrack && e.GetPosition(this).X >= Bounds.Width - NumberWidth) { BeginEdit(); e.Handled = true; return; }
         // Avalonia counts a press soon after another at the same spot as a double-click even when the first one dragged;
         // two quick drags in a row must stay drags, so only a press after a plain click opens the editor.
         if (e.ClickCount >= 2 && !lastPressDragged) { BeginEdit(); e.Handled = true; return; }
@@ -270,6 +303,13 @@ public sealed class SliderField : Control
         pressed = true;
         dragging = false;
         e.Pointer.Capture(this);
+        if (ThinTrack && pressAt.X >= TrackLeft && pressAt.X <= TrackRight)
+        {
+            dragging = true;
+            ScrubStateChanged?.Invoke(true);
+            SetFromUser(min + (max - min) * (pressAt.X - TrackLeft) / (TrackRight - TrackLeft));
+            dragStart = value;
+        }
         e.Handled = true;
     }
 
@@ -286,11 +326,12 @@ public sealed class SliderField : Control
         {
             if (Math.Abs(position.X - pressAt.X) < DragThreshold) return false;
             dragging = true;
+            ScrubStateChanged?.Invoke(true);
             lastX = pressAt.X;
             InvalidateVisual();
         }
         var logarithmic = Logarithmic && min > 0 && max > min;
-        var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : max - min) / Math.Max(1, Bounds.Width));
+        var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : max - min) / Math.Max(1, ThinTrack ? TrackRight - TrackLeft : Bounds.Width));
         var scale = modifiers.HasFlag(KeyModifiers.Alt) ? FineScale : 1;
         dragTravel += (position.X - lastX) * unitsPerPixel * scale;
         lastX = position.X;
@@ -319,7 +360,12 @@ public sealed class SliderField : Control
         if (!pressed) return;
         pressed = false;
         lastPressDragged = dragging;
-        if (dragging) { dragging = false; InvalidateVisual(); }
+        if (dragging)
+        {
+            dragging = false;
+            ScrubStateChanged?.Invoke(false);
+            InvalidateVisual();
+        }
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)

@@ -5,7 +5,8 @@ using SkiaSharp;
 
 namespace Composa.Rendering;
 
-internal readonly record struct GpuCompositeLayer(SKBitmap Pixels, SKRectI Sample, SKPointI Destination);
+internal readonly record struct GpuCompositeLayer(SKBitmap Pixels, SKRectI Sample, SKPointI Destination,
+    SKSizeI Target = default, SKPoint FirstSource = default, float Step = 1);
 
 internal sealed unsafe partial class OpenClDevice
 {
@@ -17,6 +18,7 @@ internal sealed unsafe partial class OpenClDevice
     private ulong compositeInputBytes;
     private int uploadGeneration;
     private bool warmingComposite;
+    private DeviceBuffer compositeResult, compositeInput;
     private void* compositeReadback;
     private nuint compositeReadbackBytes;
 
@@ -55,9 +57,9 @@ internal sealed unsafe partial class OpenClDevice
                     return false;
                 }
             }
-            result = Buffer((nuint)bytes, 0);
+            result = Reserve(ref compositeResult, (nuint)bytes);
             var first = layers[0];
-            var fullFirstLayer = uploads != null && first.Destination == SKPointI.Empty
+            var fullFirstLayer = first.Step == 1 && first.FirstSource == SKPoint.Empty && uploads != null && first.Destination == SKPointI.Empty
                 && first.Sample.Width == area.Width && first.Sample.Height == area.Height;
             if (fullFirstLayer) CopyCompositeInput(result, uploads![0], first, destination.BytesPerPixel);
             else Zero(result, (nuint)bytes);
@@ -70,16 +72,20 @@ internal sealed unsafe partial class OpenClDevice
                 var upload = uploads?[i];
                 if (upload == null)
                 {
-                    if (input == 0) input = Buffer((nuint)bytes, 0);
+                    input = Reserve(ref compositeInput, (nuint)layer.Sample.Width * (nuint)layer.Sample.Height * (nuint)destination.BytesPerPixel);
                     WriteRows(input, layer.Pixels, layer.Sample);
                 }
                 Arg(composite, 0, upload?.Buffer ?? input);
-                Arg(composite, 2, layer.Sample.Width);
+                var width = layer.Target.IsEmpty ? layer.Sample.Width : layer.Target.Width;
+                var height = layer.Target.IsEmpty ? layer.Sample.Height : layer.Target.Height;
+                Arg(composite, 2, width);
                 Arg(composite, 4, layer.Destination.X); Arg(composite, 5, layer.Destination.Y);
                 Arg(composite, 7, upload?.Rect.Width ?? layer.Sample.Width);
                 Arg(composite, 8, upload == null ? 0 : layer.Sample.Left - upload.Rect.Left);
                 Arg(composite, 9, upload == null ? 0 : layer.Sample.Top - upload.Rect.Top);
-                Dispatch(composite, (nuint)layer.Sample.Width * (nuint)layer.Sample.Height);
+                Arg(composite, 10, layer.Sample.Width); Arg(composite, 11, layer.Sample.Height);
+                Arg(composite, 12, layer.Step); Arg(composite, 13, layer.FirstSource.X); Arg(composite, 14, layer.FirstSource.Y);
+                Dispatch(composite, (nuint)width * (nuint)height);
             }
             ReadComposite(result, destination, area, (nuint)bytes);
             return true;
@@ -87,10 +93,8 @@ internal sealed unsafe partial class OpenClDevice
         catch (InvalidOperationException error)
         {
             Trace.WriteLine($"OpenCL compositor fell back to CPU: {error.Message}");
-            Release("clReleaseMemObject", input);
-            Release("clReleaseMemObject", result);
-            input = result = 0;
-            Dispose();
+            ClearCompositeInputs();
+            if (error is ClFailure { Fatal: true }) Dispose();
             return false;
         }
         catch (OutOfMemoryException)
@@ -100,8 +104,6 @@ internal sealed unsafe partial class OpenClDevice
         }
         finally
         {
-            Release("clReleaseMemObject", input);
-            Release("clReleaseMemObject", result);
             Monitor.Exit(gate);
         }
     }
@@ -161,7 +163,7 @@ internal sealed unsafe partial class OpenClDevice
                 catch (InvalidOperationException error)
                 {
                     Trace.WriteLine($"OpenCL compositor cache unavailable: {error.Message}");
-                    Dispose();
+                    if (error is ClFailure { Fatal: true }) Dispose();
                 }
                 finally { warmingComposite = false; }
             }
@@ -199,6 +201,8 @@ internal sealed unsafe partial class OpenClDevice
     {
         lock (gate)
         {
+            Clear(ref compositeResult);
+            Clear(ref compositeInput);
             uploadGeneration++;
             for (var i = compositeInputs.Count - 1; i >= 0; i--) RemoveUpload(i);
             NativeMemory.Free(compositeReadback);

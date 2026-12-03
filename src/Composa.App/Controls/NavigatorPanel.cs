@@ -23,6 +23,8 @@ public sealed class NavigatorPanel : UserControl
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
     private EditorSession? session;
     private bool attached, dirty = true;
+    private Task? refresh;
+    private SKBitmap? sample;
     private RgbProfile displayProfile = RgbProfile.Srgb;
     internal int ThumbnailBuilds { get; private set; }
 
@@ -40,10 +42,10 @@ public sealed class NavigatorPanel : UserControl
             // Keep the queued refresh until the gesture releases the canvas.
             if (IsEffectivelyVisible && (canvas.IsDragging || canvas.IsNavigating || session?.IsStroking == true || session?.Transform != null)) return;
             timer.Stop();
-            RefreshThumbnail();
+            _ = RefreshThumbnail();
         };
         AttachedToVisualTree += (_, _) => { attached = true; Subscribe(); canvas.ViewChanged += ViewChanged; ViewChanged(); QueueRefresh(); };
-        DetachedFromVisualTree += (_, _) => { attached = false; Unsubscribe(); canvas.ViewChanged -= ViewChanged; timer.Stop(); preview.Clear(); dirty = true; };
+        DetachedFromVisualTree += (_, _) => { attached = false; Unsubscribe(); canvas.ViewChanged -= ViewChanged; timer.Stop(); preview.Clear(); dirty = true; if (refresh == null) ReleaseSample(); };
     }
 
     public EditorSession? Session
@@ -66,15 +68,53 @@ public sealed class NavigatorPanel : UserControl
     private void ViewChanged()
     { zoom.Value = canvas.Zoom * 100; zoom.IsEnabled = session != null; preview.InvalidateVisual(); QueueRefresh(); }
 
-    internal void RefreshThumbnail()
+    internal async Task RefreshThumbnail()
     {
-        if (!attached || !IsEffectivelyVisible || !dirty) return;
+        if (refresh != null) await refresh;
+        if (refresh != null || !attached || !IsEffectivelyVisible || !dirty) return;
         if (session == null) { preview.Clear(); dirty = false; return; }
-        // Always render straight from the layers, never allocate a document-sized Composite for a thumbnail.
-        var document = session.Document; var scale = Math.Min(1, 384d / Math.Max(document.Width, document.Height));
-        using var sample = Pixels.NewWorkingColor(Math.Max(1, (int)Math.Ceiling(document.Width * scale)), Math.Max(1, (int)Math.Ceiling(document.Height * scale)), ColorDepth.Eight, displayProfile);
-        session.RenderView(sample, new(0, 0, sample.Width, sample.Height), new RenderView((float)scale, SKPoint.Empty));
-        preview.SetImage(Ui.ToAvaloniaBitmap(sample, 384, displayProfile), document.Width * scale / sample.Width, document.Height * scale / sample.Height); ThumbnailBuilds++; dirty = false;
+        if (session.IsInteracting || session.IsStroking || canvas.IsDragging) { QueueRefresh(); return; }
+        var owner = session;
+        var snapshot = owner.CaptureNavigatorView();
+        var profile = displayProfile;
+        var scale = Math.Min(1, 384d / Math.Max(snapshot.Document.Width, snapshot.Document.Height));
+        var width = Math.Max(1, (int)Math.Ceiling(snapshot.Document.Width * scale));
+        var height = Math.Max(1, (int)Math.Ceiling(snapshot.Document.Height * scale));
+        dirty = false;
+        refresh = Build();
+        try { await refresh; }
+        finally { refresh = null; if (!attached) ReleaseSample(); QueueRefresh(); }
+
+        async Task Build()
+        {
+            try
+            {
+                var image = await Task.Run(() =>
+                {
+                    if (sample == null || sample.Width != width || sample.Height != height || !Pixels.ProfileOf(sample).Equals(profile))
+                    {
+                        sample?.Dispose();
+                        sample = Pixels.NewWorkingColor(width, height, ColorDepth.Eight, profile);
+                    }
+                    snapshot.RenderView(sample, sample.Info.Rect, new RenderView((float)scale, SKPoint.Empty));
+                    Pixels.Invalidate(sample);
+                    return Ui.ToAvaloniaBitmap(sample, 384, profile);
+                });
+                if (!dirty && attached && IsEffectivelyVisible && session == owner && displayProfile.Equals(profile))
+                {
+                    preview.SetImage(image, snapshot.Document.Width * scale / width, snapshot.Document.Height * scale / height);
+                    ThumbnailBuilds++;
+                }
+                else image.Dispose();
+            }
+            catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
+        }
+    }
+
+    private void ReleaseSample()
+    {
+        sample?.Dispose();
+        sample = null;
     }
 
     internal Rect ImageBounds => preview.ImageBounds;

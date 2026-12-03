@@ -208,7 +208,35 @@ internal sealed unsafe partial class OpenClDevice : IDisposable
     }
 
     private nint Api(string symbol) => NativeLibrary.GetExport(library, symbol);
-    private static void Check(int code) { if (code != 0) throw new InvalidOperationException($"OpenCL call failed ({code})."); }
+    private sealed class ClFailure(int code) : InvalidOperationException($"OpenCL call failed ({code}).")
+    {
+        public bool Fatal => code is -2 or -6 or -34;
+    }
+
+    private static void Check(int code) { if (code != 0) throw new ClFailure(code); }
+
+    private struct DeviceBuffer { public nint Handle; public nuint Capacity; }
+
+    private nint Reserve(ref DeviceBuffer buffer, nuint bytes)
+    {
+        if (bytes <= buffer.Capacity) return buffer.Handle;
+        Clear(ref buffer);
+        var capacity = (bytes + 65535) & ~(nuint)65535;
+        if (capacity > maxAllocation) capacity = bytes;
+        buffer.Handle = Buffer(capacity, 0);
+        buffer.Capacity = capacity;
+        return buffer.Handle;
+    }
+
+    private void Clear(ref DeviceBuffer buffer)
+    {
+        Release("clReleaseMemObject", buffer.Handle);
+        buffer = default;
+    }
+
+    private void WriteBuffer(nint buffer, nuint bytes, nint source) =>
+        Check(((delegate* unmanaged<nint, nint, uint, nuint, nuint, nint, uint, nint*, nint*, int>)Api("clEnqueueWriteBuffer"))
+            (queue, buffer, 1, 0, bytes, source, 0, null, null));
 
     private void Release(string symbol, nint value)
     {
@@ -222,6 +250,7 @@ internal sealed unsafe partial class OpenClDevice : IDisposable
             if (disposed) return;
             disposed = true;
             if (queue != 0) ((delegate* unmanaged<nint, int>)Api("clFinish"))(queue);
+            ClearPaintBuffers();
             ClearCompositeInputs();
             Release("clReleaseKernel", paint);
             Release("clReleaseKernel", brushCoverage);

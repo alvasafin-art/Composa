@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Buffers;
 using Composa.Rendering;
 using SkiaSharp;
 
@@ -6,8 +8,8 @@ namespace Composa.Filters;
 /// <summary>
 /// The Camera Raw Filter's pixel pipeline on premultiplied RGBA, in this order: calibration, white balance and the
 /// Light and Color sliders, the curve, the color mixer and grading, the Effects (texture, clarity, dehaze, glow,
-/// vignette, grain), optics, then detail (noise reduction and sharpening). Every stage reads straight color and writes
-/// premultiplied bytes back, as the macOS app's does. <c>scale</c> is picture pixels per layer pixel, so radii given
+/// vignette, grain), optics, then detail (noise reduction and sharpening). Local stages share straight color until a spatial stage or the output
+/// requires premultiplied pixels. <c>scale</c> is picture pixels per layer pixel, so radii given
 /// in layer pixels land the same on a reduced preview.
 /// </summary>
 public static unsafe class CameraRawPixels
@@ -18,30 +20,112 @@ public static unsafe class CameraRawPixels
         var result = Pixels.Clone(source);
         var s = settings.Normalized();
         if (s.IsIdentity) return result;
+        var floating = result.ColorType == SKColorType.RgbaF32;
+        if (scale <= 0) scale = 1;
+        try
+        {
+            ApplyLocal(result, s, scale, seed);
+            if (s.Optics.Adjusts) Optics(result, s.Optics, scale);
+            if (s.Detail.Adjusts) Detail((byte*)result.GetPixels(), result.Width, result.Height, result.RowBytes, s.Detail, scale, floating);
+            Pixels.Invalidate(result);
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
+    private static void ApplyLocal(SKBitmap result, CameraRawSettings s, double scale, uint seed)
+    {
         int width = result.Width, height = result.Height, stride = result.RowBytes;
         var floating = result.ColorType == SKColorType.RgbaF32;
         var pixels = (byte*)result.GetPixels();
-        if (scale <= 0) scale = 1;
-        if (s.Calibration.Adjusts) Calibration(pixels, width, height, stride, s.Calibration, floating);
-        if (s.AdjustsLight || s.AdjustsColor)
+        var gains = s.Gains;
+        FloatPixelOp? calibration = s.Calibration.Adjusts ? Calibration(s.Calibration) : null;
+        FloatPixelOp? basic = s.AdjustsLight || s.AdjustsColor ? Basic(gains.Red, gains.Green, gains.Blue, s.Exposure,
+            s.Contrast, s.Highlights, s.Shadows, s.Whites, s.Blacks, s.Vibrance, s.Saturation, Pixels.ProfileOf(result).Transfer) : null;
+        FloatPixelOp? curve = s.Curve.Adjusts || s.Mixer.Adjusts || s.Grading.Adjusts ? CurveColor(s.Curve, s.Mixer, s.Grading) : null;
+        // Local contrast and glow sample the graded image. Materialize that dependency only when needed.
+        var spatial = s.Texture != 0 || s.Clarity != 0 || s.Glow > 0;
+        if (spatial && (calibration != null || basic != null || curve != null))
         {
-            var gains = s.Gains;
-            Basic(pixels, width, height, stride, gains.Red, gains.Green, gains.Blue, s.Exposure, s.Contrast, s.Highlights, s.Shadows, s.Whites, s.Blacks, s.Vibrance, s.Saturation, floating, Pixels.ProfileOf(source).Transfer);
+            RunLocal(calibration, basic, curve, null, null);
+            calibration = basic = curve = null;
         }
-        if (s.Curve.Adjusts || s.Mixer.Adjusts || s.Grading.Adjusts) CurveColor(pixels, width, height, stride, s.Curve, s.Mixer, s.Grading, floating);
-        if (s.Texture != 0 || s.Clarity != 0 || s.Dehaze != 0 || s.Glow > 0 || s.VignetteAmount != 0)
-            Effects(pixels, width, height, stride, s.Texture, s.Clarity, s.Dehaze, s.Glow, s.GlowStyle, s.GlowRange, s.GlowSpread, s.GlowWarmth,
-                s.VignetteAmount, s.VignetteMidpoint, s.VignetteRoundness, s.VignetteFeather, s.VignetteHighlights, s.VignetteStyle, scale, floating);
+        using var planes = new PlanePool();
+        var effects = spatial || s.Dehaze != 0 || s.VignetteAmount != 0
+            ? Effects(planes, pixels, width, height, stride, floating, s.Texture, s.Clarity, s.Dehaze, s.Glow, s.GlowStyle, s.GlowRange,
+                s.GlowSpread, s.GlowWarmth, s.VignetteAmount, s.VignetteMidpoint, s.VignetteRoundness, s.VignetteFeather,
+                s.VignetteHighlights, s.VignetteStyle, scale) : null;
+        FloatPixelOp? grain = null;
         if (s.GrainAmount > 0)
         {
-            // The Grain adjustment's own field, at Camera Raw's size scale, fixed to the layer by the seed.
-            var grain = new GrainAdjustment { Amount = s.GrainAmount, Size = s.GrainKernelSize, Roughness = s.GrainRoughness, Seed = seed };
-            grain.Apply(result, new SKRectI(0, 0, width, height), 0, 0, 1 / scale);
+            var settingsGrain = new GrainAdjustment { Amount = s.GrainAmount, Size = s.GrainKernelSize, Roughness = s.GrainRoughness, Seed = seed };
+            var step = 1 / scale;
+            if (step > 1.01) settingsGrain = settingsGrain with { Amount = settingsGrain.Amount * Math.Min(1, Math.Max(settingsGrain.Size, 1) / step) };
+            var pattern = PreviewGrain(settingsGrain, width, height, step);
+            if (floating)
+                grain = HighPrecisionAdjustment.Grain(settingsGrain, pattern);
+            else
+            {
+                var op = settingsGrain.ByteOp(pattern);
+                grain = (ref double r, ref double g, ref double b, int x, int y) =>
+                {
+                    int red = (int)Math.Round(r * 255), green = (int)Math.Round(g * 255), blue = (int)Math.Round(b * 255);
+                    op(ref red, ref green, ref blue, x, y);
+                    r = red / 255d; g = green / 255d; b = blue / 255d;
+                };
+            }
         }
-        if (s.Optics.Adjusts) Optics(result, s.Optics, scale);
-        if (s.Detail.Adjusts) Detail(pixels, width, height, stride, s.Detail, scale, floating);
-        Pixels.Invalidate(result);
-        return result;
+        if (calibration != null || basic != null || curve != null || effects != null || grain != null)
+            RunLocal(calibration, basic, curve, effects, grain);
+
+        void RunLocal(FloatPixelOp? first, FloatPixelOp? second, FloatPixelOp? third, FloatPixelOp? fourth, FloatPixelOp? noise)
+        {
+            ForRows(height, [MethodImpl(MethodImplOptions.AggressiveOptimization)] (int y) =>
+            {
+                var row = pixels + (long)y * stride;
+                for (var x = 0; x < width; x++)
+                {
+                    var p = row + x * (floating ? 16 : 4);
+                    if (Alpha(p, floating) == 0) continue;
+                    Read(p, floating, out var r, out var g, out var b);
+                    first?.Invoke(ref r, ref g, ref b, x, y);
+                    second?.Invoke(ref r, ref g, ref b, x, y);
+                    third?.Invoke(ref r, ref g, ref b, x, y);
+                    fourth?.Invoke(ref r, ref g, ref b, x, y);
+                    noise?.Invoke(ref r, ref g, ref b, x, y);
+                    Write(p, r, g, b, floating);
+                }
+            });
+        }
+    }
+
+    private sealed record GrainPattern(int Width, int Height, double Step, double Size, double Roughness, uint Seed, float[] Samples);
+    private static GrainPattern? lastGrain;
+
+    // Camera Raw sliders often change the grade or grain amount while the photographic grain
+    // stays anchored to the same coordinates. Its field is independent of document pixels.
+    private static Func<int, int, float> PreviewGrain(GrainAdjustment settings, int width, int height, double step)
+    {
+        var field = Volatile.Read(ref lastGrain);
+        if (field == null || field.Width != width || field.Height != height || field.Seed != settings.Seed ||
+            field.Size != settings.Size || field.Roughness != settings.Roughness || field.Step != step)
+        {
+            var sample = settings.NoiseSampler();
+            if ((long)width * height > 4 * 1024 * 1024)
+                return (x, y) => sample((int)Math.Floor(x * step), (int)Math.Floor(y * step));
+            var values = new float[checked(width * height)];
+            Parallel.For(0, height, y =>
+            {
+                var row = y * width;
+                var cy = (int)Math.Floor(y * step);
+                for (var x = 0; x < width; x++)
+                    values[row + x] = sample((int)Math.Floor(x * step), cy);
+            });
+            field = new(width, height, step, settings.Size, settings.Roughness, settings.Seed, values);
+            Volatile.Write(ref lastGrain, field);
+        }
+        var samples = field.Samples;
+        return (x, y) => samples[y * width + x];
     }
 
     /// <summary>Gray-world balance weighted by coverage. Null when there is nothing to read.</summary>
@@ -92,9 +176,42 @@ public static unsafe class CameraRawPixels
 
     private static double Clamp01(double value) => value < 0 ? 0 : value > 1 ? 1 : value;
 
-    public static double SrgbToLinear(double encoded) => encoded <= 0.04045 ? encoded / 12.92 : Math.Pow((encoded + 0.055) / 1.055, 2.4);
+    private static readonly float[] DecodeTable = Enumerable.Range(0, 65536)
+        .Select(i => (float)DecodeSrgb(i / 65535d)).ToArray();
+    private static readonly double EncodeToeRoot = Math.Sqrt(.0031308);
+    private static readonly float[] EncodeTable = Enumerable.Range(0, 4097).Select(i =>
+    {
+        // Quadratic spacing resolves the sRGB toe within a fraction of one RGB16 step.
+        var root = EncodeToeRoot + (1 - EncodeToeRoot) * i / 4096d;
+        var linear = root * root;
+        return (float)(1.055 * Math.Pow(linear, 1 / 2.4) - .055);
+    }).ToArray();
+    private static double DecodeSrgb(double v) => v <= .04045 ? v / 12.92 : Math.Pow((v + .055) / 1.055, 2.4);
+    private static double Lookup(float[] table, double value)
+    {
+        var pos = value * (table.Length - 1);
+        var lo = Math.Min(table.Length - 2, (int)pos);
+        return table[lo] + (table[lo + 1] - table[lo]) * (pos - lo);
+    }
+    public static double SrgbToLinear(double encoded) => encoded == 1 ? 1 : encoded <= .04045 || !(encoded < 1) ? DecodeSrgb(encoded) : Lookup(DecodeTable, encoded);
+    public static double LinearToSrgb(double linear) => linear <= 0 ? 0 : linear >= 1 ? 1 : double.IsNaN(linear) ? linear :
+        linear <= .0031308 ? linear * 12.92 : Lookup(EncodeTable, (Math.Sqrt(linear) - EncodeToeRoot) / (1 - EncodeToeRoot));
 
-    public static double LinearToSrgb(double linear) => linear <= 0 ? 0 : linear >= 1 ? 1 : linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.Pow(linear, 1 / 2.4) - 0.055;
+    private sealed class PlanePool : IDisposable
+    {
+        private readonly List<float[]> rented = [];
+        public float[] Rent(int length, bool clear = true)
+        {
+            var array = ArrayPool<float>.Shared.Rent(length);
+            if (clear) Array.Clear(array, 0, length);
+            rented.Add(array);
+            return array;
+        }
+        public void Dispose()
+        {
+            foreach (var array in rented) ArrayPool<float>.Shared.Return(array);
+        }
+    }
 
     private static double Rec709(double r, double g, double b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
@@ -136,7 +253,7 @@ public static unsafe class CameraRawPixels
         var d = max - min;
         if (d < 1e-6) { h = 0; s = 0; return; }
         s = d / (1 - Math.Abs(2 * l - 1));
-        if (max == r) h = ((g - b) / d) % 6;
+        if (max == r) h = (g - b) / d;
         else if (max == g) h = (b - r) / d + 2;
         else h = (r - g) / d + 4;
         h /= 6;
@@ -177,9 +294,10 @@ public static unsafe class CameraRawPixels
     /// <summary>Edge-clamped box blur of a float plane into another. Rows and columns run in parallel.</summary>
     private static void BoxBlur(float[] source, float[] destination, int width, int height, int radius)
     {
-        if (radius < 1) { Array.Copy(source, destination, source.Length); return; }
+        if (radius < 1) { Array.Copy(source, destination, width * height); return; }
         var window = radius * 2 + 1;
-        var temp = new float[source.Length];
+        using var scratch = new PlanePool();
+        var temp = scratch.Rent(width * height, clear: false);
         ForRows(height, y =>
         {
             double sum = 0;
@@ -206,9 +324,9 @@ public static unsafe class CameraRawPixels
 
     private static int EffectsRadius(double radius, double scale) => (int)Math.Round(Math.Clamp(radius * (scale > 0 ? scale : 1), 1, 64));
 
-    private static float[] LumaPlane(byte* pixels, int width, int height, int stride, bool floating = false)
+    private static float[] LumaPlane(PlanePool pool, byte* pixels, int width, int height, int stride, bool floating = false)
     {
-        var luma = new float[width * height];
+        var luma = pool.Rent(width * height);
         ForRows(height, y =>
         {
             var row = pixels + (long)y * stride;
@@ -273,8 +391,8 @@ public static unsafe class CameraRawPixels
     }
 
     /// <summary>White balance, exposure in stops of linear light, contrast about mid gray, highlights, shadows, whites, blacks, vibrance, saturation.</summary>
-    internal static void Basic(byte* pixels, int width, int height, int stride, double redGain, double greenGain, double blueGain, double exposure, double contrast,
-        double highlights, double shadows, double whites, double blacks, double vibrance, double saturation, bool floating = false, ColorManagement.RgbTransfer? transfer = null)
+    private static FloatPixelOp Basic(double redGain, double greenGain, double blueGain, double exposure, double contrast,
+        double highlights, double shadows, double whites, double blacks, double vibrance, double saturation, ColorManagement.RgbTransfer? transfer = null)
     {
         transfer ??= ColorManagement.RgbProfile.Srgb.Transfer;
         var light = Math.Pow(2, exposure);
@@ -293,30 +411,22 @@ public static unsafe class CameraRawPixels
             var adjusted = .5 + (encoded - .5) * contrastScale;
             return recover ? Math.Max(0, adjusted) : Clamp01(adjusted);
         }
-        ForRows(height, y =>
+        return [MethodImpl(MethodImplOptions.AggressiveOptimization)] (ref double r, ref double g, ref double b, int x, int y) =>
         {
-            var row = pixels + (long)y * stride;
-            for (var x = 0; x < width; x++)
+            if (exposureRed != null)
             {
-                var p = row + x * (floating ? 16 : 4);
-                if (Alpha(p, floating) == 0) continue;
-                Read(p, floating, out var r, out var g, out var b);
-                if (exposureRed != null)
-                {
-                    r = Contrast(exposureRed(r)); g = Contrast(exposureGreen!(g)); b = Contrast(exposureBlue!(b));
-                }
-                if (changeTones)
-                {
-                    var tone = ToneHighlights(Rec709(r, g, b), highlightAmount);
-                    tone = ToneShadows(tone, shadowAmount);
-                    tone = ToneWhites(tone, whiteAmount);
-                    tone = ToneBlacks(tone, blackAmount);
-                    ScaleLuminance(ref r, ref g, ref b, tone);
-                }
-                if (changeColor) VibranceAndSaturation(ref r, ref g, ref b, vibranceAmount, saturationAmount);
-                Write(p, r, g, b, floating);
+                r = Contrast(exposureRed(r)); g = Contrast(exposureGreen!(g)); b = Contrast(exposureBlue!(b));
             }
-        });
+            if (changeTones)
+            {
+                var tone = ToneHighlights(Rec709(r, g, b), highlightAmount);
+                tone = ToneShadows(tone, shadowAmount);
+                tone = ToneWhites(tone, whiteAmount);
+                tone = ToneBlacks(tone, blackAmount);
+                ScaleLuminance(ref r, ref g, ref b, tone);
+            }
+            if (changeColor) VibranceAndSaturation(ref r, ref g, ref b, vibranceAmount, saturationAmount);
+        };
     }
 
     // ---- Curve, Color Mixer and Color Grading -------------------------------------------------------------------
@@ -337,7 +447,7 @@ public static unsafe class CameraRawPixels
 
     private static readonly double[] MixerCenters = CameraRawMixer.Centers.Select(c => c / 360).ToArray();
 
-    internal static void CurveColor(byte* pixels, int width, int height, int stride, CameraRawCurve curve, CameraRawMixer mixer, CameraRawGrading grading, bool floating = false)
+    private static FloatPixelOp CurveColor(CameraRawCurve curve, CameraRawMixer mixer, CameraRawGrading grading)
     {
         var luma = curve.LumaTable();
         float[] redLut = curve.ChannelTable(curve.Red), greenLut = curve.ChannelTable(curve.Green), blueLut = curve.ChannelTable(curve.Blue);
@@ -345,64 +455,56 @@ public static unsafe class CameraRawPixels
         var mix = mixer.Floats();
         var grade = grading.Floats();
         double blending = grading.Blending / 100, balance = grading.Balance / 100;
-        ForRows(height, y =>
+        return [MethodImpl(MethodImplOptions.AggressiveOptimization)] (ref double r, ref double g, ref double b, int x, int y) =>
         {
-            var row = pixels + (long)y * stride;
-            for (var x = 0; x < width; x++)
+            var tone = Rec709(r, g, b);
+            var mapped = LutAt(luma, tone);
+            ScaleLuminance(ref r, ref g, ref b, mapped);
+            if (refine != 0 && tone > 1e-4)
             {
-                var p = row + x * (floating ? 16 : 4);
-                if (Alpha(p, floating) == 0) continue;
-                Read(p, floating, out var r, out var g, out var b);
-                var tone = Rec709(r, g, b);
-                var mapped = LutAt(luma, tone);
-                ScaleLuminance(ref r, ref g, ref b, mapped);
-                if (refine != 0 && tone > 1e-4)
-                {
-                    var factor = 1 + refine * (mapped / tone - 1);
-                    var lum = Rec709(r, g, b);
-                    r = Clamp01(lum + (r - lum) * factor); g = Clamp01(lum + (g - lum) * factor); b = Clamp01(lum + (b - lum) * factor);
-                }
-                r = LutAt(redLut, r); g = LutAt(greenLut, g); b = LutAt(blueLut, b);
-                RgbToHsl(r, g, b, out var h, out var s, out var l);
-                double hueDelta = 0, satDelta = 0, lumDelta = 0, weightSum = 0;
-                for (var i = 0; i < 8; i++)
-                {
-                    var w = 1 - CircularDistance(h, MixerCenters[i]) / (40.0 / 360);
-                    if (w <= 0) continue;
-                    hueDelta += mix[i] * w * (30.0 / 360);
-                    satDelta += mix[8 + i] * w;
-                    lumDelta += mix[16 + i] * w * 0.25;
-                    weightSum += w;
-                }
-                if (weightSum > 1) { hueDelta /= weightSum; satDelta /= weightSum; lumDelta /= weightSum; }
-                h += hueDelta;
-                if (h < 0) h += 1;
-                if (h >= 1) h -= 1;
-                s = Clamp01(s * (1 + satDelta));
-                l = Clamp01(l + lumDelta);
-                HslToRgb(h, s, l, out r, out g, out b);
-                // Balance moves the crossover between the shadow and highlight wheels: toward highlights it moves down,
-                // so more of the picture counts as highlight and the shadow wheel loses its hold.
-                var split = 0.5 - balance * 0.2;
-                var reach = 0.12 + blending * 0.38;
-                var lumNow = Rec709(r, g, b);
-                var shadowW = Clamp01((split + reach - lumNow) / Math.Max(0.05, reach * 2));
-                var highlightW = Clamp01((lumNow - (split - reach)) / Math.Max(0.05, reach * 2));
-                var midW = Clamp01(1 - Math.Abs(lumNow - split) / (0.35 + reach));
-                var sum = shadowW + midW + highlightW;
-                if (sum > 1e-4) { shadowW /= sum; midW /= sum; highlightW /= sum; }
-                Span<double> weights = [shadowW, midW, highlightW, 1];
-                for (var wheel = 0; wheel < 4; wheel++)
-                {
-                    double wh = grade[wheel * 3], ws = grade[wheel * 3 + 1], wl = grade[wheel * 3 + 2], w = weights[wheel];
-                    if (w <= 0 || (ws <= 0 && wl == 0)) continue;
-                    HslToRgb(wh, 1, 0.5, out var cr, out var cg, out var cb);
-                    r = Clamp01(r + (cr - 0.5) * ws * w * 0.85); g = Clamp01(g + (cg - 0.5) * ws * w * 0.85); b = Clamp01(b + (cb - 0.5) * ws * w * 0.85);
-                    if (wl != 0) ScaleLuminance(ref r, ref g, ref b, Clamp01(Rec709(r, g, b) + wl * 0.25 * w));
-                }
-                Write(p, r, g, b, floating);
+                var factor = 1 + refine * (mapped / tone - 1);
+                var lum = Rec709(r, g, b);
+                r = Clamp01(lum + (r - lum) * factor); g = Clamp01(lum + (g - lum) * factor); b = Clamp01(lum + (b - lum) * factor);
             }
-        });
+            r = LutAt(redLut, r); g = LutAt(greenLut, g); b = LutAt(blueLut, b);
+            RgbToHsl(r, g, b, out var h, out var s, out var l);
+            double hueDelta = 0, satDelta = 0, lumDelta = 0, weightSum = 0;
+            for (var i = 0; i < 8; i++)
+            {
+                var w = 1 - CircularDistance(h, MixerCenters[i]) / (40.0 / 360);
+                if (w <= 0) continue;
+                hueDelta += mix[i] * w * (30.0 / 360);
+                satDelta += mix[8 + i] * w;
+                lumDelta += mix[16 + i] * w * 0.25;
+                weightSum += w;
+            }
+            if (weightSum > 1) { hueDelta /= weightSum; satDelta /= weightSum; lumDelta /= weightSum; }
+            h += hueDelta;
+            if (h < 0) h += 1;
+            if (h >= 1) h -= 1;
+            s = Clamp01(s * (1 + satDelta));
+            l = Clamp01(l + lumDelta);
+            HslToRgb(h, s, l, out r, out g, out b);
+            // Balance moves the crossover between the shadow and highlight wheels: toward highlights it moves down,
+            // so more of the picture counts as highlight and the shadow wheel loses its hold.
+            var split = 0.5 - balance * 0.2;
+            var reach = 0.12 + blending * 0.38;
+            var lumNow = Rec709(r, g, b);
+            var shadowW = Clamp01((split + reach - lumNow) / Math.Max(0.05, reach * 2));
+            var highlightW = Clamp01((lumNow - (split - reach)) / Math.Max(0.05, reach * 2));
+            var midW = Clamp01(1 - Math.Abs(lumNow - split) / (0.35 + reach));
+            var sum = shadowW + midW + highlightW;
+            if (sum > 1e-4) { shadowW /= sum; midW /= sum; highlightW /= sum; }
+            Span<double> weights = [shadowW, midW, highlightW, 1];
+            for (var wheel = 0; wheel < 4; wheel++)
+            {
+                double wh = grade[wheel * 3], ws = grade[wheel * 3 + 1], wl = grade[wheel * 3 + 2], w = weights[wheel];
+                if (w <= 0 || (ws <= 0 && wl == 0)) continue;
+                HslToRgb(wh, 1, 0.5, out var cr, out var cg, out var cb);
+                r = Clamp01(r + (cr - 0.5) * ws * w * 0.85); g = Clamp01(g + (cg - 0.5) * ws * w * 0.85); b = Clamp01(b + (cb - 0.5) * ws * w * 0.85);
+                if (wl != 0) ScaleLuminance(ref r, ref g, ref b, Clamp01(Rec709(r, g, b) + wl * 0.25 * w));
+            }
+        };
     }
 
     // ---- Effects ------------------------------------------------------------------------------------------------
@@ -440,25 +542,25 @@ public static unsafe class CameraRawPixels
         }
     }
 
-    internal static void Effects(byte* pixels, int width, int height, int stride, double texture, double clarity, double dehaze, double glow, CameraRawGlowStyle glowStyle,
+    private static FloatPixelOp Effects(PlanePool pool, byte* pixels, int width, int height, int stride, bool floating, double texture, double clarity, double dehaze, double glow, CameraRawGlowStyle glowStyle,
         double glowRange, double glowSpread, double glowWarmth, double vignetteAmount, double vignetteMidpoint, double vignetteRoundness, double vignetteFeather,
-        double vignetteHighlights, CameraRawVignetteStyle vignetteStyle, double scale, bool floating = false)
+        double vignetteHighlights, CameraRawVignetteStyle vignetteStyle, double scale)
     {
         float[]? luma = null, fine = null, coarse = null, glowPlane = null;
         if (texture != 0 || clarity != 0 || glow > 0)
         {
-            luma = LumaPlane(pixels, width, height, stride, floating);
-            if (texture != 0) { fine = new float[luma.Length]; BoxBlur(luma, fine, width, height, EffectsRadius(1, scale)); }
-            if (clarity != 0) { coarse = new float[luma.Length]; BoxBlur(luma, coarse, width, height, EffectsRadius(4, scale)); }
+            luma = LumaPlane(pool, pixels, width, height, stride, floating);
+            if (texture != 0) { fine = pool.Rent(width * height); BoxBlur(luma, fine, width, height, EffectsRadius(1, scale)); }
+            if (clarity != 0) { coarse = pool.Rent(width * height); BoxBlur(luma, coarse, width, height, EffectsRadius(4, scale)); }
             if (glow > 0)
             {
                 var spread = glowSpread / 100;
                 var widened = Math.Max(1, (glowStyle == CameraRawGlowStyle.Bloom ? 2.0 : 5.0) * (1 + spread));
                 var threshold = (float)(0.55 + 0.4 * (glowRange / 100));
                 var denominator = Math.Max(0.05f, 1 - threshold);
-                var source = new float[luma.Length];
-                for (var i = 0; i < luma.Length; i++) source[i] = Math.Clamp((luma[i] - threshold) / denominator, 0, 1);
-                glowPlane = new float[luma.Length];
+                var source = pool.Rent(width * height);
+                for (var i = 0; i < width * height; i++) source[i] = Math.Clamp((luma[i] - threshold) / denominator, 0, 1);
+                glowPlane = pool.Rent(width * height);
                 BoxBlur(source, glowPlane, width, height, EffectsRadius(widened, scale));
             }
         }
@@ -474,33 +576,25 @@ public static unsafe class CameraRawPixels
             glowRed = 0.75 + 0.25 * warmth; glowGreen = 0.6 + 0.2 * warmth; glowBlue = 0.75 - 0.6 * warmth;
             glowGain = glowStyle == CameraRawGlowStyle.Bloom ? 1.4 : 1;
         }
-        ForRows(height, y =>
+        return [MethodImpl(MethodImplOptions.AggressiveOptimization)] (ref double r, ref double g, ref double b, int x, int y) =>
         {
-            var row = pixels + (long)y * stride;
-            for (var x = 0; x < width; x++)
+            var index = y * width + x;
+            if (fine != null || coarse != null)
             {
-                var p = row + x * (floating ? 16 : 4);
-                if (Alpha(p, floating) == 0) continue;
-                var index = y * width + x;
-                Read(p, floating, out var r, out var g, out var b);
-                if (fine != null || coarse != null)
-                {
-                    var tone = Rec709(r, g, b);
-                    double detail = 0;
-                    if (fine != null) detail += texture / 100 * (tone - fine[index]);
-                    if (coarse != null) detail += clarity / 100 * (tone - coarse[index]);
-                    if (detail != 0) ScaleLuminance(ref r, ref g, ref b, Clamp01(tone + detail));
-                }
-                if (dehaze != 0) Dehaze(ref r, ref g, ref b, dehaze);
-                if (glowPlane != null)
-                {
-                    var add = glowPlane[index] * (glow / 100) * glowGain;
-                    r = Clamp01(r + add * glowRed); g = Clamp01(g + add * glowGreen); b = Clamp01(b + add * glowBlue);
-                }
-                EffectsVignette(ref r, ref g, ref b, x, y, width, height, vignetteAmount, vignetteMidpoint, vignetteRoundness, vignetteFeather, vignetteHighlights, vignetteStyle);
-                Write(p, r, g, b, floating);
+                var tone = Rec709(r, g, b);
+                double detail = 0;
+                if (fine != null) detail += texture / 100 * (tone - fine[index]);
+                if (coarse != null) detail += clarity / 100 * (tone - coarse[index]);
+                if (detail != 0) ScaleLuminance(ref r, ref g, ref b, Clamp01(tone + detail));
             }
-        });
+            if (dehaze != 0) Dehaze(ref r, ref g, ref b, dehaze);
+            if (glowPlane != null)
+            {
+                var add = glowPlane[index] * (glow / 100) * glowGain;
+                r = Clamp01(r + add * glowRed); g = Clamp01(g + add * glowGreen); b = Clamp01(b + add * glowBlue);
+            }
+            EffectsVignette(ref r, ref g, ref b, x, y, width, height, vignetteAmount, vignetteMidpoint, vignetteRoundness, vignetteFeather, vignetteHighlights, vignetteStyle);
+        };
     }
 
     // ---- Optics -------------------------------------------------------------------------------------------------
@@ -614,13 +708,14 @@ public static unsafe class CameraRawPixels
 
     internal static void Detail(byte* pixels, int width, int height, int stride, CameraRawDetail detail, double scale, bool floating = false)
     {
-        var luma = LumaPlane(pixels, width, height, stride, floating);
-        var work = new float[luma.Length];
+        using var pool = new PlanePool();
+        var luma = LumaPlane(pool, pixels, width, height, stride, floating);
+        var work = pool.Rent(width * height);
         if (detail.NoiseLuminance > 0)
         {
             BoxBlur(luma, work, width, height, EffectsRadius(1 + detail.NoiseLuminance / 50, scale));
             double strength = detail.NoiseLuminance / 100, preserve = detail.NoiseLuminanceDetail / 100, contrast = detail.NoiseLuminanceContrast / 100;
-            var smoothed = new float[luma.Length];
+            var smoothed = pool.Rent(width * height);
             ForRows(height, y =>
             {
                 var row = pixels + (long)y * stride;
@@ -643,7 +738,7 @@ public static unsafe class CameraRawPixels
         }
         if (detail.NoiseColor > 0)
         {
-            var chroma = new float[luma.Length];
+            var chroma = pool.Rent(width * height);
             ForRows(height, y =>
             {
                 var row = pixels + (long)y * stride;
@@ -656,7 +751,7 @@ public static unsafe class CameraRawPixels
                     chroma[y * width + x] = (float)s;
                 }
             });
-            var chromaBlur = new float[luma.Length];
+            var chromaBlur = pool.Rent(width * height);
             BoxBlur(chroma, chromaBlur, width, height, EffectsRadius(1 + detail.NoiseColorSmoothness / 40, scale));
             double strength = detail.NoiseColor / 100, preserve = detail.NoiseColorDetail / 100;
             ForRows(height, y =>
@@ -679,7 +774,7 @@ public static unsafe class CameraRawPixels
         }
         if (detail.SharpenAmount > 0)
         {
-            luma = LumaPlane(pixels, width, height, stride, floating);
+            luma = LumaPlane(pool, pixels, width, height, stride, floating);
             var radius = EffectsRadius(DetailRadius(detail.SharpenRadius, scale), 1);
             BoxBlur(luma, work, width, height, radius);
             double amount = detail.SharpenAmount / 100, detailMix = detail.SharpenDetail / 100, threshold = detail.SharpenMasking / 100 * 0.35;
@@ -704,40 +799,34 @@ public static unsafe class CameraRawPixels
 
     // ---- Calibration --------------------------------------------------------------------------------------------
 
-    internal static void Calibration(byte* pixels, int width, int height, int stride, CameraRawCalibration calibration, bool floating = false)
+    private static FloatPixelOp Calibration(CameraRawCalibration calibration)
     {
         var versionScale = calibration.Process switch { <= 1 => 0.55, 2 => 0.65, 3 => 0.75, 4 => 0.85, 5 => 0.92, _ => 1.0 };
         var tint = calibration.ShadowTint / 100 * versionScale;
         double rh = calibration.RedHue / 100 * (15.0 / 360) * versionScale, rs = calibration.RedSaturation / 100 * 0.45 * versionScale;
         double gh = calibration.GreenHue / 100 * (15.0 / 360) * versionScale, gs = calibration.GreenSaturation / 100 * 0.45 * versionScale;
         double bh = calibration.BlueHue / 100 * (15.0 / 360) * versionScale, bs = calibration.BlueSaturation / 100 * 0.45 * versionScale;
-        ForRows(height, y =>
+        return [MethodImpl(MethodImplOptions.AggressiveOptimization)] (ref double r, ref double g, ref double b, int x, int y) =>
         {
-            var row = pixels + (long)y * stride;
-            for (var x = 0; x < width; x++)
+            if (tint == 0 && (r >= g && r >= b ? rh == 0 && rs == 0 :
+                g >= b ? gh == 0 && gs == 0 : bh == 0 && bs == 0)) return;
+            RgbToHsl(r, g, b, out var h, out var s, out var l);
+            if (l < 0.35 && tint != 0)
             {
-                var p = row + x * (floating ? 16 : 4);
-                if (Alpha(p, floating) == 0) continue;
-                Read(p, floating, out var r, out var g, out var b);
-                RgbToHsl(r, g, b, out var h, out var s, out var l);
-                if (l < 0.35 && tint != 0)
-                {
-                    h += tint * 0.06;
-                    if (h < 0) h += 1;
-                    if (h >= 1) h -= 1;
-                }
-                double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
-                if (max - min > 1e-5)
-                {
-                    if (r >= g && r >= b) { h += rh; s = Clamp01(s * (1 + rs)); }
-                    else if (g >= r && g >= b) { h += gh; s = Clamp01(s * (1 + gs)); }
-                    else { h += bh; s = Clamp01(s * (1 + bs)); }
-                    if (h < 0) h += 1;
-                    if (h >= 1) h -= 1;
-                }
-                HslToRgb(h, s, l, out r, out g, out b);
-                Write(p, r, g, b, floating);
+                h += tint * 0.06;
+                if (h < 0) h += 1;
+                if (h >= 1) h -= 1;
             }
-        });
+            double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+            if (max - min > 1e-5)
+            {
+                if (r >= g && r >= b) { h += rh; s = Clamp01(s * (1 + rs)); }
+                else if (g >= r && g >= b) { h += gh; s = Clamp01(s * (1 + gs)); }
+                else { h += bh; s = Clamp01(s * (1 + bs)); }
+                if (h < 0) h += 1;
+                if (h >= 1) h -= 1;
+            }
+            HslToRgb(h, s, l, out r, out g, out b);
+        };
     }
 }

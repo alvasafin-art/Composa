@@ -1,10 +1,13 @@
+using System.Buffers;
+using System.Numerics;
+using System.Runtime.Intrinsics;
 using Composa.Rendering;
 using SkiaSharp;
 
 namespace Composa.Filters;
 
 /// <summary>Full float RGB blur. Skia image-filter intermediates may quantize to eight bits even on a float canvas.</summary>
-internal static class FloatGaussian
+internal static unsafe class FloatGaussian
 {
     internal static void ApplyInPlace(SKBitmap bitmap, double sigma, bool clamp = true)
     {
@@ -16,8 +19,7 @@ internal static class FloatGaussian
             var kernel = Enumerable.Range(-radius, radius * 2 + 1).Select(x => Math.Exp(-x * x / (2 * sigma * sigma))).ToArray();
             var sum = kernel.Sum();
             for (var i = 0; i < kernel.Length; i++) kernel[i] /= sum;
-            Convolve(bitmap, temporary, kernel, horizontal: true, clamp);
-            Convolve(temporary, bitmap, kernel, horizontal: false, clamp);
+            Filter(bitmap, temporary, radius, kernel, clamp);
         }
         else
         {
@@ -48,59 +50,96 @@ internal static class FloatGaussian
 
     internal static void ApplyBoxes(SKBitmap bitmap, SKBitmap temporary, ReadOnlySpan<int> radii, bool clamp)
     {
-        foreach (var radius in radii)
-        {
-            Box(bitmap, temporary, radius, horizontal: true, clamp);
-            Box(temporary, bitmap, radius, horizontal: false, clamp);
-        }
+        foreach (var radius in radii) Filter(bitmap, temporary, radius, null, clamp);
     }
 
-    private static PixelValue Sample(PixelBuffer source, int x, int y, bool clamp)
+    private static void Filter(SKBitmap image, SKBitmap temporary, int radius, double[]? kernel, bool clamp)
     {
-        if (clamp) return source.Read(Math.Clamp(x, 0, source.Width - 1), Math.Clamp(y, 0, source.Height - 1));
-        return x < 0 || y < 0 || x >= source.Width || y >= source.Height ? default : source.Read(x, y);
-    }
+        int w = image.Width, h = image.Height;
+        var pixels = (Vector4*)image.GetPixels();
+        var scratch = (Vector4*)temporary.GetPixels();
+        int stride = image.RowBytes / 16, scratchStride = temporary.RowBytes / 16;
+        Parallel.For(0, h, y => Row(pixels + y * stride, scratch + y * scratchStride, w, radius, kernel, clamp));
 
-    private static void Convolve(SKBitmap input, SKBitmap output, double[] kernel, bool horizontal, bool clamp)
-    {
-        var source = new PixelBuffer(input); var target = new PixelBuffer(output);
-        var radius = kernel.Length / 2;
-        Parallel.For(0, input.Height, y =>
+        const int block = 32;
+        Parallel.For(0, (w + block - 1) / block, band =>
         {
-            for (var x = 0; x < input.Width; x++)
+            int left = band * block, count = Math.Min(block, w - left);
+            var strip = ArrayPool<Vector4>.Shared.Rent(2 * count * h);
+            try
             {
-                double r = 0, g = 0, b = 0, a = 0;
-                for (var i = -radius; i <= radius; i++)
+                fixed (Vector4* columns = strip)
                 {
-                    var p = Sample(source, x + (horizontal ? i : 0), y + (horizontal ? 0 : i), clamp);
-                    var weight = kernel[i + radius];
-                    r += p.R * weight; g += p.G * weight; b += p.B * weight; a += p.A * weight;
+                    var filtered = columns + count * h;
+                    for (var top = 0; top < h; top += block)
+                    for (var x = 0; x < count; x++)
+                    for (var y = top; y < Math.Min(h, top + block); y++)
+                        columns[x * h + y] = scratch[y * scratchStride + left + x];
+                    for (var x = 0; x < count; x++)
+                        Row(columns + x * h, filtered + x * h, h, radius, kernel, clamp);
+                    for (var top = 0; top < h; top += block)
+                    for (var y = top; y < Math.Min(h, top + block); y++)
+                    for (var x = 0; x < count; x++)
+                        pixels[y * stride + left + x] = filtered[x * h + y];
                 }
-                target.Write(x, y, new((float)r, (float)g, (float)b, (float)a));
             }
+            finally { ArrayPool<Vector4>.Shared.Return(strip); }
         });
+        GC.KeepAlive(image);
+        GC.KeepAlive(temporary);
     }
 
-    private static void Box(SKBitmap input, SKBitmap output, int radius, bool horizontal, bool clamp)
+    private static void Row(Vector4* input, Vector4* output, int length, int radius, double[]? kernel, bool clamp)
     {
-        var source = new PixelBuffer(input); var target = new PixelBuffer(output);
-        var length = horizontal ? input.Width : input.Height;
-        var lines = horizontal ? input.Height : input.Width;
-        var divisor = radius * 2 + 1;
-        Parallel.For(0, lines, line =>
+        Vector4 Edge(int index) => (uint)index < length ? input[index] : clamp ? input[Math.Clamp(index, 0, length - 1)] : default;
+        static Vector4 Premul(Vector4 p) => Vector4.Clamp(p, Vector4.Zero, new Vector4(Math.Clamp(p.W, 0, 1)));
+
+        var first = Math.Min(radius, length);
+        if (kernel != null)
         {
-            double r = 0, g = 0, b = 0, a = 0;
-            PixelValue At(int at) => Sample(source, horizontal ? at : line, horizontal ? line : at, clamp);
-            for (var i = -radius; i <= radius; i++)
+            var last = Math.Max(first, length - radius);
+            void ConvolveEdge(int x)
             {
-                var p = At(i); r += p.R; g += p.G; b += p.B; a += p.A;
+                var sum = Vector4.Zero;
+                for (var k = -radius; k <= radius; k++) sum += Edge(x + k) * (float)kernel[k + radius];
+                output[x] = Premul(sum);
             }
-            for (var i = 0; i < length; i++)
+
+            for (var x = 0; x < first; x++) ConvolveEdge(x);
+            for (var x = first; x < last; x++)
             {
-                target.Write(horizontal ? i : line, horizontal ? line : i, new((float)(r / divisor), (float)(g / divisor), (float)(b / divisor), (float)(a / divisor)));
-                var remove = At(i - radius); var add = At(i + radius + 1);
-                r += (double)add.R - remove.R; g += (double)add.G - remove.G; b += (double)add.B - remove.B; a += (double)add.A - remove.A;
+                var sum = Vector4.Zero;
+                for (var k = -radius; k <= radius; k++) sum += input[x + k] * (float)kernel[k + radius];
+                output[x] = Premul(sum);
             }
-        });
+            for (var x = last; x < length; x++) ConvolveEdge(x);
+            return;
+        }
+
+        // The running sum needs extra precision across long rows. Match the OpenCL double4 kernel.
+        static Vector256<double> Wide(Vector4 v) =>
+            Vector256.Create((double)v.X, (double)v.Y, (double)v.Z, (double)v.W);
+        var total = Vector256<double>.Zero;
+        for (var k = -radius; k <= radius; k++) total += Wide(Edge(k));
+        var divisor = Vector256.Create((double)(2 * radius + 1));
+        void WriteAverage(int x)
+        {
+            var avg = total / divisor;
+            output[x] = Premul(new((float)avg[0], (float)avg[1], (float)avg[2], (float)avg[3]));
+        }
+        void BoxEdge(int x)
+        {
+            WriteAverage(x);
+            total += Wide(Edge(x + radius + 1)) - Wide(Edge(x - radius));
+        }
+
+        var middleEnd = Math.Max(first, length - radius - 1);
+        for (var x = 0; x < first; x++) BoxEdge(x);
+        for (var x = first; x < middleEnd; x++)
+        {
+            WriteAverage(x);
+            total += Wide(input[x + radius + 1]) - Wide(input[x - radius]);
+        }
+        for (var x = middleEnd; x < length; x++) BoxEdge(x);
     }
 }
