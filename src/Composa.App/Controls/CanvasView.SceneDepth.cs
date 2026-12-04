@@ -6,7 +6,7 @@ using SkiaSharp;
 
 namespace Composa.App.Controls;
 
-internal enum SceneDepthPointer { None, Pick, Add, Subtract, PlaceLight, AimLight }
+internal enum SceneDepthPointer { None, Pick, Add, Subtract, PlaceLight, AimLight, NewLight }
 
 public sealed partial class CanvasView
 {
@@ -17,6 +17,7 @@ public sealed partial class CanvasView
     private Composa.Model.SceneDepthEffect? depthStrokeStart;
     private float depthBrushRadius;
     private bool depthBefore;
+    internal bool DepthEditBusy { get; set; }
     private bool showLightMask;
     private SceneDepthPointer lightDrag;
     internal CameraGesturePaint? LatestSceneLightPaint { get; set; }
@@ -35,11 +36,14 @@ public sealed partial class CanvasView
 
     internal Action<SKPoint>? DepthPicked;
     internal Action<SKPoint, bool>? DepthLightPoint;
+    internal Action<SKPoint>? DepthLightAdded;
+    internal Action<int>? DepthLightSelected;
+    private int depthLightIndex;
     internal Action<bool>? DepthFinished;
     internal Action<SKRect?>? DepthDraftChanged;
 
     internal void ShowDepthEdit(SceneDepthDraft? draft, SceneDepthPointer tool = SceneDepthPointer.None,
-        SKPoint? pin = null, float brushRadius = 20, bool before = false, bool obstacles = false)
+        SKPoint? pin = null, float brushRadius = 20, bool before = false, bool obstacles = false, int lightIndex = 0)
     {
         var changedDraft = depthDraft != draft;
         depthDraft = draft;
@@ -48,6 +52,7 @@ public sealed partial class CanvasView
         depthBrushRadius = brushRadius;
         depthBefore = before;
         showLightMask = obstacles;
+        depthLightIndex = draft == null ? 0 : Math.Clamp(lightIndex, 0, Math.Max(0, draft.Controls.LightCount - 1));
         if (changedDraft || draft?.Kind is not (SceneDepthKind.SceneLight or SceneDepthKind.Fog or SceneDepthKind.RangeMask))
         {
             LatestSceneLightPaint = null;
@@ -59,20 +64,30 @@ public sealed partial class CanvasView
 
     private void BeginDepthPointer()
     {
-        if (depthDraft?.CanApply != true || depthBefore) return;
+        if (depthDraft?.CanApply != true || depthBefore || DepthEditBusy) return;
         if (depthPointer == SceneDepthPointer.Pick)
         {
             DepthPicked?.Invoke(pressDocument);
             return;
         }
-        lightDrag = SceneDepthPointer.None;
-        if (depthDraft.Controls.Light is { } lamp && depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract))
+        if (depthPointer == SceneDepthPointer.NewLight)
         {
-            var first = SKPoint.Distance(pressDocument, DepthLightPosition(lamp.Position)) * UnitsPerPixel;
+            DepthLightAdded?.Invoke(pressDocument);
+            return;
+        }
+        lightDrag = SceneDepthPointer.None;
+        if (depthDraft.Controls.LightCount > 0 && depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract))
+        {
+            var nearest = Enumerable.Range(0, depthDraft.Controls.LightCount)
+                .MinBy(index => SKPoint.Distance(pressDocument, DepthLightPosition(depthDraft.Controls.LightAt(index).Position)));
+            var first = SKPoint.Distance(pressDocument, DepthLightPosition(depthDraft.Controls.LightAt(nearest).Position)) * UnitsPerPixel;
+            var lamp = depthDraft.Controls.LightAt(depthLightIndex);
             var second = lamp.Rays > 0 ? SKPoint.Distance(pressDocument, DepthLightPosition(lamp.Aim)) * UnitsPerPixel : double.PositiveInfinity;
             lightDrag = Math.Min(first, second) <= 15
                 ? first <= second ? SceneDepthPointer.PlaceLight : SceneDepthPointer.AimLight : depthPointer;
             if (lightDrag is not (SceneDepthPointer.PlaceLight or SceneDepthPointer.AimLight)) return;
+            if (first <= 15 && lightDrag == SceneDepthPointer.PlaceLight && nearest != depthLightIndex)
+                DepthLightSelected?.Invoke(nearest);
         }
         else if (depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract)) return;
         depthStrokeStart = depthDraft.Effect;
@@ -135,9 +150,13 @@ public sealed partial class CanvasView
         var drawBrush = cursorInside && depthPointer is SceneDepthPointer.Add or SceneDepthPointer.Subtract;
         var pen = view.MapPoint(currentDocument);
         var radius = depthBrushRadius * view.ScaleX;
-        var lamp = depthDraft?.Controls.Light;
-        var lampPoint = lamp == null ? SKPoint.Empty : view.MapPoint(DepthLightPosition(lamp.Position));
-        var aimPoint = lamp == null ? SKPoint.Empty : view.MapPoint(DepthLightPosition(lamp.Aim));
+        var controls = depthDraft?.Controls;
+        var markers = Enumerable.Range(0, controls?.LightCount ?? 0).Select(index =>
+        {
+            var lamp = controls!.LightAt(index);
+            return (Position: view.MapPoint(DepthLightPosition(lamp.Position)), Aim: view.MapPoint(DepthLightPosition(lamp.Aim)),
+                Active: index == depthLightIndex, Rays: lamp.Rays > 0 || index == depthLightIndex && depthPointer == SceneDepthPointer.AimLight);
+        }).ToArray();
         var obstacleMask = showLightMask ? depthDraft?.Effect : null;
         steps.Add(canvas =>
         {
@@ -162,11 +181,11 @@ public sealed partial class CanvasView
                 canvas.DrawLine(mark.X - 15, mark.Y, mark.X + 15, mark.Y, line);
                 canvas.DrawLine(mark.X, mark.Y - 15, mark.X, mark.Y + 15, line);
             }
-            if (lamp != null)
+            foreach (var (lampPoint, aimPoint, active, rays) in markers)
             {
                 using var fill = new SKPaint { Color = new SKColor(17, 25, 34), IsAntialias = true };
-                line.Color = new SKColor(255, 209, 115);
-                if (lamp.Rays > 0 || depthPointer == SceneDepthPointer.AimLight)
+                line.Color = active ? new SKColor(255, 209, 115) : SKColors.White;
+                if (rays)
                 {
                     using var aim = new SKPath();
                     aim.AddPoly([new(aimPoint.X, aimPoint.Y - 7), new(aimPoint.X + 7, aimPoint.Y), new(aimPoint.X, aimPoint.Y + 7), new(aimPoint.X - 7, aimPoint.Y)], true);

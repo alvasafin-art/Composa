@@ -14,7 +14,7 @@ public sealed class MoGeDepth(string cacheDirectory)
     private sealed record DepthFile() : OnnxModel("moge2-vits-normal", "MoGe-2 ViT-S Normal", "moge2_vits_normal.onnx",
         "7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086", 140830436, "MIT", "Microsoft and the MoGe authors",
         "https://github.com/microsoft/MoGe/tree/74fbce054ebed49800de42d0ad0e83495065719a",
-        "https://huggingface.co/Ruicheng/moge-2-vits-normal/tree/26b477f41595707c5db6770294c0d1721e8ed4ed");
+        "https://github.com/alvasafin-art/Composa/releases/download/models-moge-2-v1/moge2_vits_normal.onnx");
 
     public const int AnalysisEdge = 640;
     private const int Tokens = 1200;
@@ -28,6 +28,7 @@ public sealed class MoGeDepth(string cacheDirectory)
     private int runs;
     private (string Key, MoGeMap Map)? last;
 
+    public static OnnxModel LocalModel => model;
     public static string ModelSha256 => model.Sha256;
     public static bool Available => model.IsInstalled && ModelRunner.IsAvailable;
     public int InferenceCount => Volatile.Read(ref runs);

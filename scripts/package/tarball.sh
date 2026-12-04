@@ -4,7 +4,6 @@
 #   usage: tarball.sh <rid> <output-dir>
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
-bash "$ROOT/scripts/models/fetch.sh"
 
 RID="${1:?usage: tarball.sh <rid> <output-dir>}"
 OUT="$(ensure_dir "${2:?}")"
@@ -19,7 +18,7 @@ mkdir -p "$WORK/$NAME"
 dotnet publish "$ROOT/src/Composa.App" -c Release -r "$RID" --self-contained true \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none \
   -p:UpdateChannel=github -o "$WORK/$NAME"
-verify_bundled_models "$WORK/$NAME"
+verify_model_free_package "$WORK/$NAME"
 mkdir -p "$WORK/$NAME/docs"
 cp -R "$ROOT/docs/images" "$WORK/$NAME/docs/"
 cp "$ROOT/docs/headless-card-batch.md" "$WORK/$NAME/docs/"

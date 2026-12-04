@@ -64,6 +64,8 @@ public sealed class SmartMockupDraft
     private readonly Stack<State> undo = [];
     private readonly Stack<State> redo = [];
 
+    private readonly State initial;
+
     public EditorSession Parent => parent;
     public State Current { get; private set; }
     public bool IsCurrent => parent.Revision == revision;
@@ -91,7 +93,10 @@ public sealed class SmartMockupDraft
             mask == null ? null : LayerTransform.FromMatrix(original!.MaskMatrix, mask.Width, mask.Height),
             original?.SmartMockup?.Lighting ?? 0, original?.SmartMockup?.Shape, original?.SmartMockup?.PhotoDepth,
             original?.SmartMockup?.ManualScale ?? 1, original?.SmartMockup?.ManualAngle ?? 0);
+        initial = Current;
     }
+
+    public void Reset() => Change(initial with { Content = Current.Content });
 
     public static bool CanReceive(Layer layer) => layer.Kind == LayerKind.Raster && layer.Pixels != null &&
         layer.SmartMockup == null && layer.SceneModel == null && layer.Text == null && layer.Shape == null;
@@ -199,14 +204,21 @@ public sealed class SmartMockupDraft
         return true;
     }
 
-    public bool SetArtworkSizeAndAngle(float scale, float angle, bool remember)
+    public bool SetArtworkSizeAndAngle(float scale, float angle, bool remember) =>
+        SetArtworkSizeAndAngle(Current, scale, angle, remember);
+
+    public bool SetArtworkSizeAndAngle(State start, float scale, float angle, bool remember = false)
     {
         if (!float.IsFinite(scale) || !float.IsFinite(angle)) return false;
-        if (SurfaceKind == MockupSurfaceKind.PhotoSurface) return SetPhotoSizeAndAngle(scale, angle, remember);
-        var start = Current;
+        if (start.Shape?.Photo != null) return SetPhotoSizeAndAngle(start, scale, angle, remember);
         scale = Math.Clamp(scale, PhotoSurfaceMesh.MinScale, PhotoSurfaceMesh.MaxScale);
         angle = Math.Clamp(angle, -180, 180);
-        if (scale == start.ManualScale && angle == start.ManualAngle) return false;
+        if (scale == start.ManualScale && angle == start.ManualAngle)
+        {
+            if (Current == start) return false;
+            Current = start;
+            return true;
+        }
         var center = start.Artwork.Matrix.MapPoint(.5f, .5f);
         var ratio = scale / start.ManualScale;
         var resize = SKMatrix.CreateScale(ratio, ratio, center.X, center.Y);
@@ -302,15 +314,22 @@ public sealed class SmartMockupDraft
             : null;
     }
 
-    public bool SetPhotoSizeAndAngle(float scale, float angle, bool remember)
+    public bool SetPhotoSizeAndAngle(float scale, float angle, bool remember) =>
+        SetPhotoSizeAndAngle(Current, scale, angle, remember);
+
+    private bool SetPhotoSizeAndAngle(State start, float scale, float angle, bool remember)
     {
-        var start = Current;
         if (!float.IsFinite(scale) || !float.IsFinite(angle) || start.Shape?.Photo is not { } photoMesh ||
             start.Geometry is not { } map || parent.Document.Find(start.Receiver) is not { Pixels: { } photo } receiver)
             return false;
         scale = Math.Clamp(scale, PhotoSurfaceMesh.MinScale, PhotoSurfaceMesh.MaxScale);
         angle = Math.Clamp(angle, -180, 180);
-        if (photoMesh.ManualScale == scale && photoMesh.ManualAngle == angle) return false;
+        if (photoMesh.ManualScale == scale && photoMesh.ManualAngle == angle)
+        {
+            if (Current == start) return false;
+            Current = start;
+            return true;
+        }
         var ratio = scale / photoMesh.ManualScale;
         var dimensions = photoMesh with
         {

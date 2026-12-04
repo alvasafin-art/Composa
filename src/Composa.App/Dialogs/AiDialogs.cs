@@ -285,8 +285,8 @@ public static partial class AiDialogs
             return (endpoint, new Uri(endpoint.AbsoluteUri[..^"/chat/completions".Length] + "/models"));
         }, endpoint => !string.IsNullOrWhiteSpace(directKey.Text) ? directKey.Text.Trim()
             : ((!forgetDirect && Settings.Persist ? UserApiKeys.Read(UserApiKeys.Target("Direct", endpoint)) : null)
-                ?? Environment.GetEnvironmentVariable("AVS_COMPATIBLE_API_KEY")), lifetime.Token, autoProbe: !firstRun);
-        clearDirect.Click += (_, _) => { textCatalog.InvalidateCheck(); textCatalog.ScheduleCheck(); };
+                ?? Environment.GetEnvironmentVariable("AVS_COMPATIBLE_API_KEY")), lifetime.Token);
+        clearDirect.Click += (_, _) => textCatalog.InvalidateCheck();
         void UpdateDirectEfforts()
         {
             directEfforts = textCatalog.ReasoningFor(apiModel.Text ?? "");
@@ -343,10 +343,11 @@ public static partial class AiDialogs
             }
             if (selectedProvider == "direct")
             {
-                await textCatalog.FetchAsync(token);
+                var count = await textCatalog.FetchAsync(token, import: firstRun);
                 token.ThrowIfCancellationRequested();
                 PresentDirectCatalog();
-                return textCatalog.Models.Count == 0 ? "The API reported no models." : "The API responded. Models are available below.";
+                return count == 0 ? "The API reported no models."
+                    : firstRun ? "The API responded. Models are available below." : "Connected";
             }
             var adapter = selectedProvider;
             var address = url.Text ?? "";
@@ -833,7 +834,9 @@ public static partial class AiDialogs
         var regionOptions = Ui.Column(6);
         var modelDetails = Card(Ui.Column(14, modelHeading, models, regionOptions, modelUsage));
         modelDetails.VerticalAlignment = VerticalAlignment.Top;
-        var modelPage = Page("Models", MasterDetail(modelList, modelDetails, 260));
+        var localModels = BuiltInModelDownloads(owner, lifetime.Token);
+        var modelPage = Page("Models", firstRun ? new Border() :
+            Ui.Column(12, Card(Disclosure("Built-in models", localModels, out _)), MasterDetail(modelList, modelDetails, 260)));
         var promptTable = Ui.Column(0);
         var operationTable = Ui.Column(1);
         AiTaskKind? expandedOperation = initialOperation;
@@ -952,7 +955,8 @@ public static partial class AiDialogs
             title.VerticalAlignment = VerticalAlignment.Center;
             var content = Ui.Column(14, title,
                 SetupSection("Prompt enhancer", Ui.Column(12, promptConfiguration, textConnectionCheck.View), setupTextIndicator),
-                SetupSection("Image operations", Ui.Column(12, imageConnection.SetupView, setupServer), imageConnection.SetupIndicator));
+                SetupSection("Image operations", Ui.Column(12, imageConnection.SetupView, setupServer), imageConnection.SetupIndicator),
+                Disclosure("Built-in models", localModels, out _));
             content.Margin = new Thickness(34, 20, 34, 20);
             content.MaxWidth = 1090;
             setupPage = Scroll(content);
@@ -969,9 +973,9 @@ public static partial class AiDialogs
             if (selectedProvider == "direct")
             {
                 if (textCatalog.Models.Count > 0) PresentDirectCatalog();
-                if (textCatalog.Connected != true) textCatalog.ScheduleCheck();
             }
-            else textConnectionCheck.Schedule(() => body.SelectedIndex == 2 && (!url.IsFocused || selectedProvider == "local-codex"));
+            else textConnectionCheck.Schedule(() => body.SelectedIndex == 2 && selectedProvider != "direct" &&
+                (!url.IsFocused || selectedProvider == "local-codex"));
         }
         void RefreshCliLocation()
         {
@@ -1009,8 +1013,6 @@ public static partial class AiDialogs
         }
         if (!firstRun)
         {
-            textCatalog.EnableMonitoring(() => body.SelectedIndex == 5 || body.SelectedIndex == 2 && selectedProvider == "direct");
-            imageConnection.EnableApiMonitoring(() => body.SelectedIndex is 5 or 6);
             textCatalog.CheckChanged += RefreshApiLights;
             imageConnection.ApiCheckChanged += RefreshApiLights;
             comfyCheck.Changed += () =>
@@ -1520,12 +1522,6 @@ public static partial class AiDialogs
             {
                 if (current is 0 or 1 or 6 && !ServerMatchesDraft()) ScheduleComfyCheck();
                 if (current == 2) ScheduleTextCheck();
-                if (current == 6 && imageConnection.ApiConnected != true) imageConnection.ScheduleApiCheck();
-                if (current == 5)
-                {
-                    if (textCatalog.Connected != true) textCatalog.ScheduleCheck();
-                    if (imageConnection.ApiConnected != true) imageConnection.ScheduleApiCheck();
-                }
                 if (current == 11) RefreshCliLocation();
             }
             if (current == 6) RenderOperations();

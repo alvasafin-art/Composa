@@ -134,6 +134,18 @@ public class HistoryPanelTests
     }
 
     [AvaloniaFact]
+    public void A_queued_history_scrub_cannot_override_repeated_undo()
+    {
+        var request = typeof(HistoryPanel).GetMethod("Request", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        request.Invoke(Panel, [4]);
+        session.Undo();
+        session.Undo();
+        Pump();
+        Assert.Equal(3, session.History.CurrentIndex);
+        Assert.True(session.CanRedo);
+    }
+
+    [AvaloniaFact]
     public void A_click_while_typing_commits_the_text_first()
     {
         window.SelectTool(Tool.Text);

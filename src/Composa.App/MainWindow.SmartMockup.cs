@@ -104,7 +104,7 @@ public sealed partial class MainWindow
     private void RefreshSmartMockupPresentation()
     {
         var state = VisibleMockup;
-        canvas.ShowSmartMockup(state?.Draft, state?.Tool ?? MockupTool.Corners, state?.Before ?? false, state?.Radius ?? 22);
+        canvas.ShowSmartMockup(state?.Draft, state?.Tool ?? MockupTool.Corners, state?.Before ?? false, state?.Radius ?? 22, state?.Analysis != null);
         layers.IsEnabled = state == null;
         history.IsEnabled = state == null;
         FitSmartMockupDock();
@@ -313,7 +313,7 @@ public sealed partial class MainWindow
                     return false;
                 }
                 state.Status = refreshCoverage ? "Surface coverage refreshed. The artwork keeps its placement."
-                    : "Surface fitted. Drag the round handle to follow the photo.";
+                    : "Surface fitted.";
                 state.Tool = MockupTool.Corners;
                 RefreshSmartMockupPresentation();
                 return true;
@@ -345,7 +345,12 @@ public sealed partial class MainWindow
         finally
         {
             if (state.Analysis == cancellation) state.Analysis = null;
-            if (VisibleMockup == state) syncMockupProperties?.Invoke();
+            if (VisibleMockup == state)
+            {
+                canvas.MockupBusy = state.Analysis != null;
+                syncMockupProperties?.Invoke();
+                canvas.InvalidateCanvas();
+            }
         }
     }
 
@@ -367,7 +372,7 @@ public sealed partial class MainWindow
 
     private bool FinishSmartMockup(MockupWorkspace state, bool apply)
     {
-        if (canvas.IsDragging) return false;
+        if (canvas.IsDragging || apply && state.Analysis != null) return false;
         if (apply)
         {
             if (state.Tool == MockupTool.PhotoSurface && state.Draft.SurfaceKind != MockupSurfaceKind.PhotoSurface)
@@ -455,7 +460,7 @@ public sealed partial class MainWindow
             (MockupSurfaceKind.Flat, "Plane", "MockupPlane"),
             (MockupSurfaceKind.LinkedPlanes, "Faces", "MockupFaces"),
             (MockupSurfaceKind.Cylinder, "Cylinder", "MockupCylinder"),
-            (MockupSurfaceKind.Fabric, "Fabric surface", "MockupFabric")
+            (MockupSurfaceKind.Fabric, "Fabric", "MockupFabric")
         };
         var buttons = choices.Select((choice, index) =>
         {
@@ -516,7 +521,18 @@ public sealed partial class MainWindow
         var apply = SceneButton("Apply", () => FinishSmartMockup(state, true), "MockupApply", accent: true);
         var footer = ScenePair(SceneButton("Cancel", () => FinishSmartMockup(state, false), "MockupCancel"), apply, "2*,3*");
         footer.Margin = new Thickness(0, 10, 0, 0);
-        body.Children.AddRange([SceneHeading("Smart Mockup panel", before), SceneSection("Surface"), modes, choose, message,
+        var progress = SceneProgress("MockupProgress");
+        var reset = SceneReset("MockupReset", () =>
+        {
+            if (canvas.IsDragging) return;
+            CancelSmartMockupAnalysis(state);
+            draft.Reset();
+            state.Tool = MockupTool.Corners;
+            state.Before = false;
+            state.Status = null;
+            RefreshSmartMockupPresentation();
+        });
+        body.Children.AddRange([SceneHeading("Smart Mockup panel", before, reset), SceneSection("Surface"), modes, choose, message, progress,
             size, angle, join, arc, rim, light, footer]);
 
         syncMockupProperties = () =>
@@ -543,7 +559,9 @@ public sealed partial class MainWindow
             coverage.IsVisible = shape?.Photo is { VisibilityVersion: 0 };
             coverage.IsEnabled = state.Analysis == null && (draft.Current.Geometry != null || MoGeDepth.Available);
             linked.IsEnabled = draft.Current.Content != null;
-            apply.IsEnabled = draft.CanApply && (manual || shape?.Photo != null);
+            reset.IsEnabled = draft.IsCurrent;
+            progress.IsVisible = state.Analysis != null;
+            apply.IsEnabled = !progress.IsVisible && draft.CanApply && (manual || shape?.Photo != null);
             message.Text = Locale.T(state.Status ?? "");
             message.IsVisible = message.Text.Length > 0;
             SceneComparisonState(before, state.Before);

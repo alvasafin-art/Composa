@@ -227,6 +227,7 @@ public sealed partial class MainWindow
                     if (s.Tool == Tool.HealingBrush)
                     {
                         settings.HealingBrushHardness = s.HealingBrushHardness;
+                        settings.ToolBrushes = new(s.ToolBrushes);
                         settings.SaveInBackground();
                     }
                     refreshTip?.Invoke();
@@ -367,7 +368,7 @@ public sealed partial class MainWindow
                     Add(Title(Chosen()));
                     if (s.ShapeKind == ShapeKind.Line) Add(Ui.SliderField("Width", s.ShapeLineWidth, 1, 100, v => s.ShapeLineWidth = v));
                     else if (s.ShapeKind is ShapeKind.Rectangle or ShapeKind.RoundedRectangle or ShapeKind.Polygon or ShapeKind.Star) Add(Ui.SliderField("Corner radius", s.ShapeCornerRadius, 0, 400, v => s.ShapeCornerRadius = v, width: 150));
-                    Add(Ui.Label(Locale.Message(s.ShapeKind == ShapeKind.Line ? "Draws in the foreground color · Shift snaps to 45°" : "Fills with the foreground color"), Palette.Secondary));
+                    Add(Ui.Label(Locale.Message(s.ShapeKind == ShapeKind.Line ? "Draws in the foreground color · Shift snaps to 90°" : "Fills with the foreground color"), Palette.Secondary));
                 }
                 break;
             case Tool.Text or Tool.TextOnPath or Tool.VerticalText:

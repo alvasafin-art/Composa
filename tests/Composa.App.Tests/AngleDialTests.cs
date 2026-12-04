@@ -77,11 +77,11 @@ public class AngleDialTests
         Assert.Equal(10, dx, 6);
         Assert.Equal(0, dy, 6);
 
-        // Shift snaps to 15 degree steps.
+        // Shift snaps to 90 degree axes.
         dialog.MouseDown(OnDial(52), MouseButton.Left, RawInputModifiers.Shift);
         dialog.MouseUp(OnDial(52), MouseButton.Left, RawInputModifiers.Shift);
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(45, Angle);
+        Assert.Equal(90, Angle);
 
         // Typing into the field turns the dial.
         field.BeginEdit();

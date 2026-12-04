@@ -25,12 +25,7 @@ internal sealed class ConnectionModelCatalog
     private readonly Func<Uri, string?> credential;
     private readonly bool images;
     private readonly bool compactSetup;
-    private readonly bool autoProbe;
     private readonly CancellationToken lifetime;
-    private CancellationTokenSource? background;
-    private Func<bool>? canProbe;
-    private string? typedKeyScope;
-    private readonly TextBox key;
     private readonly string legacyModel;
     private readonly string? legacyScope;
     private readonly StackPanel rows = Ui.Column(6);
@@ -70,7 +65,7 @@ internal sealed class ConnectionModelCatalog
 
     internal ConnectionModelCatalog(Dictionary<string, Dictionary<string, string>> saved,
         TextBox endpoint, TextBox key, TextBox selectedModel, Func<(Uri Credential, Uri Models)> address,
-        Func<Uri, string?> credential, CancellationToken lifetime, bool images = false, bool compactSetup = false, bool autoProbe = false,
+        Func<Uri, string?> credential, CancellationToken lifetime, bool images = false, bool compactSetup = false,
         Dictionary<string, HashSet<string>>? savedGenerationOnly = null,
         Dictionary<string, HashSet<string>>? savedUpscalers = null,
         Dictionary<string, Dictionary<string, ImageApiRate>>? savedRates = null)
@@ -80,9 +75,7 @@ internal sealed class ConnectionModelCatalog
         this.credential = credential;
         this.images = images;
         this.compactSetup = compactSetup;
-        this.autoProbe = autoProbe;
         this.lifetime = lifetime;
-        this.key = key;
         generationOnly = savedGenerationOnly == null ? new(StringComparer.Ordinal) : new(savedGenerationOnly, StringComparer.Ordinal);
         this.savedUpscalers = savedUpscalers ?? [];
         rates = savedRates == null ? new(StringComparer.Ordinal) : new(savedRates, StringComparer.Ordinal);
@@ -134,26 +127,15 @@ internal sealed class ConnectionModelCatalog
         }
         else
         {
-            fetch.IsVisible = !autoProbe;
             View = new Border
             {
                 BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0),
                 Padding = new Thickness(0, 8, 0, 0),
-                Child = Ui.Column(7, Columns("*,Auto", Heading("Models", 12), toolbar), status, rows, add)
+                Child = Ui.Column(7, Columns("*,Auto", Heading("Models", 12), toolbar), status, new ScrollViewer { MaxHeight = 240, Content = rows }, add)
             };
         }
-        endpoint.TextChanged += (_, _) =>
-        {
-            SelectEndpoint();
-            if (!endpoint.IsFocused) ScheduleCheck();
-        };
-        endpoint.LostFocus += (_, _) => ScheduleCheck();
-        key.TextChanged += (_, _) =>
-        {
-            typedKeyScope = current;
-            InvalidateCheck();
-            ScheduleCheck();
-        };
+        endpoint.TextChanged += (_, _) => SelectEndpoint();
+        key.TextChanged += (_, _) => InvalidateCheck();
         SelectEndpoint();
     }
 
@@ -165,36 +147,7 @@ internal sealed class ConnectionModelCatalog
     internal bool CanFetch => current != null;
     internal string LegacySelection => current != null && current == legacyScope && Models.Any(row => row.Id == legacyModel) ? legacyModel : "";
 
-    internal void EnableMonitoring(Func<bool> visible) => canProbe = visible;
-
-    internal void ScheduleCheck()
-    {
-        if (!autoProbe || current == null || canProbe?.Invoke() != true || lifetime.IsCancellationRequested ||
-            !string.IsNullOrWhiteSpace(key.Text) && typedKeyScope != current)
-            return;
-        background?.Cancel();
-        _ = ProbeAsync();
-        async Task ProbeAsync()
-        {
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
-            background = request;
-            var expected = revision;
-            try
-            {
-                await Task.Delay(650, request.Token);
-                if (canProbe?.Invoke() == true) await FetchAsync(request.Token);
-            }
-            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-            catch (Exception error) when (error is InvalidOperationException or FormatException or HttpRequestException or
-                OperationCanceledException or JsonException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-            {
-                if (expected == revision && !request.IsCancellationRequested) SetCheckStatus(CheckError(error), failed: true);
-            }
-            finally { if (background == request) background = null; }
-        }
-    }
-
-    internal async Task<int> FetchAsync(CancellationToken token)
+    internal async Task<int> FetchAsync(CancellationToken token, bool import = true)
     {
         if (current == null) throw new FormatException("Enter a complete API base URL.");
         var version = revision;
@@ -244,13 +197,14 @@ internal sealed class ConnectionModelCatalog
                     efforts[id] = levels.EnumerateArray().Select(level => level.ValueKind == JsonValueKind.String ? level.GetString()
                         : level.ValueKind == JsonValueKind.Object && level.TryGetProperty("reasoningEffort", out var value) &&
                           value.ValueKind == JsonValueKind.String ? value.GetString() : null).OfType<string>().Distinct().ToArray();
-                if (known.Add(id) && entries.Count < 500)
+                if (import && known.Add(id) && entries.Count < 500)
                     entries.Add(new(id, model.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() ?? id : id));
             }
             if (images && textInputs.Count > 0) generationOnly[scope.AbsoluteUri] = textInputs;
             else if (images) generationOnly.Remove(scope.AbsoluteUri);
             if (images) rates[scope.AbsoluteUri] = catalogRates;
-            SetCheckStatus(Locale.T(found > 0 ? "The API responded. Models are available below." : "The API reported no models."),
+            SetCheckStatus(Locale.T(found > 0 ? import ? "The API responded. Models are available below." : "Connected"
+                : "The API reported no models."),
                 checkedConnection: true, hide: found > 0);
             Render();
             return found;
@@ -298,7 +252,6 @@ internal sealed class ConnectionModelCatalog
     internal void InvalidateCheck()
     {
         revision++;
-        background?.Cancel();
         efforts.Clear();
         SetCheckStatus("");
     }

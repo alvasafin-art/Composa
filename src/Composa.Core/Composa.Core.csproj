@@ -11,11 +11,6 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.30.0" Condition="'$(UseDirectML)' != 'true'" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" Condition="'$(UseDirectML)' == 'true'" />
     <PackageReference Include="Microsoft.AI.DirectML" Version="1.15.4" GeneratePathProperty="true" ExcludeAssets="build" Condition="'$(UseDirectML)' == 'true'" />
-    <Content Include="Models/efficient_sam_vits_*.onnx" Link="models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="Models/vitmatte_small.onnx" Link="models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="Models/moge2_vits_normal.onnx;Models/efficient_sam_vitt_*.onnx;Models/u2netp.onnx"
-             Link="models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="Models/*.onnx" Exclude="Models/efficient_sam_vits_*.onnx;Models/efficient_sam_vitt_*.onnx;Models/vitmatte_small.onnx;Models/moge2_vits_normal.onnx;Models/u2netp.onnx" Link="models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
     <Content Include="Models/depth-trimap" Link="depth-processing/depth-trimap" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../packaging/model-licenses/*" Link="model-licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../packaging/scene-depth-model-licenses/*" Link="model-licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

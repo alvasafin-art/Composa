@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
-# Fetches the subject detection models that are not kept in git, checks each against the SHA-256 and
-# size recorded here and in src/Composa.Core/Vision/SubjectModels.cs, and puts them where the build
-# copies them from (src/Composa.Core/Models/). A file that already matches is left alone, so this is
-# cheap to run before every build; a download that does not match is deleted and the script fails.
-#
+# Fetches pinned local vision models into src/Composa.Core/Models for development and CI.
+# Set COMPOSA_MODELS_DIR to that path when testing model-dependent functions.
 #   usage: scripts/models/fetch.sh [--all]
-#
-# Nothing here runs at application run time: Composa never downloads a model. The packaging scripts
-# and the workflows fetch SAM Quality, ViTMatte and the MoGe-2 ONNX export.
-# --all also verifies legacy development fixtures. BiRefNet runs on the connected ComfyUI server.
-#
+# --all also verifies legacy development fixtures.
+
 # The subject pins are the community ONNX conversions Lolly uses, hashed on 2026-10-01 against Lolly's pins:
 #   u2netp.onnx  is in git (4.6 MB), from rembg's release page; upstream xuebinqin/U-2-Net, Apache-2.0.
 #   modnet.onnx  26 MB, from Xenova/modnet on Hugging Face; upstream ZHKKKe/MODNet, Apache-2.0.

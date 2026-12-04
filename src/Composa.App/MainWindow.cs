@@ -233,6 +233,13 @@ public sealed partial class MainWindow : Window
         canvas.ModelEnded = apply => { if (VisibleSceneModel is { } model) _ = FinishSceneModel(model, apply); };
         canvas.DepthPicked = PickDepth;
         canvas.DepthLightPoint = ChangeLightPoint;
+        canvas.DepthLightAdded = AddLightPoint;
+        canvas.DepthLightSelected = index =>
+        {
+            if (VisibleDepthEdit is not { } state) return;
+            state.LightIndex = index;
+            RefreshDepthPresentation();
+        };
         canvas.HarmonizePoint = HarmonizeClicked;
         canvas.HarmonizeRestore = value => ChangeHarmonize(value);
         canvas.HarmonizeFinished = apply => { if (VisibleHarmonize is { } state) _ = FinishHarmonize(state, apply); };
@@ -413,7 +420,17 @@ public sealed partial class MainWindow : Window
             added.EraserBrush = (settings.EraserBrush ?? settings.Brush).ForEditor();
             added.HealingBrushHardness = settings.HealingBrushHardness;
             added.SampleAllLayers = settings.SelectionSampleAllLayers;
-            added.RetouchSampleAllLayers = settings.RetouchSampleAllLayers;
+            added.RetouchSampleAllLayersByTool = new(settings.RetouchSampleAllLayersByTool);
+            foreach (var brushTool in new[] { Tool.SpotHealing, Tool.CloneStamp, Tool.HealingBrush, Tool.RemoveObject })
+            {
+                added.RetouchSampleAllLayersByTool.TryAdd(brushTool, settings.RetouchSampleAllLayers);
+                added.ToolBrushes.TryAdd(brushTool.ToString(), settings.Brush.ForEditor());
+            }
+            foreach (var mode in Enum.GetValues<SmearMode>())
+                added.ToolBrushes[$"{Tool.Smear}.{mode}"] = settings.Brush.ForEditor();
+            foreach (var (key, brush) in settings.ToolBrushes) added.ToolBrushes[key] = brush.ForEditor();
+            added.CloneAlignedByTool = new(settings.CloneAlignedByTool);
+            added.FeatherByTool = new(settings.FeatherByTool);
             if (settings.ToolPalette is { } palette)
             {
                 if (Enum.IsDefined(palette.Marquee)) added.MarqueeKind = palette.Marquee;
@@ -560,13 +577,16 @@ public sealed partial class MainWindow : Window
         target.Detect = LocalDetect;
         if (lastToolSource is { } from && from != target)
         {
-            target.Foreground = from.Foreground; target.Background = from.Background; target.PaintBrush = from.PaintBrush; target.EraserBrush = from.EraserBrush;
-            target.HealingBrushHardness = from.HealingBrushHardness;
+            target.Foreground = from.Foreground; target.Background = from.Background;
+            target.ToolBrushes = new(from.ToolBrushes);
+            target.RetouchSampleAllLayersByTool = new(from.RetouchSampleAllLayersByTool);
+            target.CloneAlignedByTool = new(from.CloneAlignedByTool);
+            target.FeatherByTool = new(from.FeatherByTool);
             target.GradientRamp = from.GradientRamp;
             target.SmearMode = from.SmearMode; target.MarqueeKind = from.MarqueeKind; target.LassoKind = from.LassoKind;
-            target.Feather = from.Feather; target.WandTolerance = from.WandTolerance; target.WandContiguous = from.WandContiguous;
-            target.SampleAllLayers = from.SampleAllLayers; target.RetouchSampleAllLayers = from.RetouchSampleAllLayers;
-            target.CloneAligned = from.CloneAligned; target.ShapeKind = from.ShapeKind;
+            target.WandTolerance = from.WandTolerance; target.WandContiguous = from.WandContiguous;
+            target.SampleAllLayers = from.SampleAllLayers;
+            target.ShapeKind = from.ShapeKind;
             target.ShapePoints=from.ShapePoints; target.StarInnerRatio=from.StarInnerRatio; target.ShapeCornerRadius = from.ShapeCornerRadius; target.GradientRadial = from.GradientRadial; target.GradientToTransparent = from.GradientToTransparent; target.TextDefaults = from.TextDefaults;
             target.ShapeLineWidth = from.ShapeLineWidth; target.WandMode = from.WandMode; target.ObjectEdgeOffset = from.ObjectEdgeOffset; target.View = from.View;
             target.SelectionExpandAmount = from.SelectionExpandAmount; target.SelectionContractAmount = from.SelectionContractAmount; target.SelectionFeatherAmount = from.SelectionFeatherAmount;
@@ -742,6 +762,7 @@ public sealed partial class MainWindow : Window
                 if (item.IsModified) { ShowNote("Newer edits are still open. Save again to close."); return false; }
             }
         }
+        if (item == session) RememberToolSettings();
         var index = sessions.IndexOf(item);
         sessions.Remove(item);
         if (documentAiReferences.Remove(item, out var references)) DisposeAiReferences(references);
@@ -752,9 +773,9 @@ public sealed partial class MainWindow : Window
         embeddedTabs.Remove(item);
         recovery?.Forget(item);
         item.HistoryChanged -= UpdateTabTitles;
-        if (lastToolSource == item) lastToolSource = null;
         if (item == session) SetSession(sessions.Count == 0 ? null : sessions[Math.Clamp(index, 0, sessions.Count - 1)]);
         else RebuildTabs();
+        if (lastToolSource == item) lastToolSource = null;
         item.ReleaseClosedResources(sessions);
         GpuAcceleration.ReleaseCanvasCache();
         // Let the close call and the detached controls release their last references before
@@ -790,7 +811,10 @@ public sealed partial class MainWindow : Window
             settings.View = session.View; settings.Brush = session.PaintBrush; settings.EraserBrush = session.EraserBrush;
             settings.HealingBrushHardness = session.HealingBrushHardness;
             settings.SelectionSampleAllLayers = session.SampleAllLayers;
-            settings.RetouchSampleAllLayers = session.RetouchSampleAllLayers;
+            settings.ToolBrushes = new(session.ToolBrushes);
+            settings.RetouchSampleAllLayersByTool = new(session.RetouchSampleAllLayersByTool);
+            settings.CloneAlignedByTool = new(session.CloneAlignedByTool);
+            settings.FeatherByTool = new(session.FeatherByTool);
             RememberToolPalette();
         }
         settings.Save();
@@ -1309,8 +1333,8 @@ public sealed partial class MainWindow : Window
         Tool.HealingBrush => "Alt-click sets the texture source · Drag to heal · [ ] size",
         Tool.Patch => "Select an area, then drag it to the donor · Escape cancels",
         Tool.Smear => "Drag to " + (s.SmearMode == SmearMode.Liquify ? "push pixels" : s.SmearMode.ToString().ToLowerInvariant()) + " · [ ] size · 1–0 strength",
-        Tool.Gradient => "Drag to draw from foreground to " + (s.GradientToTransparent ? "transparent" : "background") + " · Drag an end to adjust · Shift snaps to 45° · Enter applies · Escape cancels",
-        Tool.Shape => s.ShapeKind == ShapeKind.Line ? "Drag to draw a line on a new layer · Shift snaps to 45° · Tab for the next shape" : "Click for dimensions · Drag to draw a shape on a new layer · Shift square · Alt from center · Tab for the next shape",
+        Tool.Gradient => "Drag to draw from foreground to " + (s.GradientToTransparent ? "transparent" : "background") + " · Drag an end to adjust · Shift snaps to 90° · Enter applies · Escape cancels",
+        Tool.Shape => s.ShapeKind == ShapeKind.Line ? "Drag to draw a line on a new layer · Shift snaps to 90° · Tab for the next shape" : "Click for dimensions · Drag to draw a shape on a new layer · Shift square · Alt from center · Tab for the next shape",
         Tool.Text => s.IsEditingText ? "Type · Drag the box's handles to resize it · Alt+arrows tracking and leading · Ctrl+Enter finishes · Escape cancels" : "Click for point text · Drag a box for paragraph text · Click text to edit it",
         Tool.TextOnPath => s.IsEditingText ? "Drag the start handle · Enter finishes · Escape cancels" : "Click a vector contour where the text should begin",
         Tool.VerticalText => "Click for vertical type · Drag a box for vertical columns",

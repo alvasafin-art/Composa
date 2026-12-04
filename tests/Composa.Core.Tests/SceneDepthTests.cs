@@ -15,6 +15,27 @@ namespace Composa.Core.Tests;
 public sealed class SceneDepthTests
 {
     [Fact]
+    public void Focus_blur_blurs_sky_and_keeps_unknown_depth_unmodified()
+    {
+        const int width = 160, height = 96;
+        var input = Pixels.NewColor(width, height);
+        var depth = new float[width * height];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            input.SetPixel(x, y, x % 2 == 0 ? SKColors.White : SKColors.Black);
+            depth[y * width + x] = y < 32 ? float.PositiveInfinity : y < 64 ? 1 : float.NaN;
+        }
+        var document = new Document(width, height);
+        document.Layers.Add(Layer.Raster("Sky and subject", input));
+        document.Layers.Add(new Layer { Kind = LayerKind.Adjustment, SceneDepth = Register(SceneDepthKind.FocusBlur, depth, width, height) });
+        using var output = DocumentRenderer.Flatten(document);
+        Assert.InRange(Math.Abs(output.GetPixel(78, 16).Red - output.GetPixel(79, 16).Red), 0, 20);
+        Assert.Equal(input.GetPixel(78, 48), output.GetPixel(78, 48));
+        Assert.Equal(input.GetPixel(78, 80), output.GetPixel(78, 80));
+    }
+
+    [Fact]
     public void Planning_covers_all_measured_ramps_even_when_several_are_disjoint()
     {
         var ramps = Enumerable.Range(0, 9)

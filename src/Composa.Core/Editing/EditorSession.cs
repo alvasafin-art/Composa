@@ -88,43 +88,22 @@ public sealed partial class EditorSession
     }
     public SKColor Foreground { get; set; } = SKColors.Black;
     public SKColor Background { get; set; } = SKColors.White;
-    private BrushSettings paintBrush = new();
-    private BrushSettings? eraserBrush;
-    private BrushSettings? healingBrush;
-    public BrushSettings PaintBrush
-    {
-        get => paintBrush;
-        set
-        {
-            paintBrush = value;
-            if (healingBrush != null) healingBrush = value with { Hardness = healingBrush.Hardness };
-        }
-    }
-    public BrushSettings EraserBrush { get => eraserBrush ?? PaintBrush; set => eraserBrush = value; }
+    public Dictionary<string, BrushSettings> ToolBrushes { get; set; } = [];
+    public BrushSettings PaintBrush { get => BrushFor(nameof(Tool.Brush)); set => ToolBrushes[nameof(Tool.Brush)] = value; }
+    public BrushSettings EraserBrush { get => BrushFor(nameof(Tool.Eraser)); set => ToolBrushes[nameof(Tool.Eraser)] = value; }
     public double HealingBrushHardness
     {
-        get => healingBrush?.Hardness ?? 1;
-        set => healingBrush = paintBrush with { Hardness = double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1 };
-    }
-    public BrushSettings Brush
-    {
-        get => Tool switch
+        get => BrushFor(nameof(Tool.HealingBrush)).Hardness;
+        set => ToolBrushes[nameof(Tool.HealingBrush)] = BrushFor(nameof(Tool.HealingBrush)) with
         {
-            Tool.Eraser => EraserBrush,
-            Tool.HealingBrush => healingBrush ??= paintBrush with { Hardness = 1 },
-            _ => PaintBrush
+            Hardness = double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1
         };
-        set
-        {
-            if (Tool == Tool.Eraser) EraserBrush = value;
-            else if (Tool == Tool.HealingBrush)
-            {
-                paintBrush = value with { Hardness = paintBrush.Hardness };
-                healingBrush = value;
-            }
-            else PaintBrush = value;
-        }
     }
+
+    private string BrushKey => Tool == Tool.Smear ? $"{Tool.Smear}.{SmearMode}" : Tool.ToString();
+    private BrushSettings BrushFor(string key) => ToolBrushes.TryGetValue(key, out var brush) ? brush :
+        key == nameof(Tool.HealingBrush) ? new BrushSettings { Hardness = 1 } : new BrushSettings();
+    public BrushSettings Brush { get => BrushFor(BrushKey); set => ToolBrushes[BrushKey] = value; }
     private bool eraserMode;
     public bool EraserMode
     {
@@ -138,17 +117,20 @@ public sealed partial class EditorSession
     public SmearMode SmearMode { get; set; } = SmearMode.Blur;
     public MarqueeKind MarqueeKind { get; set; }
     public LassoKind LassoKind { get; set; }
-    public double Feather { get; set; }
+    public Dictionary<Tool, double> FeatherByTool { get; set; } = [];
+    public double Feather { get => FeatherByTool.GetValueOrDefault(Tool); set => FeatherByTool[Tool] = value; }
     public int WandTolerance { get; set; } = 32;
     public bool WandContiguous { get; set; } = true;
     public WandMode WandMode { get; set; }
     /// <summary>Object mode: positive values tighten the detected outline inward, negative ones loosen it, in pixels.</summary>
     public int ObjectEdgeOffset { get; set; }
     public bool SampleAllLayers { get; set; }
-    public bool RetouchSampleAllLayers { get; set; }
+    public Dictionary<Tool, bool> RetouchSampleAllLayersByTool { get; set; } = [];
+    public bool RetouchSampleAllLayers { get => RetouchSampleAllLayersByTool.GetValueOrDefault(Tool); set => RetouchSampleAllLayersByTool[Tool] = value; }
     public bool PromptRegionsVisible { get; set; } = true;
     public int? RevealedPromptRegion { get; set; }
-    public bool CloneAligned { get; set; } = true;
+    public Dictionary<Tool, bool> CloneAlignedByTool { get; set; } = [];
+    public bool CloneAligned { get => CloneAlignedByTool.GetValueOrDefault(Tool, true); set => CloneAlignedByTool[Tool] = value; }
     /// <summary>Pixels the selection bar's Expand, Contract and Feather buttons work by.</summary>
     public int SelectionExpandAmount { get; set; } = 1;
     public int SelectionContractAmount { get; set; } = 1;

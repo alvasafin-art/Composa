@@ -8,26 +8,33 @@ namespace Composa.Rendering;
 
 internal static class SceneLightRenderer
 {
-    private static readonly ConditionalWeakTable<SceneDepthEffect, Lazy<LightField>> Fields = new();
+    private static readonly ConditionalWeakTable<SceneDepthEffect, Lazy<(SceneLightControls Light, LightField Field)[]>> Fields = new();
     private static readonly ConditionalWeakTable<RgbProfile, TransferTables> Transfers = new();
 
     internal static void Prepare(SceneDepthEffect effect)
     {
-        if (effect.Controls.Light is { Intensity: > .001f }) _ = Field(effect);
+        if (effect.Controls.LightCount != 0) _ = GetFields(effect);
     }
 
-    private static LightField Field(SceneDepthEffect effect) => Fields.GetValue(effect, item => new(() => new(item))).Value;
+    private static (SceneLightControls Light, LightField Field)[] GetFields(SceneDepthEffect effect) =>
+        Fields.GetValue(effect, item => new(() => Enumerable.Range(0, item.Controls.LightCount)
+            .Select(item.Controls.LightAt).Where(light => light.Intensity > .001f)
+            .Select(light => (light, new LightField(item, light))).ToArray())).Value;
 
     internal static void Apply(SceneDepthEffect effect, SKBitmap source, SKBitmap destination,
         double originX, double originY, double step, bool parallel)
     {
-        if (effect.Controls.Light is not { Intensity: > .001f } light) return;
-        var field = Field(effect);
+        var fields = GetFields(effect);
+        if (fields.Length == 0) return;
         var profile = Pixels.ProfileOf(source);
         var transfer = Transfers.GetValue(profile, space => new(space.Transfer));
         using var converter = new RgbColorConverter(RgbProfile.Srgb, profile);
-        var color = new SKColor(converter.Convert(light.Color));
-        var tint = new Vector3(transfer.Decode(color.Red / 255f, 0), transfer.Decode(color.Green / 255f, 1), transfer.Decode(color.Blue / 255f, 2));
+        var lamps = fields.Select(item =>
+        {
+            var color = new SKColor(converter.Convert(item.Light.Color));
+            return (item.Field, Tint: new Vector3(transfer.Decode(color.Red / 255f, 0),
+                transfer.Decode(color.Green / 255f, 1), transfer.Decode(color.Blue / 255f, 2)));
+        }).ToArray();
         var input = new PixelBuffer(source);
         var output = new PixelBuffer(destination);
         var startX = (float)(originX + step * .5);
@@ -41,22 +48,29 @@ internal static class SceneLightRenderer
             var docY = startY + y * stride;
             for (var x = 0; x < input.Width; x++)
             {
-                var sample = field.Evaluate(startX + x * stride, docY);
-                if (sample.X + sample.Y < .0001f) continue;
+                var diffuse = Vector3.Zero;
+                var scattering = Vector3.Zero;
+                foreach (var (field, tint) in lamps)
+                {
+                    var sample = field.Evaluate(startX + x * stride, docY);
+                    diffuse += tint * sample.X;
+                    scattering += tint * sample.Y;
+                }
+                if (diffuse.LengthSquared() + scattering.LengthSquared() < 1e-10f) continue;
                 var value = input.Read(x, y);
                 if (value.A <= 0) continue;
                 var original = value.Straight;
-                output.Write(x, y, new PixelValue(Channel(original.R, tint.X, 0, sample),
-                    Channel(original.G, tint.Y, 1, sample), Channel(original.B, tint.Z, 2, sample), value.A).Premultiplied);
+                output.Write(x, y, new PixelValue(Channel(original.R, 0, diffuse.X, scattering.X),
+                    Channel(original.G, 1, diffuse.Y, scattering.Y), Channel(original.B, 2, diffuse.Z, scattering.Z), value.A).Premultiplied);
             }
         }
 
-        float Channel(float encoded, float lamp, int index, Vector2 sample)
+        float Channel(float encoded, int index, float gain, float rays)
         {
             var linear = transfer.Decode(encoded, index);
             // Bound diffuse gain in highlights; add beam scattering before converting back to working RGB.
-            var lit = linear + sample.X * lamp * linear * (1 - linear);
-            lit += sample.Y * lamp * (1 - lit);
+            var lit = Math.Min(1, linear + gain * linear * (1 - linear));
+            lit += Math.Min(1, rays) * (1 - lit);
             return transfer.Encode(lit, index);
         }
     }
@@ -100,7 +114,7 @@ internal static class SceneLightRenderer
         private readonly float sx, sy;
         private readonly Vector2[] field;
 
-        public LightField(SceneDepthEffect effect)
+        public LightField(SceneDepthEffect effect, SceneLightControls light)
         {
             var docWidth = effect.Registration.CanvasWidth;
             var docHeight = effect.Registration.CanvasHeight;
@@ -112,7 +126,6 @@ internal static class SceneLightRenderer
             sy = (rows - 1f) / docHeight;
             field = new Vector2[cols * rows];
 
-            var light = effect.Controls.Light!;
             var sampler = effect.Sampler();
             var position = new SKPoint(light.Position.X * docWidth, light.Position.Y * docHeight);
             var aim = new Vector2(light.Aim.X * docWidth - position.X, light.Aim.Y * docHeight - position.Y);

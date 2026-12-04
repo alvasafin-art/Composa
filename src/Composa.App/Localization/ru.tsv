@@ -2458,6 +2458,7 @@ One plane	Одна плоскость
 Linked faces	Связанные грани
 Cylinder	Цилиндр
 Fabric surface	Ткань
+Fabric	Ткань
 Artwork at edge · %	Рисунок до ребра · %
 Visible arc · °	Видимая дуга · °
 Rim curve · %	Изгиб кромки · %
@@ -2552,3 +2553,34 @@ Fog color	Цвет тумана
 Fog start	Начало
 Light color	Цвет света
 Softness	Мягкость
+Reset to original	Сбросить настройки
+Analyzing depth…	Анализируем глубину…
+Click the canvas to add a light source.	Щёлкните на холсте, чтобы добавить источник света.
+Light sources	Источники света
+Add light	Добавить свет
+Remove light	Удалить источник
+Light {0}	Источник {0}
+Fill from photo	Заполнить фото
+Export mask	Сохранить маску
+Direction 1	Направление 1
+Direction 2	Направление 2
+Line A	Линия А
+Line B	Линия Б
+Built-in models	Встроенные модели
+Download local models when you need them. Composa can reuse weights from older builds.	Скачайте нужные модели или используйте файлы из предыдущей сборки.
+Choose a folder with models	Выберите папку с моделями
+Use installed models…	Использовать установленные модели…
+Checking installed models…	Проверяем установленные модели…
+Importing installed models…	Импортируем модели…
+Downloading model…	Скачиваем модель…
+Model operation canceled.	Загрузка отменена.
+Model download timed out.	Истекло время ожидания загрузки.
+Could not install the local model.	Не удалось установить модель.
+Installed	Установлена
+Download	Скачать
+Fog, scene light, blur, Smart Mockup and Viewpoint	Туман, свет, размытие, смарт-мокап и смена ракурса
+Refine selection and remove backgrounds	Уточнение выделения и удаление фона
+Object selection and depth edges	Выделение объектов и края карты глубины
+Subject selection and depth edges	Выделение объектов и края карты глубины
+Person selection	Выделение человека
+Drag to turn it · Shift snaps to 90° · Arrow keys or scroll wheel turn by 1°	Перетащите указатель · Shift привязывает к 90° · Стрелки или колесо меняют угол на 1°

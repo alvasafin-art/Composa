@@ -42,9 +42,11 @@ public sealed partial class MainWindow
         return pair;
     }
 
+    private static string SceneLabel(string title) => Locale.T(title).ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+
     private static TextBlock SceneSection(string title) => new()
     {
-        Text = Locale.T(title).ToUpper(System.Globalization.CultureInfo.CurrentCulture),
+        Text = SceneLabel(title),
         Foreground = Palette.Secondary, FontSize = 10.5, FontWeight = FontWeight.Medium,
         Margin = new Thickness(0, 8, 0, 1)
     };
@@ -70,16 +72,25 @@ public sealed partial class MainWindow
         button.Background = before ? Palette.Selected : Brushes.Transparent;
     }
 
-    private static Control SceneHeading(string title, Button compare, Button? analyze = null)
+    private static Control SceneHeading(string title, params Button[] buttons)
     {
         var name = Ui.Label(Locale.T(title), size: 13, weight: FontWeight.SemiBold);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 0, 0, 5) };
-        var actions = analyze == null ? Ui.Row(4, compare) : Ui.Row(4, compare, analyze);
+        var actions = Ui.Row(4, buttons);
         row.Children.Add(name);
         Grid.SetColumn(actions, 1);
         row.Children.Add(actions);
         return row;
     }
+
+    private static Button SceneReset(string name, Action action) =>
+        SceneIcon(new Icons.Icon("M4 11a8 8 0 1 1 2 6 M4 5v6h6"), "Reset to original", name, action);
+
+    private static ProgressBar SceneProgress(string name) => new()
+    {
+        Name = name, IsIndeterminate = true, Height = 3, IsVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Stretch
+    };
 
     private static void UseSceneSlider(SliderField field, string unit = "")
     {

@@ -17,14 +17,14 @@ public enum AngleDialStyle
 /// <summary>
 /// Photoshop's angle dial for a light: a circle with a hand that points at the light, in degrees counterclockwise from the right, with a
 /// bright dot at its tip, and a dim stub on the far side of the centre showing where the shadow falls. Press or drag anywhere on it to
-/// turn the hand to the pointer; Shift snaps to 15 degree steps; the wheel and the arrow keys turn it by one degree. Setting
+/// turn the hand to the pointer; Shift snaps to 90 degree steps; the wheel and the arrow keys turn it by one degree. Setting
 /// <see cref="Value"/> from code redraws without raising <see cref="Changed"/>. The <see cref="AngleDialStyle.Line"/> style draws a
 /// line through the centre instead of a hand, for a direction rather than a light; it turns the full circle like the hand does.
 /// </summary>
 public sealed class AngleDial : Control
 {
     public const double DefaultSize = 40;
-    public const double SnapDegrees = 15;
+    public const double SnapDegrees = 90;
 
     private static readonly IBrush FaceBrush = Palette.DialFace;
     private static readonly IPen RimPen = new Pen(Palette.DialRim);
@@ -51,7 +51,7 @@ public sealed class AngleDial : Control
         Focusable = true;
         Cursor = new Cursor(StandardCursorType.Hand);
         var what = style == AngleDialStyle.Line ? "The line is the direction; the dot marks the end the number counts towards" : "The hand points at the light; the shadow falls the other way";
-        Locale.Tip(this, what + "\nDrag to turn it · Shift snaps to 15° · Arrow keys or scroll wheel turn by 1°");
+        Locale.Tip(this, what + "\nDrag to turn it · Shift snaps to 90° · Arrow keys or scroll wheel turn by 1°");
         ToolTip.SetShowDelay(this, 450);
     }
 

@@ -18,6 +18,8 @@ jobs:
     # 22.04 rather than latest: a self-contained build links against the build machine's glibc, and
     # 24.04 would produce binaries that refuse to start on Debian 12 or Ubuntu 22.04.
     runs-on: ubuntu-22.04
+    env:
+      COMPOSA_MODELS_DIR: ${{ github.workspace }}/src/Composa.Core/Models
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,6 +53,8 @@ jobs:
   # the only place a path separator, a line ending or a platform folder is tested the other way round.
   build-windows:
     runs-on: windows-latest
+    env:
+      COMPOSA_MODELS_DIR: ${{ github.workspace }}/src/Composa.Core/Models
     steps:
       - uses: actions/checkout@v4
         with:

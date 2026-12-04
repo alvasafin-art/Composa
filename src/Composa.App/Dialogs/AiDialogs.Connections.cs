@@ -321,8 +321,6 @@ public static partial class AiDialogs
         internal bool? ApiConnected => catalog.Connected;
         internal string ApiCheckMessage => catalog.CheckMessage;
         internal event Action? ApiCheckChanged;
-        internal void EnableApiMonitoring(Func<bool> visible) => catalog.EnableMonitoring(visible);
-        internal void ScheduleApiCheck() => catalog.ScheduleCheck();
         internal StackPanel SetupView => View;
         internal Border SetupIndicator { get; } = new();
         internal event Action? RouteChanged;
@@ -410,14 +408,13 @@ public static partial class AiDialogs
                 return (api.CredentialEndpoint, api.CatalogEndpoint);
             }, endpoint => !string.IsNullOrWhiteSpace(key.Text) ? key.Text.Trim()
                 : forgetKey ? Environment.GetEnvironmentVariable("COMPOSA_IMAGE_API_KEY") : DirectImageGenerator.ReadKey(endpoint),
-                lifetime, images: true, compactSetup: firstRun, autoProbe: !firstRun, savedGenerationOnly: settings.ImageApiGenerationOnly,
+                lifetime, images: true, compactSetup: firstRun, savedGenerationOnly: settings.ImageApiGenerationOnly,
                 savedUpscalers: settings.ImageApiUpscalers, savedRates: settings.ImageApiRates);
             void ForgetKey()
             {
                 forgetKey = true;
                 key.Text = "";
                 catalog.InvalidateCheck();
-                catalog.ScheduleCheck();
             }
             var forget = Ui.TextButton("Forget saved key", ForgetKey);
             if (firstRun)
@@ -586,8 +583,8 @@ public static partial class AiDialogs
                     return await DiscoverImageModels(token);
                 if (route == ImageGenerationRoute.RemoteCodex)
                     return await DiscoverRemoteImageModels(token);
-                var count = await catalog.FetchAsync(token);
-                return count > 0 ? "The API responded. Models are available below." : "The API reported no models.";
+                var count = await catalog.FetchAsync(token, import: false);
+                return count > 0 ? "Connected" : "The API reported no models.";
             }, "", buttonText: "Check connection");
             CliCheck = new ConnectionCheck(lifetime, DiscoverImageModels, "", automatic: true);
             void RefreshIndicator() => SetupIndicator.Child = route == ImageGenerationRoute.DirectApi

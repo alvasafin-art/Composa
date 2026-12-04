@@ -456,7 +456,7 @@ public sealed partial class CanvasView
         if (drag == Drag.SceneDepth && depthDraft?.Kind == Composa.Model.SceneDepthKind.SceneLight)
         { ContinueDepthPointer(currentDocument); e.Handled = true; return; }
         if (drag == Drag.SmartMockup && mockup?.Current.Shape != null)
-        { UpdateMockupPointer(currentDocument); e.Handled = true; return; }
+        { UpdateMockupPointer(currentDocument, e.KeyModifiers.HasFlag(KeyModifiers.Shift)); e.Handled = true; return; }
         if (drag == Drag.Harmonize) { ContinueHarmonizePointer(currentDocument); e.Handled = true; return; }
         if (drag == Drag.SceneCamera)
         {
@@ -503,7 +503,7 @@ public sealed partial class CanvasView
                 if (!libraryCopyOver) DragTransform(shift, alt, e.KeyModifiers.HasFlag(KeyModifiers.Control));
                 break;
             case Drag.WarpNode: DragWarpPoint(shift); break;
-            case Drag.SmartMockup: UpdateMockupPointer(currentDocument); break;
+            case Drag.SmartMockup: UpdateMockupPointer(currentDocument, shift); break;
             case Drag.SceneDepth: ContinueDepthPointer(currentDocument); break;
             case Drag.Eyedropper: PickColor(alt && session.Tool == Tool.Eyedropper); break;
             case Drag.ZoomScrub:
@@ -544,8 +544,14 @@ public sealed partial class CanvasView
 
     private void ContinueBrushDrag(PointerEventArgs e)
     {
-        var points = e.GetIntermediatePoints(this);
         var isPen = e.Pointer.Type == PointerType.Pen;
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            var current = e.GetCurrentPoint(this);
+            session!.ContinueStroke(ConstrainAngle(ToDocument(current.Position), true), isPen ? current.Properties.Pressure : 1);
+            return;
+        }
+        var points = e.GetIntermediatePoints(this);
         if (points.Count == 1)
         {
             var point = points[0];
@@ -590,7 +596,7 @@ public sealed partial class CanvasView
             currentDocument = ToDocument(releasePosition);
             ApplyDragUpdate(shift);
         }
-        if (drag == Drag.SmartMockup && releasePosition != cursorScreen) UpdateMockupPointer(ToDocument(releasePosition));
+        if (drag == Drag.SmartMockup && releasePosition != cursorScreen) UpdateMockupPointer(ToDocument(releasePosition), shift);
         if (drag == Drag.SceneDepth && releasePosition != cursorScreen) ContinueDepthPointer(ToDocument(releasePosition));
         if (drag == Drag.SceneModel && releasePosition != cursorScreen) ContinueModelPointer(ToDocument(releasePosition));
         if (drag == Drag.Harmonize && releasePosition != cursorScreen) ContinueHarmonizePointer(ToDocument(releasePosition));
@@ -625,7 +631,7 @@ public sealed partial class CanvasView
             currentDocument = ToDocument(release);
             // Button-up can carry a new position and zero pen pressure. Extend it
             // using the latest pressure received while the tip was still down.
-            session.ContinueStroke(currentDocument, session.BrushPressure);
+            session.ContinueStroke(ConstrainAngle(currentDocument, shift), session.BrushPressure);
         }
         if ((drag is Drag.LayoutGap or Drag.LayoutReorder) && !copyToLibrary) UpdateLayoutGesture(releasePosition);
         if (drag == Drag.PenErase) ErasePenTo(ToDocument(releasePosition));
@@ -848,9 +854,7 @@ public sealed partial class CanvasView
     {
         if (!constrain) return to;
         float dx = to.X - from.X, dy = to.Y - from.Y;
-        var angle = MathF.Round(MathF.Atan2(dy, dx) / (MathF.PI / 4)) * (MathF.PI / 4);
-        var length = MathF.Sqrt(dx * dx + dy * dy);
-        return new SKPoint(from.X + MathF.Cos(angle) * length, from.Y + MathF.Sin(angle) * length);
+        return MathF.Abs(dx) >= MathF.Abs(dy) ? new SKPoint(to.X, from.Y) : new SKPoint(from.X, to.Y);
     }
 
     private SKPoint ConstrainAngle(SKPoint to, bool constrain) => ConstrainAngle(pressDocument, to, constrain);
@@ -863,7 +867,7 @@ public sealed partial class CanvasView
     private bool ConstrainsMarquee(KeyModifiers modifiers) =>
         modifiers.HasFlag(KeyModifiers.Shift) && (dragMode is not (SelectionMode.Add or SelectionMode.Intersect) || shiftReleased);
 
-    /// <summary>A line's far end: snapped to the targets, or held to 45 degrees from its start when Shift asks for that instead.</summary>
+    /// <summary>A line's far end: snapped to the targets, or held to 90 degrees from its start when Shift asks for that instead.</summary>
     private SKPoint LineEnd(bool shift) => shift ? ConstrainAngle(snapFrom, currentDocument, true) : snapTo;
 
     /// <summary>
@@ -1240,9 +1244,14 @@ public sealed partial class CanvasView
             if (flag == KeyModifiers.None) return;
             dragModifiers = down ? dragModifiers | flag : dragModifiers & ~flag;
             if (drag == Drag.Marquee && flag == KeyModifiers.Shift && !down) shiftReleased = true;
-            if (UpdatesTransformModifiers && Distance(pressScreen, cursorScreen) > 2)
+            if (drag == Drag.Transform && (UpdatesTransformModifiers || flag == KeyModifiers.Shift) &&
+                Distance(pressScreen, cursorScreen) > 2)
                 DragTransform(dragModifiers.HasFlag(KeyModifiers.Shift), dragModifiers.HasFlag(KeyModifiers.Alt),
                     dragModifiers.HasFlag(KeyModifiers.Control));
+            if (drag == Drag.SmartMockup && flag == KeyModifiers.Shift && Distance(pressScreen, cursorScreen) > 2)
+                UpdateMockupPointer(currentDocument, down);
+            if (drag is Drag.Gradient or Drag.MovePixels && flag == KeyModifiers.Shift && Distance(pressScreen, cursorScreen) > 2)
+                ApplyDragUpdate(down);
             if (drag == Drag.PenNode && flag == KeyModifiers.Shift && Distance(pressScreen, cursorScreen) > 2)
                 PenMove(dragModifiers.HasFlag(KeyModifiers.Alt), dragModifiers.HasFlag(KeyModifiers.Shift));
             InvalidateCanvas();
@@ -1358,10 +1367,11 @@ public sealed partial class CanvasView
                 var screen = root != null ? this.TranslatePoint(cursorScreen, root) ?? cursorScreen : cursorScreen;
                 float dx = (float)((screen.X - pressTopLevel.X) / UnitsPerPixel);
                 float dy = (float)((screen.Y - pressTopLevel.Y) / UnitsPerPixel);
-                if (shift) { if (Math.Abs(dx) > Math.Abs(dy)) dy = 0; else dx = 0; }
+                var horizontal = Math.Abs(dx) >= Math.Abs(dy);
+                if (shift) { if (horizontal) dy = 0; else dx = 0; }
                 dx = MathF.Round(dx); dy = MathF.Round(dy);
                 // Ctrl is what started a temporary move, so it cannot also mean "no snapping" there.
-                if (!control || temporaryMove) SnapMove(edit, ref dx, ref dy);
+                if (!control || temporaryMove) SnapMove(edit, ref dx, ref dy, shift ? horizontal : null);
                 edit.MoveBy(dx, dy);
                 break;
             case TransformHandle.Rotate:
@@ -1392,15 +1402,16 @@ public sealed partial class CanvasView
     }
 
     /// <summary>Pulls a move onto the View > Snap To targets (canvas, layers, grid, guides), recording the lines to draw.</summary>
-    private void SnapMove(TransformEdit edit, ref float dx, ref float dy)
+    private void SnapMove(TransformEdit edit, ref float dx, ref float dy, bool? horizontal)
     {
         if (session == null || !session.View.Snap) return;
         var threshold = (float)(6 / UnitsPerPixel);
         var rotate = SKMatrix.CreateRotationDegrees((float)edit.StartRotation, edit.StartFrame.MidX, edit.StartFrame.MidY);
         var box = rotate.MapRect(edit.StartFrame);
         var (snappedX, snappedY, snapX, snapY) = session.SnapMove(box, edit.MovingLayerIds, dx, dy, threshold);
-        dx = snappedX; dy = snappedY;
-        DrawSnapLines(snapX, snapY);
+        if (horizontal != false) dx = snappedX;
+        if (horizontal != true) dy = snappedY;
+        DrawSnapLines(horizontal == false ? null : snapX, horizontal == true ? null : snapY);
     }
 
     // ---- Keyboard -----------------------------------------------------------------------------------------------

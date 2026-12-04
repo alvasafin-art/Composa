@@ -23,6 +23,49 @@ namespace Composa.App.Tests;
 public sealed class SmartMockupUiTests
 {
     [AvaloniaFact]
+    public void Artwork_moves_distorts_rotates_and_resets_on_canvas()
+    {
+        var window = new MainWindow { Width = 1320, Height = 840 };
+        var owner = EditorSession.NewCanvas(720, 540, SKColors.SlateGray);
+        window.Show();
+        window.AddSession(owner);
+        try
+        {
+            var draft = window.StartSmartMockup(fromPhoto: true)!;
+            draft.ReplaceContent(Artwork(SKColors.Gold, 193, 128));
+            var initial = draft.Current;
+            var center = initial.Artwork.Matrix.MapPoint(.5f, .5f);
+            var destination = center + new SKPoint(55, 13);
+            window.MouseDown(At(window, center), MouseButton.Left, RawInputModifiers.Shift);
+            window.MouseMove(At(window, destination), RawInputModifiers.LeftMouseButton | RawInputModifiers.Shift);
+            window.MouseUp(At(window, destination), MouseButton.Left, RawInputModifiers.Shift);
+            center = draft.Current.Artwork.Matrix.MapPoint(.5f, .5f);
+            Assert.InRange(Math.Abs(center.X - (destination.X)), 0, 1);
+            Assert.InRange(Math.Abs(center.Y - initial.Artwork.Matrix.MapPoint(.5f, .5f).Y), 0, 1);
+
+            var quad = draft.Current.Artwork;
+            var top = new SKPoint((quad.TopLeft.X + quad.TopRight.X) / 2, (quad.TopLeft.Y + quad.TopRight.Y) / 2);
+            var rotation = At(window, top) - new Vector(0, 26);
+            var pivot = At(window, center);
+            var to = pivot + new Vector(pivot.Y - rotation.Y, 10);
+            window.MouseDown(rotation, MouseButton.Left);
+            window.MouseMove(to, RawInputModifiers.LeftMouseButton | RawInputModifiers.Shift);
+            window.MouseUp(to, MouseButton.Left, RawInputModifiers.Shift);
+            Assert.Equal(90, draft.Current.ManualAngle);
+
+            var corner = draft.Current.Artwork.TopLeft;
+            Drag(window, corner, corner + new SKPoint(13, -7));
+            Assert.InRange(SKPoint.Distance(corner + new SKPoint(13, -7), draft.Current.Artwork.TopLeft), 0, 1);
+            Assert.True(Screenshots.Save(window, "studio-mockup-controls"));
+            Press(window, "MockupReset");
+            Assert.Equal(initial.Artwork, draft.Current.Artwork);
+            Assert.Same(initial.Content, draft.Current.Content);
+            Press(window, "MockupCancel");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task Native_manual_draft_mask_linked_tab_history_and_project_roundtrip()
     {
         var window = new MainWindow { Width = 1320, Height = 840 };

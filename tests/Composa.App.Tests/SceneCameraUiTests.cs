@@ -28,6 +28,40 @@ public sealed class SceneCameraUiTests
     private static string Input(string file) => PathFor(Path.Combine("inputs", file));
 
     [AvaloniaFact]
+    public async Task Viewpoint_uses_compact_disclosures_and_resets_the_draft()
+    {
+        var window = new MainWindow { Width = 1420, Height = 876 };
+        var owner = EditorSession.NewCanvas(480, 320, SKColors.SlateGray);
+        window.Show();
+        window.AddSession(owner);
+        try
+        {
+            var draft = window.StartSceneCamera(analyze: false)!;
+            const int w = 48, h = 32;
+            Assert.True(draft.Adopt(new MoGeMap(w, h, 38, Enumerable.Repeat(4f, w * h).ToArray(), new float[w * h * 3]), null, null));
+            Press(window, "CameraOrbitMode");
+            await window.WaitForSceneCameraPreview();
+            Assert.False(FindButton(window, "CameraExportMask").IsEffectivelyVisible);
+            Assert.False(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
+            Assert.True(Screenshots.Save(window, "studio-viewpoint-collapsed"));
+            Press(window, "CameraGapsSection");
+            Assert.True(FindButton(window, "CameraExportMask").IsEffectivelyVisible);
+            Assert.False(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
+            Press(window, "CameraGapsSection");
+            Press(window, "CameraCalibrationSection");
+            Assert.True(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
+            Assert.False(FindButton(window, "CameraExportMask").IsEffectivelyVisible);
+            Assert.True(Screenshots.Save(window, "studio-viewpoint-calibration"));
+            var pose = draft.Settings.Scene;
+            draft.SetPose(SceneCameraTarget.Scene, pose with { Yaw = 21 });
+            Press(window, "CameraReset");
+            Assert.Equal(pose, draft.Settings.Scene);
+            Press(window, "CameraCancelProperties");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task Restore_with_AI_sends_the_transformed_frame_and_waits_for_apply()
     {
         var uploaded = new TaskCompletionSource<(int Width, int Height)>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -166,9 +200,9 @@ public sealed class SceneCameraUiTests
             Assert.Equal("Show result", Avalonia.Automation.AutomationProperties.GetName(FindButton(window, "CameraBefore")));
             Press(window, "CameraBefore");
             Assert.True(await window.WaitForSceneCameraPreview());
-            var guideSection = window.GetVisualDescendants().OfType<Expander>().Single(item => item.Header?.ToString()?.StartsWith("Camera calibration") == true);
-            guideSection.IsExpanded = true;
-            Dispatcher.UIThread.RunJobs();
+            Assert.False(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
+            Press(window, "CameraCalibrationSection");
+            Assert.True(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
             Press(window, "CameraHorizon");
             Tap(window, new(230, 330));
             Tap(window, new(1050, 324));

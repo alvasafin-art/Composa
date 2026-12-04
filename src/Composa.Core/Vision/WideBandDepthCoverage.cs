@@ -12,7 +12,9 @@ internal static class WideBandDepthCoverage
     internal static SceneDepthCoverage Build(SKBitmap source, MoGeMap map, float near, float far,
         SKRectI? subjectBounds, CancellationToken cancellation)
     {
-        if (!Enabled) return SceneDepthCoverage.Build(source, map, near, far, cancellation);
+        if (!Enabled || !SubjectModels.U2NetP.IsInstalled ||
+            subjectBounds.HasValue && (!PromptModels.EfficientSamTi.Encoder.IsInstalled || !PromptModels.EfficientSamTi.Decoder.IsInstalled))
+            return SceneDepthCoverage.Build(source, map, near, far, cancellation);
         var scale = SceneDepthCoverage.WorkingScale(source.Width, source.Height);
         var width = Math.Max(1, (int)(source.Width * scale));
         var height = Math.Max(1, (int)(source.Height * scale));
