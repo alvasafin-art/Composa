@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Composa.AI;
+using Composa.Vision;
 
 namespace Composa.App;
 
@@ -19,6 +20,9 @@ public sealed class Settings
     public List<Dialogs.CanvasPreset> UserCanvasPresets { get; set; } = [];
     public AI.WorkflowPreferences Workflows { get; set; } = new();
     public string? SceneCameraRepairModelKey { get; set; }
+    public MoGeVersion DepthModel { get; set; }
+    public string? PanoramaPythonPath { get; set; }
+    public string? PanoramaComfyRoot { get; set; }
     public bool RememberAiPrompts { get; set; } = true;
     public double WindowWidth { get; set; } = 1280;
     public double WindowHeight { get; set; } = 820;
@@ -306,6 +310,7 @@ public sealed class Settings
     {
         var value = JsonSerializer.Deserialize<Settings>(json, PreferencesJson) ?? new Settings();
         if (value.Language is not ("en" or "ru")) value.Language = "en";
+        if (!Enum.IsDefined(value.DepthModel)) value.DepthModel = MoGeVersion.MoGe2;
         value.ImageOperationApiModels ??= [];
         value.ImageApiCatalogs ??= [];
         value.ImageApiGenerationOnly ??= [];

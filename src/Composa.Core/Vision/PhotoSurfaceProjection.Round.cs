@@ -357,7 +357,7 @@ internal sealed partial class PhotoSurfaceProjection
     }
 
     private PhotoSurfaceMesh? ProjectRoundSurface(RoundSurface surface, SKPoint anchor, float measuredDepth,
-        float width, float height, float manualScale, float manualAngle, float referenceDepthRatio)
+        float width, float height, float manualScale, float manualAngle, float referenceDepthRatio, float initialSpan)
     {
         var axis = surface.Axis;
         var normal = surface.AnchorNormal;
@@ -383,6 +383,26 @@ internal sealed partial class PhotoSurfaceProjection
         if (!surface.Sphere && MathF.Abs(screenAxis.X) > MathF.Abs(screenAxis.Y))
             angle += MathF.CopySign(MathF.PI / 2, screenAxis.X);
         var (sin, cos) = MathF.SinCos(angle);
+        if (initialSpan > 0 && origin.Z > 0)
+        {
+            // Size the artwork in the fitted receiver's actual U direction. The depth
+            // tangent used before classifying the receiver can be strongly foreshortened.
+            var alongAxis = surface.Sphere
+                ? axis * MathF.Cos(baseLatitude) - radial * MathF.Sin(baseLatitude)
+                : (axis + radial * surface.Slope) / MathF.Sqrt(1 + surface.Slope * surface.Slope);
+            var tangent = east * cos + alongAxis * sin;
+            var step = tangent * (origin.Z * .005f);
+            var projected = (Project(origin + step) - Project(origin - step)).Length;
+            if (projected > .05f && float.IsFinite(projected))
+            {
+                var targetWidth = initialSpan * origin.Z * .01f / projected;
+                var scale = targetWidth / physicalWidth;
+                width *= scale;
+                height *= scale;
+                physicalWidth = targetWidth;
+                physicalHeight *= scale;
+            }
+        }
         var acrossWidth = MathF.Abs(cos) * physicalWidth + MathF.Abs(sin) * physicalHeight;
         if (ringRadius <= acrossWidth / (1.8f * MathF.PI)) return null;
         var halfHeight = (MathF.Abs(sin) * physicalWidth + MathF.Abs(cos) * physicalHeight) * .5f;

@@ -1,0 +1,125 @@
+import hashlib
+import json
+import math
+
+import numpy as np
+
+from .cache import CACHE
+from .math import DEG2RAD, camera_basis, dir_to_lon_lat, lon_lat_to_erp, sample_erp_bilinear
+from .state import coverage_span
+
+
+def _cutout_sampling_cache_key(
+    erp_shape: tuple[int, ...],
+    yaw_deg: float,
+    pitch_deg: float,
+    h_fov_deg: float,
+    v_fov_deg: float,
+    roll_deg: float,
+    out_w: int,
+    out_h: int,
+    coverage_deg: int,
+) -> str:
+    payload = {
+        "erp_shape": [int(x) for x in erp_shape],
+        "yaw_deg": float(yaw_deg),
+        "pitch_deg": float(pitch_deg),
+        "h_fov_deg": float(h_fov_deg),
+        "v_fov_deg": float(v_fov_deg),
+        "roll_deg": float(roll_deg),
+        "out_w": int(out_w),
+        "out_h": int(out_h),
+        "coverage_deg": coverage_span(coverage_deg),
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def build_cutout_sampling_map(
+    erp_shape: tuple[int, ...],
+    yaw_deg: float,
+    pitch_deg: float,
+    h_fov_deg: float,
+    v_fov_deg: float,
+    roll_deg: float,
+    out_w: int,
+    out_h: int,
+    coverage_deg: int = 360,
+) -> dict:
+    out_w = max(8, int(out_w))
+    out_h = max(8, int(out_h))
+    if len(erp_shape) < 2:
+        raise ValueError(f"erp_shape must have at least 2 dimensions, got {len(erp_shape)}")
+    erp_h = max(1, int(erp_shape[0]))
+    erp_w = max(1, int(erp_shape[1]))
+    coverage = coverage_span(coverage_deg)
+    cache_key = _cutout_sampling_cache_key(
+        (erp_h, erp_w),
+        yaw_deg,
+        pitch_deg,
+        h_fov_deg,
+        v_fov_deg,
+        roll_deg,
+        out_w,
+        out_h,
+        coverage,
+    )
+    cached = CACHE.get("cutout_sampling_map", cache_key)
+    if cached is not None:
+        return cached
+
+    h_tan = math.tan(max(1e-3, h_fov_deg) * 0.5 * DEG2RAD)
+    v_tan = math.tan(max(1e-3, v_fov_deg) * 0.5 * DEG2RAD)
+
+    right, up, fwd = camera_basis(yaw_deg, pitch_deg, roll_deg)
+
+    xs = (np.arange(out_w, dtype=np.float32) + 0.5) / out_w * 2.0 - 1.0
+    ys = 1.0 - (np.arange(out_h, dtype=np.float32) + 0.5) / out_h * 2.0
+    xg, yg = np.meshgrid(xs, ys)
+
+    x = xg * h_tan
+    y = yg * v_tan
+
+    dirs = fwd[None, None, :] + x[..., None] * right[None, None, :] + y[..., None] * up[None, None, :]
+    norm = np.linalg.norm(dirs, axis=-1, keepdims=True)
+    dirs = dirs / np.maximum(norm, 1e-8)
+
+    lon, lat = dir_to_lon_lat(dirs)
+    valid = None
+    if coverage == 180:
+        valid = np.abs(lon) <= (math.pi * 0.5)
+        u = (lon / math.pi + 0.5) * erp_w
+        v = (0.5 - (lat / math.pi)) * erp_h
+        u = np.clip(u, 0.0, max(erp_w - 1.0, 0.0)).astype(np.float32, copy=False)
+        v = np.clip(v, 0.0, max(erp_h - 1.0, 0.0)).astype(np.float32, copy=False)
+    else:
+        u, v = lon_lat_to_erp(lon, lat, erp_w, erp_h)
+        u = u.astype(np.float32, copy=False)
+        v = v.astype(np.float32, copy=False)
+
+    sampling_map = {
+        "u": u,
+        "v": v,
+        "valid": valid,
+        "out_w": out_w,
+        "out_h": out_h,
+        "erp_w": erp_w,
+        "erp_h": erp_h,
+    }
+    return CACHE.put("cutout_sampling_map", cache_key, sampling_map)
+
+
+def sample_cutout_from_sampling_map(erp_layer: np.ndarray, sampling_map: dict) -> np.ndarray:
+    if erp_layer.ndim == 2:
+        sampled = sample_erp_bilinear(erp_layer[..., None], sampling_map["u"], sampling_map["v"])[..., 0]
+        valid = sampling_map.get("valid")
+        if valid is not None:
+            sampled = sampled.astype(np.float32, copy=False)
+            sampled[~valid] = 0.0
+        return sampled.astype(np.float32, copy=False)
+
+    sampled = sample_erp_bilinear(erp_layer, sampling_map["u"], sampling_map["v"]).astype(np.float32, copy=False)
+    valid = sampling_map.get("valid")
+    if valid is not None:
+        sampled[~valid] = 0.0
+    return sampled

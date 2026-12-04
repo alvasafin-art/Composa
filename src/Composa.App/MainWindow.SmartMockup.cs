@@ -33,7 +33,8 @@ public sealed partial class MainWindow
     private readonly Dictionary<EditorSession, MockupWorkspace> mockups = [];
     private MoGeDepth? depthModel;
     internal MainWindow(MoGeDepth analyzer) : this() => depthModel = analyzer;
-    internal MoGeDepth MockupDepthAnalyzer => depthModel ??= new MoGeDepth(Path.Combine(AppPaths.Cache, "scene-depth"));
+    internal MoGeDepth MockupDepthAnalyzer => depthModel ??= new MoGeDepth(Path.Combine(AppPaths.Cache, "scene-depth"),
+        () => settings.DepthModel, () => PanoramaSetup.Runtime(settings));
     private bool reviewingMockupClose;
     private Action? syncMockupProperties;
 
@@ -80,7 +81,7 @@ public sealed partial class MainWindow
             ?? available.FirstOrDefault(item => item == selected) ?? available.First();
         var state = new MockupWorkspace(new SmartMockupDraft(active, receiver, original));
         if (state.Draft.SurfaceKind == MockupSurfaceKind.PhotoSurface) state.Tool = MockupTool.PhotoSurface;
-        if (original?.SmartMockup == null && state.Draft.Current.Content != null && MoGeDepth.Available)
+        if (original?.SmartMockup == null && state.Draft.Current.Content != null && MockupDepthAnalyzer.IsAvailable)
         {
             state.Tool = MockupTool.PhotoSurface;
             state.Status = "Click where the artwork center should sit.";
@@ -230,7 +231,7 @@ public sealed partial class MainWindow
         var first = draft.Current.Content == null;
         draft.ReplaceContent(input.Document);
         input.Adopt();
-        if (first && draft.SurfaceKind == MockupSurfaceKind.Flat && MoGeDepth.Available)
+        if (first && draft.SurfaceKind == MockupSurfaceKind.Flat && MockupDepthAnalyzer.IsAvailable)
             SetMockupTool(state, MockupTool.PhotoSurface);
         else RepaintSmartMockup(state);
         return true;
@@ -268,9 +269,9 @@ public sealed partial class MainWindow
         if (VisibleMockup is not { } state || !state.Draft.IsCurrent ||
             state.Draft.Parent.Document.Find(state.Draft.Current.Receiver) is not { Pixels: { } photo } receiver ||
             !receiver.Matrix.TryInvert(out var inverse)) return false;
-        if (!MoGeDepth.Available && !(refreshCoverage && state.Draft.Current.Geometry != null))
+        if (!MockupDepthAnalyzer.IsAvailable && !(refreshCoverage && state.Draft.Current.Geometry != null))
         {
-            state.Status = "MoGe-2 is unavailable. Adjust the four corners by hand.";
+            state.Status = "The selected depth model is unavailable. Adjust the four corners by hand.";
             syncMockupProperties?.Invoke();
             return false;
         }
@@ -447,7 +448,7 @@ public sealed partial class MainWindow
             {
                 if (layer.Id == draft.Current.Receiver) return;
                 draft.ChooseReceiver(layer.Id);
-                SetMockupTool(state, draft.Current.Content != null && MoGeDepth.Available ? MockupTool.PhotoSurface : MockupTool.Corners);
+                SetMockupTool(state, draft.Current.Content != null && MockupDepthAnalyzer.IsAvailable ? MockupTool.PhotoSurface : MockupTool.Corners);
             };
             receivers.Items.Add(item);
         }
@@ -553,7 +554,7 @@ public sealed partial class MainWindow
             var manual = state.Tool != MockupTool.PhotoSurface && draft.SurfaceKind != MockupSurfaceKind.PhotoSurface;
             var surface = manual ? draft.SurfaceKind : MockupSurfaceKind.PhotoSurface;
             for (var index = 0; index < buttons.Length; index++) SelectSceneButton(buttons[index], choices[index].Kind == surface);
-            buttons[0].IsEnabled = MoGeDepth.Available || surface == MockupSurfaceKind.PhotoSurface;
+            buttons[0].IsEnabled = MockupDepthAnalyzer.IsAvailable || surface == MockupSurfaceKind.PhotoSurface;
             choose.IsVisible = draft.Current.Content == null;
             size.IsEnabled = angle.IsEnabled = !(!manual && shape?.Photo == null) && draft.Current.Content != null;
             size.Value = (shape?.Photo?.ManualScale ?? draft.Current.ManualScale) * 100;
@@ -573,7 +574,7 @@ public sealed partial class MainWindow
             }
             light.Value = draft.Current.Light * 100;
             coverage.IsVisible = shape?.Photo is { VisibilityVersion: 0 };
-            coverage.IsEnabled = state.Analysis == null && (draft.Current.Geometry != null || MoGeDepth.Available);
+            coverage.IsEnabled = state.Analysis == null && (draft.Current.Geometry != null || MockupDepthAnalyzer.IsAvailable);
             linked.IsEnabled = draft.Current.Content != null;
             reset.IsEnabled = draft.IsCurrent;
             progress.IsVisible = state.Analysis != null;

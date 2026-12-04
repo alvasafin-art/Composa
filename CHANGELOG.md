@@ -4,6 +4,12 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.28] - 2026-12-04
+
+- Use Panorama Stickers and Qwen Image 2.1 AnyAngle by default for AI viewpoint changes. Alternative image editors receive the same original photo and Panorama Studio frame without the AnyAngle LoRA.
+- Choose and install MoGe-2 ViT-S or MoGe-3 ViT-L FP16 in Settings → Models → Built-in models.
+- Calibrate the initial Smart Mockup artwork size against the fitted cylindrical receiver when using MoGe-3.
+
 ## [1.3.0-preview.4.studio.17.27] - 2026-12-04
 
 - Adjust the Smart Mockup cylinder rim in either direction from a centered zero.

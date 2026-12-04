@@ -7,28 +7,36 @@ using SkiaSharp;
 
 namespace Composa.Vision;
 
+public sealed record PanoramaRuntime(string? Python, string? ComfyRoot)
+{
+    public bool IsAvailable => File.Exists(Python) && Directory.Exists(ComfyRoot) &&
+        File.Exists(Path.Combine(ComfyRoot!, "comfy_api", "latest", "__init__.py"));
+
+    public static PanoramaRuntime FromEnvironment() => new(
+        Environment.GetEnvironmentVariable("COMPOSA_EXPERIMENT_PYTHON"),
+        Environment.GetEnvironmentVariable("COMPOSA_EXPERIMENT_COMFY_ROOT"));
+}
+
 public static class PanoramaExperiment
 {
     public const string ModelSha256 = "52ad9a13037a28fd65003cae7df056c8f903f5aed2c3a5c802be0f5c74a6a7b8";
     public const string Prompt = "Change the camera angle from <image2> to <image1>.";
     private static string? Setting(string name) => Environment.GetEnvironmentVariable("COMPOSA_" + name);
-    private static string? Python => Setting("EXPERIMENT_PYTHON");
-    private static string? Comfy => Setting("EXPERIMENT_COMFY_ROOT");
-    private static string? Weights => Setting("MOGE3_WEIGHTS");
+    private static string? WeightOverride => Setting("MOGE3_WEIGHTS");
     private static string Bridge => Setting("EXPERIMENT_BRIDGE") ??
-        Path.Combine(AppContext.BaseDirectory, "scripts", "experimental", "panorama-bridge.py");
-    private static string? Upstream => Setting("PANORAMA_ROOT");
+        Path.Combine(AppContext.BaseDirectory, "scripts", "panorama", "panorama-bridge.py");
+    private static string Upstream => Setting("PANORAMA_ROOT") ?? Path.Combine(AppContext.BaseDirectory, "scripts", "panorama", "vendor");
     private static readonly object weightLock = new();
     private static (string Path, long Length, DateTime Modified)? verifiedWeights;
 
-    public static bool DepthEnabled => !string.IsNullOrWhiteSpace(Weights);
-    public static bool CameraEnabled => !string.IsNullOrWhiteSpace(Upstream);
+    public static bool DepthEnabled => !string.IsNullOrWhiteSpace(WeightOverride);
 
-    public static SKBitmap Shoot(SKBitmap original, MoGeMap depth, SceneCameraSettings settings, CancellationToken cancellation)
+    public static SKBitmap Shoot(SKBitmap original, MoGeMap depth, SceneCameraSettings settings, CancellationToken cancellation, PanoramaRuntime? runtime = null)
     {
         if (!settings.Subject.IsIdentity || !settings.Background.IsIdentity)
             throw new InvalidOperationException("Panorama Studio requires one camera for the whole scene.");
-        var weights = VerifyWeights(cancellation);
+        var useMoGe3 = depth.ModelSha256 == ModelSha256 && (DepthEnabled || MoGeDepth.MoGe3LocalModel.IsInstalled);
+        var weights = useMoGe3 ? VerifyWeights(cancellation) : null;
         if (!Directory.Exists(Upstream)) throw new DirectoryNotFoundException("Set the Panorama Stickers checkout path.");
         var projection = new SceneCameraProjection(depth, original.Width, original.Height, settings.Scene);
         var (position, rotation) = projection.PhysicalCamera();
@@ -45,26 +53,39 @@ public static class PanoramaExperiment
             rotation = new[] { rotation.X, rotation.Y, rotation.Z, rotation.W },
             fov = projection.Angle
         }));
-        Run(["camera", source, destination, weights, Upstream!, pose], cancellation);
+        var arguments = new List<string> { "camera", source, destination, weights ?? "", Upstream, pose };
+        if (weights == null)
+        {
+            var map = job.PathFor("geometry.bin");
+            using (var stream = File.Create(map))
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write(depth.Width);
+                writer.Write(depth.Height);
+                writer.Write(depth.Focal);
+                foreach (var number in depth.Depth) writer.Write(number);
+            }
+            arguments.AddRange(["--map", map]);
+        }
+        Run(arguments, runtime ?? PanoramaRuntime.FromEnvironment(), cancellation);
         return SKBitmap.Decode(destination) ?? throw new InvalidDataException("Panorama Studio returned an invalid frame.");
     }
 
-    internal static MoGeMap Analyze(int width, int height, byte[] input, CancellationToken cancellation)
+    internal static MoGeMap Analyze(int width, int height, byte[] input, string weights, PanoramaRuntime runtime, CancellationToken cancellation)
     {
-        var weights = VerifyWeights(cancellation);
         using var job = new Job();
         var source = job.PathFor("source.rgb");
         var destination = job.PathFor("depth.bin");
         File.WriteAllBytes(source, input);
-        Run(["depth", source, destination, weights], cancellation);
+        Run(["depth", source, destination, weights], runtime, cancellation);
         return ReadDepth(destination, width, height);
     }
 
     internal static string VerifyWeights(CancellationToken cancellation)
     {
-        var path = Weights;
+        var path = WeightOverride ?? MoGeDepth.MoGe3LocalModel.Path;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            throw new FileNotFoundException("The experimental MoGe-3 weights are missing.", path);
+            throw new FileNotFoundException("Download MoGe-3 in Settings → Models → Built-in models.", path);
         var file = new FileInfo(path);
         var identity = (file.FullName, file.Length, file.LastWriteTimeUtc);
         lock (weightLock)
@@ -103,20 +124,21 @@ public static class PanoramaExperiment
         }
     }
 
-    private static void Run(string[] arguments, CancellationToken cancellation)
+    private static void Run(IEnumerable<string> arguments, PanoramaRuntime runtime, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
-        if (!File.Exists(Python) || !Directory.Exists(Comfy) || !File.Exists(Bridge))
-            throw new InvalidOperationException("Configure the experimental Python, ComfyUI and bridge paths.");
-        var launch = new ProcessStartInfo(Python!)
+        if (!runtime.IsAvailable || !File.Exists(Bridge))
+            throw new InvalidOperationException("Set the ComfyUI folder and its Python executable in Settings → Models → Built-in models.");
+        var launch = new ProcessStartInfo(runtime.Python!)
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardError = true, RedirectStandardOutput = true
         };
         launch.ArgumentList.Add(Bridge);
-        launch.ArgumentList.Add(Comfy!);
+        launch.ArgumentList.Add(runtime.ComfyRoot!);
         foreach (var argument in arguments) launch.ArgumentList.Add(argument);
         launch.Environment["PYTHONUTF8"] = "1";
+        launch.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
         using var process = Process.Start(launch) ?? throw new InvalidOperationException("Cannot start the experimental bridge.");
         var error = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEndAsync();

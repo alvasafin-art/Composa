@@ -53,8 +53,89 @@ public sealed class SceneCameraUiTests
         finally { window.Close(); }
     }
 
+
     [AvaloniaFact]
-    public async Task Restore_with_AI_sends_the_transformed_frame_and_waits_for_apply()
+    public async Task Default_Viewpoint_uses_AnyAngle_even_when_a_different_image_editing_model_is_selected()
+    {
+        var server = new AnyAngleTestConnection();
+        var window = new MainWindow(null, _ => server) { Width = 1280, Height = 820 };
+        var owner = EditorSession.NewCanvas(160, 120, SKColors.White);
+        window.Settings.AiTaskEngineIds[AiTaskKind.ImageEdit.ToString()] = "chatgpt-image-2.5";
+        window.PanoramaRenderer = (_, _, _, _) =>
+        {
+            var frame = Pixels.NewColor(192, 144);
+            frame.Erase(SKColors.DarkOrange);
+            return frame;
+        };
+        window.Show();
+        window.AddSession(owner);
+        try
+        {
+            var draft = window.StartSceneCamera(analyze: false)!;
+            Assert.True(draft.Adopt(new MoGeMap(80, 60, 60, Enumerable.Repeat(4f, 80 * 60).ToArray(),
+                new float[80 * 60 * 3]), null, null));
+            draft.SetPose(SceneCameraTarget.Scene, new SceneCameraPose { Yaw = 10 });
+            Press(window, "CameraOrbitMode");
+            Press(window, "CameraRestoreAi");
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (FindButton(window, "CameraRestoreAi").Content?.ToString() == "Restoring viewpoint…" &&
+                DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(15, TestContext.Current.CancellationToken);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Assert.Equal([("panorama-original", 160, 120), ("panorama-shot", 192, 144)], server.Uploads);
+            Assert.NotNull(server.Graph);
+            Assert.Equal(PanoramaAnyAngle.LoraFile, (string?)server.Graph["6"]!["inputs"]!["lora_name"]);
+            Press(window, "CameraApplyProperties");
+            Assert.True(owner.ActiveLayer!.IsCameraRestoration);
+        }
+        finally
+        {
+            owner.MarkSaved("camera-anyangle-test.cmps", owner.History.CurrentId);
+            window.Close();
+        }
+    }
+
+    private sealed class AnyAngleTestConnection : IComfyConnection
+    {
+        public ComfyServerAddress Address { get; } = ComfyServerAddress.Parse("http://127.0.0.1:8188");
+        public TimeSpan ConnectionTimeout { get; set; }
+        public List<(string, int, int)> Uploads { get; } = [];
+        public System.Text.Json.Nodes.JsonObject? Graph { get; private set; }
+        public Task<(ComfyServerInfo, ComfyServerCapabilities)> TestConnectionAsync(CancellationToken cancellationToken = default)
+        {
+            var nodeTypes = PanoramaAnyAngle.Workflow("a.png", "b.png", 192, 144)
+                .Select(node => (string)node.Value!["class_type"]!).ToHashSet();
+            return Task.FromResult((new ComfyServerInfo("1.0", "test", "test", []),
+                new ComfyServerCapabilities { NodeTypes = nodeTypes }));
+        }
+
+        public Task<string> UploadPngAsync(string semantic, SKBitmap bitmap, CancellationToken cancellationToken = default)
+        {
+            Uploads.Add((semantic, bitmap.Width, bitmap.Height));
+            return Task.FromResult(semantic + ".png");
+        }
+
+        public Task<ComfyExecutionResult> ExecuteAsync(System.Text.Json.Nodes.JsonObject workflow,
+            IProgress<AiOperationState>? progress = null, CancellationToken cancellationToken = default)
+        {
+            Graph = workflow;
+            return Task.FromResult(new ComfyExecutionResult("test", JsonDocument.Parse("{}"),
+                [new ComfyImageReference("restored.png", "", "output", "12")]));
+        }
+
+        public Task<SKBitmap> DownloadAsync(ComfyImageReference image, CancellationToken cancellationToken = default)
+        {
+            var restored = Pixels.NewColor(192, 144);
+            restored.Erase(SKColors.CornflowerBlue);
+            return Task.FromResult(restored);
+        }
+        public void Dispose() { }
+    }
+
+    [AvaloniaFact]
+    public async Task Alternate_model_uses_the_Panorama_pair_and_waits_for_apply()
     {
         var uploaded = new TaskCompletionSource<(int Width, int Height)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var server = new PartnerImageTests.Connection
@@ -65,6 +146,13 @@ public sealed class SceneCameraUiTests
         var owner = EditorSession.NewCanvas(160, 120, SKColors.White);
         window.Settings.ComfyServerUrl = server.Address.ToString();
         window.Settings.AiTaskEngineIds[AiTaskKind.ImageEdit.ToString()] = "chatgpt-image-2.5";
+        window.Settings.SceneCameraRepairModelKey = "chatgpt-image-2.5:False";
+        window.PanoramaRenderer = (_, _, _, _) =>
+        {
+            var frame = Pixels.NewColor(192, 144);
+            frame.Erase(SKColors.DarkOrange);
+            return frame;
+        };
         window.AiTasks.ApiKey = () => "test-only";
         window.Show();
         window.AddSession(owner);
@@ -93,15 +181,14 @@ public sealed class SceneCameraUiTests
             var (width, height) = await uploaded.Task;
             Assert.InRange(width / (double)height, 1.30, 1.37);
             var prompt = server.Graphs.Single()["gpt"]!["inputs"]!["prompt"]!.GetValue<string>();
-            Assert.Contains("restore natural 3D proportions", prompt);
-            Assert.Contains("the original photograph, as an identity and detail reference", prompt);
+            Assert.Equal(PanoramaExperiment.Prompt, prompt);
             Assert.Equal(history, owner.History.CurrentId);
             Press(window, "CameraApplyProperties");
             Assert.True(owner.ActiveLayer!.IsCameraRestoration);
             Assert.Equal("Restore Viewpoint with AI", owner.History.UndoName);
             Assert.NotEqual(history, owner.History.CurrentId);
             using var restored = owner.Flatten();
-            Assert.Equal(SKColors.White, restored.GetPixel(80, 60));
+            Assert.Equal(SKColors.CornflowerBlue, restored.GetPixel(80, 60));
             Assert.Equal(SKColors.CornflowerBlue, restored.GetPixel(159, 60));
         }
         finally

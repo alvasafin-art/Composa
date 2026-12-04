@@ -9,7 +9,9 @@ using SkiaSharp;
 namespace Composa.Vision;
 
 /// <summary>Local MoGe-2 ViT-S Normal and a content-addressed cache of calibrated maps.</summary>
-public sealed class MoGeDepth(string cacheDirectory)
+public enum MoGeVersion { MoGe2, MoGe3 }
+
+public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selection = null, Func<PanoramaRuntime>? runtime = null)
 {
     public const string ModelSha256 = "24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0";
     internal const string LegacyModelSha256 = "7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086";
@@ -18,6 +20,11 @@ public sealed class MoGeDepth(string cacheDirectory)
         ModelSha256, 140852051, "MIT", "Microsoft and the MoGe authors",
         "https://github.com/microsoft/MoGe/blob/main/docs/onnx.md",
         "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx");
+
+    private sealed record Depth3File() : OnnxModel("moge3-vitl-fp16", "MoGe-3 ViT-L FP16", "moge_3_vitl_fp16.safetensors",
+        PanoramaExperiment.ModelSha256, 740652334, "MIT", "Comfy Org and the MoGe authors",
+        "https://huggingface.co/Comfy-Org/MoGe/blob/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2/geometry_estimation/moge_3_vitl_fp16.safetensors",
+        "https://huggingface.co/Comfy-Org/MoGe/resolve/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2/geometry_estimation/moge_3_vitl_fp16.safetensors");
 
     private sealed record LegacyDepthFile() : OnnxModel("moge2-vits-normal-legacy", "MoGe-2 ViT-S Normal", "moge2_vits_normal.onnx",
         LegacyModelSha256, 140830436, "MIT", "Microsoft and the MoGe authors",
@@ -37,7 +44,15 @@ public sealed class MoGeDepth(string cacheDirectory)
 
     public static OnnxModel LocalModel { get; } = new DepthFile();
     public static OnnxModel LegacyLocalModel { get; } = new LegacyDepthFile();
-    public static bool Available => PanoramaExperiment.DepthEnabled || ((LocalModel.IsInstalled || LegacyLocalModel.IsInstalled) && ModelRunner.IsAvailable);
+    public static OnnxModel MoGe3LocalModel { get; } = new Depth3File();
+    private MoGeVersion Version => selection?.Invoke() ??
+        (PanoramaExperiment.DepthEnabled ? MoGeVersion.MoGe3 : MoGeVersion.MoGe2);
+    public bool IsAvailable => Version switch
+    {
+        MoGeVersion.MoGe3 => (MoGe3LocalModel.IsInstalled || PanoramaExperiment.DepthEnabled) &&
+            (runtime?.Invoke() ?? PanoramaRuntime.FromEnvironment()).IsAvailable,
+        _ => (LocalModel.IsInstalled || LegacyLocalModel.IsInstalled) && ModelRunner.IsAvailable
+    };
     public int InferenceCount => Volatile.Read(ref runs);
 
     public Task<MoGeMap> Analyze(SKBitmap photo, CancellationToken cancellation) => Analyze(photo, cancellation, detailed: false);
@@ -108,11 +123,12 @@ public sealed class MoGeDepth(string cacheDirectory)
         var stamp = detailed && Math.Max(w, h) > AnalysisEdge ? Stamp(photo) : input;
         var tokenBudget = detailed ? DetailedTokens : Tokens;
         var model = LocalModel.IsInstalled || !LegacyLocalModel.IsInstalled ? LocalModel : LegacyLocalModel;
-        var experimental = PanoramaExperiment.DepthEnabled;
-        if (experimental) PanoramaExperiment.VerifyWeights(cancellation);
-        var modelSha = experimental ? PanoramaExperiment.ModelSha256 : model.Sha256;
-        var cacheValidity = detailed || experimental;
-        var key = modelSha[..16] + "-" + (experimental ? "r9-fov-auto-r3-" : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
+        var useMoGe3 = Version == MoGeVersion.MoGe3;
+        var localRuntime = runtime?.Invoke() ?? PanoramaRuntime.FromEnvironment();
+        var weights = useMoGe3 ? PanoramaExperiment.VerifyWeights(cancellation) : null;
+        var modelSha = useMoGe3 ? PanoramaExperiment.ModelSha256 : model.Sha256;
+        var cacheValidity = detailed || useMoGe3;
+        var key = modelSha[..16] + "-" + (useMoGe3 ? "r9-fov-auto-r3-" : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
         var path = Path.Combine(cacheDirectory, key + ".moge");
         serial.Wait(cancellation);
         try
@@ -122,7 +138,7 @@ public sealed class MoGeDepth(string cacheDirectory)
             if (map == null)
             {
                 Interlocked.Increment(ref runs);
-                map = experimental ? PanoramaExperiment.Analyze(w, h, pixels, cancellation)
+                map = useMoGe3 ? PanoramaExperiment.Analyze(w, h, pixels, weights!, localRuntime, cancellation)
                     : RunOnnx(model, w, h, pixels, tokenBudget, cancellation);
                 Save(path, map, cacheValidity, cancellation);
             }

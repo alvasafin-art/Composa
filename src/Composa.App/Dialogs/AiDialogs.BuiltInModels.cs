@@ -9,7 +9,7 @@ namespace Composa.App.Dialogs;
 
 public static partial class AiDialogs
 {
-    private static Control BuiltInModelDownloads(Window owner, CancellationToken token)
+    private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token)
     {
         var rows = Ui.Column(8);
         var details = Caption("Download local models when you need them. Composa can reuse weights from older builds.");
@@ -125,7 +125,28 @@ public static partial class AiDialogs
                 [path, Path.Combine(path, "models"), Path.Combine(path, "current", "models")], [], cancel), cancel));
         };
 
-        var panel = Ui.Column(9, details, rows, import, progress, status);
+        static string ModelName(MoGeVersion version) => version == MoGeVersion.MoGe3 ? "MoGe-3 ViT-L FP16" : "MoGe-2 ViT-S";
+        var modelChoice = Ui.Combo(Enum.GetValues<MoGeVersion>(), settings.DepthModel, ModelName, selected =>
+        {
+            settings.DepthModel = selected;
+            settings.Save();
+        });
+        modelChoice.Name = "SceneDepthModel";
+        var detected = PanoramaSetup.Runtime(settings);
+        var python = new TextBox { Text = settings.PanoramaPythonPath, Watermark = detected.Python, Name = "PanoramaPythonPath" };
+        var comfy = new TextBox { Text = settings.PanoramaComfyRoot, Watermark = detected.ComfyRoot, Name = "PanoramaComfyRoot" };
+        var saveRuntime = Ui.TextButton("Apply", () =>
+        {
+            settings.PanoramaPythonPath = string.IsNullOrWhiteSpace(python.Text) ? null : python.Text.Trim();
+            settings.PanoramaComfyRoot = string.IsNullOrWhiteSpace(comfy.Text) ? null : comfy.Text.Trim();
+            settings.Save();
+            status.Text = Locale.T(PanoramaSetup.Runtime(settings).IsAvailable
+                ? "ComfyUI runtime found." : "Choose the local ComfyUI folder and its Python executable.");
+        });
+        var runtimeDetails = Ui.Column(6, Caption("Used by MoGe-3 and the Panorama Stickers camera."),
+            Field("ComfyUI folder", comfy), Field("ComfyUI Python executable", python), saveRuntime);
+        var panel = Ui.Column(9, Field("Scene depth model", modelChoice),
+            Disclosure("ComfyUI runtime", runtimeDetails, out _), details, rows, import, progress, status);
         var started = false;
         panel.AttachedToVisualTree += async (_, _) =>
         {

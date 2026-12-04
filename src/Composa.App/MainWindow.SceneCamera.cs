@@ -386,8 +386,8 @@ public sealed partial class MainWindow
         catch (Exception error)
         {
             if (camera.Analysis == cancellation)
-                camera.Status = MoGeDepth.Available ? "Could not analyze the current depth source."
-                    : "MoGe-2 is unavailable. Existing project maps remain editable.";
+                camera.Status = MockupDepthAnalyzer.IsAvailable ? "Could not analyze the current depth source."
+                    : "The selected depth model is unavailable. Existing project maps remain editable.";
             System.Diagnostics.Trace.TraceWarning("Camera analysis failed: {0}", error);
             return false;
         }
@@ -451,7 +451,8 @@ public sealed partial class MainWindow
     private async Task<bool> ApplyCameraFrame(CameraWorkspace camera)
     {
         if (!CanApplyCamera(camera) || camera.Repair != null || canvas.IsDragging) return false;
-        if (PanoramaExperiment.CameraEnabled && camera.Draft.IsChanged &&
+        if (UsesPanorama(camera.Draft.Settings) && (PanoramaRenderer != null || PanoramaSetup.Runtime(settings).IsAvailable) &&
+            camera.Draft.IsChanged && camera.Draft.Effect.HasMotion &&
             camera.RestoredEffect != camera.Draft.Effect)
         {
             await RestoreCameraFrame(camera);

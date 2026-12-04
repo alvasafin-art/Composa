@@ -66,21 +66,21 @@ public sealed class PanoramaExperimentTests
                         using var native = DocumentRenderer.Flatten(plan.Presentation(frame));
                         Save($"{name}-{version}-native-camera", native);
                         Record("native_camera", "missing_fraction", frame.MissingFraction);
-                        if (version == "moge3")
+                        if (PanoramaRuntime.FromEnvironment().IsAvailable)
                         {
                             try
                             {
                                 watch.Restart();
                                 using var panorama = PanoramaExperiment.Shoot(photo, map, settings, CancellationToken.None);
-                                Save($"{name}-panorama-shot", panorama);
+                                Save($"{name}-{version}-panorama-shot", panorama);
                                 Record("panorama_camera", "shot_seconds", watch.Elapsed.TotalSeconds);
                                 Record("panorama_camera", "output_width", panorama.Width);
                                 Record("panorama_camera", "output_height", panorama.Height);
                             }
                             catch (Exception error)
                             {
-                                File.WriteAllText(Path.Combine(output, name + "-panorama-error.txt"), error.ToString());
-                                Record("panorama_camera", "error", 1);
+                                File.WriteAllText(Path.Combine(output, $"{name}-{version}-panorama-error.txt"), error.ToString());
+                                throw;
                             }
                         }
                     }
@@ -103,6 +103,7 @@ public sealed class PanoramaExperimentTests
                         if (placement != null)
                         {
                             Assert.True(mockup.ApplyPhotoSurface(start, placement));
+                            Record("smart_mockup", "artwork_width", placement.Artwork.Bounds.Width);
                             using var result = DocumentRenderer.Flatten(mockup.Preview(false));
                             Save($"{name}-{version}-smart-mockup", result);
                             Record("smart_mockup", "mean_rgb_difference", Difference(photo, result));

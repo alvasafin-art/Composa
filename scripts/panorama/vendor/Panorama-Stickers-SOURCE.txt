@@ -1,0 +1,3 @@
+https://github.com/nomadoor/ComfyUI-Panorama-Stickers
+Revision e28d873e8ad7c965a62d4177f87e36510b313162
+Unmodified Python dependencies of PanoramaStudioNode.

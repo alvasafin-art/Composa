@@ -37,7 +37,7 @@ def depth(source, destination, weights):
             stream.write(tensor.cpu().numpy().astype("<f4", copy=False).tobytes())
 
 
-def camera(source, destination, weights, upstream, pose_file, state_file):
+def camera(source, destination, weights, upstream, pose_file, state_file, map_file=None):
     import numpy as np
     import torch
     from PIL import Image
@@ -66,7 +66,7 @@ def camera(source, destination, weights, upstream, pose_file, state_file):
     state_json = json.dumps(state)
     if state_file:
         Path(state_file).write_text(state_json, encoding="utf-8")
-    geometry = infer(image, weights)
+    geometry = read_geometry(image, map_file) if map_file else infer(image, weights)
     with torch.inference_mode():
         _, first_frame, _, _, _ = PanoramaStudioNode.execute(
             background_color="#949494", background_range="360", megapixels=2, multiple=32,
@@ -74,6 +74,22 @@ def camera(source, destination, weights, upstream, pose_file, state_file):
         ).result
     result = (first_frame[0].clamp(0, 1).cpu().numpy() * 255).astype(np.uint8)
     Image.fromarray(result).save(destination)
+
+def read_geometry(image, map_file):
+    import numpy as np
+    import torch
+    from comfy.ldm.moge.geometry import depth_map_to_point_map
+
+    data = Path(map_file).read_bytes()
+    width, height, focal = struct.unpack_from("<iif", data)
+    values = np.frombuffer(data, dtype="<f4", offset=12).reshape(1, height, width)
+    depth = torch.from_numpy(values.copy())
+    mask = torch.isfinite(depth) & (depth > 0)
+    intrinsics = torch.tensor([[[focal / width, 0.0, 0.5], [0.0, focal / height, 0.5], [0.0, 0.0, 1.0]]])
+    points = depth_map_to_point_map(depth, intrinsics)
+    points = torch.where(mask[..., None], points, torch.inf)
+    return {"image": image, "points": points, "depth": depth, "mask": mask, "intrinsics": intrinsics}
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -87,13 +103,14 @@ def main():
     for argument in ("source", "destination", "weights", "upstream", "pose"):
         render.add_argument(argument)
     render.add_argument("--state")
+    render.add_argument("--map")
     args = parser.parse_args()
     sys.argv[:] = [sys.argv[0]]
     sys.path.insert(0, str(Path(args.comfy_root).resolve()))
     if args.mode == "depth":
         depth(args.source, args.destination, args.weights)
     else:
-        camera(args.source, args.destination, args.weights, args.upstream, args.pose, args.state)
+        camera(args.source, args.destination, args.weights, args.upstream, args.pose, args.state, args.map)
 
 
 if __name__ == "__main__":
