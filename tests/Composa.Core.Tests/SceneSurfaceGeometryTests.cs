@@ -13,6 +13,80 @@ namespace Composa.Core.Tests;
 public sealed class SceneSurfaceGeometryTests
 {
     [Fact]
+    public void Calibration_favors_the_confident_foreground_over_inconsistent_background()
+    {
+        const int width = 128, height = 96;
+        const float focal = 110, shift = 1.2f;
+        var points = new float[width * height * 3];
+        var confidence = new float[width * height];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var u = x + .5f - width / 2;
+            var v = y + .5f - height / 2;
+            var front = Math.Abs(u) < width * .37f && Math.Abs(v) < height * .37f;
+            var z = front ? 2 + (x / 2 + y / 2) % 4 * .7f : 8;
+            var squeeze = front ? 1 : .55f + (x / 2 + y / 2) % 2 * .5f;
+            var i = y * width + x;
+            points[3 * i] = u * z * squeeze / focal;
+            points[3 * i + 1] = v * z * squeeze / focal;
+            points[3 * i + 2] = z - shift;
+            confidence[i] = front ? 1 : .56f;
+        }
+
+        var map = MoGeMap.Calibrate(width, height, points, new float[points.Length], confidence, 1, CancellationToken.None);
+        Assert.InRange(map.Focal, focal - 12, focal + 12);
+        var center = height / 2 * width + width / 2;
+        Assert.InRange(map.Depth[center] - points[3 * center + 2], shift - .3f, shift + .3f);
+    }
+
+    [Fact]
+    public void Suggest_keeps_a_dense_face_and_stops_at_a_depth_step_with_matching_normals()
+    {
+        const int width = 128, height = 96;
+        var depths = new float[width * height];
+        var normals = new float[depths.Length * 3];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var i = y * width + x;
+            var face = (x is >= 32 and < 96 && y is >= 24 and < 72) || (y == 48 && x is >= 96 and < 108);
+            depths[i] = face ? 4 : 4.10f;
+            normals[3 * i + 2] = -1;
+        }
+        var map = new MoGeMap(width, height, 100, depths, normals);
+        var quad = map.Suggest(new(33.5f / width, .5f));
+        Assert.NotNull(quad);
+        Assert.InRange(quad[0].X * width, 32, 34);
+        Assert.InRange(quad[0].Y * height, 24, 26);
+        Assert.InRange(quad[2].X * width, 94, 98);
+        Assert.InRange(quad[2].Y * height, 70, 72);
+    }
+
+    [Fact]
+    public void Suggest_follows_smooth_normal_rotation_past_the_old_global_limit()
+    {
+        const int width = 128, height = 96;
+        var depths = new float[width * height];
+        var normals = new float[depths.Length * 3];
+        for (var y = 24; y < 72; y++)
+        for (var x = 34; x < 94; x++)
+        {
+            var i = y * width + x;
+            var u = (x + .5f - width / 2) / 30;
+            var angle = u * .43f;
+            depths[i] = 4 + .22f * u * u;
+            normals[3 * i] = MathF.Sin(angle);
+            normals[3 * i + 2] = -MathF.Cos(angle);
+        }
+        var map = new MoGeMap(width, height, 100, depths, normals);
+        var quad = map.Suggest(new(.5f, .5f));
+        Assert.NotNull(quad);
+        Assert.InRange(quad[0].X * width, 31, 36);
+        Assert.InRange(quad[2].X * width, 92, 97);
+    }
+
+    [Fact]
     public void Photo_grid_matches_a_plane_and_an_asymmetric_curved_reference()
     {
         const int w = 320, h = 256;

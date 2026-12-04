@@ -25,6 +25,9 @@ public sealed record MockupFabricSupports(SKPoint Top, SKPoint Right, SKPoint Bo
 public sealed record MockupSurfaceDetails(MockupSurfaceKind Kind, SKPoint First, SKPoint Second,
     float Join = .5f, float Arc = 145, float Rim = .07f, MockupFabricSupports? Fabric = null, PhotoSurfaceMesh? Photo = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CylinderBendsVertically { get; init; }
+
     [JsonIgnore] public SKPoint[] ExtraPoints => Kind switch
     {
         MockupSurfaceKind.Fabric => Fabric?.Points ?? [],
@@ -50,9 +53,27 @@ public sealed record MockupSurfaceDetails(MockupSurfaceKind Kind, SKPoint First,
     public MockupSurfaceDetails WithRim(MockupQuad quad, float rim)
     {
         var map = quad.Matrix;
-        var offset = Scale(map.MapPoint(.5f, 1) - map.MapPoint(.5f, 0), rim - Rim);
+        var offset = Scale(CylinderBasePoint(map, .5f, 1) - CylinderBasePoint(map, .5f, 0), rim - Rim);
         return this with { Rim = rim, First = First + offset, Second = Second + offset };
     }
+
+    public MockupSurfaceDetails WithCylinderBend(MockupQuad quad, bool vertical)
+    {
+        var frame = quad.Matrix;
+        if (Kind != MockupSurfaceKind.Cylinder || CylinderBendsVertically == vertical ||
+            !frame.TryInvert(out var inverse)) return this;
+        return this with { CylinderBendsVertically = vertical, First = Transpose(First), Second = Transpose(Second) };
+
+        SKPoint Transpose(SKPoint point)
+        {
+            var local = inverse.MapPoint(point);
+            return frame.MapPoint(local.Y, local.X);
+        }
+    }
+
+    internal SKPoint CylinderBasePoint(SKMatrix frame, float across, float along) =>
+        Kind == MockupSurfaceKind.Cylinder && CylinderBendsVertically
+            ? frame.MapPoint(along, across) : frame.MapPoint(across, along);
 
     internal MockupSurfaceDetails Map(Func<SKPoint, SKPoint> map) => Kind switch
     {

@@ -73,7 +73,8 @@ internal sealed partial class PhotoSurfaceProjection
         var tilt = Vector3.Dot(mean, axis);
         if (MathF.Abs(tilt) > .73f ||
             samples.Average(s => MathF.Pow(Vector3.Dot(s.Normal - mean, axis), 2)) > .002f) return null;
-        return Estimate(false, axis, -tilt / MathF.Sqrt(1 - tilt * tilt), .18f);
+        return HasConcentratedTurn(center, origin, axis, step * 8)
+            ? null : Estimate(false, axis, -tilt / MathF.Sqrt(1 - tilt * tilt), .18f);
 
         RoundSurface? Estimate(bool isSphere, Vector3 axis, float slope, float tolerance)
         {
@@ -99,6 +100,62 @@ internal sealed partial class PhotoSurfaceProjection
             var residual = MathF.Max(0, energy - radius * sum) / samples.Count;
             return radius > scale * .22f && radius < scale * 7 && residual < scale * scale * tolerance * tolerance
                 ? new(isSphere, axis, normal, radius, slope, origin) : null;
+        }
+    }
+
+    // A box has two low-curvature plateaus separated by a short angular transition.
+    // Compare changes in azimuth per unit of measured arc length across its putative axis.
+    private bool HasConcentratedTurn(SKPoint center, Vector3 origin, Vector3 axis, float radius)
+    {
+        var along = Screen(origin + axis * (.025f * origin.Z)) - Screen(origin);
+        if (along.Length < .01f || radius < 6) return false;
+        var across = new SKPoint(along.Y / along.Length, -along.X / along.Length);
+        Span<float> angles = stackalloc float[16];
+        Span<float> lengths = stackalloc float[16];
+        var last = default(Vector3);
+        var radial = default(Vector3);
+        for (var i = 0; i <= angles.Length; i++)
+        {
+            var offset = radius * (i - 8) / 8f;
+            var p = center + new SKPoint(across.X * offset, across.Y * offset);
+            if (!Measure(p, out var point, out var n) || Math.Abs(point.Z - origin.Z) > origin.Z * .20f) return false;
+            var next = Normalize(n - axis * Vector3.Dot(n, axis));
+            if (next == Vector3.Zero) return false;
+            if (i > 0)
+            {
+                var delta = point - last;
+                lengths[i - 1] = (delta - axis * Vector3.Dot(delta, axis)).Length();
+                angles[i - 1] = MathF.Atan2(Vector3.Dot(Vector3.Cross(radial, next), axis), Vector3.Dot(radial, next));
+            }
+            last = point;
+            radial = next;
+        }
+
+        var totalTurn = Turn(angles);
+        if (Math.Abs(totalTurn) < .28f) return false;
+        for (var i = 3; i <= angles.Length - 7; i++)
+        {
+            var middle = Math.Abs(Turn(angles.Slice(i, 4)));
+            if (middle < .65f * Math.Abs(totalTurn)) continue;
+            var rate = middle / Math.Max(1e-6f, Turn(lengths.Slice(i, 4)));
+            if (Variation(angles[..i]) < rate * .30f * Turn(lengths[..i]) &&
+                Variation(angles[(i + 4)..]) < rate * .30f * Turn(lengths[(i + 4)..]))
+                return true;
+        }
+        return false;
+
+        static float Turn(ReadOnlySpan<float> values)
+        {
+            var sum = 0f;
+            foreach (var value in values) sum += value;
+            return sum;
+        }
+
+        static float Variation(ReadOnlySpan<float> values)
+        {
+            var sum = 0f;
+            foreach (var value in values) sum += Math.Abs(value);
+            return sum;
         }
     }
 

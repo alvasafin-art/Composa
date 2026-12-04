@@ -23,6 +23,48 @@ namespace Composa.App.Tests;
 public sealed class SmartMockupUiTests
 {
     [AvaloniaFact]
+    public void Cylinder_direction_is_editable_undoable_and_saved_with_the_mockup()
+    {
+        var window = new MainWindow { Width = 1320, Height = 840 };
+        var owner = EditorSession.NewCanvas(720, 540, SKColors.SlateGray);
+        window.Show();
+        window.AddSession(owner);
+        try
+        {
+            var draft = window.StartSmartMockup(fromPhoto: true)!;
+            draft.ReplaceContent(Artwork(SKColors.Gold, 193, 128));
+            Press(window, "MockupCylinder");
+            var horizontal = draft.Current.Shape!;
+            Assert.False(horizontal.CylinderBendsVertically);
+            Press(window, "MockupCylinderBendVertical");
+            var vertical = draft.Current.Shape!;
+            Assert.True(vertical.CylinderBendsVertically);
+            Assert.NotEqual(horizontal.First, vertical.First);
+            Assert.Equal(horizontal.Arc, vertical.Arc);
+            Assert.Equal(horizontal.Rim, vertical.Rim);
+            Press(window, "MockupUndo");
+            Assert.Equal(horizontal, draft.Current.Shape);
+            Press(window, "MockupRedo");
+            Assert.Equal(vertical, draft.Current.Shape);
+            Press(window, "MockupCylinderBendHorizontal");
+            Assert.False(draft.Current.Shape!.CylinderBendsVertically);
+            Press(window, "MockupCylinderBendVertical");
+            Press(window, "MockupApply");
+
+            using var project = new MemoryStream();
+            ProjectFile.Write(owner.Document, project);
+            project.Position = 0;
+            var opened = ProjectFile.Read(project);
+            Assert.True(opened.ActiveLayer!.SmartMockup!.Shape!.CylinderBendsVertically);
+        }
+        finally
+        {
+            owner.MarkSaved("cylinder-test.cmps", owner.History.CurrentId);
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void Artwork_moves_distorts_rotates_and_resets_on_canvas()
     {
         var window = new MainWindow { Width = 1320, Height = 840 };

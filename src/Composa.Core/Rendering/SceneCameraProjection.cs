@@ -119,6 +119,24 @@ public sealed class SceneCameraProjection
             height * .5f + (image.Y - height * .5f) * lens * (SourceFocal / whole.SourceFocal));
     }
 
+    internal static bool ExcessiveStretch(float su, float sv, float tu, float tv,
+        float ax, float ay, float bx, float by, float destinationArea, float lensArea)
+    {
+        var sourceArea = su * tv - sv * tu;
+        var areaRatio = destinationArea / sourceArea;
+        if (areaRatio <= 0 || areaRatio > 2.4f * lensArea) return true;
+
+        // J = destination edges * inverse(source edges). The eigenvalues of J^T J
+        // give the squared stretch along its principal directions.
+        var xx = (ax * tv - bx * sv) / sourceArea;
+        var xy = (bx * su - ax * tu) / sourceArea;
+        var yx = (ay * tv - by * sv) / sourceArea;
+        var yy = (by * su - ay * tu) / sourceArea;
+        var trace = xx * xx + xy * xy + yx * yx + yy * yy;
+        var maximum = .5f * (trace + MathF.Sqrt(Math.Max(0, trace * trace - 4 * areaRatio * areaRatio)));
+        return maximum > 1.35f * 1.35f * lensArea && maximum > 3 * areaRatio;
+    }
+
     public SKPoint? Project(SKPoint original, float depth)
     {
         if (!(depth > 0)) return null;

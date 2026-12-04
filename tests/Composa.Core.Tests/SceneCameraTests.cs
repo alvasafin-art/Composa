@@ -16,6 +16,40 @@ public sealed class SceneCameraTests
     private static JsonDocument Config(string name) => JsonDocument.Parse(File.ReadAllText(Input(name + ".json")));
 
     [Fact]
+    public void Repair_mask_reaches_inside_the_near_side_of_a_depth_step()
+    {
+        const int width = 160, height = 120;
+        var owner = EditorSession.NewCanvas(width, height, SKColors.White);
+        var draft = new SceneCameraDraft(owner);
+        var depths = Enumerable.Range(0, width * height).Select(i => i % width is >= 60 and < 100 ? 3f : 8f).ToArray();
+        var map = new MoGeMap(width, height, 120, depths, new float[depths.Length * 3]);
+        Assert.True(draft.Adopt(map, null, null));
+        draft.SetPose(SceneCameraTarget.Scene, new SceneCameraPose { X = .14f });
+        var effect = draft.Effect;
+        using var plan = SceneCameraRenderer.Prepare(draft.Source, effect, interactive: false);
+        using var preview = plan.Render(effect.Settings, null, includeMissing: true, CancellationToken.None);
+        using var repair = plan.RenderForRepair(effect.Settings, null, CancellationToken.None);
+
+        Assert.Equal(255, preview.Image.GetPixel(80, 60).Alpha);
+        Assert.Equal(0, preview.Missing!.GetPixel(80, 60).Alpha);
+        Assert.Equal(255, repair.Missing!.GetPixel(80, 60).Alpha);
+        Assert.Equal(0, repair.Missing.GetPixel(63, 60).Alpha);
+        Assert.Equal(0, repair.Missing.GetPixel(120, 60).Alpha);
+        Assert.True(repair.MissingPixels > preview.MissingPixels);
+    }
+
+    [Theory]
+    [InlineData(1, 1, 1, false)]
+    [InlineData(2, 2, 4, false)]
+    [InlineData(2, 2, 1, true)]
+    [InlineData(3, .4f, 1, true)]
+    [InlineData(-1, 1, 1, true)]
+    public void Repair_detects_area_expansion_anisotropy_and_reversed_winding(float x, float y, float lensArea, bool expected)
+    {
+        Assert.Equal(expected, SceneCameraProjection.ExcessiveStretch(1, 0, 0, 1, x, 0, 0, y, x * y, lensArea));
+    }
+
+    [Fact]
     public void Restored_view_is_pinned_and_round_trips_as_one_undoable_edit()
     {
         const int width = 64, height = 48;

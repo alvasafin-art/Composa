@@ -4,6 +4,12 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.26] - 2026-12-04
+
+- Bend Smart Mockup artwork horizontally or vertically in Cylinder mode. The choice is saved with the project and supports undo.
+- Keep more of the detected surface at its physical edges. Follow smooth bends and preserve relief while correcting folded mesh cells.
+- Restore stretched faces, irregular contours, and newly exposed areas after a viewpoint change. Compatible image models can use the original photograph as a reference.
+
 ## [1.3.0-preview.4.studio.17.25] - 2026-12-04
 
 - Remember brush and retouch settings per tool. Hold Shift to constrain strokes, moves and rotations to right-angle axes.

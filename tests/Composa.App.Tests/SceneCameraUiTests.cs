@@ -96,16 +96,21 @@ public sealed class SceneCameraUiTests
                 Dispatcher.UIThread.RunJobs();
             }
             Assert.True(window.AiTasks.Operation?.Status == AiOperationStatus.Completed, window.AiTasks.Operation?.Error);
-            Assert.Equal(new[] { "apiSource" }, server.Uploads);
+            Assert.Equal(new[] { "apiSource", "referenceImage1" }, server.Uploads);
             Assert.True(uploaded.Task.IsCompletedSuccessfully);
             var (width, height) = await uploaded.Task;
             Assert.InRange(width / (double)height, 1.30, 1.37);
-            Assert.Contains("after a depth-based camera move", server.Graphs.Single()["gpt"]!["inputs"]!["prompt"]!.GetValue<string>());
+            var prompt = server.Graphs.Single()["gpt"]!["inputs"]!["prompt"]!.GetValue<string>();
+            Assert.Contains("restore natural 3D proportions", prompt);
+            Assert.Contains("the original photograph, as an identity and detail reference", prompt);
             Assert.Equal(history, owner.History.CurrentId);
             Press(window, "CameraApplyProperties");
             Assert.True(owner.ActiveLayer!.IsCameraRestoration);
             Assert.Equal("Restore Viewpoint with AI", owner.History.UndoName);
             Assert.NotEqual(history, owner.History.CurrentId);
+            using var restored = owner.Flatten();
+            Assert.Equal(SKColors.White, restored.GetPixel(80, 60));
+            Assert.Equal(SKColors.CornflowerBlue, restored.GetPixel(159, 60));
         }
         finally
         {
