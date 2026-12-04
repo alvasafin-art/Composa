@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
-# Fetches the subject detection models that are not kept in git, checks each against the SHA-256 and
-# size recorded here and in src/Composa.Core/Vision/SubjectModels.cs, and puts them where the build
-# copies them from (src/Composa.Core/Models/). A file that already matches is left alone, so this is
-# cheap to run before every build; a download that does not match is deleted and the script fails.
-#
+# Fetches pinned local vision models into src/Composa.Core/Models for development and CI.
+# Set COMPOSA_MODELS_DIR to that path when testing model-dependent functions.
 #   usage: scripts/models/fetch.sh [--all]
-#
-# Nothing here runs at application run time: Composa never downloads a model. The packaging scripts
-# and the workflows fetch SAM Quality, ViTMatte and the MoGe-2 ONNX export.
-# --all also verifies legacy development fixtures. BiRefNet runs on the connected ComfyUI server.
-#
+# --all also verifies legacy development fixtures.
+
 # The subject pins are the community ONNX conversions Lolly uses, hashed on 2026-10-01 against Lolly's pins:
 #   u2netp.onnx  is in git (4.6 MB), from rembg's release page; upstream xuebinqin/U-2-Net, Apache-2.0.
 #   modnet.onnx  26 MB, from Xenova/modnet on Hugging Face; upstream ZHKKKe/MODNet, Apache-2.0.
@@ -61,9 +55,9 @@ fetch vitmatte_small.onnx \
   "https://huggingface.co/Xenova/vitmatte-small-composition-1k/resolve/6bc1297f6140f055a227b6d2cfe8c093281f35d2/onnx/model.onnx" \
   bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225 103885865
 
-fetch moge2_vits_normal.onnx \
-  "https://github.com/alvasafin-art/Composa/releases/download/models-moge-2-v1/moge2_vits_normal.onnx" \
-  7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086 140830436
+fetch moge2_vits_normal_official.onnx \
+  "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx" \
+  24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0 140852051
 
 # These are committed; this only confirms the checkout still carries the right files.
 check() {

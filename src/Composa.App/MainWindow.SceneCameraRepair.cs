@@ -88,7 +88,7 @@ public sealed partial class MainWindow
         camera.Repair = repair;
         camera.RepairStatus = null;
         SyncCamera();
-        bool Current() => !camera.Closed && camera.Draft.Ready && camera.Draft.Effect == effect;
+        bool Current() => !repair.IsCancellationRequested && !camera.Closed && camera.Draft.Ready && camera.Draft.Effect == effect;
         try
         {
             var source = camera.Draft.Source.Clone();

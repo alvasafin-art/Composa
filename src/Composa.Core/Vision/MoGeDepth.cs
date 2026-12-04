@@ -11,10 +11,17 @@ namespace Composa.Vision;
 /// <summary>Local MoGe-2 ViT-S Normal and a content-addressed cache of calibrated maps.</summary>
 public sealed class MoGeDepth(string cacheDirectory)
 {
-    private sealed record DepthFile() : OnnxModel("moge2-vits-normal", "MoGe-2 ViT-S Normal", "moge2_vits_normal.onnx",
-        "7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086", 140830436, "MIT", "Microsoft and the MoGe authors",
-        "https://github.com/microsoft/MoGe/tree/74fbce054ebed49800de42d0ad0e83495065719a",
-        "https://huggingface.co/Ruicheng/moge-2-vits-normal/tree/26b477f41595707c5db6770294c0d1721e8ed4ed");
+    public const string ModelSha256 = "24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0";
+    internal const string LegacyModelSha256 = "7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086";
+
+    private sealed record DepthFile() : OnnxModel("moge2-vits-normal", "MoGe-2 ViT-S Normal", "moge2_vits_normal_official.onnx",
+        ModelSha256, 140852051, "MIT", "Microsoft and the MoGe authors",
+        "https://github.com/microsoft/MoGe/blob/main/docs/onnx.md",
+        "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx");
+
+    private sealed record LegacyDepthFile() : OnnxModel("moge2-vits-normal-legacy", "MoGe-2 ViT-S Normal", "moge2_vits_normal.onnx",
+        LegacyModelSha256, 140830436, "MIT", "Microsoft and the MoGe authors",
+        "https://github.com/microsoft/MoGe/tree/74fbce054ebed49800de42d0ad0e83495065719a", "");
 
     public const int AnalysisEdge = 640;
     private const int Tokens = 1200;
@@ -22,14 +29,15 @@ public sealed class MoGeDepth(string cacheDirectory)
     private const int DetailedTokens = 2500;
     private const int Header = 0x3147444d;
     private const int DetailedHeader = 0x3247444d;
-    private static readonly OnnxModel model = new DepthFile();
     private static readonly SemaphoreSlim serial = new(1);
-    private static readonly string[] names = ["points", "normal", "mask", "metric_scale"];
+    private static readonly string[] officialOutputs = ["points", "normal", "mask", "scale"];
+    private static readonly string[] legacyOutputs = ["points", "normal", "mask", "metric_scale"];
     private int runs;
     private (string Key, MoGeMap Map)? last;
 
-    public static string ModelSha256 => model.Sha256;
-    public static bool Available => model.IsInstalled && ModelRunner.IsAvailable;
+    public static OnnxModel LocalModel { get; } = new DepthFile();
+    public static OnnxModel LegacyLocalModel { get; } = new LegacyDepthFile();
+    public static bool Available => (LocalModel.IsInstalled || LegacyLocalModel.IsInstalled) && ModelRunner.IsAvailable;
     public int InferenceCount => Volatile.Read(ref runs);
 
     public Task<MoGeMap> Analyze(SKBitmap photo, CancellationToken cancellation) => Analyze(photo, cancellation, detailed: false);
@@ -99,6 +107,7 @@ public sealed class MoGeDepth(string cacheDirectory)
         var input = Stamp(w, h, pixels);
         var stamp = detailed && Math.Max(w, h) > AnalysisEdge ? Stamp(photo) : input;
         var tokenBudget = detailed ? DetailedTokens : Tokens;
+        var model = LocalModel.IsInstalled || !LegacyLocalModel.IsInstalled ? LocalModel : LegacyLocalModel;
         var key = model.Sha256[..16] + "-" + (detailed ? $"{tokenBudget}-" : "") + input.Sha256;
         var path = Path.Combine(cacheDirectory, key + ".moge");
         serial.Wait(cancellation);
@@ -119,7 +128,7 @@ public sealed class MoGeDepth(string cacheDirectory)
                     using var stop = cancellation.Register(() => options.Terminate = true);
                     try
                     {
-                        using var results = session.Run(inputs, names, options);
+                        using var results = session.Run(inputs, model is DepthFile ? officialOutputs : legacyOutputs, options);
                         return results.Select(output => output.AsTensor<float>().ToArray()).ToArray();
                     }
                     catch (OnnxRuntimeException) when (cancellation.IsCancellationRequested)
@@ -132,6 +141,7 @@ public sealed class MoGeDepth(string cacheDirectory)
                 Save(path, map, detailed, cancellation);
             }
             cancellation.ThrowIfCancellationRequested();
+            map.ModelSha256 = model.Sha256;
             map.SourceSha256 = stamp.Sha256;
             map.SourceWitness = stamp.Witness;
             last = (key, map);

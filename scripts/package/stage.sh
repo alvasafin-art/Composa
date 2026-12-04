@@ -8,7 +8,6 @@
 # launch and buys nothing.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
-bash "$ROOT/scripts/models/fetch.sh"
 
 RID="${1:?usage: stage.sh <rid> <staging-dir> [--single-file]}"
 STAGE="${2:?usage: stage.sh <rid> <staging-dir> [--single-file]}"
@@ -28,7 +27,7 @@ fi
 PUBLISH_ARGS+=("-p:UpdateChannel=${UPDATE_CHANNEL:-github}")
 
 dotnet publish "$ROOT/src/Composa.App" "${PUBLISH_ARGS[@]}" -o "$STAGE/usr/lib/$APP"
-verify_bundled_models "$STAGE/usr/lib/$APP"
+verify_model_free_package "$STAGE/usr/lib/$APP"
 install -Dm644 "$ROOT/docs/scene-matching.md" "$STAGE/usr/share/doc/$APP/scene-matching.md"
 install -Dm644 "$ROOT/docs/scene-edit-validation.md" "$STAGE/usr/share/doc/$APP/scene-edit-validation.md"
 install -Dm644 "$ROOT/docs/nano-banana.md" "$STAGE/usr/share/doc/$APP/nano-banana.md"

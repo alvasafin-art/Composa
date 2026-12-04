@@ -30,7 +30,7 @@ public sealed class HistoryPanel : UserControl
     private Control? scrollTarget;
     private bool scrollPosted;
     private bool scrubbing;
-    private int? pendingIndex;
+    private (EditorSession Owner, int Revision, long Target)? pending;
     private bool pendingPosted;
 
     /// <summary>A click or scrub asks for a state by its index in <see cref="History.Steps"/>; the window decides whether now is a time to move.</summary>
@@ -77,7 +77,7 @@ public sealed class HistoryPanel : UserControl
             rows.Children.Clear();
             displayed.Clear();
             scrollTarget = null;
-            pendingIndex = null;
+            pending = null;
             session = value;
             if (session != null) session.HistoryChanged += Rebuild;
             Rebuild();
@@ -97,15 +97,23 @@ public sealed class HistoryPanel : UserControl
     /// </summary>
     private void Request(int index)
     {
-        pendingIndex = index;
+        if (session == null || index >= displayed.Count) return;
+        pending = (session, session.Revision, displayed[index].Step.Id);
         if (pendingPosted) return;
         pendingPosted = true;
         Dispatcher.UIThread.Post(() =>
         {
             pendingPosted = false;
-            if (pendingIndex is not { } target) return;
-            pendingIndex = null;
-            if (session != null && target != session.History.CurrentIndex) GoToRequested?.Invoke(target);
+            if (pending is not { } request) return;
+            pending = null;
+            if (session != request.Owner || session.Revision != request.Revision) return;
+            var steps = session.History.Steps;
+            for (var i = 0; i < steps.Count; i++)
+                if (steps[i].Id == request.Target && i != session.History.CurrentIndex)
+                {
+                    GoToRequested?.Invoke(i);
+                    break;
+                }
         }, DispatcherPriority.Background);
     }
 

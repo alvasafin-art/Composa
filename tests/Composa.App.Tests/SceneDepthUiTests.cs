@@ -269,6 +269,41 @@ public sealed class SceneDepthUiTests
     }
 
     [AvaloniaFact]
+    public async Task A_second_light_has_its_own_settings_and_reset_removes_it()
+    {
+        var window = new MainWindow { Width = 1340, Height = 840 };
+        var owner = EditorSession.NewCanvas(320, 220, new SKColor(77, 77, 77));
+        window.Show();
+        window.AddSession(owner);
+        try
+        {
+            var draft = window.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false)!;
+            const int w = 80, h = 55;
+            var depth = Enumerable.Range(0, w * h).Select(i => 1f + (i % w) / (float)w).ToArray();
+            var normal = Enumerable.Range(0, w * h * 3).Select(i => i % 3 == 2 ? -1f : 0f).ToArray();
+            Assert.True(draft.Adopt(draft.CaptureInput(), new MoGeMap(w, h, 60, depth, normal)));
+            var first = draft.Controls.Light!;
+            Press(window, "SceneLightAdd");
+            Tap(window, new SKPoint(246, 75));
+            Assert.Equal(2, draft.Controls.LightCount);
+            Assert.Equal(first, draft.Controls.LightAt(0));
+            Assert.InRange(draft.Controls.LightAt(1).Position.X, .75f, .79f);
+            var intensity = window.GetVisualDescendants().OfType<Composa.App.Controls.SliderField>().Single(x => x.Name == "SceneLightIntensity");
+            intensity.Focus();
+            window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+            Assert.Equal(first, draft.Controls.LightAt(0));
+            Assert.NotEqual(first.Intensity, draft.Controls.LightAt(1).Intensity);
+            Assert.True(await window.WaitSceneLight());
+            Assert.True(Screenshots.Save(window, "studio-two-lights"));
+            Press(window, "DepthReset");
+            Assert.Single(Enumerable.Range(0, draft.Controls.LightCount));
+            Assert.Equal(first, draft.Controls.LightAt(0));
+            Press(window, "DepthCancelProperties");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task Scene_light_uses_real_reflectance_and_ray_mask_from_the_native_editor()
     {
         if (Environment.GetEnvironmentVariable("COMPOSA_SCENE_LIGHT_QA") is not { } evidence) return;
@@ -329,6 +364,8 @@ public sealed class SceneDepthUiTests
                 using var free = DocumentRenderer.Flatten(draft.Preview(false));
                 Save(free, evidence, photo + "-rays-free.png");
                 var obstacle = target + new SKPoint((aim.X - target.X) * .31f, (aim.Y - target.Y) * .31f);
+                window.GetVisualDescendants().OfType<Expander>().Single(item => item.Name == "DepthRayObstacles").IsExpanded = true;
+                Dispatcher.UIThread.RunJobs();
                 Press(window, "DepthPaintAdd");
                 Tap(window, obstacle);
                 Assert.True(await window.WaitSceneLight());
@@ -350,6 +387,18 @@ public sealed class SceneDepthUiTests
                 Assert.InRange(detailRatio, .74, 1.35);
                 Assert.Equal(inferences, analyzer.InferenceCount);
                 Assert.True(Screenshots.Save(window, "stage7-light-" + photo));
+                var firstLamp = draft.Controls.Light;
+                Press(window, "SceneLightAdd");
+                Tap(window, AtFraction(owner, .78f, .38f));
+                Assert.True(await window.WaitSceneLight());
+                Assert.Equal(firstLamp, draft.Controls.Light);
+                Assert.Equal(2, draft.Controls.LightCount);
+                using (var both = DocumentRenderer.Flatten(draft.Preview(false)))
+                    Assert.True(MeanChange(occluded, both, AtFraction(owner, .78f, .39f), 15) > .1);
+                Assert.True(Screenshots.Save(window, "studio-two-lights-" + photo));
+                Press(window, "SceneLightRemove");
+                Assert.True(await window.WaitSceneLight());
+                Assert.Equal(1, draft.Controls.LightCount);
                 var viewportPatch = Screen(window, behind + new SKPoint(0, 18));
                 using var viewportBeforeApply = Capture(window);
                 var project = Path.Combine(evidence, photo + " · scene light.cmps");

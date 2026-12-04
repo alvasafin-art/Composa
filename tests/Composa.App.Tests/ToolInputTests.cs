@@ -30,6 +30,20 @@ public class ToolInputTests
     private Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(x, y)), window)!.Value;
 
     [AvaloniaFact]
+    public void Shift_keeps_the_brush_stroke_on_a_horizontal_axis()
+    {
+        window.SelectTool(Tool.Brush);
+        session.Brush = new() { Size = 12, Hardness = 1 };
+        window.MouseDown(At(100, 150), MouseButton.Left, RawInputModifiers.Shift);
+        window.MouseMove(At(240, 195), RawInputModifiers.LeftMouseButton | RawInputModifiers.Shift);
+        window.MouseUp(At(280, 203), MouseButton.Left, RawInputModifiers.Shift);
+        using var pixels = session.Flatten();
+        Assert.Equal(SKColors.Black, pixels.GetPixel(265, 150));
+        Assert.Equal(SKColors.White, pixels.GetPixel(265, 199));
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void Alt_switches_the_brush_to_an_eyedropper_without_moving_the_pointer()
     {
         window.SelectTool(Tool.Brush);

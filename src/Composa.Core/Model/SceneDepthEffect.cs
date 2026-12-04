@@ -22,20 +22,38 @@ public sealed record SceneDepthControls
     public double FogStart { get; init; } = .30;
     public double Density { get; init; } = 1.45;
     public uint FogColor { get; init; } = 0xffb5c9df;
+    public const int MaxLights = 8;
     public SceneLightControls? Light { get; init; }
+    public IReadOnlyList<SceneLightControls> AdditionalLights { get; init; } = [];
+
+    [JsonIgnore] public int LightCount => Light == null ? 0 : 1 + AdditionalLights.Count;
+    public SceneLightControls LightAt(int index) => index == 0 ? Light! : AdditionalLights[index - 1];
+
+    public SceneDepthControls WithLight(int index, SceneLightControls light)
+    {
+        if (index == 0) return Light == light ? this : this with { Light = light };
+        if (AdditionalLights[index - 1] == light) return this;
+        var lights = AdditionalLights.ToArray();
+        lights[index - 1] = light;
+        return this with { AdditionalLights = lights };
+    }
 
     internal SceneDepthControls Validated()
     {
         static double Limit(double value, double fallback, double min = 0, double max = 1) =>
             double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
         var min = Limit(Near, .3);
+        var lights = (AdditionalLights ?? []).Take(MaxLights - 1).Where(light => light != null)
+            .Select(light => light.Validated()).ToArray();
         return this with
         {
             Near = min, Far = Math.Max(min, Limit(Far, .88)), Feather = Limit(Feather, .1),
             EdgeSmoothing = Limit(EdgeSmoothing, DefaultEdgeSmoothing),
             Focus = Limit(Focus, .3), FocusRange = Limit(FocusRange, .1),
             Radius = Limit(Radius, 22, 0, 96), FogStart = Limit(FogStart, .3), Density = Limit(Density, 1.45, 0, 5),
-            FogColor = FogColor | 0xff000000, Light = Light?.Validated()
+            FogColor = FogColor | 0xff000000, Light = Light?.Validated(),
+            AdditionalLights = Light == null || lights.Length == 0 ? [] :
+                AdditionalLights != null && lights.SequenceEqual(AdditionalLights) ? AdditionalLights : lights
         };
     }
 }
@@ -195,7 +213,11 @@ internal readonly struct SceneDepthSampler
 
     public float Depth(float x, float y)
     {
-        if (HasCoverage) return Layers(x, y).Dominant;
+        if (HasCoverage)
+        {
+            var dominant = Layers(x, y).Dominant;
+            return effect.Kind == SceneDepthKind.FocusBlur && float.IsPositiveInfinity(dominant) ? 1 : dominant;
+        }
         if (!mapValid) return float.NaN;
         var pixel = toMap.MapPoint(x, y);
         var map = effect.Map;
@@ -206,6 +228,7 @@ internal readonly struct SceneDepthSampler
         var right = Math.Min(left + 1, map.Width - 1);
         var bottom = Math.Min(top + 1, map.Height - 1);
         var source = map.Depth[(int)pixel.Y * map.Width + (int)pixel.X];
+        if (float.IsPositiveInfinity(source) && effect.Kind == SceneDepthKind.FocusBlur) return 1;
         if (source <= 0 || !float.IsFinite(source)) return float.NaN;
         var a = map.Depth[top * map.Width + left];
         var b = map.Depth[top * map.Width + right];

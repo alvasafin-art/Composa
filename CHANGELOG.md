@@ -4,6 +4,15 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.25] - 2026-12-04
+
+- Remember brush and retouch settings per tool. Hold Shift to constrain strokes, moves and rotations to right-angle axes.
+- Keep successive Undo commands in order when the History panel has a pending jump.
+- Add a reset button and progress indicators to the scene tools. Use compact disclosures for viewpoint gaps and calibration.
+- Place and edit multiple scene lights. Include sky in depth blur.
+- Move Smart Mockup artwork directly on the canvas, resize and distort it with corner handles, or use the rotation handle.
+- Download local models on demand from Settings or first-run setup. Download the MoGe-2 ONNX export from the official Hugging Face repository and preserve compatible models during Windows Studio updates. Fetch API catalogs only on request.
+
 ## [1.3.0-preview.4.studio.17.24] - 2026-12-04
 
 - Import files from Windows Explorer by dropping them on the canvas or opening an empty workspace. A drop over a document tab places the image in that document.

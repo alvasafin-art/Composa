@@ -10,24 +10,13 @@ SUMMARY="Layer-based image editor for compositing and retouching"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="$ROOT/dist"
 
-verify_bundled_models() {
+verify_model_free_package() {
   local tree="$1" model
-  local -a bundled=(
-    efficient_sam_vits_encoder.onnx efficient_sam_vits_decoder.onnx vitmatte_small.onnx
-    moge2_vits_normal.onnx efficient_sam_vitt_encoder.onnx efficient_sam_vitt_decoder.onnx u2netp.onnx
-  )
-  for model in "$tree"/models/*.onnx; do
-    if [[ " ${bundled[*]} " != *" ${model##*/} "* ]]; then
-      echo "Unexpected bundled model: $model" >&2
-      return 1
-    fi
-  done
-  for model in "${bundled[@]}"; do
-    if [ ! -s "$tree/models/$model" ]; then
-      echo "Missing bundled model: $model" >&2
-      return 1
-    fi
-  done
+  model="$(find "$tree" -type f -name '*.onnx' -print -quit)"
+  if [ -n "$model" ]; then
+    echo "Unexpected model weights in package: $model" >&2
+    return 1
+  fi
   test -f "$tree/depth-processing/depth-trimap"
 }
 

@@ -1,4 +1,9 @@
-MoGe-2 ViT-S Normal (moge2_vits_normal.onnx) — local FP32 export
+MoGe-2 ViT-S Normal — official FP32 ONNX export
+Download: https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx
+ONNX SHA-256: 24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0
+Documentation: https://github.com/microsoft/MoGe/blob/main/docs/onnx.md
+
+Compatible installation from Studio 17.24: moge2_vits_normal.onnx (local FP32 export)
 Checkpoint: Ruicheng/moge-2-vits-normal@26b477f41595707c5db6770294c0d1721e8ed4ed
 Checkpoint MIT card: https://huggingface.co/Ruicheng/moge-2-vits-normal/blob/26b477f41595707c5db6770294c0d1721e8ed4ed/README.md
 Checkpoint SHA-256: 79a16621928c2bf0ed04659218c55c01075e950507f40bb3332fb4c873d3e1dc

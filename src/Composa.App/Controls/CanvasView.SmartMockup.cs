@@ -17,6 +17,9 @@ public sealed partial class CanvasView
     private int selectedMockupCorner = -1;
     private bool mockupBefore;
     private bool mockupControl;
+    internal bool MockupBusy { get; set; }
+    private bool mockupRotating;
+    private bool mockupDistort;
     private float mockupRadius = 22;
 
     internal Action<SKRect?, bool>? MockupChanged;
@@ -36,8 +39,9 @@ public sealed partial class CanvasView
         InvalidateCanvas();
     }
 
-    internal void ShowSmartMockup(SmartMockupDraft? draft, MockupTool tool = MockupTool.Corners, bool before = false, float radius = 22)
+    internal void ShowSmartMockup(SmartMockupDraft? draft, MockupTool tool = MockupTool.Corners, bool before = false, float radius = 22, bool busy = false)
     {
+        MockupBusy = busy;
         if (mockup != draft)
         {
             mockupGesture = null;
@@ -57,7 +61,7 @@ public sealed partial class CanvasView
         UpdateCursor();
     }
 
-    private static SKPoint MoveHandle(IReadOnlyList<SKPoint> screen)
+    private static SKPoint RotationHandle(IReadOnlyList<SKPoint> screen)
     {
         var edge = screen[1] - screen[0];
         var length = Math.Max(1f, edge.Length);
@@ -68,38 +72,66 @@ public sealed partial class CanvasView
     private void BeginMockupPointer(bool control)
     {
         var draft = mockup!;
-        if (mockupBefore || !draft.IsCurrent) return;
-        if (mockupTool == MockupTool.Plane || !control && mockupTool == MockupTool.PhotoSurface)
+        if (mockupBefore || MockupBusy || !draft.IsCurrent) return;
+        if (mockupTool == MockupTool.Plane)
         {
-            if (mockupTool == MockupTool.PhotoSurface) MockupFitSurface?.Invoke(pressDocument);
-            else MockupPickPlane?.Invoke(pressDocument);
+            MockupPickPlane?.Invoke(pressDocument);
             return;
         }
-        if (mockupTool == MockupTool.Corners || control && mockupTool == MockupTool.PhotoSurface)
+        var start = draft.Current;
+        mockupCorner = -1;
+        mockupRotating = false;
+        mockupDistort = control;
+        if (mockupTool is MockupTool.Corners or MockupTool.PhotoSurface)
         {
-            var screen = draft.Handles(draft.Current).Select(p => ToScreen(p)).Select(p => new SKPoint((float)p.X, (float)p.Y)).ToArray();
+            var screen = draft.Handles(start).Select(p => ToScreen(p)).Select(p => new SKPoint((float)p.X, (float)p.Y)).ToArray();
             var hit = new SKPoint((float)pressScreen.X, (float)pressScreen.Y);
-            mockupCorner = Enumerable.Range(0, screen.Length).Where(i => (screen[i] - hit).Length <= 11)
-                .OrderBy(i => (screen[i] - hit).Length).DefaultIfEmpty(-1).First();
-            if (mockupCorner < 0 && (MoveHandle(screen) - hit).Length > 14) return;
+            var firstFit = mockupTool == MockupTool.PhotoSurface && start.Shape?.Photo == null && !control;
+            mockupRotating = !firstFit && (RotationHandle(screen) - hit).Length <= 14;
+            if (!firstFit && !mockupRotating)
+                mockupCorner = Enumerable.Range(0, control ? screen.Length : 4).Where(i => (screen[i] - hit).Length <= 11)
+                    .OrderBy(i => (screen[i] - hit).Length).DefaultIfEmpty(-1).First();
+            var inside = start.Artwork.Matrix.TryInvert(out var inverse) &&
+                new SKRect(0, 0, 1, 1).Contains(inverse.MapPoint(pressDocument));
+            if (firstFit || mockupCorner < 0 && !mockupRotating && !inside)
+            {
+                if (!control && mockupTool == MockupTool.PhotoSurface) MockupFitSurface?.Invoke(pressDocument);
+                return;
+            }
             selectedMockupCorner = mockupCorner;
         }
-        mockupGesture = draft.Current;
+        mockupGesture = start;
         lastMockupPoint = pressDocument;
         drag = Drag.SmartMockup;
-        if (mockupTool is MockupTool.Hide or MockupTool.Reveal) UpdateMockupPointer(pressDocument);
+        if (mockupTool is MockupTool.Hide or MockupTool.Reveal) UpdateMockupPointer(pressDocument, false);
         InvalidateCanvas();
     }
 
-    private void UpdateMockupPointer(SKPoint point)
+    private void UpdateMockupPointer(SKPoint point, bool shift)
     {
         if (mockup is not { } draft || mockupGesture is not { } start) return;
         var before = draft.Current;
         if (mockupTool is MockupTool.Hide or MockupTool.Reveal)
             draft.Paint(lastMockupPoint, point, mockupRadius, mockupTool == MockupTool.Reveal);
-        else if (mockupCorner >= 0)
-            draft.SetCorner(start, mockupCorner, draft.Handles(start)[mockupCorner] + point - pressDocument);
-        else draft.Slide(start, pressDocument, point);
+        else if (mockupCorner >= 0 && mockupDistort)
+            draft.SetCorner(start, mockupCorner, draft.Handles(start)[mockupCorner] + ConstrainAngle(pressDocument, point, shift) - pressDocument);
+        else if (mockupRotating || mockupCorner >= 0)
+        {
+            var center = start.Artwork.Matrix.MapPoint(.5f, .5f);
+            var from = pressDocument - center;
+            var to = point - center;
+            var scale = start.Shape?.Photo?.ManualScale ?? start.ManualScale;
+            var angle = start.Shape?.Photo?.ManualAngle ?? start.ManualAngle;
+            if (mockupRotating)
+            {
+                angle += (MathF.Atan2(to.Y, to.X) - MathF.Atan2(from.Y, from.X)) * (180 / MathF.PI);
+                if (shift) angle = MathF.Round(angle / 90) * 90;
+                angle = MathF.IEEERemainder(angle, 360);
+            }
+            else scale *= to.Length / Math.Max(1f, from.Length);
+            draft.SetArtworkSizeAndAngle(start, scale, angle);
+        }
+        else draft.Slide(start, pressDocument, ConstrainAngle(pressDocument, point, shift));
         if (draft.Current != before)
         {
             var area = SKRect.Union(before.Artwork.Bounds, draft.Current.Artwork.Bounds);
@@ -150,12 +182,15 @@ public sealed partial class CanvasView
 
     private void CaptureMockupOverlay(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
     {
-        if (mockupBefore || mockup == null || !mockupControl && mockupGesture == null) return;
+        if (mockupBefore || MockupBusy || mockup == null) return;
+        if (!mockupControl && mockupGesture == null &&
+            mockupTool == MockupTool.PhotoSurface && mockup.Current.Shape?.Photo == null) return;
         var marks = mockup.Handles(mockup.Current).Select(view.MapPoint).ToArray();
         var lines = mockup.SurfaceLines().Select(path => path.Select(view.MapPoint).ToArray()).ToArray();
         var surface = mockup.SurfaceKind;
-        var move = MoveHandle(marks);
-        var tool = mockupControl && mockupTool == MockupTool.PhotoSurface ? MockupTool.Corners : mockupTool;
+        var move = RotationHandle(marks);
+        var tool = mockupTool == MockupTool.PhotoSurface ? MockupTool.Corners : mockupTool;
+        var showSurfaceHandles = mockupControl || mockupGesture != null && mockupDistort;
         var selected = selectedMockupCorner;
         var pen = view.MapPoint(currentDocument);
         var radius = mockupRadius * view.ScaleX;
@@ -180,9 +215,10 @@ public sealed partial class CanvasView
                 canvas.DrawCircle(move, 10, fill);
                 stroke.Color = SKColors.White;
                 stroke.StrokeWidth = 1.5f * hair;
-                canvas.DrawLine(move.X - 5, move.Y, move.X + 5, move.Y, stroke);
-                canvas.DrawLine(move.X, move.Y - 5, move.X, move.Y + 5, stroke);
-                for (int i = 0; i < marks.Length; i++)
+                canvas.DrawArc(SKRect.Create(move.X - 5, move.Y - 5, 10, 10), -75, 295, false, stroke);
+                canvas.DrawLine(move.X + 5, move.Y - 2, move.X + 5, move.Y - 6, stroke);
+                canvas.DrawLine(move.X + 5, move.Y - 2, move.X + 1, move.Y - 2, stroke);
+                for (int i = 0; i < (showSurfaceHandles ? marks.Length : 4); i++)
                 {
                     var point = marks[i];
                     var frame = SKRect.Create(point.X - 6, point.Y - 6, 12, 12);

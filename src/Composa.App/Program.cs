@@ -10,8 +10,13 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args is ["--batch-cards", ..]) return Automation.CardBatch.RunCommand(args[1..]);
+        if (args is not ["--mcp", ..] and not ["--exchange", ..] &&
+            !args.Any(arg => arg.StartsWith("--veloapp-", StringComparison.Ordinal)))
+            BuiltInModels.Initialize();
         var restartedByUpdater = false;
-        Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false).OnRestarted(_ => restartedByUpdater = true).Run();
+        Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false)
+            .OnAfterUpdateFastCallback(_ => BuiltInModels.PreserveUpgradeBackup())
+            .OnRestarted(_ => restartedByUpdater = true).Run();
         // The stdio bridge an MCP client launches: no window, just bytes carried to the running application.
         // With --launch it also starts the application when nothing answers.
         if (args is ["--mcp", ..]) return Mcp.McpBridge.RunAsync(Mcp.McpPipe.Name, launch: args.Contains("--launch")).GetAwaiter().GetResult();

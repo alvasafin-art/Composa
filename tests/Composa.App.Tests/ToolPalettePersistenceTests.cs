@@ -59,6 +59,46 @@ public class ToolPalettePersistenceTests
     }
 
     [AvaloniaFact]
+    public void Retouch_settings_are_separate_across_tools_tabs_and_relaunch()
+    {
+        var window = new MainWindow();
+        window.Show();
+        window.AddSession(EditorSession.NewCanvas(120, 80));
+        window.SelectTool(Tool.Brush);
+        var paint = window.Session!.Brush with { Hardness = .19, Size = 45 };
+        window.Session.Brush = paint;
+        window.SelectTool(Tool.CloneStamp);
+        var clone = window.Session.Brush with { Hardness = .92, Size = 75, Opacity = .56 };
+        window.Session.Brush = clone;
+        window.Session.RetouchSampleAllLayers = true;
+        window.SelectTool(Tool.HealingBrush);
+        Assert.False(window.Session.RetouchSampleAllLayers);
+        Assert.Equal(1, window.Session.Brush.Hardness);
+        var heal = window.Session.Brush with { Hardness = .67, Size = 12 };
+        window.Session.Brush = heal;
+        window.AddSession(EditorSession.NewCanvas(120, 80));
+        Assert.Equal(heal, window.Session!.Brush);
+        window.SelectTool(Tool.Brush);
+        Assert.Equal(paint, window.Session.Brush);
+        window.Close();
+
+        var reopened = new MainWindow();
+        reopened.Settings.ToolBrushes = window.Settings.ToolBrushes;
+        reopened.Settings.RetouchSampleAllLayersByTool = window.Settings.RetouchSampleAllLayersByTool;
+        reopened.Show();
+        reopened.AddSession(EditorSession.NewCanvas(120, 80));
+        try
+        {
+            reopened.SelectTool(Tool.CloneStamp);
+            Assert.Equal(clone, reopened.Session!.Brush);
+            Assert.True(reopened.Session.RetouchSampleAllLayers);
+            reopened.SelectTool(Tool.HealingBrush);
+            Assert.Equal(heal, reopened.Session.Brush);
+        }
+        finally { reopened.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Healing_hardness_starts_at_one_hundred_and_survives_tabs_and_a_relaunch()
     {
         var window = new MainWindow();

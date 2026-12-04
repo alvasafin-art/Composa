@@ -8,6 +8,8 @@ namespace Composa.Editing;
 public sealed class SceneCameraDraft
 {
     private readonly Document source;
+    private readonly SceneCameraSettings initialSettings;
+    private readonly SKBitmap? initialFill;
     public EditorSession Parent { get; }
     public int Revision { get; }
     public SceneCameraEffect? Initial { get; }
@@ -55,6 +57,19 @@ public sealed class SceneCameraDraft
             Cutout = selection;
             Fill = Initial?.Fill;
         }
+        initialSettings = Settings;
+        initialFill = Fill;
+    }
+
+    public void Reset()
+    {
+        Settings = initialSettings with
+        {
+            Target = Settings.Target,
+            SubjectLayer = Settings.SubjectLayer,
+            SelectedPixels = Settings.SelectedPixels
+        };
+        Fill = initialFill;
     }
 
     public Document Source => source;

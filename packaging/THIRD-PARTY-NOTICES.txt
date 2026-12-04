@@ -15,7 +15,7 @@ and each component's own upstream source is linked from ImageMagick-NOTICE.txt.
 
 On-device subject selection
 
-Release packages include ONNX Runtime, SAM Quality (EfficientSAM S encoder/decoder) and ViTMatte Small for trimap-guided edge refinement. These models run on the CPU locally, without sending images anywhere or downloading models at runtime. The full Apache-2.0 and ONNX Runtime licence texts are included in model-licenses/.
+Release packages include ONNX Runtime and licence texts in model-licenses/. The optional SAM Quality (EfficientSAM S encoder/decoder) and ViTMatte Small models run locally. The user can download their pinned weights in Settings > Models.
 
 models/vitmatte_small.onnx: ViTMatte Small Composition-1k, Hust Vision Lab.
 Weights: Apache-2.0, https://huggingface.co/hustvl/vitmatte-small-composition-1k
@@ -28,7 +28,7 @@ Composa uses the weights through ONNX Runtime; no upstream Python implementation
 ONNX Runtime 1.30.0, Copyright (c) Microsoft Corporation, MIT licence.
 Source: https://github.com/microsoft/onnxruntime
 
-Local scene geometry uses MoGe-2 ViT-S Normal (MIT) for depth, normals and camera calibration. The export provenance and the MoGe, DINOv2 and utils3d licences are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM Ti. MODNet and MobileSAM remain development fixtures.
+Local scene geometry uses MoGe-2 ViT-S Normal (MIT) for depth, normals and camera calibration. The export provenance and the MoGe, DINOv2 and utils3d licences are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM Ti. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
 
 models/u2netp.onnx: U²-Net lite, Copyright (c) 2020 Xuebin Qin et al., Apache-2.0.
 Source: https://github.com/xuebinqin/U-2-Net
@@ -59,7 +59,7 @@ models/efficient_sam_vitt_decoder.onnx: 16,565,728 bytes; SHA-256 e1afe46232c3bf
 
 Both encoder/decoder adapters are independently implemented in C# from the published tensor contracts.
 
-Release packages bundle only the following SAM Quality encoder/decoder weights.
+The optional SAM Quality download uses the following encoder/decoder weights.
 
 EfficientSAM S, Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
 Source: https://github.com/yformer/EfficientSAM

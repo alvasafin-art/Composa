@@ -14,6 +14,7 @@ public sealed partial class CanvasView
     private int cameraWidth;
     private int cameraHeight;
     private SceneCameraPose? cameraPose;
+    internal bool CameraEditBusy { get; set; }
     private SceneCameraPose? cameraStart;
     private SKPoint cameraAnchor;
     private SKPoint? cameraLineStart;
@@ -102,7 +103,7 @@ public sealed partial class CanvasView
 
     private void BeginCameraPointer()
     {
-        if (cameraPose == null) return;
+        if (cameraPose == null || CameraEditBusy) return;
         if (cameraTool is CameraCanvasTool.Move or CameraCanvasTool.Orbit)
         {
             cameraStart = cameraPose;

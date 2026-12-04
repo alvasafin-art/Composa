@@ -469,7 +469,7 @@ public sealed class TransformEdit
         var a0 = Math.Atan2(start.Y - center.Y, start.X - center.X);
         var a1 = Math.Atan2(point.Y - center.Y, point.X - center.X);
         var rotation = StartRotation + (a1 - a0) * 180 / Math.PI;
-        if (snap) rotation = Math.Round(rotation / 15) * 15;
+        if (snap) rotation = Math.Round(rotation / 90) * 90;
         Set(Frame, Normalize(rotation));
     }
 

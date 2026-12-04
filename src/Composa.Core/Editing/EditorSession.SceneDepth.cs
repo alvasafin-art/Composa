@@ -13,6 +13,9 @@ public sealed class SceneDepthDraft
 {
     private readonly Guid? original;
     private readonly int revision;
+    private readonly SceneDepthControls initialControls;
+    private readonly SceneDepthEffect? initialEffect;
+    private readonly bool initialBackgroundOnly;
     private bool sourceFresh = true;
     private SKBitmap? depthGestureBackdrop;
     private (Adjustment Settings, SKBitmap Pixels)? depthGestureGrade;
@@ -43,6 +46,9 @@ public sealed class SceneDepthDraft
         };
         Source = Effect?.Registration.SourceLayer;
         BackgroundOnly = originalLayer?.Clipped == true && kind == SceneDepthKind.FocusBlur;
+        initialControls = Controls;
+        initialEffect = Effect;
+        initialBackgroundOnly = BackgroundOnly;
     }
 
     public static bool IsPhoto(Layer layer) => layer is { Kind: LayerKind.Raster, Pixels: not null, Text: null, Shape: null, HasWarp: false };
@@ -53,6 +59,16 @@ public sealed class SceneDepthDraft
             throw new InvalidOperationException("Choose a photographic layer as the depth source.");
         Source = layer;
         BackgroundOnly = backgroundOnly && Kind == SceneDepthKind.FocusBlur && layer.HasValue;
+    }
+
+    public void Reset()
+    {
+        Source = initialEffect?.Registration.SourceLayer;
+        BackgroundOnly = initialBackgroundOnly;
+        Controls = initialControls;
+        Effect = Effect is { } current && current.Registration.SourceLayer == Source
+            ? current with { Controls = Controls, Brush = initialEffect?.Brush, BrushPlacement = initialEffect?.BrushPlacement }
+            : initialEffect;
     }
 
     public void SetControls(SceneDepthControls value)
@@ -274,7 +290,7 @@ public sealed class SceneDepthInput
         var stamp = await Fingerprint(cancellation).ConfigureAwait(false);
         return new MoGeMap(map.Width, map.Height, map.Focal, map.Depth, map.Normal)
         {
-            SourceSha256 = stamp.Sha256, SourceWitness = stamp.Witness, Validity = map.Validity,
+            ModelSha256 = map.ModelSha256, SourceSha256 = stamp.Sha256, SourceWitness = stamp.Witness, Validity = map.Validity,
         };
     }
 
@@ -285,14 +301,18 @@ public sealed class SceneDepthInput
         return MoGeDepth.Stamp(reduced);
     }, cancellation);
 
-    public Task<SceneDepthCoverage> Refine(MoGeMap map, CancellationToken cancellation) => Task.Run(() =>
+    public Task<SceneDepthCoverage> Refine(MoGeMap map, CancellationToken cancellation, bool neural = true) => Task.Run(() =>
     {
         var (near, far) = SceneDepthEffect.DepthBounds(map);
-        if (pixels != null) return WideBandDepthCoverage.Build(pixels, map, near, far, SubjectBounds(1), cancellation);
+        if (pixels != null) return Build(pixels, 1);
         var doc = snapshot!;
         var scale = SceneDepthCoverage.WorkingScale(doc.Width, doc.Height);
         using var original = RenderSource(cancellation, scale);
-        return WideBandDepthCoverage.Build(original, map, near, far, SubjectBounds(scale), cancellation);
+        return Build(original, scale);
+
+        SceneDepthCoverage Build(SKBitmap image, double renderScale) => neural
+            ? WideBandDepthCoverage.Build(image, map, near, far, SubjectBounds(renderScale), cancellation)
+            : SceneDepthCoverage.Build(image, map, near, far, cancellation);
     }, cancellation);
 
     private SKRectI? SubjectBounds(double scale)
