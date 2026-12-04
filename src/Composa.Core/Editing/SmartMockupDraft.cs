@@ -265,7 +265,7 @@ public sealed class SmartMockupDraft
 
     public State? ProposePhotoSurface(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument, SKPoint point)
     {
-        return FitPhotoSurface(start, map, photo, photoToDocument, point, orientFromPhoto: true);
+        return FitPhotoSurface(start, map, photo, photoToDocument, point, orientFromPhoto: true, allowReducedPlacement: true);
     }
 
     public static bool PhotoMapMatches(SKBitmap photo, MoGeMap map) => MoGeDepth.Stamp(photo).Matches(map);
@@ -290,28 +290,34 @@ public sealed class SmartMockupDraft
     }
 
     private static State? FitPhotoSurface(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument,
-        SKPoint point, bool orientFromPhoto = false, PhotoSurfaceMesh? dimensions = null)
+        SKPoint point, bool orientFromPhoto = false, PhotoSurfaceMesh? dimensions = null, bool allowReducedPlacement = false)
     {
         var old = start.Shape?.Photo;
         var aspect = start.Content is { Preview: { } artwork } ? artwork.Width / (float)artwork.Height : 1.75f;
         var projection = new PhotoSurfaceProjection(map, photoToDocument, photo.Width, photo.Height);
         var guide = PhotoProjectionPixels.GetOrCreateValue(photo).GetOrAdd((map.Width, map.Height),
             size => MoGeDepth.PrepareInput(photo, size.Width, size.Height).Pixels);
-        var fitted = projection.Fit(point, Math.Min(map.Width, map.Height) * .22f, aspect, dimensions ?? old, guide, orientFromPhoto);
+        var fitted = projection.Fit(point, Math.Min(map.Width, map.Height) * .22f, aspect, dimensions ?? old, guide, orientFromPhoto, allowReducedPlacement);
         if (fitted == null || !fitted.Corners.IsValid) return null;
         var basis = fitted.Corners;
+        var receiver = fitted;
         var quad = basis;
         if (old != null && start.Surface != start.Artwork && start.Surface.Matrix.TryInvert(out var oldBasis))
         {
             var frame = basis.Matrix;
             quad = MockupQuad.FromCorners(start.Artwork.Corners.Select(p => frame.MapPoint(oldBasis.MapPoint(p))).ToArray());
-            if (!quad.IsValid || !basis.Matrix.TryInvert(out var inverse)) return null;
-            fitted = fitted.MovePoints(p => quad.Matrix.MapPoint(inverse.MapPoint(p)));
+            if (quad.IsValid && basis.Matrix.TryInvert(out var inverse))
+                fitted = fitted.MovePoints(p => quad.Matrix.MapPoint(inverse.MapPoint(p)));
+            else if (!allowReducedPlacement) return null;
+            else quad = basis;
         }
         var shape = new MockupSurfaceDetails(MockupSurfaceKind.PhotoSurface, default, default, Photo: fitted);
-        return MockupSurfaceMapping.Accepts(quad, shape)
-            ? start with { Artwork = quad, Surface = basis, Shape = shape, Geometry = map }
-            : null;
+        if (MockupSurfaceMapping.Accepts(quad, shape))
+            return start with { Artwork = quad, Surface = basis, Shape = shape, Geometry = map };
+        if (!allowReducedPlacement || quad == basis) return null;
+        shape = shape with { Photo = receiver };
+        return MockupSurfaceMapping.Accepts(basis, shape)
+            ? start with { Artwork = basis, Surface = basis, Shape = shape, Geometry = map } : null;
     }
 
     public bool SetPhotoSizeAndAngle(float scale, float angle, bool remember) =>

@@ -8,6 +8,53 @@ namespace Composa.Core.Tests;
 
 public class PhotoSurfaceRoundTests
 {
+    [Fact]
+    public void Tilted_sideways_cylinder_places_artwork_along_the_axis_with_vertical_curvature()
+    {
+        const int w = 480, h = 640;
+        const float focal = 420, radius = .46f;
+        var axis = Vector3.Normalize(new(1, -.29f, .32f));
+        var center = new Vector3(-.65f, .9f, 4);
+        var depth = new float[w * h];
+        var normals = new float[depth.Length * 3];
+        for (var y = 0; y < h; y++)
+        for (var x = 0; x < w; x++)
+        {
+            var ray = new Vector3((x + .5f - w * .5f) / focal, (y + .5f - h * .5f) / focal, 1);
+            var d = ray - axis * Vector3.Dot(ray, axis);
+            var c = center - axis * Vector3.Dot(center, axis);
+            var da = d.LengthSquared();
+            var db = Vector3.Dot(d, c);
+            var discriminant = db * db - da * (c.LengthSquared() - radius * radius);
+            if (discriminant <= 0) continue;
+            var z = (db - MathF.Sqrt(discriminant)) / da;
+            var delta = ray * z - center;
+            var rise = Vector3.Dot(delta, axis);
+            if (Math.Abs(rise) > 1.18f) continue;
+            var n = Vector3.Normalize(delta - axis * rise);
+            var i = y * w + x;
+            depth[i] = z;
+            normals[3 * i] = n.X;
+            normals[3 * i + 1] = n.Y;
+            normals[3 * i + 2] = n.Z;
+        }
+
+        var radial = Vector3.Normalize(-Vector3.UnitZ + axis * axis.Z);
+        var point = center + radius * radial;
+        SKPoint Project(Vector3 p) => new(w * .5f + focal * p.X / p.Z, h * .5f + focal * p.Y / p.Z);
+        var anchor = Project(point);
+        var projection = new PhotoSurfaceProjection(new(w, h, focal, depth, normals), SKMatrix.Identity, w, h);
+        var dimensions = new PhotoSurfaceMesh(anchor, .84f, .46f, 0, false, [], []);
+        var fit = projection.Fit(anchor, 93, .84f / .46f, dimensions);
+        Assert.NotNull(fit);
+        Assert.False(fit.Planar);
+        Assert.InRange((fit.At(1, .5f).Point - Project(point + axis * .42f)).Length, 0, 2);
+        var east = Vector3.Cross(radial, axis);
+        var theta = -.23f / radius;
+        var edge = center + radius * (radial * MathF.Cos(theta) + east * MathF.Sin(theta));
+        Assert.InRange((fit.At(.5f, 1).Point - Project(edge)).Length, 0, 2);
+    }
+
     [Theory]
     [InlineData(true, 0, 0, true)]
     [InlineData(true, 0, 0, false)]

@@ -49,6 +49,18 @@ public sealed class SmartMockupUiTests
             Press(window, "MockupCylinderBendHorizontal");
             Assert.False(draft.Current.Shape!.CylinderBendsVertically);
             Press(window, "MockupCylinderBendVertical");
+            var rim = window.GetVisualDescendants().OfType<SliderField>().Single(field => field.Name == "MockupCylinderRim");
+            Assert.Equal(0, rim.Value);
+            Assert.Equal(-24, rim.Minimum);
+            Assert.Equal(24, rim.Maximum);
+            var neutral = draft.Current.Shape!.First;
+            rim.Nudge(-12);
+            var negative = draft.Current.Shape!;
+            Assert.Equal(-.12f, negative.Rim);
+            rim.Nudge(24);
+            Assert.Equal(.12f, draft.Current.Shape!.Rim);
+            Assert.InRange((draft.Current.Shape.First + negative.First - new SKPoint(2 * neutral.X, 2 * neutral.Y)).Length, 0, .001f);
+            rim.Nudge(-24);
             Press(window, "MockupApply");
 
             using var project = new MemoryStream();
@@ -56,10 +68,61 @@ public sealed class SmartMockupUiTests
             project.Position = 0;
             var opened = ProjectFile.Read(project);
             Assert.True(opened.ActiveLayer!.SmartMockup!.Shape!.CylinderBendsVertically);
+            Assert.Equal(-.12f, opened.ActiveLayer.SmartMockup.Shape.Rim);
         }
         finally
         {
             owner.MarkSaved("cylinder-test.cmps", owner.History.CurrentId);
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Tanker_photo_places_the_supplied_logo_on_the_cylinder()
+    {
+        if (Environment.GetEnvironmentVariable("COMPOSA_TANKER_FIXTURE") is not { } fixture) return;
+        var analyzer = new MoGeDepth(Path.Combine(fixture, "map-cache", Guid.NewGuid().ToString("N")));
+        var window = new MainWindow(analyzer) { Width = 1400, Height = 900 };
+        EditorSession? owner = null;
+        try
+        {
+            window.Show();
+            owner = (await window.OpenPath(Path.Combine(fixture, "tanker.png")))!;
+            var draft = window.StartSmartMockup(fromPhoto: true)!;
+            Assert.True(await window.ReplaceMockupFromPath(Path.Combine(fixture, "logo.png"), draft, review: false));
+            var width = owner.Document.Width;
+            var height = owner.Document.Height;
+            foreach (var (u, v, name) in new[] { (.29f, .713f, "side"), (.426f, .713f, "ladder") })
+            {
+                var anchor = new SKPoint(u * width, v * height);
+                Press(window, "MockupFitPhotoSurface");
+                if (name == "side")
+                {
+                    var click = At(window, anchor);
+                    window.MouseDown(click, MouseButton.Left);
+                    window.MouseUp(click, MouseButton.Left);
+                    var started = Stopwatch.StartNew();
+                    while (draft.Current.Shape?.Photo == null && started.Elapsed < TimeSpan.FromSeconds(30))
+                    {
+                        await Task.Delay(10, TestContext.Current.CancellationToken);
+                        Dispatcher.UIThread.RunJobs();
+                    }
+                }
+                else Assert.True(await window.FitSmartMockupSurface(anchor));
+                var fit = Assert.IsType<PhotoSurfaceMesh>(draft.Current.Shape?.Photo);
+                Assert.True(fit.Corners.IsValid);
+                Assert.Contains(fit.Coverage, alpha => alpha > 128);
+                using var output = DocumentRenderer.Flatten(draft.Preview(false));
+                using var png = output.Encode(SKEncodedImageFormat.Png, 100);
+                using var file = File.Create(Path.Combine(fixture, $"tanker-{name}.png"));
+                png.SaveTo(file);
+            }
+            Assert.Equal(1, analyzer.InferenceCount);
+            Press(window, "MockupCancel");
+        }
+        finally
+        {
+            if (owner != null) owner.MarkSaved("tanker-test.cmps", owner.History.CurrentId);
             window.Close();
         }
     }

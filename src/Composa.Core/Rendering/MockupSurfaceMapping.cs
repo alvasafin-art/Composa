@@ -59,7 +59,7 @@ internal sealed class MockupSurfaceMapping
     {
         if (details.Kind == MockupSurfaceKind.PhotoSurface && details.Photo?.IsValid != true ||
             details.Kind == MockupSurfaceKind.Fabric && fabric.Length != 5 ||
-            details.Kind == MockupSurfaceKind.Cylinder && (details.Arc is < 25 or > 178 || details.Rim is < 0 or > .24f))
+            details.Kind == MockupSurfaceKind.Cylinder && (details.Arc is < 25 or > 178 || details.Rim is < -MaximumRim or > MaximumRim))
             return false;
         if (details.Photo?.Atlas is { IsValid: true }) return true;
         var divisions = details.Kind == MockupSurfaceKind.PhotoSurface ? PhotoSurfaceMesh.Side - 1 : 10;

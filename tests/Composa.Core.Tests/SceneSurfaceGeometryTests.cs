@@ -87,6 +87,31 @@ public sealed class SceneSurfaceGeometryTests
     }
 
     [Fact]
+    public void Small_surface_is_suggested_and_a_nearby_depth_sample_can_anchor_auto_placement()
+    {
+        const int w = 256, h = 384;
+        var depths = new float[w * h];
+        var normals = new float[depths.Length * 3];
+        for (var y = 230; y < 244; y++)
+        for (var x = 104; x < 120; x++)
+        {
+            var i = y * w + x;
+            depths[i] = 4;
+            normals[i * 3 + 2] = -1;
+        }
+        var map = new MoGeMap(w, h, 240, depths, normals);
+        Assert.NotNull(map.Suggest(new(112.5f / w, 237.5f / h)));
+        var anchor = new SKPoint(112.5f, 237.5f);
+        depths[237 * w + 112] = 0;
+        var projection = new PhotoSurfaceProjection(map, SKMatrix.Identity, w, h);
+        var patch = projection.Fit(anchor, 100, 1, null);
+        Assert.NotNull(patch);
+        Assert.InRange((patch.Anchor - anchor).Length, 0, 2);
+        Assert.Contains(patch.Coverage, alpha => alpha > 100);
+        Assert.Null(projection.Fit(new(80, 80), 100, 1, null));
+    }
+
+    [Fact]
     public void Photo_grid_matches_a_plane_and_an_asymmetric_curved_reference()
     {
         const int w = 320, h = 256;

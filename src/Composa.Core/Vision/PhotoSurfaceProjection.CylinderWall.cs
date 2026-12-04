@@ -61,7 +61,7 @@ internal sealed partial class PhotoSurfaceProjection
         if (1 - mean.LengthSquared() < .035f) return null;
         var axis = LeastVarianceAxis(normals, mean);
         if (axis.Y < 0) axis = -axis;
-        if (axis.LengthSquared() < .9f || Math.Abs(axis.Z) > .55f ||
+        if (axis.LengthSquared() < .9f || Math.Abs(axis.Z) > .72f ||
             Math.Abs(Vector3.Dot(axis, mean)) > .22f ||
             normals.Average(n => MathF.Pow(Vector3.Dot(n - mean, axis), 2)) > .005f) return null;
 
@@ -80,7 +80,7 @@ internal sealed partial class PhotoSurfaceProjection
             var right = seedS;
             while (OnObject(left - 1, t) && ConvexStep(left, t, -1)) left--;
             while (OnObject(right + 1, t) && ConvexStep(right, t, 1)) right++;
-            if (right - left < shortSide * .12f || Index(left - 1, t) < 0 || Index(right + 1, t) < 0) continue;
+            if (right - left < Math.Max(16, shortSide * .075f) || Index(left - 1, t) < 0 || Index(right + 1, t) < 0) continue;
             rows.Add(new(t, left - .5f, right + .5f));
         }
         if (rows.Count < 12) return null;
@@ -216,8 +216,11 @@ internal sealed partial class PhotoSurfaceProjection
 
         bool ConvexStep(float s, float t, int direction)
         {
-            var n = Normal(Index(s, t));
-            var next = Normal(Index(s + direction, t));
+            var i = Index(s, t);
+            var j = Index(s + direction, t);
+            if (i < 0 || j < 0) return false;
+            var n = Normal(i);
+            var next = Normal(j);
             var facing = direction * (across.X * n.X + across.Y * n.Y);
             var after = direction * (across.X * next.X + across.Y * next.Y);
             return facing < .30f || after >= facing - .12f;

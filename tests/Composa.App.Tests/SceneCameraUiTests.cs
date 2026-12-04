@@ -28,7 +28,7 @@ public sealed class SceneCameraUiTests
     private static string Input(string file) => PathFor(Path.Combine("inputs", file));
 
     [AvaloniaFact]
-    public async Task Viewpoint_uses_compact_disclosures_and_resets_the_draft()
+    public async Task Viewpoint_omits_edge_gaps_and_calibration_controls_and_resets_the_draft()
     {
         var window = new MainWindow { Width = 1420, Height = 876 };
         var owner = EditorSession.NewCanvas(480, 320, SKColors.SlateGray);
@@ -41,17 +41,9 @@ public sealed class SceneCameraUiTests
             Assert.True(draft.Adopt(new MoGeMap(w, h, 38, Enumerable.Repeat(4f, w * h).ToArray(), new float[w * h * 3]), null, null));
             Press(window, "CameraOrbitMode");
             await window.WaitForSceneCameraPreview();
-            Assert.False(FindButton(window, "CameraExportMask").IsEffectivelyVisible);
-            Assert.False(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
-            Assert.True(Screenshots.Save(window, "studio-viewpoint-collapsed"));
-            Press(window, "CameraGapsSection");
-            Assert.True(FindButton(window, "CameraExportMask").IsEffectivelyVisible);
-            Assert.False(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
-            Press(window, "CameraGapsSection");
-            Press(window, "CameraCalibrationSection");
-            Assert.True(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
-            Assert.False(FindButton(window, "CameraExportMask").IsEffectivelyVisible);
-            Assert.True(Screenshots.Save(window, "studio-viewpoint-calibration"));
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), button =>
+                button.Name is "CameraGapsSection" or "CameraCalibrationSection" or "CameraExportMask" or "CameraHorizon");
+            Assert.True(Screenshots.Save(window, "studio-viewpoint"));
             var pose = draft.Settings.Scene;
             draft.SetPose(SceneCameraTarget.Scene, pose with { Yaw = 21 });
             Press(window, "CameraReset");
@@ -175,7 +167,8 @@ public sealed class SceneCameraUiTests
                 var chairCore = new SKRectI(855, 610, 885, 635);
                 Assert.Equal(0, CountDifferences(baseline, image, chairCore, select));
             }
-            Press(window, "CameraReduce");
+            draft.SetPose(SceneCameraTarget.Background, draft.Settings.Background.Reduced());
+            Press(window, "CameraMoveMode");
             Assert.True(await window.WaitForSceneCameraPreview());
             var reduced = window.CameraMissingFraction;
             Assert.True(reduced < bgMissing);
@@ -205,14 +198,11 @@ public sealed class SceneCameraUiTests
             Assert.Equal("Show result", Avalonia.Automation.AutomationProperties.GetName(FindButton(window, "CameraBefore")));
             Press(window, "CameraBefore");
             Assert.True(await window.WaitForSceneCameraPreview());
-            Assert.False(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
-            Press(window, "CameraCalibrationSection");
-            Assert.True(FindButton(window, "CameraHorizon").IsEffectivelyVisible);
-            Press(window, "CameraHorizon");
-            Tap(window, new(230, 330));
-            Tap(window, new(1050, 324));
-            Assert.NotNull(draft.Settings.Subject.Calibration.Horizon);
-            Assert.True(Screenshots.Save(window, "stage6-room-calibration"));
+            var pose = draft.Settings.Subject;
+            draft.SetPose(SceneCameraTarget.Subject, pose with
+            {
+                Calibration = pose.Calibration with { Horizon = new(new(.15f, .25f), new(.78f, .24f)) }
+            });
             Press(window, "CameraOrbitMode");
             Assert.True(await window.WaitForSceneCameraPreview());
             Assert.True(Screenshots.Save(window, "stage6-room-chair"));

@@ -135,7 +135,6 @@ public sealed class MoGeMap(int width, int height, float focal, float[] depth, f
         if (mass < 4) return null;
         origin /= mass;
         var faceNormal = Vector3.Normalize(direction);
-        var tolerance = Math.Max(.006f, origin.Z * .034f);
         // Visit at pixel spacing to resolve narrow depth breaks.
         var seen = new bool[Depth.Length];
         var queue = new Queue<(int X, int Y, Vector3 Normal)>();
@@ -148,7 +147,8 @@ public sealed class MoGeMap(int width, int height, float focal, float[] depth, f
             if ((collected.Count & 1023) == 0) cancellation.ThrowIfCancellationRequested();
             var (x, y, n) = current;
             var z = Depth[y * Width + x];
-            collected.Add(Point(y * Width + x));
+            var point = Point(y * Width + x);
+            collected.Add(point);
             if (collected.Count > areaLimit) return null;
             Visit(x - 1, y); Visit(x + 1, y);
             Visit(x, y - 1); Visit(x, y + 1);
@@ -161,15 +161,17 @@ public sealed class MoGeMap(int width, int height, float focal, float[] depth, f
                 var next = N(i);
                 if (!(next.LengthSquared() is > .25f and < 4)) return;
                 next = Vector3.Normalize(next);
-                if (Vector3.Dot(next, n) < .985f || Vector3.Dot(next, faceNormal) < .89f) return;
-                var delta = Point(i) - origin;
-                // A smooth turn can depart from the seed plane by the integral of its slope.
-                if (Math.Abs(Vector3.Dot(delta, faceNormal)) > tolerance + .22f * delta.Length()) return;
+                if (Vector3.Dot(next, n) < .94f || Vector3.Dot(next, faceNormal) < .57f) return;
+                // For a smooth arc the chord lies in the mean tangent, even as it
+                // moves away from the plane at the click. Measure residual in pixel footprints.
+                var chord = Point(i) - point;
+                var tangentNormal = Vector3.Normalize(n + next);
+                if (Math.Abs(Vector3.Dot(chord, tangentNormal)) > .70f * z / Focal) return;
                 seen[i] = true;
                 queue.Enqueue((nx, ny, next));
             }
         }
-        if (collected.Count < Width * Height * .009) return null;
+        if (collected.Count < Math.Max(16, Width * Height * .0008)) return null;
 
         float Median(Func<Vector3, float> axis) => neighborhood.Select(sample => axis(sample.Normal)).Order().ElementAt(neighborhood.Count / 2);
 

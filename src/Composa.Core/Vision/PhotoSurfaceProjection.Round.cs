@@ -10,11 +10,13 @@ internal sealed partial class PhotoSurfaceProjection
     // A cone/cylinder has a measurable axis: its normals lie on a small circle.
     private readonly record struct RoundSurface(bool Sphere, Vector3 Axis, Vector3 AnchorNormal, float Radius, float Slope, Vector3 Origin, AxialReceiver? Receiver = null);
 
-    private RoundSurface? FitRoundSurface(SKPoint center, Vector3 origin, Vector3 normal, float pixelsWide, byte[]? rgb)
+    private RoundSurface? FitRoundSurface(SKPoint center, Vector3 origin, Vector3 normal, float pixelsWide, byte[]? rgb,
+        bool local = false)
     {
         const int span = 17;
         if (Math.Min(map.Width, map.Height) < 24) return null;
-        var step = Math.Clamp(pixelsWide * .85f / 8, 2, Math.Min(map.Width, map.Height) / 28f);
+        var step = Math.Clamp(pixelsWide * (local ? .43f : .85f) / 8, local ? 1 : 2,
+            Math.Max(2, Math.Min(map.Width, map.Height) / 28f));
         var samples = new List<SurfacePoint>(span * span);
         var seen = new bool[span * span];
         var queue = new Queue<(int X, int Y, SurfacePoint Point, int Pixel)>();
@@ -51,19 +53,19 @@ internal sealed partial class PhotoSurfaceProjection
                 queue.Enqueue((x, y, new(p, n), index));
             }
         }
-        if (samples.Count < 65) return null;
+        if (samples.Count < (local ? 45 : 65)) return null;
 
         var mean = Vector3.Zero;
         foreach (var sample in samples) mean += sample.Normal;
         mean /= samples.Count;
         var normalVariance = 1 - mean.LengthSquared();
-        if (normalVariance < .017f) return null;
+        if (normalVariance < (local ? .009f : .017f)) return null;
         var scale = step * 8 * origin.Z / map.Focal;
         var poleAtAnchor = Down(normal, Normalize(ViewX - normal * normal.X));
-        var sphere = Estimate(true, poleAtAnchor, 0, .065f);
+        var sphere = local ? null : Estimate(true, poleAtAnchor, 0, .065f);
         if (sphere is { } measured) return OrientSphere(measured, rgb);
 
-        if (rgb != null && hasColor && Estimate(true, poleAtAnchor, 0, .45f) != null &&
+        if (!local && rgb != null && hasColor && Estimate(true, poleAtAnchor, 0, .45f) != null &&
             FitSphereSilhouette(center, origin, samples, rgb, poleAtAnchor) is { } sphericalOutline)
             return OrientSphere(sphericalOutline, rgb);
 
@@ -72,9 +74,9 @@ internal sealed partial class PhotoSurfaceProjection
         if (axis.Y < 0) axis = -axis;
         var tilt = Vector3.Dot(mean, axis);
         if (MathF.Abs(tilt) > .73f ||
-            samples.Average(s => MathF.Pow(Vector3.Dot(s.Normal - mean, axis), 2)) > .002f) return null;
+            samples.Average(s => MathF.Pow(Vector3.Dot(s.Normal - mean, axis), 2)) > (local ? .004f : .002f)) return null;
         return HasConcentratedTurn(center, origin, axis, step * 8)
-            ? null : Estimate(false, axis, -tilt / MathF.Sqrt(1 - tilt * tilt), .18f);
+            ? null : Estimate(false, axis, -tilt / MathF.Sqrt(1 - tilt * tilt), local ? .22f : .18f);
 
         RoundSurface? Estimate(bool isSphere, Vector3 axis, float slope, float tolerance)
         {
@@ -372,11 +374,17 @@ internal sealed partial class PhotoSurfaceProjection
         var physicalWidth = width * (depthRatio > 0 ? depthRatio : 1) / cameraScale;
         var physicalHeight = height * (depthRatio > 0 ? depthRatio : 1) / cameraScale;
         var ringRadius = surface.Sphere ? radius * MathF.Sqrt(Math.Max(0, 1 - axialNormal * axialNormal)) : radius;
-        if (ringRadius <= physicalWidth / (1.8f * MathF.PI)) return null;
         var baseLatitude = MathF.Asin(Math.Clamp(axialNormal, -1, 1));
         var originOfRadius = origin - radius * (surface.Sphere ? normal : radial);
         var angle = manualAngle * MathF.PI / 180;
+        // Keep the artwork's horizontal axis on the generator of a sideways cylinder.
+        // Under perspective, use the screen direction of the generator at the anchor.
+        var screenAxis = Project(origin + axis * (origin.Z * .025f)) - Project(origin);
+        if (!surface.Sphere && MathF.Abs(screenAxis.X) > MathF.Abs(screenAxis.Y))
+            angle += MathF.CopySign(MathF.PI / 2, screenAxis.X);
         var (sin, cos) = MathF.SinCos(angle);
+        var acrossWidth = MathF.Abs(cos) * physicalWidth + MathF.Abs(sin) * physicalHeight;
+        if (ringRadius <= acrossWidth / (1.8f * MathF.PI)) return null;
         var halfHeight = (MathF.Abs(sin) * physicalWidth + MathF.Abs(cos) * physicalHeight) * .5f;
         if (surface.Sphere && MathF.Abs(baseLatitude) + halfHeight / radius >= MathF.PI * .5f ||
             !surface.Sphere && radius <= MathF.Abs(surface.Slope) * halfHeight / MathF.Sqrt(1 + surface.Slope * surface.Slope))
