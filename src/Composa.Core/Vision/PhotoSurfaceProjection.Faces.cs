@@ -38,8 +38,9 @@ internal sealed partial class PhotoSurfaceProjection
     }
 
     private PhotoSurfaceMesh? FitFaces(SKPoint documentPoint, SKPoint pixel, Vector3 origin, Vector3 normal,
-        Vector3 h, Vector3 v, float width, float height, float roll, float pixelsWide, byte[]? photoPlanes, bool initialSize, float referencePixels)
+        Vector3 h, Vector3 v, float width, float height, float roll, float pixelsWide, byte[]? photoPlanes, bool initialSize, float referencePixels, out bool crease)
     {
+        crease = false;
         var pixelsHigh = SKPoint.Distance(Screen(origin + v * (height * .5f)), Screen(origin - v * (height * .5f)));
         // Receiver identification is independent of an artwork resize.
         // Include a margin beyond the initially visible patch to sample both
@@ -52,6 +53,21 @@ internal sealed partial class PhotoSurfaceProjection
         // support in RGB before converting those modes into a hard crease.
         if (photoPlanes != null && AlignFaceEdges(planes, photoPlanes, pixel, support) == 0) return null;
         var first = planes[0];
+        if (planes.Length == 2)
+        {
+            var other = planes[1];
+            var axis = Normalize(Vector3.Cross(first.Normal, other.Normal));
+            var difference = first.Normal / first.Offset - other.Normal / other.Offset;
+            var imageNormal = new SKPoint(difference.X, difference.Y);
+            var length = imageNormal.LengthSquared;
+            if (length > 1e-6f)
+            {
+                var offset = map.Focal * Vector3.Dot(difference, Ray(pixel)) / length;
+                var join = pixel - new SKPoint(imageNormal.X * offset, imageNormal.Y * offset);
+                if (Measure(join, out var atJoin, out _))
+                    crease = HasConcentratedTurn(join, atJoin, axis, Math.Clamp(support * .30f, 8, 32));
+            }
+        }
         // The click defines the center in image space. Intersect its ray with the
         // fitted primary plane so the chart still starts exactly under the pointer.
         var ray = Ray(pixel);

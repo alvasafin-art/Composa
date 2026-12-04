@@ -52,18 +52,28 @@ public sealed class MockupSurfaceTests(Xunit.Abstractions.ITestOutputHelper outp
         Assert.Equal(255, pixel.Alpha);
     }
 
-    [Fact]
-    public void Cylinder_rows_follow_a_perspective_camera_through_both_rim_controls()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cylinder_follows_a_perspective_camera_through_both_rim_controls(bool vertical)
     {
         const float halfArc = 72 * MathF.PI / 180;
         SKPoint Project(float u, float v)
         {
-            var theta = (2 * u - 1) * halfArc;
+            var (across, along) = vertical ? (v, u) : (u, v);
+            var theta = (2 * across - 1) * halfArc;
             var depth = 1 - .0526f * MathF.Cos(theta);
-            return new(204 + 144 * MathF.Sin(theta) / depth, -180 + (342 + 228 * v) / depth);
+            var x = 204 + 144 * MathF.Sin(theta) / depth;
+            var y = -180 + (342 + 228 * along) / depth;
+            return vertical ? new(y, x) : new(x, y);
         }
         var quad = new MockupQuad(Project(0, 0), Project(1, 0), Project(1, 1), Project(0, 1));
-        var shape = new MockupSurfaceDetails(MockupSurfaceKind.Cylinder, Project(.5f, 0), Project(.5f, 1), Arc: 144);
+        var shape = new MockupSurfaceDetails(MockupSurfaceKind.Cylinder,
+            vertical ? Project(0, .5f) : Project(.5f, 0),
+            vertical ? Project(1, .5f) : Project(.5f, 1), Arc: 144)
+        {
+            CylinderBendsVertically = vertical
+        };
         var mapping = new MockupSurfaceMapping(quad, shape);
         Assert.True(mapping.Valid);
         for (var row = 0; row <= 4; row++)

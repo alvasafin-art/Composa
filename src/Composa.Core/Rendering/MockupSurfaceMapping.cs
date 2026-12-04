@@ -10,7 +10,7 @@ internal sealed class MockupSurfaceMapping
 {
     private readonly MockupSurfaceDetails details;
     private readonly SKMatrix outside, faceLeft, faceRight, leftInverse, rightInverse;
-    private readonly SKPoint topAxis, bottomAxis;
+    private readonly SKPoint firstRim, secondRim;
     private readonly float halfArc, edge, perspective;
     private readonly SKPoint[] fabric = [];
 
@@ -18,18 +18,18 @@ internal sealed class MockupSurfaceMapping
     {
         this.details = details;
         outside = quad.Matrix;
-        var a = outside.MapPoint(.5f, 0);
-        var b = outside.MapPoint(.5f, 1);
-        var down = b - a;
-        topAxis = details.First - a;
-        bottomAxis = details.Second - b;
+        var a = details.CylinderBasePoint(outside, .5f, 0);
+        var b = details.CylinderBasePoint(outside, .5f, 1);
+        var axis = b - a;
+        firstRim = details.First - a;
+        secondRim = details.Second - b;
         halfArc = details.Arc * MathF.PI / 360;
         edge = MathF.Cos(halfArc);
-        if (details.Kind == MockupSurfaceKind.Cylinder && down.LengthSquared > 0)
+        if (details.Kind == MockupSurfaceKind.Cylinder && axis.LengthSquared > 0)
         {
             // The front generator projects taller than the side generators in perspective.
             var front = details.Second - details.First;
-            var ratio = (front.X * down.X + front.Y * down.Y) / down.LengthSquared;
+            var ratio = (front.X * axis.X + front.Y * axis.Y) / axis.LengthSquared;
             if (ratio > 1 && ratio > edge)
                 perspective = Math.Clamp((ratio - 1) / (ratio - edge), 0, Math.Max(0, edge));
         }
@@ -98,12 +98,13 @@ internal sealed class MockupSurfaceMapping
         }
         if (details.Kind == MockupSurfaceKind.Cylinder)
         {
-            var theta = (2 * u - 1) * halfArc;
+            var (across, along) = details.CylinderBendsVertically ? (v, u) : (u, v);
+            var theta = (2 * across - 1) * halfArc;
             var cosine = MathF.Cos(theta);
             var denominator = 1 - perspective * cosine;
-            var horizontal = MathF.Sin(theta) / MathF.Sin(halfArc) * (1 - perspective * edge) / denominator;
+            var curved = MathF.Sin(theta) / MathF.Sin(halfArc) * (1 - perspective * edge) / denominator;
             var arc = (cosine - edge) / (1 - edge) * (1 - perspective) / denominator;
-            return outside.MapPoint((1 + horizontal) * .5f, v) + Scale(Lerp(topAxis, bottomAxis, v), arc);
+            return details.CylinderBasePoint(outside, (1 + curved) * .5f, along) + Scale(Lerp(firstRim, secondRim, along), arc);
         }
         var um = 4 * u * (1 - u);
         var vm = 4 * v * (1 - v);
@@ -122,6 +123,8 @@ internal sealed class MockupSurfaceMapping
             MockupSurfaceKind.Cylinder => [0f, .5f, 1f],
             _ => [0f, .25f, .5f, .75f, 1f]
         };
+        if (details.Kind == MockupSurfaceKind.Cylinder && details.CylinderBendsVertically)
+            (horizontal, vertical) = (vertical, horizontal);
         return horizontal.Select(v => Enumerable.Range(0, 33).Select(i => Point(i / 32f, v)).ToArray())
             .Concat(vertical.Select(u => Enumerable.Range(0, 25).Select(i => Point(u, i / 24f)).ToArray())).ToArray();
     }
@@ -153,6 +156,8 @@ internal sealed class MockupSurfaceMapping
                 atlas.Coverage.Select(a => SKColors.White.WithAlpha(a)).ToArray(), atlas.Triangles);
         var nx = photo != null ? PhotoSurfaceMesh.Side - 1 : interactive ? 28 : 80;
         var ny = photo != null ? PhotoSurfaceMesh.Side - 1 : interactive ? 12 : 40;
+        if (details.Kind == MockupSurfaceKind.Cylinder && details.CylinderBendsVertically)
+            (nx, ny) = (ny, nx);
         var positions = new SKPoint[(nx + 1) * (ny + 1)];
         var uv = new SKPoint[positions.Length];
         var coverage = photo == null ? null : new SKColor[positions.Length];

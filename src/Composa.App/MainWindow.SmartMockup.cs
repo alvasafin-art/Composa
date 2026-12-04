@@ -318,10 +318,10 @@ public sealed partial class MainWindow
                 RefreshSmartMockupPresentation();
                 return true;
             }
-            var suggested = await Task.Run(() => maps.Suggest(normalized), cancellation.Token);
+            var suggested = await Task.Run(() => maps.Suggest(normalized, cancellation.Token), cancellation.Token);
             if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent ||
                 state.Draft.Current.Receiver != receiver.Id) return false;
-            var hint = suggested == null ? default : MockupQuad.FromCorners(suggested.Select(p => receiver.Matrix.MapPoint(p.X * photo.Width, p.Y * photo.Height)).ToArray());
+            var hint = suggested == null ? default : MockupQuad.FromCorners(suggested.Select(p => photoToDocument.MapPoint(p.X * photo.Width, p.Y * photo.Height)).ToArray());
             if (suggested == null || !hint.IsValid)
             {
                 state.Status = "No reliable flat face was found. Adjust the corners or try another point.";
@@ -511,6 +511,14 @@ public sealed partial class MainWindow
         var size = Parameter("Size", "MockupPhotoSize", 100, PhotoSurfaceMesh.MinScale * 100, PhotoSurfaceMesh.MaxScale * 100, "%", (n, keep) => Place(n, true, keep));
         var angle = Parameter("Rotation", "MockupPhotoAngle", 0, -180, 180, "°", (n, keep) => Place(n, false, keep));
         var join = Parameter("Artwork at edge", "MockupSurfaceJoin", 50, 10, 90, "%", (n, keep) => Geometry(s => s with { Join = n / 100 }, keep));
+        void BendCylinder(bool vertical)
+        {
+            if (!canvas.IsDragging && Geometry(s => s.WithCylinderBend(draft.Current.Artwork, vertical), remember: true))
+                RepaintSmartMockup(state);
+        }
+        var horizontalBend = SceneButton("Horizontal bend", () => BendCylinder(false), "MockupCylinderBendHorizontal");
+        var verticalBend = SceneButton("Vertical bend", () => BendCylinder(true), "MockupCylinderBendVertical");
+        var bend = ScenePair(horizontalBend, verticalBend, "*,*");
         var arc = Parameter("Visible arc", "MockupCylinderArc", 145, 25, 178, "°", (n, keep) => Geometry(s => s with { Arc = n }, keep));
         var rim = Parameter("Rim curve", "MockupCylinderRim", 7, 0, 24, "%", (n, keep) => Geometry(s => s.WithRim(draft.Current.Artwork, n / 100), keep));
         var light = Parameter("Shading", "MockupLighting", 0, 0, 100, "%", (n, keep) => draft.SetLighting(n / 100, keep));
@@ -533,7 +541,7 @@ public sealed partial class MainWindow
             RefreshSmartMockupPresentation();
         });
         body.Children.AddRange([SceneHeading("Smart Mockup panel", before, reset), SceneSection("Surface"), modes, choose, message, progress,
-            size, angle, join, arc, rim, light, footer]);
+            size, angle, join, bend, arc, rim, light, footer]);
 
         syncMockupProperties = () =>
         {
@@ -548,7 +556,12 @@ public sealed partial class MainWindow
             size.Value = (shape?.Photo?.ManualScale ?? draft.Current.ManualScale) * 100;
             angle.Value = shape?.Photo?.ManualAngle ?? draft.Current.ManualAngle;
             join.IsVisible = surface == MockupSurfaceKind.LinkedPlanes;
-            arc.IsVisible = rim.IsVisible = surface == MockupSurfaceKind.Cylinder;
+            bend.IsVisible = arc.IsVisible = rim.IsVisible = surface == MockupSurfaceKind.Cylinder;
+            if (bend.IsVisible)
+            {
+                SelectSceneButton(horizontalBend, shape?.CylinderBendsVertically != true);
+                SelectSceneButton(verticalBend, shape?.CylinderBendsVertically == true);
+            }
             if (shape != null)
             {
                 join.Value = shape.Join * 100;

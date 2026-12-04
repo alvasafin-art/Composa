@@ -83,15 +83,26 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         if (photoPlanes?.Length == 8 + 3 * map.Width * map.Height &&
             (ReceiverFromOutline(center, photoPlanes)?.At(center, map, origin, normal) ??
              CylindricalWall(center, origin, normal, photoPlanes)) is { } calibrated &&
+            !HasConcentratedTurn(center, origin, calibrated.Axis, Math.Max(imageWidth, width * derivative) * .65f) &&
             ProjectRoundSurface(calibrated, documentPoint, origin.Z, width, height, manualScale, manualAngle,
                 previous?.ReferenceDepthRatio ?? 0) is { } fittedReceiver)
             return fittedReceiver;
-        if (!planar && FitFaces(documentPoint, center, origin, normal, h, vertical, width, height, roll, width * derivative, photoPlanes, previous == null, imageWidth) is { } faces)
-            return faces with { VerticalCorrection = verticalCorrection, ManualScale = manualScale, ManualAngle = manualAngle };
+        var crease = false;
+        var faces = !planar ? FitFaces(documentPoint, center, origin, normal, h, vertical, width, height,
+            roll, width * derivative, photoPlanes, previous == null, imageWidth, out crease) : null;
+        if (faces != null && (crease || faces.Atlas?.FaceCount > 2))
+            return FaceSettings(faces);
         var rounded = FitRoundSurface(center, origin, normal, imageWidth > 0 ? imageWidth : width * derivative / manualScale, photoPlanes);
+        if (faces != null && (rounded == null || rounded.Value.Sphere))
+            return FaceSettings(faces);
         if (rounded is { } surface &&
             ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, previous?.ReferenceDepthRatio ?? 0) is { } projected)
             return projected;
+        if (faces != null) return FaceSettings(faces);
+
+        PhotoSurfaceMesh FaceSettings(PhotoSurfaceMesh mesh) =>
+            mesh with { VerticalCorrection = verticalCorrection, ManualScale = manualScale, ManualAngle = manualAngle };
+
         if (curvature > .80f)
         {
             var macro = SheetNormal(center, origin, normal, Math.Max(imageWidth, width * derivative / manualScale));
@@ -131,20 +142,10 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         var chart = new SurfacePoint[positions.Length];
         var deltaX = width / (Side - 1);
         var deltaY = height / (Side - 1);
-        chart[Mid * Side + Mid] = new(origin, normal);
-        if (!planar)
-        {
-            for (var direction = -1; direction <= 1; direction += 2)
-                for (var y = Mid + direction; y >= 0 && y < Side; y += direction)
-                    chart[y * Side + Mid] = Advance(chart[(y - direction) * Side + Mid], h, vertical, direction * deltaY);
-        }
+        if (!planar) TraceSurface(chart, new(origin, normal), h, vertical, deltaX, deltaY);
         var visible = 0;
         for (var y = 0; y < Side; y++)
         {
-            if (!planar)
-                for (var direction = -1; direction <= 1; direction += 2)
-                    for (var x = Mid + direction; x >= 0 && x < Side; x += direction)
-                        chart[y * Side + x] = Advance(chart[y * Side + x - direction], vertical, h, direction * deltaX);
             for (var x = 0; x < Side; x++)
             {
                 var i = y * Side + x;
@@ -165,42 +166,114 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
             VerticalCorrection: verticalCorrection, ManualScale: manualScale, ManualAngle: manualAngle, VisibilityVersion: 1);
     }
 
+    private void TraceSurface(SurfacePoint[] chart, SurfacePoint anchor, Vector3 h, Vector3 v, float dx, float dy)
+    {
+        var acrossFirst = new SurfacePoint[chart.Length];
+        var center = Mid * Side + Mid;
+        chart[center] = acrossFirst[center] = anchor;
+        TraceLine(chart, center, Side, h, v, dy);
+        TraceLine(acrossFirst, center, 1, v, h, dx);
+        for (var i = 0; i < Side; i++)
+        {
+            TraceLine(chart, i * Side + Mid, 1, v, h, dx);
+            TraceLine(acrossFirst, Mid * Side + i, Side, h, v, dy);
+        }
+        for (var y = 0; y < Side; y++)
+        for (var x = 0; x < Side; x++)
+        {
+            var i = y * Side + x;
+            var a = chart[i];
+            var b = acrossFirst[i];
+            if (x == Mid || y == Mid)
+            {
+                // Keep the directly measured rays as fixed anchors for both sweeps.
+                if (y == Mid) chart[i] = b;
+                continue;
+            }
+            if (Math.Abs(a.Position.Z - b.Position.Z) > anchor.Position.Z * .035f ||
+                Vector3.Dot(a.Normal, b.Normal) < .90f) continue;
+            var midpoint = (a.Position + b.Position) * .5f;
+            if (midpoint.Z > 0 && Measure(Screen(midpoint), out var point, out var normal, transport: true) &&
+                Math.Abs(point.Z - midpoint.Z) <= midpoint.Z * .023f &&
+                Vector3.Dot(normal, a.Normal) > .90f && Vector3.Dot(normal, b.Normal) > .90f)
+                chart[i] = new(point, normal);
+        }
+
+        void TraceLine(SurfacePoint[] path, int start, int stride, Vector3 section, Vector3 axis, float step)
+        {
+            for (var sign = -1; sign <= 1; sign += 2)
+                for (var i = 1; i <= Mid; i++)
+                {
+                    var next = start + i * sign * stride;
+                    path[next] = Advance(path[next - sign * stride], section, axis, sign * step);
+                }
+        }
+    }
+
     private bool Unfold(SKPoint[] points, SurfacePoint[] chart, byte[] coverage, SKMatrix inverse)
     {
         var outline = new MockupQuad(points[0], points[Side - 1], points[^1], points[^Side]);
         if (!outline.IsValid) return false;
         var basis = outline.Matrix;
         var winding = MathF.Sign(Cross(outline.TopRight - outline.TopLeft, outline.BottomLeft - outline.TopLeft));
-        var correction = new bool[points.Length];
-        for (var pass = 0; pass < 7; pass++)
+        var cells = (Side - 1) * (Side - 1);
+        Span<float> areas = stackalloc float[cells];
+        var count = 0;
+        for (var y = 0; y < Side - 1; y++)
+        for (var x = 0; x < Side - 1; x++)
+        {
+            var (first, second) = Cell(y * Side + x);
+            if (first > 0 && second > 0) areas[count++] = (first + second) * .5f;
+        }
+        if (count == 0) return false;
+        areas[..count].Sort();
+        var threshold = Math.Max(.001f, areas[count / 2] * .20f);
+        var correction = new float[points.Length];
+        for (var pass = 0; pass <= 7; pass++)
         {
             Array.Clear(correction);
             var folded = false;
+            var impaired = false;
             for (var y = 0; y < Side - 1; y++)
-                for (var x = 0; x < Side - 1; x++)
+            for (var x = 0; x < Side - 1; x++)
+            {
+                var a = y * Side + x;
+                var (first, second) = Cell(a);
+                var minimum = Math.Min(first, second);
+                folded |= minimum <= .001f;
+                if (minimum >= threshold) continue;
+                impaired = true;
+                for (var yy = Math.Max(0, y - 1); yy <= Math.Min(Side - 1, y + 2); yy++)
+                for (var xx = Math.Max(0, x - 1); xx <= Math.Min(Side - 1, x + 2); xx++)
                 {
-                    var a = y * Side + x;
-                    var b = a + 1;
-                    var c = a + Side;
-                    var d = c + 1;
-                    if (Cross(points[b] - points[a], points[d] - points[a]) * winding > .01f &&
-                        Cross(points[d] - points[a], points[c] - points[a]) * winding > .01f) continue;
-                    folded = true;
-                    correction[a] = correction[b] = correction[c] = correction[d] = true;
+                    var i = yy * Side + xx;
+                    var weight = yy >= y && yy <= y + 1 && xx >= x && xx <= x + 1 ? .59f : .10f;
+                    correction[i] = Math.Max(correction[i], weight);
                 }
-            if (!folded) return true;
+            }
+            if (!impaired || pass == 7) return !folded;
+
             for (var y = 0; y < Side; y++)
-                for (var x = 0; x < Side; x++)
-                {
-                    var i = y * Side + x;
-                    if (!correction[i] || (x == Mid && y == Mid)) continue;
-                    var regular = basis.MapPoint(x / (float)(Side - 1), y / (float)(Side - 1));
-                    points[i] += MockupSurfaceDetails.Scale(regular - points[i], .59f);
-                    var measured = inverse.MapPoint(points[i]);
-                    coverage[i] = Visibility(measured, Ray(measured) * chart[i].Position.Z, chart[i].Normal);
-                }
+            for (var x = 0; x < Side; x++)
+            {
+                var i = y * Side + x;
+                if (correction[i] == 0 || (x == Mid && y == Mid)) continue;
+                var regular = basis.MapPoint(x / (float)(Side - 1), y / (float)(Side - 1));
+                points[i] += MockupSurfaceDetails.Scale(regular - points[i], correction[i]);
+                var measured = inverse.MapPoint(points[i]);
+                coverage[i] = Visibility(measured, Ray(measured) * chart[i].Position.Z, chart[i].Normal);
+            }
         }
         return false;
+
+        (float First, float Second) Cell(int a)
+        {
+            var b = a + 1;
+            var c = a + Side;
+            var d = c + 1;
+            return (Cross(points[b] - points[a], points[d] - points[a]) * winding,
+                Cross(points[d] - points[a], points[c] - points[a]) * winding);
+        }
 
         static float Cross(SKPoint a, SKPoint b) => a.X * b.Y - a.Y * b.X;
     }
@@ -250,11 +323,11 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         {
             var tangent = Tangent(last.Normal);
             var mid = last.Position + tangent * (.5f * ds);
-            if (mid.Z > 0 && Measure(Screen(mid), out var measuredMid, out var midNormal) &&
+            if (mid.Z > 0 && Measure(Screen(mid), out var measuredMid, out var midNormal, transport: true) &&
                 Math.Abs(measuredMid.Z - mid.Z) < last.Position.Z * .035f)
                 tangent = Tangent(midNormal);
             var predicted = last.Position + tangent * ds;
-            if (predicted.Z <= 0 || !Measure(Screen(predicted), out var point, out var normal) ||
+            if (predicted.Z <= 0 || !Measure(Screen(predicted), out var point, out var normal, transport: true) ||
                 Math.Abs(point.Z - predicted.Z) > .035f * predicted.Z)
             {
                 last = new(predicted, last.Normal);
@@ -341,7 +414,7 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         return t * t * (3 - 2 * t);
     }
 
-    private bool Measure(SKPoint pixel, out Vector3 point, out Vector3 normal)
+    private bool Measure(SKPoint pixel, out Vector3 point, out Vector3 normal, bool transport = false)
     {
         point = normal = default;
         if (!(pixel.X >= 0 && pixel.Y >= 0 && pixel.X < map.Width && pixel.Y < map.Height)) return false;
@@ -359,10 +432,14 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
                 var i = y * map.Width + x;
                 var z = map.Depth[i];
                 var nn = Normal(i);
-                if (z <= 0 || MathF.Abs(z - reference) > reference * .023f || Vector3.Dot(n, nn) < .59f) continue;
+                var relative = (z - reference) / reference;
+                var agreement = Vector3.Dot(n, nn);
+                if (!(z > 0 && MathF.Abs(relative) <= .023f && agreement >= .59f)) continue;
                 var dx = x + .5f - pixel.X;
                 var dy = y + .5f - pixel.Y;
                 var weight = 1 / (1 + dx * dx + dy * dy);
+                if (transport)
+                    weight *= MathF.Exp(-.5f * relative * relative / (.009f * .009f)) * agreement * agreement;
                 depth += z * weight;
                 normal += nn * weight;
                 mass += weight;

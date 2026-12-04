@@ -227,7 +227,15 @@ public sealed class SceneCameraPlan : IDisposable
     }
 
     /// <summary>Renders the camera geometry with the already prepared colors and mesh. UI overlays are separate.</summary>
-    public unsafe SceneCameraFrame Render(SceneCameraSettings settings, SKBitmap? fill, bool includeMissing, CancellationToken cancellation)
+    public SceneCameraFrame Render(SceneCameraSettings settings, SKBitmap? fill, bool includeMissing, CancellationToken cancellation) =>
+        Render(settings, fill, includeMissing, repair: false, cancellation);
+
+    /// <summary>Renders the source image for AI restoration and its geometry repair mask.</summary>
+    public SceneCameraFrame RenderForRepair(SceneCameraSettings settings, SKBitmap? fill, CancellationToken cancellation) =>
+        Render(settings, fill, includeMissing: true, repair: true, cancellation);
+
+    private unsafe SceneCameraFrame Render(SceneCameraSettings settings, SKBitmap? fill, bool includeMissing, bool repair,
+        CancellationToken cancellation)
     {
         var w = backdrop.Width;
         var h = backdrop.Height;
@@ -240,8 +248,9 @@ public sealed class SceneCameraPlan : IDisposable
             var common = new SceneCameraProjection(effect.Map, original.Width, original.Height, settings.Scene);
             var bg = new SceneCameraProjection(effect.BackgroundMap ?? effect.Map, original.Width, original.Height, settings.Background, backgroundDepthScale);
             var obj = new SceneCameraProjection(effect.Map, original.Width, original.Height, settings.Subject);
-            using var ground = backgroundMesh.Project(bg, common, !fullBackdrop && (includeMissing || fill != null), cancellation);
-            using var front = subjectMesh?.Project(obj, common, !fullBackdrop && (includeMissing || fill != null), cancellation);
+            var potential = !fullBackdrop && (includeMissing || fill != null);
+            using var ground = backgroundMesh.Project(bg, common, potential, repair, cancellation);
+            using var front = subjectMesh?.Project(obj, common, potential, repair, cancellation);
             var groundPixels = new PixelBuffer(ground.Colors);
             var frontPixels = front == null ? default : new PixelBuffer(front.Colors);
             using var modelFrames = new ProjectedModels();
@@ -261,6 +270,8 @@ public sealed class SceneCameraPlan : IDisposable
             var stride = missing?.RowBytes ?? 0;
             using var plate = fill == null ? null : PrepareFill(fill, settings, w, h);
             var fallback = plate == null ? default : new PixelBuffer(plate);
+            var rotatesOrMoves = !(bg.OpticalOnly && obj.OpticalOnly && common.OpticalOnly);
+            var band = Math.Clamp((int)MathF.Round(Math.Max(w, h) * .012f), 6, 14);
             long count = 0;
             if ((long)w * h >= 160_000)
                 Parallel.For(0, h, new ParallelOptions { CancellationToken = cancellation }, BlendRow);
@@ -275,6 +286,29 @@ public sealed class SceneCameraPlan : IDisposable
                 return a <= 0 ? b : b <= 0 ? a : Math.Min(a,b);
             }
 
+            bool InsideDepthEdge(Surface surface, PixelBuffer pixels, int x, int y, bool isSubject)
+            {
+                var z = surface.Z(x, y);
+                return z > 0 && (Towards(band, 0) || Towards(-band, 0) || Towards(0, band) || Towards(0, -band));
+
+                bool Towards(int dx, int dy)
+                {
+                    var nx = x + dx;
+                    var ny = y + dy;
+                    if ((uint)nx >= (uint)w || (uint)ny >= (uint)h) return false;
+                    var next = surface.Z(nx, ny);
+                    var gap = next <= 0 && (fullBackdrop || surface.MayBeMissing(nx, ny));
+                    var silhouette = isSubject && pixels.Read(nx, ny).A < .15f;
+                    if (!gap && !silhouette && next <= z * 1.075f) return false;
+                    // Compare the slope on the interior side to distinguish a step from tilted geometry.
+                    var ix = x - dx;
+                    var iy = y - dy;
+                    if ((uint)ix >= (uint)w || (uint)iy >= (uint)h) return true;
+                    var inside = surface.Z(ix, iy);
+                    return inside <= 0 || Math.Abs(inside - z) <= z * .027f;
+                }
+            }
+
             void BlendRow(int y)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -283,20 +317,33 @@ public sealed class SceneCameraPlan : IDisposable
                 {
                     var b = groundPixels.Read(x, y);
                     var a = front == null ? default : frontPixels.Read(x, y);
-                    if (a.A > .001f && b.A > .001f && (front!.Transformed || ground.Transformed))
+                    var frontOnTop = front != null && a.A > .001f;
+                    if (frontOnTop && b.A > .001f && (front!.Transformed || ground.Transformed))
                     {
                         var at = front.Z(x, y);
                         var behind = ground.Z(x, y);
-                        if (behind > 0 && at > 0 && behind < at * .96f) (a, b) = (b, a);
+                        if (behind > 0 && at > 0 && behind < at * .96f)
+                        {
+                            (a, b) = (b, a);
+                            frontOnTop = false;
+                        }
                     }
                     var color = a.A <= 0 ? b : b.A <= 0 || a.A >= 1 ? a : a + b * (1 - a.A);
                     var expectsCoverage = fullBackdrop || ground.MayBeMissing(x, y) || front?.MayBeMissing(x, y) == true;
+                    var uncovered = repair && expectsCoverage && color.A < .965f;
                     if (plate != null && color.A < .995f && expectsCoverage)
                         color += fallback.Read(x, y) * (1 - color.A);
                     if (models.Length > 0) color = modelFrames.Composite(x,y,color);
                     target.Write(x, y, color);
                     var isMissing = expectsCoverage && color.A < .965f;
-                    if (isMissing)
+                    if (repair && rotatesOrMoves && !uncovered && !isMissing)
+                    {
+                        var visible = frontOnTop ? front! : ground;
+                        var pixels = frontOnTop ? frontPixels : groundPixels;
+                        uncovered = visible.NeedsRepair(x, y) ||
+                            (pixels.Read(x, y).A > .5f && InsideDepthEdge(visible, pixels, x, y, frontOnTop));
+                    }
+                    if (isMissing || uncovered)
                     {
                         missingCount++;
                         if (holes != null) holes[(long)y * stride + x] = 255;
@@ -394,11 +441,13 @@ public sealed class SceneCameraPlan : IDisposable
         subject?.Dispose();
     }
 
-    private sealed class Surface(SKBitmap colors, float[]? depth, Mesh mesh, bool transformed = false, float lens = 1, byte[]? potential = null) : IDisposable
+    private sealed class Surface(SKBitmap colors, float[]? depth, Mesh mesh, bool transformed = false, float lens = 1,
+        byte[]? potential = null, byte[]? repair = null) : IDisposable
     {
         public SKBitmap Colors { get; } = colors;
         public bool Transformed { get; } = transformed;
         public bool MayBeMissing(int x, int y) => potential != null && potential[y * Colors.Width + x] != 0;
+        public bool NeedsRepair(int x, int y) => repair != null && repair[y * Colors.Width + x] != 0;
         public float Z(int x, int y)
         {
             if (depth != null) return depth[y * Colors.Width + x];
@@ -410,6 +459,7 @@ public sealed class SceneCameraPlan : IDisposable
         {
             if (depth != null) ArrayPool<float>.Shared.Return(depth);
             if (potential != null) ArrayPool<byte>.Shared.Return(potential);
+            if (repair != null) ArrayPool<byte>.Shared.Return(repair);
             // Projected colors are scratch owned by the rendering plan.
         }
     }
@@ -466,7 +516,7 @@ public sealed class SceneCameraPlan : IDisposable
 
         public void Dispose() => scratch?.Dispose();
 
-        public Surface Project(SceneCameraProjection local, SceneCameraProjection world, bool trackDiscontinuities, CancellationToken cancellation)
+        public Surface Project(SceneCameraProjection local, SceneCameraProjection world, bool trackDiscontinuities, bool trackRepair, CancellationToken cancellation)
         {
             if (local.Identity && world.Identity) return new(pixels, null, this);
             var output = scratch ??= Pixels.NewLike(pixels, pixels.Width, pixels.Height);
@@ -485,6 +535,10 @@ public sealed class SceneCameraPlan : IDisposable
             Array.Clear(buffer, 0, length);
             var potential = trackDiscontinuities ? ArrayPool<byte>.Shared.Rent(length) : null;
             if (potential != null) Array.Clear(potential, 0, length);
+            var repair = trackRepair ? ArrayPool<byte>.Shared.Rent(length) : null;
+            if (repair != null) Array.Clear(repair, 0, length);
+            var lensArea = focalFactor * world.DestinationFocal / world.SourceFocal;
+            lensArea *= lensArea;
             var source = new PixelBuffer(pixels);
             var result = new PixelBuffer(output);
             var projected = ArrayPool<Vertex>.Shared.Rent(coordinates.Length);
@@ -502,12 +556,13 @@ public sealed class SceneCameraPlan : IDisposable
                         Triangle(i, j + 1, j);
                     }
                 }
-                return new(output, buffer, this, transformed: true, potential: potential);
+                return new(output, buffer, this, transformed: true, potential: potential, repair: repair);
             }
             catch
             {
                 ArrayPool<float>.Shared.Return(buffer);
                 if (potential != null) ArrayPool<byte>.Shared.Return(potential);
+                if (repair != null) ArrayPool<byte>.Shared.Return(repair);
                 throw;
             }
             finally { ArrayPool<Vertex>.Shared.Return(projected); }
@@ -546,18 +601,22 @@ public sealed class SceneCameraPlan : IDisposable
                     if (p.Z <= 0) return;
                     var corner = Projection(p);
                     var m = Projection(new(x, y, p.Z));
-                    Draw(corner, Projection(new((p.X + q.X) / 2, (p.Y + q.Y) / 2, p.Z)), m);
-                    Draw(corner, m, Projection(new((p.X + r.X) / 2, (p.Y + r.Y) / 2, p.Z)));
+                    var edge = near > 0 && p.Z <= near * 1.075f;
+                    Draw(corner, Projection(new((p.X + q.X) / 2, (p.Y + q.Y) / 2, p.Z)), m, depthEdge: edge);
+                    Draw(corner, m, Projection(new((p.X + r.X) / 2, (p.Y + r.Y) / 2, p.Z)), depthEdge: edge);
                 }
             }
 
-            void Draw(Vertex a, Vertex b, Vertex c, bool coverageOnly = false)
+            void Draw(Vertex a, Vertex b, Vertex c, bool coverageOnly = false, bool depthEdge = false)
             {
                 if (!a.Valid || !b.Valid || !c.Valid) return;
                 var abx = b.X - a.X; var aby = b.Y - a.Y;
                 var acx = c.X - a.X; var acy = c.Y - a.Y;
                 var determinant = abx * acy - aby * acx;
                 if (MathF.Abs(determinant) < 1e-6f) return;
+                var distorted = repair != null && !coverageOnly && (depthEdge ||
+                    SceneCameraProjection.ExcessiveStretch(b.U - a.U, b.V - a.V, c.U - a.U, c.V - a.V,
+                        abx, aby, acx, acy, determinant, lensArea));
                 var inv = 1 / determinant;
                 var x0 = (int)Math.Clamp(MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X))), 0, result.Width);
                 var y0 = (int)Math.Clamp(MathF.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y))), 0, result.Height);
@@ -588,6 +647,7 @@ public sealed class SceneCameraPlan : IDisposable
                     if (sample.A <= .001f) continue;
                     result.Write(x, y, sample);
                     buffer[offset] = z;
+                    if (repair != null) repair[offset] = distorted ? (byte)255 : (byte)0;
                 }
             }
         }

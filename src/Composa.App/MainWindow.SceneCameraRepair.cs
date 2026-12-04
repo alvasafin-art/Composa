@@ -6,6 +6,7 @@ using Composa.App.AI;
 using Composa.Editing;
 using Composa.Model;
 using Composa.Rendering;
+using Composa.Selections;
 using SkiaSharp;
 
 namespace Composa.App;
@@ -71,6 +72,43 @@ public sealed partial class MainWindow
         return (row, Sync);
     }
 
+    private const string CameraRepairPrompt =
+        "Reconstruct and redraw this depth-reprojected photograph so it looks natively captured from the new camera angle. " +
+        "Actively fix and redraw any 3D projection artifacts on objects and surfaces: correct warped, stretched, squashed, or bent geometry, straighten wavy edges and structural lines, restore natural 3D proportions, symmetry, and volume, and cleanly rebuild newly exposed side faces and contours. " +
+        "Remove smeared textures, depth-map stair-stepping, jagged silhouettes, projection seams, and doubled edges, and seamlessly inpaint uncovered or disoccluded background regions. " +
+        "Keep the new camera perspective, overall scene composition, subject identity, readable text, lighting direction, and color palette consistent with the rest of the photo.";
+
+    private static string RepairPrompt(SceneCameraSettings settings, bool hasReference)
+    {
+        static float Turn(SceneCameraPose pose) => MathF.Sqrt(pose.Yaw * pose.Yaw + pose.Pitch * pose.Pitch);
+        var angle = Turn(settings.Scene) + Math.Max(Turn(settings.Subject), Turn(settings.Background));
+        var prompt = CameraRepairPrompt + (angle >= 15
+            ? " This is a substantial viewpoint change. Reconstruct the visible side geometry and its junctions with the front faces."
+            : " Use local geometric corrections for the moderate change in viewpoint.");
+        if (hasReference)
+            prompt += " Use the second image, the original photograph, as an identity and detail reference. Render the viewpoint shown in the first image.";
+        return prompt;
+    }
+
+    private static SKBitmap ApplyCameraRepair(SKBitmap input, SKBitmap generated, SKBitmap mask)
+    {
+        // Keep the binary core fully editable and feather only its outer transition.
+        using var feather = SelectionMask.Feather(mask, 4);
+        using (var canvas = new SKCanvas(feather))
+            canvas.DrawImage(Pixels.ImageOf(mask), 0, 0);
+        var output = Pixels.NewLike(input, input.Width, input.Height);
+        using var before = Pixels.ImageOf(input).ToShader();
+        using var after = Pixels.ImageOf(generated).ToShader();
+        using var weight = Pixels.ImageOf(feather).ToShader();
+        using var retained = SKShader.CreateBlend(SKBlendMode.DstOut, before, weight);
+        using var replaced = SKShader.CreateBlend(SKBlendMode.DstIn, after, weight);
+        using var combined = SKShader.CreateBlend(SKBlendMode.Plus, retained, replaced);
+        using var paint = new SKPaint { Shader = combined, BlendMode = SKBlendMode.Src };
+        using var destination = new SKCanvas(output);
+        destination.DrawPaint(paint);
+        return output;
+    }
+
     private async Task RestoreCameraFrame(CameraWorkspace camera)
     {
         if (camera.Repair != null || !CanApplyCamera(camera) || canvas.IsDragging ||
@@ -92,8 +130,28 @@ public sealed partial class MainWindow
         try
         {
             var source = camera.Draft.Source.Clone();
-            source.SceneCamera = effect;
-            using var input = await Task.Run(() => previous == null ? DocumentRenderer.Flatten(source) : Pixels.Clone(previous), repair.Token);
+            var workflow = choice.Direct == null
+                ? aiTasks.ActiveWorkflow(AiTaskKind.ImageEdit, choice.Engine, choice.AssignedWorkflow) : null;
+            var supportsReference = choice.Direct is { } connection
+                ? connection.Availability(AiTaskKind.ImageEdit, references: 1) == null
+                : workflow != null ? workflow.Bindings.ContainsKey("referenceImage1")
+                : aiTasks.SupportsReferenceImages(AiTaskKind.ImageEdit, choice.Engine, choice.AssignedWorkflow);
+            using var reference = supportsReference
+                ? await Task.Run(() => DocumentRenderer.Flatten(source), repair.Token) : null;
+            if (!Current()) return;
+            var (image, repairMask) = await Task.Run(() =>
+            {
+                using var plan = SceneCameraRenderer.Prepare(source, effect, interactive: false, repair.Token);
+                using var frame = plan.RenderForRepair(effect.Settings, effect.Fill, repair.Token);
+                var image = previous == null ? DocumentRenderer.Flatten(plan.Presentation(frame)) : Pixels.Clone(previous);
+                try
+                {
+                    return (image, frame.MissingPixels == 0 ? null : frame.Missing!.Copy());
+                }
+                catch { image.Dispose(); throw; }
+            }, repair.Token);
+            using var input = image;
+            using var mask = repairMask;
             if (!Current()) return;
             var working = new Document(source.Width, source.Height) { Depth = source.WorkingDepth, Profile = source.Profile, Resolution = source.Resolution };
             var layer = Layer.Raster("Transformed frame", input);
@@ -115,7 +173,8 @@ public sealed partial class MainWindow
                 EngineId = choice.Engine.Id,
                 UseAssignedWorkflow = choice.AssignedWorkflow,
                 ModelFileOverrides = choice.FileSlot is { } slot ? new Dictionary<string, string> { [slot.Key] = choice.Identifier } : null,
-                Prompt = "Restore this entire photograph after a depth-based camera move. Reconstruct missing image regions, fill transparent gaps and disocclusions, and remove projection seams, stretched details and doubled edges wherever they appear. Preserve the new viewpoint, framing, aspect ratio, object positions, text, lighting and colors. Match the surrounding texture and perspective.",
+                Prompt = RepairPrompt(effect.Settings, reference != null),
+                ReferenceImages = reference == null ? [] : [reference],
                 Settings = new AiGenerationSettings
                 {
                     Width = width, Height = height, Seed = Random.Shared.Next(), Variants = 1,
@@ -127,7 +186,14 @@ public sealed partial class MainWindow
             else
                 await aiTasks.RunAsync(editor, request, Current, repair.Token);
             if (!Current() || !editor.Session.Document.Layers.Any(result => result.Id != layer.Id)) return;
-            camera.RestoredFrame = editor.Session.Flatten();
+            var restored = editor.Session.Flatten();
+            if (mask != null)
+            {
+                using var generated = restored;
+                restored = await Task.Run(() => ApplyCameraRepair(input, generated, mask), repair.Token);
+            }
+            if (!Current()) { restored.Dispose(); return; }
+            camera.RestoredFrame = restored;
             camera.RestoredEffect = effect;
             camera.RepairStatus = "Restoration ready.";
             camera.Before = false;
