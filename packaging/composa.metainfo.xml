@@ -50,6 +50,9 @@
     added along with the CHANGELOG.md section when a release is cut; see RELEASING.md.
   -->
   <releases>
+    <release version="1.3.0-preview.4.studio.17.29" date="2026-12-05" type="development">
+      <description><p>Keep artwork oriented correctly on tilted cylinders during Smart Mockup placement and editing.</p></description>
+    </release>
     <release version="1.3.0-preview.4.studio.17.28" date="2026-12-05" type="development">
       <description><p>Use Panorama Stickers and AnyAngle for viewpoint changes and add a choice of depth models.</p></description>
     </release>

@@ -8,6 +8,22 @@ namespace Composa.Core.Tests;
 
 public class PhotoSurfaceRoundTests
 {
+    [Theory]
+    [InlineData(18, 40, null, false, 0)]
+    [InlineData(-18, -40, null, false, 180)]
+    [InlineData(40, -18, null, true, 90)]
+    [InlineData(-40, 18, null, true, -90)]
+    [InlineData(45, 46, true, true, 90)]
+    [InlineData(46, 45, false, false, 0)]
+    [InlineData(-46, -45, false, false, 180)]
+    public void Cylinder_keeps_the_artwork_facing_right_and_down_across_fit_updates(int x, int y,
+        bool? previousAlongWidth, bool alongWidth, int degrees)
+    {
+        var frame = PhotoSurfaceProjection.CylinderArtworkFrame(new(x, y), previousAlongWidth);
+        Assert.Equal(alongWidth, frame.AlongWidth);
+        Assert.Equal(degrees, frame.BaseAngle * 180 / MathF.PI, 4);
+    }
+
     [Fact]
     public void Tilted_sideways_cylinder_places_artwork_along_the_axis_with_vertical_curvature()
     {
@@ -48,6 +64,7 @@ public class PhotoSurfaceRoundTests
         var fit = projection.Fit(anchor, 93, .84f / .46f, dimensions);
         Assert.NotNull(fit);
         Assert.False(fit.Planar);
+        Assert.True(fit.CylinderAlongArtworkWidth == true);
         Assert.InRange((fit.At(1, .5f).Point - Project(point + axis * .42f)).Length, 0, 2);
         var east = Vector3.Cross(radial, axis);
         var theta = -.23f / radius;
