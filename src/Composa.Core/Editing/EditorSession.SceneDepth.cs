@@ -290,7 +290,7 @@ public sealed class SceneDepthInput
         var stamp = await Fingerprint(cancellation).ConfigureAwait(false);
         return new MoGeMap(map.Width, map.Height, map.Focal, map.Depth, map.Normal)
         {
-            SourceSha256 = stamp.Sha256, SourceWitness = stamp.Witness, Validity = map.Validity,
+            ModelSha256 = map.ModelSha256, SourceSha256 = stamp.Sha256, SourceWitness = stamp.Witness, Validity = map.Validity,
         };
     }
 

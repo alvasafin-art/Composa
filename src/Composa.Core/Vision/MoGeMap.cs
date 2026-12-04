@@ -9,6 +9,7 @@ public sealed class MoGeMap(int width, int height, float focal, float[] depth, f
     public int Width { get; } = width;
     public int Height { get; } = height;
     public float Focal { get; } = focal;
+    internal string ModelSha256 { get; set; } = MoGeDepth.LegacyModelSha256;
     public string SourceSha256 { get; internal set; } = "";
     internal byte[]? SourceWitness { get; set; }
     internal float[] Depth { get; } = depth;

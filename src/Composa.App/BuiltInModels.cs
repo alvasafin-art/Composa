@@ -5,11 +5,15 @@ namespace Composa.App;
 
 internal static class BuiltInModels
 {
-    internal sealed record Group(string Name, string Usage, IReadOnlyList<OnnxModel> Files);
+    internal sealed record Group(string Name, string Usage, IReadOnlyList<OnnxModel> Files, OnnxModel? Compatible = null)
+    {
+        internal IEnumerable<OnnxModel> MissingFiles(IReadOnlySet<OnnxModel> installed) =>
+            Compatible != null && installed.Contains(Compatible) ? [] : Files.Where(file => !installed.Contains(file));
+    }
 
     internal static readonly Group[] Groups =
     [
-        new("MoGe-2 ViT-S", "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.LocalModel]),
+        new("MoGe-2 ViT-S", "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.LocalModel], MoGeDepth.LegacyLocalModel),
         new("EfficientSAM S", "Object selection", [PromptModels.EfficientSamS.Encoder, PromptModels.EfficientSamS.Decoder]),
         new("ViTMatte", "Refine selection and remove backgrounds", [RefinementModels.VitMatte]),
         new("EfficientSAM Ti", "Object selection and depth edges", [PromptModels.EfficientSamTi.Encoder, PromptModels.EfficientSamTi.Decoder]),
@@ -17,7 +21,7 @@ internal static class BuiltInModels
         new("MODNet", "Person selection", [SubjectModels.ModNet])
     ];
 
-    internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files);
+    internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files).Append(MoGeDepth.LegacyLocalModel);
     internal static Task Migration { get; private set; } = Task.CompletedTask;
 
     internal static void Initialize()

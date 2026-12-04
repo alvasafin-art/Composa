@@ -168,7 +168,7 @@ public sealed class ImageConnectionTests
     }
 
     [AvaloniaFact]
-    public async Task Connection_page_updates_both_api_status_lights_with_catalog_gets_only()
+    public async Task Connection_page_fetches_api_catalogs_only_on_request_and_updates_both_status_lights()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
@@ -185,6 +185,11 @@ public sealed class ImageConnectionTests
                 new AiTaskService(() => "http://127.0.0.1:1", Path.Combine(AppContext.BaseDirectory, "ai", "engines")), page: 5);
             if (pending.IsFaulted) await pending;
             var dialog = Assert.Single(owner.OwnedWindows);
+            await Task.Delay(850, timeout.Token);
+            Assert.False(server.Pending());
+            var fetchButtons = FetchButtons();
+            Assert.Equal(2, fetchButtons.Length);
+            foreach (var button in fetchButtons) button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             var requests = new[] { await Reply(), await Reply() };
             Assert.Contains("GET /text/v1/models HTTP/1.1", requests);
             Assert.Contains("GET /image/v1/models HTTP/1.1", requests);
@@ -218,12 +223,19 @@ public sealed class ImageConnectionTests
             Assert.Equal(Position(modelIds[0]).Y - Position(protocols[0]).Y,
                 Position(modelIds[1]).Y - Position(protocols[1]).Y, precision: 2);
             Assert.True(Screenshots.Save(dialog, "studio-settings-followup-api"));
-            dialog.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "ImageApiKey").Text = "rejected";
+            var imageKey = dialog.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "ImageApiKey");
+            imageKey.Text = "rejected";
+            await Task.Delay(850, timeout.Token);
+            Assert.False(server.Pending());
+            Assert.Single(FetchButtons(), button => button.Name == "FetchImageApiModels")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Assert.Equal("GET /image/v1/models HTTP/1.1", await Reply("401 Unauthorized"));
             await WaitFor(() => Lights().Count(light => ReferenceEquals(light.Background, Palette.SettingsConnectionError)) >= 2);
             dialog.Close(false);
             Assert.False(await pending);
 
+            Button[] FetchButtons() => dialog.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible &&
+                Equals(button.Content, Locale.T("Get available models"))).ToArray();
             IEnumerable<Border> Lights() => dialog.GetVisualDescendants().OfType<Border>().Where(border => border.IsEffectivelyVisible);
             TextBox[] Fields(string label) => dialog.GetVisualDescendants().OfType<TextBox>().Where(box => box.IsEffectivelyVisible &&
                 Avalonia.Automation.AutomationProperties.GetName(box) == Locale.T(label)).OrderBy(box => Position(box).Y).ToArray();

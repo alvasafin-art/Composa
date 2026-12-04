@@ -100,9 +100,12 @@ public sealed partial class EditorSession
         };
     }
 
+    private static readonly BrushSettings DefaultBrush = new();
+    private static readonly BrushSettings DefaultHealingBrush = new() { Hardness = 1 };
+
     private string BrushKey => Tool == Tool.Smear ? $"{Tool.Smear}.{SmearMode}" : Tool.ToString();
     private BrushSettings BrushFor(string key) => ToolBrushes.TryGetValue(key, out var brush) ? brush :
-        key == nameof(Tool.HealingBrush) ? new BrushSettings { Hardness = 1 } : new BrushSettings();
+        key == nameof(Tool.HealingBrush) ? DefaultHealingBrush : DefaultBrush;
     public BrushSettings Brush { get => BrushFor(BrushKey); set => ToolBrushes[BrushKey] = value; }
     private bool eraserMode;
     public bool EraserMode

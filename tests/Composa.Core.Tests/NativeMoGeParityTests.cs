@@ -6,12 +6,14 @@ namespace Composa.Core.Tests;
 /// <summary>Emits the actual runtime's resized input and calibrated output for independent comparison to PyTorch infer.</summary>
 public sealed class NativeMoGeParityTests
 {
-    [Fact]
-    public async Task Write_native_calibration_samples()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Write_native_calibration_samples(bool detailed)
     {
         var directory = Environment.GetEnvironmentVariable("COMPOSA_MOGE_PARITY_CASES");
         if (directory == null) return;
-        var output = Path.Combine(directory, "native");
+        var output = Path.Combine(directory, detailed ? "native-detailed" : "native");
         Directory.CreateDirectory(output);
         var analyzer = new MoGeDepth(Path.Combine(output, "cache", Guid.NewGuid().ToString("N")));
         var cases = Directory.EnumerateFiles(directory, "*.jpg").Order().ToArray();
@@ -19,8 +21,10 @@ public sealed class NativeMoGeParityTests
         foreach (var path in cases)
         {
             using var photo = ImageFiles.Load(path, preserveProfile: true);
-            var input = MoGeDepth.PrepareInput(photo);
-            var map = await analyzer.Analyze(photo, CancellationToken.None);
+            var input = MoGeDepth.PrepareInput(photo, detailed ? MoGeDepth.DetailedAnalysisEdge : MoGeDepth.AnalysisEdge);
+            var map = await analyzer.Analyze(photo, CancellationToken.None, detailed);
+            Assert.Equal((input.Width, input.Height), (map.Width, map.Height));
+            Assert.True(map.Depth.Any(value => value > 0 && float.IsFinite(value)));
             var label = Path.Combine(output, Path.GetFileNameWithoutExtension(path));
             File.WriteAllBytes(label + ".rgb", input.Pixels);
             using var binary = new BinaryWriter(File.Create(label + ".map"));

@@ -19,7 +19,7 @@ internal static class SceneDepthAsset
         file.Write(map.Width);
         file.Write(map.Height);
         file.Write(map.Focal);
-        file.Write(Convert.FromHexString(MoGeDepth.ModelSha256));
+        file.Write(Convert.FromHexString(map.ModelSha256));
         file.Write(string.IsNullOrEmpty(map.SourceSha256) ? new byte[32] : Convert.FromHexString(map.SourceSha256));
         file.Write(map.SourceWitness != null);
         file.Write(map.SourceWitness ?? new byte[MoGeDepth.SourceSampleBytes]);
@@ -39,7 +39,8 @@ internal static class SceneDepthAsset
             bytes != HeaderBytes + (long)width * height * sizeof(float) * 4)
             throw new InvalidDataException("Invalid embedded depth map dimensions or camera.");
         var model = Convert.ToHexStringLower(file.ReadBytes(32));
-        if (model != MoGeDepth.ModelSha256) throw new InvalidDataException("The embedded scene analysis uses an unsupported model.");
+        if (model is not (MoGeDepth.ModelSha256 or MoGeDepth.LegacyModelSha256))
+            throw new InvalidDataException("The embedded scene analysis uses an unsupported model.");
         var source = file.ReadBytes(32);
         var hasWitness = file.ReadBoolean();
         var witness = file.ReadBytes(MoGeDepth.SourceSampleBytes);
@@ -56,7 +57,8 @@ internal static class SceneDepthAsset
             normal[i] = float.IsFinite(number) ? Math.Clamp(number, -1, 1) : 0;
         }
         return new MoGeMap(width, height, focal, depth, normal)
-                {
+        {
+            ModelSha256 = model,
             SourceSha256 = source.Any(component => component != 0) ? Convert.ToHexStringLower(source) : "",
             SourceWitness = hasWitness ? witness : null,
         };

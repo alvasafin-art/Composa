@@ -55,9 +55,9 @@ fetch vitmatte_small.onnx \
   "https://huggingface.co/Xenova/vitmatte-small-composition-1k/resolve/6bc1297f6140f055a227b6d2cfe8c093281f35d2/onnx/model.onnx" \
   bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225 103885865
 
-fetch moge2_vits_normal.onnx \
-  "https://github.com/alvasafin-art/Composa/releases/download/models-moge-2-v1/moge2_vits_normal.onnx" \
-  7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086 140830436
+fetch moge2_vits_normal_official.onnx \
+  "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx" \
+  24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0 140852051
 
 # These are committed; this only confirms the checkout still carries the right files.
 check() {

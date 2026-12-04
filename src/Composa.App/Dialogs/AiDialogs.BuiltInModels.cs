@@ -29,7 +29,7 @@ public static partial class AiDialogs
         {
             foreach (var (group, state, action) in controls)
             {
-                var missing = group.Files.Where(file => !installed.Contains(file)).Sum(file => file.Bytes);
+                var missing = group.MissingFiles(installed).Sum(file => file.Bytes);
                 state.Text = checking ? Locale.T("Checking installed models…") :
                     missing == 0 ? Locale.T("Installed") : $"{missing / 1_000_000d:F0} MB";
                 action.IsVisible = checking || missing > 0 || action == active;
@@ -96,7 +96,7 @@ public static partial class AiDialogs
             Avalonia.Automation.AutomationProperties.SetName(button, $"{Locale.T("Download")} {group.Name}");
             button.Click += async (_, _) => await Work(button, async cancel =>
             {
-                var files = group.Files.Where(file => !installed.Contains(file)).ToArray();
+                var files = group.MissingFiles(installed).ToArray();
                 var sum = files.Sum(file => file.Bytes);
                 long completed = 0;
                 foreach (var model in files)

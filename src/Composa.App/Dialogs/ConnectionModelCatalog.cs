@@ -83,6 +83,7 @@ internal sealed class ConnectionModelCatalog
         try { legacyScope = address().Credential.AbsoluteUri; }
         catch (FormatException) { }
         fetch = compactSetup ? SetupLink("Get available models", () => { }) : Ui.TextButton("Get available models", () => { });
+        fetch.Name = images ? "FetchImageApiModels" : "FetchTextApiModels";
         add = Ui.TextButton("Add model", () => { if (current != null) { Entries().Add(new("", "")); Render(); } });
         reset = SetupLink("Reset catalog", () =>
         {

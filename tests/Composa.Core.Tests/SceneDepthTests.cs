@@ -14,6 +14,20 @@ namespace Composa.Core.Tests;
 
 public sealed class SceneDepthTests
 {
+    [Theory]
+    [InlineData(MoGeDepth.LegacyModelSha256)]
+    [InlineData(MoGeDepth.ModelSha256)]
+    public void Embedded_depth_keeps_the_model_fingerprint(string model)
+    {
+        var map = new MoGeMap(2, 2, 4, [1, 2, 3, 4], new float[12]) { ModelSha256 = model };
+        using var data = new MemoryStream();
+        SceneDepthAsset.Write(data, map);
+        data.Position = 0;
+        var restored = SceneDepthAsset.Read(data, data.Length);
+        Assert.Equal(model, restored.ModelSha256);
+        Assert.Equal(map.Depth, restored.Depth);
+    }
+
     [Fact]
     public void Focus_blur_blurs_sky_and_keeps_unknown_depth_unmodified()
     {

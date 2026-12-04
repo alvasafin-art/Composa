@@ -11,7 +11,7 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 - Add a reset button and progress indicators to the scene tools. Use compact disclosures for viewpoint gaps and calibration.
 - Place and edit multiple scene lights. Include sky in depth blur.
 - Move Smart Mockup artwork directly on the canvas, resize and distort it with corner handles, or use the rotation handle.
-- Download local models on demand from Settings or first-run setup. Preserve compatible models during Windows Studio updates. Fetch API catalogs only on request.
+- Download local models on demand from Settings or first-run setup. Download the MoGe-2 ONNX export from the official Hugging Face repository and preserve compatible models during Windows Studio updates. Fetch API catalogs only on request.
 
 ## [1.3.0-preview.4.studio.17.24] - 2026-12-04
 
