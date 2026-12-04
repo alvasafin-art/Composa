@@ -6,7 +6,7 @@ using SkiaSharp;
 
 namespace Composa.App.Controls;
 
-internal enum CameraCanvasTool { Move, Orbit, Anchor, Horizon, VanishFirstA, VanishFirstB, VanishSecondA, VanishSecondB, Measure }
+internal enum CameraCanvasTool { Move, Orbit, Anchor }
 
 public sealed partial class CanvasView
 {
@@ -17,7 +17,6 @@ public sealed partial class CanvasView
     internal bool CameraEditBusy { get; set; }
     private SceneCameraPose? cameraStart;
     private SKPoint cameraAnchor;
-    private SKPoint? cameraLineStart;
     private SKBitmap? cameraMissing;
     private ViewportImage? cameraGestureImage;
     private ViewportImage? cameraGesturePinned;
@@ -72,12 +71,11 @@ public sealed partial class CanvasView
     internal Action<bool>? CameraFinished;
 
     internal void ShowCameraEdit(SceneCameraPose? pose, CameraCanvasTool tool = CameraCanvasTool.Move,
-        SKPoint anchor = default, SKPoint? lineStart = null, SKBitmap? mask = null, int width = 0, int height = 0)
+        SKPoint anchor = default, SKBitmap? mask = null, int width = 0, int height = 0)
     {
         cameraPose = pose;
         cameraTool = tool;
         cameraAnchor = anchor;
-        cameraLineStart = lineStart;
         cameraMissing = mask;
         cameraWidth = width;
         cameraHeight = height;
@@ -151,14 +149,6 @@ public sealed partial class CanvasView
         var mask = coverage == null ? null : Pixels.ImageOf(coverage);
         var frame = view.MapRect(new SKRect(0, 0, cameraWidth, cameraHeight));
         var anchor = view.MapPoint(cameraAnchor);
-        var cal = cameraPose.Calibration;
-        var lines = new[] { cal.Horizon, cal.FirstA, cal.FirstB, cal.SecondA, cal.SecondB, cal.KnownSegment };
-        var first = cameraLineStart;
-        var pointer = view.MapPoint(currentDocument);
-        var active = cameraTool;
-        SKPoint Point(SKPoint normalized) => view.MapPoint(new(normalized.X * cameraWidth, normalized.Y * cameraHeight));
-        var positions = lines.Select(line => line is { } value ? (Point(value.A), Point(value.B)) : ((SKPoint, SKPoint)?)null).ToArray();
-        var lineStart = first is { } p ? Point(p) : (SKPoint?)null;
         steps.Add(canvas =>
         {
             if (mask != null)
@@ -185,24 +175,6 @@ public sealed partial class CanvasView
             canvas.DrawCircle(anchor, 9 * hair, line);
             canvas.DrawLine(anchor.X - 13 * hair, anchor.Y, anchor.X + 13 * hair, anchor.Y, line);
             canvas.DrawLine(anchor.X, anchor.Y - 13 * hair, anchor.X, anchor.Y + 13 * hair, line);
-            if (active is CameraCanvasTool.Move or CameraCanvasTool.Orbit) return;
-            for (var i = 0; i < positions.Length; i++)
-            {
-                if (positions[i] is not { } guide) continue;
-                line.Color = i switch
-                {
-                    0 => SKColors.White,
-                    1 or 2 => new SKColor(86, 202, 251),
-                    3 or 4 => new SKColor(175, 139, 255),
-                    _ => new SKColor(247, 190, 86)
-                };
-                canvas.DrawLine(guide.Item1, guide.Item2, halo);
-                canvas.DrawLine(guide.Item1, guide.Item2, line);
-            }
-            if (lineStart is not { } start) return;
-            line.Color = SKColors.White;
-            canvas.DrawCircle(start, 4 * hair, line);
-            canvas.DrawLine(start, pointer, line);
         });
     }
 }

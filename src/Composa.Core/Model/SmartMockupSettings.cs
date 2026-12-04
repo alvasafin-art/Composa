@@ -25,6 +25,8 @@ public sealed record MockupFabricSupports(SKPoint Top, SKPoint Right, SKPoint Bo
 public sealed record MockupSurfaceDetails(MockupSurfaceKind Kind, SKPoint First, SKPoint Second,
     float Join = .5f, float Arc = 145, float Rim = .07f, MockupFabricSupports? Fabric = null, PhotoSurfaceMesh? Photo = null)
 {
+    public const float MaximumRim = .24f;
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool CylinderBendsVertically { get; init; }
 
@@ -43,7 +45,7 @@ public sealed record MockupSurfaceDetails(MockupSurfaceKind Kind, SKPoint First,
         return kind switch
         {
             MockupSurfaceKind.LinkedPlanes => new(kind, a, b),
-            MockupSurfaceKind.Cylinder => new(kind, a + Scale(b - a, .07f), b + Scale(b - a, .07f)),
+            MockupSurfaceKind.Cylinder => new(kind, a, b, Rim: 0),
             MockupSurfaceKind.Fabric => new(kind, default, default,
                 Fabric: new(a, map.MapPoint(1, .5f), b, map.MapPoint(0, .5f), map.MapPoint(.5f, .5f))),
             _ => null

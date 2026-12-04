@@ -4,6 +4,12 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.27] - 2026-12-04
+
+- Adjust the Smart Mockup cylinder rim in either direction from a centered zero.
+- Improve automatic artwork placement on tilted and partially obscured cylinders. Try a smaller footprint or fit a local depth patch when a full mesh cannot be placed.
+- Simplify Change Viewpoint by removing the Edge Gaps and Camera Calibration sections. Choose the object source directly in the main panel.
+
 ## [1.3.0-preview.4.studio.17.26] - 2026-12-04
 
 - Bend Smart Mockup artwork horizontally or vertically in Cylinder mode. The choice is saved with the project and supports undo.

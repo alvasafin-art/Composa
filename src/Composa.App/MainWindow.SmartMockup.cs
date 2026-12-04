@@ -306,12 +306,13 @@ public sealed partial class MainWindow
                     ? state.Draft.ProposePhotoCoverage(start, maps, photo, photoToDocument)
                     : state.Draft.ProposePhotoSurface(start, maps, photo, photoToDocument, point), cancellation.Token);
                 if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent) return false;
-                if (fitted == null || !state.Draft.ApplyPhotoSurface(start, fitted))
+                if (fitted == null)
                 {
                     state.Status = refreshCoverage ? "The saved surface could not be refreshed. The draft is unchanged."
                         : "No continuous surface at that point. Try another point or edit the corners.";
                     return false;
                 }
+                if (!state.Draft.ApplyPhotoSurface(start, fitted)) return false;
                 state.Status = refreshCoverage ? "Surface coverage refreshed. The artwork keeps its placement."
                     : "Surface fitted.";
                 state.Tool = MockupTool.Corners;
@@ -520,7 +521,9 @@ public sealed partial class MainWindow
         var verticalBend = SceneButton("Vertical bend", () => BendCylinder(true), "MockupCylinderBendVertical");
         var bend = ScenePair(horizontalBend, verticalBend, "*,*");
         var arc = Parameter("Visible arc", "MockupCylinderArc", 145, 25, 178, "°", (n, keep) => Geometry(s => s with { Arc = n }, keep));
-        var rim = Parameter("Rim curve", "MockupCylinderRim", 7, 0, 24, "%", (n, keep) => Geometry(s => s.WithRim(draft.Current.Artwork, n / 100), keep));
+        var rimLimit = Math.Round(MockupSurfaceDetails.MaximumRim * 100);
+        var rim = Parameter("Rim curve", "MockupCylinderRim", 0, -rimLimit, rimLimit, "%",
+            (n, keep) => Geometry(s => s.WithRim(draft.Current.Artwork, n / 100), keep));
         var light = Parameter("Shading", "MockupLighting", 0, 0, 100, "%", (n, keep) => draft.SetLighting(n / 100, keep));
         var message = Ui.Label("", Palette.Secondary, 11);
         message.Name = "MockupAnalysisStatus";

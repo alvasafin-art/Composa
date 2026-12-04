@@ -3,7 +3,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using Composa.App.Controls;
 using Composa.App.Dialogs;
 using Composa.ColorManagement;
@@ -22,7 +21,7 @@ public sealed partial class MainWindow
     internal readonly record struct CameraFrameProfile(double QueueMs, double PrepareMs, double RenderMs, double DisplayMs, double AdoptMs, int Width, bool Gesture);
     internal readonly record struct CameraQueueProfile(long Requested, long Published, int Replaced, int LiveFrames, int QualityFrames, int Pending);
     private sealed record CameraRenderRequest(SceneCameraEffect Effect, bool Gesture, int Generation, long Order, long Tick,
-        RgbProfile DisplayProfile, bool ShowMissing, TaskCompletionSource<bool> Done);
+        RgbProfile DisplayProfile, TaskCompletionSource<bool> Done);
     private sealed record CameraRendered(SceneCameraFrame Image, Document? Proxy, SKBitmap? GestureImage, SKBitmap? PinnedImage, float BackgroundDepthScale,
         double QueueMs, double PrepareMs, double RenderMs, double DisplayMs);
     private sealed class CameraWorkspace(SceneCameraDraft draft)
@@ -30,11 +29,7 @@ public sealed partial class MainWindow
         public SceneCameraDraft Draft { get; } = draft;
         public CameraCanvasTool Tool { get; set; }
         public bool OrbitMode { get; set; } = true;
-        public SKPoint? LineStart { get; set; }
         public bool Before { get; set; }
-        public bool GapsExpanded { get; set; }
-        public bool CalibrationExpanded { get; set; }
-        public bool ShowMissing { get; set; } = true;
         public string? Status { get; set; }
         public string? RepairModelKey { get; set; }
         public CancellationTokenSource? Repair { get; set; }
@@ -146,8 +141,8 @@ public sealed partial class MainWindow
         var anchor = new SKPoint(pose.Anchor.X * draft.Source.Width, pose.Anchor.Y * draft.Source.Height);
         if (!camera.Before && draft.Ready)
             anchor = SceneCameraRenderer.ProjectAnchor(camera.Displayed ?? draft.Effect, draft.Settings.Target, camera.BackgroundDepthScale) ?? anchor;
-        canvas.ShowCameraEdit(pose, camera.Tool, anchor, camera.LineStart,
-            !camera.Before && camera.ShowMissing && !camera.DisplayedGesture && camera.RestoredEffect != (draft.Ready ? draft.Effect : null)
+        canvas.ShowCameraEdit(pose, camera.Tool, anchor,
+            !camera.Before && !camera.DisplayedGesture && camera.RestoredEffect != (draft.Ready ? draft.Effect : null)
                 ? camera.Frame?.Missing : null, draft.Source.Width, draft.Source.Height);
         if (sync) SyncCamera();
     }
@@ -181,7 +176,7 @@ public sealed partial class MainWindow
             camera.Replaced++;
         }
         var request = new CameraRenderRequest(camera.Draft.Effect, camera.Gesture, camera.Generation,
-            ++camera.Requested, Stopwatch.GetTimestamp(), canvas.DisplayProfile, camera.ShowMissing,
+            ++camera.Requested, Stopwatch.GetTimestamp(), canvas.DisplayProfile,
             new(TaskCreationOptions.RunContinuationsAsynchronously));
         camera.Pending = request;
         camera.LatestFrame = request.Done.Task;
@@ -321,7 +316,7 @@ public sealed partial class MainWindow
             SKBitmap? pinned = null;
             if (request.Gesture && (plan.CanDrawPinnedSeparately || image.Original))
             {
-                display = SceneCameraPlan.DisplayGesture(image, request.DisplayProfile, request.ShowMissing);
+                display = SceneCameraPlan.DisplayGesture(image, request.DisplayProfile, showMissing: true);
                 if (!image.Original) pinned = camera.PinnedDisplay;
             }
             else if (request.Gesture)
@@ -329,7 +324,7 @@ public sealed partial class MainWindow
                 var width = image.Image.Width;
                 display = Pixels.NewWorkingColor(width, image.Image.Height, ColorDepth.Eight, request.DisplayProfile);
                 DocumentRenderer.Render(plan.Presentation(image), display, display.Info.Rect, new RenderView(width / (float)effect.Width, SKPoint.Empty));
-                if (request.ShowMissing) SceneCameraPlan.MarkGestureCoverage(display, image);
+                SceneCameraPlan.MarkGestureCoverage(display, image);
             }
             else proxy = plan.Presentation(image);
             return new(image, proxy, display, pinned, settled.BackgroundDepthScale, Stopwatch.GetElapsedTime(request.Tick, prepare).TotalMilliseconds,
@@ -471,7 +466,6 @@ public sealed partial class MainWindow
     private void ChangeCameraTarget(CameraWorkspace camera, SceneCameraTarget target)
     {
         camera.Draft.Target(target);
-        camera.LineStart = null;
         UpdateCameraOverlay(camera);
     }
 
@@ -509,54 +503,17 @@ public sealed partial class MainWindow
     {
         camera.Tool = tool;
         if (tool is CameraCanvasTool.Move or CameraCanvasTool.Orbit) camera.OrbitMode = tool == CameraCanvasTool.Orbit;
-        camera.LineStart = null;
         camera.Before = tool is not (CameraCanvasTool.Move or CameraCanvasTool.Orbit);
         RefreshCameraPresentation();
     }
 
     private void SetCameraPoint(SKPoint normalized)
     {
-        if (VisibleCamera is not { } camera) return;
-        var target = camera.Draft.Settings.Target;
-        var pose = camera.Draft.Settings.For(target);
-        if (camera.Tool == CameraCanvasTool.Anchor)
-        {
-            camera.Draft.SetPose(target, pose with { Anchor = normalized });
-            ChooseCameraTool(camera, CameraCanvasTool.Orbit);
-            return;
-        }
-        if (camera.LineStart is not { } start)
-        {
-            camera.LineStart = normalized;
-            UpdateCameraOverlay(camera);
-            return;
-        }
-
-        var line = new SceneImageLine(start, normalized);
-        var cal = pose.Calibration;
-        cal = camera.Tool switch
-        {
-            CameraCanvasTool.Horizon => cal with { Horizon = line },
-            CameraCanvasTool.VanishFirstA => cal with { FirstA = line },
-            CameraCanvasTool.VanishFirstB => cal with { FirstB = line },
-            CameraCanvasTool.VanishSecondA => cal with { SecondA = line },
-            CameraCanvasTool.VanishSecondB => cal with { SecondB = line },
-            CameraCanvasTool.Measure => cal with { KnownSegment = line },
-            _ => cal,
-        };
-        camera.Draft.SetPose(target, pose with { Calibration = cal });
-        camera.LineStart = null;
-        UpdateCameraOverlay(camera);
-    }
-
-    private async Task PickCameraFill(CameraWorkspace camera)
-    {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = Locale.T("Fill from another photo"), AllowMultiple = false, FileTypeFilter = [ImageType]
-        });
-        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path || VisibleCamera != camera) return;
-        await ImportCameraFill(camera, path);
+        if (VisibleCamera is not { Tool: CameraCanvasTool.Anchor } camera) return;
+        var draft = camera.Draft;
+        var target = draft.Settings.Target;
+        draft.SetPose(target, draft.Settings.For(target) with { Anchor = normalized });
+        ChooseCameraTool(camera, CameraCanvasTool.Orbit);
     }
 
     internal Task<bool> ImportSceneCameraFill(string path) =>
@@ -575,31 +532,6 @@ public sealed partial class MainWindow
             return true;
         }
         catch (Exception error) { ShowProblem(error.Message); return false; }
-    }
-
-    private async Task ExportCameraMask(CameraWorkspace camera)
-    {
-        if (!camera.Draft.Ready) return;
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            Title = Locale.T("Export missing areas mask"), SuggestedFileName = "camera-missing-areas.png",
-            DefaultExtension = "png", FileTypeChoices = [new("PNG image") { Patterns = ["*.png"] }],
-        });
-        if (file?.TryGetLocalPath() is not { } path || VisibleCamera != camera || !camera.Draft.Ready) return;
-        var input = camera.Draft.Source.Clone();
-        input.SceneCamera = camera.Draft.Effect;
-        try
-        {
-            await Task.Run(() =>
-            {
-                using var mask = SceneCameraRenderer.ExportMissing(input);
-                using var encoded = mask.Encode(SKEncodedImageFormat.Png, 100) ?? throw new IOException("Could not encode the mask.");
-                using var output = File.Create(path);
-                encoded.SaveTo(output);
-            });
-            ShowNote("Exported the missing areas mask.");
-        }
-        catch (Exception error) { ShowProblem(error.Message); }
     }
 
     private void BuildCameraToolbar(StackPanel row, CameraWorkspace camera)
@@ -652,30 +584,6 @@ public sealed partial class MainWindow
             panel.Children.Add(field);
             fields.Add((field, read));
         }
-        (Button Header, TextBlock Title, StackPanel Body) Group(string key, string caption, bool opened, Action<bool> changed)
-        {
-            var panel = new StackPanel { Spacing = 6, Margin = new Thickness(0, 5, 0, 0), IsVisible = opened };
-            var title = SceneSection(caption);
-            title.Margin = new Thickness(0);
-            var glyph = Ui.Label(opened ? "−" : "+", Palette.Secondary, 14);
-            glyph.HorizontalAlignment = HorizontalAlignment.Right;
-            var header = new Button
-            {
-                Name = key, Padding = new Thickness(0), MinHeight = 23, MinWidth = 0,
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Content = ScenePair(title, glyph, "*,Auto"), Background = Brushes.Transparent
-            };
-            header.Classes.Add("flat");
-            header.Click += (_, _) =>
-            {
-                panel.IsVisible = !panel.IsVisible;
-                glyph.Text = panel.IsVisible ? "−" : "+";
-                changed(panel.IsVisible);
-            };
-            body.Children.Add(Ui.Column(0, header, panel));
-            return (header, title, panel);
-        }
-
         var sources = new List<CameraSource> { new(null, false, Locale.T("No separate object")) };
         if (draft.CanUseSelection) sources.Add(new(null, true, Locale.T("Selected pixels")));
         sources.AddRange(draft.CandidateLayers.Select(layer => new CameraSource(layer.Id, false, layer.Name)));
@@ -693,8 +601,6 @@ public sealed partial class MainWindow
         source.HorizontalAlignment = HorizontalAlignment.Stretch;
         var status = Ui.Label("", Palette.Secondary, 11);
         status.TextWrapping = TextWrapping.Wrap;
-        var estimate = Ui.Label("", Palette.Secondary, 11);
-        estimate.TextWrapping = TextWrapping.Wrap;
         var before = SceneComparison("CameraBefore", () => { camera.Before = !camera.Before; QueueCameraFrame(camera); });
         var planet = Button("Set anchor", "CameraAnchor", () => ChooseCameraTool(camera, CameraCanvasTool.Anchor));
         var move = Button("Shift camera", "CameraMoveMode", () => ChooseCameraTool(camera, CameraCanvasTool.Move));
@@ -723,7 +629,6 @@ public sealed partial class MainWindow
             camera.Status = null;
             camera.Tool = CameraCanvasTool.Orbit;
             camera.OrbitMode = true;
-            camera.LineStart = null;
             camera.Before = false;
             draft.Reset();
             DropCameraRequests(camera);
@@ -753,46 +658,8 @@ public sealed partial class MainWindow
             var desiredFocal = draft.Source.Width / (2 * MathF.Tan(n * MathF.PI / 360));
             return p with { Lens = p.Lens * desiredFocal / cameraProjection.DestinationFocal };
         }, .5, "0.0", "°");
-        var gapsGroup = Group("CameraGapsSection", "Edge gaps", camera.GapsExpanded, value => camera.GapsExpanded = value);
-        var calibrationGroup = Group("CameraCalibrationSection", "Camera calibration", camera.CalibrationExpanded, value => camera.CalibrationExpanded = value);
-        var calibration = calibrationGroup.Body;
-        calibration.Children.AddRange([Ui.Label(Locale.T("Object source")), source, estimate]);
-        var hint = Ui.Label(Locale.T("Mark two endpoints on the original image for each guide."), Palette.Secondary, 11);
-        hint.TextWrapping = TextWrapping.Wrap;
-        calibration.Children.Add(hint);
-        calibration.Children.Add(Button("Mark horizon", "CameraHorizon", () => ChooseCameraTool(camera, CameraCanvasTool.Horizon)));
-        calibration.Children.Add(Ui.Row(6, SceneSection("Direction 1"),
-            Button("Line A", "CameraFirstA", () => ChooseCameraTool(camera, CameraCanvasTool.VanishFirstA)),
-            Button("Line B", "CameraFirstB", () => ChooseCameraTool(camera, CameraCanvasTool.VanishFirstB))));
-        calibration.Children.Add(Ui.Row(6, SceneSection("Direction 2"),
-            Button("Line A", "CameraSecondA", () => ChooseCameraTool(camera, CameraCanvasTool.VanishSecondA)),
-            Button("Line B", "CameraSecondB", () => ChooseCameraTool(camera, CameraCanvasTool.VanishSecondB))));
-        calibration.Children.Add(Button("Mark known segment", "CameraMeasure", () => ChooseCameraTool(camera, CameraCanvasTool.Measure)));
-        AddSlider(calibration, "Known length · m", "CameraKnownMetres", .01, 100, p => p.Calibration.KnownMetres,
-            (p, n) => p with { Calibration = p.Calibration with { KnownMetres = n } }, .01, "0.00");
-        calibration.Children.Add(Button("Clear calibration", "CameraClearCalibration", () => ChangeCameraPose(Pose() with { Calibration = new() })));
-
-        var gaps = gapsGroup.Body;
-        var show = Ui.Check("Show missing areas on canvas", camera.ShowMissing, value =>
-        { camera.ShowMissing = value; UpdateCameraOverlay(camera); });
-        show.Name = "CameraShowMissing";
-        var reduce = Button("Reduce movement", "CameraReduce", () => ChangeCameraPose(Pose().Reduced()));
-        var saveMask = Button("Export mask", "CameraExportMask", () => _ = ExportCameraMask(camera));
-        gaps.Children.AddRange([SceneButtons(reduce, Button("Fill from photo", "CameraFill", () => _ = PickCameraFill(camera)), saveMask), show]);
-        if (draft.Fill != null)
-        {
-            void FillSlider(string name, double min, double max, float current, Action<float> set)
-            {
-                var slider = Ui.SliderField(name, current, min, max, value => { set((float)value); QueueCameraFrame(camera); });
-                slider.Width = double.NaN;
-                slider.HorizontalAlignment = HorizontalAlignment.Stretch;
-                gaps.Children.Add(slider);
-            }
-            FillSlider("Fill horizontal · %", -100, 100, draft.Settings.FillX * 100, n => draft.SetFillPlacement(n / 100, draft.Settings.FillY, draft.Settings.FillScale));
-            FillSlider("Fill vertical · %", -100, 100, draft.Settings.FillY * 100, n => draft.SetFillPlacement(draft.Settings.FillX, n / 100, draft.Settings.FillScale));
-            FillSlider("Fill scale · %", 30, 300, draft.Settings.FillScale * 100, n => draft.SetFillPlacement(draft.Settings.FillX, draft.Settings.FillY, n / 100));
-            gaps.Children.Add(Button("Remove fill photo", "CameraRemoveFill", () => { draft.SetFill(null); RebuildOptions(); QueueCameraFrame(camera); }));
-        }
+        if (sources.Count > 1)
+            body.Children.AddRange([Ui.Label(Locale.T("Object source")), source]);
 
         var (repair, syncRepair) = BuildCameraRepair(camera);
         var repairStatus = Ui.Label("", Palette.Secondary, 11);
@@ -807,7 +674,7 @@ public sealed partial class MainWindow
             source.SelectedIndex = sources.FindIndex(item => item.Id == draft.Settings.SubjectLayer && item.Selection == draft.Settings.SelectedPixels);
             foreach (var (field, read) in fields) field.Value = read(pose);
             syncing = false;
-            planet.IsEnabled = saveMask.IsEnabled = draft.Ready;
+            planet.IsEnabled = draft.Ready;
             planet.Classes.Set("accent", camera.Tool == CameraCanvasTool.Anchor);
             SelectSceneButton(keep, pose.KeepSize);
             SelectSceneButton(move, !camera.OrbitMode);
@@ -826,21 +693,10 @@ public sealed partial class MainWindow
                 : camera.Repair != null ? "Restoring viewpoint…"
                 : rendering ? "Updating preview…" : "");
             status.IsVisible = status.Text.Length > 0;
-            var projection = Projection();
-            gapsGroup.Title.Text = camera.Frame == null ? SceneLabel("Edge gaps") :
-                $"{SceneLabel("Edge gaps")} ({camera.Frame.MissingFraction:P1})";
-            calibrationGroup.Title.Text = projection == null ? SceneLabel("Camera calibration") :
-                $"{SceneLabel("Camera calibration")} ({projection.SourceAngle:0.0}°)";
-            Avalonia.Automation.AutomationProperties.SetName(gapsGroup.Header, gapsGroup.Title.Text);
-            Avalonia.Automation.AutomationProperties.SetName(calibrationGroup.Header, calibrationGroup.Title.Text);
             repairStatus.Text = Locale.T(camera.RestoredEffect == (draft.Ready ? draft.Effect : null) ? camera.RepairStatus ?? "" : "");
             repairStatus.IsVisible = repairStatus.Text.Length > 0;
             apply.IsEnabled = CanApplyCamera(camera) && camera.Repair == null;
             syncRepair();
-            estimate.Text = projection == null ? "" : string.Format(Locale.T(projection.UsedLinesForFocal
-                ? "Source · {0:0.0}° from guides" : "Estimated source · {0:0.0}° horizontal"), projection.SourceAngle);
-            if (projection?.MetresPerDepth is { } units)
-                estimate.Text += "\n" + string.Format(Locale.T("Anchor depth from known size · {0:0.00} m"), units * projection.AnchorDepth);
         };
         syncCameraProperties();
     }

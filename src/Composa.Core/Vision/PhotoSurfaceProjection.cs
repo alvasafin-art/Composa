@@ -15,16 +15,25 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
     private const int Mid = PhotoSurfaceMesh.Center;
 
     public PhotoSurfaceMesh? Fit(SKPoint documentPoint, float imageWidth, float aspect, PhotoSurfaceMesh? previous,
-        byte[]? photoPlanes = null, bool orientFromPhoto = true)
+        byte[]? photoPlanes = null, bool orientFromPhoto = true) =>
+        Fit(documentPoint, imageWidth, aspect, previous, photoPlanes, orientFromPhoto, allowReducedPlacement: previous == null);
+
+    internal PhotoSurfaceMesh? Fit(SKPoint documentPoint, float imageWidth, float aspect, PhotoSurfaceMesh? previous,
+        byte[]? photoPlanes, bool orientFromPhoto, bool allowReducedPlacement)
     {
         if (!toDocument.TryInvert(out var inverse)) return null;
         var center = inverse.MapPoint(documentPoint);
-        if (!Measure(center, out var origin, out var normal)) return null;
+        if (!Measure(center, out var origin, out var normal))
+            return allowReducedPlacement && MeasureNearby(center, out origin, out normal)
+                ? LocalPatch(toDocument.MapPoint(Screen(origin)), inverse, origin, normal, imageWidth, aspect, previous) : null;
+
+        PhotoSurfaceMesh? Fallback() => allowReducedPlacement
+            ? LocalPatch(documentPoint, inverse, origin, normal, imageWidth, aspect, previous) : null;
         var h = Normalize(ViewX - normal * Vector3.Dot(normal, ViewX));
-        if (h == Vector3.Zero) return null;
+        if (h == Vector3.Zero) return Fallback();
         var nearPixel = Screen(origin + h * origin.Z * .025f);
         var axis = nearPixel - center;
-        if (axis.Length < .55f) return null;
+        if (axis.Length < .55f) return Fallback();
         var horizontalAngle = MathF.Atan2(axis.Y, axis.X);
         var derivative = axis.Length / (origin.Z * .025f);
         var width = previous?.WorldWidth ?? imageWidth / derivative;
@@ -50,7 +59,7 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         // Lift an image direction onto the estimated tangent plane. The second
         // axis stays orthogonal in 3D even when the projected axes are skewed.
         h = Lift(horizontalAngle + (previous?.ManualAngle is null or 0 ? roll : 0));
-        if (h == Vector3.Zero) return null;
+        if (h == Vector3.Zero) return Fallback();
         vertical = Down(normal, h);
         var downStep = Screen(origin + vertical * origin.Z * .025f) - center;
         var physicalVertical = MathF.Atan2(downStep.Y, downStep.X);
@@ -84,21 +93,36 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
             (ReceiverFromOutline(center, photoPlanes)?.At(center, map, origin, normal) ??
              CylindricalWall(center, origin, normal, photoPlanes)) is { } calibrated &&
             !HasConcentratedTurn(center, origin, calibrated.Axis, Math.Max(imageWidth, width * derivative) * .65f) &&
-            ProjectRoundSurface(calibrated, documentPoint, origin.Z, width, height, manualScale, manualAngle,
-                previous?.ReferenceDepthRatio ?? 0) is { } fittedReceiver)
+            ProjectRound(calibrated) is { } fittedReceiver)
             return fittedReceiver;
         var crease = false;
         var faces = !planar ? FitFaces(documentPoint, center, origin, normal, h, vertical, width, height,
             roll, width * derivative, photoPlanes, previous == null, imageWidth, out crease) : null;
         if (faces != null && (crease || faces.Atlas?.FaceCount > 2))
             return FaceSettings(faces);
-        var rounded = FitRoundSurface(center, origin, normal, imageWidth > 0 ? imageWidth : width * derivative / manualScale, photoPlanes);
+        var support = imageWidth > 0 ? imageWidth : width * derivative / manualScale;
+        var rounded = FitRoundSurface(center, origin, normal, support, photoPlanes);
+        if (rounded == null && allowReducedPlacement)
+            rounded = FitRoundSurface(center, origin, normal, support, photoPlanes, local: true);
         if (faces != null && (rounded == null || rounded.Value.Sphere))
             return FaceSettings(faces);
         if (rounded is { } surface &&
-            ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, previous?.ReferenceDepthRatio ?? 0) is { } projected)
+            ProjectRound(surface) is { } projected)
             return projected;
         if (faces != null) return FaceSettings(faces);
+
+        PhotoSurfaceMesh? ProjectRound(RoundSurface surface)
+        {
+            var ratio = previous?.ReferenceDepthRatio ?? 0;
+            var result = ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, ratio);
+            if (result != null || !allowReducedPlacement) return result;
+            // Reduce the footprint on the same receiver when a silhouette or
+            // an occluder leaves too little of an oversized chart visible.
+            foreach (var scale in new[] { .65f, .42f, .28f })
+                if (ProjectRoundSurface(surface, documentPoint, origin.Z, width * scale, height * scale,
+                    manualScale, manualAngle, ratio) is { } compact) return compact;
+            return null;
+        }
 
         PhotoSurfaceMesh FaceSettings(PhotoSurfaceMesh mesh) =>
             mesh with { VerticalCorrection = verticalCorrection, ManualScale = manualScale, ManualAngle = manualAngle };
@@ -151,7 +175,7 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
                 var i = y * Side + x;
                 var planarPoint = origin + h * ((x - Mid) * deltaX) + vertical * ((y - Mid) * deltaY);
                 var world = planar ? planarPoint : Vector3.Lerp(planarPoint, chart[i].Position, curvature);
-                if (!float.IsFinite(world.Z) || world.Z <= 0) return null;
+                if (!float.IsFinite(world.Z) || world.Z <= 0) return Fallback();
                 var pixel = Screen(world);
                 positions[i] = toDocument.MapPoint(pixel);
                 alpha[i] = Visibility(pixel, world, planar ? normal : chart[i].Normal);
@@ -160,10 +184,98 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         }
         if (photoPlanes != null && curvature > .8f && manualAngle == 0 && Oscillates(chart))
             RegisterMaterialRow(positions, chart, alpha, photoPlanes, inverse);
-        if (visible < positions.Length * .26f) return null;
-        if (!planar && !Unfold(positions, chart, alpha, inverse)) return null;
+        if (visible < positions.Length * .26f || !(planar
+            ? new MockupQuad(positions[0], positions[Side - 1], positions[^1], positions[^Side]).IsValid
+            : Unfold(positions, chart, alpha, inverse))) return Fallback();
         return new(documentPoint, width, height, roll, planar, positions, alpha,
             VerticalCorrection: verticalCorrection, ManualScale: manualScale, ManualAngle: manualAngle, VisibilityVersion: 1);
+    }
+
+    private PhotoSurfaceMesh? LocalPatch(SKPoint anchor, SKMatrix inverse, Vector3 origin, Vector3 normal,
+        float imageWidth, float aspect, PhotoSurfaceMesh? previous)
+    {
+        var view = Normalize(origin);
+        if (Vector3.Dot(normal, view) > 0) normal = -normal;
+        // Near a silhouette the exact tangent can project to a line.
+        if (Vector3.Dot(normal, view) > -.30f) normal = Normalize(normal - view * .45f);
+        var h = Normalize(ViewX - normal * normal.X);
+        var v = Down(normal, h);
+        var angle = previous?.ManualAngle ?? 0;
+        var rotation = Quaternion.CreateFromAxisAngle(normal, -angle * MathF.PI / 180);
+        h = Vector3.Transform(h, rotation);
+        v = Vector3.Transform(v, rotation);
+        var width = Math.Clamp(imageWidth * .42f, 12, 42) * origin.Z / map.Focal;
+        var height = width / Math.Clamp(aspect, .16f, 7f);
+        var scale = previous?.ManualScale ?? 1;
+        var curvature = Curvature(origin, normal, h, v, width, height);
+        if (curvature > .002f && Build(curved: true) is { } fitted) return fitted;
+        return Build(curved: false);
+
+        PhotoSurfaceMesh? Build(bool curved)
+        {
+            var points = new SKPoint[Side * Side];
+            var alpha = new byte[points.Length];
+            var chart = new SurfacePoint[points.Length];
+            var dx = width / (Side - 1);
+            var dy = height / (Side - 1);
+            if (curved) TraceSurface(chart, new(origin, normal), h, v, dx, dy);
+            for (var y = 0; y < Side; y++)
+            for (var x = 0; x < Side; x++)
+            {
+                var i = y * Side + x;
+                var plane = origin + h * ((x - Mid) * dx) + v * ((y - Mid) * dy);
+                var point = curved ? Vector3.Lerp(plane, chart[i].Position, curvature) : plane;
+                if (!(point.Z > 0 && float.IsFinite(point.Z))) return null;
+                var pixel = Screen(point);
+                points[i] = toDocument.MapPoint(pixel);
+                alpha[i] = Visibility(pixel, point, curved ? chart[i].Normal : normal);
+            }
+            var mesh = new PhotoSurfaceMesh(anchor, width, height, 0, !curved, points, alpha,
+                ManualScale: scale, ManualAngle: angle, VisibilityVersion: 1);
+            if (!mesh.Corners.IsValid || curved && !Unfold(points, chart, alpha, inverse)) return null;
+            // When the click lies in a tiny depth hole, neighbouring samples establish
+            // the receiver. Visibility still clips real obstructions across the patch.
+            if (alpha.Any(a => a > 100)) return mesh;
+            if (curved) return null;
+            alpha[Mid * Side + Mid] = 255;
+            return mesh;
+        }
+    }
+
+    private bool MeasureNearby(SKPoint pixel, out Vector3 point, out Vector3 normal)
+    {
+        point = normal = default;
+        if (!(pixel.X >= 0 && pixel.Y >= 0 && pixel.X < map.Width && pixel.Y < map.Height)) return false;
+        var cx = (int)pixel.X;
+        var cy = (int)pixel.Y;
+        var limit = 4.5f * 4.5f;
+        var nearest = limit;
+        var depthDistance = limit;
+        var nearestDepth = 0f;
+        var depthPixel = pixel;
+        for (var y = Math.Max(0, cy - 4); y <= Math.Min(map.Height - 1, cy + 4); y++)
+        for (var x = Math.Max(0, cx - 4); x <= Math.Min(map.Width - 1, cx + 4); x++)
+        {
+            var sample = new SKPoint(x + .5f, y + .5f);
+            var distance = (sample - pixel).LengthSquared;
+            var depth = map.Depth[y * map.Width + x];
+            if (!(depth > 0 && float.IsFinite(depth)) || distance >= limit) continue;
+            if (distance < depthDistance)
+            {
+                depthDistance = distance;
+                nearestDepth = depth;
+                depthPixel = sample;
+            }
+            if (distance >= nearest || !Measure(sample, out var measured, out var n)) continue;
+            nearest = distance;
+            normal = n;
+            point = measured;
+        }
+        if (point.Z > 0) return true;
+        if (nearestDepth <= 0) return false;
+        point = Ray(depthPixel) * nearestDepth;
+        normal = -Vector3.UnitZ;
+        return true;
     }
 
     private void TraceSurface(SurfacePoint[] chart, SurfacePoint anchor, Vector3 h, Vector3 v, float dx, float dy)
@@ -424,7 +536,7 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         var reference = map.Depth[source];
         if (!(reference > 0 && float.IsFinite(reference))) return false;
         var n = Normal(source);
-        if (n.LengthSquared() < .3f) return false;
+        if (!(n.LengthSquared() is >= .3f and < 4)) return false;
         float depth = 0, mass = 0;
         for (var y = Math.Max(0, cy - 2); y <= Math.Min(map.Height - 1, cy + 2); y++)
             for (var x = Math.Max(0, cx - 2); x <= Math.Min(map.Width - 1, cx + 2); x++)
