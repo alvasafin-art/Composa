@@ -356,8 +356,18 @@ internal sealed partial class PhotoSurfaceProjection
         return edges.Count >= spokes * .9f ? edges : null;
     }
 
+    internal static (bool AlongWidth, float BaseAngle) CylinderArtworkFrame(SKPoint screenAxis, bool? previousAlongWidth)
+    {
+        // A cylinder axis has no intrinsic sign. In the image, orient the generator
+        // toward the right edge for U or toward the bottom edge for V.
+        var alongWidth = previousAlongWidth ?? MathF.Abs(screenAxis.X) > MathF.Abs(screenAxis.Y);
+        var baseAngle = alongWidth ? MathF.CopySign(MathF.PI / 2, screenAxis.X) : screenAxis.Y < 0 ? MathF.PI : 0;
+        return (alongWidth, baseAngle);
+    }
+
     private PhotoSurfaceMesh? ProjectRoundSurface(RoundSurface surface, SKPoint anchor, float measuredDepth,
-        float width, float height, float manualScale, float manualAngle, float referenceDepthRatio, float initialSpan)
+        float width, float height, float manualScale, float manualAngle, float referenceDepthRatio, float initialSpan,
+        bool? cylinderAlongArtworkWidth)
     {
         var axis = surface.Axis;
         var normal = surface.AnchorNormal;
@@ -377,19 +387,23 @@ internal sealed partial class PhotoSurfaceProjection
         var baseLatitude = MathF.Asin(Math.Clamp(axialNormal, -1, 1));
         var originOfRadius = origin - radius * (surface.Sphere ? normal : radial);
         var angle = manualAngle * MathF.PI / 180;
-        // Keep the artwork's horizontal axis on the generator of a sideways cylinder.
-        // Under perspective, use the screen direction of the generator at the anchor.
-        var screenAxis = Project(origin + axis * (origin.Z * .025f)) - Project(origin);
-        if (!surface.Sphere && MathF.Abs(screenAxis.X) > MathF.Abs(screenAxis.Y))
-            angle += MathF.CopySign(MathF.PI / 2, screenAxis.X);
+        var alongAxis = surface.Sphere
+            ? axis * MathF.Cos(baseLatitude) - radial * MathF.Sin(baseLatitude)
+            : (axis + radial * surface.Slope) / MathF.Sqrt(1 + surface.Slope * surface.Slope);
+        bool? alongWidth = null;
+        if (!surface.Sphere)
+        {
+            // Project the local generator, including the taper, at this anchor.
+            var screenAxis = Project(origin + alongAxis * (origin.Z * .005f)) -
+                Project(origin - alongAxis * (origin.Z * .005f));
+            var frame = CylinderArtworkFrame(screenAxis, cylinderAlongArtworkWidth);
+            alongWidth = frame.AlongWidth;
+            angle += frame.BaseAngle;
+        }
         var (sin, cos) = MathF.SinCos(angle);
         if (initialSpan > 0 && origin.Z > 0)
         {
-            // Size the artwork in the fitted receiver's actual U direction. The depth
-            // tangent used before classifying the receiver can be strongly foreshortened.
-            var alongAxis = surface.Sphere
-                ? axis * MathF.Cos(baseLatitude) - radial * MathF.Sin(baseLatitude)
-                : (axis + radial * surface.Slope) / MathF.Sqrt(1 + surface.Slope * surface.Slope);
+            // Size along the artwork's actual U direction on the fitted receiver.
             var tangent = east * cos + alongAxis * sin;
             var step = tangent * (origin.Z * .005f);
             var projected = (Project(origin + step) - Project(origin - step)).Length;
@@ -510,7 +524,7 @@ internal sealed partial class PhotoSurfaceProjection
         }
         var mesh = new PhotoSurfaceMesh(anchor, width, height, 0, false, locations, coverage, atlas,
             ManualScale: manualScale, ManualAngle: manualAngle, VisibilityVersion: 2)
-        { ReferenceDepthRatio = depthRatio };
+        { ReferenceDepthRatio = depthRatio, CylinderAlongArtworkWidth = alongWidth };
         return mesh.Corners.IsValid && mesh.IsValid ? mesh : null;
 
         SKPoint Project(Vector3 p) => new(map.Width * .5f + focal * p.X / p.Z, map.Height * .5f + focal * p.Y / p.Z);

@@ -13,6 +13,9 @@ public sealed record PhotoSurfaceMesh(SKPoint Anchor, float WorldWidth, float Wo
     // Zero indicates that the dimensions are still in the original depth camera.
     public float ReferenceDepthRatio { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CylinderAlongArtworkWidth { get; init; }
+
     public const float MinScale = .25f;
     public const float MaxScale = 6;
     public const int Side = 17;

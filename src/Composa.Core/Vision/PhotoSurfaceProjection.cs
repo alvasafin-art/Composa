@@ -19,7 +19,7 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         Fit(documentPoint, imageWidth, aspect, previous, photoPlanes, orientFromPhoto, allowReducedPlacement: previous == null);
 
     internal PhotoSurfaceMesh? Fit(SKPoint documentPoint, float imageWidth, float aspect, PhotoSurfaceMesh? previous,
-        byte[]? photoPlanes, bool orientFromPhoto, bool allowReducedPlacement)
+        byte[]? photoPlanes, bool orientFromPhoto, bool allowReducedPlacement, bool? cylinderAlongArtworkWidth = null)
     {
         if (!toDocument.TryInvert(out var inverse)) return null;
         var center = inverse.MapPoint(documentPoint);
@@ -115,13 +115,15 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         {
             var ratio = previous?.ReferenceDepthRatio ?? 0;
             var initialSpan = previous == null && map.ModelSha256 == PanoramaExperiment.ModelSha256 ? imageWidth : 0;
-            var result = ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, ratio, initialSpan);
+            var alongWidth = previous?.CylinderAlongArtworkWidth ?? cylinderAlongArtworkWidth;
+            var result = ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, ratio,
+                initialSpan, alongWidth);
             if (result != null || !allowReducedPlacement) return result;
             // Reduce the footprint on the same receiver when a silhouette or
             // an occluder leaves too little of an oversized chart visible.
             foreach (var scale in new[] { .65f, .42f, .28f })
                 if (ProjectRoundSurface(surface, documentPoint, origin.Z, width * scale, height * scale,
-                    manualScale, manualAngle, ratio, initialSpan * scale) is { } compact) return compact;
+                    manualScale, manualAngle, ratio, initialSpan * scale, alongWidth) is { } compact) return compact;
             return null;
         }
 

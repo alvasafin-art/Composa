@@ -312,7 +312,8 @@ public sealed class SmartMockupDraft
                 var measured = (corners.Max(p => p.X) - corners.Min(p => p.X)) * map.Width / photo.Width;
                 if (measured <= width * 1.05f) break;
                 requested *= width / measured;
-                var smaller = projection.Fit(point, requested, aspect, null, guide, orientFromPhoto, allowReducedPlacement);
+                var smaller = projection.Fit(point, requested, aspect, null, guide, orientFromPhoto, allowReducedPlacement,
+                    fitted.CylinderAlongArtworkWidth);
                 if (smaller == null || !smaller.Corners.IsValid) break;
                 fitted = smaller;
             }
