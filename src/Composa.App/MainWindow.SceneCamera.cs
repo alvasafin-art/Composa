@@ -386,8 +386,8 @@ public sealed partial class MainWindow
         catch (Exception error)
         {
             if (camera.Analysis == cancellation)
-                camera.Status = MockupDepthAnalyzer.IsAvailable ? "Could not analyze the current depth source."
-                    : "The selected depth model is unavailable. Existing project maps remain editable.";
+                camera.Status = error is PanoramaRuntimeException ? error.Message :
+                    DepthModelProblem ?? "Could not analyze the current depth source.";
             System.Diagnostics.Trace.TraceWarning("Camera analysis failed: {0}", error);
             return false;
         }
@@ -403,7 +403,7 @@ public sealed partial class MainWindow
         if (candidates.Length != 0)
         {
             var stamp = await input.Fingerprint(token);
-            if (candidates.FirstOrDefault(stamp.Matches) is { } map) return map;
+            if (candidates.FirstOrDefault(map => MockupDepthAnalyzer.UsesSelectedModel(map) && stamp.Matches(map)) is { } map) return map;
         }
         return await input.Analyze(MockupDepthAnalyzer, token);
     }

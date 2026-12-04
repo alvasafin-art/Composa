@@ -4,6 +4,12 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.30] - 2026-12-05
+
+- Download and select a depth model in one step, and reuse verified MoGe-3 weights already installed in ComfyUI.
+- Find more local ComfyUI installations and explain missing or incompatible runtime dependencies.
+- Use the selected depth model for new analyses even when the photo already has a saved map from the other model.
+
 ## [1.3.0-preview.4.studio.17.29] - 2026-12-05
 
 - Keep Smart Mockup artwork oriented correctly on tilted cylinders during placement, move and resize.
