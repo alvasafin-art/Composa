@@ -103,7 +103,12 @@ public sealed partial class MainWindow
             var old = document.AllLayers().Select(layer => layer.SceneDepth?.Registration.SourceLayer == null ? layer.SceneDepth?.Map : null)
                 .Concat(document.AllLayers().Select(layer => layer.SceneModel?.Map)).Append(document.SceneCamera?.Map).OfType<MoGeMap>().Distinct().ToArray();
             var stamp = old.Length == 0 ? null : await input.Fingerprint(job.Token);
-            var map = old.FirstOrDefault(item => stamp?.Matches(item) == true) ?? await input.Analyze(MockupDepthAnalyzer, job.Token);
+            var map = old.FirstOrDefault(item => MockupDepthAnalyzer.UsesSelectedModel(item) && stamp?.Matches(item) == true);
+            if (map == null)
+            {
+                if (DepthModelProblem is { } problem) { workspace.Status = problem; return false; }
+                map = await input.Analyze(MockupDepthAnalyzer, job.Token);
+            }
             if (workspace.Analysis != job || VisibleSceneModel != workspace || !workspace.Draft.Adopt(input, map)) return false;
             workspace.Status = null;
             RefreshSceneModel();

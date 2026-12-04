@@ -2600,3 +2600,14 @@ Download MoGe-3 in Settings → Models → Built-in models.	Скачайте MoG
 Set the ComfyUI folder and its Python executable in Settings → Models → Built-in models.	Укажите папку ComfyUI и её файл Python в разделе «Настройки → Модели → Встроенные модели».
 The selected depth model is unavailable. Existing project maps remain editable.	Выбранная модель глубины недоступна. Карты сохранённых проектов можно редактировать.
 The selected depth model is unavailable. Adjust the four corners by hand.	Выбранная модель глубины недоступна. Установите четыре угла вручную.
+Selected · Installed	Выбрана и установлена
+Download and use	Скачать и выбрать
+Use model	Выбрать модель
+Download MoGe-2 in Settings → Models → Built-in models.	Скачайте MoGe-2 в разделе «Настройки → Модели → Встроенные модели».
+MoGe-2 needs an available ONNX Runtime.	Для MoGe-2 нужна работающая среда ONNX Runtime.
+The MoGe-3 weights failed verification. Reinstall them in Settings → Models → Built-in models.	Проверка файла MoGe-3 не прошла. Переустановите модель в разделе «Настройки → Модели → Встроенные модели».
+Composa could not start ComfyUI’s Python. Check the Python executable in Settings.	Composa не смогла запустить Python для ComfyUI. Проверьте путь к исполняемому файлу в настройках.
+The configured Python is missing ComfyUI dependencies. Use the Python executable that starts ComfyUI.	В выбранной среде Python отсутствуют зависимости. Укажите исполняемый файл Python, которым запускается ComfyUI.
+This ComfyUI installation cannot load MoGe-3. Update ComfyUI or select a newer installation.	Эта версия ComfyUI не поддерживает MoGe-3. Обновите ComfyUI или выберите новую установку.
+MoGe-3 ran out of GPU memory. Finish other GPU jobs and try again.	Для MoGe-3 не хватило видеопамяти. Дождитесь завершения других задач на GPU и попробуйте снова.
+The local depth or camera process failed. Check the ComfyUI runtime in Settings.	Локальная обработка глубины или камеры завершилась с ошибкой. Проверьте среду ComfyUI в настройках.

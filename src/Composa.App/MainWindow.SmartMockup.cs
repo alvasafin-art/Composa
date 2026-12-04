@@ -32,6 +32,7 @@ public sealed partial class MainWindow
 
     private readonly Dictionary<EditorSession, MockupWorkspace> mockups = [];
     private MoGeDepth? depthModel;
+    private string? DepthModelProblem => PanoramaSetup.DepthProblem(MockupDepthAnalyzer.SelectedVersion, MockupDepthAnalyzer.Availability);
     internal MainWindow(MoGeDepth analyzer) : this() => depthModel = analyzer;
     internal MoGeDepth MockupDepthAnalyzer => depthModel ??= new MoGeDepth(Path.Combine(AppPaths.Cache, "scene-depth"),
         () => settings.DepthModel, () => PanoramaSetup.Runtime(settings));
@@ -269,9 +270,9 @@ public sealed partial class MainWindow
         if (VisibleMockup is not { } state || !state.Draft.IsCurrent ||
             state.Draft.Parent.Document.Find(state.Draft.Current.Receiver) is not { Pixels: { } photo } receiver ||
             !receiver.Matrix.TryInvert(out var inverse)) return false;
-        if (!MockupDepthAnalyzer.IsAvailable && !(refreshCoverage && state.Draft.Current.Geometry != null))
+        if (DepthModelProblem is { } problem && !(refreshCoverage && state.Draft.Current.Geometry != null))
         {
-            state.Status = "The selected depth model is unavailable. Adjust the four corners by hand.";
+            state.Status = problem;
             syncMockupProperties?.Invoke();
             return false;
         }
@@ -339,7 +340,8 @@ public sealed partial class MainWindow
         {
             if (state.Analysis == cancellation)
             {
-                state.Status = "Could not analyze the photo. Adjust the four corners by hand.";
+                state.Status = error is PanoramaRuntimeException ? error.Message :
+                    DepthModelProblem ?? "Could not analyze the photo. Adjust the four corners by hand.";
                 System.Diagnostics.Trace.TraceWarning("Smart Mockup depth analysis failed: {0}", error);
             }
             return false;
@@ -554,7 +556,7 @@ public sealed partial class MainWindow
             var manual = state.Tool != MockupTool.PhotoSurface && draft.SurfaceKind != MockupSurfaceKind.PhotoSurface;
             var surface = manual ? draft.SurfaceKind : MockupSurfaceKind.PhotoSurface;
             for (var index = 0; index < buttons.Length; index++) SelectSceneButton(buttons[index], choices[index].Kind == surface);
-            buttons[0].IsEnabled = MockupDepthAnalyzer.IsAvailable || surface == MockupSurfaceKind.PhotoSurface;
+            Locale.Tip(buttons[0], DepthModelProblem ?? "Auto");
             choose.IsVisible = draft.Current.Content == null;
             size.IsEnabled = angle.IsEnabled = !(!manual && shape?.Photo == null) && draft.Current.Content != null;
             size.Value = (shape?.Photo?.ManualScale ?? draft.Current.ManualScale) * 100;

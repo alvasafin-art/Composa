@@ -7,14 +7,36 @@ using SkiaSharp;
 
 namespace Composa.Vision;
 
-public sealed record PanoramaRuntime(string? Python, string? ComfyRoot)
+public sealed record PanoramaRuntime(string? Python, string? ComfyRoot, string? ModelBase = null)
 {
     public bool IsAvailable => File.Exists(Python) && Directory.Exists(ComfyRoot) &&
         File.Exists(Path.Combine(ComfyRoot!, "comfy_api", "latest", "__init__.py"));
 
+    public bool SupportsMoGe3 => IsAvailable &&
+        File.Exists(Path.Combine(ComfyRoot!, "comfy", "ldm", "moge", "model.py")) &&
+        File.Exists(Path.Combine(ComfyRoot!, "comfy_extras", "nodes_moge.py"));
+
+    public IEnumerable<string> GeometryModelDirectories()
+    {
+        var parent = ComfyRoot == null ? null : Path.GetDirectoryName(ComfyRoot);
+        if (ComfyRoot != null) yield return Path.Combine(ComfyRoot, "models", "geometry_estimation");
+        if (parent != null) yield return Path.Combine(parent, "models", "geometry_estimation");
+        if (ModelBase != null)
+        {
+            yield return Path.Combine(ModelBase, "models", "geometry_estimation");
+            yield return Path.Combine(ModelBase, "ComfyUI-Shared", "models", "geometry_estimation");
+        }
+    }
+
     public static PanoramaRuntime FromEnvironment() => new(
         Environment.GetEnvironmentVariable("COMPOSA_EXPERIMENT_PYTHON"),
         Environment.GetEnvironmentVariable("COMPOSA_EXPERIMENT_COMFY_ROOT"));
+}
+
+public sealed class PanoramaRuntimeException(string userMessage, string details) : InvalidOperationException(userMessage)
+{
+    public string Details { get; } = details;
+    public override string ToString() => base.ToString() + Environment.NewLine + Details;
 }
 
 public static class PanoramaExperiment
@@ -31,12 +53,31 @@ public static class PanoramaExperiment
 
     public static bool DepthEnabled => !string.IsNullOrWhiteSpace(WeightOverride);
 
+    public static string? FindWeights(PanoramaRuntime runtime)
+    {
+        var model = MoGeDepth.MoGe3LocalModel;
+        if (DepthEnabled) return model.HasExpectedSize(WeightOverride!) ? WeightOverride : null;
+        if (model.IsInstalled) return model.Path;
+        return runtime.GeometryModelDirectories().Select(directory => Path.Combine(directory, model.File))
+            .FirstOrDefault(model.HasExpectedSize);
+    }
+
+    public static bool HasVerifiedWeights(PanoramaRuntime runtime)
+    {
+        try { VerifyWeights(runtime, CancellationToken.None); return true; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or PanoramaRuntimeException)
+        {
+            return false;
+        }
+    }
+
     public static SKBitmap Shoot(SKBitmap original, MoGeMap depth, SceneCameraSettings settings, CancellationToken cancellation, PanoramaRuntime? runtime = null)
     {
         if (!settings.Subject.IsIdentity || !settings.Background.IsIdentity)
             throw new InvalidOperationException("Panorama Studio requires one camera for the whole scene.");
-        var useMoGe3 = depth.ModelSha256 == ModelSha256 && (DepthEnabled || MoGeDepth.MoGe3LocalModel.IsInstalled);
-        var weights = useMoGe3 ? VerifyWeights(cancellation) : null;
+        var local = runtime ?? PanoramaRuntime.FromEnvironment();
+        var useMoGe3 = depth.ModelSha256 == ModelSha256 && FindWeights(local) != null;
+        var weights = useMoGe3 ? VerifyWeights(local, cancellation) : null;
         if (!Directory.Exists(Upstream)) throw new DirectoryNotFoundException("Set the Panorama Stickers checkout path.");
         var projection = new SceneCameraProjection(depth, original.Width, original.Height, settings.Scene);
         var (position, rotation) = projection.PhysicalCamera();
@@ -67,7 +108,7 @@ public static class PanoramaExperiment
             }
             arguments.AddRange(["--map", map]);
         }
-        Run(arguments, runtime ?? PanoramaRuntime.FromEnvironment(), cancellation);
+        Run(arguments, local, cancellation);
         return SKBitmap.Decode(destination) ?? throw new InvalidDataException("Panorama Studio returned an invalid frame.");
     }
 
@@ -81,10 +122,10 @@ public static class PanoramaExperiment
         return ReadDepth(destination, width, height);
     }
 
-    internal static string VerifyWeights(CancellationToken cancellation)
+    internal static string VerifyWeights(PanoramaRuntime runtime, CancellationToken cancellation)
     {
-        var path = WeightOverride ?? MoGeDepth.MoGe3LocalModel.Path;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        var path = FindWeights(runtime);
+        if (path == null)
             throw new FileNotFoundException("Download MoGe-3 in Settings → Models → Built-in models.", path);
         var file = new FileInfo(path);
         var identity = (file.FullName, file.Length, file.LastWriteTimeUtc);
@@ -95,7 +136,7 @@ public static class PanoramaExperiment
             using var stream = file.OpenRead();
             var hash = SHA256.HashDataAsync(stream, cancellation).AsTask().GetAwaiter().GetResult();
             if (Convert.ToHexStringLower(hash) != ModelSha256)
-                throw new InvalidDataException("Expected the verified moge_3_vitl_fp16.safetensors checkpoint.");
+                throw new PanoramaRuntimeException("The MoGe-3 weights failed verification. Reinstall them in Settings → Models → Built-in models.", file.FullName);
             verifiedWeights = identity;
         }
         return file.FullName;
@@ -128,7 +169,8 @@ public static class PanoramaExperiment
     {
         cancellation.ThrowIfCancellationRequested();
         if (!runtime.IsAvailable || !File.Exists(Bridge))
-            throw new InvalidOperationException("Set the ComfyUI folder and its Python executable in Settings → Models → Built-in models.");
+            throw new PanoramaRuntimeException("Set the ComfyUI folder and its Python executable in Settings → Models → Built-in models.",
+                $"Python: {runtime.Python}, ComfyUI: {runtime.ComfyRoot}, bridge: {File.Exists(Bridge)}");
         var launch = new ProcessStartInfo(runtime.Python!)
         {
             UseShellExecute = false, CreateNoWindow = true,
@@ -139,7 +181,16 @@ public static class PanoramaExperiment
         foreach (var argument in arguments) launch.ArgumentList.Add(argument);
         launch.Environment["PYTHONUTF8"] = "1";
         launch.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
-        using var process = Process.Start(launch) ?? throw new InvalidOperationException("Cannot start the experimental bridge.");
+        using var process = StartBridge();
+
+        Process StartBridge()
+        {
+            try { return Process.Start(launch) ?? throw new InvalidOperationException("No Python process was started."); }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                throw new PanoramaRuntimeException("Composa could not start ComfyUI’s Python. Check the Python executable in Settings.", error.Message);
+            }
+        }
         var error = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEndAsync();
         using var registration = cancellation.Register(() =>
@@ -150,9 +201,16 @@ public static class PanoramaExperiment
         });
         process.WaitForExit();
         cancellation.ThrowIfCancellationRequested();
+        var diagnostics = error.GetAwaiter().GetResult().Trim();
+        var standardOutput = output.GetAwaiter().GetResult().Trim();
         if (process.ExitCode != 0)
-            throw new InvalidOperationException(error.GetAwaiter().GetResult().Trim());
-        output.GetAwaiter().GetResult();
+            throw new PanoramaRuntimeException(process.ExitCode switch
+            {
+                20 => "The configured Python is missing ComfyUI dependencies. Use the Python executable that starts ComfyUI.",
+                21 => "This ComfyUI installation cannot load MoGe-3. Update ComfyUI or select a newer installation.",
+                22 => "MoGe-3 ran out of GPU memory. Finish other GPU jobs and try again.",
+                _ => "The local depth or camera process failed. Check the ComfyUI runtime in Settings."
+            }, diagnostics.Length == 0 ? standardOutput : diagnostics);
     }
 
     private sealed class Job : IDisposable

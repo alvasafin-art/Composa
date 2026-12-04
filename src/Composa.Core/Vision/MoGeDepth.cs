@@ -8,8 +8,10 @@ using SkiaSharp;
 
 namespace Composa.Vision;
 
-/// <summary>Local MoGe-2 ViT-S Normal and a content-addressed cache of calibrated maps.</summary>
 public enum MoGeVersion { MoGe2, MoGe3 }
+public enum MoGeAvailability { Ready, WeightsMissing, RuntimeMissing, RuntimeIncompatible, OnnxUnavailable }
+
+/// <summary>Local MoGe analysis and a content-addressed cache of calibrated maps.</summary>
 
 public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selection = null, Func<PanoramaRuntime>? runtime = null)
 {
@@ -45,14 +47,34 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
     public static OnnxModel LocalModel { get; } = new DepthFile();
     public static OnnxModel LegacyLocalModel { get; } = new LegacyDepthFile();
     public static OnnxModel MoGe3LocalModel { get; } = new Depth3File();
-    private MoGeVersion Version => selection?.Invoke() ??
+    public MoGeVersion SelectedVersion => selection?.Invoke() ??
         (PanoramaExperiment.DepthEnabled ? MoGeVersion.MoGe3 : MoGeVersion.MoGe2);
-    public bool IsAvailable => Version switch
+
+    public MoGeAvailability Availability
     {
-        MoGeVersion.MoGe3 => (MoGe3LocalModel.IsInstalled || PanoramaExperiment.DepthEnabled) &&
-            (runtime?.Invoke() ?? PanoramaRuntime.FromEnvironment()).IsAvailable,
-        _ => (LocalModel.IsInstalled || LegacyLocalModel.IsInstalled) && ModelRunner.IsAvailable
+        get
+        {
+            if (SelectedVersion == MoGeVersion.MoGe2)
+                return !LocalModel.IsInstalled && !LegacyLocalModel.IsInstalled ? MoGeAvailability.WeightsMissing :
+                    ModelRunner.IsAvailable ? MoGeAvailability.Ready : MoGeAvailability.OnnxUnavailable;
+
+            var local = ResolveRuntime();
+            if (PanoramaExperiment.FindWeights(local) == null) return MoGeAvailability.WeightsMissing;
+            if (!local.IsAvailable) return MoGeAvailability.RuntimeMissing;
+            return local.SupportsMoGe3 ? MoGeAvailability.Ready : MoGeAvailability.RuntimeIncompatible;
+        }
+    }
+
+    public bool IsAvailable => Availability == MoGeAvailability.Ready;
+
+    public bool UsesSelectedModel(MoGeMap map) => SelectedVersion switch
+    {
+        MoGeVersion.MoGe3 => map.ModelSha256 == PanoramaExperiment.ModelSha256,
+        _ => map.ModelSha256 is ModelSha256 or LegacyModelSha256
     };
+
+    private PanoramaRuntime ResolveRuntime() => runtime?.Invoke() ?? PanoramaRuntime.FromEnvironment();
+
     public int InferenceCount => Volatile.Read(ref runs);
 
     public Task<MoGeMap> Analyze(SKBitmap photo, CancellationToken cancellation) => Analyze(photo, cancellation, detailed: false);
@@ -123,9 +145,9 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
         var stamp = detailed && Math.Max(w, h) > AnalysisEdge ? Stamp(photo) : input;
         var tokenBudget = detailed ? DetailedTokens : Tokens;
         var model = LocalModel.IsInstalled || !LegacyLocalModel.IsInstalled ? LocalModel : LegacyLocalModel;
-        var useMoGe3 = Version == MoGeVersion.MoGe3;
-        var localRuntime = runtime?.Invoke() ?? PanoramaRuntime.FromEnvironment();
-        var weights = useMoGe3 ? PanoramaExperiment.VerifyWeights(cancellation) : null;
+        var useMoGe3 = SelectedVersion == MoGeVersion.MoGe3;
+        var localRuntime = useMoGe3 ? ResolveRuntime() : null;
+        var weights = localRuntime != null ? PanoramaExperiment.VerifyWeights(localRuntime, cancellation) : null;
         var modelSha = useMoGe3 ? PanoramaExperiment.ModelSha256 : model.Sha256;
         var cacheValidity = detailed || useMoGe3;
         var key = modelSha[..16] + "-" + (useMoGe3 ? "r9-fov-auto-r3-" : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
@@ -138,7 +160,7 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
             if (map == null)
             {
                 Interlocked.Increment(ref runs);
-                map = useMoGe3 ? PanoramaExperiment.Analyze(w, h, pixels, weights!, localRuntime, cancellation)
+                map = useMoGe3 ? PanoramaExperiment.Analyze(w, h, pixels, weights!, localRuntime!, cancellation)
                     : RunOnnx(model, w, h, pixels, tokenBudget, cancellation);
                 Save(path, map, cacheValidity, cancellation);
             }

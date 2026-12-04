@@ -156,13 +156,13 @@ public sealed partial class MainWindow
             if (candidates.Count > 0)
             {
                 var current = await input.Fingerprint(cancellation.Token);
-                analysis = candidates.FirstOrDefault(current.Matches);
+                analysis = candidates.FirstOrDefault(map => MockupDepthAnalyzer.UsesSelectedModel(map) && current.Matches(map));
             }
             if (analysis == null)
             {
-                if (!MockupDepthAnalyzer.IsAvailable)
+                if (DepthModelProblem is { } problem)
                 {
-                    workspace.Status = "The selected depth model is unavailable. Existing project maps remain editable.";
+                    workspace.Status = problem;
                     return false;
                 }
                 analysis = await input.Analyze(MockupDepthAnalyzer, cancellation.Token);
@@ -188,7 +188,8 @@ public sealed partial class MainWindow
         {
             if (workspace.Analysis == cancellation)
             {
-                workspace.Status = "Could not analyze the current depth source.";
+                workspace.Status = problem is PanoramaRuntimeException ? problem.Message :
+                    DepthModelProblem ?? "Could not analyze the current depth source.";
                 System.Diagnostics.Trace.TraceWarning("Scene depth failed: {0}", problem);
             }
             return false;

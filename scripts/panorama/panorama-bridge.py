@@ -11,9 +11,14 @@ def infer(image, weights):
     from comfy.utils import load_torch_file
     from comfy_extras.nodes_moge import MoGeInference
 
-    with torch.inference_mode():
-        model = MoGeModel(load_torch_file(weights, safe_load=True))
-        geometry, = MoGeInference.execute(model, image, 9, 0, 4, True, True, 3).result
+    try:
+        with torch.inference_mode():
+            model = MoGeModel(load_torch_file(weights, safe_load=True))
+            if getattr(model, "version", None) != "v3":
+                raise SystemExit(21)
+            geometry, = MoGeInference.execute(model, image, 9, 0, 4, True, True, 3).result
+    except torch.OutOfMemoryError:
+        raise SystemExit(22)
     return geometry
 
 
@@ -107,10 +112,15 @@ def main():
     args = parser.parse_args()
     sys.argv[:] = [sys.argv[0]]
     sys.path.insert(0, str(Path(args.comfy_root).resolve()))
-    if args.mode == "depth":
-        depth(args.source, args.destination, args.weights)
-    else:
-        camera(args.source, args.destination, args.weights, args.upstream, args.pose, args.state, args.map)
+    try:
+        if args.mode == "depth":
+            depth(args.source, args.destination, args.weights)
+        else:
+            camera(args.source, args.destination, args.weights, args.upstream, args.pose, args.state, args.map)
+    except ImportError as error:
+        import traceback
+        traceback.print_exc()
+        raise SystemExit(21 if error.name in {"comfy.ldm.moge.model", "comfy_extras.nodes_moge"} else 20)
 
 
 if __name__ == "__main__":

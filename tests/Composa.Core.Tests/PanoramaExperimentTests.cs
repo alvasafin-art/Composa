@@ -11,6 +11,20 @@ namespace Composa.Core.Tests;
 public sealed class PanoramaExperimentTests
 {
     [Fact]
+    public void A_saved_depth_map_can_only_seed_new_analysis_for_its_selected_model()
+    {
+        var selection = MoGeVersion.MoGe3;
+        var depth = new MoGeDepth("", () => selection);
+        var oldMap = new MoGeMap(1, 1, 1, [1], [0, 0, -1]) { ModelSha256 = MoGeDepth.ModelSha256 };
+        var newMap = new MoGeMap(1, 1, 1, [1], [0, 0, -1]) { ModelSha256 = PanoramaExperiment.ModelSha256 };
+        Assert.False(depth.UsesSelectedModel(oldMap));
+        Assert.True(depth.UsesSelectedModel(newMap));
+        selection = MoGeVersion.MoGe2;
+        Assert.True(depth.UsesSelectedModel(oldMap));
+        Assert.False(depth.UsesSelectedModel(newMap));
+    }
+
+    [Fact]
     public async Task Compare_real_photo_scenarios()
     {
         var fixture = Environment.GetEnvironmentVariable("COMPOSA_EXPERIMENT_QA_FIXTURES");
