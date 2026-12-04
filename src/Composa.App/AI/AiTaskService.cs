@@ -22,6 +22,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
     public Func<AiTaskKind, string?> EngineIdForTask { get; set; } = _ => null;
     internal Func<WorkflowPreferences> WorkflowSettings { get; set; } = () => new();
     internal Func<int>? SelectionContextPercent { get; set; }
+    internal IComfyConnection OpenCameraConnection(string? address) => Client(address);
+
     internal SavedWorkflow? ActiveWorkflow(AiTaskKind task, EngineProfile? engine, bool? useAssigned = null) =>
         WorkflowSettings().Active(task, engine?.Id, useAssigned);
     internal bool SupportsReferenceImages(AiTaskKind task, EngineProfile? engine, bool? useAssigned = null) =>
@@ -291,7 +293,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
             // Feeding an already grown/feathered mask into it would grow and blur the selection twice.
             var preparedRequest = request.Task == AiTaskKind.RemoveObject && (binding.Preprocess == "remove-object-in-workflow" || engine.PaidApi)
                 ? request with { RemoveObject = request.RemoveObject with { Dilation = 0, Feather = 0 } } : request;
-            preparedRequest = preparedRequest with { AdditionalPrompt = AdditionalPromptForPack?.Invoke(engine.Id) ?? AdditionalPrompt() };
+            if (preparedRequest.UseDefaultAdditionalPrompt)
+                preparedRequest = preparedRequest with { AdditionalPrompt = AdditionalPromptForPack?.Invoke(engine.Id) ?? AdditionalPrompt() };
             using var inputs = await PrepareInputsAsync(editor.Session, preparedRequest, referenceLimit, linked.Token);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("AI prepare inputs", prepareStart);

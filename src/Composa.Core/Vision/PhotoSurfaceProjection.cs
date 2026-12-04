@@ -114,13 +114,14 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         PhotoSurfaceMesh? ProjectRound(RoundSurface surface)
         {
             var ratio = previous?.ReferenceDepthRatio ?? 0;
-            var result = ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, ratio);
+            var initialSpan = previous == null && map.ModelSha256 == PanoramaExperiment.ModelSha256 ? imageWidth : 0;
+            var result = ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, ratio, initialSpan);
             if (result != null || !allowReducedPlacement) return result;
             // Reduce the footprint on the same receiver when a silhouette or
             // an occluder leaves too little of an oversized chart visible.
             foreach (var scale in new[] { .65f, .42f, .28f })
                 if (ProjectRoundSurface(surface, documentPoint, origin.Z, width * scale, height * scale,
-                    manualScale, manualAngle, ratio) is { } compact) return compact;
+                    manualScale, manualAngle, ratio, initialSpan * scale) is { } compact) return compact;
             return null;
         }
 

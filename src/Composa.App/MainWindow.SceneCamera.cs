@@ -386,8 +386,8 @@ public sealed partial class MainWindow
         catch (Exception error)
         {
             if (camera.Analysis == cancellation)
-                camera.Status = MoGeDepth.Available ? "Could not analyze the current depth source."
-                    : "MoGe-2 is unavailable. Existing project maps remain editable.";
+                camera.Status = MockupDepthAnalyzer.IsAvailable ? "Could not analyze the current depth source."
+                    : "The selected depth model is unavailable. Existing project maps remain editable.";
             System.Diagnostics.Trace.TraceWarning("Camera analysis failed: {0}", error);
             return false;
         }
@@ -448,6 +448,19 @@ public sealed partial class MainWindow
         return true;
     }
 
+    private async Task<bool> ApplyCameraFrame(CameraWorkspace camera)
+    {
+        if (!CanApplyCamera(camera) || camera.Repair != null || canvas.IsDragging) return false;
+        if (UsesPanorama(camera.Draft.Settings) && (PanoramaRenderer != null || PanoramaSetup.Runtime(settings).IsAvailable) &&
+            camera.Draft.IsChanged && camera.Draft.Effect.HasMotion &&
+            camera.RestoredEffect != camera.Draft.Effect)
+        {
+            await RestoreCameraFrame(camera);
+            if (camera.Closed || camera.RestoredEffect != camera.Draft.Effect) return false;
+        }
+        return FinishSceneCamera(camera, true);
+    }
+
     private async Task<bool> ReviewCameraClose(CameraWorkspace camera)
     {
         if ((!camera.Draft.IsChanged && camera.RestoredFrame == null) || !camera.Draft.Ready) return FinishSceneCamera(camera, false);
@@ -460,7 +473,12 @@ public sealed partial class MainWindow
         var discard = Ui.TextButton("Discard Draft", () => { apply = false; dialog.Close(false); });
         ((StackPanel)((StackPanel)dialog.Content!).Children[1]).Children.Insert(0, discard);
         if (await dialog.Ask(this)) apply = true;
-        return apply is { } keep && FinishSceneCamera(camera, keep);
+        return apply switch
+        {
+            true => await ApplyCameraFrame(camera),
+            false => FinishSceneCamera(camera, false),
+            _ => false
+        };
     }
 
     private void ChangeCameraTarget(CameraWorkspace camera, SceneCameraTarget target)
@@ -542,7 +560,7 @@ public sealed partial class MainWindow
             if (!syncing) ChangeCameraTarget(camera, value);
         }, 130);
         target.Name = "CameraToolbarTarget";
-        var apply = Ui.TextButton("Apply", () => FinishSceneCamera(camera, true), accent: true);
+        var apply = Ui.TextButton("Apply", () => _ = ApplyCameraFrame(camera), accent: true);
         apply.Name = "CameraApply";
         var cancel = Flat("Cancel", () => FinishSceneCamera(camera, false));
         cancel.Name = "CameraCancel";
@@ -663,7 +681,7 @@ public sealed partial class MainWindow
 
         var (repair, syncRepair) = BuildCameraRepair(camera);
         var repairStatus = Ui.Label("", Palette.Secondary, 11);
-        var apply = SceneButton("Apply", () => FinishSceneCamera(camera, true), "CameraApplyProperties", accent: true);
+        var apply = SceneButton("Apply", () => _ = ApplyCameraFrame(camera), "CameraApplyProperties", accent: true);
         body.Children.AddRange([repairStatus, repair, ScenePair(SceneButton("Cancel", () => FinishSceneCamera(camera, false), "CameraCancelProperties"), apply, "2*,3*")]);
 
         syncCameraProperties = () =>

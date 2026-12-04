@@ -39,7 +39,7 @@ internal static class SceneDepthAsset
             bytes != HeaderBytes + (long)width * height * sizeof(float) * 4)
             throw new InvalidDataException("Invalid embedded depth map dimensions or camera.");
         var model = Convert.ToHexStringLower(file.ReadBytes(32));
-        if (model is not (MoGeDepth.ModelSha256 or MoGeDepth.LegacyModelSha256))
+        if (model is not (MoGeDepth.ModelSha256 or MoGeDepth.LegacyModelSha256 or PanoramaExperiment.ModelSha256))
             throw new InvalidDataException("The embedded scene analysis uses an unsupported model.");
         var source = file.ReadBytes(32);
         var hasWitness = file.ReadBoolean();

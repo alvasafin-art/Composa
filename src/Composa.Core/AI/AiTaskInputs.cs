@@ -51,6 +51,7 @@ public sealed record AiTaskRequest
     public RegionDelivery RegionDelivery { get; init; }
     public string NegativePrompt { get; init; } = "";
     public string AdditionalPrompt { get; init; } = "";
+    public bool UseDefaultAdditionalPrompt { get; init; } = true;
     public bool AlignMaskedEdits { get; init; } = true;
     public bool BlackEditRegion { get; init; }
     public int SelectionContextPercent { get; init; } = AutomaticAiMask.DefaultContextPercent;

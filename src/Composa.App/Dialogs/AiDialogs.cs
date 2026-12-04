@@ -834,7 +834,7 @@ public static partial class AiDialogs
         var regionOptions = Ui.Column(6);
         var modelDetails = Card(Ui.Column(14, modelHeading, models, regionOptions, modelUsage));
         modelDetails.VerticalAlignment = VerticalAlignment.Top;
-        var localModels = BuiltInModelDownloads(owner, lifetime.Token);
+        var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token);
         var modelPage = Page("Models", firstRun ? new Border() :
             Ui.Column(12, Card(Disclosure("Built-in models", localModels, out _)), MasterDetail(modelList, modelDetails, 260)));
         var promptTable = Ui.Column(0);
@@ -1275,10 +1275,10 @@ public static partial class AiDialogs
 
             var repairOptions = OperationChoices(AiTaskKind.ImageEdit, OperationDefault(AiTaskKind.ImageEdit))
                 .Where(choice => choice.Available).ToArray();
-            var repairLabels = new[] { Locale.T("Use the image editing default model") }.Concat(repairOptions.Select(choice =>
+            var repairLabels = new[] { MainWindow.AnyAngleModelName }.Concat(repairOptions.Select(choice =>
                 $"{Locale.T(choice.Name)} · {Locale.T(choice.ConnectionLabel)}")).ToList();
             var selectedRepair = Array.FindIndex(repairOptions, choice => choice.SelectionKey == cameraRepairModelKey) + 1;
-            if (selectedRepair == 0 && cameraRepairModelKey != null)
+            if (selectedRepair == 0 && cameraRepairModelKey is not (null or "panorama-anyangle-local"))
             {
                 selectedRepair = repairLabels.Count;
                 repairLabels.Add(Locale.T("Saved model is unavailable"));

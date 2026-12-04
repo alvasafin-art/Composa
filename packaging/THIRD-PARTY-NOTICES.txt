@@ -69,3 +69,12 @@ models/efficient_sam_vits_decoder.onnx: 16,565,728 bytes; SHA-256 4727baf23dacfb
 The license text in model-licenses/Apache-2.0.txt covers Ti and S weights.
 
 Windows packages include Microsoft DirectML. The redistributable licence and third-party notices are included in DirectML-LICENSE.txt and DirectML-ThirdPartyNotices.txt.
+
+Panorama Stickers, Copyright its contributors, MIT.
+Source: https://github.com/nomadoor/ComfyUI-Panorama-Stickers/tree/e28d873e8ad7c965a62d4177f87e36510b313162
+The unmodified headless Panorama Studio dependencies and licence are included in scripts/panorama/vendor/.
+
+Optional MoGe-3 ViT-L FP16 weights, Comfy Org and the MoGe authors, MIT.
+Source: https://huggingface.co/Comfy-Org/MoGe/tree/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2
+740,652,334 bytes. SHA-256 52ad9a13037a28fd65003cae7df056c8f903f5aed2c3a5c802be0f5c74a6a7b8.
+The weights are downloaded on demand and loaded by the local ComfyUI runtime.

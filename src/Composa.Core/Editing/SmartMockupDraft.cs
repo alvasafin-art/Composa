@@ -297,8 +297,26 @@ public sealed class SmartMockupDraft
         var projection = new PhotoSurfaceProjection(map, photoToDocument, photo.Width, photo.Height);
         var guide = PhotoProjectionPixels.GetOrCreateValue(photo).GetOrAdd((map.Width, map.Height),
             size => MoGeDepth.PrepareInput(photo, size.Width, size.Height).Pixels);
-        var fitted = projection.Fit(point, Math.Min(map.Width, map.Height) * .22f, aspect, dimensions ?? old, guide, orientFromPhoto, allowReducedPlacement);
+        var width = Math.Min(map.Width, map.Height) * .22f;
+        var fitted = projection.Fit(point, width, aspect, dimensions ?? old, guide, orientFromPhoto, allowReducedPlacement);
         if (fitted == null || !fitted.Corners.IsValid) return null;
+        if (old == null && dimensions == null && allowReducedPlacement && map.ModelSha256 == PanoramaExperiment.ModelSha256 &&
+            photoToDocument.TryInvert(out var toPhoto))
+        {
+            // Rendered silhouettes and multiple visible faces can expand the initial
+            // projection. Cap its footprint in the receiver photo, before any layer transform.
+            var requested = width;
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var corners = fitted.Corners.Corners.Select(toPhoto.MapPoint).ToArray();
+                var measured = (corners.Max(p => p.X) - corners.Min(p => p.X)) * map.Width / photo.Width;
+                if (measured <= width * 1.05f) break;
+                requested *= width / measured;
+                var smaller = projection.Fit(point, requested, aspect, null, guide, orientFromPhoto, allowReducedPlacement);
+                if (smaller == null || !smaller.Corners.IsValid) break;
+                fitted = smaller;
+            }
+        }
         var basis = fitted.Corners;
         var receiver = fitted;
         var quad = basis;

@@ -2586,3 +2586,17 @@ Object selection and depth edges	Выделение объектов и края
 Subject selection and depth edges	Выделение объектов и края карты глубины
 Person selection	Выделение человека
 Drag to turn it · Shift snaps to 90° · Arrow keys or scroll wheel turn by 1°	Перетащите указатель · Shift привязывает к 90° · Стрелки или колесо меняют угол на 1°
+Change viewpoint with AI	Сменить ракурс с ИИ
+This model must accept both Panorama Stickers images.	Для Panorama Stickers нужна модель с поддержкой двух изображений.
+Panorama Studio requires one camera for the whole scene.	Panorama Studio использует одну камеру для всей сцены.
+Scene depth model	Модель глубины сцены
+ComfyUI runtime	Среда ComfyUI
+ComfyUI folder	Папка ComfyUI
+ComfyUI Python executable	Исполняемый файл Python для ComfyUI
+ComfyUI runtime found.	Среда ComfyUI найдена.
+Choose the local ComfyUI folder and its Python executable.	Укажите папку локальной установки ComfyUI и её файл Python.
+Used by MoGe-3 and the Panorama Stickers camera.	Используется моделью MoGe-3 и камерой Panorama Stickers.
+Download MoGe-3 in Settings → Models → Built-in models.	Скачайте MoGe-3 в разделе «Настройки → Модели → Встроенные модели».
+Set the ComfyUI folder and its Python executable in Settings → Models → Built-in models.	Укажите папку ComfyUI и её файл Python в разделе «Настройки → Модели → Встроенные модели».
+The selected depth model is unavailable. Existing project maps remain editable.	Выбранная модель глубины недоступна. Карты сохранённых проектов можно редактировать.
+The selected depth model is unavailable. Adjust the four corners by hand.	Выбранная модель глубины недоступна. Установите четыре угла вручную.

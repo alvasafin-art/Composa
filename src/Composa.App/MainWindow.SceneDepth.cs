@@ -160,9 +160,9 @@ public sealed partial class MainWindow
             }
             if (analysis == null)
             {
-                if (!MoGeDepth.Available)
+                if (!MockupDepthAnalyzer.IsAvailable)
                 {
-                    workspace.Status = "MoGe-2 is unavailable. Existing project maps remain editable.";
+                    workspace.Status = "The selected depth model is unavailable. Existing project maps remain editable.";
                     return false;
                 }
                 analysis = await input.Analyze(MockupDepthAnalyzer, cancellation.Token);
