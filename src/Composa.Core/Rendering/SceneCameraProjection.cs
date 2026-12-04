@@ -91,6 +91,13 @@ public sealed class SceneCameraProjection
         DestinationFocal = SourceFocal * pose.Lens * scale;
     }
 
+    internal (Vector3 Position, Quaternion Rotation) PhysicalCamera()
+    {
+        var cameraToWorld = Quaternion.Conjugate(rotation);
+        var centre = anchor + Vector3.Transform(displacement - anchor, cameraToWorld);
+        return (centre, cameraToWorld);
+    }
+
     private Vector2 Image(SKPoint point) => new(point.X * width, point.Y * height);
     private Vector2? Vanishing(SceneImageLine? a, SceneImageLine? b)
         => a is { } aa && b is { } bb && SceneImageLine.Intersect(aa, bb) is { } vp

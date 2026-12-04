@@ -2586,3 +2586,6 @@ Object selection and depth edges	Выделение объектов и края
 Subject selection and depth edges	Выделение объектов и края карты глубины
 Person selection	Выделение человека
 Drag to turn it · Shift snaps to 90° · Arrow keys or scroll wheel turn by 1°	Перетащите указатель · Shift привязывает к 90° · Стрелки или колесо меняют угол на 1°
+Change viewpoint with AI	Сменить ракурс с ИИ
+This model must accept both Panorama Stickers images.	Для Panorama Stickers нужна модель с поддержкой двух изображений.
+Panorama Studio requires one camera for the whole scene.	Panorama Studio использует одну камеру для всей сцены.

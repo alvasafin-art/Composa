@@ -7,12 +7,18 @@ using Composa.Editing;
 using Composa.Model;
 using Composa.Rendering;
 using Composa.Selections;
+using Composa.Vision;
 using SkiaSharp;
 
 namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    private const string ExactAnyAngle = "panorama-anyangle-local";
+    private static bool UseExactAnyAngle(CameraWorkspace camera) => PanoramaExperiment.CameraEnabled &&
+        !string.IsNullOrWhiteSpace(PanoramaAnyAngle.Server) &&
+        camera.RepairModelKey is null or ExactAnyAngle;
+
     private ImageModelChoice? CameraRepairModel(CameraWorkspace camera, IReadOnlyList<ImageModelChoice> choices)
     {
         var key = camera.RepairModelKey ?? settings.SceneCameraRepairModelKey ?? PanelChoice(AiTaskKind.ImageEdit)?.SelectionKey;
@@ -21,7 +27,7 @@ public sealed partial class MainWindow
 
     private (Control Control, Action Sync) BuildCameraRepair(CameraWorkspace camera)
     {
-        const string label = "Restore with AI";
+        var label = PanoramaExperiment.CameraEnabled ? "Change viewpoint with AI" : "Restore with AI";
         var run = SceneButton(label, () => _ = RestoreCameraFrame(camera), "CameraRestoreAi", accent: true);
         run.CornerRadius = new CornerRadius(SceneButtonRadius, 0, 0, SceneButtonRadius);
         var arrow = SceneIcon(Icons.ChevronDown, "Choose restoration model", "CameraRestoreModel", () => { });
@@ -41,12 +47,22 @@ public sealed partial class MainWindow
             var useDefault = new MenuItem { Header = Locale.T("Use default restoration model"), IsEnabled = camera.RepairModelKey != null };
             useDefault.Click += (_, _) => { camera.RepairModelKey = null; SyncCamera(); };
             menu.Items.Add(useDefault);
+            if (PanoramaExperiment.CameraEnabled && !string.IsNullOrWhiteSpace(PanoramaAnyAngle.Server))
+            {
+                var anyAngle = new MenuItem
+                {
+                    Header = "Qwen 2.1 AnyAngle · Panorama Stickers",
+                    ToggleType = MenuItemToggleType.Radio, IsChecked = UseExactAnyAngle(camera)
+                };
+                anyAngle.Click += (_, _) => { camera.RepairModelKey = ExactAnyAngle; SyncCamera(); };
+                menu.Items.Add(anyAngle);
+            }
             foreach (var choice in choices)
             {
                 var item = new MenuItem
                 {
                     Header = $"{Locale.T(choice.Name)} · {Locale.T(choice.ConnectionLabel)}",
-                    ToggleType = MenuItemToggleType.Radio, IsChecked = choice.SelectionKey == defaultModel?.SelectionKey
+                    ToggleType = MenuItemToggleType.Radio, IsChecked = !UseExactAnyAngle(camera) && choice.SelectionKey == defaultModel?.SelectionKey
                 };
                 item.Click += (_, _) => { camera.RepairModelKey = choice.SelectionKey; SyncCamera(); };
                 menu.Items.Add(item);
@@ -67,7 +83,7 @@ public sealed partial class MainWindow
             run.IsEnabled = CanApplyCamera(camera) && camera.Repair == null &&
                 aiTasks.Operation?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
             arrow.IsEnabled = camera.Repair == null;
-            Locale.Tip(run, choice?.Name ?? "Choose a model");
+            Locale.Tip(run, UseExactAnyAngle(camera) ? "Qwen 2.1 AnyAngle · Panorama Stickers" : choice?.Name ?? "Choose a model");
         }
         return (row, Sync);
     }
@@ -78,7 +94,7 @@ public sealed partial class MainWindow
         "Remove smeared textures, depth-map stair-stepping, jagged silhouettes, projection seams, and doubled edges, and seamlessly inpaint uncovered or disoccluded background regions. " +
         "Keep the new camera perspective, overall scene composition, subject identity, readable text, lighting direction, and color palette consistent with the rest of the photo.";
 
-    private static string RepairPrompt(SceneCameraSettings settings, bool hasReference)
+    internal static string RepairPrompt(SceneCameraSettings settings, bool hasReference)
     {
         static float Turn(SceneCameraPose pose) => MathF.Sqrt(pose.Yaw * pose.Yaw + pose.Pitch * pose.Pitch);
         var angle = Turn(settings.Scene) + Math.Max(Turn(settings.Subject), Turn(settings.Background));
@@ -90,7 +106,7 @@ public sealed partial class MainWindow
         return prompt;
     }
 
-    private static SKBitmap ApplyCameraRepair(SKBitmap input, SKBitmap generated, SKBitmap mask)
+    internal static SKBitmap ApplyCameraRepair(SKBitmap input, SKBitmap generated, SKBitmap mask)
     {
         // Keep the binary core fully editable and feather only its outer transition.
         using var feather = SelectionMask.Feather(mask, 4);
@@ -114,7 +130,8 @@ public sealed partial class MainWindow
         if (camera.Repair != null || !CanApplyCamera(camera) || canvas.IsDragging ||
             aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return;
         var choice = CameraRepairModel(camera, PanelModels(AiTaskKind.ImageEdit));
-        if (choice == null)
+        var exact = UseExactAnyAngle(camera);
+        if (choice == null && !exact)
         {
             AiFailed(Locale.T("Choose a compatible restoration model in AI settings."));
             return;
@@ -130,17 +147,32 @@ public sealed partial class MainWindow
         try
         {
             var source = camera.Draft.Source.Clone();
+            var panorama = PanoramaExperiment.CameraEnabled;
+            if (exact)
+            {
+                using var original = await Task.Run(() => DocumentRenderer.Flatten(source), repair.Token);
+                using var shot = await Task.Run(() => PanoramaExperiment.Shoot(original, effect.Map, effect.Settings, repair.Token), repair.Token);
+                if (!Current()) return;
+                var result = await PanoramaAnyAngle.Generate(PanoramaAnyAngle.Server!, original, shot, repair.Token);
+                Present(result);
+                return;
+            }
+            if (choice == null) return;
             var workflow = choice.Direct == null
                 ? aiTasks.ActiveWorkflow(AiTaskKind.ImageEdit, choice.Engine, choice.AssignedWorkflow) : null;
             var supportsReference = choice.Direct is { } connection
                 ? connection.Availability(AiTaskKind.ImageEdit, references: 1) == null
                 : workflow != null ? workflow.Bindings.ContainsKey("referenceImage1")
                 : aiTasks.SupportsReferenceImages(AiTaskKind.ImageEdit, choice.Engine, choice.AssignedWorkflow);
+            if (panorama && !supportsReference)
+                throw new InvalidOperationException(Locale.T("This model must accept both Panorama Stickers images."));
             using var reference = supportsReference
                 ? await Task.Run(() => DocumentRenderer.Flatten(source), repair.Token) : null;
             if (!Current()) return;
             var (image, repairMask) = await Task.Run(() =>
             {
+                if (panorama)
+                    return (Pixels.Clone(reference!), (SKBitmap?)null);
                 using var plan = SceneCameraRenderer.Prepare(source, effect, interactive: false, repair.Token);
                 using var frame = plan.RenderForRepair(effect.Settings, effect.Fill, repair.Token);
                 var image = previous == null ? DocumentRenderer.Flatten(plan.Presentation(frame)) : Pixels.Clone(previous);
@@ -152,6 +184,9 @@ public sealed partial class MainWindow
             }, repair.Token);
             using var input = image;
             using var mask = repairMask;
+            using var panoramaShot = panorama
+                ? await Task.Run(() => PanoramaExperiment.Shoot(input, effect.Map, effect.Settings, repair.Token), repair.Token)
+                : null;
             if (!Current()) return;
             var working = new Document(source.Width, source.Height) { Depth = source.WorkingDepth, Profile = source.Profile, Resolution = source.Resolution };
             var layer = Layer.Raster("Transformed frame", input);
@@ -159,10 +194,12 @@ public sealed partial class MainWindow
             working.ActiveLayerId = layer.Id;
             var editor = new EditorCommandService(new EditorSession(working));
             var profile = AiOptions(AiTaskKind.ImageEdit, choice.Engine);
-            var (width, height) = AiDimensions.OriginalGenerationSize(source.Width, source.Height);
+            var (width, height) = panoramaShot is { } shotForEngine
+                ? (shotForEngine.Width, shotForEngine.Height)
+                : AiDimensions.OriginalGenerationSize(source.Width, source.Height);
             var values = new Dictionary<string, object?>
             {
-                ["imageOriginalSize"] = true, ["apiSize"] = "Custom",
+                ["imageOriginalSize"] = !panorama, ["apiSize"] = "Custom",
                 ["apiQuality"] = profile.ApiQuality, ["fluxMemory"] = profile.FluxMemory
             };
             if (profile.WorkflowSteps is { } steps) values["steps"] = steps;
@@ -173,11 +210,11 @@ public sealed partial class MainWindow
                 EngineId = choice.Engine.Id,
                 UseAssignedWorkflow = choice.AssignedWorkflow,
                 ModelFileOverrides = choice.FileSlot is { } slot ? new Dictionary<string, string> { [slot.Key] = choice.Identifier } : null,
-                Prompt = RepairPrompt(effect.Settings, reference != null),
-                ReferenceImages = reference == null ? [] : [reference],
+                Prompt = panorama ? PanoramaExperiment.Prompt : RepairPrompt(effect.Settings, reference != null),
+                ReferenceImages = panoramaShot != null ? [panoramaShot] : reference == null ? [] : [reference],
                 Settings = new AiGenerationSettings
                 {
-                    Width = width, Height = height, Seed = Random.Shared.Next(), Variants = 1,
+                    Width = width, Height = height, Seed = panorama ? 1234 : Random.Shared.Next(), Variants = 1,
                     VariantMode = AiVariantMode.List, Values = values, Loras = profile.ActiveLoras(choice.Engine)
                 }
             };
@@ -192,19 +229,30 @@ public sealed partial class MainWindow
                 using var generated = restored;
                 restored = await Task.Run(() => ApplyCameraRepair(input, generated, mask), repair.Token);
             }
+            Present(restored);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { if (Current()) AiFailed(Locale.T(error.Message)); }
+        finally
+        {
+            camera.Repair = null;
+            if (!camera.Closed && VisibleCamera == camera) SyncCamera();
+        }
+
+        void Present(SKBitmap restored)
+        {
             if (!Current()) { restored.Dispose(); return; }
+            if (PanoramaExperiment.CameraEnabled && (restored.Width != effect.Width || restored.Height != effect.Height))
+            {
+                using var generated = restored;
+                restored = generated.Resize(new SKImageInfo(effect.Width, effect.Height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
+                    ?? throw new InvalidOperationException("Could not fit the Panorama frame to the document.");
+            }
             camera.RestoredFrame = restored;
             camera.RestoredEffect = effect;
             camera.RepairStatus = "Restoration ready.";
             camera.Before = false;
             QueueCameraFrame(camera);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception error) { if (Current()) AiFailed(error.Message); }
-        finally
-        {
-            camera.Repair = null;
-            if (!camera.Closed && VisibleCamera == camera) SyncCamera();
         }
     }
 

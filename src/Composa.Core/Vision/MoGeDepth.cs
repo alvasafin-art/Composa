@@ -37,7 +37,7 @@ public sealed class MoGeDepth(string cacheDirectory)
 
     public static OnnxModel LocalModel { get; } = new DepthFile();
     public static OnnxModel LegacyLocalModel { get; } = new LegacyDepthFile();
-    public static bool Available => (LocalModel.IsInstalled || LegacyLocalModel.IsInstalled) && ModelRunner.IsAvailable;
+    public static bool Available => PanoramaExperiment.DepthEnabled || ((LocalModel.IsInstalled || LegacyLocalModel.IsInstalled) && ModelRunner.IsAvailable);
     public int InferenceCount => Volatile.Read(ref runs);
 
     public Task<MoGeMap> Analyze(SKBitmap photo, CancellationToken cancellation) => Analyze(photo, cancellation, detailed: false);
@@ -108,46 +108,57 @@ public sealed class MoGeDepth(string cacheDirectory)
         var stamp = detailed && Math.Max(w, h) > AnalysisEdge ? Stamp(photo) : input;
         var tokenBudget = detailed ? DetailedTokens : Tokens;
         var model = LocalModel.IsInstalled || !LegacyLocalModel.IsInstalled ? LocalModel : LegacyLocalModel;
-        var key = model.Sha256[..16] + "-" + (detailed ? $"{tokenBudget}-" : "") + input.Sha256;
+        var experimental = PanoramaExperiment.DepthEnabled;
+        if (experimental) PanoramaExperiment.VerifyWeights(cancellation);
+        var modelSha = experimental ? PanoramaExperiment.ModelSha256 : model.Sha256;
+        var cacheValidity = detailed || experimental;
+        var key = modelSha[..16] + "-" + (experimental ? "r9-fov-auto-r3-" : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
         var path = Path.Combine(cacheDirectory, key + ".moge");
         serial.Wait(cancellation);
         try
         {
             if (last is { } cached && cached.Key == key) return cached.Map;
-            var map = Load(path, w, h, detailed);
+            var map = Load(path, w, h, cacheValidity);
             if (map == null)
             {
-                var tensor = new DenseTensor<float>(pixels.AsSpan(8).ToArray().Select(value => value / 255f).ToArray(), [1, 3, h, w]);
-                var tokens = new DenseTensor<long>(new long[] { tokenBudget }, []);
-                NamedOnnxValue[] inputs = [NamedOnnxValue.CreateFromTensor("image", tensor),
-                    NamedOnnxValue.CreateFromTensor("num_tokens", tokens)];
                 Interlocked.Increment(ref runs);
-                var raw = ModelRunner.Execute(model, session =>
-                {
-                    using var options = new RunOptions();
-                    using var stop = cancellation.Register(() => options.Terminate = true);
-                    try
-                    {
-                        using var results = session.Run(inputs, model is DepthFile ? officialOutputs : legacyOutputs, options);
-                        return results.Select(output => output.AsTensor<float>().ToArray()).ToArray();
-                    }
-                    catch (OnnxRuntimeException) when (cancellation.IsCancellationRequested)
-                    {
-                        throw new OperationCanceledException(cancellation);
-                    }
-                }, cancellation);
-                cancellation.ThrowIfCancellationRequested();
-                map = MoGeMap.Calibrate(w, h, raw[0], raw[1], raw[2], raw[3][0], cancellation);
-                Save(path, map, detailed, cancellation);
+                map = experimental ? PanoramaExperiment.Analyze(w, h, pixels, cancellation)
+                    : RunOnnx(model, w, h, pixels, tokenBudget, cancellation);
+                Save(path, map, cacheValidity, cancellation);
             }
             cancellation.ThrowIfCancellationRequested();
-            map.ModelSha256 = model.Sha256;
+            map.ModelSha256 = modelSha;
             map.SourceSha256 = stamp.Sha256;
             map.SourceWitness = stamp.Witness;
             last = (key, map);
             return map;
         }
         finally { serial.Release(); }
+    }
+
+    private static MoGeMap RunOnnx(OnnxModel model, int w, int h, byte[] pixels, int tokenBudget,
+        CancellationToken cancellation)
+    {
+        var tensor = new DenseTensor<float>(pixels.AsSpan(8).ToArray().Select(value => value / 255f).ToArray(), [1, 3, h, w]);
+        var tokens = new DenseTensor<long>(new long[] { tokenBudget }, []);
+        NamedOnnxValue[] inputs = [NamedOnnxValue.CreateFromTensor("image", tensor),
+            NamedOnnxValue.CreateFromTensor("num_tokens", tokens)];
+        var raw = ModelRunner.Execute(model, session =>
+        {
+            using var options = new RunOptions();
+            using var stop = cancellation.Register(() => options.Terminate = true);
+            try
+            {
+                using var results = session.Run(inputs, model is DepthFile ? officialOutputs : legacyOutputs, options);
+                return results.Select(output => output.AsTensor<float>().ToArray()).ToArray();
+            }
+            catch (OnnxRuntimeException) when (cancellation.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellation);
+            }
+        }, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        return MoGeMap.Calibrate(w, h, raw[0], raw[1], raw[2], raw[3][0], cancellation);
     }
 
     private static MoGeMap? Load(string path, int width, int height, bool detailed)

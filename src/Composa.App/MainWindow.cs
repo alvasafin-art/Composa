@@ -247,7 +247,12 @@ public sealed partial class MainWindow : Window
         canvas.CameraPoint = SetCameraPoint;
         canvas.CameraChanged = ChangeCameraPose;
         canvas.CameraGestureChanged = ChangeCameraGesture;
-        canvas.CameraFinished = apply => { if (VisibleCamera is { } camera) FinishSceneCamera(camera, apply); };
+        canvas.CameraFinished = apply =>
+        {
+            if (VisibleCamera is not { } camera) return;
+            if (apply) _ = ApplyCameraFrame(camera);
+            else FinishSceneCamera(camera, false);
+        };
         canvas.DepthDraftChanged = area => { if (VisibleDepthEdit is { } depth) RepaintDepth(depth, area); };
         canvas.DepthFinished = apply => { if (VisibleDepthEdit is { } depth) FinishSceneDepth(depth, apply); };
         layers.SceneDepthRequested += (layer, kind) => StartSceneDepth(kind, layer);
