@@ -233,7 +233,7 @@ public sealed partial class CanvasView
                 }
             });
         }
-        if (tool == Tool.Move && ShowTransformControls && CurrentFrame() is { } frame)
+        if ((tool == Tool.Move && ShowTransformControls || CanTransformShape() && !controlHover) && CurrentFrame() is { } frame)
         {
             var corners = frame.Select(p => view.MapPoint(p)).ToArray();
             steps.Add(canvas =>

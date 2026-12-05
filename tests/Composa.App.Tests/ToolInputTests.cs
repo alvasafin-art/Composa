@@ -30,6 +30,42 @@ public class ToolInputTests
     private Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(x, y)), window)!.Value;
 
     [AvaloniaFact]
+    public void Shape_corner_drag_scales_without_ctrl_and_edits_only_the_grabbed_point_with_ctrl()
+    {
+        session.View = session.View with { Snap = false };
+        session.ShapeKind = ShapeKind.Rectangle;
+        window.SelectTool(Tool.Shape);
+        Dispatcher.UIThread.RunJobs();
+        Drag(new(150, 100), new(330, 230));
+        var layer = Assert.IsType<Layer>(session.ActiveLayer);
+        var initial = layer.ControlTransform.FrameCorners();
+
+        Drag(initial[2], initial[2] + new SKPoint(42, 30));
+
+        Assert.Equal("Scale", session.History.UndoName);
+        Assert.Equal(ShapeKind.Rectangle, layer.Shape!.Kind);
+        Assert.Null(layer.Transform.Distort);
+        var scaled = PathPoints(layer);
+        AssertNear(initial[0], scaled[0]);
+        Assert.True(scaled[2].X > initial[2].X);
+
+        Drag(scaled[0], scaled[0] + new SKPoint(18, 14), RawInputModifiers.Control);
+
+        Assert.Equal("Edit Path", session.History.UndoName);
+        Assert.Equal(ShapeKind.Path, layer.Shape!.Kind);
+        var edited = PathPoints(layer);
+        AssertNear(scaled[0] + new SKPoint(18, 14), edited[0]);
+        foreach (var index in new[] { 1, 2, 3 }) AssertNear(scaled[index], edited[index]);
+        Assert.Equal(Tool.Shape, session.Tool);
+        session.MarkSaved("shape-transform.cmps", session.History.CurrentId);
+        window.Close();
+
+        static SKPoint[] PathPoints(Layer item) => EditorSession.EditableShapePath(item)!.Nodes
+            .Select(node => item.Matrix.MapPoint((float)node.X * item.Pixels!.Width, (float)node.Y * item.Pixels.Height))
+            .ToArray();
+    }
+
+    [AvaloniaFact]
     public void Shift_keeps_the_brush_stroke_on_a_horizontal_axis()
     {
         window.SelectTool(Tool.Brush);

@@ -187,7 +187,10 @@ public sealed partial class CanvasView
         {
             if (spaceDown || drag == Drag.Pan) type = StandardCursorType.Hand;
             else if (sceneModelDraft != null || geometryHarmonize != null || cameraPose != null || depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
-            else if (temporaryMove || (controlHover && drag == Drag.None && session.Tool != Tool.Pen)) type = StandardCursorType.SizeAll; // The four-way move arrow says what Ctrl will do.
+            else if (!controlHover && HitShapeFrame(cursorScreen) is var shapeHandle &&
+                shapeHandle is not (TransformHandle.None or TransformHandle.Move)) type = TransformCursor(shapeHandle);
+            else if (temporaryMove || (controlHover && drag == Drag.None && session.Tool != Tool.Pen && !CanTransformShape()))
+                type = StandardCursorType.SizeAll;
             else if (session.ColorRange != null) type = StandardCursorType.Cross; // Every click picks a color while the panel is open.
             else if (session.Tool == Tool.Eyedropper || session.Tool == Tool.Brush && (drag == Drag.Eyedropper || drag == Drag.None && altHover))
             { useEyedropperCursor = true; type = StandardCursorType.Cross; }
@@ -279,15 +282,23 @@ public sealed partial class CanvasView
         // pixels, and Ctrl on a crop frame's handles adjusts the crop without snapping.
         var movingPixels = session.Tool == Tool.Marquee && session.CanMovePixels && InsideSelection(pressDocument);
         var adjustingCrop = session.Tool == Tool.Crop && cropRect is { } cropFrame && HitFrame(Corners(cropFrame), point.Position, allowRotate: false) != TransformHandle.None;
-        if (control && session.Tool is not (Tool.Move or Tool.Pen) && !movingPixels && !adjustingCrop) BeginTemporaryMove();
+        var shapeHandle = HitShapeFrame(point.Position);
+        var onShapeHandle = shapeHandle is not (TransformHandle.None or TransformHandle.Move);
+        if (control && CanTransformShape() && TryEditSelectedPath(alt, insert: false, clicks: 1, nodesOnly: true))
+        {
+            InvalidateCanvas();
+            return;
+        }
+        if (control && session.Tool is not (Tool.Move or Tool.Pen) && !movingPixels && !adjustingCrop && !onShapeHandle)
+            BeginTemporaryMove();
         else switch (session.Tool)
         {
             case Tool.Move:
-                if (!control && BeginShapeParameter(point.Position, alt)) break;
                 // A double-click on live text opens it for typing, without switching to the Type tool first.
                 pendingMoveDoubleClick = e.ClickCount >= 2 && !shift;
                 var moveHandle = ShowTransformControls && CurrentFrame() is { } moveFrame
                     ? HitFrame(moveFrame, pressScreen, allowRotate: true) : TransformHandle.None;
+                if (!control && (moveHandle is TransformHandle.None or TransformHandle.Move) && BeginShapeParameter(point.Position, alt)) break;
                 if (!control && !shift && !alt && BeginLayoutGesture(point.Position, moveHandle is TransformHandle.None or TransformHandle.Move)) break;
                 if ((transformSelection == null || moveHandle == TransformHandle.None) && session.CanMovePixels && InsideSelection(pressDocument) && session.BeginMovePixels(duplicate: alt)) drag = Drag.MovePixels;
                 else BeginMove(control, e.ClickCount, moveHandle);
@@ -382,8 +393,8 @@ public sealed partial class CanvasView
                 drag = Drag.Gradient;
                 break;
             case Tool.Shape:
+                if (onShapeHandle) { BeginMove(control, e.ClickCount, shapeHandle); break; }
                 if (!control && BeginShapeParameter(point.Position, alt)) break;
-                if (TryEditSelectedPath(alt, shift, e.ClickCount)) break;
                 penSelectedLayer = null;
                 drag = Drag.Shape;
                 snapFrom = snapTo = SnapCorner(pressDocument, control: false);
@@ -530,7 +541,7 @@ public sealed partial class CanvasView
         }
         if (session.Tool is Tool.Move or Tool.Shape || hoveredParameter >= 0) UpdateShapeHint(position);
         if (drag == Drag.None) SetModifierHover(e.KeyModifiers.HasFlag(KeyModifiers.Control), alt);
-        if (session.Tool == Tool.PromptRegion && drag == Drag.None) UpdateCursor();
+        if ((session.Tool is Tool.PromptRegion or Tool.Shape) && drag == Drag.None) UpdateCursor();
         if (drag == Drag.Marquee && !shift) shiftReleased = true;
         dragModifiers = e.KeyModifiers;
         // Pixel damage from ContinueStroke already invalidates the canvas. When a
@@ -1042,6 +1053,12 @@ public sealed partial class CanvasView
         return Corners(bounds);
     }
 
+    private bool CanTransformShape() => session?.Tool == Tool.Shape && session is { IsEditingMask: false, IsEditingChannel: false } &&
+        session.ActiveLayer is { Shape: not null } layer && session.Document.SelectedLayerIds.Count == 1 && !session.PixelsLocked(layer);
+
+    private TransformHandle HitShapeFrame(Point position) => CanTransformShape() && CurrentFrame() is { } frame
+        ? HitFrame(frame, position, allowRotate: true, rotateFromCorners: false) : TransformHandle.None;
+
     private static SKPoint[] MaskCorners(Layer layer, SKBitmap mask) =>
         [layer.MaskMatrix.MapPoint(0, 0), layer.MaskMatrix.MapPoint(mask.Width, 0), layer.MaskMatrix.MapPoint(mask.Width, mask.Height), layer.MaskMatrix.MapPoint(0, mask.Height)];
 
@@ -1055,7 +1072,7 @@ public sealed partial class CanvasView
     }
 
     /// <summary>Which handle of a frame (document-space corners) is under a screen point.</summary>
-    private TransformHandle HitFrame(SKPoint[] corners, Point screen, bool allowRotate)
+    private TransformHandle HitFrame(SKPoint[] corners, Point screen, bool allowRotate, bool rotateFromCorners = true)
     {
         var points = corners.Select(ToScreen).ToArray();
         Point Mid(int a, int b) => new((points[a].X + points[b].X) / 2, (points[a].Y + points[b].Y) / 2);
@@ -1073,7 +1090,7 @@ public sealed partial class CanvasView
         }
         var inside = Contains(points, screen);
         if (inside) return TransformHandle.Move;
-        if (allowRotate) foreach (var p in points) if (Distance(p, screen) <= 26) return TransformHandle.Rotate;
+        if (allowRotate && rotateFromCorners) foreach (var p in points) if (Distance(p, screen) <= 26) return TransformHandle.Rotate;
         return TransformHandle.None;
     }
 
@@ -1095,21 +1112,23 @@ public sealed partial class CanvasView
             var hit = ShowTransformControls && CurrentFrame() is { } frame
                 ? HitFrame(frame, position, allowRotate: true) : TransformHandle.None;
             if (hit is not (TransformHandle.None or TransformHandle.Move))
-                type = hit switch
-                {
-                    TransformHandle.TopLeft or TransformHandle.BottomRight => StandardCursorType.TopLeftCorner,
-                    TransformHandle.TopRight or TransformHandle.BottomLeft => StandardCursorType.TopRightCorner,
-                    TransformHandle.Top or TransformHandle.Bottom => StandardCursorType.SizeNorthSouth,
-                    TransformHandle.Left or TransformHandle.Right => StandardCursorType.SizeWestEast,
-                    TransformHandle.Rotate => StandardCursorType.Cross,
-                    _ => StandardCursorType.Arrow
-                };
+                type = TransformCursor(hit);
             else if (HitGuide(position) is { } guide)
                 type = guide.Axis == GuideAxis.Vertical ? StandardCursorType.SizeWestEast : StandardCursorType.SizeNorthSouth;
             else if (hit == TransformHandle.Move) type = StandardCursorType.SizeAll;
         }
         SetCanvasStandardCursor(type);
     }
+
+    private static StandardCursorType TransformCursor(TransformHandle handle) => handle switch
+    {
+        TransformHandle.TopLeft or TransformHandle.BottomRight => StandardCursorType.TopLeftCorner,
+        TransformHandle.TopRight or TransformHandle.BottomLeft => StandardCursorType.TopRightCorner,
+        TransformHandle.Top or TransformHandle.Bottom => StandardCursorType.SizeNorthSouth,
+        TransformHandle.Left or TransformHandle.Right => StandardCursorType.SizeWestEast,
+        TransformHandle.Rotate => StandardCursorType.Cross,
+        _ => StandardCursorType.Arrow
+    };
 
     private Layer? MoveGroupScope => moveGroupScope is { } id ? session?.Document.Find(id) : null;
 
@@ -1277,8 +1296,10 @@ public sealed partial class CanvasView
         var move = control && cursorInside && session != null && session.Tool != Tool.Move;
         var sample = alt && cursorInside && session?.Tool == Tool.Brush;
         if (move == controlHover && sample == altHover) return;
+        var shapeModeChanged = controlHover != move && session?.Tool == Tool.Shape;
         controlHover = move;
         altHover = sample;
+        if (shapeModeChanged) InvalidateCanvas();
         UpdateCursor();
     }
 

@@ -293,6 +293,7 @@ public sealed partial class CanvasView
     private void CapturePenOverlay(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
     {
         if (session?.Tool is not (Composa.Editing.Tool.Pen or Composa.Editing.Tool.Shape)) return;
+        if (session.Tool == Tool.Shape && !controlHover && drag != Drag.PenNode) return;
         var draft = penDraft.Count > 0; var geometry = draft ? new VectorPath { Nodes = penDraft.ToArray() } : CurrentPenPath;
         if (geometry == null) return;
         var pixels = session.ActiveLayer?.Pixels; var width = draft ? 1 : pixels?.Width ?? 1; var height = draft ? 1 : pixels?.Height ?? 1;
