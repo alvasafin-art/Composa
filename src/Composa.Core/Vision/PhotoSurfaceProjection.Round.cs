@@ -136,6 +136,12 @@ internal sealed partial class PhotoSurfaceProjection
         if (axis == Vector3.Zero || Math.Abs(Vector3.Dot(axis, normal)) > .14f ||
             HasConcentratedTurn(center, origin, axis, reach * .65f)) return null;
 
+        var mean = inliers.Aggregate(Vector3.Zero, (sum, point) => sum + point.Normal) / inliers.Length;
+        var variation = 1 - mean.LengthSquared();
+        var axialVariation = inliers.Average(point => MathF.Pow(Vector3.Dot(point.Normal, axis), 2));
+        // An asymmetric shell can fit a circle across one strip while still curving along the generator.
+        if (axialVariation > .018f * variation) return null;
+
         var radial = Perpendicular(normal);
         float numerator = 0, denominator = 0, pointEnergy = 0;
         foreach (var sample in inliers)
