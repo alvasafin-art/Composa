@@ -74,12 +74,12 @@ public sealed class MoGe3SetupTests
         try
         {
             window.Settings.DepthModel = MoGeVersion.MoGe3;
-            if (device is "cpu" or "cuda")
+            if (device is "cpu" or "cuda" or "directml")
             {
-                window.Settings.UseSelectionGpu = device == "cuda";
+                window.Settings.UseSelectionGpu = device != "cpu";
                 var runtime = PanoramaSetup.Runtime(window.Settings);
                 Assert.True(runtime.IsStandalone);
-                Assert.Equal(device == "cuda", runtime.Gpu);
+                Assert.Equal(device, runtime.ComputeDevice);
                 Assert.Null(runtime.ComfyRoot);
             }
             Assert.Equal(MoGeAvailability.Ready, window.MockupDepthAnalyzer.Availability);

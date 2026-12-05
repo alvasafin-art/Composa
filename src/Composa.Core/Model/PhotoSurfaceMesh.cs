@@ -16,6 +16,10 @@ public sealed record PhotoSurfaceMesh(SKPoint Anchor, float WorldWidth, float Wo
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CylinderAlongArtworkWidth { get; init; }
 
+    // A camera-space fit belongs to the current depth map and survives artwork-only edits.
+    internal Composa.Vision.PhotoSurfaceProjection.AxialReceiver? Cylinder { get; init; }
+    internal WeakReference<Composa.Vision.MoGeMap>? CylinderMap { get; init; }
+
     public const float MinScale = .25f;
     public const float MaxScale = 6;
     public const int Side = 17;

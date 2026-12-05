@@ -30,21 +30,30 @@ public static class LocalGeometryRuntime
     internal static string ScriptDirectory => Path.Combine(AppContext.BaseDirectory, "scripts", "panorama");
     internal static string Bridge => Path.Combine(ScriptDirectory, "standalone.py");
     public static bool IsSupported => Platform != null;
+    private static bool SupportsCuda => OperatingSystem.IsWindows() &&
+        File.Exists(Path.Combine(Environment.SystemDirectory, "nvcuda.dll")) && WindowsGpuAdapters.Available.Any(adapter => adapter.Vendor == 0x10de);
     public static bool SupportsGpu => OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64 &&
-        File.Exists(Path.Combine(Environment.SystemDirectory, "nvcuda.dll"));
+        (SupportsCuda || WindowsGpuAdapters.Available.Count > 0);
 
-    public static bool IsInstalled(string cacheDirectory, bool gpu) =>
-        InstalledExecutable(Root(cacheDirectory, gpu)) is not null;
+    public static bool IsInstalled(string cacheDirectory, bool gpu) => gpu
+        ? Find(cacheDirectory, true).Gpu
+        : Find(cacheDirectory, false).Python != null;
 
-    public static (string? Python, bool Gpu) Find(string cacheDirectory, bool preferGpu)
+    public static (string? Python, bool Gpu, string Device) Find(string cacheDirectory, bool preferGpu)
     {
-        var cpu = InstalledExecutable(Root(cacheDirectory, false));
-        var gpu = InstalledExecutable(Root(cacheDirectory, true));
-        return preferGpu && SupportsGpu && gpu != null ? (gpu, true) : (cpu ?? gpu, false);
+        var cpu = InstalledExecutable(Root(cacheDirectory, "cpu"));
+        var cuda = InstalledExecutable(Root(cacheDirectory, "cuda"));
+        var directMl = InstalledExecutable(Root(cacheDirectory, "directml"));
+        if (preferGpu && SupportsGpu)
+        {
+            if (SupportsCuda && cuda != null) return (cuda, true, "cuda");
+            if (directMl != null) return (directMl, true, "directml");
+        }
+        return (cpu ?? cuda ?? directMl, false, "cpu");
     }
 
-    private static string Root(string cacheDirectory, bool gpu) =>
-        Path.Combine(cacheDirectory, "geometry-runtime", Version + (gpu ? "-cuda" : "-cpu"));
+    private static string Root(string cacheDirectory, string device) =>
+        Path.Combine(cacheDirectory, "geometry-runtime", device == "directml" ? "20261201-torch2.4-directml" : Version + "-" + device);
     private static string Executable(string root) => OperatingSystem.IsWindows()
         ? Path.Combine(root, "python", "python.exe") : Path.Combine(root, "python", "bin", "python3");
     private static string? InstalledExecutable(string root) =>
@@ -53,11 +62,12 @@ public static class LocalGeometryRuntime
     public static async Task InstallAsync(string cacheDirectory, bool gpu, CancellationToken cancellation)
     {
         var platform = Platform ?? throw new IOException("The local geometry runtime is unavailable on this platform.");
-        if (gpu && !SupportsGpu) throw new IOException("The CUDA runtime requires a compatible NVIDIA GPU and driver.");
+        if (gpu && !SupportsGpu) throw new IOException("The Windows GPU runtime requires a compatible graphics driver.");
+        var device = gpu ? SupportsCuda ? "cuda" : "directml" : "cpu";
         await InstallLock.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
-            var root = Root(cacheDirectory, gpu);
+            var root = Root(cacheDirectory, device);
             if (InstalledExecutable(root) != null) return;
             var parent = Path.GetDirectoryName(root)!;
             Directory.CreateDirectory(parent);
@@ -81,18 +91,27 @@ public static class LocalGeometryRuntime
                     await TarFile.ExtractToDirectoryAsync(gzip, stage, overwriteFiles: false, cancellation).ConfigureAwait(false);
                 }
                 File.Delete(archive);
-                var flavor = gpu ? "cu130" : "cpu";
+                var requirements = Path.Combine(ScriptDirectory, "requirements.lock");
                 var torch = Path.Combine(stage, "torch.lock");
-                await File.WriteAllTextAsync(torch,
-                    $"torch @ https://download-r2.pytorch.org/whl/{flavor}/torch-2.11.0%2B{flavor}-cp312-cp312-{platform.TorchTag}.whl --hash=sha256:{(gpu ? CudaHash : platform.CpuHash)}\n",
-                    cancellation).ConfigureAwait(false);
-                var launch = Launch(Executable(stage), ["-m", "pip", "--isolated", "--disable-pip-version-check", "install",
+                var locks = new List<string>();
+                if (device == "directml")
+                {
+                    locks.AddRange(["-r", requirements, "-r", Path.Combine(ScriptDirectory, "requirements-directml.lock")]);
+                }
+                else
+                {
+                    var flavor = device == "cuda" ? "cu130" : "cpu";
+                    await File.WriteAllTextAsync(torch,
+                        $"torch @ https://download-r2.pytorch.org/whl/{flavor}/torch-2.11.0%2B{flavor}-cp312-cp312-{platform.TorchTag}.whl --hash=sha256:{(device == "cuda" ? CudaHash : platform.CpuHash)}\n",
+                        cancellation).ConfigureAwait(false);
+                    locks.AddRange(["-r", requirements, "-r", torch]);
+                }
+                var launch = Launch(Executable(stage), new[] { "-m", "pip", "--isolated", "--disable-pip-version-check", "install",
                     "--index-url", "https://pypi.org/simple", "--no-input", "--no-cache-dir", "--only-binary=:all:",
-                    "--require-hashes", "--no-deps", "-r", Path.Combine(ScriptDirectory, "requirements.lock"), "-r", torch]);
+                    "--require-hashes", "--no-deps" }.Concat(locks));
                 launch.Environment["TMP"] = launch.Environment["TEMP"] = launch.Environment["TMPDIR"] = stage;
                 await Check(launch, cancellation).ConfigureAwait(false);
-                await Check(Launch(Executable(stage), [Bridge, "--device", gpu ? "cuda" : "cpu", "probe"]),
-                    cancellation).ConfigureAwait(false);
+                await Check(Launch(Executable(stage), [Bridge, "--device", device, "probe"]), cancellation).ConfigureAwait(false);
                 File.Delete(torch);
                 File.WriteAllText(Path.Combine(stage, "ready"), Version);
                 cancellation.ThrowIfCancellationRequested();
@@ -138,7 +157,7 @@ public static class LocalGeometryRuntime
         }
         var standardError = await errors.ConfigureAwait(false);
         var standardOutput = await output.ConfigureAwait(false);
-        if (process.ExitCode == 23) throw new IOException("PyTorch could not initialize the NVIDIA GPU. Update the NVIDIA driver or install the CPU runtime.");
+        if (process.ExitCode == 23) throw new IOException("PyTorch could not initialize the selected GPU. Update the graphics driver or install the CPU runtime.");
         if (process.ExitCode != 0)
             throw new IOException("The local geometry runtime did not start. " + (standardError.Length > 0 ? standardError : standardOutput).Trim());
     }

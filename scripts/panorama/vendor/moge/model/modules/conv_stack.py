@@ -168,10 +168,10 @@ class ConvStack(nn.Module):
             # Optionally force the 1x1 output projection to run in fp32
             with (
                 torch.autocast(device_type=x.device.type, enabled=False)
-                if self.fp32_output_projection
+                if self.fp32_output_projection and x.device.type == "cuda"
                 else contextlib.nullcontext()
             ):
-                out_features.append(self.output_blocks[i](x.float() if self.fp32_output_projection else x))
+                out_features.append(self.output_blocks[i](x.float() if self.fp32_output_projection and x.device.type != "privateuseone" else x))
             if i < len(self.res_blocks) - 1:
                 x = self.resamplers[i](x)
         return out_features

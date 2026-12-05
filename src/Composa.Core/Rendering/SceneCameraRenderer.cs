@@ -468,6 +468,7 @@ public sealed class SceneCameraPlan : IDisposable
     {
         private readonly SKBitmap pixels;
         private readonly MoGeMap depth;
+        private readonly RgbGuidedDepth? depthGuide;
         private readonly float scale;
         private readonly int width;
         private readonly int height;
@@ -487,6 +488,8 @@ public sealed class SceneCameraPlan : IDisposable
         {
             this.pixels = pixels; this.depth = depth; this.depthScale = depthScale;
             this.width = width; this.height = height;
+            if (depth.Width < pixels.Width || depth.Height < pixels.Height)
+                depthGuide = new(pixels, depth, cancellation);
             scale = Math.Min(pixels.Width / (float)width, pixels.Height / (float)height);
             var coverage = Pixels.ContentBounds(pixels);
             var gridX = Math.Max(1, Math.Min(grid, Math.Min(depth.Width, pixels.Width)));
@@ -506,13 +509,16 @@ public sealed class SceneCameraPlan : IDisposable
                     var u = (left + x) / (float)gridX;
                     var v = (top + y) / (float)gridY;
                     coordinates[y * (nx + 1) + x] = new(u * width, v * height,
-                        SceneCameraProjection.SampleDepth(depth, u, v) * depthScale);
+                        DepthAt(u, v));
                 }
             }
         }
 
         public float SampleAtPixel(float x, float y) =>
-            SceneCameraProjection.SampleDepth(depth, x / pixels.Width, y / pixels.Height) * depthScale;
+            DepthAt(x / pixels.Width, y / pixels.Height);
+
+        private float DepthAt(float u, float v) =>
+            (depthGuide?.At(depth, u, v) ?? SceneCameraProjection.SampleDepth(depth, u, v)) * depthScale;
 
         public void Dispose() => scratch?.Dispose();
 

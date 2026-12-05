@@ -56,7 +56,10 @@ class DINOv2Encoder(nn.Module):
             wrap_module_with_gradient_checkpointing(self.backbone.blocks[i])
 
     def forward(self, image: torch.Tensor, token_rows: Union[int, torch.LongTensor], token_cols: Union[int, torch.LongTensor], return_class_token: bool = False) -> Tuple[torch.Tensor, torch.Tensor]:
-        image_14 = F.interpolate(image, (token_rows * 14, token_cols * 14), mode="bilinear", align_corners=False, antialias=not self.onnx_compatible_mode)
+        # DirectML does not implement the antialiased resize kernel.
+        resize_image = image.cpu().float() if image.device.type == "privateuseone" else image
+        image_14 = F.interpolate(resize_image, (token_rows * 14, token_cols * 14), mode="bilinear",
+                                 align_corners=False, antialias=not self.onnx_compatible_mode).to(image)
         image_14 = (image_14 - self.image_mean) / self.image_std
 
         # Get intermediate layers from the backbone

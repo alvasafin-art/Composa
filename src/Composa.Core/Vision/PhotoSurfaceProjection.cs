@@ -29,6 +29,14 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
 
         PhotoSurfaceMesh? Fallback() => allowReducedPlacement
             ? LocalPatch(documentPoint, inverse, origin, normal, imageWidth, aspect, previous) : null;
+        // The same receiver supplies the generator and radial section throughout a drag.
+        // A failed hit must not replace it with a different local tangent.
+        if (!allowReducedPlacement && previous is { Cylinder: { } held } && previous.CylinderMap?.TryGetTarget(out var fittedMap) == true && ReferenceEquals(fittedMap, map))
+            return held.At(center, map, origin, normal, normalAgreement: .72f) is { } hit
+                ? ProjectRoundSurface(hit, documentPoint, origin.Z, previous.WorldWidth, previous.WorldHeight,
+                    previous.ManualScale, previous.ManualAngle, previous.ReferenceDepthRatio, 0, previous.CylinderAlongArtworkWidth)
+                : null;
+
         var h = Normalize(ViewX - normal * Vector3.Dot(normal, ViewX));
         if (h == Vector3.Zero) return Fallback();
         var nearPixel = Screen(origin + h * origin.Z * .025f);

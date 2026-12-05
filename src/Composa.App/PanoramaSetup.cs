@@ -19,6 +19,7 @@ internal static class PanoramaSetup
         }
         return new(null, null, LocalPython: local.Python, Gpu: local.Gpu)
         {
+            ComputeDevice = local.Device,
             LegacyModelDirectories = oldModels.Distinct().ToArray()
         };
     }

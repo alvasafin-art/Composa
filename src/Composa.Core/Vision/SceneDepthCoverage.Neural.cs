@@ -20,7 +20,8 @@ public sealed partial class SceneDepthCoverage
             proposal.ColorType != SKColorType.Alpha8))
             throw new ArgumentException("The proposal must be an Alpha8 mask on the working grid.");
 
-        var result = Build(source, map, near, far, cancellation);
+        var confirmedOpenings = new bool[source.Width * source.Height];
+        var result = Build(source, map, near, far, cancellation, confirmedOpenings);
         var width = result.Width;
         var height = result.Height;
         if (width != source.Width || height != source.Height)
@@ -81,7 +82,7 @@ public sealed partial class SceneDepthCoverage
                 for (var x = 0; x < width; x++)
                 {
                     var i = y * width + x;
-                    if (partition.Trimap[i] != 128) continue;
+                    if (partition.Trimap[i] != 128 || confirmedOpenings[i]) continue;
                     var a = partition.Foreground.Index[i];
                     var b = partition.Background.Index[i];
                     if (a < 0 || b < 0) continue;

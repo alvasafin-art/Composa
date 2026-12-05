@@ -101,7 +101,8 @@ public sealed partial class SceneDepthCoverage
         }
     }
 
-    internal static SceneDepthCoverage Build(SKBitmap source, MoGeMap map, float near, float far, CancellationToken cancellation)
+    internal static SceneDepthCoverage Build(SKBitmap source, MoGeMap map, float near, float far, CancellationToken cancellation,
+        bool[]? confirmedOpenings = null)
     {
         var scale = WorkingScale(source.Width, source.Height);
         var w = Math.Max(1, (int)(source.Width * scale));
@@ -123,12 +124,14 @@ public sealed partial class SceneDepthCoverage
             values[i] = sky[i] ? SkyBand : map.Depth[i] > 0 ? Math.Clamp((map.Depth[i] - near) / span, 0, 1) : float.NaN;
 
         var anchors = new Vector3[values.Length];
+        var rgbAnchors = new Vector3[values.Length];
         var hues = new Vector2[values.Length];
         for (var y = 0; y < ny; y++)
         for (var x = 0; x < nx; x++)
         {
             var p = colors.Read(Math.Min(w - 1, (int)((x + .5f) * w / nx)), Math.Min(h - 1, (int)((y + .5f) * h / ny)));
             anchors[y * nx + x] = ColorFeature(p);
+            rgbAnchors[y * nx + x] = RgbGuidedDepth.PlateColor(colors, w, h, nx, ny, x, y);
             hues[y * nx + x] = Chromaticity(p);
         }
 
@@ -258,6 +261,29 @@ public sealed partial class SceneDepthCoverage
                     }
                 }
                 var (recovered, distant, distantColor) = Pocket();
+                if (guide.Exists && (nx < w || ny < h))
+                {
+                    var rgbPixel = RgbGuidedDepth.Rgb(colors.Read(x, y));
+                    var layers = RgbGuidedDepth.Layers(sx, sy, nx, ny, values, rgbAnchors, rgbPixel, guide.Cut);
+                    // Preserve partial coverage when the two layers have similar colors. For a
+                    // confidently matched opening, use the measured background behind the metal.
+                    var confidence = layers.Confidence;
+                    if (confidence > 0)
+                    {
+                        if (confirmedOpenings != null && weight > .35f && layers.Confidence >= .80f &&
+                            layers.Coverage <= .12f && layers.Far > layers.Near + DepthStep)
+                            confirmedOpenings[y * w + x] = true;
+                        var nearer = layers.Coverage > weight;
+                        if (nearer) confidence *= SceneDepthSampler.Smooth(.05f, .55f, weight);
+                        weight += (layers.Coverage - weight) * confidence;
+                        foreground += (layers.Near - foreground) * confidence;
+                        background += (layers.Far - background) * confidence;
+                        if (!nearer && layers.Far > distant && confidence * (1 - layers.Coverage) > recovered)
+                            (recovered, distant, distantColor) = (confidence * (1 - layers.Coverage), layers.Far,
+                                new(.88f * (layers.FarColor.X - layers.FarColor.Y), layers.FarColor.Y - layers.FarColor.Z,
+                                    .25f * (layers.FarColor.X + layers.FarColor.Y + layers.FarColor.Z)));
+                    }
+                }
                 var oldBackground = 1 - weight;
                 if (recovered > 0)
                 {

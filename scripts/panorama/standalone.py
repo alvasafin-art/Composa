@@ -58,9 +58,15 @@ def infer(source, destination, weights, device):
     # Copy the published FP16 parameters to FP32 for portable CPU inference.
     state = checkpoint(weights)
     expected = model.state_dict()
-    model.load_state_dict({key: value.to(device=device, dtype=expected[key].dtype) for key, value in state.items()}, strict=True, assign=True)
+    def parameter(key, value):
+        dtype = expected[key].dtype
+        if device.type == "privateuseone" and value.is_floating_point():
+            dtype = torch.float16
+        return value.to(device=device, dtype=dtype)
+
+    model.load_state_dict({key: parameter(key, value) for key, value in state.items()}, strict=True, assign=True)
     del state, expected
-    geometry = model.eval().infer(image, resolution_level=9, refine_steps=3, use_fp16=device == "cuda")
+    geometry = model.eval().infer(image, resolution_level=9, refine_steps=3, use_fp16=device.type == "cuda")
     depth = geometry["depth"]
     valid = geometry["mask"] & torch.isfinite(depth) & (depth > 0)
     focal = geometry["intrinsics"][0, 0].item() * width
@@ -72,7 +78,7 @@ def infer(source, destination, weights, device):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--device", choices=("cpu", "cuda", "directml"), default="cpu")
     operations = parser.add_subparsers(dest="operation", required=True)
     operations.add_parser("probe")
     depth = operations.add_parser("depth")
@@ -95,17 +101,31 @@ def main():
     torch.set_num_interop_threads(1)
     if args.device == "cuda" and not torch.cuda.is_available():
         raise SystemExit(23)
-    print("Composa depth device:", torch.cuda.get_device_name() if args.device == "cuda" else "CPU", flush=True)
+    if args.device == "directml":
+        import torch_directml
+        if not torch_directml.is_available():
+            raise SystemExit(23)
+        index = torch_directml.default_device()
+        device = torch_directml.device(index)
+        name = torch_directml.device_name(index).rstrip("\0")
+    else:
+        device = torch.device(args.device)
+        name = torch.cuda.get_device_name() if device.type == "cuda" else "CPU"
+    print("Composa depth device:", name, flush=True)
     try:
         if args.operation == "depth":
-            infer(args.source, args.destination, args.weights, args.device)
+            infer(args.source, args.destination, args.weights, device)
         elif args.operation == "camera":
             from standalone_camera import capture
             capture(args.source, args.destination, json.loads(Path(args.pose).read_text(encoding="utf-8")),
-                    args.map, args.device)
+                    args.map, torch.device("cpu") if device.type == "privateuseone" else device)
         else:
             from standalone_camera import capture
             from safetensors.torch import load_file
+            if device.type != "cpu":
+                values = torch.ones((2, 2), device=device)
+                if (values @ values).sum().item() != 8:
+                    raise SystemExit(23)
     except torch.OutOfMemoryError:
         raise SystemExit(22)
 

@@ -10,6 +10,7 @@ namespace Composa.Vision;
 public sealed record PanoramaRuntime(string? Python, string? ComfyRoot, string? ModelBase = null, string? LocalPython = null, bool Gpu = false)
 {
     public IReadOnlyList<string> LegacyModelDirectories { get; init; } = [];
+    public string ComputeDevice { get; init; } = "cpu";
     public bool IsStandalone => File.Exists(LocalPython) && File.Exists(LocalGeometryRuntime.Bridge);
     public bool IsAvailable => IsStandalone || File.Exists(Python) && Directory.Exists(ComfyRoot) &&
         File.Exists(Path.Combine(ComfyRoot!, "comfy_api", "latest", "__init__.py"));
@@ -176,7 +177,7 @@ public static class PanoramaExperiment
             throw new PanoramaRuntimeException("Install the local geometry runtime in Settings → Models → Built-in models.", "No local geometry runtime was found.");
         var launch = standalone
             ? LocalGeometryRuntime.Launch(runtime.LocalPython!,
-                new[] { LocalGeometryRuntime.Bridge, "--device", runtime.Gpu ? "cuda" : "cpu" }.Concat(arguments))
+                new[] { LocalGeometryRuntime.Bridge, "--device", runtime.ComputeDevice }.Concat(arguments))
             : LocalGeometryRuntime.Launch(runtime.Python!, new[] { Bridge, runtime.ComfyRoot! }.Concat(arguments));
         using var process = StartBridge();
 
@@ -200,13 +201,15 @@ public static class PanoramaExperiment
         cancellation.ThrowIfCancellationRequested();
         var diagnostics = error.GetAwaiter().GetResult().Trim();
         var standardOutput = output.GetAwaiter().GetResult().Trim();
+        if (standalone && standardOutput.Length > 0) Trace.WriteLine(standardOutput);
+        if (standalone && process.ExitCode == 0 && diagnostics.Length > 0) Trace.TraceWarning(diagnostics);
         if (process.ExitCode != 0)
             throw new PanoramaRuntimeException(process.ExitCode switch
             {
                 20 => "The configured Python is missing ComfyUI dependencies. Use the Python executable that starts ComfyUI.",
                 21 => "This ComfyUI installation cannot load MoGe-3. Update ComfyUI or select a newer installation.",
                 22 => "The model ran out of memory. Close other jobs or switch to CPU in Settings → Performance.",
-                23 => "The NVIDIA GPU is unavailable. Check the driver or switch to CPU in Settings → Performance.",
+                23 => "The selected GPU is unavailable. Check the graphics driver or switch to CPU in Settings → Performance.",
                 _ when standalone => "The local depth or camera process failed.",
                 _ => "The local depth or camera process failed. Check the ComfyUI runtime in Settings."
             }, diagnostics.Length == 0 ? standardOutput : diagnostics);
