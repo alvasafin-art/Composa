@@ -65,12 +65,23 @@ public sealed class MoGe3SetupTests
         if (photos == null || output == null) return;
         Assert.Null(Environment.GetEnvironmentVariable("COMPOSA_MOGE3_WEIGHTS"));
         Assert.Null(Environment.GetEnvironmentVariable("COMPOSA_EXPERIMENT_PYTHON"));
+        var device = Environment.GetEnvironmentVariable("COMPOSA_MOGE3_TEST_DEVICE");
+        if (device is "cpu" or "cuda")
+            await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, device == "cuda", TestContext.Current.CancellationToken);
         var models = OnnxModels.UserDirectory;
         OnnxModels.UserDirectory = Path.Combine(AppPaths.Cache, "models");
         var window = new MainWindow { Width = 1400, Height = 900 };
         try
         {
             window.Settings.DepthModel = MoGeVersion.MoGe3;
+            if (device is "cpu" or "cuda")
+            {
+                window.Settings.UseSelectionGpu = device == "cuda";
+                var runtime = PanoramaSetup.Runtime(window.Settings);
+                Assert.True(runtime.IsStandalone);
+                Assert.Equal(device == "cuda", runtime.Gpu);
+                Assert.Null(runtime.ComfyRoot);
+            }
             Assert.Equal(MoGeAvailability.Ready, window.MockupDepthAnalyzer.Availability);
             window.Show();
             var owner = Assert.IsType<Composa.Editing.EditorSession>(await window.OpenPath(Path.Combine(photos, "tanker.png")));

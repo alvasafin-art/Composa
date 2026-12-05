@@ -728,7 +728,7 @@ public static partial class AiDialogs
         const string rememberPromptsLabel = "Remember prompts per operation in each open document";
         var rememberPrompts = new CheckBox { Name = "RememberAiPrompts", Content = Locale.T(rememberPromptsLabel), IsChecked = settings.RememberAiPrompts };
         Locale.Tip(rememberPrompts, "Prompts stay in memory until the editor closes. Turning this off clears the drafts.");
-        const string gpuLabel = "Use GPU for local object selection and matting when available";
+        const string gpuLabel = "Use GPU for local selection, matting, and scene depth when available";
         var selectionGpu = new CheckBox { Name = "UseSelectionGpu", Content = Locale.T(gpuLabel),
             IsChecked = settings.UseSelectionGpu, IsEnabled = OperatingSystem.IsWindows() };
         const string rasterGpuLabel = "Use GPU for large RGB16 blur filters";

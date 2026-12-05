@@ -60,7 +60,7 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
 
             var local = ResolveRuntime();
             if (PanoramaExperiment.FindWeights(local) == null) return MoGeAvailability.WeightsMissing;
-            if (!local.IsAvailable) return MoGeAvailability.RuntimeMissing;
+            if (!local.IsAvailable) return LocalGeometryRuntime.IsSupported ? MoGeAvailability.RuntimeMissing : MoGeAvailability.RuntimeIncompatible;
             return local.SupportsMoGe3 ? MoGeAvailability.Ready : MoGeAvailability.RuntimeIncompatible;
         }
     }
@@ -150,7 +150,7 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
         var weights = localRuntime != null ? PanoramaExperiment.VerifyWeights(localRuntime, cancellation) : null;
         var modelSha = useMoGe3 ? PanoramaExperiment.ModelSha256 : model.Sha256;
         var cacheValidity = detailed || useMoGe3;
-        var key = modelSha[..16] + "-" + (useMoGe3 ? "r9-fov-auto-r3-" : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
+        var key = modelSha[..16] + "-" + (useMoGe3 ? (localRuntime!.IsStandalone ? "r9-fov-auto-r3-local-" : "r9-fov-auto-r3-") : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
         var path = Path.Combine(cacheDirectory, key + ".moge");
         serial.Wait(cancellation);
         try

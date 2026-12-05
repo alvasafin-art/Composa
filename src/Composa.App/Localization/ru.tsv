@@ -2611,3 +2611,13 @@ The configured Python is missing ComfyUI dependencies. Use the Python executable
 This ComfyUI installation cannot load MoGe-3. Update ComfyUI or select a newer installation.	Эта версия ComfyUI не поддерживает MoGe-3. Обновите ComfyUI или выберите новую установку.
 MoGe-3 ran out of GPU memory. Finish other GPU jobs and try again.	Для MoGe-3 не хватило видеопамяти. Дождитесь завершения других задач на GPU и попробуйте снова.
 The local depth or camera process failed. Check the ComfyUI runtime in Settings.	Локальная обработка глубины или камеры завершилась с ошибкой. Проверьте среду ComfyUI в настройках.
+Install the local geometry runtime in Settings → Models → Built-in models.	Установите компоненты локальной геометрии в разделе «Настройки → Модели → Встроенные модели».
+MoGe-3 is unavailable on this platform.	MoGe-3 недоступна на этой платформе.
+Install CPU runtime	Установить компоненты для CPU
+Install NVIDIA runtime	Установить компоненты для NVIDIA
+Install once to use MoGe-3 and the Panorama camera locally.	Для MoGe-3 и локальной камеры Panorama требуется однократная установка компонентов.
+Installing local geometry runtime…	Устанавливаем компоненты локальной геометрии…
+Local geometry uses NVIDIA GPU.	Локальная геометрия использует видеокарту NVIDIA.
+Local geometry uses CPU.	Локальная геометрия использует процессор.
+Model downloaded	Модель скачана
+Use GPU for local selection, matting, and scene depth when available	Использовать видеокарту для выделения, уточнения краёв и расчёта глубины сцены
