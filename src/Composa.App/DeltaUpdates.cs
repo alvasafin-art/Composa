@@ -37,6 +37,17 @@ internal sealed class DeltaGithubSource(bool preview)
         return result.Where(r => r.Version.CompareTo(latest) <= 0).Select(r => r.Release).ToArray();
     }
 
+    internal async Task<JsonElement> Baseline(string version, string channel, CancellationToken cancellation)
+    {
+        var url = $"{AppInfo.ReleasesUrl}/download/v{Uri.EscapeDataString(version)}/releases.{Uri.EscapeDataString(channel)}.json";
+        using var client = new HttpClient { MaxResponseContentBufferSize = 2 * 1024 * 1024 };
+        using var response = await client.GetAsync(url, cancellation).ConfigureAwait(false);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return default;
+        response.EnsureSuccessStatusCode();
+        using var feed = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellation).ConfigureAwait(false));
+        return feed.RootElement.TryGetProperty("PortableBaseline", out var baseline) ? baseline.Clone() : default;
+    }
+
     public override Task DownloadReleaseEntry(IVelopackLogger logger, VelopackAsset releaseEntry, string localFile,
         Action<int> progress, CancellationToken cancelToken)
     {
@@ -67,13 +78,25 @@ internal sealed class DeltaUpdates(IUpdateSource source) : UpdateManager(source,
     public async Task<VelopackAsset> Prepare(ReleaseVersion expected, Action<int> progress, CancellationToken cancel)
     {
         if (UpdatePendingRestart is {} ready && ready.Version.ToString() == expected.ToString()) return ready;
-        if (IsPortable)
-            await Task.Run(() => PortableBaseline.Ensure(Locator.RootAppDir!, Locator.PackagesDir!, CurrentVersion!.ToString(), Channel, cancel), cancel);
+        if (Locator.GetLatestLocalFullPackage()?.Version != CurrentVersion &&
+            Locator.RootAppDir is { } root && Locator.PackagesDir is { } packages && CurrentVersion is { } current)
+        {
+            var version = current.ToString();
+            var restored = await Task.Run(() => PortableBaseline.Ensure(root, packages, version, Channel, cancel), cancel);
+            if (!restored && Source is DeltaGithubSource github)
+            {
+                var recipe = await github.Baseline(version, Channel, cancel);
+                if (recipe.ValueKind == JsonValueKind.Object)
+                    await Task.Run(() => PortableBaseline.Ensure(root, packages, version, Channel, cancel, recipe), cancel);
+            }
+        }
         var update = await CheckForUpdatesAsync().WaitAsync(cancel);
         if (update?.TargetFullRelease.Version.ToString() != expected.ToString())
             throw new InvalidOperationException("The release has changed. Check for updates again.");
-        if (update!.BaseRelease == null || update.DeltasToTarget.Length == 0)
-            throw new InvalidOperationException("No incremental package is available for this installation. See the release notes for installation options.");
+        if (Locator.GetLatestLocalFullPackage()?.Version != CurrentVersion)
+            throw new InvalidOperationException(Locale.T("The package for this installed version is missing. Restore its original installer or portable ZIP, then retry."));
+        if (update!.BaseRelease?.Version != CurrentVersion || update.DeltasToTarget.Length == 0)
+            throw new InvalidOperationException(Locale.T("There is no incremental update to this release. See the release notes for installation options."));
         await DownloadUpdatesAsync(update, progress, cancelToken: cancel);
         return update.TargetFullRelease;
     }

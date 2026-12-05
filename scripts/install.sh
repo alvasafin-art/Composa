@@ -9,10 +9,16 @@ SOURCE="$HERE"
 [ -f "$SOURCE/composa" ] || { echo "No published build found next to this script." >&2; exit 1; }
 
 PREFIX="${PREFIX:-$HOME/.local}"
-install -Dm755 "$SOURCE/composa" "$PREFIX/lib/composa/composa"
-find "$SOURCE" -maxdepth 1 -name '*.so' -exec install -m644 {} "$PREFIX/lib/composa/" \;
+APPDIR="$PREFIX/lib/composa"
+install -Dm755 "$SOURCE/composa" "$APPDIR/composa"
+find "$SOURCE" -maxdepth 1 -name '*.so' -exec install -m644 {} "$APPDIR/" \;
+for directory in scripts ai examples depth-processing model-licenses; do
+  if [ -d "$SOURCE/$directory" ]; then
+    cp -R "$SOURCE/$directory" "$APPDIR/"
+  fi
+done
 mkdir -p "$PREFIX/bin"
-ln -sf "$PREFIX/lib/composa/composa" "$PREFIX/bin/composa"
+ln -sf "$APPDIR/composa" "$PREFIX/bin/composa"
 
 install -Dm644 "$SOURCE/composa.svg"          "$PREFIX/share/icons/hicolor/scalable/apps/composa.svg"
 for size in 16 32 48 64 128 256; do

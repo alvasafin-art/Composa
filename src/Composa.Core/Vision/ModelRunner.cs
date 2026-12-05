@@ -57,28 +57,43 @@ public static class ModelRunner
     /// </summary>
     public static (float[] Planes, int Width, int Height) RunImage(OnnxModel model, float[] input, int width, int height, CancellationToken cancellation = default)
     {
-        return Execute(model, session => RunImage(session, input, width, height, cancellation), cancellation);
-    }
-
-    private static (float[] Planes, int Width, int Height) RunImage(InferenceSession session, float[] input,
-        int width, int height, CancellationToken cancellation)
-    {
-        cancellation.ThrowIfCancellationRequested();
         var channels = input.Length / (width * height);
         var tensor = new DenseTensor<float>(input, [1, channels, height, width]);
-        using var runOptions = new RunOptions();
-        using var stop = cancellation.Register(() => runOptions.Terminate = true);
-        try
+        var output = RunTensors(model, [NamedOnnxValue.CreateFromTensor("", tensor)], null, cancellation)[0];
+        return (output.Data, output.Dimensions[^1], output.Dimensions[^2]);
+    }
+
+    internal sealed record Output(float[] Data, int[] Dimensions);
+
+    internal static Output[] RunTensors(OnnxModel model, IReadOnlyList<NamedOnnxValue> inputs, string[]? outputs,
+        CancellationToken cancellation)
+    {
+        if (PreferGpu && LinuxGpu is { } gpu)
         {
-            using var results = session.Run([NamedOnnxValue.CreateFromTensor(session.InputNames[0], tensor)], [session.OutputNames[0]], runOptions);
-            var output = results[0].AsTensor<float>();
-            var dims = output.Dimensions;
-            return (output.ToArray(), dims[^1], dims[^2]);
+            cancellation.ThrowIfCancellationRequested();
+            Verify(model);
+            return LinuxOnnx.Run(gpu, model, inputs, outputs, cancellation);
         }
-        catch (OnnxRuntimeException) when (cancellation.IsCancellationRequested)
+        return Execute(model, session =>
         {
-            throw new OperationCanceledException(cancellation);
-        }
+            using var options = new RunOptions();
+            using var stop = cancellation.Register(() => options.Terminate = true);
+            var named = outputs == null
+                ? [NamedOnnxValue.CreateFromTensor(session.InputNames[0], inputs[0].AsTensor<float>())] : inputs;
+            try
+            {
+                using var result = session.Run(named, outputs ?? [session.OutputNames[0]], options);
+                return result.Select(value =>
+                {
+                    var tensor = value.AsTensor<float>();
+                    return new Output(tensor.ToArray(), tensor.Dimensions.ToArray());
+                }).ToArray();
+            }
+            catch (OnnxRuntimeException) when (cancellation.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellation);
+            }
+        }, cancellation);
     }
 
     private sealed class GpuModel
@@ -104,16 +119,15 @@ public static class ModelRunner
             })).ToArray();
         if (OperatingSystem.IsMacOS())
             return [new("CoreML", options => options.AppendExecutionProvider_CoreML(CoreMLFlags.COREML_FLAG_USE_CPU_AND_GPU))];
-        if (!OperatingSystem.IsLinux() || !IsAvailable) return [];
-        var supported = OrtEnv.Instance().GetAvailableProviders();
-        var linux = new List<Provider>();
-        if (supported.Contains("CUDAExecutionProvider")) linux.Add(new("CUDA", options => options.AppendExecutionProvider_CUDA()));
-        if (supported.Contains("ROCMExecutionProvider")) linux.Add(new("ROCm", options => options.AppendExecutionProvider_ROCm()));
-        if (supported.Contains("OpenVINOExecutionProvider")) linux.Add(new("OpenVINO", options => options.AppendExecutionProvider_OpenVINO("GPU")));
-        return linux.ToArray();
+        return [];
     });
 
-    public static bool HasHardwareProvider => providers.Value.Length > 0;
+    public static string? LinuxRuntimeCache { get; set; }
+
+    private static (string Python, string Device)? LinuxGpu =>
+        OperatingSystem.IsLinux() && LinuxRuntimeCache is { } cache ? LocalGeometryRuntime.FindLinuxGpu(cache) : null;
+
+    public static bool HasHardwareProvider => providers.Value.Length > 0 || LinuxGpu != null;
 
     private static readonly ConcurrentDictionary<(string Path, string Hash), GpuModel> gpuModels = new();
     private static int preferGpu = 1;
@@ -124,6 +138,7 @@ public static class ModelRunner
         {
             if (Interlocked.Exchange(ref preferGpu, value ? 1 : 0) == 0 || value) return;
             // Release VRAM after any current run finishes without blocking the settings window.
+            if (OperatingSystem.IsLinux()) _ = Task.Run(LinuxOnnx.Release);
             foreach (var gpu in gpuModels.Values)
                 _ = Task.Run(async () =>
                 {
@@ -145,6 +160,9 @@ public static class ModelRunner
 
     public static string? DeviceFor(OnnxModel model)
     {
+        if (PreferGpu && OperatingSystem.IsLinux())
+            return LinuxGpu != null ? LinuxOnnx.DeviceFor(model) :
+                LocalGeometryRuntime.SupportsGpu ? "CPU (GPU runtime not installed)" : "CPU";
         if (PreferGpu && gpuModels.TryGetValue((model.Path, model.Sha256), out var gpu))
         {
             if (gpu.Failure != null) return "CPU (" + gpu.Failure + ")";
@@ -157,7 +175,7 @@ public static class ModelRunner
     internal static T Execute<T>(OnnxModel model, Func<InferenceSession, T> run, CancellationToken cancellation, bool recordExecution = true)
     {
         cancellation.ThrowIfCancellationRequested();
-        if (PreferGpu && HasHardwareProvider)
+        if (PreferGpu && providers.Value.Length > 0)
         {
             var gpu = gpuModels.GetOrAdd((model.Path, model.Sha256), _ => new());
             gpu.Access.Wait(cancellation);
@@ -194,8 +212,12 @@ public static class ModelRunner
         return run(Session(model));
     }
 
-    internal static void Prepare(OnnxModel model, CancellationToken cancellation) =>
-        Execute(model, static _ => true, cancellation, recordExecution: false);
+    internal static void Prepare(OnnxModel model, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (PreferGpu && LinuxGpu != null) Verify(model);
+        else Execute(model, static _ => true, cancellation, recordExecution: false);
+    }
 
     private static InferenceSession Session(OnnxModel model)
     {
@@ -207,7 +229,7 @@ public static class ModelRunner
         }
     }
 
-    private static InferenceSession CreateSession(OnnxModel model, Provider? provider = null)
+    private static void Verify(OnnxModel model)
     {
         lock (gate)
         {
@@ -219,6 +241,11 @@ public static class ModelRunner
                 verified.Add(key);
             }
         }
+    }
+
+    private static InferenceSession CreateSession(OnnxModel model, Provider? provider = null)
+    {
+        Verify(model);
         using var options = new SessionOptions
         {
             IntraOpNumThreads = Threads,

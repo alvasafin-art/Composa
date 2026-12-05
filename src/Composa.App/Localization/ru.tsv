@@ -2624,3 +2624,7 @@ Use GPU for local selection, matting, and scene depth when available	Испол�
 Install GPU runtime	Установить компоненты для GPU
 Local geometry uses NVIDIA CUDA.	Локальная геометрия использует NVIDIA CUDA.
 Local geometry uses DirectML.	Локальная геометрия использует DirectML.
+The package for this installed version is missing. Restore its original installer or portable ZIP, then retry.	Не найден пакет установленной версии. Восстановите её из исходного установщика или ZIP-архива и повторите обновление.
+There is no incremental update to this release. See the release notes for installation options.	Для этого выпуска нет инкрементального обновления. Варианты установки указаны в примечаниях к выпуску.
+Local inference uses {0}.	Локальные модели используют {0}.
+Local geometry uses CPU until GPU components are installed.	До установки компонентов для GPU геометрия рассчитывается на процессоре.

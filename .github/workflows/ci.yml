@@ -131,6 +131,17 @@ jobs:
           test -n "$(find dist -name '*.rpm')"      || { echo "no rpm";      exit 1; }
           test -n "$(find dist -name '*.AppImage')" || { echo "no AppImage"; exit 1; }
 
+      - name: Verify installed Linux tarball carries local inference resources
+        run: |
+          unpack=$(mktemp -d)
+          tar -xf dist/*linux-x64.tar.gz -C "$unpack"
+          PREFIX="$unpack/prefix" bash "$unpack"/composa-*/install.sh
+          test -x "$unpack/prefix/bin/composa"
+          runtime="$unpack/prefix/lib/composa/scripts/panorama"
+          for file in standalone.py onnx_gpu.py requirements-linux-cuda-x86_64.lock requirements-linux-rocm-x86_64.lock requirements-linux-xpu-x86_64.lock; do
+            test -s "$runtime/$file"
+          done
+
       # Kept for a week, so a change can be tried on a real machine before it is released.
       - uses: actions/upload-artifact@v4
         with:

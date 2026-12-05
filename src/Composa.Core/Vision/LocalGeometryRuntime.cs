@@ -32,8 +32,50 @@ public static class LocalGeometryRuntime
     public static bool IsSupported => Platform != null;
     private static bool SupportsCuda => OperatingSystem.IsWindows() &&
         File.Exists(Path.Combine(Environment.SystemDirectory, "nvcuda.dll")) && WindowsGpuAdapters.Available.Any(adapter => adapter.Vendor == 0x10de);
-    public static bool SupportsGpu => OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64 &&
+    public static bool SupportsGpu => OperatingSystem.IsLinux() ? LinuxDevices.Value.Length > 0 :
+        OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64 &&
         (SupportsCuda || WindowsGpuAdapters.Available.Count > 0);
+
+    private static readonly Lazy<string[]> LinuxDevices = new(DetectLinuxDevices);
+
+    private static string[] DetectLinuxDevices()
+    {
+        if (!OperatingSystem.IsLinux() || Platform == null) return [];
+        var vendors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        const string drm = "/sys/class/drm";
+        if (Directory.Exists(drm))
+            foreach (var path in Directory.EnumerateDirectories(drm, "renderD*"))
+            {
+                try { vendors.Add(File.ReadAllText(Path.Combine(path, "device", "vendor")).Trim()); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+
+        var devices = new List<string>();
+        if (vendors.Contains("0x10de") || Path.Exists("/dev/nvidiactl")) devices.Add("cuda");
+        if (RuntimeInformation.OSArchitecture == Architecture.X64)
+        {
+            if (vendors.Contains("0x1002")) devices.Add("rocm");
+            if (vendors.Contains("0x8086")) devices.Add("xpu");
+        }
+        return devices.ToArray();
+    }
+
+    internal static (string Python, string Device)? FindLinuxGpu(string cacheDirectory)
+    {
+        foreach (var device in LinuxDevices.Value)
+            if (InstalledExecutable(Root(cacheDirectory, device)) is { } python)
+                return (python, device);
+        return null;
+    }
+
+    public static string DeviceName(string device) => device switch
+    {
+        "cuda" => "NVIDIA CUDA",
+        "rocm" => "AMD ROCm",
+        "xpu" => "Intel XPU / OpenVINO",
+        "directml" => "DirectML",
+        _ => "CPU"
+    };
 
     public static bool IsInstalled(string cacheDirectory, bool gpu) => gpu
         ? Find(cacheDirectory, true).Gpu
@@ -42,6 +84,12 @@ public static class LocalGeometryRuntime
     public static (string? Python, bool Gpu, string Device) Find(string cacheDirectory, bool preferGpu)
     {
         var cpu = InstalledExecutable(Root(cacheDirectory, "cpu"));
+        if (OperatingSystem.IsLinux())
+        {
+            var installed = FindLinuxGpu(cacheDirectory);
+            return preferGpu && installed is { } gpu
+                ? (gpu.Python, true, gpu.Device) : (cpu ?? installed?.Python, false, "cpu");
+        }
         var cuda = InstalledExecutable(Root(cacheDirectory, "cuda"));
         var directMl = InstalledExecutable(Root(cacheDirectory, "directml"));
         if (preferGpu && SupportsGpu)
@@ -53,7 +101,8 @@ public static class LocalGeometryRuntime
     }
 
     private static string Root(string cacheDirectory, string device) =>
-        Path.Combine(cacheDirectory, "geometry-runtime", device == "directml" ? "20261201-torch2.4-directml" : Version + "-" + device);
+        Path.Combine(cacheDirectory, "geometry-runtime", device == "directml" ? "20261201-torch2.4-directml" :
+            OperatingSystem.IsLinux() && device != "cpu" ? Version + "-linux-" + device + "-ort1" : Version + "-" + device);
     private static string Executable(string root) => OperatingSystem.IsWindows()
         ? Path.Combine(root, "python", "python.exe") : Path.Combine(root, "python", "bin", "python3");
     private static string? InstalledExecutable(string root) =>
@@ -62,8 +111,8 @@ public static class LocalGeometryRuntime
     public static async Task InstallAsync(string cacheDirectory, bool gpu, CancellationToken cancellation)
     {
         var platform = Platform ?? throw new IOException("The local geometry runtime is unavailable on this platform.");
-        if (gpu && !SupportsGpu) throw new IOException("The Windows GPU runtime requires a compatible graphics driver.");
-        var device = gpu ? SupportsCuda ? "cuda" : "directml" : "cpu";
+        if (gpu && !SupportsGpu) throw new IOException("The GPU runtime requires a compatible GPU and graphics driver.");
+        var device = !gpu ? "cpu" : OperatingSystem.IsLinux() ? LinuxDevices.Value[0] : SupportsCuda ? "cuda" : "directml";
         await InstallLock.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
@@ -98,6 +147,11 @@ public static class LocalGeometryRuntime
                 {
                     locks.AddRange(["-r", requirements, "-r", Path.Combine(ScriptDirectory, "requirements-directml.lock")]);
                 }
+                else if (OperatingSystem.IsLinux() && gpu)
+                {
+                    var arch = platform.TorchTag.EndsWith("aarch64", StringComparison.Ordinal) ? "aarch64" : "x86_64";
+                    locks.AddRange(["-r", requirements, "-r", Path.Combine(ScriptDirectory, $"requirements-linux-{device}-{arch}.lock")]);
+                }
                 else
                 {
                     var flavor = device == "cuda" ? "cu130" : "cpu";
@@ -111,7 +165,12 @@ public static class LocalGeometryRuntime
                     "--require-hashes", "--no-deps" }.Concat(locks));
                 launch.Environment["TMP"] = launch.Environment["TEMP"] = launch.Environment["TMPDIR"] = stage;
                 await Check(launch, cancellation).ConfigureAwait(false);
-                await Check(Launch(Executable(stage), [Bridge, "--device", device, "probe"]), cancellation).ConfigureAwait(false);
+                var executable = Executable(stage);
+                if (OperatingSystem.IsLinux() && gpu)
+                    await Check(Launch(executable, ["-m", "pip", "--isolated", "check"]), cancellation).ConfigureAwait(false);
+                await Check(Launch(executable, [Bridge, "--device", device, "probe"]), cancellation).ConfigureAwait(false);
+                if (OperatingSystem.IsLinux() && gpu)
+                    await Check(Launch(executable, [LinuxOnnx.Bridge, device, "probe"]), cancellation).ConfigureAwait(false);
                 File.Delete(torch);
                 File.WriteAllText(Path.Combine(stage, "ready"), Version);
                 cancellation.ThrowIfCancellationRequested();
@@ -140,6 +199,19 @@ public static class LocalGeometryRuntime
         launch.ArgumentList.Add("-X");
         launch.ArgumentList.Add("utf8");
         foreach (var argument in arguments) launch.ArgumentList.Add(argument);
+        if (OperatingSystem.IsLinux() && Path.GetDirectoryName(Path.GetDirectoryName(executable)) is { } root)
+        {
+            var lib = Path.Combine(root, "lib");
+            var nvidia = Path.Combine(lib, "python3.12", "site-packages", "nvidia");
+            var paths = new List<string> { lib };
+            if (Directory.Exists(nvidia))
+                paths.AddRange(Directory.EnumerateDirectories(nvidia).Select(dir => Path.Combine(dir, "lib")).Where(Directory.Exists));
+            if (launch.Environment.TryGetValue("LD_LIBRARY_PATH", out var inherited) && !string.IsNullOrEmpty(inherited))
+                paths.Add(inherited);
+            if (launch.ArgumentList.Contains("rocm") && Directory.Exists("/opt/rocm/lib"))
+                paths.Add("/opt/rocm/lib");
+            launch.Environment["LD_LIBRARY_PATH"] = string.Join(Path.PathSeparator, paths);
+        }
         return launch;
     }
 
@@ -157,7 +229,8 @@ public static class LocalGeometryRuntime
         }
         var standardError = await errors.ConfigureAwait(false);
         var standardOutput = await output.ConfigureAwait(false);
-        if (process.ExitCode == 23) throw new IOException("PyTorch could not initialize the selected GPU. Update the graphics driver or install the CPU runtime.");
+        if (process.ExitCode == 23) throw new IOException(
+            "PyTorch could not initialize the selected GPU. Check the graphics driver and the GPU runtime requirements. " + standardError.Trim());
         if (process.ExitCode != 0)
             throw new IOException("The local geometry runtime did not start. " + (standardError.Length > 0 ? standardError : standardOutput).Trim());
     }

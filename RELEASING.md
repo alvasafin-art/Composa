@@ -22,7 +22,7 @@ GitHub does not create a git tag until a release is published, so while it is st
 
 The Windows Studio updater uses Velopack 1.2.161. Build from the staged Windows publish tree with
 `scripts/package/studio-update.ps1 -Tree <tree> -Output <empty-folder> -Version <version> -Rid win-x64 -PreviousPackage <previous-full.nupkg>`.
-The first release for an architecture omits PreviousPackage. Subsequent releases must supply the previous published full package for that channel. Attach the setup, portable zip, full and delta packages, and `releases.<rid>.json` to the same release. Keep published packages immutable. Portable packaging records installed file hashes and package metadata in portable-baseline.json. On the first update the client verifies those files and builds its baseline locally.
+The first release for an architecture omits PreviousPackage. Subsequent releases must supply the previous published full package for that channel. Attach the setup, portable zip, full and delta packages, and `releases.<rid>.json` to the same release. Keep published packages immutable. Packaging records installed file hashes and package metadata in the portable ZIP and the release feed. If the package cache is missing, the client verifies the installed files and builds its baseline locally. After an upgrade, the feed for the currently installed version supplies the recipe when the portable ZIP's recipe is older.
 
 Link the Studio `Setup.exe` and `Portable.zip` downloads by architecture in the release notes. The intermediate Windows ZIP is used as the input to Velopack. The feed and packages are read by the updater and the next release build.
 

@@ -69,10 +69,13 @@ public static partial class AiDialogs
                     !version.HasValue ? "Download" : missing == 0 && !runtimeMissing ? "Use model" : "Download and use");
             }
             var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
-            runtimeState.Text = Locale.T(local.Gpu ? local.Device == "cuda" ? "Local geometry uses NVIDIA CUDA." : "Local geometry uses DirectML." : local.Python != null
-                ? "Local geometry uses CPU." : "Install once to use MoGe-3 and the Panorama camera locally.");
+            runtimeState.Text = local.Gpu
+                ? string.Format(Locale.T("Local inference uses {0}."), LocalGeometryRuntime.DeviceName(local.Device))
+                : Locale.T(local.Python != null
+                    ? PreferGpu() ? "Local geometry uses CPU until GPU components are installed." : "Local geometry uses CPU."
+                    : "Install once to use MoGe-3 and the Panorama camera locally.");
             cpuRuntime.IsVisible = LocalGeometryRuntime.IsSupported && local.Python == null || active == cpuRuntime;
-            gpuRuntime.IsVisible = PreferGpu() && !LocalGeometryRuntime.IsInstalled(AppPaths.Cache, true) || active == gpuRuntime;
+            gpuRuntime.IsVisible = LocalGeometryRuntime.SupportsGpu && !LocalGeometryRuntime.IsInstalled(AppPaths.Cache, true) || active == gpuRuntime;
             cpuRuntime.IsEnabled = current == null || active == cpuRuntime;
             gpuRuntime.IsEnabled = current == null || active == gpuRuntime;
             cpuRuntime.Content = Locale.T(active == cpuRuntime ? "Cancel" : "Install CPU runtime");

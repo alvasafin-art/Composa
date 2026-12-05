@@ -4,6 +4,11 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.33] - 2026-12-05
+
+- Restore a missing Windows update baseline from the installed files and checksums in that version's release feed.
+- Install NVIDIA CUDA, AMD ROCm, or Intel XPU/OpenVINO for Linux local models. Verify that the GPU executes a graph before enabling the runtime and show when an ONNX model uses both GPU and CPU operators.
+
 ## [1.3.0-preview.4.studio.17.32] - 2026-12-05
 
 - Scale shapes from their bounding handles by default. Ctrl-drag edits the selected point.
