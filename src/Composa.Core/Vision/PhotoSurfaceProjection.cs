@@ -110,6 +110,7 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
             return FaceSettings(faces);
         var support = imageWidth > 0 ? imageWidth : width * derivative / manualScale;
         var rounded = FitRoundSurface(center, origin, normal, support, photoPlanes);
+        rounded ??= FitStraightCylinder(center, origin, normal, support);
         if (rounded == null && allowReducedPlacement)
             rounded = FitRoundSurface(center, origin, normal, support, photoPlanes, local: true);
         if (faces != null && (rounded == null || rounded.Value.Sphere))

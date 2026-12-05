@@ -105,6 +105,58 @@ internal sealed partial class PhotoSurfaceProjection
         }
     }
 
+    private RoundSurface? FitStraightCylinder(SKPoint center, Vector3 origin, Vector3 normal, float pixelsWide)
+    {
+        var reach = Math.Clamp(pixelsWide * .48f, 12, Math.Max(12, Math.Min(map.Width, map.Height) / 7f));
+        var stride = Math.Max(2, (int)(reach / 12));
+        var samples = new List<SurfacePoint>();
+        var minX = Math.Max(0, (int)(center.X - reach));
+        var minY = Math.Max(0, (int)(center.Y - reach * .65f));
+        var maxX = Math.Min(map.Width - 1, (int)(center.X + reach));
+        var maxY = Math.Min(map.Height - 1, (int)(center.Y + reach * .65f));
+        for (var y = minY; y <= maxY; y += stride)
+        for (var x = minX; x <= maxX; x += stride)
+        {
+            var i = y * map.Width + x;
+            var z = map.Depth[i];
+            if (!(z > 0) || Math.Abs(z - origin.Z) > .13f * origin.Z) continue;
+            var n = Normalize(Normal(i));
+            if (Vector3.Dot(n, normal) < .55f) continue;
+            samples.Add(new(Ray(new(x + .5f, y + .5f)) * z, n));
+        }
+        if (samples.Count < 96) return null;
+
+        // A straight cylinder's normals lie in a plane through zero. A centered
+        // fit can mistake a narrow visible arc for a small section of a cone.
+        var axis = LeastVarianceAxis(samples.Select(point => point.Normal), Vector3.Zero);
+        if (axis == Vector3.Zero) return null;
+        var inliers = samples.Where(point => Math.Abs(Vector3.Dot(point.Normal, axis)) < .16f).ToArray();
+        if (inliers.Length < samples.Count * .78f) return null;
+        axis = LeastVarianceAxis(inliers.Select(point => point.Normal), Vector3.Zero);
+        if (axis == Vector3.Zero || Math.Abs(Vector3.Dot(axis, normal)) > .14f ||
+            HasConcentratedTurn(center, origin, axis, reach * .65f)) return null;
+
+        var radial = Perpendicular(normal);
+        float numerator = 0, denominator = 0, pointEnergy = 0;
+        foreach (var sample in inliers)
+        {
+            var change = Perpendicular(sample.Normal) - radial;
+            var delta = sample.Position - origin;
+            delta -= axis * Vector3.Dot(delta, axis);
+            numerator += Vector3.Dot(change, delta);
+            denominator += change.LengthSquared();
+            pointEnergy += delta.LengthSquared();
+        }
+        if (denominator < inliers.Length * .022f) return null;
+        var radius = numerator / denominator;
+        var spread = reach * origin.Z / map.Focal;
+        var residual = Math.Max(0, (pointEnergy - radius * numerator) / inliers.Length);
+        return radius > .38f * spread && radius < 4 * spread && residual < .024f * radius * radius
+            ? new(false, axis, radial, radius, 0, origin) : null;
+
+        Vector3 Perpendicular(Vector3 direction) => Normalize(direction - axis * Vector3.Dot(direction, axis));
+    }
+
     // A box has two low-curvature plateaus separated by a short angular transition.
     // Compare changes in azimuth per unit of measured arc length across its putative axis.
     private bool HasConcentratedTurn(SKPoint center, Vector3 origin, Vector3 axis, float radius)
