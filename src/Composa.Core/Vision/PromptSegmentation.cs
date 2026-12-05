@@ -264,7 +264,7 @@ public static unsafe class PromptSegmentation
             : new[] { point!.Value.X / width * image.Width, point.Value.Y / height * image.Height, 0f, 0f };
         var labels = box != null ? new[] { 2f, 3f } : new[] { 1f, -1f };
         var embeddingTensor = new DenseTensor<float>(image.Data, [1, 256, 64, 64]);
-        Output[] Predict(float[] promptCoords, float[] promptLabels)
+        ModelRunner.Output[] Predict(float[] promptCoords, float[] promptLabels)
         {
             var inputs = new List<NamedOnnxValue>
             {
@@ -521,21 +521,6 @@ public static unsafe class PromptSegmentation
             + (source[y1 * sw + x0] * (1 - tx) + source[y1 * sw + x1] * tx) * ty;
     }
 
-    private sealed record Output(float[] Data, int[] Dimensions);
-    private static Output[] Run(OnnxModel model, IReadOnlyCollection<NamedOnnxValue> inputs, string[] names, CancellationToken cancellation)
-    {
-        return ModelRunner.Execute(model, session => Run(session, inputs, names, cancellation), cancellation);
-    }
-
-    private static Output[] Run(InferenceSession session, IReadOnlyCollection<NamedOnnxValue> inputs, string[] names, CancellationToken cancellation)
-    {
-        cancellation.ThrowIfCancellationRequested();
-        using var options = new RunOptions(); using var stop = cancellation.Register(() => options.Terminate = true);
-        try
-        {
-            using var outputs = session.Run(inputs, names, options);
-            return outputs.Select(o => { var t = o.AsTensor<float>(); return new Output(t.ToArray(), t.Dimensions.ToArray()); }).ToArray();
-        }
-        catch (OnnxRuntimeException) when (cancellation.IsCancellationRequested) { throw new OperationCanceledException(cancellation); }
-    }
+    private static ModelRunner.Output[] Run(OnnxModel model, IReadOnlyList<NamedOnnxValue> inputs, string[] names,
+        CancellationToken cancellation) => ModelRunner.RunTensors(model, inputs, names, cancellation);
 }

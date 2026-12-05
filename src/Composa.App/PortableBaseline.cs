@@ -9,14 +9,24 @@ internal static class PortableBaseline
     private sealed record Entry(string Path, string? Source, string? Hash, string? Data);
     private sealed record Recipe(string Version, string Package, Entry[] Entries);
 
-    public static void Ensure(string root, string cache, string version, string channel, CancellationToken token)
+    public static bool Ensure(string root, string cache, string version, string channel, CancellationToken token,
+        JsonElement published = default)
     {
         var name = $"ComposaStudio-{version}-{channel}-full.nupkg";
         var destination = Path.Combine(cache, name);
         var recipePath = Path.Combine(root, "portable-baseline.json");
-        if (File.Exists(destination) || !File.Exists(recipePath)) return;
-        var recipe = JsonSerializer.Deserialize<Recipe>(File.ReadAllBytes(recipePath));
-        if (recipe?.Version != version || recipe.Package != name) return;
+        if (File.Exists(destination)) return true;
+        Recipe? recipe;
+        try
+        {
+            recipe = published.ValueKind == JsonValueKind.Object ? published.Deserialize<Recipe>() :
+                File.Exists(recipePath) ? JsonSerializer.Deserialize<Recipe>(File.ReadAllBytes(recipePath)) : null;
+        }
+        catch (JsonException) when (published.ValueKind == JsonValueKind.Undefined)
+        {
+            return false;
+        }
+        if (recipe?.Version != version || recipe.Package != name) return false;
         Directory.CreateDirectory(cache);
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -47,6 +57,7 @@ internal static class PortableBaseline
             catch (IOException) when (File.Exists(destination)) { } // Another instance completed the same baseline.
         }
         finally { File.Delete(temporary); }
+        return true;
     }
 
     private static string SafePath(string root, string relative)

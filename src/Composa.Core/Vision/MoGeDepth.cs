@@ -181,22 +181,9 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
         var tokens = new DenseTensor<long>(new long[] { tokenBudget }, []);
         NamedOnnxValue[] inputs = [NamedOnnxValue.CreateFromTensor("image", tensor),
             NamedOnnxValue.CreateFromTensor("num_tokens", tokens)];
-        var raw = ModelRunner.Execute(model, session =>
-        {
-            using var options = new RunOptions();
-            using var stop = cancellation.Register(() => options.Terminate = true);
-            try
-            {
-                using var results = session.Run(inputs, model is DepthFile ? officialOutputs : legacyOutputs, options);
-                return results.Select(output => output.AsTensor<float>().ToArray()).ToArray();
-            }
-            catch (OnnxRuntimeException) when (cancellation.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(cancellation);
-            }
-        }, cancellation);
+        var raw = ModelRunner.RunTensors(model, inputs, model is DepthFile ? officialOutputs : legacyOutputs, cancellation);
         cancellation.ThrowIfCancellationRequested();
-        return MoGeMap.Calibrate(w, h, raw[0], raw[1], raw[2], raw[3][0], cancellation);
+        return MoGeMap.Calibrate(w, h, raw[0].Data, raw[1].Data, raw[2].Data, raw[3].Data[0], cancellation);
     }
 
     private static MoGeMap? Load(string path, int width, int height, bool detailed)

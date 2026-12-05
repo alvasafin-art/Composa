@@ -75,7 +75,7 @@ public static partial class AiDialogs
             SetDevice(matte, selectionEnabled ? ModelRunner.DeviceFor(models[2]) : "CPU");
             var local = PanoramaSetup.Runtime(settings);
             SetDevice(scene, settings.DepthModel == MoGeVersion.MoGe3
-                ? local.ComputeDevice switch { "cuda" => "NVIDIA CUDA", "directml" => "DirectML", _ => local.IsAvailable ? "CPU" : null }
+                ? local.IsAvailable ? LocalGeometryRuntime.DeviceName(local.ComputeDevice) : null
                 : selectionEnabled ? ModelRunner.DeviceFor(MoGeDepth.LocalModel) : "CPU");
 
             void SetOpenCl(TextBlock row, bool enabled, bool supported) =>

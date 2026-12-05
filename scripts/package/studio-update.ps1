@@ -30,7 +30,6 @@ if ($full.Count -ne 1) { throw 'Missing full package for this release.' }
 if ($PreviousPackage -and @($entries | Where-Object Type -eq 'Delta').Count -ne 1) { throw 'Missing delta package.' }
 # A GitHub release owns its own assets. Velopack finds intermediate patches across prior releases.
 $index.Assets = $entries
-[IO.File]::WriteAllText($feed, ($index | ConvertTo-Json -Depth 8 -Compress))
 if ($PreviousPackage) { Remove-Item -LiteralPath (Join-Path $outputPath $base.Name) }
 foreach ($entry in $entries) {
     $file = Get-Item -LiteralPath (Join-Path $outputPath $entry.FileName)
@@ -77,7 +76,10 @@ try {
             }
         } finally { $stream.Dispose() }
     }
-    $recipe = @{ Version=$Version; Package=$full[0].FileName; Entries=@($rows) } | ConvertTo-Json -Depth 5 -Compress
+    $baselineRecipe = @{ Version=$Version; Package=$full[0].FileName; Entries=@($rows) }
+    $recipe = $baselineRecipe | ConvertTo-Json -Depth 5 -Compress
+    $index | Add-Member -NotePropertyName PortableBaseline -NotePropertyValue $baselineRecipe
+    [IO.File]::WriteAllText($feed, ($index | ConvertTo-Json -Depth 8 -Compress))
     $file = $archive.CreateEntry('portable-baseline.json').Open()
     try { $file.Write([Text.Encoding]::UTF8.GetBytes($recipe)) } finally { $file.Dispose() }
 } finally { $package.Dispose(); $archive.Dispose() }
