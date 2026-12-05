@@ -4,6 +4,11 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.31] - 2026-12-05
+
+- Run MoGe-3 and render Panorama Stickers camera frames locally without a ComfyUI installation or Python setup.
+- Install the local runtime from Built-in models. Use the NVIDIA runtime on Windows with GPU acceleration enabled, or the CPU runtime.
+
 ## [1.3.0-preview.4.studio.17.30] - 2026-12-05
 
 - Download and select a depth model in one step, and reuse verified MoGe-3 weights already installed in ComfyUI.

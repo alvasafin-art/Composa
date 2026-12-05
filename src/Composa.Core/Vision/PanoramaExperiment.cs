@@ -7,17 +7,20 @@ using SkiaSharp;
 
 namespace Composa.Vision;
 
-public sealed record PanoramaRuntime(string? Python, string? ComfyRoot, string? ModelBase = null)
+public sealed record PanoramaRuntime(string? Python, string? ComfyRoot, string? ModelBase = null, string? LocalPython = null, bool Gpu = false)
 {
-    public bool IsAvailable => File.Exists(Python) && Directory.Exists(ComfyRoot) &&
+    public IReadOnlyList<string> LegacyModelDirectories { get; init; } = [];
+    public bool IsStandalone => File.Exists(LocalPython) && File.Exists(LocalGeometryRuntime.Bridge);
+    public bool IsAvailable => IsStandalone || File.Exists(Python) && Directory.Exists(ComfyRoot) &&
         File.Exists(Path.Combine(ComfyRoot!, "comfy_api", "latest", "__init__.py"));
 
-    public bool SupportsMoGe3 => IsAvailable &&
+    public bool SupportsMoGe3 => IsStandalone || IsAvailable &&
         File.Exists(Path.Combine(ComfyRoot!, "comfy", "ldm", "moge", "model.py")) &&
         File.Exists(Path.Combine(ComfyRoot!, "comfy_extras", "nodes_moge.py"));
 
     public IEnumerable<string> GeometryModelDirectories()
     {
+        foreach (var directory in LegacyModelDirectories) yield return directory;
         var parent = ComfyRoot == null ? null : Path.GetDirectoryName(ComfyRoot);
         if (ComfyRoot != null) yield return Path.Combine(ComfyRoot, "models", "geometry_estimation");
         if (parent != null) yield return Path.Combine(parent, "models", "geometry_estimation");
@@ -76,7 +79,7 @@ public static class PanoramaExperiment
         if (!settings.Subject.IsIdentity || !settings.Background.IsIdentity)
             throw new InvalidOperationException("Panorama Studio requires one camera for the whole scene.");
         var local = runtime ?? PanoramaRuntime.FromEnvironment();
-        var useMoGe3 = depth.ModelSha256 == ModelSha256 && FindWeights(local) != null;
+        var useMoGe3 = !local.IsStandalone && depth.ModelSha256 == ModelSha256 && FindWeights(local) != null;
         var weights = useMoGe3 ? VerifyWeights(local, cancellation) : null;
         if (!Directory.Exists(Upstream)) throw new DirectoryNotFoundException("Set the Panorama Stickers checkout path.");
         var projection = new SceneCameraProjection(depth, original.Width, original.Height, settings.Scene);
@@ -168,19 +171,13 @@ public static class PanoramaExperiment
     private static void Run(IEnumerable<string> arguments, PanoramaRuntime runtime, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
-        if (!runtime.IsAvailable || !File.Exists(Bridge))
-            throw new PanoramaRuntimeException("Set the ComfyUI folder and its Python executable in Settings → Models → Built-in models.",
-                $"Python: {runtime.Python}, ComfyUI: {runtime.ComfyRoot}, bridge: {File.Exists(Bridge)}");
-        var launch = new ProcessStartInfo(runtime.Python!)
-        {
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardError = true, RedirectStandardOutput = true
-        };
-        launch.ArgumentList.Add(Bridge);
-        launch.ArgumentList.Add(runtime.ComfyRoot!);
-        foreach (var argument in arguments) launch.ArgumentList.Add(argument);
-        launch.Environment["PYTHONUTF8"] = "1";
-        launch.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
+        var standalone = runtime.IsStandalone;
+        if (!runtime.IsAvailable || !standalone && !File.Exists(Bridge))
+            throw new PanoramaRuntimeException("Install the local geometry runtime in Settings → Models → Built-in models.", "No local geometry runtime was found.");
+        var launch = standalone
+            ? LocalGeometryRuntime.Launch(runtime.LocalPython!,
+                new[] { LocalGeometryRuntime.Bridge, "--device", runtime.Gpu ? "cuda" : "cpu" }.Concat(arguments))
+            : LocalGeometryRuntime.Launch(runtime.Python!, new[] { Bridge, runtime.ComfyRoot! }.Concat(arguments));
         using var process = StartBridge();
 
         Process StartBridge()
@@ -188,7 +185,7 @@ public static class PanoramaExperiment
             try { return Process.Start(launch) ?? throw new InvalidOperationException("No Python process was started."); }
             catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
-                throw new PanoramaRuntimeException("Composa could not start ComfyUI’s Python. Check the Python executable in Settings.", error.Message);
+                throw new PanoramaRuntimeException("Composa could not start the local geometry runtime.", error.Message);
             }
         }
         var error = process.StandardError.ReadToEndAsync();
@@ -208,7 +205,9 @@ public static class PanoramaExperiment
             {
                 20 => "The configured Python is missing ComfyUI dependencies. Use the Python executable that starts ComfyUI.",
                 21 => "This ComfyUI installation cannot load MoGe-3. Update ComfyUI or select a newer installation.",
-                22 => "MoGe-3 ran out of GPU memory. Finish other GPU jobs and try again.",
+                22 => "The model ran out of memory. Close other jobs or switch to CPU in Settings → Performance.",
+                23 => "The NVIDIA GPU is unavailable. Check the driver or switch to CPU in Settings → Performance.",
+                _ when standalone => "The local depth or camera process failed.",
                 _ => "The local depth or camera process failed. Check the ComfyUI runtime in Settings."
             }, diagnostics.Length == 0 ? standardOutput : diagnostics);
     }

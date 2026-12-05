@@ -10,15 +10,17 @@ internal static class PanoramaSetup
 
     internal static PanoramaRuntime Runtime(Settings settings)
     {
-        var environment = PanoramaRuntime.FromEnvironment();
-        var configuredRoot = PathSetting(settings.PanoramaComfyRoot) ?? environment.ComfyRoot;
-        var desktop = detected.Value;
-        var root = configuredRoot == null ? desktop?.ComfyRoot : ComfyRoot(configuredRoot);
-        var sameInstallation = configuredRoot == null || root == desktop?.ComfyRoot;
-        var modelBase = sameInstallation ? desktop?.ModelBase : null;
-        var python = PathSetting(settings.PanoramaPythonPath) ?? environment.Python ??
-            (sameInstallation ? desktop?.Python : null) ?? FindPython(root, modelBase);
-        return new(python, root, modelBase);
+        var local = LocalGeometryRuntime.Find(AppPaths.Cache, settings.UseSelectionGpu);
+        var oldModels = detected.Value?.GeometryModelDirectories() ?? [];
+        if (!string.IsNullOrWhiteSpace(settings.PanoramaComfyRoot))
+        {
+            var root = ComfyRoot(settings.PanoramaComfyRoot.Trim().Trim('"'));
+            oldModels = oldModels.Concat(new PanoramaRuntime(null, root).GeometryModelDirectories());
+        }
+        return new(null, null, LocalPython: local.Python, Gpu: local.Gpu)
+        {
+            LegacyModelDirectories = oldModels.Distinct().ToArray()
+        };
     }
 
     internal static PanoramaRuntime? DetectDesktop(string file)
@@ -53,9 +55,6 @@ internal static class PanoramaSetup
             value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
 
-    private static string? PathSetting(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value.Trim().Trim('"');
-
     private static string ComfyRoot(string path) => File.Exists(Path.Combine(path, "main.py")) ? path : Path.Combine(path, "ComfyUI");
 
     private static string? FindPython(string? root, string? modelBase)
@@ -82,8 +81,8 @@ internal static class PanoramaSetup
         MoGeAvailability.WeightsMissing => model == MoGeVersion.MoGe3
             ? "Download MoGe-3 in Settings → Models → Built-in models."
             : "Download MoGe-2 in Settings → Models → Built-in models.",
-        MoGeAvailability.RuntimeMissing => "Set the ComfyUI folder and its Python executable in Settings → Models → Built-in models.",
-        MoGeAvailability.RuntimeIncompatible => "This ComfyUI installation cannot load MoGe-3. Update ComfyUI or select a newer installation.",
+        MoGeAvailability.RuntimeMissing => "Install the local geometry runtime in Settings → Models → Built-in models.",
+        MoGeAvailability.RuntimeIncompatible => "MoGe-3 is unavailable on this platform.",
         _ => "MoGe-2 needs an available ONNX Runtime."
     };
 }

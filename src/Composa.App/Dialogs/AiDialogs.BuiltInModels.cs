@@ -22,6 +22,13 @@ public static partial class AiDialogs
         CancellationTokenSource? current = null;
         Button? active = null;
         var checking = true;
+        var cpuRuntime = Ui.TextButton("Install CPU runtime", () => { });
+        cpuRuntime.Name = "InstallGeometryCpu";
+        var gpuRuntime = Ui.TextButton("Install NVIDIA runtime", () => { });
+        gpuRuntime.Name = "InstallGeometryNvidia";
+        var runtimeState = Caption("");
+        runtimeState.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        bool PreferGpu() => settings.UseSelectionGpu && LocalGeometryRuntime.SupportsGpu;
         var import = Ui.TextButton("Use installed models…", () => { });
         import.Name = "ImportBuiltInModels";
 
@@ -52,14 +59,24 @@ public static partial class AiDialogs
                 var missing = group.MissingFiles(installed).Sum(file => file.Bytes);
                 var version = DepthVersion(group);
                 var selected = version == settings.DepthModel;
+                var runtimeMissing = version == MoGeVersion.MoGe3 && LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null;
                 state.Text = checking ? Locale.T("Checking installed models…") :
-                    missing == 0 ? Locale.T(selected ? "Selected · Installed" : "Installed") :
+                    missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : selected ? "Selected · Installed" : "Installed") :
                     $"{missing / 1_000_000d:F0} MB";
-                action.IsVisible = checking || missing > 0 || action == active || version.HasValue && !selected;
-                action.IsEnabled = !checking && (current == null || action == active);
+                action.IsVisible = checking || missing > 0 || runtimeMissing || action == active || version.HasValue && !selected;
+                action.IsEnabled = !checking && (current == null || action == active) && (version != MoGeVersion.MoGe3 || LocalGeometryRuntime.IsSupported);
                 action.Content = Locale.T(action == active ? "Cancel" :
-                    !version.HasValue ? "Download" : missing == 0 ? "Use model" : "Download and use");
+                    !version.HasValue ? "Download" : missing == 0 && !runtimeMissing ? "Use model" : "Download and use");
             }
+            var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
+            runtimeState.Text = Locale.T(local.Gpu ? "Local geometry uses NVIDIA GPU." : local.Python != null
+                ? "Local geometry uses CPU." : "Install once to use MoGe-3 and the Panorama camera locally.");
+            cpuRuntime.IsVisible = LocalGeometryRuntime.IsSupported && local.Python == null || active == cpuRuntime;
+            gpuRuntime.IsVisible = PreferGpu() && !LocalGeometryRuntime.IsInstalled(AppPaths.Cache, true) || active == gpuRuntime;
+            cpuRuntime.IsEnabled = current == null || active == cpuRuntime;
+            gpuRuntime.IsEnabled = current == null || active == gpuRuntime;
+            cpuRuntime.Content = Locale.T(active == cpuRuntime ? "Cancel" : "Install CPU runtime");
+            gpuRuntime.Content = Locale.T(active == gpuRuntime ? "Cancel" : "Install NVIDIA runtime");
             import.IsEnabled = !checking && current == null;
             modelChoice.IsEnabled = current == null;
             depthStatus.Text = Locale.T(PanoramaSetup.DepthProblem(settings.DepthModel, analyzer.Availability) ?? "");
@@ -88,7 +105,7 @@ public static partial class AiDialogs
             active = button;
             status.Text = Locale.T(button == null ? "Importing installed models…" : "Downloading model…");
             progress.Value = 0;
-            progress.IsIndeterminate = button == null;
+            progress.IsIndeterminate = button == null || button == cpuRuntime || button == gpuRuntime;
             progress.IsVisible = true;
             Sync();
             try
@@ -107,7 +124,7 @@ public static partial class AiDialogs
                 }
                 return false;
             }
-            catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException or InvalidDataException)
+            catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException or InvalidDataException or System.ComponentModel.Win32Exception)
             {
                 if (!token.IsCancellationRequested)
                 {
@@ -135,7 +152,9 @@ public static partial class AiDialogs
             {
                 var version = DepthVersion(group);
                 var files = group.MissingFiles(installed).ToArray();
-                if (files.Length > 0 && !await Work(button, async cancel =>
+                var installRuntime = version == MoGeVersion.MoGe3 &&
+                    LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null;
+                if ((files.Length > 0 || installRuntime) && !await Work(button, async cancel =>
                 {
                     var sum = files.Sum(file => file.Bytes);
                     long completed = 0;
@@ -149,6 +168,15 @@ public static partial class AiDialogs
                         });
                         await Task.Run(() => LocalModelStore.DownloadAsync(model, observer, cancel), cancel);
                         completed += model.Bytes;
+                    }
+                    if (installRuntime)
+                    {
+                        if (!cancel.IsCancellationRequested && active == button)
+                        {
+                            status.Text = Locale.T("Installing local geometry runtime…");
+                            progress.IsIndeterminate = true;
+                        }
+                        await Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, PreferGpu(), cancel), cancel);
                     }
                 })) return;
                 if (version is { } selected && !token.IsCancellationRequested)
@@ -169,27 +197,12 @@ public static partial class AiDialogs
                     Path.Combine(path, "geometry_estimation"), Path.Combine(path, "models", "geometry_estimation")], [], cancel), cancel));
         };
 
-        var detected = PanoramaSetup.Runtime(settings);
-        var python = new TextBox { Text = settings.PanoramaPythonPath, Watermark = detected.Python, Name = "PanoramaPythonPath" };
-        var comfy = new TextBox { Text = settings.PanoramaComfyRoot, Watermark = detected.ComfyRoot, Name = "PanoramaComfyRoot" };
-        var saveRuntime = Ui.TextButton("Apply", () => { });
-        saveRuntime.Click += async (_, _) =>
-        {
-            settings.PanoramaPythonPath = string.IsNullOrWhiteSpace(python.Text) ? null : python.Text.Trim();
-            settings.PanoramaComfyRoot = string.IsNullOrWhiteSpace(comfy.Text) ? null : comfy.Text.Trim();
-            settings.Save();
-            try { await Scan(); }
-            catch (OperationCanceledException) { return; }
-            var runtime = PanoramaSetup.Runtime(settings);
-            status.Text = Locale.T(runtime.SupportsMoGe3 ? "ComfyUI runtime found."
-                : runtime.IsAvailable ? "This ComfyUI installation cannot load MoGe-3. Update ComfyUI or select a newer installation."
-                : "Choose the local ComfyUI folder and its Python executable.");
-            Sync();
-        };
-        var runtimeDetails = Ui.Column(6, Caption("Used by MoGe-3 and the Panorama Stickers camera."),
-            Field("ComfyUI folder", comfy), Field("ComfyUI Python executable", python), saveRuntime);
-        var panel = Ui.Column(9, Field("Scene depth model", modelChoice), depthStatus,
-            Disclosure("ComfyUI runtime", runtimeDetails, out _), details, rows, import, progress, status);
+        cpuRuntime.Click += async (_, _) => await Work(cpuRuntime, cancel =>
+            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel), cancel));
+        gpuRuntime.Click += async (_, _) => await Work(gpuRuntime, cancel =>
+            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, true, cancel), cancel));
+        var panel = Ui.Column(9, Field("Scene depth model", modelChoice), depthStatus, details, rows, import,
+            runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), progress, status);
         var started = false;
         panel.AttachedToVisualTree += async (_, _) =>
         {
