@@ -1,8 +1,10 @@
 # Panorama Viewpoint
 
-AI Viewpoint uses a local ComfyUI Python environment for the Panorama Studio frame and the configured ComfyUI server for Qwen Image 2.1 AnyAngle. Composa includes the original headless Panorama Studio renderer, so the server does not need the Panorama Stickers custom node.
+Composa calculates MoGe-3 depth and renders the Panorama Studio reference with its own local runtime. Open Settings → Models → Built-in models and choose Download and use for MoGe-3. The initial setup requires a download. Composa installs the required components and can reuse the verified model weights from an earlier installation.
 
-Open Settings → Models → Built-in models and use Download and use for the desired depth model. Composa also recognizes the pinned MoGe-3 weights in the local ComfyUI geometry estimation model directory. New analyses use the selected model. Existing effects keep their saved maps until analyzed again. MoGe-2 runs with ONNX Runtime. MoGe-3 uses the Python executable from a recent ComfyUI installation. Composa can detect a local Comfy Desktop installation. For a portable or manual installation, enter the ComfyUI folder containing `main.py` and the Python executable used to launch it under ComfyUI runtime.
+On Windows x64 with a compatible NVIDIA driver, enable GPU acceleration for local scene depth in Settings → Performance and install the NVIDIA runtime in Built-in models. Composa uses the CPU when GPU acceleration is disabled. MoGe-2 continues to use ONNX Runtime. New analyses use the model selected in Settings. Existing effects keep their saved depth maps until analyzed again.
+
+AI restoration is a separate step. The default Qwen Image 2.1 AnyAngle workflow runs on the configured ComfyUI server. The server receives the original photo and the rendered Panorama Studio reference.
 
 The Qwen AnyAngle default uses these model files on the ComfyUI server.
 
