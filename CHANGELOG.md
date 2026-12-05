@@ -4,6 +4,12 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.32] - 2026-12-05
+
+- Hold the fitted cylinder axis and cross-section during Smart Mockup moves and size changes.
+- Use the source photo to align depth transitions for fog, focus blur, lighting and camera sampling, including thin openings near measured depth edges.
+- Use hardware DirectML for local ONNX models on Windows and add a DirectML runtime for MoGe-3. Show the selected depth backend and report ONNX provider failures.
+
 ## [1.3.0-preview.4.studio.17.31] - 2026-12-05
 
 - Run MoGe-3 and render Panorama Stickers camera frames locally without a ComfyUI installation or Python setup.

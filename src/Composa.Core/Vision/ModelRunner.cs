@@ -6,7 +6,7 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 namespace Composa.Vision;
 
 /// <summary>
-/// Caches verified ONNX sessions. Local selection models can use DirectML on Windows.
+/// Caches verified ONNX sessions and selects a hardware provider for each local model.
 /// </summary>
 public static class ModelRunner
 {
@@ -87,7 +87,33 @@ public static class ModelRunner
         internal InferenceSession? Session;
         internal volatile string? Failure;
         internal volatile bool Ran;
+        internal volatile string? Device;
+        internal int Candidate;
     }
+
+    private sealed record Provider(string Name, Action<SessionOptions> Configure);
+
+    private static readonly Lazy<Provider[]> providers = new(() =>
+    {
+        if (OperatingSystem.IsWindows())
+            return WindowsGpuAdapters.Available.Select(adapter => new Provider("DirectML (" + adapter.Name + ")", options =>
+            {
+                options.EnableMemoryPattern = false;
+                options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
+                options.AppendExecutionProvider_DML(adapter.Index);
+            })).ToArray();
+        if (OperatingSystem.IsMacOS())
+            return [new("CoreML", options => options.AppendExecutionProvider_CoreML(CoreMLFlags.COREML_FLAG_USE_CPU_AND_GPU))];
+        if (!OperatingSystem.IsLinux() || !IsAvailable) return [];
+        var supported = OrtEnv.Instance().GetAvailableProviders();
+        var linux = new List<Provider>();
+        if (supported.Contains("CUDAExecutionProvider")) linux.Add(new("CUDA", options => options.AppendExecutionProvider_CUDA()));
+        if (supported.Contains("ROCMExecutionProvider")) linux.Add(new("ROCm", options => options.AppendExecutionProvider_ROCm()));
+        if (supported.Contains("OpenVINOExecutionProvider")) linux.Add(new("OpenVINO", options => options.AppendExecutionProvider_OpenVINO("GPU")));
+        return linux.ToArray();
+    });
+
+    public static bool HasHardwareProvider => providers.Value.Length > 0;
 
     private static readonly ConcurrentDictionary<(string Path, string Hash), GpuModel> gpuModels = new();
     private static int preferGpu = 1;
@@ -108,6 +134,8 @@ public static class ModelRunner
                         gpu.Session?.Dispose();
                         gpu.Session = null;
                         gpu.Ran = false;
+                        gpu.Device = null;
+                        gpu.Candidate = 0;
                         gpu.Failure = null;
                     }
                     finally { gpu.Access.Release(); }
@@ -120,36 +148,43 @@ public static class ModelRunner
         if (PreferGpu && gpuModels.TryGetValue((model.Path, model.Sha256), out var gpu))
         {
             if (gpu.Failure != null) return "CPU (" + gpu.Failure + ")";
-            if (gpu.Ran) return "DirectML";
+            if (gpu.Ran) return gpu.Device;
         }
-        return PreferGpu && OperatingSystem.IsWindows() ? null : "CPU";
+        if (!PreferGpu) return "CPU";
+        return HasHardwareProvider ? null : "CPU";
     }
 
-    internal static T Execute<T>(OnnxModel model, Func<InferenceSession, T> run, CancellationToken cancellation)
+    internal static T Execute<T>(OnnxModel model, Func<InferenceSession, T> run, CancellationToken cancellation, bool recordExecution = true)
     {
         cancellation.ThrowIfCancellationRequested();
-        if (OperatingSystem.IsWindows() && PreferGpu && (model is PromptModelFile || model == RefinementModels.VitMatte))
+        if (PreferGpu && HasHardwareProvider)
         {
             var gpu = gpuModels.GetOrAdd((model.Path, model.Sha256), _ => new());
-            // DirectML allows only one Run at a time on each session.
             gpu.Access.Wait(cancellation);
             try
             {
-                if (PreferGpu && gpu.Failure == null)
+                var candidates = providers.Value;
+                while (PreferGpu && gpu.Candidate < candidates.Length)
                 {
+                    var provider = candidates[gpu.Candidate];
                     try
                     {
-                        gpu.Session ??= CreateSession(model, directML: true);
+                        gpu.Session ??= CreateSession(model, provider);
                         var result = run(gpu.Session);
-                        gpu.Ran = true;
+                        gpu.Ran |= recordExecution;
+                        gpu.Failure = null;
+                        gpu.Device = provider.Name;
                         return result;
                     }
                     catch (Exception ex) when (ex is OnnxRuntimeException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
                     {
                         cancellation.ThrowIfCancellationRequested();
                         gpu.Failure = ex.Message;
+                        System.Diagnostics.Trace.TraceWarning($"{model.Name} on {provider.Name}: {ex.Message}");
                         gpu.Session?.Dispose();
                         gpu.Session = null;
+                        gpu.Ran = false;
+                        gpu.Candidate++;
                     }
                 }
             }
@@ -160,7 +195,7 @@ public static class ModelRunner
     }
 
     internal static void Prepare(OnnxModel model, CancellationToken cancellation) =>
-        Execute(model, static _ => true, cancellation);
+        Execute(model, static _ => true, cancellation, recordExecution: false);
 
     private static InferenceSession Session(OnnxModel model)
     {
@@ -168,11 +203,11 @@ public static class ModelRunner
         {
             var key = model.Path + "|" + model.Sha256;
             if (sessions.TryGetValue(key, out var existing)) return existing;
-            return sessions[key] = CreateSession(model, directML: false);
+            return sessions[key] = CreateSession(model);
         }
     }
 
-    private static InferenceSession CreateSession(OnnxModel model, bool directML)
+    private static InferenceSession CreateSession(OnnxModel model, Provider? provider = null)
     {
         lock (gate)
         {
@@ -191,12 +226,7 @@ public static class ModelRunner
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR
         };
-        if (directML)
-        {
-            options.EnableMemoryPattern = false;
-            options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
-            options.AppendExecutionProvider_DML(0);
-        }
+        provider?.Configure(options);
         return new InferenceSession(model.Path, options);
     }
 }

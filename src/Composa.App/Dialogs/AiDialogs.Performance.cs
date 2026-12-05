@@ -44,6 +44,7 @@ public static partial class AiDialogs
         var stroke = AddDevice("Layer strokes (OpenCL)", "LayerStrokeDevice");
         var rgb16 = AddDevice("Large RGB16 blur filters", "Rgb16BlurDevice");
         var sam = AddDevice("EfficientSAM S", "SelectionModelDevice");
+        var scene = AddDevice("Scene depth model", "SceneDepthDevice");
         var matte = AddDevice("ViTMatte Small", "MattingModelDevice");
 
         TextBlock AddDevice(string module, string name)
@@ -72,6 +73,10 @@ public static partial class AiDialogs
             var selectionEnabled = selectionGpu.IsEnabled && settings.UseSelectionGpu;
             SetDevice(sam, selectionEnabled ? ModelRunner.DeviceFor(models[0]) ?? ModelRunner.DeviceFor(models[1]) : "CPU");
             SetDevice(matte, selectionEnabled ? ModelRunner.DeviceFor(models[2]) : "CPU");
+            var local = PanoramaSetup.Runtime(settings);
+            SetDevice(scene, settings.DepthModel == MoGeVersion.MoGe3
+                ? local.ComputeDevice switch { "cuda" => "NVIDIA CUDA", "directml" => "DirectML", _ => local.IsAvailable ? "CPU" : null }
+                : selectionEnabled ? ModelRunner.DeviceFor(MoGeDepth.LocalModel) : "CPU");
 
             void SetOpenCl(TextBlock row, bool enabled, bool supported) =>
                 SetDevice(row, !enabled ? "CPU" : !openCl.Probed ? null : supported ? "GPU" : "CPU");

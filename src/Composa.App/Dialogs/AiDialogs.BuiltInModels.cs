@@ -24,7 +24,7 @@ public static partial class AiDialogs
         var checking = true;
         var cpuRuntime = Ui.TextButton("Install CPU runtime", () => { });
         cpuRuntime.Name = "InstallGeometryCpu";
-        var gpuRuntime = Ui.TextButton("Install NVIDIA runtime", () => { });
+        var gpuRuntime = Ui.TextButton("Install GPU runtime", () => { });
         gpuRuntime.Name = "InstallGeometryNvidia";
         var runtimeState = Caption("");
         runtimeState.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
@@ -69,14 +69,14 @@ public static partial class AiDialogs
                     !version.HasValue ? "Download" : missing == 0 && !runtimeMissing ? "Use model" : "Download and use");
             }
             var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
-            runtimeState.Text = Locale.T(local.Gpu ? "Local geometry uses NVIDIA GPU." : local.Python != null
+            runtimeState.Text = Locale.T(local.Gpu ? local.Device == "cuda" ? "Local geometry uses NVIDIA CUDA." : "Local geometry uses DirectML." : local.Python != null
                 ? "Local geometry uses CPU." : "Install once to use MoGe-3 and the Panorama camera locally.");
             cpuRuntime.IsVisible = LocalGeometryRuntime.IsSupported && local.Python == null || active == cpuRuntime;
             gpuRuntime.IsVisible = PreferGpu() && !LocalGeometryRuntime.IsInstalled(AppPaths.Cache, true) || active == gpuRuntime;
             cpuRuntime.IsEnabled = current == null || active == cpuRuntime;
             gpuRuntime.IsEnabled = current == null || active == gpuRuntime;
             cpuRuntime.Content = Locale.T(active == cpuRuntime ? "Cancel" : "Install CPU runtime");
-            gpuRuntime.Content = Locale.T(active == gpuRuntime ? "Cancel" : "Install NVIDIA runtime");
+            gpuRuntime.Content = Locale.T(active == gpuRuntime ? "Cancel" : "Install GPU runtime");
             import.IsEnabled = !checking && current == null;
             modelChoice.IsEnabled = current == null;
             depthStatus.Text = Locale.T(PanoramaSetup.DepthProblem(settings.DepthModel, analyzer.Availability) ?? "");

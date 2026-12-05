@@ -70,6 +70,16 @@ public class PhotoSurfaceRoundTests
         var theta = -.23f / radius;
         var edge = center + radius * (radial * MathF.Cos(theta) + east * MathF.Sin(theta));
         Assert.InRange((fit.At(.5f, 1).Point - Project(edge)).Length, 0, 2);
+
+        foreach (var turn in new[] { -.25f, .17f, .30f })
+        {
+            var movedPoint = center + axis * .10f + radius * (radial * MathF.Cos(turn) + east * MathF.Sin(turn));
+            var moved = projection.Fit(Project(movedPoint), 93, .84f / .46f, fit, orientFromPhoto: false);
+            Assert.NotNull(moved);
+            Assert.Same(fit.Cylinder, moved.Cylinder);
+            Assert.InRange((moved.At(1, .5f).Point - Project(movedPoint + axis * .42f)).Length, 0, 2);
+            Assert.Equal(0, moved.ManualAngle);
+        }
     }
 
     [Theory]

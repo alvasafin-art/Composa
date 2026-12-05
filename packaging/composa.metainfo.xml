@@ -50,6 +50,9 @@
     added along with the CHANGELOG.md section when a release is cut; see RELEASING.md.
   -->
   <releases>
+    <release version="1.3.0-preview.4.studio.17.32" date="2026-12-05" type="development">
+      <description><p>Stabilize cylindrical artwork, guide scene depth with the source photo, and extend Windows GPU inference with DirectML.</p></description>
+    </release>
     <release version="1.3.0-preview.4.studio.17.31" date="2026-12-05" type="development">
       <description><p>Run MoGe-3 and render Panorama Stickers camera frames using an optional local CPU or Windows NVIDIA runtime.</p></description>
     </release>

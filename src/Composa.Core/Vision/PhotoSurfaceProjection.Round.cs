@@ -8,7 +8,7 @@ internal sealed partial class PhotoSurfaceProjection
 {
     // Printed parallels constrain a sphere's axis independently of its silhouette.
     // A cone/cylinder has a measurable axis: its normals lie on a small circle.
-    private readonly record struct RoundSurface(bool Sphere, Vector3 Axis, Vector3 AnchorNormal, float Radius, float Slope, Vector3 Origin, AxialReceiver? Receiver = null);
+    internal readonly record struct RoundSurface(bool Sphere, Vector3 Axis, Vector3 AnchorNormal, float Radius, float Slope, Vector3 Origin, AxialReceiver? Receiver = null);
 
     private RoundSurface? FitRoundSurface(SKPoint center, Vector3 origin, Vector3 normal, float pixelsWide, byte[]? rgb,
         bool local = false)
@@ -379,7 +379,7 @@ internal sealed partial class PhotoSurfaceProjection
         var focal = surface.Receiver?.Focal ?? map.Focal;
         // Map and receiver convert pixel spans to lengths with Z/f. Freeze the
         // depth ratio at first placement so dragging preserves the physical size.
-        var depthRatio = surface.Receiver == null ? 0 : referenceDepthRatio > 0 ? referenceDepthRatio : origin.Z / measuredDepth;
+        var depthRatio = surface.Receiver is not { Calibrated: true } ? 0 : referenceDepthRatio > 0 ? referenceDepthRatio : origin.Z / measuredDepth;
         var cameraScale = focal / map.Focal;
         var physicalWidth = width * (depthRatio > 0 ? depthRatio : 1) / cameraScale;
         var physicalHeight = height * (depthRatio > 0 ? depthRatio : 1) / cameraScale;
@@ -524,7 +524,12 @@ internal sealed partial class PhotoSurfaceProjection
         }
         var mesh = new PhotoSurfaceMesh(anchor, width, height, 0, false, locations, coverage, atlas,
             ManualScale: manualScale, ManualAngle: manualAngle, VisibilityVersion: 2)
-        { ReferenceDepthRatio = depthRatio, CylinderAlongArtworkWidth = alongWidth };
+        {
+            ReferenceDepthRatio = depthRatio,
+            CylinderAlongArtworkWidth = alongWidth,
+            Cylinder = surface.Sphere ? null : receiver ?? new(originOfRadius, axis, radius, surface.Slope, focal, float.PositiveInfinity, Calibrated: false),
+            CylinderMap = surface.Sphere ? null : new(map)
+        };
         return mesh.Corners.IsValid && mesh.IsValid ? mesh : null;
 
         SKPoint Project(Vector3 p) => new(map.Width * .5f + focal * p.X / p.Z, map.Height * .5f + focal * p.Y / p.Z);

@@ -2621,3 +2621,6 @@ Local geometry uses NVIDIA GPU.	Локальная геометрия испол
 Local geometry uses CPU.	Локальная геометрия использует процессор.
 Model downloaded	Модель скачана
 Use GPU for local selection, matting, and scene depth when available	Использовать видеокарту для выделения, уточнения краёв и расчёта глубины сцены
+Install GPU runtime	Установить компоненты для GPU
+Local geometry uses NVIDIA CUDA.	Локальная геометрия использует NVIDIA CUDA.
+Local geometry uses DirectML.	Локальная геометрия использует DirectML.

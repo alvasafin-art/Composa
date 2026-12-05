@@ -1,5 +1,6 @@
 from typing import *
 from numbers import Number
+from contextlib import nullcontext
 import warnings
 
 import torch
@@ -102,7 +103,7 @@ class MoGeModel(MoGeModelV2):
     ) -> torch.Tensor:
         bsz, height, width, _ = point_coord.shape
         feats, coords, shape, logz = self._voxelize(point_coord)
-        out: torch.Tensor = self.refiner(feats, coords, shape, encoder_feature)
+        out: torch.Tensor = self.refiner(feats.to(dtype=self.refiner.input_proj.weight.dtype), coords, shape, encoder_feature)
         out_logz = out.float().squeeze(-1).reshape(bsz, height, width)
         refined_logz = logz + out_logz
         return refined_logz
@@ -213,7 +214,7 @@ class MoGeModel(MoGeModelV2):
 
         return return_dict
 
-    @torch.inference_mode()
+    @torch.no_grad()
     def infer(
         self,
         image: torch.Tensor,
@@ -270,7 +271,7 @@ class MoGeModel(MoGeModelV2):
             num_tokens = int(min_tokens + (resolution_level / 9) * (max_tokens - min_tokens))
 
         # Forward pass
-        with torch.autocast(device_type=self.device.type, dtype=torch.float16, enabled=use_fp16 and self.dtype != torch.float16):
+        with (torch.autocast(device_type=self.device.type, dtype=torch.float16) if use_fp16 and self.dtype != torch.float16 else nullcontext()):
             output = self.forward(image, num_tokens=num_tokens, refine_steps=refine_steps, return_per_step=return_per_step)
         affine_points, normal, mask, metric_scale = (output.get(k, None) for k in ['points', 'normal', 'mask', 'metric_scale'])
         affine_points_per_step = output.get('points_per_step', None)
@@ -280,7 +281,7 @@ class MoGeModel(MoGeModelV2):
             affine_points_per_step = [affine_points] if affine_points is not None else None
         affine_points_per_step = [p.float() for p in affine_points_per_step] if affine_points_per_step is not None else None
         normal, mask, metric_scale, fov_x = map(lambda x: x.float() if isinstance(x, torch.Tensor) else x, [normal, mask, metric_scale, fov_x])
-        with torch.autocast(device_type=self.device.type, enabled=False):
+        with (torch.autocast(device_type=self.device.type, enabled=False) if use_fp16 else nullcontext()):
             if mask is not None:
                 mask_binary = mask > 0.5
             else:

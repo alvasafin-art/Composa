@@ -9,7 +9,7 @@ internal sealed partial class PhotoSurfaceProjection
     // Fit the receiver in camera space before asking where the artwork lands.
     // Units are arbitrary until tied to the observed depth. Neither artwork size
     // nor the clicked point enters the silhouette fit.
-    private sealed record AxialReceiver(Vector3 Center, Vector3 Axis, float Radius, float Slope, float Focal, float HalfHeight)
+    internal sealed record AxialReceiver(Vector3 Center, Vector3 Axis, float Radius, float Slope, float Focal, float HalfHeight, bool Calibrated = true)
     {
         internal (Vector3 Hit, Vector3 Normal, float Radius)? Intersect(Vector3 ray)
         {
@@ -32,10 +32,10 @@ internal sealed partial class PhotoSurfaceProjection
             return (hit, Normalize(Normalize(ring - rise * Axis) - Slope * Axis), radius);
         }
 
-        internal RoundSurface? At(SKPoint point, MoGeMap map, Vector3 measured, Vector3 normal)
+        internal RoundSurface? At(SKPoint point, MoGeMap map, Vector3 measured, Vector3 normal, float normalAgreement = .88f)
         {
             var ray = new Vector3((point.X - map.Width * .5f) / Focal, (point.Y - map.Height * .5f) / Focal, 1);
-            if (Intersect(ray) is not { } sample || Vector3.Dot(sample.Normal, normal) < .88f ||
+            if (Intersect(ray) is not { } sample || Vector3.Dot(sample.Normal, normal) < normalAgreement ||
                 MathF.Abs(sample.Hit.Z - measured.Z) > measured.Z * .09f) return null;
             return new(false, Axis, sample.Normal, sample.Radius, Slope, sample.Hit, this);
         }
