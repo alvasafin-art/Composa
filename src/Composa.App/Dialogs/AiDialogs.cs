@@ -730,7 +730,7 @@ public static partial class AiDialogs
         Locale.Tip(rememberPrompts, "Prompts stay in memory until the editor closes. Turning this off clears the drafts.");
         const string gpuLabel = "Use GPU for local selection, matting, and scene depth when available";
         var selectionGpu = new CheckBox { Name = "UseSelectionGpu", Content = Locale.T(gpuLabel),
-            IsChecked = settings.UseSelectionGpu, IsEnabled = OperatingSystem.IsWindows() || ModelRunner.HasHardwareProvider };
+            IsChecked = settings.UseSelectionGpu, IsEnabled = OperatingSystem.IsWindows() || Composa.Vision.ModelRunner.HasHardwareProvider };
         const string rasterGpuLabel = "Use GPU for large RGB16 blur filters";
         var rasterGpu = new CheckBox { Name = "UseRasterFilterGpu", Content = Locale.T(rasterGpuLabel),
             IsChecked = settings.UseRasterFilterGpu, IsEnabled = Composa.Rendering.GpuAcceleration.CanEnable };
