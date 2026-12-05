@@ -6,6 +6,7 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [1.3.0-preview.4.studio.17.32] - 2026-12-05
 
+- Scale shapes from their bounding handles by default. Ctrl-drag edits the selected point.
 - Hold the fitted cylinder axis and cross-section during Smart Mockup moves and size changes.
 - Use the source photo to align depth transitions for fog, focus blur, lighting and camera sampling, including thin openings near measured depth edges.
 - Use hardware DirectML for local ONNX models on Windows and add a DirectML runtime for MoGe-3. Show the selected depth backend and report ONNX provider failures.
