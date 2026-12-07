@@ -115,7 +115,7 @@ public sealed partial class EditorSession
                     view = artwork;
                     var receiver = document.Find(mockup.Receiver);
                     var lighting = (mockup.Lighting > 0 || mockup.SurfaceTexture > 0 || mockup.Masking?.Active == true) && receiver?.Pixels is { } photo
-                        ? new MockupIllumination(photo, Composa.Vision.MockupIntrinsics.Cached(photo)) : null;
+                        ? new MockupIllumination(photo, Composa.Vision.MockupIntrinsics.Cached(photo)?.Light ?? mockup.LightMap) : null;
                     if (mockup is { Shape: { } shape, Artwork: { } quad })
                     {
                         var baked = new MockupSurfaceMapping(quad, shape).RenderLit(artwork, document.Bounds, interactive: false,

@@ -89,7 +89,7 @@ internal sealed class MockupPreparationWindow : Window
     {
         ShowCard(0, material.BaseColor);
         ShowCard(2, material.Lighting);
-        if (!material.Estimated)
+        if (material.LightMap == null)
             status.Text = Locale.T("Lighting estimated locally without CRefNet-E.");
     }
 

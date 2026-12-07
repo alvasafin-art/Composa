@@ -1,4 +1,5 @@
 using Composa.Rendering;
+using Composa.Model;
 using Composa.Vision;
 using SkiaSharp;
 
@@ -7,7 +8,7 @@ namespace Composa.Editing;
 /// <summary>Small preview images for preparation of a local photo and its geometry.</summary>
 public static class MockupPreparation
 {
-    public sealed record Material(byte[] BaseColor, byte[] Lighting, bool Estimated);
+    public sealed record Material(byte[] BaseColor, byte[] Lighting, MockupLightMap? LightMap);
     public sealed record Geometry(byte[] Depth, byte[] Normals);
     private const int PreviewEdge = 160;
     public static OnnxModel IntrinsicsModel => MockupIntrinsics.Model;
@@ -21,7 +22,7 @@ public static class MockupPreparation
             System.Diagnostics.Trace.TraceWarning("CRefNet-E failed: {0}", error);
         }
         cancellation.ThrowIfCancellationRequested();
-        using var lighting = new MockupIllumination(photo, intrinsic).LightingPreview();
+        using var lighting = new MockupIllumination(photo, intrinsic?.Light).LightingPreview();
         var width = intrinsic?.Width ?? lighting.Width;
         var height = intrinsic?.Height ?? lighting.Height;
         var scale = Math.Min(1, (double)PreviewEdge / Math.Max(width, height));
@@ -41,7 +42,7 @@ public static class MockupPreparation
             float Display(int channel) => MathF.Pow(Math.Clamp(intrinsic.Color[i + channel], 0, 1), 1 / 2.2f);
             return new(Display(0), Display(1), Display(2), 1);
         }), Encode(previewWidth, previewHeight, (x, y) => light.Read(x * lighting.Width / previewWidth, y * lighting.Height / previewHeight)),
-            intrinsic != null);
+            intrinsic?.Light);
     }
 
     public static Geometry PrepareGeometry(MoGeMap map)

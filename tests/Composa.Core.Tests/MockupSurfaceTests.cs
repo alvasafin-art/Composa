@@ -1,5 +1,6 @@
 using Composa.ColorManagement;
 using Composa.Editing;
+using Composa.IO;
 using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
@@ -123,6 +124,33 @@ public sealed class MockupSurfaceTests(Xunit.Abstractions.ITestOutputHelper outp
         using var combined = transfer.Apply(ink, placement, SKMatrix.Identity, 1, 1);
         Assert.Equal(180, combined.GetPixel(353, 20).Alpha);
         Assert.InRange(combined.GetPixel(353, 20).Red, 0, fold.Red);
+    }
+
+    [Fact]
+    public void Smart_mockup_project_retains_light_map_and_independent_masking_controls()
+    {
+        var session = EditorSession.NewCanvas(96, 72, SKColors.SlateGray);
+        var receiver = session.ActiveLayer!;
+        var draft = new SmartMockupDraft(session, receiver);
+        draft.ReplaceContent(EditorSession.NewCanvas(12, 8, SKColors.Gold).Document);
+        draft.SetLighting(.4);
+        draft.SetSurfaceTexture(.7);
+        draft.SetMasking(new(true, .6f, .3f, .5f));
+        session.ApplySmartMockup(draft);
+        var layer = session.ActiveLayer!;
+        var map = MockupLightMap.Create(2, 2, [.2f, .8f, .5f, .1f]);
+        layer.SmartMockup = layer.SmartMockup! with { LightMap = map };
+        using var file = new MemoryStream();
+        ProjectFile.Write(session.Document, file);
+        file.Position = 0;
+        var opened = new EditorSession(ProjectFile.Read(file));
+        var restored = opened.ActiveLayer!.SmartMockup!;
+        Assert.Equal(.4, restored.Lighting);
+        Assert.Equal(.7, restored.SurfaceTexture);
+        Assert.Equal(new MockupMasking(true, .6f, .3f, .5f), restored.Masking);
+        Assert.Equal(map.Samples, restored.LightMap?.Samples);
+        var reopenedDraft = new SmartMockupDraft(opened, opened.Document.Find(receiver.Id)!, opened.ActiveLayer);
+        Assert.Equal(restored.LightMap, reopenedDraft.Current.LightMap);
     }
 
     [Fact]

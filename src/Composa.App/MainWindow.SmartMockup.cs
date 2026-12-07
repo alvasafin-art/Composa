@@ -542,7 +542,7 @@ public sealed partial class MainWindow
         {
             if (draft.SetFixedScreenSize(true)) RepaintSmartMockup(state);
         }, "MockupFixedSize");
-        var distanceScaled = SceneButton("Distance-scaled", () =>
+        var distanceScaled = SceneButton("By depth", () =>
         {
             if (draft.SetFixedScreenSize(false)) RepaintSmartMockup(state);
         }, "MockupDistanceScaled");
@@ -646,11 +646,11 @@ public sealed partial class MainWindow
             more.Items.Add(item);
         }
         var preview = new MockupArtworkPreview { Name = "MockupArtworkPreview" };
-        body.Children.AddRange([SceneHeading("Smart Mockup panel", before, reset), preview, choose, message, progress,
+        body.Children.AddRange([SceneHeading("Smart Mockup panel", before, reset), preview, outline, choose, message, progress,
             size, angle, opacity, light, texture,
             ChoiceRow("Color", ScenePair(originalColor, foregroundColor, "*,*")), ChoiceRow("Shape", modes),
             ChoiceRow("Sizing", ScenePair(fixedScreen, distanceScaled, "*,*")),
-            join, bend, arc, rim, outline, maskRow, maskColor, maskDistance, maskOrientation, footer]);
+            join, bend, arc, rim, maskRow, maskColor, maskDistance, maskOrientation, footer]);
 
         syncMockupProperties = () =>
         {

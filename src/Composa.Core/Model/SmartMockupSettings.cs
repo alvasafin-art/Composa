@@ -107,6 +107,8 @@ public sealed record SmartMockupSettings(Guid Receiver, MockupQuad Surface, doub
     public bool FixedScreenSize { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MockupMasking? Masking { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MockupLightMap? LightMap { get; init; }
     public float ManualScale { get; init; } = 1;
     public float ManualAngle { get; init; }
     public MockupQuad? Artwork { get; init; }

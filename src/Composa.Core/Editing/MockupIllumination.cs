@@ -16,7 +16,7 @@ internal sealed class MockupIllumination
     private readonly float[] redGreen;
     private readonly float[] blueGreen;
 
-    public MockupIllumination(SKBitmap photo, MockupIntrinsics.Maps? intrinsic = null)
+    public MockupIllumination(SKBitmap photo, MockupLightMap? intrinsic = null)
     {
         var scale = Math.Min(1, 960.0 / Math.Max(photo.Width, photo.Height));
         width = Math.Max(1, (int)Math.Round(photo.Width * scale));
@@ -58,8 +58,7 @@ internal sealed class MockupIllumination
             for (var y = 0; y < height; y++)
             for (var x = 0; x < width; x++)
             {
-                var light = intrinsic.LightAt((x + .5f) / width, (y + .5f) / height);
-                lighting[y * width + x] = MathF.Log(Math.Clamp(light, .04f, 8));
+                lighting[y * width + x] = intrinsic.At((x + .5f) / width, (y + .5f) / height);
             }
         if (intrinsic != null) lighting = Blur(lighting, 2);
         ScaleX = (float)width / photo.Width;

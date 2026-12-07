@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Composa.Model;
 using SkiaSharp;
 
 namespace Composa.Vision;
@@ -8,22 +9,7 @@ internal static class MockupIntrinsics
     private const int Edge = 448;
     private static readonly ConditionalWeakTable<SKBitmap, Maps> cache = new();
 
-    internal sealed record Maps(int Width, int Height, float[] Color, float[] Light)
-    {
-        public float LightAt(float u, float v)
-        {
-            var x = Math.Clamp(u * Width - .5f, 0, Width - 1);
-            var y = Math.Clamp(v * Height - .5f, 0, Height - 1);
-            var left = (int)x;
-            var top = (int)y;
-            var right = Math.Min(left + 1, Width - 1);
-            var bottom = Math.Min(top + 1, Height - 1);
-            var fx = x - left;
-            var fy = y - top;
-            return (Light[top * Width + left] * (1 - fx) + Light[top * Width + right] * fx) * (1 - fy) +
-                (Light[bottom * Width + left] * (1 - fx) + Light[bottom * Width + right] * fx) * fy;
-        }
-    }
+    internal sealed record Maps(int Width, int Height, float[] Color, MockupLightMap Light);
 
     public static Maps? Cached(SKBitmap photo) => cache.TryGetValue(photo, out var maps) ? maps : null;
 
@@ -59,7 +45,7 @@ internal static class MockupIntrinsics
             light[pixel] = .2126f * Read(3, x, y) + .7152f * Read(4, x, y) + .0722f * Read(5, x, y);
         }
         cancellation.ThrowIfCancellationRequested();
-        return cache.GetValue(photo, _ => new(width, height, color, light));
+        return cache.GetValue(photo, _ => new(width, height, color, MockupLightMap.Create(width, height, light)));
 
         float Read(int channel, int x, int y)
         {

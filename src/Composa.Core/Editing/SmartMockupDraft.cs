@@ -45,7 +45,7 @@ public sealed class SmartMockupDraft
     public sealed record State(Guid Receiver, MockupQuad Artwork, MockupQuad Surface, SmartObjectSource? Content,
         SKBitmap? Cover, LayerTransform? CoverPlacement, double Light, MockupSurfaceDetails? Shape = null, MoGeMap? Geometry = null,
         float ManualScale = 1, float ManualAngle = 0, double SurfaceTexture = 0, double Opacity = 1,
-        uint? InkColor = null, bool FixedScreenSize = false, MockupMasking? Masking = null);
+        uint? InkColor = null, bool FixedScreenSize = false, MockupMasking? Masking = null, MockupLightMap? LightMap = null);
 
     private static readonly ConditionalWeakTable<SKBitmap, System.Collections.Concurrent.ConcurrentDictionary<(int Width, int Height), byte[]>> PhotoProjectionPixels = new();
     private readonly EditorSession parent;
@@ -56,13 +56,15 @@ public sealed class SmartMockupDraft
     private SmartObjectSource? textureSource;
     private SKBitmap? tinted;
     private uint? tint;
+    private SKBitmap? reducedTransferSource;
+    private SKBitmap? reducedTransfer;
     private SKBitmap? receiverPixels;
     private MockupIllumination? illumination;
     private SKBitmap? shaded;
     private (SKBitmap Texture, MockupQuad Artwork, MockupSurfaceDetails Shape, Guid Receiver, double Light, double Detail, MockupMasking? Mask, bool Reduced)? mappedKey;
     private (SKBitmap Pixels, SKRectI Bounds) mappedAppearance;
     private (SKBitmap Texture, MockupQuad Artwork, Guid Receiver, double Light, double Detail, MockupMasking? Mask) shadeKey;
-    private MockupIntrinsics.Maps? intrinsic;
+    private MockupLightMap? intrinsic;
     private readonly object appearanceLock = new();
     private SKBitmap? gestureBackdrop;
     private readonly Stack<State> undo = [];
@@ -98,7 +100,7 @@ public sealed class SmartMockupDraft
             original?.SmartMockup?.Lighting ?? 0, original?.SmartMockup?.Shape, original?.SmartMockup?.PhotoDepth,
             original?.SmartMockup?.ManualScale ?? 1, original?.SmartMockup?.ManualAngle ?? 0,
             original?.SmartMockup?.SurfaceTexture ?? 0, original?.Opacity ?? 1, original?.SmartMockup?.InkColor,
-            original?.SmartMockup?.FixedScreenSize ?? true, original?.SmartMockup?.Masking);
+            original?.SmartMockup?.FixedScreenSize ?? true, original?.SmartMockup?.Masking, original?.SmartMockup?.LightMap);
         initial = Current;
     }
 
@@ -191,7 +193,7 @@ public sealed class SmartMockupDraft
         if (id == Current.Receiver) return;
         if (parent.Document.Find(id) is not { } receiver || !CanReceive(receiver) || !parent.Document.IsEffectivelyVisible(receiver))
             throw new InvalidOperationException("Choose a visible photographic layer.");
-        Change(Current with { Receiver = id, Cover = null, CoverPlacement = null, Geometry = null,
+        Change(Current with { Receiver = id, Cover = null, CoverPlacement = null, Geometry = null, LightMap = null,
             Shape = SurfaceKind == MockupSurfaceKind.PhotoSurface ? null : Current.Shape });
     }
 
@@ -553,7 +555,7 @@ public sealed class SmartMockupDraft
             image = tinted;
         }
         var receiver = parent.Document.Find(state.Receiver);
-        var material = receiver?.Pixels == null ? null : MockupIntrinsics.Cached(receiver.Pixels);
+        var material = receiver?.Pixels == null ? null : MockupIntrinsics.Cached(receiver.Pixels)?.Light ?? state.LightMap;
         var transfer = state.Light > 0 || state.SurfaceTexture > 0 || state.Masking?.Active == true;
         if (receiver?.Pixels is { } photo && transfer &&
             (!ReferenceEquals(receiverPixels, photo) || !ReferenceEquals(intrinsic, material)))
@@ -584,8 +586,9 @@ public sealed class SmartMockupDraft
         {
             if (receiver?.Pixels != null && transfer)
             {
+                if (dragging) image = ReduceTransferPreview(image);
                 var key = (image, state.Artwork, state.Receiver, state.Light, state.SurfaceTexture, state.Masking);
-                if (shaded == null || shadeKey != key && (!dragging || shadeKey.Light != state.Light ||
+                if (shaded == null || shadeKey != key && (!dragging || shadeKey.Texture != image || shadeKey.Light != state.Light ||
                     shadeKey.Detail != state.SurfaceTexture || shadeKey.Mask != state.Masking))
                 {
                     shaded = illumination!.Apply(image, state.Artwork.Matrix, receiver.Matrix, state.Light,
@@ -619,6 +622,7 @@ public sealed class SmartMockupDraft
             InkColor = state.InkColor,
             FixedScreenSize = state.FixedScreenSize,
             Masking = state.Masking,
+            LightMap = material,
             Artwork = state.Shape == null ? null : state.Artwork,
             Shape = state.Shape,
             ManualScale = state.ManualScale,
@@ -641,6 +645,20 @@ public sealed class SmartMockupDraft
         using var paint = new SKPaint { ColorFilter = filter };
         canvas.DrawImage(Pixels.ImageOf(source), 0, 0, paint);
         return result;
+    }
+
+    private SKBitmap ReduceTransferPreview(SKBitmap source)
+    {
+        const int edge = 512;
+        var ratio = (double)edge / Math.Max(source.Width, source.Height);
+        if (ratio >= 1) return source;
+        if (ReferenceEquals(reducedTransferSource, source) && reducedTransfer != null) return reducedTransfer;
+        var reduced = Pixels.NewWorkingColor(Math.Max(1, (int)(source.Width * ratio)), Math.Max(1, (int)(source.Height * ratio)),
+            Pixels.DepthOf(source), Pixels.ProfileOf(source));
+        using (var canvas = new SKCanvas(reduced))
+            canvas.DrawImage(Pixels.ImageOf(source), reduced.Info.Rect, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        reducedTransferSource = source;
+        return reducedTransfer = reduced;
     }
 
     private void Insert(Document document, Layer layer, Guid receiver)
