@@ -2628,3 +2628,24 @@ The package for this installed version is missing. Restore its original installe
 There is no incremental update to this release. See the release notes for installation options.	Для этого выпуска нет инкрементального обновления. Варианты установки указаны в примечаниях к выпуску.
 Local inference uses {0}.	Локальные модели используют {0}.
 Local geometry uses CPU until GPU components are installed.	До установки компонентов для GPU геометрия рассчитывается на процессоре.
+Surface texture	Фактура поверхности
+Preparing photo	Подготовка фото
+Photo ready	Фото готово
+Uploading photo	Загрузка фото
+Separating color, light and shape	Разделение цвета, света и формы
+Building editable layers	Подготовка редактируемых слоёв
+Preparing the surface for your artwork…	Подготовка поверхности для рисунка…
+Lighting estimated locally without CRefNet-E.	Освещение оценено встроенным методом без CRefNet-E.
+Base color	Базовый цвет
+Surface normals	Нормали поверхности
+Masking	Маскирование
+Outline	Контур
+Orientation	Ориентация
+On	Вкл.
+Off	Выкл.
+Flat	Плоско
+Tilt	Наклон
+Original	Исходный
+Foreground	Передний план
+Distance-scaled	По глубине
+Edit Smart Mockup…	Редактировать смарт-мокап…

@@ -617,7 +617,9 @@ public static class ProjectFile
             layer.MaskLinked = record.MaskLinked;
             layer.MaskFollowsWarp = record.MaskFollowsWarp;
             if (record.SmartMockup is { } mockup && layer.SmartObject != null && mockup.Surface.IsValid
-                && double.IsFinite(mockup.Lighting) && mockup.Lighting is >= 0 and <= 1)
+                && double.IsFinite(mockup.Lighting) && mockup.Lighting is >= 0 and <= 1
+                && double.IsFinite(mockup.SurfaceTexture) && mockup.SurfaceTexture is >= 0 and <= 1
+                && mockup.Masking?.Valid != false)
             {
                 if (mockup.Shape != null && (mockup.Artwork is not { } placement || !MockupSurfaceMapping.Accepts(placement, mockup.Shape)))
                     throw new InvalidDataException("Invalid Smart Mockup surface controls.");

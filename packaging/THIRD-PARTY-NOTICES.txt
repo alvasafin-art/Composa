@@ -78,3 +78,7 @@ Optional MoGe-3 ViT-L FP16 weights, Comfy Org and the MoGe authors, MIT.
 Source: https://huggingface.co/Comfy-Org/MoGe/tree/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2
 740,652,334 bytes. SHA-256 52ad9a13037a28fd65003cae7df056c8f903f5aed2c3a5c802be0f5c74a6a7b8.
 The weights are downloaded on demand and loaded by the local ComfyUI runtime.
+
+Optional CRefNet-E intrinsic image decomposition, Jundan Luo, Nanxuan Zhao, Wenbin Li and Christian Richardt.
+Official source and checkpoint: https://github.com/JundanLuo/CRefNet (source licence: Apache-2.0).
+Composa imports an independently exported ONNX model. CRefNet-E weights are not included with Composa.

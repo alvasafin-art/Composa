@@ -103,7 +103,7 @@ public sealed class MockupSurfaceTests(Xunit.Abstractions.ITestOutputHelper outp
     }
 
     [Fact]
-    public void Fabric_light_carries_a_narrow_fold_shadow_through_translucent_ink()
+    public void Surface_texture_adds_narrow_detail_independently_of_shading_and_preserves_alpha()
     {
         using var photo = Pixels.NewColor(768, 48);
         photo.Erase(new SKColor(185, 185, 185));
@@ -113,12 +113,16 @@ public sealed class MockupSurfaceTests(Xunit.Abstractions.ITestOutputHelper outp
         using var ink = Pixels.NewColor(photo.Width, photo.Height);
         ink.Erase(new SKColor(130, 100, 80, 180));
         var placement = SKMatrix.CreateScale(photo.Width, photo.Height);
-        using var broad = new MockupIllumination(photo).Apply(ink, placement, SKMatrix.Identity, 1);
-        using var cloth = new MockupIllumination(photo, fabric: true).Apply(ink, placement, SKMatrix.Identity, 1);
+        var transfer = new MockupIllumination(photo);
+        using var broad = transfer.Apply(ink, placement, SKMatrix.Identity, 1);
+        using var cloth = transfer.Apply(ink, placement, SKMatrix.Identity, 0, 1);
         var fold = cloth.GetPixel(353, 20);
         Assert.Equal(180, fold.Alpha);
         Assert.True(fold.Red + 12 < broad.GetPixel(353, 20).Red);
         Assert.InRange(Math.Abs(cloth.GetPixel(310, 20).Red - broad.GetPixel(310, 20).Red), 0, 2);
+        using var combined = transfer.Apply(ink, placement, SKMatrix.Identity, 1, 1);
+        Assert.Equal(180, combined.GetPixel(353, 20).Alpha);
+        Assert.InRange(combined.GetPixel(353, 20).Red, 0, fold.Red);
     }
 
     [Fact]
