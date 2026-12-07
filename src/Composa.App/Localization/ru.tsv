@@ -2315,6 +2315,16 @@ Copy Depth Range Mask	Копировать маску глубины
 Paste Depth Range Mask	Вставить маску глубины
 Remove Depth Range Mask	Удалить маску глубины
 Focus Blur by Depth	Размытие по глубине
+Depth quality	Качество карты глубины
+Standard	Стандартное
+Fine	Детальное
+Fade colors	Обесцвечивание
+Highlights	Светлые блики
+Automatic fog color	Автоматический цвет тумана
+Open model settings	Открыть настройки моделей
+Install Depth Anything V2 Small in Settings → Built-in models.	Установите Depth Anything V2 Small в разделе «Настройки → Встроенные модели».
+Depth range masks, scene light, Smart Mockup and Viewpoint	Маски по глубине, освещение сцены, смарт-мокапы и ракурс
+Distance Fog and Focus Blur by Depth	Дальний туман и размытие по глубине
 Focus Blur by Depth…	Размытие по глубине…
 Distance Fog	Дистанционный туман
 Distance Fog…	Дистанционный туман…

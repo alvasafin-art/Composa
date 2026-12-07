@@ -32,6 +32,9 @@ public sealed class SceneDepthDraft
     public void ConfirmSourceFingerprint(bool matches) => sourceFresh = matches;
     public bool CanApply => IsCurrent && MatchesSource && Effect != null;
     public bool HasOriginal => original.HasValue;
+    public bool UsesRelativeDepth => Kind is SceneDepthKind.Fog or SceneDepthKind.FocusBlur;
+    public SceneDepthDetail Detail { get; private set; }
+    public void SetDetail(SceneDepthDetail detail) => Detail = detail;
 
     public SceneDepthDraft(EditorSession parent, SceneDepthKind kind, Layer? originalLayer = null)
     {
@@ -40,10 +43,14 @@ public sealed class SceneDepthDraft
         original = originalLayer?.Id;
         revision = parent.Revision;
         Effect = originalLayer?.SceneDepth;
+        Detail = RelativeSceneDepth.DetailOf(Effect?.Map) ?? SceneDepthDetail.Standard;
         Controls = Effect?.Controls ?? new SceneDepthControls
         {
             Light = kind == SceneDepthKind.SceneLight ? new SceneLightControls() : null
         };
+        if (Effect == null && UsesRelativeDepth)
+            Controls = Controls with { FocusRange = .15, Radius = Math.Min(96, .008 * Math.Max(parent.Document.Width, parent.Document.Height)),
+                EdgeSmoothing = .50, FogStart = .20, Density = 2, AutoFogColor = true, FogColor = 0xffc9d3dd };
         Source = Effect?.Registration.SourceLayer;
         BackgroundOnly = originalLayer?.Clipped == true && kind == SceneDepthKind.FocusBlur;
         initialControls = Controls;
@@ -66,6 +73,7 @@ public sealed class SceneDepthDraft
         Source = initialEffect?.Registration.SourceLayer;
         BackgroundOnly = initialBackgroundOnly;
         Controls = initialControls;
+        Detail = RelativeSceneDepth.DetailOf(initialEffect?.Map) ?? SceneDepthDetail.Standard;
         Effect = Effect is { } current && current.Registration.SourceLayer == Source
             ? current with { Controls = Controls, Brush = initialEffect?.Brush, BrushPlacement = initialEffect?.BrushPlacement }
             : initialEffect;
@@ -293,6 +301,15 @@ public sealed class SceneDepthInput
             ModelSha256 = map.ModelSha256, SourceSha256 = stamp.Sha256, SourceWitness = stamp.Witness, Validity = map.Validity,
         };
     }
+
+    public Task<MoGeMap> AnalyzeRelative(SceneDepthDetail detail, CancellationToken cancellation) => Task.Run(() =>
+    {
+        if (pixels != null) return RelativeSceneDepth.Analyze(pixels, detail, MoGeDepth.Stamp(pixels), cancellation);
+        using var fingerprint = RenderSource(cancellation);
+        var scale = Math.Min(1d, (double)MoGeDepth.DetailedAnalysisEdge / Math.Max(SourceWidth, SourceHeight));
+        using var original = RenderSource(cancellation, scale);
+        return RelativeSceneDepth.Analyze(original, detail, MoGeDepth.Stamp(fingerprint), cancellation);
+    }, cancellation);
 
     public Task<MoGeSourceStamp> Fingerprint(CancellationToken cancellation) => Task.Run(() =>
     {

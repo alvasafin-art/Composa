@@ -23,6 +23,69 @@ namespace Composa.App.Tests;
 public sealed class SceneDepthUiTests
 {
     [AvaloniaFact]
+    public async Task Fog_and_focus_use_relative_depth_and_keep_the_selected_quality_in_projects()
+    {
+        if (!ModelRunner.CanRun(RelativeSceneDepth.Model)) Assert.Skip("Install the pinned Depth Anything V2 Small model.");
+        var photo = Path.Combine(Path.GetTempPath(), $"relative-depth-{Guid.NewGuid():N}.png");
+        var project = Path.ChangeExtension(photo, ".cmps");
+        var analyzer = new MoGeDepth(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        var window = new MainWindow(analyzer) { Width = 1280, Height = 870 };
+        EditorSession? session = null;
+        try
+        {
+            using (var image = Pixels.NewColor(232, 320))
+            {
+                using var canvas = new SKCanvas(image);
+                using var paint = new SKPaint { Color = SKColors.SaddleBrown };
+                canvas.Clear(SKColors.SkyBlue);
+                canvas.DrawRect(0, 190, 232, 130, paint);
+                paint.Color = SKColors.Gold;
+                canvas.DrawCircle(118, 168, 61, paint);
+                using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+                using var stream = File.Create(photo);
+                data.SaveTo(stream);
+            }
+            window.Show();
+            session = await window.OpenPath(photo);
+            Assert.NotNull(session);
+            var fog = window.StartSceneDepth(SceneDepthKind.Fog, analyze: false)!;
+            Assert.Equal(SceneDepthDetail.Standard, fog.Detail);
+            Assert.True(await window.AnalyzeVisibleSceneDepth());
+            Assert.Equal(SceneDepthDetail.Standard, RelativeSceneDepth.DetailOf(fog.Effect?.Map));
+            var quality = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "DepthAnalysisQuality");
+            quality.SelectedIndex = (int)SceneDepthDetail.Fine;
+            Assert.True(await window.AnalyzeVisibleSceneDepth());
+            Assert.Equal(SceneDepthDetail.Fine, RelativeSceneDepth.DetailOf(fog.Effect?.Map));
+            var map = fog.Effect!.Map;
+            Press(window, "DepthApply");
+
+            var blur = window.StartSceneDepth(SceneDepthKind.FocusBlur, analyze: false)!;
+            Assert.Equal(SceneDepthDetail.Standard, blur.Detail);
+            blur.SetDetail(SceneDepthDetail.Fine);
+            Assert.True(await window.AnalyzeVisibleSceneDepth());
+            Assert.Same(map, blur.Effect!.Map);
+            Assert.Equal(0, analyzer.InferenceCount);
+            Press(window, "DepthApply");
+            Assert.Null(await window.SaveTo(session, project));
+            using var saved = File.OpenRead(project);
+            var restored = ProjectFile.Read(saved);
+            Assert.Equal(new[] { SceneDepthKind.Fog, SceneDepthKind.FocusBlur },
+                restored.AllLayers().Where(layer => layer.SceneDepth != null).Select(layer => layer.SceneDepth!.Kind));
+            Assert.All(restored.AllLayers().Select(layer => layer.SceneDepth).OfType<SceneDepthEffect>(),
+                effect => Assert.Equal(SceneDepthDetail.Fine, RelativeSceneDepth.DetailOf(effect.Map)));
+            using var before = session.Flatten();
+            using var after = DocumentRenderer.Flatten(restored);
+            Assert.Equal(before.Pixels, after.Pixels);
+        }
+        finally
+        {
+            Close(window, session, project);
+            Composa.Core.Tests.TempFiles.Delete(photo);
+            Composa.Core.Tests.TempFiles.Delete(project);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Portrait_range_mask_distinguishes_wall_and_face_and_can_be_reused()
     {
         var evidence = EvidenceDirectory();
@@ -241,7 +304,7 @@ public sealed class SceneDepthUiTests
             Press(window, "DepthPick");
             Tap(window, middle);
             Assert.InRange(Math.Abs(draft.Controls.FogStart - z[1]), 0, .05);
-            draft.SetControls(draft.Controls with { FogStart = (z[0] + z[1]) * .5, Density = 1.75, FogColor = 0xff9bbfeb });
+            draft.SetControls(draft.Controls with { FogStart = (z[0] + z[1]) * .5, Density = 1.75, FogColor = 0xff9bbfeb, AutoFogColor = false });
             Press(window, "DepthBefore");
             Press(window, "DepthBefore");
             Assert.True(Screenshots.Save(window, "stage5-room-fog"));

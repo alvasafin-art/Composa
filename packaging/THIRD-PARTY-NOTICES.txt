@@ -30,6 +30,13 @@ Source: https://github.com/microsoft/onnxruntime
 
 Local scene geometry uses MoGe-2 ViT-S Normal (MIT) for depth, normals and camera calibration. The export provenance and the MoGe, DINOv2 and utils3d licences are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM Ti. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
 
+Distance Fog and Focus Blur use Depth Anything V2 Small (Apache-2.0), Lihe Yang et al.; ONNX conversion by onnx-community.
+Optional model: depth_anything_v2_small.onnx, 99,060,839 bytes.
+SHA-256: afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c
+Source: https://huggingface.co/depth-anything/Depth-Anything-V2-Small
+Conversion: https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d
+License text: model-licenses/Apache-2.0.txt
+
 models/u2netp.onnx: U²-Net lite, Copyright (c) 2020 Xuebin Qin et al., Apache-2.0.
 Source: https://github.com/xuebinqin/U-2-Net
 ONNX conversion: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
