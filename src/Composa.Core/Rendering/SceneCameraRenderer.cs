@@ -512,6 +512,46 @@ public sealed class SceneCameraPlan : IDisposable
                         DepthAt(u, v));
                 }
             }
+            DespeckleMeshCoordinates(cancellation);
+        }
+
+        private void DespeckleMeshCoordinates(CancellationToken cancellation)
+        {
+            if (nx < 2 || ny < 2) return;
+            var stride = nx + 1;
+            var previous = new float[coordinates.Length];
+            for (var pass = 0; pass < 2; pass++)
+            {
+                for (var i = 0; i < coordinates.Length; i++) previous[i] = coordinates[i].Z;
+                for (var y = 1; y < ny; y++)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    for (var x = 1; x < nx; x++)
+                    {
+                        var i = y * stride + x;
+                        var center = previous[i];
+                        var up = previous[i - stride];
+                        var down = previous[i + stride];
+                        var left = previous[i - 1];
+                        var right = previous[i + 1];
+                        if (SameDepthLayer(up, down) && !SameDepthLayer(center, up) &&
+                            (!SameDepthLayer(center, left) || !SameDepthLayer(center, right)))
+                            coordinates[i] = coordinates[i] with { Z = MergeDepth(up, down) };
+                        else if (SameDepthLayer(left, right) && !SameDepthLayer(center, left) &&
+                            (!SameDepthLayer(center, up) || !SameDepthLayer(center, down)))
+                            coordinates[i] = coordinates[i] with { Z = MergeDepth(left, right) };
+                    }
+                }
+            }
+
+            static bool SameDepthLayer(float a, float b)
+            {
+                if (!HasDepth(a) || !HasDepth(b)) return !HasDepth(a) && !HasDepth(b);
+                return Math.Max(a, b) <= Math.Min(a, b) * 1.16f;
+            }
+
+            static bool HasDepth(float z) => z > 0 && float.IsFinite(z);
+            static float MergeDepth(float a, float b) => HasDepth(a) && HasDepth(b) ? .5f * (a + b) : 0;
         }
 
         public float SampleAtPixel(float x, float y) =>
