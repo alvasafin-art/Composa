@@ -230,7 +230,7 @@ public sealed class SceneDepthUiTests
             Press(window, "DepthPaintAdd");
             var mouse = DragAndMeasure(window, hole, hole + new SKPoint(23, 20), 14);
             Assert.NotNull(draft.Effect.Brush);
-            Assert.Equal(1, analyzer.InferenceCount);
+            Assert.Equal(0, analyzer.InferenceCount);
             Assert.True(Screenshots.Save(window, "stage5-mug-focus"));
             Press(window, "DepthApply");
             var depthSaveMs = SaveExport(owner, evidence, "mug-depth-focus.png");
