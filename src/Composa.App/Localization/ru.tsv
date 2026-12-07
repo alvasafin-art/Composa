@@ -2469,6 +2469,8 @@ Drag the diamonds onto the shared edge.	Перетащите ромбы на о�
 Align the round supports with the top and bottom of the cylinder axis.	Совместите круглые опоры с верхом и низом оси цилиндра.
 Align the round supports with the folds while keeping the mesh open.	Поставьте круглые опоры на складки, избегая пересечений сетки.
 Place 3D Model…	Поместить 3D-модель…
+Open a document before placing a 3D model.	Откройте документ, прежде чем поместить 3D-модель.
+Finish the current edit before placing a 3D model.	Завершите текущее редактирование, прежде чем поместить 3D-модель.
 Edit 3D Model…	Редактировать 3D-модель…
 3D Model	3D-модель
 Place 3D Model	Поместить 3D-модель

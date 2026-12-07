@@ -89,6 +89,8 @@ public sealed class SceneCameraUiTests
             Assert.Equal(PanoramaAnyAngle.LoraFile, (string?)server.Graph["6"]!["inputs"]!["lora_name"]);
             Press(window, "CameraApplyProperties");
             Assert.True(owner.ActiveLayer!.IsCameraRestoration);
+            Assert.Equal(SKColorType.Rgba8888, owner.ActiveLayer.Pixels!.ColorType);
+            Assert.Equal(1f, owner.ActiveLayer.HitCoverage(new(80, 60)));
         }
         finally
         {

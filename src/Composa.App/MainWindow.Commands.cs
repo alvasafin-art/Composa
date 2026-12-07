@@ -81,6 +81,7 @@ public sealed partial class MainWindow
             Item("Open…", () => _ = Open(), Key.O, ctrl, needsDocument: false),
             recentMenu = Sub("Open Recent"),
             Item("Place Images as Layers…", () => _ = PlaceImages()),
+            Item("Place 3D Model…", () => _ = PickSceneModel(), enabled: () => CanPlaceSceneModel, viewOnly: true),
             Item("Place Linked Smart Object…", () => _ = ChooseSmartObjectFile(true)),
             Item("Place Embedded Smart Object…", () => _ = ChooseSmartObjectFile(false)),
             Line(),
@@ -703,7 +704,11 @@ public sealed partial class MainWindow
     {
         foreach (var path in paths)
         {
-            try { await OpenPath(path); }
+            try
+            {
+                if (IsSceneModelPath(path)) await PlaceSceneModelPath(path);
+                else await OpenPath(path);
+            }
             catch (Exception error) { _ = Prompts.Alert(this, "Couldn't open " + Path.GetFileName(path), error.Message); }
         }
     }
@@ -797,16 +802,22 @@ public sealed partial class MainWindow
         await PlacePaths(files.Select(f => f.TryGetLocalPath()).OfType<string>(), null);
     }
 
-    /// <summary>Adds images (and Photoshop files, inside a folder each) to the current document as layers, centered on <paramref name="at"/> when given.</summary>
+    /// <summary>Adds images and Photoshop files as layers, then opens GLB files in the model placement workspace.</summary>
     public async Task PlacePaths(IEnumerable<string> paths, SKPoint? at)
     {
         if (session is not { } target) return;
-        foreach (var path in paths)
+        var placedRaster = false;
+        foreach (var path in paths.OrderBy(IsSceneModelPath))
         {
             if (session != target) return;
             try
             {
                 var name = Path.GetFileNameWithoutExtension(path);
+                if (IsSceneModelPath(path))
+                {
+                    await PlaceSceneModelPath(path);
+                    continue;
+                }
                 if (PsdImport.IsPsd(path))
                 {
                     // Into an existing document, a Photoshop file's layers arrive inside a folder named after it.
@@ -836,10 +847,11 @@ public sealed partial class MainWindow
                     if (session != target) { pixels.Dispose(); return; }
                     target.AddImageLayer(name, pixels, at);
                 }
+                placedRaster = true;
             }
             catch (Exception error) { _ = Prompts.Alert(this, "Import couldn't finish", error.Message); }
         }
-        SelectTool(Tool.Move);
+        if (placedRaster && session == target && VisibleSceneModel == null) SelectTool(Tool.Move);
     }
 
     /// <summary>
