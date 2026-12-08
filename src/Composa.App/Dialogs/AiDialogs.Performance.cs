@@ -74,7 +74,7 @@ public static partial class AiDialogs
             SetDevice(sam, selectionEnabled ? ModelRunner.DeviceFor(models[0]) ?? ModelRunner.DeviceFor(models[1]) : "CPU");
             SetDevice(matte, selectionEnabled ? ModelRunner.DeviceFor(models[2]) : "CPU");
             var local = PanoramaSetup.Runtime(settings);
-            SetDevice(scene, settings.DepthModel == MoGeVersion.MoGe3
+            SetDevice(scene, MoGeDepth.RequiresGeometryRuntime(settings.DepthModel)
                 ? local.IsAvailable ? LocalGeometryRuntime.DeviceName(local.ComputeDevice) : null
                 : selectionEnabled ? ModelRunner.DeviceFor(MoGeDepth.LocalModel) : "CPU");
 

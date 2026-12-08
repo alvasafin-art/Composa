@@ -2628,3 +2628,4 @@ The package for this installed version is missing. Restore its original installe
 There is no incremental update to this release. See the release notes for installation options.	Для этого выпуска нет инкрементального обновления. Варианты установки указаны в примечаниях к выпуску.
 Local inference uses {0}.	Локальные модели используют {0}.
 Local geometry uses CPU until GPU components are installed.	До установки компонентов для GPU геометрия рассчитывается на процессоре.
+Download MoGe-3 INT8 Wide in Settings → Models → Built-in models.	Скачайте MoGe-3 INT8 Wide в разделе «Настройки → Модели → Встроенные модели».

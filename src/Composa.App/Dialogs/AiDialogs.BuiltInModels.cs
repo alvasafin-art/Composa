@@ -36,9 +36,14 @@ public static partial class AiDialogs
         depthStatus.Name = "DepthModelAvailability";
         depthStatus.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         var analyzer = new MoGeDepth(Path.Combine(AppPaths.Cache, "scene-depth"), () => settings.DepthModel, () => PanoramaSetup.Runtime(settings));
-        var versions = Enum.GetValues<MoGeVersion>();
+        MoGeVersion[] versions = [MoGeVersion.MoGe3Int8Wide, MoGeVersion.MoGe3, MoGeVersion.MoGe2];
         var modelChoice = Ui.Combo(versions, settings.DepthModel,
-            version => version == MoGeVersion.MoGe3 ? "MoGe-3 ViT-L FP16" : "MoGe-2 ViT-S", _ => { }, width: 180);
+            version => version switch
+            {
+                MoGeVersion.MoGe3Int8Wide => MoGeDepth.MoGe3WideLocalModel.Name,
+                MoGeVersion.MoGe3 => MoGeDepth.MoGe3LocalModel.Name,
+                _ => "MoGe-2 ViT-S"
+            }, _ => { }, width: 180);
         modelChoice.Name = "SceneDepthModel";
         modelChoice.SelectionChanged += (_, _) =>
         {
@@ -49,26 +54,30 @@ public static partial class AiDialogs
         };
 
         static MoGeVersion? DepthVersion(BuiltInModels.Group group) =>
-            group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
+            group.Files[0] == MoGeDepth.MoGe3WideLocalModel ? MoGeVersion.MoGe3Int8Wide :
+                group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
                 group.Files[0] == MoGeDepth.LocalModel ? MoGeVersion.MoGe2 : null;
+
+        static bool NeedsRuntime(MoGeVersion? version) =>
+            version is { } choice && MoGeDepth.RequiresGeometryRuntime(choice);
 
         void Sync()
         {
+            var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
             foreach (var (group, state, action) in controls)
             {
                 var missing = group.MissingFiles(installed).Sum(file => file.Bytes);
                 var version = DepthVersion(group);
                 var selected = version == settings.DepthModel;
-                var runtimeMissing = version == MoGeVersion.MoGe3 && LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null;
+                var runtimeMissing = NeedsRuntime(version) && local.Python == null;
                 state.Text = checking ? Locale.T("Checking installed models…") :
                     missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : selected ? "Selected · Installed" : "Installed") :
                     $"{missing / 1_000_000d:F0} MB";
                 action.IsVisible = checking || missing > 0 || runtimeMissing || action == active || version.HasValue && !selected;
-                action.IsEnabled = !checking && (current == null || action == active) && (version != MoGeVersion.MoGe3 || LocalGeometryRuntime.IsSupported);
+                action.IsEnabled = !checking && (current == null || action == active) && (!NeedsRuntime(version) || LocalGeometryRuntime.IsSupported);
                 action.Content = Locale.T(action == active ? "Cancel" :
                     !version.HasValue ? "Download" : missing == 0 && !runtimeMissing ? "Use model" : "Download and use");
             }
-            var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
             runtimeState.Text = local.Gpu
                 ? string.Format(Locale.T("Local inference uses {0}."), LocalGeometryRuntime.DeviceName(local.Device))
                 : Locale.T(local.Python != null
@@ -155,7 +164,7 @@ public static partial class AiDialogs
             {
                 var version = DepthVersion(group);
                 var files = group.MissingFiles(installed).ToArray();
-                var installRuntime = version == MoGeVersion.MoGe3 &&
+                var installRuntime = NeedsRuntime(version) &&
                     LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null;
                 if ((files.Length > 0 || installRuntime) && !await Work(button, async cancel =>
                 {

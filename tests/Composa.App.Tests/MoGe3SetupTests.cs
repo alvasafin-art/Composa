@@ -73,7 +73,10 @@ public sealed class MoGe3SetupTests
         var window = new MainWindow { Width = 1400, Height = 900 };
         try
         {
-            window.Settings.DepthModel = MoGeVersion.MoGe3;
+            var wide = Environment.GetEnvironmentVariable("COMPOSA_MOGE3_TEST_WIDE") == "1";
+            window.Settings.DepthModel = wide ? MoGeVersion.MoGe3Int8Wide : MoGeVersion.MoGe3;
+            if (wide && Environment.GetEnvironmentVariable("COMPOSA_MOGE3_TEST_DOWNLOAD_WIDE") == "1")
+                await LocalModelStore.DownloadAsync(MoGeDepth.MoGe3WideLocalModel, null, TestContext.Current.CancellationToken);
             if (device is "cpu" or "cuda" or "directml")
             {
                 window.Settings.UseSelectionGpu = device != "cpu";

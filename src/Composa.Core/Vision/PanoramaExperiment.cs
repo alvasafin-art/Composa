@@ -53,13 +53,14 @@ public static class PanoramaExperiment
         Path.Combine(AppContext.BaseDirectory, "scripts", "panorama", "panorama-bridge.py");
     private static string Upstream => Setting("PANORAMA_ROOT") ?? Path.Combine(AppContext.BaseDirectory, "scripts", "panorama", "vendor");
     private static readonly object weightLock = new();
-    private static (string Path, long Length, DateTime Modified)? verifiedWeights;
+    private static readonly Dictionary<string, (string Path, long Length, DateTime Modified)> verifiedWeights = [];
 
     public static bool DepthEnabled => !string.IsNullOrWhiteSpace(WeightOverride);
 
-    public static string? FindWeights(PanoramaRuntime runtime)
+    public static string? FindWeights(PanoramaRuntime runtime, MoGeVersion version = MoGeVersion.MoGe3)
     {
-        var model = MoGeDepth.MoGe3LocalModel;
+        var model = MoGeDepth.MoGe3Model(version);
+        if (version == MoGeVersion.MoGe3Int8Wide) return model.IsInstalled ? model.Path : null;
         if (DepthEnabled) return model.HasExpectedSize(WeightOverride!) ? WeightOverride : null;
         if (model.IsInstalled) return model.Path;
         return runtime.GeometryModelDirectories().Select(directory => Path.Combine(directory, model.File))
@@ -116,32 +117,43 @@ public static class PanoramaExperiment
         return SKBitmap.Decode(destination) ?? throw new InvalidDataException("Panorama Studio returned an invalid frame.");
     }
 
-    internal static MoGeMap Analyze(int width, int height, byte[] input, string weights, PanoramaRuntime runtime, CancellationToken cancellation)
+    internal static MoGeMap Analyze(int width, int height, byte[] input, string weights, PanoramaRuntime runtime,
+        CancellationToken cancellation, MoGeVersion version = MoGeVersion.MoGe3)
     {
+        var wide = version == MoGeVersion.MoGe3Int8Wide;
+        if (wide && !runtime.IsStandalone)
+            throw new PanoramaRuntimeException("Install the local geometry runtime in Settings → Models → Built-in models.",
+                "MoGe-3 INT8 Wide requires the Composa geometry bridge.");
         using var job = new Job();
         var source = job.PathFor("source.rgb");
         var destination = job.PathFor("depth.bin");
         File.WriteAllBytes(source, input);
-        Run(["depth", source, destination, weights], runtime, cancellation);
+        var arguments = new List<string> { "depth", source, destination, weights };
+        if (wide) arguments.Add("--wide-int8");
+        Run(arguments, runtime, cancellation);
         return ReadDepth(destination, width, height);
     }
 
-    internal static string VerifyWeights(PanoramaRuntime runtime, CancellationToken cancellation)
+    internal static string VerifyWeights(PanoramaRuntime runtime, CancellationToken cancellation,
+        MoGeVersion version = MoGeVersion.MoGe3)
     {
-        var path = FindWeights(runtime);
+        var model = MoGeDepth.MoGe3Model(version);
+        var path = FindWeights(runtime, version);
         if (path == null)
-            throw new FileNotFoundException("Download MoGe-3 in Settings → Models → Built-in models.", path);
+            throw new FileNotFoundException(version == MoGeVersion.MoGe3Int8Wide
+                ? "Download MoGe-3 INT8 Wide in Settings → Models → Built-in models."
+                : "Download MoGe-3 in Settings → Models → Built-in models.", path);
         var file = new FileInfo(path);
         var identity = (file.FullName, file.Length, file.LastWriteTimeUtc);
         lock (weightLock)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (verifiedWeights == identity) return file.FullName;
+            if (verifiedWeights.TryGetValue(model.Sha256, out var verified) && verified == identity) return file.FullName;
             using var stream = file.OpenRead();
             var hash = SHA256.HashDataAsync(stream, cancellation).AsTask().GetAwaiter().GetResult();
-            if (Convert.ToHexStringLower(hash) != ModelSha256)
+            if (Convert.ToHexStringLower(hash) != model.Sha256)
                 throw new PanoramaRuntimeException("The MoGe-3 weights failed verification. Reinstall them in Settings → Models → Built-in models.", file.FullName);
-            verifiedWeights = identity;
+            verifiedWeights[model.Sha256] = identity;
         }
         return file.FullName;
     }

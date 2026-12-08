@@ -15,6 +15,7 @@ internal static class BuiltInModels
     [
         new("MoGe-2 ViT-S", "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.LocalModel], MoGeDepth.LegacyLocalModel),
         new("MoGe-3 ViT-L FP16", "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.MoGe3LocalModel]),
+        new(MoGeDepth.MoGe3WideLocalModel.Name, "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.MoGe3WideLocalModel]),
         new("EfficientSAM S", "Object selection", [PromptModels.EfficientSamS.Encoder, PromptModels.EfficientSamS.Decoder]),
         new("ViTMatte", "Refine selection and remove backgrounds", [RefinementModels.VitMatte]),
         new("EfficientSAM Ti", "Object selection and depth edges", [PromptModels.EfficientSamTi.Encoder, PromptModels.EfficientSamTi.Decoder]),

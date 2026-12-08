@@ -10,11 +10,26 @@ root = Path(__file__).resolve().parent
 sys.path[:0] = [str(root), str(root / "vendor")]
 
 
-def checkpoint(weights):
+def checkpoint(weights, wide_int8=False):
     from safetensors.torch import load_file
     import torch
 
     state = load_file(weights)
+    if wide_int8:
+        scale_suffix = ".__int8_scale__"
+        scales = [name for name in state if name.endswith(scale_suffix)]
+        if not scales:
+            raise ValueError("MoGe-3 Wide INT8 weights have no channel scales")
+        for name in scales:
+            key = name[:-len(scale_suffix)]
+            quantized = state[key]
+            scale = state.pop(name)
+            if (quantized.dtype != torch.int8 or quantized.ndim < 2
+                    or scale.dtype != torch.float32 or scale.shape != (quantized.shape[0],)):
+                raise ValueError(f"Unexpected MoGe-3 Wide INT8 tensor format: {key}")
+            shape = (-1,) + (1,) * (quantized.ndim - 1)
+            # Restore the experiment's FP16 tensor before the usual device cast.
+            state[key] = (quantized.float() * scale.reshape(shape)).half()
     prefix = "encoder.backbone."
     if prefix + "embeddings.cls_token" not in state:
         return state
@@ -43,7 +58,7 @@ def checkpoint(weights):
             state[target + f"ls{number}.gamma"] = state.pop(source + f"layer_scale{number}.lambda1")
     return state
 
-def infer(source, destination, weights, device):
+def infer(source, destination, weights, device, wide_int8=False):
     import numpy as np
     import torch
     from moge.model.v3 import MoGeModel
@@ -56,7 +71,7 @@ def infer(source, destination, weights, device):
     with torch.device("meta"):
         model = MoGeModel(**config)
     # Copy the published FP16 parameters to FP32 for portable CPU inference.
-    state = checkpoint(weights)
+    state = checkpoint(weights, wide_int8)
     expected = model.state_dict()
     def parameter(key, value):
         dtype = expected[key].dtype
@@ -84,6 +99,7 @@ def main():
     depth = operations.add_parser("depth")
     for argument in ("source", "destination", "weights"):
         depth.add_argument(argument)
+    depth.add_argument("--wide-int8", action="store_true")
     camera = operations.add_parser("camera")
     for argument in ("source", "destination", "weights", "upstream", "pose"):
         camera.add_argument(argument)
@@ -121,7 +137,7 @@ def main():
     print("Composa depth device:", name, flush=True)
     try:
         if args.operation == "depth":
-            infer(args.source, args.destination, args.weights, device)
+            infer(args.source, args.destination, args.weights, device, args.wide_int8)
         elif args.operation == "camera":
             from standalone_camera import capture
             capture(args.source, args.destination, json.loads(Path(args.pose).read_text(encoding="utf-8")),
