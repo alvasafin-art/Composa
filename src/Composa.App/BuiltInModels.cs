@@ -16,6 +16,7 @@ internal static class BuiltInModels
     [
         new("MoGe-2 ViT-S", "Depth range masks, scene light, Smart Mockup and Viewpoint", [MoGeDepth.LocalModel], MoGeDepth.LegacyLocalModel),
         new("MoGe-3 ViT-L FP16", "Depth range masks, scene light, Smart Mockup and Viewpoint", [MoGeDepth.MoGe3LocalModel]),
+        new(MoGeDepth.MoGe3WideLocalModel.Name, "Depth range masks, Smart Mockup and Viewpoint", [MoGeDepth.MoGe3WideLocalModel]),
         new("Depth Anything V2 Small", "Distance Fog and Focus Blur by Depth", [RelativeSceneDepth.Model]),
         new("Metric3Dv2 ViT-Small", "Scene Light · compact ONNX normals", SceneLightModels.Files(SceneLightNormalModel.Metric3D)),
         new("Marigold v1.1 W4A16", "Scene Light · 4-bit UNet and FP16 VAE", SceneLightModels.Files(SceneLightNormalModel.MarigoldW4A16)),

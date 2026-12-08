@@ -79,9 +79,12 @@ internal static class PanoramaSetup
     internal static string? DepthProblem(MoGeVersion model, MoGeAvailability availability) => availability switch
     {
         MoGeAvailability.Ready => null,
-        MoGeAvailability.WeightsMissing => model == MoGeVersion.MoGe3
-            ? "Download MoGe-3 in Settings → Models → Built-in models."
-            : "Download MoGe-2 in Settings → Models → Built-in models.",
+        MoGeAvailability.WeightsMissing => model switch
+        {
+            MoGeVersion.MoGe3Int8Wide => "Download MoGe-3 INT8 Wide in Settings → Models → Built-in models.",
+            MoGeVersion.MoGe3 => "Download MoGe-3 in Settings → Models → Built-in models.",
+            _ => "Download MoGe-2 in Settings → Models → Built-in models."
+        },
         MoGeAvailability.RuntimeMissing => "Install the local geometry runtime in Settings → Models → Built-in models.",
         MoGeAvailability.RuntimeIncompatible => "MoGe-3 is unavailable on this platform.",
         _ => "MoGe-2 needs an available ONNX Runtime."

@@ -36,9 +36,14 @@ public static partial class AiDialogs
         depthStatus.Name = "DepthModelAvailability";
         depthStatus.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         var analyzer = new MoGeDepth(Path.Combine(AppPaths.Cache, "scene-depth"), () => settings.DepthModel, () => PanoramaSetup.Runtime(settings));
-        var versions = Enum.GetValues<MoGeVersion>();
+        MoGeVersion[] versions = [MoGeVersion.MoGe3Int8Wide, MoGeVersion.MoGe3, MoGeVersion.MoGe2];
         var modelChoice = Ui.Combo(versions, settings.DepthModel,
-            version => version == MoGeVersion.MoGe3 ? "MoGe-3 ViT-L FP16" : "MoGe-2 ViT-S", _ => { }, width: 180);
+            version => version switch
+            {
+                MoGeVersion.MoGe3Int8Wide => MoGeDepth.MoGe3WideLocalModel.Name,
+                MoGeVersion.MoGe3 => MoGeDepth.MoGe3LocalModel.Name,
+                _ => "MoGe-2 ViT-S"
+            }, _ => { }, width: 180);
         modelChoice.Name = "SceneDepthModel";
         var lightModels = Enum.GetValues<SceneLightNormalModel>();
         var lightChoice = Ui.Combo(lightModels, settings.SceneLightModel, model => SceneLightModels.Normal(model).Name, _ => { }, width: 200);
@@ -73,7 +78,8 @@ public static partial class AiDialogs
         });
 
         static MoGeVersion? DepthVersion(BuiltInModels.Group group) =>
-            group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
+            group.Files[0] == MoGeDepth.MoGe3WideLocalModel ? MoGeVersion.MoGe3Int8Wide :
+                group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
                 group.Files[0] == MoGeDepth.LocalModel ? MoGeVersion.MoGe2 : null;
 
         static SceneLightNormalModel? LightVersion(BuiltInModels.Group group) =>
@@ -81,8 +87,12 @@ public static partial class AiDialogs
             group.Files[0] == SceneLightModels.W4A16 ? SceneLightNormalModel.MarigoldW4A16 :
             group.Files[0] == SceneLightModels.Int8 ? SceneLightNormalModel.MarigoldInt8 : null;
 
+        static bool NeedsRuntime(MoGeVersion? version) =>
+            version is { } choice && MoGeDepth.RequiresGeometryRuntime(choice);
+
         void Sync()
         {
+            var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
             foreach (var (group, state, action) in controls)
             {
                 var missing = group.MissingFiles(installed).Sum(file => file.Bytes);
@@ -90,7 +100,7 @@ public static partial class AiDialogs
                 var light = LightVersion(group);
                 var marigold = light is SceneLightNormalModel.MarigoldInt8 or SceneLightNormalModel.MarigoldW4A16;
                 var selected = version == settings.DepthModel || light == settings.SceneLightModel;
-                var runtimeMissing = (version == MoGeVersion.MoGe3 && LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null)
+                var runtimeMissing = (NeedsRuntime(version) && LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null)
                     || (marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, PreferGpu()));
                 state.Text = checking ? Locale.T("Checking installed models…") :
                     missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : selected ? "Selected · Installed" : "Installed") :
@@ -98,11 +108,10 @@ public static partial class AiDialogs
                 action.IsVisible = checking || missing > 0 || runtimeMissing || action == active ||
                     (version.HasValue || light.HasValue) && (!selected || marigold && !settings.AcceptedMarigoldTerms);
                 action.IsEnabled = !checking && (current == null || action == active) &&
-                    (version != MoGeVersion.MoGe3 && !marigold || LocalGeometryRuntime.IsSupported);
+                    (!NeedsRuntime(version) && !marigold || LocalGeometryRuntime.IsSupported);
                 action.Content = Locale.T(action == active ? "Cancel" :
                     !version.HasValue && !light.HasValue ? "Download" : missing == 0 && !runtimeMissing ? "Use model" : "Download and use");
             }
-            var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
             runtimeState.Text = local.Gpu
                 ? string.Format(Locale.T("Local inference uses {0}."), LocalGeometryRuntime.DeviceName(local.Device))
                 : Locale.T(local.Python != null
@@ -204,7 +213,7 @@ public static partial class AiDialogs
                     settings.Save();
                 }
                 var files = group.MissingFiles(installed).ToArray();
-                var installRuntime = version == MoGeVersion.MoGe3 &&
+                var installRuntime = NeedsRuntime(version) &&
                     LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null;
                 var installMarigold = marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, PreferGpu());
                 if ((files.Length > 0 || installRuntime || installMarigold) && !await Work(button, async cancel =>

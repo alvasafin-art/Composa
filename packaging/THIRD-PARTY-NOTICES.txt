@@ -107,3 +107,9 @@ The full license accompanies the optional downloads and is also in scripts/panor
 Composa modified the UNet weights with Optimum Quanto (INT4 W4A16 or INT8 W8A16) and precomputed the empty-prompt conditioning.
 The FP16 VAE comes from the original release. Versioned modified weights and notices:
 https://github.com/alvasafin-art/Composa/releases/tag/models-marigold-normals-v1
+
+Optional MoGe-3 ViT-L Wide INT8 weights, Microsoft and the MoGe authors, MIT.
+Composa's per-output-channel INT8 conversion of the Comfy Org MoGe-3 ViT-L FP16 weights.
+Source and upstream license: https://github.com/alvasafin-art/Composa/releases/tag/models-moge3-int8-wide-v1
+373,221,394 bytes. SHA-256 3eeb74722598d9df1600631bce049010399dba96842de87a86fa77dd1d8fe37e.
+The weights are downloaded on demand and omitted from the app package.

@@ -329,7 +329,7 @@ public sealed class SmartMockupDraft
         var width = Math.Min(map.Width, map.Height) * .22f;
         var fitted = projection.Fit(point, width, aspect, dimensions ?? old, guide, orientFromPhoto, allowReducedPlacement);
         if (fitted == null || !fitted.Corners.IsValid) return null;
-        if (old == null && dimensions == null && allowReducedPlacement && map.ModelSha256 == PanoramaExperiment.ModelSha256 &&
+        if (old == null && dimensions == null && allowReducedPlacement && MoGeDepth.IsMoGe3Map(map.ModelSha256) &&
             photoToDocument.TryInvert(out var toPhoto))
         {
             // Rendered silhouettes and multiple visible faces can expand the initial
