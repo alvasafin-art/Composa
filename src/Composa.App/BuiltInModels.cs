@@ -25,11 +25,14 @@ internal static class BuiltInModels
         new("ViTMatte", "Refine selection and remove backgrounds", [RefinementModels.VitMatte]),
         new("EfficientSAM Ti", "Object selection and depth edges", [PromptModels.EfficientSamTi.Encoder, PromptModels.EfficientSamTi.Decoder]),
         new("U²-Net lite", "Subject selection and depth edges", [SubjectModels.U2NetP]),
+        new("4x NMKD Siax 200k", "Upscale", [SiaxUpscaler.Model]),
         new("MODNet", "Person selection", [SubjectModels.ModNet])
     ];
 
     internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files).Distinct()
         .Append(MoGeDepth.LegacyLocalModel).Append(MockupPreparation.IntrinsicsModel);
+    internal static string RemovalMarker(OnnxModel model) => Path.Combine(OnnxModels.Directory, model.Sha256 + ".removed");
+    private static IEnumerable<OnnxModel> Migratable => Files.Where(file => !File.Exists(RemovalMarker(file)));
     internal static Task Migration { get; private set; } = Task.CompletedTask;
 
     internal static void Initialize()
@@ -44,7 +47,7 @@ internal static class BuiltInModels
         {
             try
             {
-                await LocalModelStore.ImportAsync(Files, [Path.Combine(current, "models"), installed], baselines, CancellationToken.None);
+                await LocalModelStore.ImportAsync(Migratable, [Path.Combine(current, "models"), installed], baselines, CancellationToken.None);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -76,7 +79,7 @@ internal static class BuiltInModels
             {
                 if (!File.Exists(Path.Combine(backup, "sq.version"))) continue;
                 var models = Path.Combine(backup, "models");
-                foreach (var model in Files)
+                foreach (var model in Migratable)
                 {
                     time.Token.ThrowIfCancellationRequested();
                     var source = Path.Combine(models, model.File);

@@ -836,14 +836,17 @@ public static partial class AiDialogs
         modelDetails.VerticalAlignment = VerticalAlignment.Top;
         var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token);
         var modelPage = Page("Models", firstRun ? new Border() :
-            Ui.Column(12, Card(Disclosure("Built-in models", localModels, out _)), MasterDetail(modelList, modelDetails, 260)));
+            MasterDetail(modelList, modelDetails, 260));
         var promptTable = Ui.Column(0);
         var operationTable = Ui.Column(1);
+        var localRoutes = Ui.Column(1);
+        var repairExpanded = false;
         AiTaskKind? expandedOperation = initialOperation;
         bool refreshQueued = false;
         var operationsPage = Page("Operations",
             Ui.Column(8, Heading("Prompt enhancer", 13), Card(promptTable, 0)),
-            Ui.Column(8, Heading("Image operations", 13), Card(operationTable, 0)));
+            Ui.Column(8, Heading("Image operations", 13), Heading("External services", 12), Card(operationTable, 0)),
+            firstRun ? new Border() : Ui.Column(8, Heading("Built-in Composa operations", 13), Card(localRoutes, 0), localModels));
         var apiTextLight = new Border();
         var apiImageLight = new Border();
         Control ConnectionCard(string title, Control content, Border light) =>
@@ -1218,6 +1221,7 @@ public static partial class AiDialogs
             if (body.SelectedIndex != 6) return;
             promptTable.Children.Clear();
             operationTable.Children.Clear();
+            localRoutes.Children.Clear();
             const string columns = "1.15*,1.7*,19,13";
             promptTable.Children.Add(InsetRow(Columns(columns, Caption("Model"), Caption("Model and execution route")), Palette.SettingsSidebar));
             operationTable.Children.Add(InsetRow(Columns(columns, Caption("Operation"), Caption("Default model and execution route")), Palette.SettingsSidebar));
@@ -1234,12 +1238,14 @@ public static partial class AiDialogs
             foreach (var task in AiGenerationControls.VisibleOperations)
             {
                 var current = OperationDefault(task);
+                var table = current?.BuiltIn == true && !firstRun ? localRoutes : operationTable;
                 var expanded = expandedOperation == task;
                 var name = current == null ? Locale.T("Choose a model") :
                     $"{Locale.T(current.Name)} · {Locale.T(current.ConnectionLabel)}";
-                operationTable.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
+                table.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
                     Caption(name), OperationConnection(current), Chevron(expanded ? Icons.ChevronDown : Icons.ChevronRight)), () =>
                     {
+                        repairExpanded = false;
                         expandedOperation = expanded ? null : task;
                         RenderOperations();
                     }, expanded, AiGenerationControls.IsOperationEnabled(task)));
@@ -1270,7 +1276,7 @@ public static partial class AiDialogs
                 var field = SetupField("Default model", picker);
                 var detail = Ui.Column(7, field);
                 if (!picker.IsEnabled) detail.Children.Add(Caption("No compatible model is available on the configured connections."));
-                operationTable.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
+                table.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
             }
 
             var repairOptions = OperationChoices(AiTaskKind.ImageEdit, OperationDefault(AiTaskKind.ImageEdit))
@@ -1289,9 +1295,20 @@ public static partial class AiDialogs
                 if (repairPicker.SelectedIndex == 0) cameraRepairModelKey = null;
                 else if (repairPicker.SelectedIndex > 0 && repairPicker.SelectedIndex <= repairOptions.Length)
                     cameraRepairModelKey = repairOptions[repairPicker.SelectedIndex - 1].SelectionKey;
+                RenderOperations();
             };
             SetupInput(repairPicker);
-            operationTable.Children.Add(InsetRow(SetupField("Restore Viewpoint with AI", repairPicker), Palette.PanelRaised, vertical: 12));
+            operationTable.Children.Add(OperationRow(Columns(columns, Heading("Restore Viewpoint with AI", 12),
+                Caption(repairLabels[selectedRepair]), selectedRepair == 0 ? comfyCheck.Light() :
+                    OperationConnection(repairOptions.ElementAtOrDefault(selectedRepair - 1)),
+                Chevron(repairExpanded ? Icons.ChevronDown : Icons.ChevronRight)), () =>
+                {
+                    expandedOperation = null;
+                    repairExpanded = !repairExpanded;
+                    RenderOperations();
+                }, repairExpanded));
+            if (repairExpanded)
+                operationTable.Children.Add(InsetRow(SetupField("Default model", repairPicker), Palette.PanelRaised, vertical: 12));
 
             Border OperationRow(Control content, Action open, bool expanded = false, bool enabled = true)
             {

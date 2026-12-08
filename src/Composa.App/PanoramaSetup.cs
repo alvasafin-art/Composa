@@ -81,11 +81,11 @@ internal static class PanoramaSetup
         MoGeAvailability.Ready => null,
         MoGeAvailability.WeightsMissing => model switch
         {
-            MoGeVersion.MoGe3Int8Wide => "Download MoGe-3 INT8 Wide in Settings → Models → Built-in models.",
-            MoGeVersion.MoGe3 => "Download MoGe-3 in Settings → Models → Built-in models.",
-            _ => "Download MoGe-2 in Settings → Models → Built-in models."
+            MoGeVersion.MoGe3Int8Wide => "Download MoGe-3 INT8 Wide in Settings → Operations → Built-in Composa operations.",
+            MoGeVersion.MoGe3 => "Download MoGe-3 in Settings → Operations → Built-in Composa operations.",
+            _ => "Download MoGe-2 in Settings → Operations → Built-in Composa operations."
         },
-        MoGeAvailability.RuntimeMissing => "Install the local geometry runtime in Settings → Models → Built-in models.",
+        MoGeAvailability.RuntimeMissing => "Install the local geometry runtime in Settings → Operations → Built-in Composa operations.",
         MoGeAvailability.RuntimeIncompatible => "MoGe-3 is unavailable on this platform.",
         _ => "MoGe-2 needs an available ONNX Runtime."
     };

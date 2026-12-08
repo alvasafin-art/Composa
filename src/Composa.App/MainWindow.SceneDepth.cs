@@ -116,7 +116,7 @@ public sealed partial class MainWindow
 
     private string? SceneLightProblem(SceneLightNormalModel model) =>
         model != SceneLightNormalModel.Metric3D && !settings.AcceptedMarigoldTerms
-            ? "Review the Marigold license in Settings → Models → Built-in models."
+            ? "Review the Marigold license in Settings → Operations → Built-in Composa operations."
             : SceneLightAnalysis.Problem(model, AppPaths.Cache, settings.UseSelectionGpu);
 
     private async Task VerifyDepthSource(DepthWorkspace workspace)
@@ -191,7 +191,7 @@ public sealed partial class MainWindow
             if (analysis == null)
             {
                 var problem = relative ? !ModelRunner.CanRun(RelativeSceneDepth.Model)
-                    ? "Install Depth Anything V2 Small in Settings → Built-in models." : null : directional ? SceneLightProblem(normalModel) : DepthModelProblem;
+                    ? "Install Depth Anything V2 Small in Settings → Operations → Built-in Composa operations." : null : directional ? SceneLightProblem(normalModel) : DepthModelProblem;
                 if (problem != null)
                 {
                     workspace.Status = problem;
@@ -562,7 +562,7 @@ public sealed partial class MainWindow
             body.Children.Add(ScenePair(Ui.Label(Locale.T("Depth quality"), Palette.Secondary, 11), quality, "*,Auto"));
             installDepth = SceneButton("Open model settings", async () =>
             {
-                await ShowAiSettings(1);
+                await ShowAiSettings(6);
                 if (VisibleDepthEdit == workspace && ModelRunner.CanRun(RelativeSceneDepth.Model)) await AnalyzeSceneDepth(workspace);
             }, "DepthModelSettings");
             body.Children.Add(installDepth);

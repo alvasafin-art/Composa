@@ -11,9 +11,9 @@ public static partial class AiDialogs
 {
     private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token)
     {
-        var rows = Ui.Column(8);
-        var details = Caption("Download local models when you need them. Composa can reuse weights from older builds.");
-        details.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        var rows = Ui.Column(0);
+        var refreshRows = new List<Action>();
+        var actions = new Dictionary<BuiltInModels.Group, Control>();
         var status = Caption("");
         status.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         var progress = new ProgressBar { Height = 4, IsVisible = false, Maximum = 100 };
@@ -36,34 +36,8 @@ public static partial class AiDialogs
         depthStatus.Name = "DepthModelAvailability";
         depthStatus.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         var analyzer = new MoGeDepth(Path.Combine(AppPaths.Cache, "scene-depth"), () => settings.DepthModel, () => PanoramaSetup.Runtime(settings));
-        MoGeVersion[] versions = [MoGeVersion.MoGe3Int8Wide, MoGeVersion.MoGe3, MoGeVersion.MoGe2];
-        var modelChoice = Ui.Combo(versions, settings.DepthModel,
-            version => version switch
-            {
-                MoGeVersion.MoGe3Int8Wide => MoGeDepth.MoGe3WideLocalModel.Name,
-                MoGeVersion.MoGe3 => MoGeDepth.MoGe3LocalModel.Name,
-                _ => "MoGe-2 ViT-S"
-            }, _ => { }, width: 180);
-        modelChoice.Name = "SceneDepthModel";
-        var lightModels = Enum.GetValues<SceneLightNormalModel>();
-        var lightChoice = Ui.Combo(lightModels, settings.SceneLightModel, model => SceneLightModels.Normal(model).Name, _ => { }, width: 200);
-        lightChoice.Name = "SceneLightNormalModel";
         var lightStatus = Caption("");
         lightStatus.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        modelChoice.SelectionChanged += (_, _) =>
-        {
-            if (modelChoice.SelectedIndex < 0) return;
-            settings.DepthModel = versions[modelChoice.SelectedIndex];
-            settings.Save();
-            Sync();
-        };
-        lightChoice.SelectionChanged += (_, _) =>
-        {
-            if (lightChoice.SelectedIndex < 0) return;
-            settings.SceneLightModel = lightModels[lightChoice.SelectedIndex];
-            settings.Save();
-            Sync();
-        };
         var marigoldLicence = Ui.TextButton("Marigold model license…", () =>
         {
             try
@@ -103,14 +77,14 @@ public static partial class AiDialogs
                 var runtimeMissing = (NeedsRuntime(version) && LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null)
                     || (marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, PreferGpu()));
                 state.Text = checking ? Locale.T("Checking installed models…") :
-                    missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : selected ? "Selected · Installed" : "Installed") :
+                    missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : "Installed") :
                     $"{missing / 1_000_000d:F0} MB";
                 action.IsVisible = checking || missing > 0 || runtimeMissing || action == active ||
                     (version.HasValue || light.HasValue) && (!selected || marigold && !settings.AcceptedMarigoldTerms);
                 action.IsEnabled = !checking && (current == null || action == active) &&
                     (!NeedsRuntime(version) && !marigold || LocalGeometryRuntime.IsSupported);
                 action.Content = Locale.T(action == active ? "Cancel" :
-                    !version.HasValue && !light.HasValue ? "Download" : missing == 0 && !runtimeMissing ? "Use model" : "Download and use");
+                    missing == 0 && !runtimeMissing ? "Use model" : "Install");
             }
             runtimeState.Text = local.Gpu
                 ? string.Format(Locale.T("Local inference uses {0}."), LocalGeometryRuntime.DeviceName(local.Device))
@@ -124,8 +98,7 @@ public static partial class AiDialogs
             cpuRuntime.Content = Locale.T(active == cpuRuntime ? "Cancel" : "Install CPU runtime");
             gpuRuntime.Content = Locale.T(active == gpuRuntime ? "Cancel" : "Install GPU runtime");
             import.IsEnabled = !checking && current == null;
-            modelChoice.IsEnabled = current == null;
-            lightChoice.IsEnabled = current == null;
+            foreach (var refresh in refreshRows) refresh();
             depthStatus.Text = Locale.T(PanoramaSetup.DepthProblem(settings.DepthModel, analyzer.Availability) ?? "");
             depthStatus.IsVisible = depthStatus.Text.Length > 0;
             lightStatus.Text = Locale.T(settings.SceneLightModel != SceneLightNormalModel.Metric3D && !settings.AcceptedMarigoldTerms
@@ -229,6 +202,7 @@ public static partial class AiDialogs
                                 progress.Value = 100d * (previous + bytes) / sum;
                         });
                         await Task.Run(() => LocalModelStore.DownloadAsync(model, observer, cancel), cancel);
+                        File.Delete(BuiltInModels.RemovalMarker(model));
                         completed += model.Bytes;
                     }
                     if (installRuntime)
@@ -248,15 +222,107 @@ public static partial class AiDialogs
                     }
                 })) return;
                 if (version is { } selected && !token.IsCancellationRequested)
-                    modelChoice.SelectedIndex = Array.IndexOf(versions, selected);
+                    settings.DepthModel = selected;
                 if (light is { } selectedLight && !token.IsCancellationRequested)
-                    lightChoice.SelectedIndex = Array.IndexOf(lightModels, selectedLight);
+                    settings.SceneLightModel = selectedLight;
+                if (version.HasValue || light.HasValue) settings.Save();
                 Sync();
             };
             controls.Add((group, state, button));
-            var usage = Caption(group.Usage);
-            usage.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-            rows.Children.Add(Columns("*,Auto", Ui.Column(3, Heading(group.Name, 12), usage, state), button));
+            var remove = Ui.IconButton(Icons.Trash, "Delete model", () => { });
+            OnnxModel[] Removable()
+            {
+                if (OnnxModels.UserDirectory == null || OnnxModels.Directory != OnnxModels.UserDirectory) return [];
+                var retained = BuiltInModels.Groups.Where(other => other != group && !other.MissingFiles(installed).Any())
+                    .SelectMany(other => other.Files).Select(file => file.File).ToHashSet();
+                var files = group.Compatible is { } legacy ? group.Files.Append(legacy) : group.Files;
+                return files.Where(file => installed.Contains(file) && !retained.Contains(file.File) &&
+                    file.Path == Path.Combine(OnnxModels.Directory, file.File) && File.Exists(file.Path)).ToArray();
+            }
+            remove.Click += async (_, _) =>
+            {
+                var files = Removable();
+                if (files.Length == 0 || current != null) return;
+                var message = string.Format(Locale.T("{0} occupies {1:N0} MB on disk."), group.Name, files.Sum(file => file.Bytes) / 1e6);
+                if (!await Prompts.Confirm(owner, "Delete model?", message, "Delete") || token.IsCancellationRequested) return;
+                await Work(remove, cancel => Task.Run(() =>
+                {
+                    foreach (var file in files.Intersect(Removable()))
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        File.WriteAllText(BuiltInModels.RemovalMarker(file), "");
+                        File.Delete(file.Path);
+                    }
+                }, cancel));
+            };
+            refreshRows.Add(() =>
+            {
+                remove.IsVisible = !checking && Removable().Length > 0;
+                remove.IsEnabled = current == null;
+                state.IsVisible = checking || !group.MissingFiles(installed).Any();
+            });
+            actions.Add(group, Ui.Row(8, state, button, remove));
+        }
+
+        string Operation(BuiltInModels.Group group) => group.Name switch
+        {
+            _ when DepthVersion(group).HasValue => "Scene geometry",
+            _ when LightVersion(group).HasValue => "Scene lighting",
+            "Depth Anything V2 Small" => "Fog and depth blur",
+            "EfficientSAM Ti" => "Depth mask edges",
+            "EfficientSAM S" => "Object selection",
+            "ViTMatte" => "Refine edges",
+            "MODNet" => "Person selection",
+            "U²-Net lite" => "Subject selection",
+            _ => "Upscale"
+        };
+        string Label(BuiltInModels.Group group)
+        {
+            var profile = DepthVersion(group) switch
+            {
+                MoGeVersion.MoGe2 => "Fast", MoGeVersion.MoGe3Int8Wide => "Balanced",
+                MoGeVersion.MoGe3 => "High precision", _ => ""
+            };
+            return group.Name + (profile.Length == 0 ? "" : " · " + Locale.T(profile))
+                + $" · {group.Files.Sum(file => file.Bytes) / 1e6:N0} MB";
+        }
+        rows.Children.Add(InsetRow(Columns("1.15*,1.7*,19,13", Caption("Operation"), Caption("Model")), Palette.SettingsSidebar));
+        foreach (var section in BuiltInModels.Groups.GroupBy(Operation))
+        {
+            var variants = section.ToArray();
+            BuiltInModels.Group Selected() => variants.FirstOrDefault(group => DepthVersion(group) == settings.DepthModel ||
+                LightVersion(group) == settings.SceneLightModel) ?? variants[0];
+            var chosen = Selected();
+            var picker = new ComboBox { ItemsSource = variants.Select(Label).ToArray(), SelectedIndex = Array.IndexOf(variants, chosen),
+                HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = variants.Length > 1 };
+            var actionHost = new ContentControl { Content = actions[chosen] };
+            var detail = InsetRow(Columns("*,Auto", picker, actionHost), Palette.PanelRaised);
+            detail.IsVisible = false;
+            Button? header = null;
+            void RefreshRow()
+            {
+                var selected = Selected();
+                var complete = !selected.MissingFiles(installed).Any();
+                picker.IsEnabled = variants.Length > 1 && current == null && !checking;
+                header!.Content = Columns("1.15*,1.7*,19,13", Heading(section.Key, 12), Caption(selected.Name),
+                    ConnectionLight(complete ? "Installed" : "Not installed", checking ? null : complete),
+                    Chevron(detail.IsVisible ? Icons.ChevronDown : Icons.ChevronRight));
+            }
+            header = RowButton(new Border(), () => { detail.IsVisible = !detail.IsVisible; RefreshRow(); });
+            header.Padding = new Thickness(15, 8);
+            header.CornerRadius = new CornerRadius(0);
+            rows.Children.Add(new Border { Child = header, BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0) });
+            rows.Children.Add(detail);
+            refreshRows.Add(RefreshRow);
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (picker.SelectedIndex < 0) return;
+                chosen = variants[picker.SelectedIndex];
+                actionHost.Content = actions[chosen];
+                if (!chosen.MissingFiles(installed).Any() && controls.First(entry => entry.Group == chosen).Action is { } use &&
+                    Equals(use.Content, Locale.T("Use model")))
+                    use.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            };
         }
 
         import.Click += async (_, _) =>
@@ -272,8 +338,7 @@ public static partial class AiDialogs
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel), cancel));
         gpuRuntime.Click += async (_, _) => await Work(gpuRuntime, cancel =>
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, true, cancel), cancel));
-        var panel = Ui.Column(9, Field("Scene depth model", modelChoice), depthStatus,
-            Field("Scene Light normals", lightChoice), lightStatus, marigoldLicence, details, rows, import,
+        var panel = Ui.Column(9, rows, depthStatus, lightStatus, marigoldLicence, import,
             runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), progress, status);
         var started = false;
         panel.AttachedToVisualTree += async (_, _) =>

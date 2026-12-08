@@ -15,7 +15,7 @@ public static class SceneLightAnalysis
 
     public static bool UsesModel(MoGeMap map, SceneLightNormalModel model) => map.ModelSha256 == Fingerprint(model);
 
-    private static string Fingerprint(SceneLightNormalModel model) => Convert.ToHexStringLower(SHA256.HashData(
+    internal static string Fingerprint(SceneLightNormalModel model) => Convert.ToHexStringLower(SHA256.HashData(
         Encoding.UTF8.GetBytes("scene-light-v1:" + RelativeLightDepth.Hash + ":" + SceneLightModels.Normal(model).Sha256)));
 
     public static string? Problem(SceneLightNormalModel model, string cache, bool preferGpu)

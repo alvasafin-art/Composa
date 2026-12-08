@@ -7,13 +7,8 @@ namespace Composa.Vision;
 /// <summary>Relative camera depth from the shared Depth Anything V2 Small scene-light analysis.</summary>
 internal static class RelativeLightDepth
 {
-    public const string Hash = "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c";
-    private sealed record DepthModel() : OnnxModel("depth-anything-v2-small-effects", "Depth Anything V2 Small",
-        "depth_anything_v2_small.onnx", Hash, 99_060_839, "Apache-2.0", "Depth Anything V2 authors; ONNX conversion by onnx-community",
-        "https://huggingface.co/depth-anything/Depth-Anything-V2-Small",
-        "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx");
-
-    public static OnnxModel Model { get; } = new DepthModel();
+    public static OnnxModel Model => RelativeSceneDepth.Model;
+    public static string Hash => Model.Sha256;
     private static readonly Vector3 Mean = new(.485f, .456f, .406f);
     private static readonly Vector3 Deviation = new(.229f, .224f, .225f);
     private static readonly Vector3 Luma = new(.299f, .587f, .114f);

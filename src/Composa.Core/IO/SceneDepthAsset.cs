@@ -40,7 +40,8 @@ internal static class SceneDepthAsset
             throw new InvalidDataException("Invalid embedded depth map dimensions or camera.");
         var model = Convert.ToHexStringLower(file.ReadBytes(32));
         if (model is not (MoGeDepth.ModelSha256 or MoGeDepth.LegacyModelSha256) && !MoGeDepth.IsMoGe3Map(model) &&
-            !RelativeSceneDepth.DetailOf(model).HasValue)
+            !RelativeSceneDepth.DetailOf(model).HasValue &&
+            !Enum.GetValues<SceneLightNormalModel>().Any(choice => SceneLightAnalysis.Fingerprint(choice) == model))
             throw new InvalidDataException("The embedded scene analysis uses an unsupported model.");
         var source = file.ReadBytes(32);
         var hasWitness = file.ReadBoolean();
