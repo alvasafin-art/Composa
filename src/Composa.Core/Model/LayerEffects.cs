@@ -26,6 +26,8 @@ public sealed record StrokeEffect
 /// <summary>The layer's shape repeated behind it, offset and softened.</summary>
 public sealed record ShadowEffect
 {
+    public const int MaxDistance = 5000;
+    public const int MaxBlur = 500;
     public bool Enabled { get; init; } = true;
     /// <summary>Where the light comes from, in degrees counterclockwise from the right, as Photoshop's dial is: 90 is from straight above, which drops the shadow straight down.</summary>
     public double Angle { get; init; } = 90;
@@ -48,8 +50,8 @@ public sealed record ShadowEffect
     public ShadowEffect Clamped() => this with
     {
         Angle = double.IsFinite(Angle) ? Math.Clamp(Angle, -360, 360) : 90,
-        Distance = double.IsFinite(Distance) ? Math.Clamp(Distance, 0, 5000) : 20,
-        Blur = double.IsFinite(Blur) ? Math.Clamp(Blur, 0, 500) : 20,
+        Distance = double.IsFinite(Distance) ? Math.Clamp(Distance, 0, MaxDistance) : 20,
+        Blur = double.IsFinite(Blur) ? Math.Clamp(Blur, 0, MaxBlur) : 20,
         Opacity = double.IsFinite(Opacity) ? Math.Clamp(Opacity, 0, 1) : 0.5,
         Color = Color | 0xFF000000
     };

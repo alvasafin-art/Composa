@@ -317,7 +317,9 @@ public static class ProjectFile
                     ? new LightMaskRecord(Store(light.Mask, $"{written.Count}.light-mask.png"), placement) : null).ToArray()) : null,
             ImageFile = layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
             FilterSourceFile = layer.FilterSource != null ? Store(layer.FilterSource, $"{written.Count}.filter-source.png") : null,
-            SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters,
+            SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters.Select(f =>
+                f.Settings.Kind is FilterKind.Sharpen or FilterKind.LensCorrection && f.Settings.LegacyKernel == null
+                    ? f with { Settings = f.Settings with { LegacyKernel = false } } : f).ToArray(),
             FilterPaddingX = layer.FilterPaddingX, FilterPaddingY = layer.FilterPaddingY,
             SmartFilterMaskFile = layer.SmartFilterMask != null ? Store(layer.SmartFilterMask, $"{written.Count}.filter-mask.png") : null,
             SmartFilterMaskEnabled = layer.SmartFilterMaskEnabled, SmartFilterMaskDefault = layer.SmartFilterMaskDefault,
@@ -651,7 +653,13 @@ public static class ProjectFile
             if (record.FilterSourceFile != null)
             {
                 layer.FilterSource = Fetch(record.FilterSourceFile, mask: false);
-                layer.SmartFilters = record.SmartFilters?.Take(64).Where(f => Enum.IsDefined(f.Settings.Kind)).Select(f => f.Normalized()).ToArray() ?? [];
+                layer.SmartFilters = record.SmartFilters?.Take(64).Where(f => Enum.IsDefined(f.Settings.Kind)).Select(f =>
+                {
+                    if (f.Settings.Kind is not (FilterKind.Sharpen or FilterKind.LensCorrection)) return f.Normalized();
+                    // Older manifests did not record a kernel. Keep their effect when the Smart Filter is rerendered.
+                    var settings = f.Settings with { LegacyKernel = f.Settings.LegacyKernel == false ? null : true };
+                    return (f with { Settings = settings }).Normalized();
+                }).ToArray() ?? [];
                 layer.FilterPaddingX = Math.Clamp(record.FilterPaddingX, 0, DocumentLimits.MaxSide);
                 layer.FilterPaddingY = Math.Clamp(record.FilterPaddingY, 0, DocumentLimits.MaxSide);
                 if (record.SmartFilterMaskFile != null) layer.SmartFilterMask = Fetch(record.SmartFilterMaskFile, mask: true);

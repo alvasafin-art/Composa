@@ -17,8 +17,8 @@ public static unsafe class CameraRawPixels
     /// <summary>A new bitmap with the grade applied; the source is left as it is.</summary>
     public static SKBitmap Apply(SKBitmap source, CameraRawSettings settings, double scale = 1, uint seed = 0)
     {
-        var result = Pixels.Clone(source);
         var s = settings.Normalized();
+        var result = s.Geometry.Adjusts ? s.Geometry.Apply(source) : Pixels.Clone(source);
         if (s.IsIdentity) return result;
         var floating = result.ColorType == SKColorType.RgbaF32;
         if (scale <= 0) scale = 1;
@@ -447,12 +447,20 @@ public static unsafe class CameraRawPixels
 
     private static readonly double[] MixerCenters = CameraRawMixer.Centers.Select(c => c / 360).ToArray();
 
+    public static CameraRawPointColor? ColorPointAt(SKBitmap source, int x, int y)
+    {
+        if (StraightColor(source, x, y) is not { } color) return null;
+        RgbToHsl(color.Red, color.Green, color.Blue, out var h, out var s, out var l);
+        return new(h * 360, s, l);
+    }
+
     private static FloatPixelOp CurveColor(CameraRawCurve curve, CameraRawMixer mixer, CameraRawGrading grading)
     {
         var luma = curve.LumaTable();
         float[] redLut = curve.ChannelTable(curve.Red), greenLut = curve.ChannelTable(curve.Green), blueLut = curve.ChannelTable(curve.Blue);
         var refine = curve.RefineSaturation / 100;
         var mix = mixer.Floats();
+        var pointColors = mixer.Points.Where(p => p.Adjusts).ToArray();
         var grade = grading.Floats();
         double blending = grading.Blending / 100, balance = grading.Balance / 100;
         return [MethodImpl(MethodImplOptions.AggressiveOptimization)] (ref double r, ref double g, ref double b, int x, int y) =>
@@ -479,9 +487,17 @@ public static unsafe class CameraRawPixels
                 weightSum += w;
             }
             if (weightSum > 1) { hueDelta /= weightSum; satDelta /= weightSum; lumDelta /= weightSum; }
+            foreach (var point in pointColors)
+            {
+                double w = Weight(CircularDistance(h, point.Hue / 360), point.HueRange / 360)
+                    * Weight(Math.Abs(s - point.Saturation), point.SaturationRange)
+                    * Weight(Math.Abs(l - point.Luminance), point.LuminanceRange);
+                hueDelta += point.HueShift * w / 1200;
+                satDelta += point.SaturationShift * w / 100;
+                lumDelta += point.LuminanceShift * w / 400;
+            }
             h += hueDelta;
-            if (h < 0) h += 1;
-            if (h >= 1) h -= 1;
+            h -= Math.Floor(h);
             s = Clamp01(s * (1 + satDelta));
             l = Clamp01(l + lumDelta);
             HslToRgb(h, s, l, out r, out g, out b);
@@ -505,6 +521,12 @@ public static unsafe class CameraRawPixels
                 if (wl != 0) ScaleLuminance(ref r, ref g, ref b, Clamp01(Rec709(r, g, b) + wl * 0.25 * w));
             }
         };
+
+        static double Weight(double distance, double range)
+        {
+            double t = Clamp01(1 - distance / range);
+            return t * t * (3 - 2 * t);
+        }
     }
 
     // ---- Effects ------------------------------------------------------------------------------------------------

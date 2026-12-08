@@ -404,12 +404,35 @@ public sealed partial class EditorSession
         // Radii and distances are given in document pixels; a scaled-down photo has several source pixels to each.
         if (previewLayer is { } target)
         {
-            var matrix = TargetMatrix(target);
+            var matrix = !IsEditingMask && previewTransform != null && previewOriginal != null
+                ? previewTransform.Matrix(previewOriginal.Width, previewOriginal.Height) : TargetMatrix(target);
             var scale = Math.Sqrt(Math.Abs(matrix.ScaleX * matrix.ScaleY - matrix.SkewX * matrix.SkewY));
             if (scale > 1e-6 && Math.Abs(scale - 1) > 1e-3)
                 settings = settings with { Radius = settings.Radius / scale, BloomRadius = settings.BloomRadius / scale, TonalRadius = settings.TonalRadius / scale, CameraRawScale = 1 / scale, Painterly = settings.Painterly with { BrushSize = settings.Painterly.BrushSize / scale } };
+            if (settings.Kind == FilterKind.ProgressiveBlur && matrix.TryInvert(out var sourceMatrix))
+            {
+                var blur = settings.ProgressiveBlur;
+                settings = settings with { ProgressiveBlur = blur with
+                {
+                    From = blur.From * settings.CameraRawScale, To = blur.To * settings.CameraRawScale,
+                    Start = blur.Start is { } start ? sourceMatrix.MapPoint(start) : null,
+                    End = blur.End is { } end ? sourceMatrix.MapPoint(end) : null
+                } };
+            }
+            if (settings.Kind == FilterKind.RgbSplit && matrix.TryInvert(out var rgbSource))
+            {
+                var split = settings.RgbSplit;
+                settings = settings with { RgbSplit = split with
+                {
+                    Distance = split.Distance * settings.CameraRawScale, Blur = split.Blur * settings.CameraRawScale,
+                    Center = split.Center is { } center ? rgbSource.MapPoint(center) : null,
+                    Reach = split.Reach * settings.CameraRawScale
+                } };
+            }
             // A floating layer's blur spreads past its edges; one that fills the canvas has nothing to spread into.
-            var bounds = target.Pixels != null ? target.Bounds : new SKRect(0, 0, document.Width, document.Height);
+            var bounds = previewOriginal != null
+                ? matrix.MapRect(SKRect.Create(previewOriginal.Width, previewOriginal.Height))
+                : new SKRect(0, 0, document.Width, document.Height);
             settings = settings with { ClampEdges = bounds.Left <= 0.5f && bounds.Top <= 0.5f && bounds.Right >= document.Width - 0.5f && bounds.Bottom >= document.Height - 0.5f };
             if (settings.Kind == FilterKind.Vignette)
             {
