@@ -23,24 +23,29 @@ public static class CameraRawDialog
     /// <param name="original">The layer's pixels before the filter, for the eyedropper and Auto.</param>
     public static async Task<CameraRawSettings?> Show(Window owner, CameraRawSettings initial, SKBitmap original,
         Action<CameraRawSettings> changed, Func<CameraRawSettings, Task<bool>>? render = null, Action? changing = null,
-        Func<CameraRawSettings, FilterSettings>? draftSettings = null, SKBitmap? selection = null)
+        Func<CameraRawSettings, FilterSettings>? draftSettings = null, SKBitmap? selection = null,
+        Func<Control, Task<bool>>? showDocked = null, Controls.CanvasView? canvas = null, SKMatrix? sourceToDocument = null)
     {
         var current = initial;
         var hidden = new HashSet<CameraRawGroup>();
         CameraRawSettings Rendered() => hidden.Aggregate(current, (settings, group) => settings.Without(group));
         var histogram = new HistogramView { Width = 300, Height = 90, Histogram = Histogram.Of(original) };
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        var vectorscope = new VectorscopeView { Width = 300, Height = 138, IsVisible = false, Name = "CameraRawVectorscope" };
+        var scope = Ui.Combo(new[] { "Histogram", "Vectorscope" }, "Histogram", Locale.T, value =>
+        {
+            vectorscope.IsVisible = value == "Vectorscope";
+            histogram.IsVisible = !vectorscope.IsVisible;
+        }, 145);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(showDocked != null ? 75 : 180) };
         var wide = owner.Bounds.Width >= 820;
         var previewSide = wide ? (int)Math.Clamp(owner.Bounds.Width - 440, 280, 570) : 240;
         var display = Ui.DisplayProfile(owner);
         using var thumb = Ui.ToAvaloniaBitmap(original, previewSide, display);
         Avalonia.Media.Imaging.Bitmap? renderedThumb = null;
-        var compare = new ToggleButton { Content = Locale.T("Before"), MinWidth = 70 };
+        var compare = new ToggleButton { Name = "CameraRawBefore", Content = Locale.T("Before"), MinWidth = 70 };
         var scale = Math.Min(previewSide / (double)original.Width, (wide ? Math.Clamp(owner.Bounds.Height - 220, 240, 540) : 145) / (double)original.Height);
         var preview = new Image { Name = "CameraRawPreview", Source = thumb, Width = original.Width * scale, Height = original.Height * scale,
             Stretch = Stretch.Uniform, Cursor = new Cursor(StandardCursorType.Cross) };
-        compare.IsCheckedChanged += (_, _) => preview.Source = compare.IsChecked == true ? thumb : renderedThumb ?? thumb;
-
         var draft = new FilterDraftPreview(original, previewSide, display, histogram: true, (bitmap, bins) =>
         {
             histogram.Histogram = bins; histogram.InvalidateVisual();
@@ -48,20 +53,25 @@ public static class CameraRawDialog
             renderedThumb = bitmap;
             preview.Source = compare.IsChecked == true ? thumb : bitmap;
             previous?.Dispose();
-        }, selection);
+        }, selection, vectorscope.SetBins);
+        compare.IsCheckedChanged += (_, _) =>
+        {
+            preview.Source = compare.IsChecked == true ? thumb : renderedThumb ?? thumb;
+            if (showDocked != null) Refresh();
+        };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            if (render != null) _ = render(Rendered());
+            if (render != null) _ = render(showDocked != null && compare.IsChecked == true ? new() : Rendered());
             else changed(Rendered());
         };
         void Refresh()
         {
-            changing?.Invoke();
-            var value = Rendered();
+            if (showDocked == null) changing?.Invoke();
+            var value = showDocked != null && compare.IsChecked == true ? new() : Rendered();
             draft.Request(draftSettings?.Invoke(value) ?? new() { Kind = FilterKind.CameraRaw, CameraRaw = value });
-            timer.Stop();
-            timer.Start();
+            if (showDocked == null) timer.Stop();
+            if (!timer.IsEnabled) timer.Start();
         }
         var eyes = new Dictionary<CameraRawGroup, Button>();
         ComboBox? balance = null;
@@ -84,6 +94,13 @@ public static class CameraRawDialog
         var readout = Ui.Label("R —   G —   B —", Palette.Secondary);
         readout.FontSize = 11;
         Action<double>? setTemperature = null, setTint = null;
+        void SetWhiteBalance(SKPoint pixel)
+        {
+            if (CameraRawPixels.WhiteBalanceAt(original, (int)pixel.X, (int)pixel.Y) is not { } solved) return;
+            Update(current with { Temperature = Math.Clamp(solved.Temperature, -100, 100), Tint = Math.Clamp(solved.Tint, -100, 100), WhiteBalance = CameraRawWhiteBalance.Custom });
+            setTemperature?.Invoke(current.Temperature);
+            setTint?.Invoke(current.Tint);
+        }
         preview.PointerMoved += (_, e) =>
         {
             var p = e.GetPosition(preview);
@@ -93,12 +110,81 @@ public static class CameraRawDialog
         preview.PointerPressed += (_, e) =>
         {
             var p = e.GetPosition(preview);
-            if (CameraRawPixels.WhiteBalanceAt(original, (int)(p.X / preview.Width * original.Width), (int)(p.Y / preview.Height * original.Height)) is not { } solved) return;
-            Update(current with { Temperature = Math.Clamp(solved.Temperature, -100, 100), Tint = Math.Clamp(solved.Tint, -100, 100), WhiteBalance = CameraRawWhiteBalance.Custom });
-            setTemperature?.Invoke(current.Temperature);
-            setTint?.Invoke(current.Tint);
+            SetWhiteBalance(new((float)(p.X / preview.Width * original.Width), (float)(p.Y / preview.Height * original.Height)));
         };
 
+        bool pickingWhite = false, drawingGuide = false, pickingPoint = false;
+        int selectedPoint = -1;
+        Action? rebuildPointControls = null;
+        CameraRawGuide? guideDraft = null;
+        if (canvas != null && sourceToDocument is { } mapping && mapping.TryInvert(out var documentToSource))
+        {
+            canvas.HoverFilterPointer = point =>
+            {
+                var pixel = point is { } at ? documentToSource.MapPoint(at) : new SKPoint(-1, -1);
+                var color = CameraRawPixels.StraightColor(original, (int)Math.Floor(pixel.X), (int)Math.Floor(pixel.Y));
+                readout.Text = color is { } c ? $"R {Math.Round(c.Red * 255)}   G {Math.Round(c.Green * 255)}   B {Math.Round(c.Blue * 255)}" : "R —   G —   B —";
+            };
+            SKPoint Normalize(SKPoint p)
+            {
+                p = documentToSource.MapPoint(p);
+                return new(Math.Clamp(p.X / original.Width, 0, 1), 1 - Math.Clamp(p.Y / original.Height, 0, 1));
+            }
+            Point Screen(double x, double y) => canvas.ToScreen(mapping.MapPoint((float)(x * original.Width), (float)((1 - y) * original.Height)));
+            canvas.StartFilterPointer = p =>
+            {
+                if (pickingPoint)
+                {
+                    var pixel = documentToSource.MapPoint(p);
+                    if (CameraRawPixels.ColorPointAt(original, (int)Math.Floor(pixel.X), (int)Math.Floor(pixel.Y)) is { } point)
+                    {
+                        var points = current.Mixer.Points;
+                        if (points.Length < 8)
+                        {
+                            selectedPoint = points.Length;
+                            points = [..points, point];
+                        }
+                        else
+                        {
+                            selectedPoint = Math.Clamp(selectedPoint, 0, points.Length - 1);
+                            points = (CameraRawPointColor[])points.Clone();
+                            points[selectedPoint] = point;
+                        }
+                        Update(current with { Mixer = current.Mixer with { Points = points } });
+                        rebuildPointControls?.Invoke();
+                    }
+                    return false;
+                }
+                if (pickingWhite) { SetWhiteBalance(documentToSource.MapPoint(p)); return false; }
+                if (!drawingGuide) return false;
+                var at = Normalize(p);
+                guideDraft = new(at.X, at.Y, at.X, at.Y);
+                return true;
+            };
+            canvas.MoveFilterPointer = p =>
+            {
+                if (guideDraft is not { } guide) return;
+                var at = Normalize(p);
+                guideDraft = guide with { EndX = at.X, EndY = at.Y };
+                canvas.InvalidateVisual();
+            };
+            canvas.EndFilterPointer = accept =>
+            {
+                if (accept && guideDraft is { IsValid: true } guide)
+                    Update(current with { Geometry = current.Geometry with { Guided = true, Guides = [..current.Geometry.Guides.TakeLast(15), guide] } });
+                guideDraft = null;
+                canvas.InvalidateVisual();
+            };
+            canvas.DrawFilterHandles = context =>
+            {
+                if (!current.Geometry.Guided || hidden.Contains(CameraRawGroup.Geometry)) return;
+                var pen = new Pen(Palette.Accent, 2);
+                foreach (var guide in current.Geometry.Guides)
+                    context.DrawLine(pen, Screen(guide.StartX, guide.StartY), Screen(guide.EndX, guide.EndY));
+                if (guideDraft is { } draftGuide)
+                    context.DrawLine(pen, Screen(draftGuide.StartX, draftGuide.StartY), Screen(draftGuide.EndX, draftGuide.EndY));
+            };
+        }
         var groups = new StackPanel { Spacing = 4 };
         void BuildGroups()
         {
@@ -128,7 +214,7 @@ public static class CameraRawDialog
                 Locale.Tip(reset, "Reset " + title);
                 var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Width = 272 };
                 Grid.SetColumn(reset, 1); header.Children.Add(reset);
-                header.Children.Add(Ui.Label(title, weight: FontWeight.SemiBold));
+                header.Children.Add(Ui.Label(Locale.T(title), weight: FontWeight.SemiBold));
                 Grid.SetColumn(eye, 2);
                 header.Children.Add(eye);
                 body.Margin = new Thickness(8, 6, 0, 4);
@@ -176,7 +262,9 @@ public static class CameraRawDialog
             }, 120);
             Locale.Tip(balance, "Auto balances the average color; Custom follows Temperature and Tint. Click the thumbnail to set them from one pixel.");
             Group(CameraRawGroup.Color, "Color", Column(
-                Ui.Row(8, balanceLabel, balance), temperature, tint,
+                Ui.Row(8, balanceLabel, balance),
+                canvas != null ? Ui.Check("White Balance Eyedropper", pickingWhite, on => { pickingWhite = on; if (on) drawingGuide = pickingPoint = false; }) : new Panel(),
+                temperature, tint,
                 Slider("Vibrance", s => s.Vibrance, -100, 100, (s, v) => s with { Vibrance = v }, tip: "Strengthens quiet colors more than strong ones, and protects skin tones", track: Controls.SliderTracks.Chroma),
                 Slider("Saturation", s => s.Saturation, -100, 100, (s, v) => s with { Saturation = v }, track: Controls.SliderTracks.Chroma)), open: true);
 
@@ -278,9 +366,58 @@ public static class CameraRawDialog
                 }
             }
             BuildMixer();
+            var families = Column(Ui.Row(8, Ui.Label(Locale.T("Adjust"), Palette.Secondary),
+                Ui.Combo(mixerTabs, "Hue", t => t, t => { mixerTab = Array.IndexOf(mixerTabs, t); BuildMixer(); }, 130)), mixerRows);
+            var pointRows = new StackPanel { Spacing = 6 };
+            var pointPage = Ui.Column(6, pointRows);
+            if (canvas != null)
+                pointPage.Children.Insert(0, Ui.Check("Sample Point Color", pickingPoint, on =>
+                {
+                    pickingPoint = on;
+                    if (on) pickingWhite = drawingGuide = false;
+                }));
+            void BuildPoints()
+            {
+                pointRows.Children.Clear();
+                if (current.Mixer.Points.Length == 0) return;
+                selectedPoint = Math.Clamp(selectedPoint, 0, current.Mixer.Points.Length - 1);
+                var points = Enumerable.Range(0, current.Mixer.Points.Length).ToArray();
+                pointRows.Children.Add(Ui.Row(8, Ui.Combo(points, selectedPoint, index => $"{Locale.T("Point")} {index + 1}",
+                    index => { selectedPoint = index; BuildPoints(); }, 132),
+                    Ui.TextButton("Remove", () =>
+                    {
+                        Update(current with { Mixer = current.Mixer with
+                        {
+                            Points = current.Mixer.Points.Where((_, index) => index != selectedPoint).ToArray()
+                        } });
+                        BuildPoints();
+                    })));
+                var baseline = new CameraRawPointColor(0, 0, 0);
+                void Add(string label, Func<CameraRawPointColor, double> read, double min, double max,
+                    Func<CameraRawPointColor, double, CameraRawPointColor> change, double step = 1) =>
+                    pointRows.Children.Add(Ui.SliderField(label, read(current.Mixer.Points[selectedPoint]), min, max, value =>
+                    {
+                        var copy = (CameraRawPointColor[])current.Mixer.Points.Clone();
+                        copy[selectedPoint] = change(copy[selectedPoint], value);
+                        Update(current with { Mixer = current.Mixer with { Points = copy } });
+                    }, step, step < 1 ? "0.00" : "0", FieldWidth, reset: read(baseline)));
+                Add("Hue Shift", p => p.HueShift, -100, 100, (p, v) => p with { HueShift = v });
+                Add("Saturation Shift", p => p.SaturationShift, -100, 100, (p, v) => p with { SaturationShift = v });
+                Add("Luminance Shift", p => p.LuminanceShift, -100, 100, (p, v) => p with { LuminanceShift = v });
+                Add("Hue Range", p => p.HueRange, 5, 180, (p, v) => p with { HueRange = v });
+                Add("Saturation Range", p => p.SaturationRange, .05, 1, (p, v) => p with { SaturationRange = v }, .01);
+                Add("Luminance Range", p => p.LuminanceRange, .05, 1, (p, v) => p with { LuminanceRange = v }, .01);
+            }
+            rebuildPointControls = BuildPoints;
+            BuildPoints();
+            pointPage.IsVisible = false;
             Group(CameraRawGroup.Mixer, "Color Mixer", Column(
-                Ui.Row(8, Ui.Label(Locale.T("Adjust"), Palette.Secondary), Ui.Combo(mixerTabs, "Hue", t => t, t => { mixerTab = Array.IndexOf(mixerTabs, t); BuildMixer(); }, 130)),
-                mixerRows));
+                Ui.Combo(new[] { "HSL", "Point Color" }, "HSL", name => name, name =>
+                {
+                    pointPage.IsVisible = name == "Point Color";
+                    families.IsVisible = !pointPage.IsVisible;
+                    if (!pointPage.IsVisible) pickingPoint = false;
+                }, 140), families, pointPage));
 
 
             // Detail.
@@ -318,6 +455,45 @@ public static class CameraRawDialog
                 Slider("Amount", s => s.Optics.VignetteAmount, -100, 100, (s, v) => s with { Optics = s.Optics with { VignetteAmount = v } }, tip: "Brightens the corners to counter lens falloff"),
                 Slider("Midpoint", s => s.Optics.VignetteMidpoint, 0, 100, (s, v) => s with { Optics = s.Optics with { VignetteMidpoint = v } })));
 
+            if (showDocked != null || initial.Geometry.Adjusts)
+            {
+                void SetGeometry(Func<CameraRawGeometry, CameraRawGeometry> change)
+                {
+                    Update(current with { Geometry = change(current.Geometry) });
+                    canvas?.InvalidateVisual();
+                }
+                var geometry = current.Geometry;
+                ComboBox? upright = null;
+                var guideMode = Ui.Check("Draw Guides", drawingGuide, on =>
+                {
+                    drawingGuide = on;
+                    if (!on) return;
+                    pickingWhite = pickingPoint = false;
+                    if (upright != null) upright.SelectedIndex = 1;
+                    SetGeometry(g => g with { Guided = true });
+                });
+                upright = Ui.Combo(new[] { "Off", "Guided" }, geometry.Guided ? "Guided" : "Off", v => v, mode =>
+                {
+                    if (mode == "Off") guideMode.IsChecked = false;
+                    SetGeometry(g => g with { Guided = mode == "Guided" });
+                }, 125);
+                guideMode.IsVisible = canvas != null;
+                Group(CameraRawGroup.Geometry, "Geometry", Column(
+                    Ui.Row(8, Ui.Label(Locale.T("Upright")), upright),
+                    guideMode,
+                    Ui.TextButton("Clear Guides", () => SetGeometry(g => g with { Guides = [] })),
+                    Ui.Row(8, Ui.Label(Locale.T("Projection")), Ui.Combo(new[] { "Perspective", "Rectilinear" }, geometry.Rectilinear ? "Rectilinear" : "Perspective",
+                        v => v, mode => SetGeometry(g => g with { Rectilinear = mode == "Rectilinear" }), 145)),
+                    Slider("Vertical", s => s.Geometry.Vertical, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Vertical = v } }),
+                    Slider("Horizontal", s => s.Geometry.Horizontal, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Horizontal = v } }),
+                    Slider("Rotate", s => s.Geometry.Rotate, -45, 45, (s, v) => s with { Geometry = s.Geometry with { Rotate = v } }, .1, "0.0"),
+                    Slider("Aspect", s => s.Geometry.Aspect, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Aspect = v } }),
+                    Slider("Scale", s => s.Geometry.Scale, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Scale = v } }),
+                    Slider("Offset X", s => s.Geometry.OffsetX, -100, 100, (s, v) => s with { Geometry = s.Geometry with { OffsetX = v } }),
+                    Slider("Offset Y", s => s.Geometry.OffsetY, -100, 100, (s, v) => s with { Geometry = s.Geometry with { OffsetY = v } }),
+                    Ui.Check("Constrain Crop", geometry.ConstrainCrop, on => SetGeometry(g => g with { ConstrainCrop = on }))));
+            }
+
             // Calibration.
             var c = initial.Calibration;
             var processes = Enumerable.Range(1, 6).ToArray();
@@ -338,22 +514,47 @@ public static class CameraRawDialog
 
         }
         BuildGroups();
-        var controls = new ScrollViewer { Content = Ui.Column(8, histogram, groups),
-            Height = Math.Clamp(owner.Bounds.Height - (wide ? 170 : 365), 160, 560), Width = 340,
+        var controls = new ScrollViewer { Content = Ui.Column(8, scope, histogram, vectorscope, groups),
+            Height = showDocked != null ? double.NaN : Math.Clamp(owner.Bounds.Height - (wide ? 170 : 365), 160, 560), Width = 340,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        var photo = new Border { Background = Palette.Divider, Child = preview, Padding = new Thickness(8),
-            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
-        var viewer = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
-        var footer = Ui.Row(12, compare, readout, Ui.Label(Locale.T("Layer preview"), Palette.Secondary)); footer.Margin = new Thickness(0, 8, 0, 0);
-        viewer.Children.Add(photo); Grid.SetRow(footer, 1); viewer.Children.Add(footer);
-        var body = new Grid { ColumnDefinitions = new ColumnDefinitions(wide ? "*,16,Auto" : "*"),
-            RowDefinitions = new RowDefinitions(wide ? "*" : "Auto,8,*"), Width = wide ? previewSide + 374 : 348 };
-        body.Children.Add(viewer);
-        if (wide) Grid.SetColumn(controls, 2); else Grid.SetRow(controls, 2);
-        body.Children.Add(controls);
-        var dialog = new DialogWindow("Camera Raw Filter", body);
-        dialog.Opened += (_, _) => Refresh();
-        var accepted = await dialog.Ask(owner);
+        bool accepted;
+        if (showDocked != null)
+        {
+            Refresh();
+            var dock = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(8, 0) };
+            dock.Children.Add(Ui.Row(10, compare, readout));
+            Grid.SetRow(controls, 1);
+            dock.Children.Add(controls);
+            accepted = await showDocked(dock);
+            if (canvas != null)
+            {
+                canvas.StartFilterPointer = null;
+                canvas.MoveFilterPointer = null;
+                canvas.HoverFilterPointer = null;
+                canvas.EndFilterPointer = null;
+                canvas.DrawFilterHandles = null;
+                canvas.InvalidateVisual();
+            }
+        }
+        else
+        {
+            var photo = new Border { Background = Palette.Divider, Child = preview, Padding = new Thickness(8),
+                HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            var viewer = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
+            var footer = Ui.Row(12, compare, readout, Ui.Label(Locale.T("Layer preview"), Palette.Secondary));
+            footer.Margin = new Thickness(0, 8, 0, 0);
+            viewer.Children.Add(photo);
+            Grid.SetRow(footer, 1);
+            viewer.Children.Add(footer);
+            var body = new Grid { ColumnDefinitions = new ColumnDefinitions(wide ? "*,16,Auto" : "*"),
+                RowDefinitions = new RowDefinitions(wide ? "*" : "Auto,8,*"), Width = wide ? previewSide + 374 : 348 };
+            body.Children.Add(viewer);
+            if (wide) Grid.SetColumn(controls, 2); else Grid.SetRow(controls, 2);
+            body.Children.Add(controls);
+            var dialog = new DialogWindow("Camera Raw Filter", body);
+            dialog.Opened += (_, _) => Refresh();
+            accepted = await dialog.Ask(owner);
+        }
         timer.Stop();
         changing?.Invoke();
         await draft.DisposeAsync();

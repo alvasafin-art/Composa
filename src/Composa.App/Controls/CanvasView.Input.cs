@@ -11,7 +11,7 @@ namespace Composa.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, LayoutGap, LayoutReorder }
+    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, LayoutGap, LayoutReorder, Filter }
     private bool brushPreparationRequested;
     public Func<bool>? AiToolsAvailable { get; set; }
     public event Action<Composa.AI.AiTaskKind>? AiSelectionCompleted;
@@ -157,6 +157,7 @@ public sealed partial class CanvasView
             case Drag.WarpNode: EndWarpPoint(keep: false); break;
             case Drag.SmartMockup: EndMockupPointer(keep: false); break;
             case Drag.SceneDepth: EndDepthPointer(keep: false); break;
+            case Drag.Filter: EndFilterPointer?.Invoke(false); break;
             case Drag.SceneCamera: EndCameraPointer(keep: false); break;
             case Drag.Harmonize: EndHarmonizePointer(keep: false); break;
             case Drag.SceneModel: EndModelPointer(keep: false); break;
@@ -231,9 +232,9 @@ public sealed partial class CanvasView
         base.OnPointerPressed(e);
         Focus();
         if (session == null || drag != Drag.None && !(drag == Drag.Lasso && session.LassoKind == LassoKind.Polygonal)) return;
-        if (sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.RemoveObject && AiToolsAvailable?.Invoke() != true)
+        if (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.RemoveObject && AiToolsAvailable?.Invoke() != true)
         { Problem?.Invoke(Locale.T("Check the Remove Object connection in AI Settings and wait for the current operation to finish.")); return; }
-        if (sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Wand && session.WandMode == WandMode.Object
+        if (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Wand && session.WandMode == WandMode.Object
             && ObjectSelectionAvailable?.Invoke() == false)
         { Problem?.Invoke(Locale.T("Wait for selection to finish or check the Object Selection connection in AI Settings.")); return; }
         var point = e.GetCurrentPoint(this);
@@ -246,10 +247,18 @@ public sealed partial class CanvasView
         dragModifiers = e.KeyModifiers;
         e.Pointer.Capture(this);
 
-        if (point.Properties.IsMiddleButtonPressed || spaceDown || (sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Hand && point.Properties.IsLeftButtonPressed))
+        if (point.Properties.IsMiddleButtonPressed || spaceDown || (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Hand && point.Properties.IsLeftButtonPressed))
         {
             drag = Drag.Pan;
             UpdateCursor();
+            return;
+        }
+        if (FilterWorkspaceActive)
+        {
+            FilterPointerAlt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+            if (point.Properties.IsLeftButtonPressed && StartFilterPointer?.Invoke(pressDocument) == true) drag = Drag.Filter;
+            else e.Pointer.Capture(null);
+            e.Handled = true;
             return;
         }
         if (!point.Properties.IsLeftButtonPressed) return;
@@ -463,6 +472,15 @@ public sealed partial class CanvasView
         brushCursorPointer = e.Pointer.Type;
         if (session == null) return;
         currentDocument = ToDocument(position);
+        if (FilterWorkspaceActive && drag != Drag.Pan)
+        {
+            FilterPointerAlt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+            if (drag == Drag.Filter) MoveFilterPointer?.Invoke(currentDocument);
+            HoverFilterPointer?.Invoke(currentDocument);
+            if (DrawFilterHandles != null) InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
         if (drag == Drag.SceneModel) { ContinueModelPointer(currentDocument); e.Handled = true; return; }
         if (drag == Drag.SceneDepth && depthDraft?.Kind == Composa.Model.SceneDepthKind.SceneLight)
         { ContinueDepthPointer(currentDocument); e.Handled = true; return; }
@@ -602,6 +620,7 @@ public sealed partial class CanvasView
             else if (drag != Drag.PromptRegion) snapTo = SnapCorner(currentDocument, e.KeyModifiers.HasFlag(KeyModifiers.Control));
         }
         var releasePosition = e.GetPosition(this);
+        if (drag == Drag.Filter) MoveFilterPointer?.Invoke(ToDocument(releasePosition));
         if (drag is Drag.Gradient or Drag.MovePixels or Drag.Patch && (dragUpdateQueued || releasePosition != cursorScreen))
         {
             currentDocument = ToDocument(releasePosition);
@@ -665,6 +684,7 @@ public sealed partial class CanvasView
             case Drag.WarpNode: guides.Clear(); EndWarpPoint(keep: true); break;
             case Drag.SmartMockup: EndMockupPointer(keep: true); break;
             case Drag.SceneDepth: EndDepthPointer(keep: true); break;
+            case Drag.Filter: EndFilterPointer?.Invoke(true); break;
             case Drag.SceneCamera: EndCameraPointer(keep: true); break;
             case Drag.Harmonize: EndHarmonizePointer(keep: true); break;
             case Drag.SceneModel: EndModelPointer(keep: true); break;
@@ -812,6 +832,8 @@ public sealed partial class CanvasView
         lastMoveHover = null;
         base.OnPointerExited(e);
         cursorInside = false;
+        HoverFilterPointer?.Invoke(null);
+        if (DrawFilterHandles != null) InvalidateVisual();
         if (moveHover != null) { moveHover = null; InvalidateCanvas(); }
         SetModifierHover(control: false, alt: false);
         brushPreparationRequested = false;
@@ -1530,9 +1552,9 @@ public sealed partial class CanvasView
                 return true;
             case Key.OemOpenBrackets or Key.OemCloseBrackets when IsBrushTool:
                 var grow = e.Key == Key.OemCloseBrackets;
-                if (session.Tool is Tool.SelectionBrush or Tool.RemoveObject) session.SelectionBrushSize = NextBrushSize(session.SelectionBrushSize, grow);
+                if (session.Tool is Tool.SelectionBrush or Tool.RemoveObject) session.SelectionBrushSize = NextBrushSize(session.SelectionBrushSize, grow, 2500);
                 else if (shift) session.Brush = session.Brush with { Hardness = Math.Clamp(session.Brush.Hardness + (grow ? 0.25 : -0.25), 0, 1) };
-                else session.Brush = session.Brush with { Size = Math.Min(Composa.Painting.BrushSettings.MaxEditorDiameter, NextBrushSize(session.Brush.Size, grow)) };
+                else session.Brush = session.Brush with { Size = NextBrushSize(session.Brush.Size, grow, Composa.Painting.BrushSettings.MaxEditorDiameter) };
                 ToolStateChanged?.Invoke();
                 InvalidateBrushCursor();
                 return true;
@@ -1568,9 +1590,9 @@ public sealed partial class CanvasView
         UpdateCursor();
     }
 
-    private static double NextBrushSize(double size, bool grow)
+    private static double NextBrushSize(double size, bool grow, double maximum)
     {
         var step = size < 10 ? 1 : size < 50 ? 5 : size < 100 ? 10 : size < 300 ? 25 : 50;
-        return Math.Clamp(grow ? size + step : size - (size <= 10 ? 1 : size <= 50 ? 5 : size <= 100 ? 10 : size <= 300 ? 25 : 50), 1, 2500);
+        return Math.Clamp(grow ? size + step : size - (size <= 10 ? 1 : size <= 50 ? 5 : size <= 100 ? 10 : size <= 300 ? 25 : 50), 1, maximum);
     }
 }

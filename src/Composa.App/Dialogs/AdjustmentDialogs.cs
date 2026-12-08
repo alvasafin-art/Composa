@@ -294,10 +294,15 @@ public static partial class AdjustmentDialogs
             var button = new Button { Content = label };
             button.Click += async (_, _) =>
             {
-                if (await Prompts.Color((Window)TopLevel.GetTopLevel(button)!, label, new SKColor(get())) is not { } picked) return;
-                set((uint)picked);
-                Paint();
-                update(map);
+                var original = new SKColor(get());
+                void Preview(SKColor color)
+                {
+                    if ((uint)color == get()) return;
+                    set((uint)color);
+                    Paint();
+                    update(map);
+                }
+                Preview(await Prompts.Color((Window)TopLevel.GetTopLevel(button)!, label, original, Preview) ?? original);
             };
             return button;
         }
@@ -316,7 +321,8 @@ public static partial class AdjustmentDialogs
 
     /// <summary>The editor for a Filter menu command.</summary>
     public static async Task<FilterSettings?> EditFilter(Window owner, FilterSettings initial, Action<FilterSettings> changed,
-        SKBitmap? original = null, Action? changing = null, Func<FilterSettings, FilterSettings>? draftSettings = null)
+        SKBitmap? original = null, Action? changing = null, Func<FilterSettings, FilterSettings>? draftSettings = null,
+        bool allowNeutralNoise = false)
     {
         var current = initial;
         var useDraft = original != null && initial.Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur;
@@ -353,16 +359,17 @@ public static partial class AdjustmentDialogs
         {
             case FilterKind.GaussianBlur:
                 Slider("Radius", initial.Radius, 0.1, 250, v => current with { Radius = v }, 0.1, "0.0");
+                panel.Children.Add(Ui.Check("Preserve Transparency", initial.PreserveTransparency, v => Update(current with { PreserveTransparency = v })));
                 break;
             case FilterKind.MotionBlur:
-                // The blur runs along a line, so its dial is a line rather than a light. It turns the full circle as Photoshop's field
-                // allows, although 200 blurs the same as 20, because a dial that turns half way feels stuck.
-                panel.Children.Add(Ui.AngleField("Angle", initial.Angle, -180, 180, v => Update(current with { Angle = v }), FieldWidth, Controls.AngleDialStyle.Line, initial.Angle));
-                Slider("Distance", initial.Radius, 1, 500, v => current with { Radius = v });
+                var angle = Math.IEEERemainder(initial.Angle, 180);
+                panel.Children.Add(Ui.AngleField("Angle", angle, -90, 90, v => Update(current with { Angle = v }), FieldWidth,
+                    Controls.AngleDialStyle.Line, angle));
+                Slider("Distance", initial.Radius, 1, 2000, v => current with { Radius = v });
                 break;
             case FilterKind.Sharpen:
-                Slider("Amount", initial.Amount, 0, 200, v => current with { Amount = v });
-                Slider("Radius", initial.Radius, 0.5, 20, v => current with { Radius = v }, 0.1, "0.0");
+                Slider("Amount", initial.Amount, 0, 300, v => current with { Amount = v });
+                Slider("Radius", initial.Radius, 0.1, 20, v => current with { Radius = v }, 0.1, "0.0");
                 break;
             case FilterKind.HighPass:
                 Slider("Radius", initial.Radius, .1, 250, v => current with { Radius = v }, .1, "0.0", reset: 2);
@@ -370,10 +377,35 @@ public static partial class AdjustmentDialogs
                 panel.Children.Add(highPassHint);
                 break;
             case FilterKind.AddNoise:
-                Slider("Amount", initial.Amount, 0, 100, v => current with { Amount = v });
+                Slider("Amount", initial.Amount, allowNeutralNoise ? 0 : AddNoiseAdjustment.MinAmount, AddNoiseAdjustment.MaxAmount,
+                    v => current with { Amount = v }, 0.1, "0.0");
                 panel.Children.Add(Ui.Row(10, Ui.Label(Locale.T("Distribution"), Palette.Secondary),
                     Ui.Combo(NoiseDistributions, initial.Gaussian ? "Gaussian" : "Uniform", d => d, d => Update(current with { Gaussian = d == "Gaussian" }), 120)));
                 panel.Children.Add(Ui.Check("Monochromatic", initial.Monochrome, v => Update(current with { Monochrome = v })));
+                break;
+            case FilterKind.ReduceNoise:
+                Slider("Strength", initial.ReduceNoise.NoiseLuminance, 0, 100,
+                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseLuminance = v } });
+                Slider("Preserve Details", initial.ReduceNoise.NoiseLuminanceDetail, 0, 100,
+                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseLuminanceDetail = v } });
+                Slider("Color Noise", initial.ReduceNoise.NoiseColor, 0, 100,
+                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseColor = v } });
+                break;
+            case FilterKind.ProgressiveBlur:
+                Slider("From", initial.ProgressiveBlur.From, 0, 250, v => current with { ProgressiveBlur = current.ProgressiveBlur with { From = v } }, .1, "0.0");
+                Slider("To", initial.ProgressiveBlur.To, 0, 250, v => current with { ProgressiveBlur = current.ProgressiveBlur with { To = v } }, .1, "0.0");
+                panel.Children.Add(Ui.Check("Radial", initial.ProgressiveBlur.Radial, v => Update(current with { ProgressiveBlur = current.ProgressiveBlur with { Radial = v } })));
+                panel.Children.Add(Ui.Check("Invert", initial.ProgressiveBlur.Invert, v => Update(current with { ProgressiveBlur = current.ProgressiveBlur with { Invert = v } })));
+                break;
+            case FilterKind.Dither:
+            case FilterKind.Scanlines:
+                AddScreenControls(owner, panel, initial, () => current, Update);
+                break;
+            case FilterKind.RgbSplit:
+                AddRgbSplitControls(panel, initial.RgbSplit, () => current.RgbSplit, value => Update(current with { RgbSplit = value }));
+                break;
+            case FilterKind.LensEffects:
+                AddLensControls(panel, () => current.Lens, value => Update(current with { Lens = value }));
                 break;
             case FilterKind.Vignette:
                 var swatch = new Controls.ColorSwatch { Width = 44, Height = 24, CornerRadius = new CornerRadius(3), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
@@ -382,9 +414,16 @@ public static partial class AdjustmentDialogs
                 Locale.Tip(swatch, "Choose the vignette color");
                 swatch.PointerPressed += async (_, _) =>
                 {
-                    if (await Prompts.Color(owner, "Vignette Color", new SKColor(current.VignetteColor)) is not { } picked) return;
-                    Update(current with { VignetteColor = (uint)picked | 0xFF000000 });
-                    PaintSwatch();
+                    var originalColor = new SKColor(current.VignetteColor);
+                    void Preview(SKColor color)
+                    {
+                        var opaque = (uint)color | 0xFF000000;
+                        if (opaque == current.VignetteColor) return;
+                        Update(current with { VignetteColor = opaque });
+                        PaintSwatch();
+                    }
+                    var window = (Window)TopLevel.GetTopLevel(swatch)!;
+                    Preview(await Prompts.Color(window, "Vignette Color", originalColor, Preview) ?? originalColor);
                 };
                 var colorLabel = Ui.Label(Locale.T("Color"), Palette.Secondary);
                 colorLabel.Width = 90;
@@ -415,7 +454,9 @@ public static partial class AdjustmentDialogs
                 Slider("Remove Distortion", initial.Distortion, -100, 100, v => current with { Distortion = v });
                 panel.Children.Add(new TextBlock
                 {
-                    Text = Locale.T("Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion)."),
+                    Text = Locale.T(initial.LegacyKernel == true
+                        ? "Negative values correct barrel distortion. Positive values correct pincushion distortion."
+                        : "Positive values correct barrel distortion. Negative values correct pincushion distortion."),
                     Foreground = Palette.Secondary, MaxWidth = 380, TextWrapping = TextWrapping.Wrap
                 });
                 break;
@@ -440,7 +481,10 @@ public static partial class AdjustmentDialogs
                 });
                 break;
         }
-        var dialog = new DialogWindow(FilterSettings.DisplayName(initial.Kind), panel);
+        var dialog = new DialogWindow(FilterSettings.DisplayName(initial.Kind), new ScrollViewer
+        {
+            Content = panel, MaxHeight = Math.Max(180, owner.Bounds.Height - 140)
+        });
         dialog.Opened += (_, _) => { if (useDraft) Update(current); else changed(current); };
         var accepted = await dialog.Ask(owner);
         timer.Stop();

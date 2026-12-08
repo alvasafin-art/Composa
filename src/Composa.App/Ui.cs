@@ -158,9 +158,17 @@ public static class Ui
     public static Control AngleField(string label, double value, double min, double max, Action<double> changed, double width,
         Controls.AngleDialStyle style = Controls.AngleDialStyle.Light, double? reset = null)
     {
-        var dial = new Controls.AngleDial(value, min, max, style);
+        // Opposite ends of a line are equivalent. Preserve the pointer's full turn while the numeric field
+        // represents the direction in a half turn.
+        var halfTurn = style == Controls.AngleDialStyle.Line && min == -90 && max == 90;
+        var dial = new Controls.AngleDial(value, halfTurn ? -180 : min, halfTurn ? 180 : max, style);
         var field = SliderField(label, dial.Value, min, max, v => { dial.Value = v; changed(v); }, 1, "0", width - Controls.AngleDial.DefaultSize - 10, reset: reset);
-        dial.Changed += v => { field.Value = v; changed(v); };
+        dial.Changed += v =>
+        {
+            var angle = halfTurn ? Math.IEEERemainder(v, 180) : v;
+            field.Value = angle;
+            changed(angle);
+        };
         return Row(10, dial, field);
     }
 

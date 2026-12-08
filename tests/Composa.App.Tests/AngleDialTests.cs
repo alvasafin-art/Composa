@@ -158,16 +158,16 @@ public class LineDialTests
         Assert.Equal(30, dial.Value);
         Assert.Equal(30, field.Value);
 
-        // The dot follows the pointer all the way round: the far side of the 30 degree line reads 210 as -150, not as 30.
+        // The dot follows a full turn. The field shows the equivalent direction within ±90°.
         dialog.MouseDown(OnDial(135), MouseButton.Left);
         dialog.MouseUp(OnDial(135), MouseButton.Left);
         Assert.Equal(135, dial.Value);
-        Assert.Equal(135, field.Value);
-        Assert.Equal(135, await Angle());
+        Assert.Equal(-45, field.Value);
+        Assert.Equal(-45, await Angle());
         dialog.MouseDown(OnDial(-150), MouseButton.Left);
         dialog.MouseUp(OnDial(-150), MouseButton.Left);
         Assert.Equal(-150, dial.Value);
-        Assert.Equal(-150, await Angle());
+        Assert.Equal(30, await Angle());
 
         // The arrows keep turning past the edge instead of stopping there: straight left reads 180, one more is -179.
         dialog.MouseDown(OnDial(180), MouseButton.Left);
@@ -176,8 +176,8 @@ public class LineDialTests
         Assert.True(dial.IsFocused);
         dialog.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None);
         Assert.Equal(-179, dial.Value);
-        Assert.Equal(-179, field.Value);
-        Assert.Equal(-179, await Angle());
+        Assert.Equal(1, field.Value);
+        Assert.Equal(1, await Angle());
 
         // Typing into the field turns the dial, and the field's Reset turns it back to the angle the filter opened with.
         field.BeginEdit();

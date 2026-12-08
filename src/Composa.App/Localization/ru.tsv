@@ -922,7 +922,76 @@ Polygon	Многоугольник
 Polygonal Lasso	Прямолинейное лассо
 Portable installation file changed: {0}. Restore it from the original ZIP and retry.	Файл переносимой установки изменился: {0}. Восстановите его из исходного ZIP и повторите.
 Position	Положение
-Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion).	Отрицательные значения исправляют бочкообразное искажение, положительные — подушкообразное.
+Positive values correct barrel distortion. Negative values correct pincushion distortion.	Положительные значения исправляют бочкообразное искажение. Отрицательные исправляют подушкообразное.
+Negative values correct barrel distortion. Positive values correct pincushion distortion.	Отрицательные значения исправляют бочкообразное искажение. Положительные исправляют подушкообразное.
+Preserve Transparency	Сохранить прозрачность
+Last Filter	Повторить последний фильтр
+Reduce Noise	Уменьшение шума
+Preserve Details	Сохранение деталей
+Color Noise	Цветовой шум
+Progressive Blur	Градиентное размытие
+Dither	Дизеринг
+Scanlines	Строки развёртки
+RGB Split	Разделение RGB
+Split to Layers	Разложить по слоям
+Split Channels	Разложение каналов
+The channel layers exceed the document raster memory budget.	Слои каналов превышают лимит растровой памяти документа.
+Lens Effects	Эффекты объектива
+Anamorphic Flare	Анаморфный блик
+Starburst	Звёздный блик
+Mist	Дымка
+Prism	Призма
+Bokeh	Боке
+Hexagon	Шестиугольник
+Oval	Овал
+Cat's Eye	Кошачий глаз
+Copies	Копии
+Both Ways	В обе стороны
+Fringe	Цветная кайма
+Ring	Кольцо
+Atkinson (Classic Mac)	Аткинсон (классический Mac)
+Floyd–Steinberg	Флойд — Стейнберг
+Bayer 2 × 2	Байер 2 × 2
+Bayer 4 × 4	Байер 4 × 4
+Bayer 8 × 8	Байер 8 × 8
+Halftone Dots	Полутоновые точки
+Halftone Lines	Полутоновые линии
+Halftone Diamonds	Полутоновые ромбы
+Mac Patterns	Узоры Mac
+Dot Pixels	Круглые пиксели
+Cell Size	Размер ячейки
+Text Size	Размер текста
+ASCII Characters	Символы ASCII
+Tones	Тоны
+Diffusion	Диффузия
+Light on Dark	Светлое на тёмном
+Line Spacing	Шаг строк
+Thickness	Толщина
+Dots	Точки
+Displace	Смещение строк
+Wobble	Колебание
+Color Split	Разделение цветов
+Black Level	Уровень чёрного
+Two Colors	Два цвета
+Vectorscope	Вектороскоп
+White Balance Eyedropper	Пипетка баланса белого
+Point Color	Цвет по образцу
+Sample Point Color	Взять образец цвета
+Hue Shift	Сдвиг оттенка
+Saturation Shift	Сдвиг насыщенности
+Luminance Shift	Сдвиг яркости
+Hue Range	Диапазон оттенков
+Saturation Range	Диапазон насыщенности
+Luminance Range	Диапазон яркости
+Geometry	Геометрия
+Upright	Выравнивание
+Guided	По направляющим
+Draw Guides	Нарисовать направляющие
+Projection	Проекция
+Rectilinear	Прямолинейная
+Offset X	Смещение X
+Offset Y	Смещение Y
+Constrain Crop	Обрезать пустые края
 Positive values tighten the detected outline inward; negative values loosen it outward	Положительные значения сдвигают контур внутрь, отрицательные — наружу
 Precise edges requires the bundled AI Matting model. Reinstall the complete Composa package.	Для точных краёв нужна модель AI Matting из комплекта Composa. Переустановите полный пакет.
 Preferences could not be read. Using defaults.	Не удалось прочитать настройки. Использованы значения по умолчанию.

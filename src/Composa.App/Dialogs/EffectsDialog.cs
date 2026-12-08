@@ -39,9 +39,16 @@ public static class EffectsDialog
             Locale.Tip(swatch, LayerEffects.DisplayName(kind) + " " + label.ToLowerInvariant());
             swatch.PointerPressed += async (_, _) =>
             {
-                if (TopLevel.GetTopLevel(swatch) is not Window window || await Prompts.Color(window, LayerEffects.DisplayName(kind) + " " + label, new SKColor(get()), profile: profile) is not { } picked) return;
-                set((uint)picked | 0xFF000000);
-                Paint();
+                if (TopLevel.GetTopLevel(swatch) is not Window window) return;
+                var original = new SKColor(get());
+                void Preview(SKColor color)
+                {
+                    var opaque = (uint)color | 0xFF000000;
+                    if (get() == opaque) return;
+                    set(opaque);
+                    Paint();
+                }
+                Preview(await Prompts.Color(window, LayerEffects.DisplayName(kind) + " " + label, original, Preview, profile) ?? original);
             };
             return Ui.Row(10, Ui.Label(label, Palette.Secondary, weight: FontWeight.Normal) is var l ? Width(l, 70) : l, swatch);
         }
@@ -53,7 +60,7 @@ public static class EffectsDialog
                 rows.Children.Add(Ui.Row(10, Width(Ui.Label(Locale.T("Position"), Palette.Secondary), 70),
                     Ui.Combo(new[] { "Outside", "Inside" }, stroke.Inside ? "Inside" : "Outside", Locale.T, v => Set(effects with { Stroke = effects.Stroke! with { Inside = v == "Inside" } }), 120)));
                 rows.Children.Add(Swatch());
-                rows.Children.Add(Slider("Size", stroke.Size, 0, 100, v => Set(effects with { Stroke = effects.Stroke! with { Size = v } })));
+                rows.Children.Add(Slider("Size", stroke.Size, 0, StrokeEffect.MaxSize, v => Set(effects with { Stroke = effects.Stroke! with { Size = v } })));
                 rows.Children.Add(Slider("Opacity", stroke.Opacity * 100, 0, 100, v => Set(effects with { Stroke = effects.Stroke! with { Opacity = v / 100 } })));
                 break;
             case LayerEffectKind.DropShadow:
@@ -64,8 +71,8 @@ public static class EffectsDialog
                 rows.Children.Add(Swatch());
                 rows.Children.Add(Slider("Opacity", shadow.Opacity * 100, 0, 100, v => SetShadow(s => s with { Opacity = v / 100 })));
                 rows.Children.Add(Angle(shadow.Angle, v => SetShadow(s => s with { Angle = v })));
-                rows.Children.Add(Slider("Distance", shadow.Distance, 0, inner ? 100 : 250, v => SetShadow(s => s with { Distance = v })));
-                rows.Children.Add(Slider("Blur", shadow.Blur, 0, 250, v => SetShadow(s => s with { Blur = v })));
+                rows.Children.Add(Slider("Distance", shadow.Distance, 0, ShadowEffect.MaxDistance, v => SetShadow(s => s with { Distance = v })));
+                rows.Children.Add(Slider("Blur", shadow.Blur, 0, ShadowEffect.MaxBlur, v => SetShadow(s => s with { Blur = v })));
                 break;
             case LayerEffectKind.ColorOverlay:
                 rows.Children.Add(Swatch());
@@ -87,13 +94,13 @@ public static class EffectsDialog
                 var glow = effects.OuterGlow!;
                 rows.Children.Add(Swatch());
                 rows.Children.Add(Slider("Opacity", glow.Opacity * 100, 0, 100, v => Set(effects with { OuterGlow = effects.OuterGlow! with { Opacity = v / 100 } })));
-                rows.Children.Add(Slider("Size", glow.Size, 0, 250, v => Set(effects with { OuterGlow = effects.OuterGlow! with { Size = v } })));
+                rows.Children.Add(Slider("Size", glow.Size, 0, OuterGlowEffect.MaxSize, v => Set(effects with { OuterGlow = effects.OuterGlow! with { Size = v } })));
                 break;
             case LayerEffectKind.InnerGlow:
                 var innerGlow = effects.InnerGlow!;
                 rows.Children.Add(Swatch());
                 rows.Children.Add(Slider("Opacity", innerGlow.Opacity * 100, 0, 100, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Opacity = v / 100 } })));
-                rows.Children.Add(Slider("Size", innerGlow.Size, 0, 100, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Size = v } })));
+                rows.Children.Add(Slider("Size", innerGlow.Size, 0, InnerGlowEffect.MaxSize, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Size = v } })));
                 break;
         }
         var dialog = new DialogWindow(LayerEffects.DisplayName(kind), rows);

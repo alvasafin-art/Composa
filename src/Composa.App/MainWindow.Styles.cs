@@ -271,8 +271,12 @@ public sealed partial class MainWindow
         swatch.Click += (_, _) => _ = PickColor();
         async Task PickColor()
         {
-            if (await Prompts.Color(dialog, "Text Color", new SKColor(draft.Color), profile: target.Document.Profile) is { } color)
-                Change(draft with { Color = (uint)color });
+            var original = new SKColor(draft.Color);
+            void Preview(SKColor color)
+            {
+                if (draft.Color != (uint)color) Change(draft with { Color = (uint)color });
+            }
+            Preview(await Prompts.Color(dialog, "Text Color", original, Preview, target.Document.Profile) ?? original);
         }
         void UpdateSample()
         {

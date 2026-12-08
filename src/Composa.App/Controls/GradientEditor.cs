@@ -75,8 +75,17 @@ public sealed class GradientEditor : StackPanel
             var swatch = new Button { Content = Ui.Row(5, sample, Ui.Label(Locale.T("Color"))), MinWidth = 80 };
             swatch.Click += async (_, _) =>
             {
-                if (await Prompts.Color(owner, "Gradient stop", new SKColor(ramp.Colors[at].Color)) is { } color)
-                { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Color = (uint)color }; Set(ramp with { Colors = stops }); sample.Background = new SolidColorBrush(color.ToDisplay(Ui.WorkingProfile(profileOwner), Ui.DisplayProfile(profileOwner))); }
+                var original = new SKColor(ramp.Colors[at].Color);
+                void Preview(SKColor color)
+                {
+                    if (ramp.Colors[at].Color == (uint)color) return;
+                    var stops = ramp.Colors.ToArray();
+                    stops[at] = stops[at] with { Color = (uint)color };
+                    Set(ramp with { Colors = stops });
+                    sample.Background = new SolidColorBrush(color.ToDisplay(Ui.WorkingProfile(profileOwner), Ui.DisplayProfile(profileOwner)));
+                }
+                var window = TopLevel.GetTopLevel(swatch) as Window ?? owner;
+                Preview(await Prompts.Color(window, "Gradient stop", original, Preview, Ui.WorkingProfile(profileOwner)) ?? original);
             };
             var position = Ui.Number(stop.Position * 100, 0, 100, v => { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Position = v / 100 }; Set(ramp with { Colors = stops }); }, width: 70);
             Children.Add(Ui.Row(8, swatch, position, Ui.TextButton("Remove", () => { if (ramp.Colors.Length > 2) { Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() }); Build(); } })));

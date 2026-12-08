@@ -184,6 +184,9 @@ public sealed partial class MainWindow
             Item("Flip Canvas Vertical", () => session!.FlipCanvas(false)));
 
         Top("F_ilter", new object[] {
+            Item("Last Filter", () => { if (lastFilter is { } settings) _ = RunFilter(settings.Kind, settings); },
+                Key.F, ctrl, () => lastFilter != null && session!.CanEditPixels),
+            Line(),
             Item("Focus Blur by Depth…", () => StartSceneDepth(SceneDepthKind.FocusBlur), enabled: () => CanStartDepth(SceneDepthKind.FocusBlur), viewOnly: true),
             Item("Distance Fog…", () => StartSceneDepth(SceneDepthKind.Fog), enabled: () => CanStartDepth(SceneDepthKind.Fog), viewOnly: true),
             Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight, newLight: true), enabled: () => CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),
@@ -495,6 +498,7 @@ public sealed partial class MainWindow
     {
         if (Content is Control { IsEnabled: false }) return;
         if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (finishFilterWorkspace != null && !command.ViewOnly) return;
         if (VisibleSceneModel != null && !command.ViewOnly && command.Title != "Close Project")
         {
             ShowNote("Apply or cancel the 3D model draft first.");
@@ -592,6 +596,15 @@ public sealed partial class MainWindow
         if (e.Key == Key.Escape && cancelDockDrag is { } cancel)
         { cancel(); e.Handled = true; return; }
         var focused = FocusManager?.GetFocusedElement();
+        if (finishFilterWorkspace != null)
+        {
+            if (focused is TextBox or ComboBox) return;
+            if (ActiveLiquify?.HandleStrokeHistory(e) == true) return;
+            if (e.Key == Key.Escape) { finishFilterWorkspace(false); e.Handled = true; return; }
+            if (focused == canvas && e.Key == Key.Enter) { finishFilterWorkspace(true); e.Handled = true; return; }
+            if (focused == canvas && e.Key == Key.Space) canvas.HandleKeyDown(e);
+            return;
+        }
         if (focused is Button { Tag: Controls.DockSection } && e.KeyModifiers == KeyModifiers.None
             && e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.Enter or Key.Space)
             return;
@@ -1317,9 +1330,12 @@ public sealed partial class MainWindow
 
     /// <summary>The last Camera Raw grade, so the panel opens where it was left; a hidden group is absent from it.</summary>
     private CameraRawSettings lastCameraRaw = new();
+    private FilterSettings? lastFilter;
     private readonly SemaphoreSlim filterRenderGate = new(1);
 
-    private async Task Filter(FilterKind kind)
+    private Task Filter(FilterKind kind) => RunFilter(kind);
+
+    private async Task RunFilter(FilterKind kind, FilterSettings? repeat = null)
     {
         if (session == null) return;
         var target = session;
@@ -1335,24 +1351,46 @@ public sealed partial class MainWindow
         {
             FilterSettings? result;
             var seed = (uint)Random.Shared.Next();
-            if (kind == FilterKind.CameraRaw)
+            if (repeat != null)
+            {
+                result = repeat;
+            }
+            else if (kind == FilterKind.ProgressiveBlur)
+            {
+                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), Preview, queue.Invalidate);
+            }
+            else if (kind == FilterKind.RgbSplit)
+            {
+                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), Preview, queue.Invalidate);
+            }
+            else if (kind == FilterKind.CameraRaw)
             {
                 FilterSettings Grade(CameraRawSettings value) => new() { Kind = kind, CameraRaw = value, Seed = seed };
                 var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!, _ => { },
-                    value => Preview(Grade(value)), queue.Invalidate, value => target.FilterForPreview(Grade(value)), target.PreviewSelectionInPixels);
-                if (grade != null) lastCameraRaw = grade;
+                    value => Preview(Grade(value)), queue.Invalidate, value => target.FilterForPreview(Grade(value)),
+                    target.PreviewSelectionInPixels, content => ShowFilterWorkspace("Camera Raw Filter", content), canvas,
+                    target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity);
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
             }
             else
             {
-                var initial = new FilterSettings { Kind = kind, Radius = kind is FilterKind.Sharpen or FilterKind.HighPass ? 2 : kind == FilterKind.MotionBlur ? 30 : 8, Amount = kind == FilterKind.Sharpen ? 60 : 20, Seed = seed };
+                var initial = FilterSettings.Defaults(kind, seed);
                 result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); },
                     target.PreviewOriginal, queue.Invalidate, target.FilterForPreview);
             }
             if (result == null || result.IsIdentity) { queue.Invalidate(); target.CancelPreview(); return; }
             var enabled = IsEnabled;
             IsEnabled = false;
-            try { if (await queue.Render(result)) target.CommitPreview(); else target.CancelPreview(); }
+            try
+            {
+                if (await queue.Render(result))
+                {
+                    target.CommitPreview();
+                    lastFilter = result;
+                    if (result.Kind == FilterKind.CameraRaw) lastCameraRaw = result.CameraRaw;
+                }
+                else target.CancelPreview();
+            }
             finally { IsEnabled = enabled; }
         }
         catch (Exception error) { queue.Invalidate(); target.CancelPreview(); ShowProblem(error.Message); }
@@ -1400,7 +1438,7 @@ public sealed partial class MainWindow
         var target = session;
         if (target.ActiveLayer is not { Pixels: not null } layer) { ShowProblem("Select a layer with pixels to add an effect to."); return; }
         if (layer.Effects?.Contains(kind) == true) { await EditEffect(layer, kind); return; }
-        target.AddEffect(layer, kind, commit: false);
+        if (!target.AddEffect(layer, kind, commit: false)) return;
         if (await EffectsDialog.Edit(this, target, layer, kind)) target.Commit();
         else { target.Cancel(); target.SelectedEffect = null; }
         target.NotifyLayersChanged();

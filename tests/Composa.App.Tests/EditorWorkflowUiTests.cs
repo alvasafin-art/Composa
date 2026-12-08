@@ -253,35 +253,35 @@ public sealed class EditorWorkflowUiTests
     }
 
     [AvaloniaFact]
-    public void Brush_options_and_the_engine_accept_a_1000_pixel_diameter()
+    public void Brush_options_and_the_engine_accept_a_3000_pixel_diameter()
     {
-        var s = EditorSession.NewCanvas(1200, 1200);
+        var s = EditorSession.NewCanvas(3200, 3200);
         var w = Open(s);
         try
         {
             w.SelectTool(Tool.Brush);
             Pump();
             var size = w.GetVisualDescendants().OfType<SliderField>().Single(field => field.IsEffectivelyVisible && field.Label == "Size");
-            Assert.Equal(1000, size.Maximum);
+            Assert.Equal(3000, size.Maximum);
             var at = size.TranslatePoint(new Rect(size.Bounds.Size).Center, w)!.Value;
             Click(w, at); Click(w, at);
             Assert.True(size.IsEditing);
-            w.KeyTextInput("990");
+            w.KeyTextInput("2990");
             w.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-            Assert.Equal(990, s.Brush.Size);
+            Assert.Equal(2990, s.Brush.Size);
             w.Canvas.Focus();
             w.KeyPressQwerty(PhysicalKey.BracketRight, RawInputModifiers.None);
-            Assert.Equal(1000, size.Value);
-            Assert.Equal(1000, s.Brush.Size);
+            Assert.Equal(3000, size.Value);
+            Assert.Equal(3000, s.Brush.Size);
             s.Brush = s.Brush with { Hardness = 1, FullCursor = true };
-            Assert.Equal(500, s.Brush.CursorRadius());
-            Assert.True(s.BeginStroke(new(600,600), out var problem), problem);
+            Assert.Equal(1500, s.Brush.CursorRadius());
+            Assert.True(s.BeginStroke(new(1600, 1600), out var problem), problem);
             s.EndStroke();
             var footprint = Pixels.ContentBounds(s.ActiveLayer!.Pixels!);
-            Assert.InRange(footprint.Width, 997, 1002);
-            Assert.InRange(footprint.Height, 997, 1002);
-            w.MouseMove(At(w, 600, 600));
-            Save(w, "workflow-brush-1000");
+            Assert.InRange(footprint.Width, 2997, 3002);
+            Assert.InRange(footprint.Height, 2997, 3002);
+            w.MouseMove(At(w, 1600, 1600));
+            Save(w, "workflow-brush-3000");
         }
         finally { Close(w); }
     }

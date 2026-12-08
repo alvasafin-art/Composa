@@ -496,6 +496,7 @@ public sealed partial class MainWindow : Window
 #endif
         if (session != null && session != next)
         {
+            finishFilterWorkspace?.Invoke(false);
             upscaleChoice?.TrySetResult(0);
             finishDockRegionEdit?.Invoke(true);
             session.CommitChannelControlEdit();
@@ -723,6 +724,11 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CloseSession(EditorSession item)
     {
         if (!sessions.Contains(item)) return true;
+        if (item == session && finishFilterWorkspace is { } finish)
+        {
+            finish(false);
+            item.CancelPreview();
+        }
         if (ModelFor(item) is { } model)
         {
             if (model.Linked == item) { model.Linked = null; if (session == item) SetSession(model.Draft.Parent); }
@@ -867,6 +873,11 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        if (finishFilterWorkspace is { } finish)
+        {
+            finish(false);
+            session?.CancelPreview();
+        }
         var applyUpdate = restartForUpdate;
         restartForUpdate = false;
         if (Content is Control { IsEnabled: false })

@@ -11,7 +11,7 @@ namespace Composa.App.Dialogs;
 
 /// <summary>One worker and one replaceable request. The draft never enters the document or its undo history.</summary>
 internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile display, bool histogram,
-    Action<Bitmap, Histogram?> publish, SKBitmap? selection = null) : IAsyncDisposable
+    Action<Bitmap, Histogram?> publish, SKBitmap? selection = null, Action<int[]>? publishScope = null) : IAsyncDisposable
 {
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(24) };
     private readonly SKBitmap? coverage = selection == null ? null : Resize(selection, source, side, mask: true);
@@ -54,7 +54,7 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
     {
         try
         {
-            var (bitmap, bins) = await Task.Run(() =>
+            var (bitmap, bins, scope) = await Task.Run(() =>
             {
                 sample ??= Resize(source, source, side);
                 var scale = ScaleToSide(source, side);
@@ -73,13 +73,18 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
                     var visible = crop ?? pixels;
                     EditorSession.MixBySelection(sample, visible, coverage);
                     var bins = histogram ? Histogram.Of(visible) : null;
-                    return (Ui.ToAvaloniaBitmap(visible, side, display), bins);
+                    return (Ui.ToAvaloniaBitmap(visible, side, display), bins,
+                        publishScope != null ? VectorscopeView.Measure(visible) : null);
                 }
             });
             // Show intermediate completions in order while the pointer is moving. The next render always starts
             // from the most recent value, and closing prevents any in-flight frame from replacing the final result.
             if (closed) bitmap.Dispose();
-            else publish(bitmap, bins);
+            else
+            {
+                publish(bitmap, bins);
+                if (scope != null) publishScope?.Invoke(scope);
+            }
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

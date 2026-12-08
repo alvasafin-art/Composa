@@ -639,12 +639,14 @@ public sealed partial class MainWindow
             var hex = Ui.Label("", size: 11);
             var button = SceneButton(label, async () =>
             {
-                var color = await Prompts.Color(this, label, new SKColor(current()), profile: Composa.ColorManagement.RgbProfile.Srgb);
-                if (color is { } chosen && VisibleDepthEdit == workspace)
+                var original = new SKColor(current());
+                void Preview(SKColor color)
                 {
-                    write((uint)chosen);
+                    if (VisibleDepthEdit != workspace || current() == (uint)color) return;
+                    write((uint)color);
                     RepaintDepth(workspace);
                 }
+                Preview(await Prompts.Color(this, label, original, Preview, Composa.ColorManagement.RgbProfile.Srgb) ?? original);
             }, id);
             button.Content = Ui.Row(6, chip, hex);
             Locale.Tip(button, label);
