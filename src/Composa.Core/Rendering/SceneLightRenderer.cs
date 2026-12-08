@@ -24,9 +24,9 @@ internal static class SceneLightRenderer
     internal static void Apply(SceneDepthEffect effect, SKBitmap source, SKBitmap destination,
         double originX, double originY, double step, bool parallel)
     {
-        if (effect.Controls.Light is { Directional: true } light)
+        if (effect.Controls.Light is { Directional: true })
         {
-            ApplyDirectional(effect, light, source, destination, originX, originY, step, parallel);
+            ApplyDirectional(effect, source, destination, originX, originY, step, parallel);
             return;
         }
         var fields = GetFields(effect);
@@ -80,21 +80,27 @@ internal static class SceneLightRenderer
         }
     }
 
-    private static void ApplyDirectional(SceneDepthEffect effect, SceneLightControls light, SKBitmap source,
+    private static void ApplyDirectional(SceneDepthEffect effect, SKBitmap source,
         SKBitmap destination, double originX, double originY, double step, bool parallel)
     {
-        if (light.Intensity <= 0) return;
-        var xy = new Vector2(light.Direction.X, light.Direction.Y);
-        var direction = new Vector3(xy, -MathF.Sqrt(Math.Max(0, 1 - xy.LengthSquared())));
-        var exponent = 1 + 35 * MathF.Pow(light.Concentration, 1.7f);
         using var converter = new RgbColorConverter(RgbProfile.Srgb, Pixels.ProfileOf(source));
-        var color = new SKColor(converter.Convert(light.Color));
-        var tint = new Vector3(color.Red / 255f, color.Green / 255f, color.Blue / 255f) * light.Intensity;
+        var lamps = Enumerable.Range(0, effect.Controls.LightCount).Select(index =>
+        {
+            var light = effect.Controls.LightAt(index);
+            var xy = new Vector2(light.Direction.X, light.Direction.Y);
+            var direction = new Vector3(xy, -MathF.Sqrt(Math.Max(0, 1 - xy.LengthSquared())));
+            var color = new SKColor(converter.Convert(light.Color));
+            var tint = new Vector3(color.Red, color.Green, color.Blue) * (light.Intensity / 255f);
+            var masked = effect.ForLight(index);
+            return (Direction: direction, Exponent: 1 + 35 * MathF.Pow(light.Concentration, 1.7f),
+                Tint: tint, light.SurfaceTexture, Mask: masked.Brush != null, Sampler: masked.Sampler());
+        }).ToArray();
         var sampler = effect.Sampler();
         var input = new PixelBuffer(source);
         var output = new PixelBuffer(destination);
         var map = effect.Map;
-        var textureRadius = Math.Max(1, (int)Math.Round(3 / step));
+        var detail = lamps.Any(lamp => lamp.SurfaceTexture > 0) ? new SceneSurfaceDetail(source,
+            Math.Clamp(960d * step / Math.Max(effect.Registration.CanvasWidth, effect.Registration.CanvasHeight), 0, 1)) : null;
         if (parallel && input.Height >= 32) Parallel.For(0, input.Height, Row);
         else for (var y = 0; y < input.Height; y++) Row(y);
 
@@ -111,29 +117,21 @@ internal static class SceneLightRenderer
                 var normal = NormalAt(mapPoint);
                 var length = normal.Length();
                 if (length < .35f) continue;
-                var reach = MathF.Pow(Math.Max(Vector3.Dot(normal / length, direction), 0), exponent);
-                if (effect.Brush != null) reach *= sampler.WithBrush(docX, docY, 0);
-                if (reach <= 0) continue;
-                var value = original.Straight;
-                if (light.SurfaceTexture > 0)
+                normal /= length;
+                float relief = detail?.Sample(x, y) ?? 0;
+                var incident = Vector3.Zero;
+                foreach (var lamp in lamps)
                 {
-                    var center = Luma(x, y);
-                    var nearby = (Luma(x - textureRadius, y) + Luma(x + textureRadius, y) +
-                        Luma(x, y - textureRadius) + Luma(x, y + textureRadius)) * .25f;
-                    var detail = Math.Clamp(MathF.Log((center + .05f) / (nearby + .05f)), -1, 1);
-                    reach *= MathF.Exp(light.SurfaceTexture * detail);
+                    var reach = MathF.Pow(Math.Max(Vector3.Dot(normal, lamp.Direction), 0), lamp.Exponent);
+                    if (lamp.Mask) reach *= lamp.Sampler.WithBrush(docX, docY, 0);
+                    incident += lamp.Tint * (reach * MathF.Exp(lamp.SurfaceTexture * relief));
                 }
+                var value = original.Straight;
                 var rgb = new Vector3(value.R, value.G, value.B);
                 var curve = new Vector3(SoftLight(rgb.X), SoftLight(rgb.Y), SoftLight(rgb.Z));
-                var lit = Vector3.Clamp(rgb + (curve - rgb) * tint * reach, Vector3.Zero, Vector3.One);
+                var lit = Vector3.Clamp(rgb + (curve - rgb) * incident, Vector3.Zero, Vector3.One);
                 output.Write(x, y, new PixelValue(lit.X, lit.Y, lit.Z, value.A).Premultiplied);
             }
-        }
-
-        float Luma(int x, int y)
-        {
-            var p = input.Read(Math.Clamp(x, 0, input.Width - 1), Math.Clamp(y, 0, input.Height - 1)).Straight;
-            return p.R * .2126f + p.G * .7152f + p.B * .0722f;
         }
 
         Vector3 NormalAt(SKPoint point)

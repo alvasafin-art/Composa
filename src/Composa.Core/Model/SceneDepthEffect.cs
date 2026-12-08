@@ -22,6 +22,7 @@ public sealed record SceneDepthControls
     public double FogStart { get; init; } = .30;
     public double Density { get; init; } = 1.45;
     public uint FogColor { get; init; } = 0xffb5c9df;
+    public uint? SampledAirColor { get; init; }
     public bool AutoFogColor { get; init; }
     public double FogFalloff { get; init; } = 1;
     public double FogDesaturation { get; init; } = .30;
@@ -79,7 +80,9 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
     [JsonIgnore] internal bool InteractiveLight { get; init; }
     [JsonIgnore] public SceneDepthCoverage? Coverage { get; init; }
     public double SamplingMargin => Kind == SceneDepthKind.FocusBlur ? Math.Clamp(Controls.Radius, 0, 96) + 2 :
-        Kind == SceneDepthKind.SceneLight && Controls.Light is { Directional: true, SurfaceTexture: > 0 } ? 4 : 0;
+        Kind == SceneDepthKind.SceneLight && Controls.Light?.Directional == true &&
+        (Controls.Light.SurfaceTexture > 0 || Controls.AdditionalLights.Any(light => light.SurfaceTexture > 0))
+        ? 12 * Math.Max(1d, Math.Max(Registration.CanvasWidth, Registration.CanvasHeight) / 960d) : 0;
     public string Label => Kind switch
     {
         SceneDepthKind.RangeMask => "Depth Range Mask",
@@ -143,6 +146,9 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
         }
         return this with { Brush = brush, BrushPlacement = placement };
     }
+
+    public SceneDepthEffect ForLight(int index) => index == 0 ? this :
+        this with { Brush = Controls.LightAt(index).Mask, BrushPlacement = Controls.LightAt(index).MaskPlacement };
 
     internal SceneDepthSampler Sampler() => new(this);
 }

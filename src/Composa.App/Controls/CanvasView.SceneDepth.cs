@@ -104,7 +104,7 @@ public sealed partial class CanvasView
             DepthLightPoint?.Invoke(to, lightDrag == SceneDepthPointer.AimLight);
             return;
         }
-        depthDraft.Paint(depthPrevious, to, depthBrushRadius, depthPointer == SceneDepthPointer.Add);
+        depthDraft.Paint(depthPrevious, to, depthBrushRadius, depthPointer == SceneDepthPointer.Add, depthLightIndex);
         var dirty = new SKRect(Math.Min(depthPrevious.X, to.X), Math.Min(depthPrevious.Y, to.Y),
             Math.Max(depthPrevious.X, to.X), Math.Max(depthPrevious.Y, to.Y));
         var extra = depthBrushRadius + 3 + (float)(depthDraft.Effect?.SamplingMargin ?? 0);
@@ -157,7 +157,7 @@ public sealed partial class CanvasView
             return (Position: view.MapPoint(DepthLightPosition(lamp.Position)), Aim: view.MapPoint(DepthLightPosition(lamp.Aim)),
                 Active: index == depthLightIndex, Rays: lamp.Rays > 0 || index == depthLightIndex && depthPointer == SceneDepthPointer.AimLight);
         }).ToArray();
-        var obstacleMask = showLightMask ? depthDraft?.Effect : null;
+        var obstacleMask = showLightMask ? depthDraft?.Effect?.ForLight(depthDraft.DirectionalLight ? depthLightIndex : 0) : null;
         steps.Add(canvas =>
         {
             if (obstacleMask is { Brush: { } obstacle, BrushPlacement: { } placement })

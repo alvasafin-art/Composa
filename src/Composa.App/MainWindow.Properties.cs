@@ -82,6 +82,7 @@ public sealed partial class MainWindow
         if (session is not { } s || !dock.Section("Properties").State.Visible) return;
         var body = new StackPanel { Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
         propertiesView.Content = body;
+        if (upscaleChoice is { } choice) { BuildUpscaleProperties(body, choice); return; }
         if (VisibleSceneModel is { } model) { ModelProperties(body, model); return; }
         if (VisibleHarmonize is { } shadow) { BuildHarmonizeProperties(body, shadow); return; }
         if (VisibleCamera is { } camera) { body.Spacing = 3; BuildCameraProperties(body, camera); return; }

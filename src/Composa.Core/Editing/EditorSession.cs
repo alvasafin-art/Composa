@@ -86,8 +86,18 @@ public sealed partial class EditorSession
             tool = value;
         }
     }
-    public SKColor Foreground { get; set; } = SKColors.Black;
-    public SKColor Background { get; set; } = SKColors.White;
+    private SKColor layerForeground = SKColors.Black, layerBackground = SKColors.White;
+    private SKColor maskForeground = SKColors.Black, maskBackground = SKColors.White;
+    public SKColor Foreground
+    {
+        get => IsEditingMask ? maskForeground : layerForeground;
+        set { if (IsEditingMask) maskForeground = value; else layerForeground = value; }
+    }
+    public SKColor Background
+    {
+        get => IsEditingMask ? maskBackground : layerBackground;
+        set { if (IsEditingMask) maskBackground = value; else layerBackground = value; }
+    }
     public Dictionary<string, BrushSettings> ToolBrushes { get; set; } = [];
     public BrushSettings PaintBrush { get => BrushFor(nameof(Tool.Brush)); set => ToolBrushes[nameof(Tool.Brush)] = value; }
     public BrushSettings EraserBrush { get => BrushFor(nameof(Tool.Eraser)); set => ToolBrushes[nameof(Tool.Eraser)] = value; }

@@ -14,6 +14,42 @@ namespace Composa.Core.Tests;
 
 public sealed class SceneDepthTests
 {
+    [Fact]
+    public void Mask_painting_restores_both_palettes()
+    {
+        var editor = EditorSession.NewCanvas(8, 8, SKColors.Gray);
+        editor.ActiveLayer!.Mask = Pixels.NewMask(8, 8);
+        (editor.Foreground, editor.Background) = (SKColors.Red, SKColors.Blue);
+        editor.EditingMask = true;
+        Assert.Equal((SKColors.Black, SKColors.White), (editor.Foreground, editor.Background));
+        (editor.Foreground, editor.Background) = (SKColors.DarkGray, SKColors.LightGray);
+        editor.EditingMask = false;
+        Assert.Equal((SKColors.Red, SKColors.Blue), (editor.Foreground, editor.Background));
+        editor.EditingMask = true;
+        Assert.Equal((SKColors.DarkGray, SKColors.LightGray), (editor.Foreground, editor.Background));
+    }
+
+    [Fact]
+    public void Directional_masks_roundtrip_independently()
+    {
+        var editor = EditorSession.NewCanvas(40, 30, SKColors.Gray);
+        var draft = new SceneDepthDraft(editor, SceneDepthKind.SceneLight, directionalLight: true);
+        draft.SetControls(draft.Controls with { AdditionalLights = [new() { Directional = true }] });
+        var map = new MoGeMap(2, 2, 4, [1, 2, 3, 4], new float[12]);
+        Assert.True(draft.Adopt(draft.CaptureInput(), map));
+        draft.Paint(new(5, 5), new(5, 5), 2, true);
+        draft.Paint(new(20, 20), new(20, 20), 2, true, 1);
+        editor.ApplySceneDepth(draft);
+        using var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true)) ProjectFile.Write(editor.Document, zip);
+        stream.Position = 0;
+        var effect = Assert.Single(ProjectFile.Read(stream).AllLayers().Select(l => l.SceneDepth).OfType<SceneDepthEffect>());
+        Assert.Equal(SKColors.White, effect.Brush!.GetPixel(5, 5));
+        Assert.Equal(SKColors.Black, effect.Brush.GetPixel(20, 20));
+        Assert.Equal(SKColors.White, effect.ForLight(1).Brush!.GetPixel(20, 20));
+        Assert.Equal(SKColors.Black, effect.ForLight(1).Brush!.GetPixel(5, 5));
+    }
+
     [Theory]
     [InlineData(MoGeDepth.LegacyModelSha256)]
     [InlineData(MoGeDepth.ModelSha256)]

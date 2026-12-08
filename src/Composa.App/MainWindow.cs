@@ -496,6 +496,7 @@ public sealed partial class MainWindow : Window
 #endif
         if (session != null && session != next)
         {
+            upscaleChoice?.TrySetResult(0);
             finishDockRegionEdit?.Invoke(true);
             session.CommitChannelControlEdit();
             if (!CommitWarp(session)) return;

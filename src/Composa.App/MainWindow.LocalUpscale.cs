@@ -11,6 +11,17 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private bool localUpscaleBusy;
+    private TaskCompletionSource<int>? upscaleChoice;
+
+    private void BuildUpscaleProperties(StackPanel body, TaskCompletionSource<int> choice)
+    {
+        body.Children.Add(SceneSection("Upscale"));
+        body.Children.Add(ScenePair(SceneButton("×2", () => choice.TrySetResult(2), "Upscale2"),
+            SceneButton("×4", () => choice.TrySetResult(4), "Upscale4")));
+        var cancel = SceneButton("Cancel", () => choice.TrySetResult(0), "UpscaleCancel");
+        cancel.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        body.Children.Add(cancel);
+    }
 
     private async Task UpscaleLocal(Layer? target)
     {
@@ -26,20 +37,36 @@ public sealed partial class MainWindow
                 if (!ModelRunner.CanRun(SiaxUpscaler.Model)) return;
             }
             var revision = editor.Revision;
-            var scale = 2;
-            var choice = Ui.Combo(new[] { 2, 4 }, scale, value => value + "×", value => scale = value, width: 150);
-            var dialog = new DialogWindow(target == null ? "Upscale image" : "Upscale layer", choice, "Upscale");
-            if (!await dialog.Ask(this) || session != editor || editor.Revision != revision) return;
+            var choice = upscaleChoice = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (settings.CanvasOnly) SetCanvasOnly(false);
+            var section = dock.Section("Properties");
+            dock.SetVisible(section, true);
+            dock.Activate(section);
+            BuildObjectProperties();
+            var scale = await choice.Task;
+            upscaleChoice = null;
+            BuildObjectProperties();
+            if (scale == 0 || session != editor || editor.Revision != revision) return;
             if (target != null && (!editor.CanUpscaleLayer(target) || target != editor.ActiveLayer)) return;
             var bitmap = target?.Pixels ?? editor.Composite();
             using var source = Pixels.ConvertWorking(bitmap, Pixels.DepthOf(bitmap), Pixels.ProfileOf(bitmap));
             using var cancel = new CancellationTokenSource();
-            var progress = new DialogWindow("Upscale", new ProgressBar { IsIndeterminate = true, Width = 250 }, "Cancel", false);
+            var bar = new ProgressBar { IsIndeterminate = true, Width = 250, Maximum = 1 };
+            var status = Ui.Label(Locale.T("Loading model"));
+            var report = new Progress<double>(fraction =>
+            {
+                bar.IsIndeterminate = false;
+                bar.Value = fraction;
+                status.Text = $"{Locale.T("Upscale")} · {fraction:P0}";
+            });
+            var progress = new DialogWindow("Upscale", Ui.Column(6, status, bar), "Cancel", false);
             var shown = progress.Ask(this);
             progress.Closed += (_, _) => cancel.Cancel();
             try
             {
-                result = await Task.Run(() => SiaxUpscaler.Run(source, scale, cancel.Token), cancel.Token);
+                using var worker = SiaxUpscaler.UsesSharedIntelGpu ? new SiaxWorker() : null;
+                result = await Task.Run(() => SiaxUpscaler.Run(source, scale, cancel.Token, report,
+                    worker == null ? null : worker.Run), cancel.Token);
                 cancel.Token.ThrowIfCancellationRequested();
             }
             finally { if (progress.IsVisible) progress.Close(); await shown; }

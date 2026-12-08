@@ -16,7 +16,7 @@ internal sealed record GlbPrimitive(GlbVertex[] Vertices, int[] Indices, GlbMate
 public sealed class SceneModelAsset
 {
     public const int MaxFileSize = 64 * 1024 * 1024;
-    private const int MaxTriangles = 220_000;
+    private const int MaxTriangles = 1_000_000;
     private const int MaxVertices = 500_000;
     private static readonly GlbMaterial DefaultMaterial = new(Vector4.One, null, false, false, GlbAlpha.Opaque, .5f);
     private readonly byte[] data;
@@ -149,7 +149,7 @@ public sealed class SceneModelAsset
                             if (!Finite(point) || point.LengthSquared() > 1e14f) throw new InvalidDataException("Invalid GLB position.");
                             var normal = hasNormal ? Vector3.TransformNormal(normals.Vector(i), normalMatrix) : Vector3.Zero;
                             if (!Finite(normal)) throw new InvalidDataException("Invalid GLB normal.");
-                            var coords = hasUv ? uv.Vector(i) : Vector3.Zero;
+                            var coords = material.Texture != null ? uv.Vector(i) : Vector3.Zero;
                             if (!Finite(coords) || MathF.Abs(coords.X) > 10000 || MathF.Abs(coords.Y) > 10000)
                                 throw new InvalidDataException("Invalid GLB texture coordinates.");
                             values[i] = new(point, normal, new(coords.X, coords.Y));
@@ -201,7 +201,8 @@ public sealed class SceneModelAsset
                 var (memory, stride) = View(RequiredInt(item, "bufferView"));
                 var width = step * size;
                 if (stride == 0) stride = width;
-                if (step == 0 || count < 1 || count > maximum || offset < 0 || stride < width || stride > 252 ||
+                if (count > maximum) throw new InvalidDataException($"GLB geometry exceeds the supported limit of {MaxVertices:N0} vertices or {MaxTriangles:N0} triangles.");
+                if (step == 0 || count < 1 || offset < 0 || stride < width || stride > 252 ||
                     offset % step != 0 || stride % step != 0 || offset + (count - 1L) * stride + width > memory.Length ||
                     shape == "VEC2" && type != 5126 && (type is not (5121 or 5123) || !normalized))
                     throw new InvalidDataException("Invalid GLB accessor range or component type.");

@@ -17,7 +17,6 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private sealed record CameraSource(Guid? Id, bool Selection, string Label);
     internal readonly record struct CameraFrameProfile(double QueueMs, double PrepareMs, double RenderMs, double DisplayMs, double AdoptMs, int Width, bool Gesture);
     internal readonly record struct CameraQueueProfile(long Requested, long Published, int Replaced, int LiveFrames, int QualityFrames, int Pending);
     private sealed record CameraRenderRequest(SceneCameraEffect Effect, bool Gesture, int Generation, long Order, long Tick,
@@ -367,18 +366,22 @@ public sealed partial class MainWindow
         SyncCamera();
         var draft = camera.Draft;
         var subject = draft.Settings.SubjectLayer;
+        var preparation = IsVisible ? new MockupPreparationWindow(cancellation.Cancel, "Estimating scene geometry", "Preparing camera view") : null;
+        if (preparation != null) _ = preparation.ShowDialog(this);
         try
         {
             var input = draft.Input(false);
             var eligible = draft.Source.AllLayers().Select(layer => layer.SceneDepth)
                 .OfType<SceneDepthEffect>().Where(effect => effect.Registration.SourceLayer == null).Select(effect => effect.Map)
                 .Prepend(draft.Map).OfType<MoGeMap>().Distinct().ToArray();
+            preparation?.CompleteStage(1);
             var common = await CameraMap(input, eligible, cancellation.Token);
             MoGeMap? background = null;
             if (draft.HasSeparateBackdrop)
                 background = await CameraMap(draft.Input(true), new[] { draft.BackgroundMap }.OfType<MoGeMap>().ToArray(), cancellation.Token);
             if (VisibleCamera != camera || camera.Analysis != cancellation || !draft.Adopt(common, background, subject)) return false;
-            camera.Status = "Depth ready. Drag to change the shooting camera.";
+            preparation?.CompleteStage(2);
+            camera.Status = null;
             QueueCameraFrame(camera);
             return true;
         }
@@ -393,6 +396,7 @@ public sealed partial class MainWindow
         }
         finally
         {
+            preparation?.Dismiss();
             if (camera.Analysis == cancellation) camera.Analysis = null;
             if (VisibleCamera == camera) SyncCamera();
         }
@@ -483,6 +487,12 @@ public sealed partial class MainWindow
 
     private void ChangeCameraTarget(CameraWorkspace camera, SceneCameraTarget target)
     {
+        if (target == SceneCameraTarget.Subject && !camera.Draft.HasObject &&
+            camera.Draft.Parent.ActiveLayer is { } layer && camera.Draft.CandidateLayers.Any(candidate => candidate.Id == layer.Id))
+        {
+            camera.Draft.SetObject(layer.Id, false);
+            QueueCameraAnalysis(camera);
+        }
         camera.Draft.Target(target);
         UpdateCameraOverlay(camera);
     }
@@ -602,21 +612,6 @@ public sealed partial class MainWindow
             panel.Children.Add(field);
             fields.Add((field, read));
         }
-        var sources = new List<CameraSource> { new(null, false, Locale.T("No separate object")) };
-        if (draft.CanUseSelection) sources.Add(new(null, true, Locale.T("Selected pixels")));
-        sources.AddRange(draft.CandidateLayers.Select(layer => new CameraSource(layer.Id, false, layer.Name)));
-        var source = Ui.Combo(sources, sources.FirstOrDefault(item => item.Id == draft.Settings.SubjectLayer && item.Selection == draft.Settings.SelectedPixels) ?? sources[0],
-            item => item.Label, item =>
-            {
-                if (syncing || item == null) return;
-                draft.SetObject(item.Id, item.Selection);
-                if (draft.HasObject) draft.Target(SceneCameraTarget.Subject);
-                UpdateCameraOverlay(camera);
-                QueueCameraFrame(camera);
-                QueueCameraAnalysis(camera);
-            }, double.NaN);
-        source.Name = "CameraObjectSource";
-        source.HorizontalAlignment = HorizontalAlignment.Stretch;
         var status = Ui.Label("", Palette.Secondary, 11);
         status.TextWrapping = TextWrapping.Wrap;
         var before = SceneComparison("CameraBefore", () => { camera.Before = !camera.Before; QueueCameraFrame(camera); });
@@ -676,9 +671,6 @@ public sealed partial class MainWindow
             var desiredFocal = draft.Source.Width / (2 * MathF.Tan(n * MathF.PI / 360));
             return p with { Lens = p.Lens * desiredFocal / cameraProjection.DestinationFocal };
         }, .5, "0.0", "°");
-        if (sources.Count > 1)
-            body.Children.AddRange([Ui.Label(Locale.T("Object source")), source]);
-
         var (repair, syncRepair) = BuildCameraRepair(camera);
         var repairStatus = Ui.Label("", Palette.Secondary, 11);
         var apply = SceneButton("Apply", () => _ = ApplyCameraFrame(camera), "CameraApplyProperties", accent: true);
@@ -689,7 +681,6 @@ public sealed partial class MainWindow
             syncing = true;
             var pose = Pose();
             var target = draft.Settings.Target;
-            source.SelectedIndex = sources.FindIndex(item => item.Id == draft.Settings.SubjectLayer && item.Selection == draft.Settings.SelectedPixels);
             foreach (var (field, read) in fields) field.Value = read(pose);
             syncing = false;
             planet.IsEnabled = draft.Ready;

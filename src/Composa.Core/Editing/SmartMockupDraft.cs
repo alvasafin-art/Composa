@@ -197,7 +197,14 @@ public sealed class SmartMockupDraft
             Shape = SurfaceKind == MockupSurfaceKind.PhotoSurface ? null : Current.Shape });
     }
 
-    public void ReplaceContent(Document content) => Change(Current with { Content = SmartObjectSource.Create(content) });
+    public void ReplaceContent(Document content)
+    {
+        var next = Current with { Content = SmartObjectSource.Create(content) };
+        if (next.Shape?.Photo is { Stamp: { } } mesh && next.Geometry is { } map &&
+            parent.Document.Find(next.Receiver) is { Pixels: { } photo } receiver)
+            next = FitStamp(next, map, photo, receiver.Matrix, mesh.Anchor, mesh) ?? next;
+        Change(next);
+    }
 
     public bool SetLighting(double amount, bool remember = true)
     {
@@ -233,13 +240,13 @@ public sealed class SmartMockupDraft
         return true;
     }
 
-    public bool SetArtworkSizeAndAngle(float scale, float angle, bool remember) =>
-        SetArtworkSizeAndAngle(Current, scale, angle, remember);
+    public bool SetArtworkSizeAndAngle(float scale, float angle, bool remember, bool interactive = false) =>
+        SetArtworkSizeAndAngle(Current, scale, angle, remember, interactive);
 
-    public bool SetArtworkSizeAndAngle(State start, float scale, float angle, bool remember = false)
+    public bool SetArtworkSizeAndAngle(State start, float scale, float angle, bool remember = false, bool interactive = false)
     {
         if (!float.IsFinite(scale) || !float.IsFinite(angle)) return false;
-        if (start.Shape?.Photo != null) return SetPhotoSizeAndAngle(start, scale, angle, remember);
+        if (start.Shape?.Photo != null) return SetPhotoSizeAndAngle(start, scale, angle, remember, interactive);
         scale = Math.Clamp(scale, PhotoSurfaceMesh.MinScale, PhotoSurfaceMesh.MaxScale);
         angle = Math.Clamp(angle, -180, 180);
         if (scale == start.ManualScale && angle == start.ManualAngle)
@@ -299,8 +306,35 @@ public sealed class SmartMockupDraft
 
     public static bool PhotoMapMatches(SKBitmap photo, MoGeMap map) => MoGeDepth.Stamp(photo).Matches(map);
 
+    public State? ProposeSurfaceStamp(State start, MoGeMap map, SKBitmap photo, SKMatrix toDocument, SKPoint point) =>
+        FitStamp(start, map, photo, toDocument, point, start.Shape?.Photo is { Stamp: not null } existing ? existing : null);
+
+    internal static State? FitStamp(State start, MoGeMap map, SKBitmap photo, SKMatrix toDocument,
+        SKPoint center, PhotoSurfaceMesh? dimensions = null, bool interactive = false)
+    {
+        var aspect = start.Content?.Preview is { } art ? art.Width / (float)art.Height : 1;
+        var mesh = StampProjection.Place(map, toDocument, photo.Width, photo.Height, center, aspect, dimensions, interactive);
+        if (mesh == null) return null;
+        var basis = mesh.Corners;
+        var artwork = basis;
+        if (start.Shape?.Photo?.Stamp != null && start.Artwork != start.Surface && start.Surface.Matrix.TryInvert(out var inverse))
+        {
+            var edited = MockupQuad.FromCorners(start.Artwork.Corners.Select(p => basis.Matrix.MapPoint(inverse.MapPoint(p))).ToArray());
+            if (edited.IsValid && basis.Matrix.TryInvert(out var fromBasis))
+            {
+                mesh = mesh.MovePoints(p => edited.Matrix.MapPoint(fromBasis.MapPoint(p)));
+                artwork = edited;
+            }
+        }
+        return start with { Geometry = map, Artwork = artwork, Surface = basis,
+            Shape = new MockupSurfaceDetails(MockupSurfaceKind.PhotoSurface, default, default, Photo: mesh) };
+    }
+
     public State? ProposePhotoCoverage(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument)
     {
+        // A stamp's per-pixel coverage is evaluated directly from the current map.
+        // Retain its edited frame and anchor when only refreshing the map.
+        if (start.Shape?.Photo?.Stamp != null) return start with { Geometry = map };
         if (start.Shape?.Photo is not { } old ||
             FitPhotoSurface(start, map, photo, photoToDocument, old.Anchor) is not { Shape.Photo: { } updated } fitted ||
             (old.Atlas?.FaceCount ?? 1) != (updated.Atlas?.FaceCount ?? 1) ||
@@ -319,9 +353,10 @@ public sealed class SmartMockupDraft
     }
 
     private static State? FitPhotoSurface(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument,
-        SKPoint point, bool orientFromPhoto = false, PhotoSurfaceMesh? dimensions = null, bool allowReducedPlacement = false)
+        SKPoint point, bool orientFromPhoto = false, PhotoSurfaceMesh? dimensions = null, bool allowReducedPlacement = false, bool interactive = false)
     {
         var old = start.Shape?.Photo;
+        if (old?.Stamp != null) return FitStamp(start, map, photo, photoToDocument, point, dimensions ?? old, interactive);
         var aspect = start.Content is { Preview: { } artwork } ? artwork.Width / (float)artwork.Height : 1.75f;
         var projection = new PhotoSurfaceProjection(map, photoToDocument, photo.Width, photo.Height);
         var guide = PhotoProjectionPixels.GetOrCreateValue(photo).GetOrAdd((map.Width, map.Height),
@@ -371,7 +406,7 @@ public sealed class SmartMockupDraft
     public bool SetPhotoSizeAndAngle(float scale, float angle, bool remember) =>
         SetPhotoSizeAndAngle(Current, scale, angle, remember);
 
-    private bool SetPhotoSizeAndAngle(State start, float scale, float angle, bool remember)
+    private bool SetPhotoSizeAndAngle(State start, float scale, float angle, bool remember, bool interactive = false)
     {
         if (!float.IsFinite(scale) || !float.IsFinite(angle) || start.Shape?.Photo is not { } photoMesh ||
             start.Geometry is not { } map || parent.Document.Find(start.Receiver) is not { Pixels: { } photo } receiver)
@@ -390,21 +425,21 @@ public sealed class SmartMockupDraft
             WorldWidth = photoMesh.WorldWidth * ratio, WorldHeight = photoMesh.WorldHeight * ratio,
             ManualScale = scale, ManualAngle = angle
         };
-        if (FitPhotoSurface(start, map, photo, receiver.Matrix, photoMesh.Anchor, dimensions: dimensions) is not { } fitted)
+        if (FitPhotoSurface(start, map, photo, receiver.Matrix, photoMesh.Anchor, dimensions: dimensions, interactive: interactive) is not { } fitted)
             return false;
         if (remember) Change(fitted);
         else Current = fitted;
         return true;
     }
 
-    public void Slide(State start, SKPoint from, SKPoint to)
+    public void Slide(State start, SKPoint from, SKPoint to, bool interactive = false)
     {
         if (start.Shape?.Photo is { } fit && start.Geometry is { } map &&
             parent.Document.Find(start.Receiver) is { Pixels: { } photo } receiver)
         {
             var anchor = fit.Anchor + to - from;
             var dimensions = start.FixedScreenSize ? ResizeForDepth(fit, anchor, map, photo, receiver.Matrix) : null;
-            if (FitPhotoSurface(start, map, photo, receiver.Matrix, anchor, dimensions: dimensions) is { } next) Current = next;
+            if (FitPhotoSurface(start, map, photo, receiver.Matrix, anchor, dimensions: dimensions, interactive: interactive) is { } next) Current = next;
             return;
         }
         var plane = start.Surface.Matrix;
@@ -473,18 +508,29 @@ public sealed class SmartMockupDraft
         Remember(before);
     }
 
-    public Document Preview(bool before, bool dragging = false)
+    public State RefinePlacement(State state)
+    {
+        if (state.Shape?.Photo is not { Stamp.IsPreview: true } mesh) return state;
+        if (state.Geometry is not { } map || parent.Document.Find(state.Receiver) is not { Pixels: { } photo } receiver)
+            throw new InvalidOperationException("The mockup receiver is unavailable.");
+        return FitStamp(state, map, photo, receiver.Matrix, mesh.Anchor, mesh)
+            ?? throw new InvalidOperationException("The stamp could not be fitted at this position.");
+    }
+
+    public Document Preview(bool before, bool dragging = false) => Preview(Current, before, dragging);
+
+    public Document Preview(State state, bool before, bool dragging = false)
     {
         var copy = parent.Document.Clone();
         copy.SceneCamera = null;
-        if (Current.Shape != null) copy.CameraCpuSurface = true;
+        if (state.Shape != null) copy.CameraCpuSurface = true;
         if (before)
         {
             if (hasExistingMockup && original != null) copy.SiblingsOf(original.Id)?.RemoveAll(layer => layer.Id == original.Id);
         }
-        else if (Current.Content != null)
+        else if (state.Content != null)
         {
-            lock (appearanceLock) Insert(copy, BuildLayer(Current, dragging), Current.Receiver);
+            lock (appearanceLock) Insert(copy, BuildLayer(state, dragging), state.Receiver);
         }
         return copy;
     }
@@ -498,13 +544,12 @@ public sealed class SmartMockupDraft
             frame.CameraCpuSurface = true;
             var decal = BuildLayer(state, dragging: true);
             Insert(frame, decal, state.Receiver);
-            var scale = Math.Min(1f, 540f / Math.Max(frame.Width, frame.Height));
-            var width = Math.Max(1, (int)MathF.Round(frame.Width * scale));
-            var height = Math.Max(1, (int)MathF.Round(frame.Height * scale));
+            var width = frame.Width;
+            var height = frame.Height;
             var image = Pixels.NewWorkingColor(width, height, ColorDepth.Eight, display);
             try
             {
-                var view = new RenderView(scale, SKPoint.Empty);
+                var view = new RenderView(1, SKPoint.Empty);
                 if (ReferenceEquals(frame.Layers.LastOrDefault(), decal))
                 {
                     if (gestureBackdrop == null)
@@ -684,7 +729,7 @@ public sealed class SmartMockupDraft
     internal void Commit()
     {
         if (!CanApply) throw new InvalidOperationException("The document changed or the artwork is missing.");
-        var state = Current;
+        var state = RefinePlacement(Current);
         Layer layer;
         lock (appearanceLock) layer = BuildLayer(state, dragging: false);
         var candidate = parent.Document.Clone();

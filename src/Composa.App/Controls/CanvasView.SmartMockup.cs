@@ -133,9 +133,9 @@ public sealed partial class CanvasView
                 angle = MathF.IEEERemainder(angle, 360);
             }
             else scale *= to.Length / Math.Max(1f, from.Length);
-            draft.SetArtworkSizeAndAngle(start, scale, angle);
+            draft.SetArtworkSizeAndAngle(start, scale, angle, interactive: true);
         }
-        else draft.Slide(start, pressDocument, ConstrainAngle(pressDocument, point, shift));
+        else draft.Slide(start, pressDocument, ConstrainAngle(pressDocument, point, shift), interactive: true);
         if (draft.Current != before)
         {
             var area = SKRect.Union(before.Artwork.Bounds, draft.Current.Artwork.Bounds);

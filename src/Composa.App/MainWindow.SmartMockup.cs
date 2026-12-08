@@ -26,9 +26,10 @@ public sealed partial class MainWindow
         public float Radius { get; set; } = 22;
         public long RenderOrder;
         public bool Running;
+        public long Gesture;
         public Task<bool>? GestureFrame;
-        public (SmartMockupDraft.State State, Composa.ColorManagement.RgbProfile Profile,
-            CanvasView.CameraGesturePaint Paint, TaskCompletionSource<bool> Ready)? Pending;
+        public (SmartMockupDraft.State State,
+            CanvasView.CameraGesturePaint Paint, bool Dragging, long Gesture, TaskCompletionSource<bool> Ready)? Pending;
     }
 
     private readonly Dictionary<EditorSession, MockupWorkspace> mockups = [];
@@ -51,7 +52,7 @@ public sealed partial class MainWindow
     private bool CanStartSmartMockup => VisibleSceneModel == null && VisibleHarmonize == null && VisibleCamera == null && VisibleDepthEdit == null && session is { IsEditingChannel: false } s
         && (VisibleMockup != null || MockupReceivers(s).Any());
 
-    internal SmartMockupDraft? StartSmartMockup(Layer? layer = null, bool fromPhoto = false)
+    internal SmartMockupDraft? StartSmartMockup(Layer? layer = null, bool fromPhoto = false, bool analyze = true)
     {
         if (!CanStartSmartMockup || session is not { } active) return null;
         if (VisibleMockup is { } opened)
@@ -83,15 +84,24 @@ public sealed partial class MainWindow
             ?? available.FirstOrDefault(item => item == selected) ?? available.First();
         var state = new MockupWorkspace(new SmartMockupDraft(active, receiver, original));
         if (state.Draft.SurfaceKind == MockupSurfaceKind.PhotoSurface) state.Tool = MockupTool.PhotoSurface;
-        if (original?.SmartMockup == null && state.Draft.Current.Content != null && MockupDepthAnalyzer.IsAvailable)
-        {
-            state.Tool = MockupTool.PhotoSurface;
-            state.Status = "Click where the artwork center should sit.";
-        }
         mockups.Add(active, state);
         RefreshSmartMockupPresentation();
         ShowSmartMockupProperties();
+        if (analyze && original?.SmartMockup == null && MockupDepthAnalyzer.IsAvailable)
+            _ = FitAtCurrentPlacement(state);
         return state.Draft;
+    }
+
+    private Task<bool> FitAtCurrentPlacement(MockupWorkspace state)
+    {
+        var current = state.Draft.Current;
+        if (state.Draft.Parent.Document.Find(current.Receiver) is not { Pixels: { } photo } receiver)
+            return Task.FromResult(false);
+        var point = current.Shape?.Photo?.Anchor ?? current.Artwork.Matrix.MapPoint(.5f, .5f);
+        if (!receiver.Matrix.TryInvert(out var inverse) ||
+            !SKRect.Create(photo.Width, photo.Height).Contains(inverse.MapPoint(point)))
+            point = receiver.Matrix.MapPoint(photo.Width * .5f, photo.Height * .5f);
+        return FitSmartMockupSurface(point);
     }
 
     private void ShowSmartMockupProperties()
@@ -130,12 +140,14 @@ public sealed partial class MainWindow
     {
         if (session is not { } shown || VisibleMockup != state) return;
         var paint = new CanvasView.CameraGesturePaint(++state.RenderOrder, System.Diagnostics.Stopwatch.GetTimestamp());
+        if (!dragging) state.Gesture++;
         state.Pending?.Ready.TrySetResult(false);
         state.Pending = null;
-        if (dragging && !state.Before && state.Draft.Current is { Shape: not null, Content: not null } current)
+        if (!state.Before && state.Draft.Current is { Shape: not null, Content: not null } current &&
+            (dragging || current.Shape.Photo?.Stamp?.IsPreview == true))
         {
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            state.Pending = (current, canvas.DisplayProfile, paint, ready);
+            state.Pending = (current, paint, dragging, state.Gesture, ready);
             state.GestureFrame = ready.Task;
             if (!state.Running)
             {
@@ -169,21 +181,27 @@ public sealed partial class MainWindow
                 state.Pending = null;
                 try
                 {
-                    var image = await Task.Run(() =>
+                    var pose = current.State;
+                    var frame = await Task.Run(() =>
                     {
                         current.Paint.BeginRender();
-                        var result = state.Draft.RenderGesture(current.State, current.Profile);
+                        if (!current.Dragging) pose = state.Draft.RefinePlacement(pose);
+                        var document = state.Draft.Preview(pose, false, current.Dragging);
                         current.Paint.EndRender();
-                        return result;
+                        return document;
                     });
-                    var publish = VisibleMockup == state && state.Draft.IsCurrent && state.RenderOrder == current.Paint.Order;
+                    var latest = state.Draft.Current == current.State && state.RenderOrder == current.Paint.Order;
+                    var sameDrag = current.Dragging && state.Gesture == current.Gesture && state.Pending is { Dragging: true };
+                    var publish = VisibleMockup == state && state.Draft.IsCurrent && (latest || sameDrag);
                     if (publish)
                     {
                         current.Paint.Adopt();
                         canvas.LatestMockupPaint = current.Paint;
-                        canvas.ShowMockupGesture(image);
+                        if (!current.Dragging) state.Draft.Restore(pose);
+                        session!.ShowMockupViewport(frame);
+                        if (!current.Dragging) syncMockupProperties?.Invoke();
+                        canvas.InvalidateCanvas();
                     }
-                    else image.Dispose();
                     current.Ready.TrySetResult(publish);
                 }
                 catch (Exception error)
@@ -238,7 +256,7 @@ public sealed partial class MainWindow
         draft.ReplaceContent(input.Document);
         input.Adopt();
         if (first && draft.SurfaceKind == MockupSurfaceKind.Flat && MockupDepthAnalyzer.IsAvailable)
-            SetMockupTool(state, MockupTool.PhotoSurface);
+            await FitAtCurrentPlacement(state);
         else RepaintSmartMockup(state);
         return true;
     }
@@ -316,14 +334,15 @@ public sealed partial class MainWindow
                 {
                     if (preparation != null)
                         preparation.ShowGeometry(await Task.Run(() => MockupPreparation.PrepareGeometry(maps), cancellation.Token));
+                    preparation?.CompleteStage(2);
                     var material = await Task.Run(() => MockupPreparation.PrepareMaterial(photo, cancellation.Token), cancellation.Token);
                     cancellation.Token.ThrowIfCancellationRequested();
                     preparation?.ShowMaterial(material);
-                    preparation?.CompleteStage(2);
+
                 }
                 var fitted = await Task.Run(() => refreshCoverage
                     ? state.Draft.ProposePhotoCoverage(start, maps, photo, photoToDocument)
-                    : state.Draft.ProposePhotoSurface(start, maps, photo, photoToDocument, point), cancellation.Token);
+                    : state.Draft.ProposeSurfaceStamp(start, maps, photo, photoToDocument, point), cancellation.Token);
                 if (state.Analysis != cancellation || VisibleMockup != state || !state.Draft.IsCurrent) return false;
                 if (fitted == null)
                 {
@@ -473,7 +492,8 @@ public sealed partial class MainWindow
             {
                 if (layer.Id == draft.Current.Receiver) return;
                 draft.ChooseReceiver(layer.Id);
-                SetMockupTool(state, draft.Current.Content != null && MockupDepthAnalyzer.IsAvailable ? MockupTool.PhotoSurface : MockupTool.Corners);
+                if (MockupDepthAnalyzer.IsAvailable) _ = FitAtCurrentPlacement(state);
+                else SetMockupTool(state, MockupTool.Corners);
             };
             receivers.Items.Add(item);
         }
@@ -496,7 +516,7 @@ public sealed partial class MainWindow
             if (choice.Kind == MockupSurfaceKind.PhotoSurface)
             {
                 if (MockupDepthAnalyzer.IsAvailable || draft.Current.Shape?.Photo != null)
-                    SetMockupTool(state, MockupTool.PhotoSurface);
+                    _ = FitAtCurrentPlacement(state);
                 else
                 {
                     draft.ChooseSurface(MockupSurfaceKind.Fabric);
@@ -574,7 +594,7 @@ public sealed partial class MainWindow
             var placement = draft.Current.Shape?.Photo;
             var scale = placement?.ManualScale ?? draft.Current.ManualScale;
             var angle = placement?.ManualAngle ?? draft.Current.ManualAngle;
-            return draft.SetArtworkSizeAndAngle(size ? value / 100 : scale, size ? angle : value, remember);
+            return draft.SetArtworkSizeAndAngle(size ? value / 100 : scale, size ? angle : value, remember, interactive: !remember);
         }
         bool Geometry(Func<MockupSurfaceDetails, MockupSurfaceDetails> change, bool remember) =>
             draft.Current.Shape is { } shape && draft.SetSurfaceGeometry(draft.Current.Artwork, change(shape), remember);

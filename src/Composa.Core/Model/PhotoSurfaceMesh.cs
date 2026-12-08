@@ -12,6 +12,8 @@ public sealed record PhotoSurfaceMesh(SKPoint Anchor, float WorldWidth, float Wo
     // Ratio of fitted receiver depth to measured depth at first placement.
     // Zero indicates that the dimensions are still in the original depth camera.
     public float ReferenceDepthRatio { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Composa.Vision.SurfaceStamp? Stamp { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CylinderAlongArtworkWidth { get; init; }
@@ -30,12 +32,14 @@ public sealed record PhotoSurfaceMesh(SKPoint Anchor, float WorldWidth, float Wo
         float.IsFinite(VerticalCorrection) && MathF.Abs(VerticalCorrection) <= .25f &&
         ManualScale is >= MinScale and <= MaxScale && ManualAngle is >= -180 and <= 180 &&
         float.IsFinite(ReferenceDepthRatio) && ReferenceDepthRatio >= 0 &&
-        Points.All(p => float.IsFinite(p.X) && float.IsFinite(p.Y)) && (Atlas == null || Atlas.IsValid);
+        Points.All(p => float.IsFinite(p.X) && float.IsFinite(p.Y)) && (Atlas == null || Atlas.IsValid) &&
+        (Stamp == null || Stamp.IsValid);
     [JsonIgnore] public MockupQuad Corners => new(Points[0], Points[Side - 1], Points[^1], Points[^(Side)]);
 
     // The anchor and physical dimensions remain fixed when the user edits a corner.
     internal PhotoSurfaceMesh MovePoints(Func<SKPoint, SKPoint> map) =>
-        this with { Points = Points.Select(map).ToArray(), Atlas = Atlas?.Map(map) };
+        this with { Points = Points.Select(map).ToArray(), Atlas = Atlas?.Map(map),
+            Stamp = Stamp == null ? null : Stamp with { Frame = MockupQuad.FromCorners(Stamp.Frame.Corners.Select(map).ToArray()) } };
 
     internal (SKPoint Point, byte Alpha) At(float u, float v)
     {
