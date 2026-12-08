@@ -43,6 +43,7 @@ class PackedLinear(nn.Module):
 @torch.no_grad()
 def accelerate_linears(module, bits, quantized_only=False):
     replaced = 0
+    cached = 0
     unavailable = set()
     fast = {}
     generator = torch.Generator().manual_seed(127)
@@ -55,6 +56,24 @@ def accelerate_linears(module, bits, quantized_only=False):
         sync()
         return perf_counter() - start
     for name, layer in list(module.named_modules()):
+        if quantized_only and isinstance(layer, nn.Conv2d) and hasattr(layer.weight, "qtype"):
+            # Keep packed weights on small adapters. With ample room, cache the exact
+            # FP16 convolution once instead of unpacking it for each diffusion step.
+            device = layer.weight.device
+            backend = torch.cuda if device.type == "cuda" else torch.xpu if device.type == "xpu" else None
+            if backend is not None and hasattr(backend, "mem_get_info"):
+                free, total = backend.mem_get_info(device)
+                if free > max(3 * 1024**3, total // 3) + layer.weight.numel() * 2:
+                    conv = nn.Conv2d(layer.in_channels, layer.out_channels, layer.kernel_size, layer.stride,
+                                     layer.padding, layer.dilation, layer.groups, layer.bias is not None,
+                                     layer.padding_mode, device="meta")
+                    state = {"weight": layer.weight.dequantize().half()}
+                    if layer.bias is not None:
+                        state["bias"] = layer.bias.half()
+                    conv.load_state_dict(state, assign=True)
+                    module.set_submodule(name, conv)
+                    cached += 1
+            continue
         if not isinstance(layer, nn.Linear) or not name:
             continue
         weight = layer.weight
@@ -83,7 +102,7 @@ def accelerate_linears(module, bits, quantized_only=False):
             if not accurate or not fast[shape]:
                 # Materialize once: a portable quantized module can otherwise unpack
                 # the same matrix at every diffusion step.
-                if quantized_only:
+                if quantized_only and dense.device.type == "cuda" and torch.cuda.mem_get_info()[0] > 3 * 1024**3:
                     linear = nn.Linear(shape[1], shape[0], bias=layer.bias is not None, device="meta")
                     state = {"weight": dense.half()}
                     if layer.bias is not None:
@@ -97,4 +116,6 @@ def accelerate_linears(module, bits, quantized_only=False):
         module.set_submodule(name, packed)
         replaced += 1
     print(f"Composa native GPU {bits}-bit linear kernels: {replaced}", flush=True)
+    if cached:
+        print(f"Composa cached GPU convolution weights: {cached}", flush=True)
     return replaced
