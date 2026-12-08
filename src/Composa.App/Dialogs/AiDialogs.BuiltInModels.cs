@@ -259,7 +259,7 @@ public static partial class AiDialogs
             _ when LightVersion(group).HasValue => "Scene lighting",
             "Depth Anything V2 Small" => "Fog and depth blur",
             "EfficientSAM Ti" => "Depth mask edges",
-            "EfficientSAM S" => "Object selection",
+            "EfficientSAM S" => "Object Selection",
             "ViTMatte" => "Refine edges",
             "MODNet" => "Person selection",
             "U²-Net lite" => "Subject selection",
@@ -286,7 +286,7 @@ public static partial class AiDialogs
                 HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = variants.Length > 1 };
             var actionHost = new ContentControl { Content = actions[chosen] };
             var fields = Ui.Column(8, Columns("*,Auto", picker, actionHost));
-            if (section.Key == "Object selection") fields.Children.Add(objectRoute);
+            if (section.Key == "Object Selection") fields.Children.Add(objectRoute);
             if (section.Key == "Scene lighting") fields.Children.Add(marigoldLicence);
             var detail = InsetRow(fields, Palette.PanelRaised);
             detail.IsVisible = false;
@@ -305,7 +305,7 @@ public static partial class AiDialogs
                 detail.IsVisible = !detail.IsVisible;
                 header!.Background = detail.IsVisible ? Palette.PanelRaised : null;
                 RefreshRow();
-            }, name: section.Key == "Object selection" ? "LocalObjectSelection" : "LocalModel-" + variants[0].Files[0].Id);
+            }, name: section.Key == "Object Selection" ? "LocalObjectSelection" : "LocalModel-" + variants[0].Files[0].Id);
             rows.Children.Add(header);
             rows.Children.Add(detail);
             refreshRows.Add(RefreshRow);
