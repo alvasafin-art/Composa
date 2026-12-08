@@ -91,8 +91,24 @@ public sealed record MockupSurfaceDetails(MockupSurfaceKind Kind, SKPoint First,
 }
 
 /// <summary>Photo association and retained controls for reopening Smart Mockup.</summary>
+public sealed record MockupMasking(bool Enabled, float Color = 0, float Distance = 0, float Orientation = 0)
+{
+    [JsonIgnore] public bool Active => Enabled && (Color > 0 || Distance > 0 || Orientation > 0);
+    [JsonIgnore] public bool Valid => Color is >= 0 and <= 1 && Distance is >= 0 and <= 1 && Orientation is >= 0 and <= 1;
+}
+
 public sealed record SmartMockupSettings(Guid Receiver, MockupQuad Surface, double Lighting)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double SurfaceTexture { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public uint? InkColor { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FixedScreenSize { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MockupMasking? Masking { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MockupLightMap? LightMap { get; init; }
     public float ManualScale { get; init; } = 1;
     public float ManualAngle { get; init; }
     public MockupQuad? Artwork { get; init; }

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Composa.Editing;
 using Composa.Vision;
 
 namespace Composa.App;
@@ -23,7 +24,8 @@ internal static class BuiltInModels
         new("MODNet", "Person selection", [SubjectModels.ModNet])
     ];
 
-    internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files).Append(MoGeDepth.LegacyLocalModel);
+    internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files)
+        .Append(MoGeDepth.LegacyLocalModel).Append(MockupPreparation.IntrinsicsModel);
     internal static Task Migration { get; private set; } = Task.CompletedTask;
 
     internal static void Initialize()

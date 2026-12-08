@@ -17,6 +17,7 @@ public sealed partial class CanvasView
     private int selectedMockupCorner = -1;
     private bool mockupBefore;
     private bool mockupControl;
+    private bool mockupOutline;
     internal bool MockupBusy { get; set; }
     private bool mockupRotating;
     private bool mockupDistort;
@@ -39,7 +40,8 @@ public sealed partial class CanvasView
         InvalidateCanvas();
     }
 
-    internal void ShowSmartMockup(SmartMockupDraft? draft, MockupTool tool = MockupTool.Corners, bool before = false, float radius = 22, bool busy = false)
+    internal void ShowSmartMockup(SmartMockupDraft? draft, MockupTool tool = MockupTool.Corners, bool before = false,
+        float radius = 22, bool busy = false, bool outline = false)
     {
         MockupBusy = busy;
         if (mockup != draft)
@@ -56,6 +58,7 @@ public sealed partial class CanvasView
         mockup = draft;
         mockupTool = tool;
         mockupBefore = before;
+        mockupOutline = outline;
         mockupRadius = radius;
         InvalidateCanvas();
         UpdateCursor();
@@ -87,10 +90,11 @@ public sealed partial class CanvasView
             var screen = draft.Handles(start).Select(p => ToScreen(p)).Select(p => new SKPoint((float)p.X, (float)p.Y)).ToArray();
             var hit = new SKPoint((float)pressScreen.X, (float)pressScreen.Y);
             var firstFit = mockupTool == MockupTool.PhotoSurface && start.Shape?.Photo == null && !control;
-            mockupRotating = !firstFit && (RotationHandle(screen) - hit).Length <= 14;
-            if (!firstFit && !mockupRotating)
-                mockupCorner = Enumerable.Range(0, control ? screen.Length : 4).Where(i => (screen[i] - hit).Length <= 11)
+            mockupRotating = !firstFit && (control || mockupOutline) && (RotationHandle(screen) - hit).Length <= 14;
+            if (!firstFit && !mockupRotating && (control || mockupOutline))
+                mockupCorner = Enumerable.Range(0, screen.Length).Where(i => (screen[i] - hit).Length <= 11)
                     .OrderBy(i => (screen[i] - hit).Length).DefaultIfEmpty(-1).First();
+            mockupDistort = control || mockupOutline && mockupCorner >= 0;
             var inside = start.Artwork.Matrix.TryInvert(out var inverse) &&
                 new SKRect(0, 0, 1, 1).Contains(inverse.MapPoint(pressDocument));
             if (firstFit || mockupCorner < 0 && !mockupRotating && !inside)
@@ -183,41 +187,41 @@ public sealed partial class CanvasView
     private void CaptureMockupOverlay(List<Action<SKCanvas>> steps, SKMatrix view, float hair)
     {
         if (mockupBefore || MockupBusy || mockup == null) return;
+        var brush = cursorInside && mockupTool is MockupTool.Hide or MockupTool.Reveal;
+        if (!mockupOutline && !brush) return;
         if (!mockupControl && mockupGesture == null &&
             mockupTool == MockupTool.PhotoSurface && mockup.Current.Shape?.Photo == null) return;
         var marks = mockup.Handles(mockup.Current).Select(view.MapPoint).ToArray();
         var lines = mockup.SurfaceLines().Select(path => path.Select(view.MapPoint).ToArray()).ToArray();
-        var surface = mockup.SurfaceKind;
         var move = RotationHandle(marks);
         var tool = mockupTool == MockupTool.PhotoSurface ? MockupTool.Corners : mockupTool;
-        var showSurfaceHandles = mockupControl || mockupGesture != null && mockupDistort;
+        var showSurfaceHandles = mockupOutline || mockupControl || mockupGesture != null && mockupDistort;
         var selected = selectedMockupCorner;
         var pen = view.MapPoint(currentDocument);
         var radius = mockupRadius * view.ScaleX;
-        var brush = cursorInside && tool is MockupTool.Hide or MockupTool.Reveal;
         steps.Add(canvas =>
         {
             using var path = new SKPath();
             if (lines.Length == 0) path.AddPoly(marks, true);
             else foreach (var line in lines) path.AddPoly(line, false);
             using var stroke = new SKPaint { Color = new SKColor(16, 22, 34, 220), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3.5f * hair };
-            canvas.DrawPath(path, stroke);
-            stroke.Color = Accent;
-            stroke.StrokeWidth = 1.5f * hair;
-            canvas.DrawPath(path, stroke);
-            if (tool == MockupTool.Corners)
+            if (mockupOutline)
+            {
+                canvas.DrawPath(path, stroke);
+                stroke.Color = Accent;
+                stroke.StrokeWidth = 1.5f * hair;
+                canvas.DrawPath(path, stroke);
+            }
+            if (tool == MockupTool.Corners && mockupOutline)
             {
                 stroke.Color = Accent;
                 canvas.DrawLine(new SKPoint((marks[0].X + marks[1].X) * .5f, (marks[0].Y + marks[1].Y) * .5f), move, stroke);
                 using var fill = new SKPaint { IsAntialias = true, Color = new SKColor(14, 25, 43) };
-                canvas.DrawCircle(move, 12, fill);
+                canvas.DrawRect(SKRect.Create(move.X - 7, move.Y - 7, 14, 14), fill);
                 fill.Color = Accent;
-                canvas.DrawCircle(move, 10, fill);
+                canvas.DrawRect(SKRect.Create(move.X - 5, move.Y - 5, 10, 10), fill);
                 stroke.Color = SKColors.White;
                 stroke.StrokeWidth = 1.5f * hair;
-                canvas.DrawArc(SKRect.Create(move.X - 5, move.Y - 5, 10, 10), -75, 295, false, stroke);
-                canvas.DrawLine(move.X + 5, move.Y - 2, move.X + 5, move.Y - 6, stroke);
-                canvas.DrawLine(move.X + 5, move.Y - 2, move.X + 1, move.Y - 2, stroke);
                 for (int i = 0; i < (showSurfaceHandles ? marks.Length : 4); i++)
                 {
                     var point = marks[i];
@@ -232,13 +236,9 @@ public sealed partial class CanvasView
                     }
                     else
                     {
-                        using var grip = new SKPath();
-                        if (surface == Composa.Model.MockupSurfaceKind.LinkedPlanes)
-                            grip.AddPoly([new(point.X, point.Y - 7), new(point.X + 7, point.Y), new(point.X, point.Y + 7), new(point.X - 7, point.Y)], true);
-                        else grip.AddCircle(point.X, point.Y, 6);
-                        canvas.DrawPath(grip, fill);
+                        canvas.DrawRect(frame, fill);
                         stroke.Color = i == selected ? SKColors.White : new SKColor(255, 203, 115);
-                        canvas.DrawPath(grip, stroke);
+                        canvas.DrawRect(frame, stroke);
                     }
                 }
             }
