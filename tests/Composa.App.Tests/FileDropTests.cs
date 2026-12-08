@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -81,6 +82,60 @@ public class FileDropTests
             Assert.Equal(3, original.Document.Layers.Count);
             original.Undo(); original.Undo(); Assert.Single(original.Document.Layers); Assert.False(original.IsModified);
         });
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dropping_glb_on_canvas_or_tab_opens_model_placement(bool onTab)
+    {
+        await WithImages(async (window, original, _) =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"composa-drop-{Guid.NewGuid():N}.GLB");
+            WriteTriangleGlb(path);
+            try
+            {
+                Control target = onTab
+                    ? window.GetVisualDescendants().OfType<Border>().Single(b => ReferenceEquals(b.Tag, original))
+                    : window.Canvas;
+                var point = onTab ? new Point(12, 8) : new Point(150, 150);
+                using var data = Files(window, [path]);
+                AcceptsFiles(target, data, point);
+                target.RaiseEvent(new DragEventArgs(DragDrop.DropEvent, data, target, point, KeyModifiers.None)
+                    { DragEffects = DragDropEffects.Copy });
+                Button? cancel = null;
+                await WaitFor(() => (cancel = window.GetVisualDescendants().OfType<Button>()
+                    .FirstOrDefault(button => button.Name == "SceneModelCancel")) != null);
+                cancel!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Same(original, window.Session);
+                Assert.Single(original.Document.Layers);
+                Assert.False(original.IsModified);
+            }
+            finally { TempFiles.Delete(path); }
+        });
+    }
+
+    private static void WriteTriangleGlb(string path)
+    {
+        const string json = """
+            {"asset":{"version":"2.0"},"buffers":[{"byteLength":36}],
+             "bufferViews":[{"buffer":0,"byteLength":36}],
+             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+             "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+             "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}
+            """;
+        var padded = json.PadRight((json.Length + 3) & ~3);
+        var metadata = System.Text.Encoding.UTF8.GetBytes(padded);
+        using var writer = new BinaryWriter(File.Create(path));
+        writer.Write(0x46546c67u); // glTF magic
+        writer.Write(2);
+        writer.Write(28 + metadata.Length + 36);
+        writer.Write(metadata.Length);
+        writer.Write(0x4e4f534au); // JSON chunk
+        writer.Write(metadata);
+        writer.Write(36);
+        writer.Write(0x004e4942u); // BIN chunk
+        foreach (var coordinate in new[] { 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f }) writer.Write(coordinate);
     }
 
     [AvaloniaFact]

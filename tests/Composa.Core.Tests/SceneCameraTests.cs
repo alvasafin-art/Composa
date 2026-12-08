@@ -75,8 +75,10 @@ public sealed class SceneCameraTests
         Assert.Equal(expected, SceneCameraProjection.ExcessiveStretch(1, 0, 0, 1, x, 0, 0, y, x * y, lensArea));
     }
 
-    [Fact]
-    public void Restored_view_is_pinned_and_round_trips_as_one_undoable_edit()
+    [Theory]
+    [InlineData(SKColorType.Rgba8888)]
+    [InlineData(SKColorType.Bgra8888)]
+    public void Restored_view_is_pinned_and_round_trips_as_one_undoable_edit(SKColorType colorType)
     {
         const int width = 64, height = 48;
         var owner = EditorSession.NewCanvas(width, height, SKColors.White);
@@ -84,13 +86,15 @@ public sealed class SceneCameraTests
         var draft = new SceneCameraDraft(owner);
         Assert.True(draft.Adopt(Flat(width, height, 48, 4), null, null));
         draft.SetPose(SceneCameraTarget.Scene, new SceneCameraPose { Yaw = 17, X = .1f });
-        var restored = Pixels.NewWorkingColor(width, height, owner.Document.WorkingDepth, owner.Document.Profile);
+        var restored = new SKBitmap(Pixels.WorkingInfo(width, height, owner.Document.WorkingDepth, owner.Document.Profile).WithColorType(colorType));
         restored.Erase(SKColors.CornflowerBlue);
         var history = owner.History.Count;
         Assert.True(draft.Commit(restored));
         Assert.Equal(history + 1, owner.History.Count);
         Assert.NotNull(owner.Document.Find(sourceLayer));
         Assert.True(owner.ActiveLayer!.IsCameraRestoration);
+        Assert.Equal(1f, owner.ActiveLayer.HitCoverage(new(10, 10)));
+        Assert.Equal(SKColorType.Rgba8888, owner.ActiveLayer.Pixels!.ColorType);
         using var visible = owner.Flatten();
         Assert.Equal(SKColors.CornflowerBlue, visible.GetPixel(0, 0));
         Assert.Equal(SKColors.CornflowerBlue, visible.GetPixel(width - 1, height - 1));

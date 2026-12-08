@@ -141,9 +141,12 @@ public sealed class SceneCameraDraft
         candidate.SceneCamera = effect;
         if (restored != null && (restored.Width != source.Width || restored.Height != source.Height))
             throw new ArgumentException("The restored frame must match the document dimensions.", nameof(restored));
-        var restoredPixels = restored == null ? 0 : (long)restored.Width * restored.Height;
+        var depth = restored == null ? ColorDepth.Eight : Pixels.DepthOf(restored);
+        var restoredPixels = restored == null ? 0 : (long)restored.Width * restored.Height * (depth == ColorDepth.Sixteen ? 4 : 1);
         if (candidate.RasterPixels() + restoredPixels > DocumentLimits.DocumentPixelBudget)
             throw new InvalidOperationException("The camera selection, fill or restored frame would exceed the project pixel budget.");
+        if (restored != null && (restored.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || restored.AlphaType != SKAlphaType.Premul))
+            restored = Pixels.ConvertWorking(restored, depth, Pixels.ProfileOf(restored));
         Parent.Apply(restored == null ? "Change Viewpoint" : "Restore Viewpoint with AI", () =>
         {
             var document = Parent.Document;

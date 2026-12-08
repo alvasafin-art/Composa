@@ -271,8 +271,7 @@ public sealed partial class MainWindow
             if (UsesPanorama(effect.Settings) && (restored.Width != effect.Width || restored.Height != effect.Height))
             {
                 using var generated = restored;
-                restored = generated.Resize(new SKImageInfo(effect.Width, effect.Height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
-                    ?? throw new InvalidOperationException("Could not fit the Panorama frame to the document.");
+                restored = EditorSession.Resample(generated, effect.Width, effect.Height);
             }
             camera.RestoredFrame = restored;
             camera.RestoredEffect = effect;
