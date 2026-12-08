@@ -2,6 +2,7 @@ using Composa.Editing;
 using Composa.Model;
 using SkiaSharp;
 using static Composa.Model.MockupSurfaceDetails;
+using Composa.Vision;
 
 namespace Composa.Rendering;
 
@@ -130,16 +131,16 @@ internal sealed class MockupSurfaceMapping
     }
 
     public WarpedPixels RenderLit(SKBitmap texture, SKRectI canvasBounds, bool interactive, MockupIllumination? illumination,
-        SKMatrix photoPlacement, double strength)
+        SKMatrix photoPlacement, double strength, double textureStrength = 0, MockupMasking? masking = null, MoGeMap? geometry = null)
     {
         var mapped = Render(texture, canvasBounds, interactive);
-        if (illumination == null || strength <= 0) return mapped;
+        if (illumination == null || strength <= 0 && textureStrength <= 0 && masking?.Active != true) return mapped;
         try
         {
             var bounds = mapped.Bounds;
             var placement = SKMatrix.CreateScale(bounds.Width, bounds.Height)
                 .PostConcat(SKMatrix.CreateTranslation(bounds.Left, bounds.Top));
-            var lit = illumination.Apply(mapped.Bitmap, placement, photoPlacement, strength);
+            var lit = illumination.Apply(mapped.Bitmap, placement, photoPlacement, strength, textureStrength, masking, geometry);
             if (ReferenceEquals(lit, mapped.Bitmap)) return mapped;
             mapped.Dispose();
             return new(lit, bounds);

@@ -221,6 +221,7 @@ public sealed partial class MainWindow : Window
         layers.EditBlendingRequested += layer => _ = EditBlending(layer);
         layers.EditMaskPropertiesRequested += layer => _ = EditMaskProperties(layer);
         layers.EditSmartObjectRequested += layer => OpenSmartObject(layer);
+        layers.UpscaleRequested += layer => _ = UpscaleLocal(layer);
         layers.SmartMockupRequested += (layer, fromPhoto) => StartSmartMockup(layer, fromPhoto);
         SizeChanged += (_, _) =>
         {

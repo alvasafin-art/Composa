@@ -50,6 +50,9 @@
     added along with the CHANGELOG.md section when a release is cut; see RELEASING.md.
   -->
   <releases>
+    <release version="1.3.0-preview.4.studio.17.34" date="2026-12-08" type="development">
+      <description><p>Manage built-in models in Operations, enlarge layers and images locally, and use updated depth, mockup, camera and lighting tools.</p></description>
+    </release>
     <release version="1.3.0-preview.4.studio.17.33" date="2026-12-05" type="development">
       <description><p>Recover missing Windows incremental update baselines and install Linux GPU runtimes for local models.</p></description>
     </release>

@@ -194,6 +194,13 @@ public sealed partial class MainWindow
             else body.Children.Add(Ui.Label(Locale.T("Channel"), Palette.Secondary));
             return;
         }
+        if (CanStartSmartMockup && (SmartMockupDraft.CanReceive(layer) || SmartMockupDraft.CanUseArtwork(layer) || layer.SmartMockup != null))
+        {
+            var action = Flat(layer.SmartMockup == null ? "Smart Mockup…" : "Edit Smart Mockup…",
+                () => { if (CurrentLayer() is { } live) StartSmartMockup(live); });
+            action.Name = "LayerSmartMockup";
+            body.Children.Add(action);
+        }
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
         if (layer.Text != null)
@@ -238,6 +245,40 @@ public sealed partial class MainWindow
         Refresh();
         var rule = new Border { Height = 1, Background = Palette.Field, IsHitTestVisible = false };
         return Ui.Column(6, rule, button, content);
+    }
+
+    private static CheckBox PropertySwitch(string label, bool showState = false)
+    {
+        var box = new CheckBox { Content = label, MinHeight = 28, HorizontalAlignment = HorizontalAlignment.Stretch };
+        box.Template = new FuncControlTemplate<CheckBox>((toggle, _) =>
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions(showState ? "Auto,22" : "22,*"), ColumnSpacing = 8,
+                Background = Avalonia.Media.Brushes.Transparent };
+            var caption = Ui.Label(Locale.T(label), size: 12);
+            caption.VerticalAlignment = VerticalAlignment.Center;
+            caption.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+            AddAt(row, caption, showState ? 0 : 1);
+            var thumb = new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(5) };
+            var track = new Border { Height = 13, CornerRadius = new CornerRadius(7), Padding = new Thickness(2),
+                VerticalAlignment = VerticalAlignment.Center, Child = thumb };
+            AddAt(row, track, showState ? 1 : 0);
+            void Draw()
+            {
+                bool on = toggle.IsChecked == true;
+                if (showState) caption.Text = Locale.T(on ? "On" : "Off");
+                track.Background = on ? Palette.Active : Palette.Edge;
+                thumb.Background = on ? Palette.OnActive : Palette.Secondary;
+                thumb.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+                row.Opacity = toggle.IsEnabled ? 1 : .48;
+            }
+            Draw();
+            toggle.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == CheckBox.IsCheckedProperty || e.Property == IsEnabledProperty) Draw();
+            };
+            return row;
+        });
+        return box;
     }
 
     private void BuildTypography(StackPanel body, EditorSession s)
@@ -306,34 +347,7 @@ public sealed partial class MainWindow
 
         Control Flag(string label, string tip, Func<Typography, bool> get, Func<Typography, bool, Typography> set)
         {
-            var box = new CheckBox { Content = label, MinHeight = 28, HorizontalAlignment = HorizontalAlignment.Stretch };
-            box.Template = new FuncControlTemplate<CheckBox>((toggle, _) =>
-            {
-                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("22,*"), ColumnSpacing = 8,
-                    Background = Avalonia.Media.Brushes.Transparent };
-                var caption = Ui.Label(Locale.T(label), size: 12);
-                caption.VerticalAlignment = VerticalAlignment.Center;
-                caption.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-                AddAt(row, caption, 1);
-                var thumb = new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(5) };
-                var track = new Border { Height = 13, CornerRadius = new CornerRadius(7), Padding = new Thickness(2),
-                    VerticalAlignment = VerticalAlignment.Center, Child = thumb };
-                row.Children.Add(track);
-                void Draw()
-                {
-                    bool on = toggle.IsChecked == true;
-                    track.Background = on ? Palette.Active : Palette.Edge;
-                    thumb.Background = on ? Palette.OnActive : Palette.Secondary;
-                    thumb.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-                    row.Opacity = toggle.IsEnabled ? 1 : .48;
-                }
-                Draw();
-                toggle.PropertyChanged += (_, e) =>
-                {
-                    if (e.Property == CheckBox.IsCheckedProperty || e.Property == IsEnabledProperty) Draw();
-                };
-                return row;
-            });
+            var box = PropertySwitch(label);
             Locale.Tip(box, Locale.T(tip)); AutomationProperties.SetName(box, tip); RegisterFeature(box, tip);
             box.IsCheckedChanged += (_, _) => Change(t => set(t, box.IsChecked == true), tip is "Hanging punctuation" or "Hanging list indent" or "Trim vertical font metrics", tip == "Truncate with ellipsis");
             refresh.Add(t => box.IsChecked = get(t));

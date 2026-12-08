@@ -33,6 +33,15 @@ public sealed class SmartMockupUiTests
         {
             var draft = window.StartSmartMockup(fromPhoto: true)!;
             draft.ReplaceContent(Artwork(SKColors.Gold, 193, 128));
+            var outline = window.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "MockupOutline");
+            var masking = window.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "MockupMasking");
+            var maskColor = window.GetVisualDescendants().OfType<SliderField>().Single(control => control.Name == "MockupMaskColor");
+            Assert.False(outline.IsChecked);
+            Assert.True(maskColor.IsVisible);
+            Assert.False(maskColor.IsEnabled);
+            masking.IsChecked = true;
+            Assert.True(maskColor.IsEnabled);
+            masking.IsChecked = false;
             Press(window, "MockupCylinder");
             var horizontal = draft.Current.Shape!;
             Assert.False(horizontal.CylinderBendsVertically);
@@ -148,6 +157,7 @@ public sealed class SmartMockupUiTests
             Assert.InRange(Math.Abs(center.X - (destination.X)), 0, 1);
             Assert.InRange(Math.Abs(center.Y - initial.Artwork.Matrix.MapPoint(.5f, .5f).Y), 0, 1);
 
+            window.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "MockupOutline").IsChecked = true;
             var quad = draft.Current.Artwork;
             var top = new SKPoint((quad.TopLeft.X + quad.TopRight.X) / 2, (quad.TopLeft.Y + quad.TopRight.Y) / 2);
             var rotation = At(window, top) - new Vector(0, 26);
@@ -329,6 +339,7 @@ public sealed class SmartMockupUiTests
             window.Canvas.ZoomTo(1.2);
             window.Canvas.CenterOn(new SKPoint(745, 607));
             Dispatcher.UIThread.RunJobs();
+            window.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "MockupOutline").IsChecked = true;
 
             var manual = draft.Current.Artwork;
             var top = new SKPoint((manual.TopLeft.X + manual.TopRight.X) / 2, (manual.TopLeft.Y + manual.TopRight.Y) / 2);
@@ -761,7 +772,7 @@ public sealed class SmartMockupUiTests
             Dispatcher.UIThread.RunJobs();
             return;
         }
-        if (id == "MockupLinkedDraft")
+        if (id is "MockupLinkedDraft" or "MockupFaces" or "MockupCylinder" or "MockupFabric")
         {
             var compare = window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == "MockupBefore");
             var menu = (MenuFlyout)compare.ContextFlyout!;

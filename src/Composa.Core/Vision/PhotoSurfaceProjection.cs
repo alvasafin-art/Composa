@@ -123,7 +123,7 @@ internal sealed partial class PhotoSurfaceProjection(MoGeMap map, SKMatrix photo
         PhotoSurfaceMesh? ProjectRound(RoundSurface surface)
         {
             var ratio = previous?.ReferenceDepthRatio ?? 0;
-            var initialSpan = previous == null && map.ModelSha256 == PanoramaExperiment.ModelSha256 ? imageWidth : 0;
+            var initialSpan = previous == null && MoGeDepth.IsMoGe3Map(map.ModelSha256) ? imageWidth : 0;
             var alongWidth = previous?.CylinderAlongArtworkWidth ?? cylinderAlongArtworkWidth;
             var result = ProjectRoundSurface(surface, documentPoint, origin.Z, width, height, manualScale, manualAngle, ratio,
                 initialSpan, alongWidth);

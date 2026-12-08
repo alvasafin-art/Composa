@@ -74,6 +74,7 @@ public sealed partial class LayersPanel : UserControl
     public event Action<Layer>? EditTextRequested;
     public event Action<Layer>? EditShapeRequested;
     public event Action<Layer>? EditSmartObjectRequested;
+    public event Action<Layer>? UpscaleRequested;
     public event Action<Layer, bool>? SmartMockupRequested;
     public event Action<Layer>? SceneModelRequested;
     public event Action<Layer, bool>? ReplaceSmartObjectRequested;
@@ -778,6 +779,7 @@ public sealed partial class LayersPanel : UserControl
         Add(several ? "Duplicate Layers" : "Duplicate Layer", () => current.DuplicateSelectedLayers());
         Add("Rename…", () => { renaming = layer.Id; Rebuild(); }, !several);
         Add(targetsMask ? "Delete Mask" : several ? "Delete Selected Layers" : "Delete Layer", () => { if (targetsMask) current.DeleteMask(layer); else current.DeleteSelectedLayers(); });
+        Add("Upscale layer…", () => UpscaleRequested?.Invoke(layer), !several && !targetsMask && current.CanUpscaleLayer(layer));
         menu.Items.Add(locks);
         Add("Tags…", () => EditTagsRequested?.Invoke(layer), !several);
         Add("Blending Options…", () => EditBlendingRequested?.Invoke(layer), !several);

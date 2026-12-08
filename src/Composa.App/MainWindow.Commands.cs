@@ -81,6 +81,7 @@ public sealed partial class MainWindow
             Item("Open…", () => _ = Open(), Key.O, ctrl, needsDocument: false),
             recentMenu = Sub("Open Recent"),
             Item("Place Images as Layers…", () => _ = PlaceImages()),
+            Item("Place 3D Model…", () => _ = PickSceneModel(), enabled: () => CanPlaceSceneModel, viewOnly: true),
             Item("Place Linked Smart Object…", () => _ = ChooseSmartObjectFile(true)),
             Item("Place Embedded Smart Object…", () => _ = ChooseSmartObjectFile(false)),
             Line(),
@@ -166,6 +167,7 @@ public sealed partial class MainWindow
             Item("Auto Levels", AutoLevels, Key.L, ctrl | shift, () => session!.CanEditPixels, unavailableReason: "Select an unlocked pixel layer or mask."),
             Line(),
             Item("Canvas Size…", () => _ = CanvasSize(), Key.C, ctrl | alt),
+            Item("Upscale image…", () => _ = UpscaleLocal(null)),
             Item("Image Size…", () => _ = ImageSize(), Key.I, ctrl | alt),
             Sub("RGB Precision",
                 Item("8 Bits/Channel", () => session!.ChangeColorDepth(ColorDepth.Eight)),
@@ -184,7 +186,7 @@ public sealed partial class MainWindow
         Top("F_ilter", new object[] {
             Item("Focus Blur by Depth…", () => StartSceneDepth(SceneDepthKind.FocusBlur), enabled: () => CanStartDepth(SceneDepthKind.FocusBlur), viewOnly: true),
             Item("Distance Fog…", () => StartSceneDepth(SceneDepthKind.Fog), enabled: () => CanStartDepth(SceneDepthKind.Fog), viewOnly: true),
-            Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight), enabled: () => CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),
+            Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight, newLight: true), enabled: () => CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),
             Line(), Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify), Line(), Sub("Add Smart Filter", Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = SmartFilter(kind), enabled: () => session!.CanSmartFilter, id: "Smart Filter: " + kind)).ToArray()), Line() }
             .Concat(Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = Filter(kind), enabled: () => session!.CanEditPixels, unavailableReason: "Select an unlocked pixel layer or mask."))).ToArray());
 
@@ -214,6 +216,7 @@ public sealed partial class MainWindow
             Sub("New Adjustment Layer", Enum.GetValues<AdjustmentKind>().Select(kind => (object)Item(Adjustment.Create(kind).DisplayName + "…", () => _ = NewAdjustmentLayer(kind), id: "New " + Adjustment.Create(kind).DisplayName + " Layer")).ToArray()),
             Item("Edit Adjustment…", () => _ = EditAdjustmentLayer(session!.ActiveLayer!, false), enabled: () => session!.ActiveLayer?.IsAdjustment == true),
             Line(),
+            Item("Upscale layer…", () => _ = UpscaleLocal(session!.ActiveLayer), enabled: () => session?.ActiveLayer is { } layer && session.CanUpscaleLayer(layer)),
             Item("Transform Layer", () => { canvas.ShowTransformControls = true; SelectTool(Tool.Move); canvas.TargetTransformSelection(); }, Key.T, ctrl),
             Item("Warp…", StartWarp, enabled: () => session!.CanWarp),
             Item("Edit 3D Model…", () => EditSceneModel(), enabled: () => CanOpenModel && session?.ActiveLayer?.SceneModel != null, viewOnly: true),
@@ -703,7 +706,11 @@ public sealed partial class MainWindow
     {
         foreach (var path in paths)
         {
-            try { await OpenPath(path); }
+            try
+            {
+                if (IsSceneModelPath(path)) await PlaceSceneModelPath(path);
+                else await OpenPath(path);
+            }
             catch (Exception error) { _ = Prompts.Alert(this, "Couldn't open " + Path.GetFileName(path), error.Message); }
         }
     }
@@ -797,16 +804,22 @@ public sealed partial class MainWindow
         await PlacePaths(files.Select(f => f.TryGetLocalPath()).OfType<string>(), null);
     }
 
-    /// <summary>Adds images (and Photoshop files, inside a folder each) to the current document as layers, centered on <paramref name="at"/> when given.</summary>
+    /// <summary>Adds images and Photoshop files as layers, then opens GLB files in the model placement workspace.</summary>
     public async Task PlacePaths(IEnumerable<string> paths, SKPoint? at)
     {
         if (session is not { } target) return;
-        foreach (var path in paths)
+        var placedRaster = false;
+        foreach (var path in paths.OrderBy(IsSceneModelPath))
         {
             if (session != target) return;
             try
             {
                 var name = Path.GetFileNameWithoutExtension(path);
+                if (IsSceneModelPath(path))
+                {
+                    await PlaceSceneModelPath(path);
+                    continue;
+                }
                 if (PsdImport.IsPsd(path))
                 {
                     // Into an existing document, a Photoshop file's layers arrive inside a folder named after it.
@@ -836,10 +849,11 @@ public sealed partial class MainWindow
                     if (session != target) { pixels.Dispose(); return; }
                     target.AddImageLayer(name, pixels, at);
                 }
+                placedRaster = true;
             }
             catch (Exception error) { _ = Prompts.Alert(this, "Import couldn't finish", error.Message); }
         }
-        SelectTool(Tool.Move);
+        if (placedRaster && session == target && VisibleSceneModel == null) SelectTool(Tool.Move);
     }
 
     /// <summary>

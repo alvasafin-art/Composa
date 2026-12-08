@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Composa.Editing;
 using Composa.Vision;
 
 namespace Composa.App;
@@ -13,16 +14,25 @@ internal static class BuiltInModels
 
     internal static readonly Group[] Groups =
     [
-        new("MoGe-2 ViT-S", "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.LocalModel], MoGeDepth.LegacyLocalModel),
-        new("MoGe-3 ViT-L FP16", "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.MoGe3LocalModel]),
+        new("MoGe-2 ViT-S", "Depth range masks, scene light, Smart Mockup and Viewpoint", [MoGeDepth.LocalModel], MoGeDepth.LegacyLocalModel),
+        new("MoGe-3 ViT-L FP16", "Depth range masks, scene light, Smart Mockup and Viewpoint", [MoGeDepth.MoGe3LocalModel]),
+        new(MoGeDepth.MoGe3WideLocalModel.Name, "Depth range masks, Smart Mockup and Viewpoint", [MoGeDepth.MoGe3WideLocalModel]),
+        new("Depth Anything V2 Small", "Distance Fog and Focus Blur by Depth", [RelativeSceneDepth.Model]),
+        new("Metric3Dv2 ViT-Small", "Scene Light · compact ONNX normals", SceneLightModels.Files(SceneLightNormalModel.Metric3D)),
+        new("Marigold v1.1 W4A16", "Scene Light · 4-bit UNet and FP16 VAE", SceneLightModels.Files(SceneLightNormalModel.MarigoldW4A16)),
+        new("Marigold v1.1 INT8", "Scene Light · 8-bit UNet and FP16 VAE", SceneLightModels.Files(SceneLightNormalModel.MarigoldInt8)),
         new("EfficientSAM S", "Object selection", [PromptModels.EfficientSamS.Encoder, PromptModels.EfficientSamS.Decoder]),
         new("ViTMatte", "Refine selection and remove backgrounds", [RefinementModels.VitMatte]),
         new("EfficientSAM Ti", "Object selection and depth edges", [PromptModels.EfficientSamTi.Encoder, PromptModels.EfficientSamTi.Decoder]),
         new("U²-Net lite", "Subject selection and depth edges", [SubjectModels.U2NetP]),
+        new("4x NMKD Siax 200k", "Upscale", [SiaxUpscaler.Model]),
         new("MODNet", "Person selection", [SubjectModels.ModNet])
     ];
 
-    internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files).Append(MoGeDepth.LegacyLocalModel);
+    internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files).Distinct()
+        .Append(MoGeDepth.LegacyLocalModel).Append(MockupPreparation.IntrinsicsModel);
+    internal static string RemovalMarker(OnnxModel model) => Path.Combine(OnnxModels.Directory, model.Sha256 + ".removed");
+    private static IEnumerable<OnnxModel> Migratable => Files.Where(file => !File.Exists(RemovalMarker(file)));
     internal static Task Migration { get; private set; } = Task.CompletedTask;
 
     internal static void Initialize()
@@ -37,7 +47,7 @@ internal static class BuiltInModels
         {
             try
             {
-                await LocalModelStore.ImportAsync(Files, [Path.Combine(current, "models"), installed], baselines, CancellationToken.None);
+                await LocalModelStore.ImportAsync(Migratable, [Path.Combine(current, "models"), installed], baselines, CancellationToken.None);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -69,7 +79,7 @@ internal static class BuiltInModels
             {
                 if (!File.Exists(Path.Combine(backup, "sq.version"))) continue;
                 var models = Path.Combine(backup, "models");
-                foreach (var model in Files)
+                foreach (var model in Migratable)
                 {
                     time.Token.ThrowIfCancellationRequested();
                     var source = Path.Combine(models, model.File);

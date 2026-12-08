@@ -21,6 +21,8 @@ public sealed class Settings
     public AI.WorkflowPreferences Workflows { get; set; } = new();
     public string? SceneCameraRepairModelKey { get; set; }
     public MoGeVersion DepthModel { get; set; }
+    public SceneLightNormalModel SceneLightModel { get; set; }
+    public bool AcceptedMarigoldTerms { get; set; }
     public string? PanoramaPythonPath { get; set; }
     public string? PanoramaComfyRoot { get; set; }
     public bool RememberAiPrompts { get; set; } = true;
@@ -311,6 +313,7 @@ public sealed class Settings
         var value = JsonSerializer.Deserialize<Settings>(json, PreferencesJson) ?? new Settings();
         if (value.Language is not ("en" or "ru")) value.Language = "en";
         if (!Enum.IsDefined(value.DepthModel)) value.DepthModel = MoGeVersion.MoGe2;
+        if (!Enum.IsDefined(value.SceneLightModel)) value.SceneLightModel = SceneLightNormalModel.Metric3D;
         value.ImageOperationApiModels ??= [];
         value.ImageApiCatalogs ??= [];
         value.ImageApiGenerationOnly ??= [];

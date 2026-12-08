@@ -32,12 +32,12 @@ internal sealed class RgbGuidedDepth
                 var i = y * columns + x;
                 anchors[i] = PlateColor(colors, width, height, columns, rows, x, y);
                 var z = depths[i];
-                if (!Valid(z)) continue;
+                var valid = Valid(z);
                 for (var row = Math.Max(0, y - Radius); row <= Math.Min(rows - 1, y + Radius) && !edges[i]; row++)
                     for (var column = Math.Max(0, x - Radius); column <= Math.Min(columns - 1, x + Radius); column++)
                     {
                         var other = depths[row * columns + column];
-                        if (!Valid(other) || MathF.Abs(other - z) > .10f * MathF.Min(other, z))
+                        if (Valid(other) != valid || valid && MathF.Abs(other - z) > .10f * MathF.Min(other, z))
                         {
                             edges[i] = true;
                             break;
@@ -56,25 +56,28 @@ internal sealed class RgbGuidedDepth
         var x = Math.Clamp((int)(sx + .5f), 0, columns - 1);
         var y = Math.Clamp((int)(sy + .5f), 0, rows - 1);
         var center = y * columns + x;
-        var original = SceneCameraProjection.SampleDepth(map, u, v);
-        if (!edges[center] || !Valid(depths[center])) return original;
+        var sampled = SceneCameraProjection.SampleDepth(map, u, v);
+        var original = Valid(sampled) ? sampled : 0;
+        if (!edges[center]) return original;
         var pixel = colors.Read(Math.Clamp((int)(u * width), 0, width - 1), Math.Clamp((int)(v * height), 0, height - 1));
         if (pixel.A < .5f) return original;
         var color = Rgb(pixel);
         var closest = float.PositiveInfinity;
-        var matchingDepth = depths[center];
+        var matchingDepth = original;
         for (var row = Math.Max(0, y - Radius); row <= Math.Min(rows - 1, y + Radius); row++)
         for (var column = Math.Max(0, x - Radius); column <= Math.Min(columns - 1, x + Radius); column++)
         {
             var i = row * columns + column;
-            if (!Valid(depths[i])) continue;
+            var candidate = depths[i];
+            // A sky-coloured pixel can select the missing-depth side of an edge.
+            if (!Valid(candidate) && candidate != 0 && !float.IsPositiveInfinity(candidate)) continue;
             var dx = sx - column;
             var dy = sy - row;
             // Minimize the negative log of the joint bilateral weight.
             var distance = Vector3.DistanceSquared(anchors[i], color) + .008f * (dx * dx + dy * dy);
             if (distance >= closest) continue;
             closest = distance;
-            matchingDepth = depths[i];
+            matchingDepth = Valid(candidate) ? candidate : 0;
         }
         return matchingDepth;
     }

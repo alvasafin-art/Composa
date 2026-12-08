@@ -21,6 +21,7 @@ public sealed partial class MainWindow
         public CancellationTokenSource? Analysis { get; set; }
         public string? Status { get; set; }
         public MockupTool Tool { get; set; }
+        public bool Outline { get; set; }
         public bool Before { get; set; }
         public float Radius { get; set; } = 22;
         public long RenderOrder;
@@ -106,13 +107,17 @@ public sealed partial class MainWindow
     private void RefreshSmartMockupPresentation()
     {
         var state = VisibleMockup;
-        canvas.ShowSmartMockup(state?.Draft, state?.Tool ?? MockupTool.Corners, state?.Before ?? false, state?.Radius ?? 22, state?.Analysis != null);
+        ShowSmartMockupCanvas(state);
         layers.IsEnabled = state == null;
         history.IsEnabled = state == null;
         FitSmartMockupDock();
         if (state == null) session?.ShowMockupViewport(null);
         else RepaintSmartMockup(state);
     }
+
+    private void ShowSmartMockupCanvas(MockupWorkspace? state) =>
+        canvas.ShowSmartMockup(state?.Draft, state?.Tool ?? MockupTool.Corners, state?.Before ?? false,
+            state?.Radius ?? 22, state?.Analysis != null, state?.Outline ?? false);
 
     private void FitSmartMockupDock()
     {
@@ -293,10 +298,13 @@ public sealed partial class MainWindow
         if (!refreshCoverage) state.Tool = fitSurface ? MockupTool.PhotoSurface : MockupTool.Corners;
         state.Status = "Analyzing the photo on this device…";
         RefreshSmartMockupPresentation();
+        MockupPreparationWindow? preparation = fitSurface && !refreshCoverage && IsVisible ? new(cancellation.Cancel) : null;
+        if (preparation != null) _ = preparation.ShowDialog(this);
         try
         {
             await Task.Yield();
             cancellation.Token.ThrowIfCancellationRequested();
+            preparation?.CompleteStage(1);
             var savedMap = refreshCoverage && start.Geometry is { SourceSha256.Length: 64 } candidate &&
                 await Task.Run(() => SmartMockupDraft.PhotoMapMatches(photo, candidate), cancellation.Token) ? candidate : null;
             var maps = savedMap ?? await MockupDepthAnalyzer.Analyze(photo, cancellation.Token);
@@ -304,6 +312,15 @@ public sealed partial class MainWindow
                 state.Draft.Current.Receiver != receiver.Id) return false;
             if (fitSurface)
             {
+                if (!refreshCoverage)
+                {
+                    if (preparation != null)
+                        preparation.ShowGeometry(await Task.Run(() => MockupPreparation.PrepareGeometry(maps), cancellation.Token));
+                    var material = await Task.Run(() => MockupPreparation.PrepareMaterial(photo, cancellation.Token), cancellation.Token);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    preparation?.ShowMaterial(material);
+                    preparation?.CompleteStage(2);
+                }
                 var fitted = await Task.Run(() => refreshCoverage
                     ? state.Draft.ProposePhotoCoverage(start, maps, photo, photoToDocument)
                     : state.Draft.ProposePhotoSurface(start, maps, photo, photoToDocument, point), cancellation.Token);
@@ -319,6 +336,11 @@ public sealed partial class MainWindow
                     : "Surface fitted.";
                 state.Tool = MockupTool.Corners;
                 RefreshSmartMockupPresentation();
+                if (preparation?.IsVisible == true)
+                {
+                    preparation.SetReady();
+                    await Task.Delay(650, cancellation.Token);
+                }
                 return true;
             }
             var suggested = await Task.Run(() => maps.Suggest(normalized, cancellation.Token), cancellation.Token);
@@ -348,6 +370,7 @@ public sealed partial class MainWindow
         }
         finally
         {
+            preparation?.Dismiss();
             if (state.Analysis == cancellation) state.Analysis = null;
             if (VisibleMockup == state)
             {
@@ -457,22 +480,42 @@ public sealed partial class MainWindow
         if (receivers.Items.Count > 1) more.Items.Add(receivers);
         before.ContextFlyout = more;
 
-        var modes = new Grid { ColumnDefinitions = new ColumnDefinitions("35,65,43,62,*"), ColumnSpacing = 3 };
+        var modes = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 3 };
         var choices = new (MockupSurfaceKind Kind, string Title, string Name)[]
         {
-            (MockupSurfaceKind.PhotoSurface, "Auto", "MockupFitPhotoSurface"),
-            (MockupSurfaceKind.Flat, "Plane", "MockupPlane"),
+            (MockupSurfaceKind.Flat, "Flat", "MockupPlane"),
+            (MockupSurfaceKind.Flat, "Tilt", "MockupTilt"),
+            (MockupSurfaceKind.PhotoSurface, "Warp", "MockupFitPhotoSurface"),
             (MockupSurfaceKind.LinkedPlanes, "Faces", "MockupFaces"),
             (MockupSurfaceKind.Cylinder, "Cylinder", "MockupCylinder"),
             (MockupSurfaceKind.Fabric, "Fabric", "MockupFabric")
         };
-        var buttons = choices.Select((choice, index) =>
+        void ChooseMode((MockupSurfaceKind Kind, string Title, string Name) choice)
         {
-            var button = SceneButton(choice.Title, () =>
+            if (choice.Name == "MockupTilt") { SetMockupTool(state, MockupTool.Plane); return; }
+            if (choice.Kind == MockupSurfaceKind.PhotoSurface)
             {
-                if (choice.Kind != MockupSurfaceKind.PhotoSurface) draft.ChooseSurface(choice.Kind);
-                SetMockupTool(state, choice.Kind == MockupSurfaceKind.PhotoSurface ? MockupTool.PhotoSurface : MockupTool.Corners);
-            }, choice.Name);
+                if (MockupDepthAnalyzer.IsAvailable || draft.Current.Shape?.Photo != null)
+                    SetMockupTool(state, MockupTool.PhotoSurface);
+                else
+                {
+                    draft.ChooseSurface(MockupSurfaceKind.Fabric);
+                    SetMockupTool(state, MockupTool.Corners);
+                }
+                return;
+            }
+            draft.ChooseSurface(choice.Kind);
+            SetMockupTool(state, MockupTool.Corners);
+        }
+        foreach (var choice in choices.Skip(3))
+        {
+            var item = new MenuItem { Header = Locale.T(choice.Title), Name = choice.Name };
+            item.Click += (_, _) => ChooseMode(choice);
+            more.Items.Add(item);
+        }
+        var buttons = choices.Take(3).Select((choice, index) =>
+        {
+            var button = SceneButton(choice.Title, () => ChooseMode(choice), choice.Name);
             button.FontSize = 10;
             button.Padding = new Thickness(5, 0);
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -480,6 +523,29 @@ public sealed partial class MainWindow
             modes.Children.Add(button);
             return button;
         }).ToArray();
+        Control ChoiceRow(string label, Control content)
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("87,*"), ColumnSpacing = 6 };
+            AddAt(row, Ui.Label(Locale.T(label), Palette.Secondary, 11), 0);
+            AddAt(row, content, 1);
+            return row;
+        }
+        var originalColor = SceneButton("Original", () =>
+        {
+            if (draft.SetInkColor(null)) RepaintSmartMockup(state);
+        }, "MockupOriginalColor");
+        var foregroundColor = SceneButton("Foreground", () =>
+        {
+            if (draft.SetInkColor((uint)draft.Parent.Foreground)) RepaintSmartMockup(state);
+        }, "MockupForegroundColor");
+        var fixedScreen = SceneButton("Fixed", () =>
+        {
+            if (draft.SetFixedScreenSize(true)) RepaintSmartMockup(state);
+        }, "MockupFixedSize");
+        var distanceScaled = SceneButton("By depth", () =>
+        {
+            if (draft.SetFixedScreenSize(false)) RepaintSmartMockup(state);
+        }, "MockupDistanceScaled");
 
         SliderField Parameter(string label, string id, double value, double min, double max, string unit, Func<float, bool, bool> change)
         {
@@ -528,6 +594,9 @@ public sealed partial class MainWindow
         var rim = Parameter("Rim curve", "MockupCylinderRim", 0, -rimLimit, rimLimit, "%",
             (n, keep) => Geometry(s => s.WithRim(draft.Current.Artwork, n / 100), keep));
         var light = Parameter("Shading", "MockupLighting", 0, 0, 100, "%", (n, keep) => draft.SetLighting(n / 100, keep));
+        var texture = Parameter("Surface texture", "MockupSurfaceTexture", 0, 0, 100, "%",
+            (n, keep) => draft.SetSurfaceTexture(n / 100, keep));
+        var opacity = Parameter("Opacity", "MockupOpacity", 100, 0, 100, "%", (n, keep) => draft.SetOpacity(n / 100, keep));
         var message = Ui.Label("", Palette.Secondary, 11);
         message.Name = "MockupAnalysisStatus";
         message.TextWrapping = TextWrapping.Wrap;
@@ -543,11 +612,45 @@ public sealed partial class MainWindow
             draft.Reset();
             state.Tool = MockupTool.Corners;
             state.Before = false;
+            state.Outline = false;
             state.Status = null;
             RefreshSmartMockupPresentation();
         });
-        body.Children.AddRange([SceneHeading("Smart Mockup panel", before, reset), SceneSection("Surface"), modes, choose, message, progress,
-            size, angle, join, bend, arc, rim, light, footer]);
+        var outline = PropertySwitch("Outline");
+        outline.Name = "MockupOutline";
+        outline.IsCheckedChanged += (_, _) =>
+        {
+            if (syncing) return;
+            state.Outline = outline.IsChecked == true;
+            ShowSmartMockupCanvas(state);
+        };
+        MockupMasking Mask() => draft.Current.Masking ?? new(false);
+        var masking = PropertySwitch("Masking", showState: true);
+        masking.Name = "MockupMasking";
+        masking.IsCheckedChanged += (_, _) =>
+        {
+            if (!syncing && draft.SetMasking(Mask() with { Enabled = masking.IsChecked == true }))
+                RepaintSmartMockup(state);
+        };
+        var maskColor = Parameter("Color", "MockupMaskColor", 0, 0, 100, "", (n, keep) => draft.SetMasking(Mask() with { Color = n / 100 }, keep));
+        var maskDistance = Parameter("Distance", "MockupMaskDistance", 0, 0, 100, "", (n, keep) => draft.SetMasking(Mask() with { Distance = n / 100 }, keep));
+        var maskOrientation = Parameter("Orientation", "MockupMaskOrientation", 0, 0, 100, "", (n, keep) => draft.SetMasking(Mask() with { Orientation = n / 100 }, keep));
+        var maskHeader = SceneHeading("Masking");
+        var maskRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 5, 0, 0) };
+        AddAt(maskRow, maskHeader, 0);
+        AddAt(maskRow, masking, 1);
+        foreach (var (label, tool) in new[] { ("Hide with brush", MockupTool.Hide), ("Restore with brush", MockupTool.Reveal) })
+        {
+            var item = new MenuItem { Header = Locale.T(label) };
+            item.Click += (_, _) => SetMockupTool(state, tool);
+            more.Items.Add(item);
+        }
+        var preview = new MockupArtworkPreview { Name = "MockupArtworkPreview" };
+        body.Children.AddRange([SceneHeading("Smart Mockup panel", before, reset), preview, outline, choose, message, progress,
+            size, angle, opacity, light, texture,
+            ChoiceRow("Color", ScenePair(originalColor, foregroundColor, "*,*")), ChoiceRow("Shape", modes),
+            ChoiceRow("Sizing", ScenePair(fixedScreen, distanceScaled, "*,*")),
+            join, bend, arc, rim, maskRow, maskColor, maskDistance, maskOrientation, footer]);
 
         syncMockupProperties = () =>
         {
@@ -555,8 +658,13 @@ public sealed partial class MainWindow
             var shape = draft.Current.Shape;
             var manual = state.Tool != MockupTool.PhotoSurface && draft.SurfaceKind != MockupSurfaceKind.PhotoSurface;
             var surface = manual ? draft.SurfaceKind : MockupSurfaceKind.PhotoSurface;
-            for (var index = 0; index < buttons.Length; index++) SelectSceneButton(buttons[index], choices[index].Kind == surface);
-            Locale.Tip(buttons[0], DepthModelProblem ?? "Auto");
+            SelectSceneButton(buttons[0], surface == MockupSurfaceKind.Flat && state.Tool != MockupTool.Plane);
+            SelectSceneButton(buttons[1], state.Tool == MockupTool.Plane);
+            SelectSceneButton(buttons[2], surface is MockupSurfaceKind.PhotoSurface or MockupSurfaceKind.Fabric);
+            SelectSceneButton(originalColor, draft.Current.InkColor == null);
+            SelectSceneButton(foregroundColor, draft.Current.InkColor != null);
+            SelectSceneButton(fixedScreen, draft.Current.FixedScreenSize);
+            SelectSceneButton(distanceScaled, !draft.Current.FixedScreenSize);
             choose.IsVisible = draft.Current.Content == null;
             size.IsEnabled = angle.IsEnabled = !(!manual && shape?.Photo == null) && draft.Current.Content != null;
             size.Value = (shape?.Photo?.ManualScale ?? draft.Current.ManualScale) * 100;
@@ -575,6 +683,17 @@ public sealed partial class MainWindow
                 rim.Value = shape.Rim * 100;
             }
             light.Value = draft.Current.Light * 100;
+            texture.Value = draft.Current.SurfaceTexture * 100;
+            opacity.Value = draft.Current.Opacity * 100;
+            outline.IsChecked = state.Outline;
+            var mask = Mask();
+            masking.IsChecked = mask.Enabled;
+            maskColor.IsEnabled = mask.Enabled;
+            maskDistance.IsEnabled = maskOrientation.IsEnabled = mask.Enabled && draft.Current.Geometry != null;
+            maskColor.Value = mask.Color * 100;
+            maskDistance.Value = mask.Distance * 100;
+            maskOrientation.Value = mask.Orientation * 100;
+            preview.Update(draft.Current.Content?.Preview, (float)angle.Value, (float)size.Value / 100);
             coverage.IsVisible = shape?.Photo is { VisibilityVersion: 0 };
             coverage.IsEnabled = state.Analysis == null && (draft.Current.Geometry != null || MockupDepthAnalyzer.IsAvailable);
             linked.IsEnabled = draft.Current.Content != null;

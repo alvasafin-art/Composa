@@ -183,6 +183,18 @@ internal static class StudioSettingsLayout
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = control
     };
 
+    internal static Border OperationRow(Control content, Action open, bool expanded = false, bool enabled = true, string? name = null)
+    {
+        var row = RowButton(content, open);
+        row.Name = name;
+        row.IsEnabled = enabled;
+        if (!enabled) row.Resources["ButtonBackgroundDisabled"] = Avalonia.Media.Brushes.Transparent;
+        row.Padding = new Thickness(15, 8);
+        row.CornerRadius = new CornerRadius(0);
+        return new Border { Child = row, Background = expanded ? Palette.PanelRaised : null,
+            BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0) };
+    }
+
     internal static Button RowButton(Control content, Action open)
     {
         var button = new Button

@@ -55,6 +55,10 @@ fetch vitmatte_small.onnx \
   "https://huggingface.co/Xenova/vitmatte-small-composition-1k/resolve/6bc1297f6140f055a227b6d2cfe8c093281f35d2/onnx/model.onnx" \
   bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225 103885865
 
+fetch depth_anything_v2_small.onnx \
+  "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx" \
+  afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c 99060839
+
 fetch moge2_vits_normal_official.onnx \
   "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx" \
   24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0 140852051

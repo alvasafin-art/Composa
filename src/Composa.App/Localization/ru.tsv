@@ -2315,6 +2315,16 @@ Copy Depth Range Mask	Копировать маску глубины
 Paste Depth Range Mask	Вставить маску глубины
 Remove Depth Range Mask	Удалить маску глубины
 Focus Blur by Depth	Размытие по глубине
+Depth quality	Качество карты глубины
+Standard	Стандартное
+Fine	Детальное
+Fade colors	Обесцвечивание
+Highlights	Светлые блики
+Automatic fog color	Автоматический цвет тумана
+Open model settings	Открыть настройки моделей
+Install Depth Anything V2 Small in Settings → Operations → Built-in Composa operations.	Установите Depth Anything V2 Small в разделе «Настройки → Операции → Встроенные операции Composa».
+Depth range masks, scene light, Smart Mockup and Viewpoint	Маски по глубине, освещение сцены, смарт-мокапы и ракурс
+Distance Fog and Focus Blur by Depth	Дальний туман и размытие по глубине
 Focus Blur by Depth…	Размытие по глубине…
 Distance Fog	Дистанционный туман
 Distance Fog…	Дистанционный туман…
@@ -2469,6 +2479,8 @@ Drag the diamonds onto the shared edge.	Перетащите ромбы на о�
 Align the round supports with the top and bottom of the cylinder axis.	Совместите круглые опоры с верхом и низом оси цилиндра.
 Align the round supports with the folds while keeping the mesh open.	Поставьте круглые опоры на складки, избегая пересечений сетки.
 Place 3D Model…	Поместить 3D-модель…
+Open a document before placing a 3D model.	Откройте документ, прежде чем поместить 3D-модель.
+Finish the current edit before placing a 3D model.	Завершите текущее редактирование, прежде чем поместить 3D-модель.
 Edit 3D Model…	Редактировать 3D-модель…
 3D Model	3D-модель
 Place 3D Model	Поместить 3D-модель
@@ -2596,22 +2608,22 @@ ComfyUI Python executable	Исполняемый файл Python для ComfyUI
 ComfyUI runtime found.	Среда ComfyUI найдена.
 Choose the local ComfyUI folder and its Python executable.	Укажите папку локальной установки ComfyUI и её файл Python.
 Used by MoGe-3 and the Panorama Stickers camera.	Используется моделью MoGe-3 и камерой Panorama Stickers.
-Download MoGe-3 in Settings → Models → Built-in models.	Скачайте MoGe-3 в разделе «Настройки → Модели → Встроенные модели».
-Set the ComfyUI folder and its Python executable in Settings → Models → Built-in models.	Укажите папку ComfyUI и её файл Python в разделе «Настройки → Модели → Встроенные модели».
+Download MoGe-3 in Settings → Operations → Built-in Composa operations.	Скачайте MoGe-3 в разделе «Настройки → Операции → Встроенные операции Composa».
+Set the ComfyUI folder and its Python executable in Settings → Operations → Built-in Composa operations.	Укажите папку ComfyUI и её файл Python в разделе «Настройки → Операции → Встроенные операции Composa».
 The selected depth model is unavailable. Existing project maps remain editable.	Выбранная модель глубины недоступна. Карты сохранённых проектов можно редактировать.
 The selected depth model is unavailable. Adjust the four corners by hand.	Выбранная модель глубины недоступна. Установите четыре угла вручную.
 Selected · Installed	Выбрана и установлена
 Download and use	Скачать и выбрать
 Use model	Выбрать модель
-Download MoGe-2 in Settings → Models → Built-in models.	Скачайте MoGe-2 в разделе «Настройки → Модели → Встроенные модели».
+Download MoGe-2 in Settings → Operations → Built-in Composa operations.	Скачайте MoGe-2 в разделе «Настройки → Операции → Встроенные операции Composa».
 MoGe-2 needs an available ONNX Runtime.	Для MoGe-2 нужна работающая среда ONNX Runtime.
-The MoGe-3 weights failed verification. Reinstall them in Settings → Models → Built-in models.	Проверка файла MoGe-3 не прошла. Переустановите модель в разделе «Настройки → Модели → Встроенные модели».
+The MoGe-3 weights failed verification. Reinstall them in Settings → Operations → Built-in Composa operations.	Проверка файла MoGe-3 не прошла. Переустановите модель в разделе «Настройки → Операции → Встроенные операции Composa».
 Composa could not start ComfyUI’s Python. Check the Python executable in Settings.	Composa не смогла запустить Python для ComfyUI. Проверьте путь к исполняемому файлу в настройках.
 The configured Python is missing ComfyUI dependencies. Use the Python executable that starts ComfyUI.	В выбранной среде Python отсутствуют зависимости. Укажите исполняемый файл Python, которым запускается ComfyUI.
 This ComfyUI installation cannot load MoGe-3. Update ComfyUI or select a newer installation.	Эта версия ComfyUI не поддерживает MoGe-3. Обновите ComfyUI или выберите новую установку.
 MoGe-3 ran out of GPU memory. Finish other GPU jobs and try again.	Для MoGe-3 не хватило видеопамяти. Дождитесь завершения других задач на GPU и попробуйте снова.
 The local depth or camera process failed. Check the ComfyUI runtime in Settings.	Локальная обработка глубины или камеры завершилась с ошибкой. Проверьте среду ComfyUI в настройках.
-Install the local geometry runtime in Settings → Models → Built-in models.	Установите компоненты локальной геометрии в разделе «Настройки → Модели → Встроенные модели».
+Install the local geometry runtime in Settings → Operations → Built-in Composa operations.	Установите компоненты локальной геометрии в разделе «Настройки → Операции → Встроенные операции Composa».
 MoGe-3 is unavailable on this platform.	MoGe-3 недоступна на этой платформе.
 Install CPU runtime	Установить компоненты для CPU
 Install NVIDIA runtime	Установить компоненты для NVIDIA
@@ -2628,3 +2640,48 @@ The package for this installed version is missing. Restore its original installe
 There is no incremental update to this release. See the release notes for installation options.	Для этого выпуска нет инкрементального обновления. Варианты установки указаны в примечаниях к выпуску.
 Local inference uses {0}.	Локальные модели используют {0}.
 Local geometry uses CPU until GPU components are installed.	До установки компонентов для GPU геометрия рассчитывается на процессоре.
+Surface texture	Фактура поверхности
+Preparing photo	Подготовка фото
+Photo ready	Фото готово
+Uploading photo	Загрузка фото
+Separating color, light and shape	Разделение цвета, света и формы
+Building editable layers	Подготовка редактируемых слоёв
+Preparing the surface for your artwork…	Подготовка поверхности для рисунка…
+Lighting estimated locally without CRefNet-E.	Освещение оценено встроенным методом без CRefNet-E.
+Base color	Базовый цвет
+Surface normals	Нормали поверхности
+Masking	Маскирование
+Outline	Контур
+Orientation	Ориентация
+On	Вкл.
+Off	Выкл.
+Flat	Плоско
+Tilt	Наклон
+Original	Исходный
+Foreground	Передний план
+By depth	По глубине
+Edit Smart Mockup…	Редактировать смарт-мокап…
+Download MoGe-3 INT8 Wide in Settings → Operations → Built-in Composa operations.	Скачайте MoGe-3 INT8 Wide в разделе «Настройки → Операции → Встроенные операции Composa».
+External services	Через внешние сервисы
+Built-in Composa operations	Встроенные операции Composa
+Scene geometry	Геометрия сцены
+Scene lighting	Освещение сцены
+Fog and depth blur	Туман и размытие
+Depth mask edges	Края маски глубины
+Delete model?	Удалить модель?
+Delete model	Удалить модель
+{0} occupies {1:N0} MB on disk.	{0} занимает {1:N0} МБ на диске.
+Install	Установить
+High precision	Точная
+Balanced	Баланс
+Fast	Быстрая
+Upscale image	Апскейл изображения
+Upscale layer	Апскейл слоя
+Upscale image…	Апскейл изображения…
+Upscale layer…	Апскейл слоя…
+Built-in upscale	Встроенный апскейл
+Install 4x NMKD Siax 200k in Operations to use local upscale.	Установите 4x NMKD Siax 200k в настройках операций.
+Not installed	Не установлено
+Smaller download	Малый вес
+Compact model	Компактная модель
+{0:N0} MB	{0:N0} МБ

@@ -22,6 +22,11 @@ public sealed record SceneDepthControls
     public double FogStart { get; init; } = .30;
     public double Density { get; init; } = 1.45;
     public uint FogColor { get; init; } = 0xffb5c9df;
+    public bool AutoFogColor { get; init; }
+    public double FogFalloff { get; init; } = 1;
+    public double FogDesaturation { get; init; } = .30;
+    public double BlurHighlights { get; init; } = .20;
+    public double BlurHighlightThreshold { get; init; } = .75;
     public const int MaxLights = 8;
     public SceneLightControls? Light { get; init; }
     public IReadOnlyList<SceneLightControls> AdditionalLights { get; init; } = [];
@@ -51,6 +56,8 @@ public sealed record SceneDepthControls
             EdgeSmoothing = Limit(EdgeSmoothing, DefaultEdgeSmoothing),
             Focus = Limit(Focus, .3), FocusRange = Limit(FocusRange, .1),
             Radius = Limit(Radius, 22, 0, 96), FogStart = Limit(FogStart, .3), Density = Limit(Density, 1.45, 0, 5),
+            FogFalloff = Limit(FogFalloff, 1, .3, 3), FogDesaturation = Limit(FogDesaturation, .3),
+            BlurHighlights = Limit(BlurHighlights, .2), BlurHighlightThreshold = Limit(BlurHighlightThreshold, .75, .5),
             FogColor = FogColor | 0xff000000, Light = Light?.Validated(),
             AdditionalLights = Light == null || lights.Length == 0 ? [] :
                 AdditionalLights != null && lights.SequenceEqual(AdditionalLights) ? AdditionalLights : lights
@@ -71,7 +78,8 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
 {
     [JsonIgnore] internal bool InteractiveLight { get; init; }
     [JsonIgnore] public SceneDepthCoverage? Coverage { get; init; }
-    public double SamplingMargin => Kind == SceneDepthKind.FocusBlur ? Math.Clamp(Controls.Radius, 0, 96) + 2 : 0;
+    public double SamplingMargin => Kind == SceneDepthKind.FocusBlur ? Math.Clamp(Controls.Radius, 0, 96) + 2 :
+        Kind == SceneDepthKind.SceneLight && Controls.Light is { Directional: true, SurfaceTexture: > 0 } ? 4 : 0;
     public string Label => Kind switch
     {
         SceneDepthKind.RangeMask => "Depth Range Mask",
@@ -83,7 +91,7 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
     public static SceneDepthEffect Capture(SceneDepthKind kind, SceneDepthControls controls, MoGeMap map,
         Guid? source, int sourceWidth, int sourceHeight, int canvasWidth, int canvasHeight, int revision, SKMatrix sourceToDocument)
     {
-        var (low, high) = DepthBounds(map);
+        var (low, high) = RelativeSceneDepth.DetailOf(map).HasValue ? (1f, 2f) : DepthBounds(map);
         var matrix = SKMatrix.CreateScale((float)sourceWidth / map.Width, (float)sourceHeight / map.Height).PostConcat(sourceToDocument);
         var registration = new SceneDepthRegistration(source, sourceWidth, sourceHeight, canvasWidth, canvasHeight, revision,
             LayerTransform.FromMatrix(matrix, map.Width, map.Height), low, high);
@@ -126,7 +134,8 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
         using (var paint = new SKPaint { IsAntialias = true, Color = reveal ? SKColors.White : SKColors.Black,
             StrokeWidth = Math.Max(1, radius * 2), StrokeCap = SKStrokeCap.Round })
         {
-            if (Brush == null) canvas.Clear(SKColors.Transparent);
+            if (Brush == null) canvas.Clear(Kind == SceneDepthKind.SceneLight && Controls.Light?.Directional == true
+                ? reveal ? SKColors.Black : SKColors.White : SKColors.Transparent);
             canvas.SetMatrix(inverse);
             if (start == end) canvas.DrawCircle(start, radius, paint);
             else canvas.DrawLine(start, end, paint);
@@ -223,6 +232,8 @@ internal readonly struct SceneDepthSampler
         var map = effect.Map;
         if (pixel.X < 0 || pixel.Y < 0 || pixel.X >= map.Width || pixel.Y >= map.Height) return float.NaN;
         var px = pixel.X - .5f; var py = pixel.Y - .5f;
+        if (RelativeSceneDepth.DetailOf(map).HasValue)
+            return Math.Clamp(RelativeSceneDepth.Bilinear(map.Depth, map.Width, map.Height, px, py) - 1, 0, 1);
         var left = Math.Clamp((int)MathF.Floor(px), 0, map.Width - 1);
         var top = Math.Clamp((int)MathF.Floor(py), 0, map.Height - 1);
         var right = Math.Min(left + 1, map.Width - 1);

@@ -50,6 +50,11 @@ internal static class SceneDepthRenderer
     public static void Apply(SceneDepthEffect effect, SKBitmap backdrop, SKBitmap adjusted,
         double originX, double originY, double step, bool parallel)
     {
+        if (RelativeSceneDepth.DetailOf(effect.Map).HasValue && effect.Kind is (SceneDepthKind.Fog or SceneDepthKind.FocusBlur))
+        {
+            RelativeDepthRenderer.Apply(effect, backdrop, adjusted, originX, originY, step, parallel);
+            return;
+        }
         if (effect.Kind == SceneDepthKind.SceneLight)
         {
             SceneLightRenderer.Apply(effect, backdrop, adjusted, originX, originY, step, parallel);

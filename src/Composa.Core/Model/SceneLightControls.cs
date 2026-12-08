@@ -13,6 +13,10 @@ public sealed record SceneLightControls
     public float Area { get; init; } = .64f;
     public float Rays { get; init; }
     public uint Color { get; init; } = 0xffffe6bb;
+    public bool Directional { get; init; }
+    public SKPoint Direction { get; init; } = new(-.56f, -.40f);
+    public float Concentration { get; init; } = .26f;
+    public float SurfaceTexture { get; init; }
 
     internal SceneLightControls Validated()
     {
@@ -20,12 +24,16 @@ public sealed record SceneLightControls
             float.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
         static SKPoint Place(SKPoint point, float x, float y) =>
             new(Limit(point.X, x, -.5f, 1.5f), Limit(point.Y, y, -.5f, 1.5f));
+        var tilt = new SKPoint(Limit(Direction.X, -.56f, -1, 1), Limit(Direction.Y, -.40f, -1, 1));
+        var radius = Math.Max(1, MathF.Sqrt(tilt.X * tilt.X + tilt.Y * tilt.Y));
         return this with
         {
             Position = Place(Position, .28f, .19f), Aim = Place(Aim, .64f, .65f),
             Depth = Limit(Depth, .12f, -.35f, 1), Intensity = Limit(Intensity, .85f, 0, 4),
             Softness = Limit(Softness, .42f), Area = Limit(Area, .64f, .06f, 1.5f),
-            Rays = Limit(Rays, 0), Color = Color | 0xff000000
+            Rays = Limit(Rays, 0), Color = Color | 0xff000000,
+            Direction = new(tilt.X / radius, tilt.Y / radius),
+            Concentration = Limit(Concentration, .26f), SurfaceTexture = Limit(SurfaceTexture, 0)
         };
     }
 }

@@ -30,6 +30,13 @@ Source: https://github.com/microsoft/onnxruntime
 
 Local scene geometry uses MoGe-2 ViT-S Normal (MIT) for depth, normals and camera calibration. The export provenance and the MoGe, DINOv2 and utils3d licences are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM Ti. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
 
+Distance Fog and Focus Blur use Depth Anything V2 Small (Apache-2.0), Lihe Yang et al.; ONNX conversion by onnx-community.
+Optional model: depth_anything_v2_small.onnx, 99,060,839 bytes.
+SHA-256: afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c
+Source: https://huggingface.co/depth-anything/Depth-Anything-V2-Small
+Conversion: https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d
+License text: model-licenses/Apache-2.0.txt
+
 models/u2netp.onnx: U²-Net lite, Copyright (c) 2020 Xuebin Qin et al., Apache-2.0.
 Source: https://github.com/xuebinqin/U-2-Net
 ONNX conversion: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
@@ -78,3 +85,34 @@ Optional MoGe-3 ViT-L FP16 weights, Comfy Org and the MoGe authors, MIT.
 Source: https://huggingface.co/Comfy-Org/MoGe/tree/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2
 740,652,334 bytes. SHA-256 52ad9a13037a28fd65003cae7df056c8f903f5aed2c3a5c802be0f5c74a6a7b8.
 The weights are downloaded on demand and loaded by the local ComfyUI runtime.
+
+Optional CRefNet-E intrinsic image decomposition, Jundan Luo, Nanxuan Zhao, Wenbin Li and Christian Richardt.
+Official source and checkpoint: https://github.com/JundanLuo/CRefNet (source licence: Apache-2.0).
+Composa imports an independently exported ONNX model. CRefNet-E weights are not included with Composa.
+
+Optional Scene Light model files are installed on demand:
+
+Depth Anything V2 Small, the Depth Anything V2 authors, Apache 2.0.
+Source: https://huggingface.co/depth-anything/Depth-Anything-V2-Small
+ONNX export: https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d
+
+Metric3Dv2, Copyright (c) 2024 Wei Yin and Mu Hu, BSD 2-Clause.
+Source and full notice: https://github.com/YvanYin/Metric3D/blob/main/LICENSE
+Original ONNX Community export: https://huggingface.co/onnx-community/metric3d-vit-small
+
+Marigold Normals v1.1, ETH Zürich Photogrammetry and Remote Sensing Lab, derived from Stability AI's Stable Diffusion 2.
+Source: https://huggingface.co/prs-eth/marigold-normals-v1-1/tree/09cfdd258cb281fa006cf1afcd2284376d16687d
+The model is governed by the CreativeML Open RAIL++-M License, including the use restrictions in Section 5 and Attachment A.
+The full license accompanies the optional downloads and is also in scripts/panorama/marigold/LICENSE-Marigold.txt.
+Composa modified the UNet weights with Optimum Quanto (INT4 W4A16 or INT8 W8A16) and precomputed the empty-prompt conditioning.
+The FP16 VAE comes from the original release. Versioned modified weights and notices:
+https://github.com/alvasafin-art/Composa/releases/tag/models-marigold-normals-v1
+
+Optional MoGe-3 ViT-L Wide INT8 weights, Microsoft and the MoGe authors, MIT.
+Composa's per-output-channel INT8 conversion of the Comfy Org MoGe-3 ViT-L FP16 weights.
+Source and upstream license: https://github.com/alvasafin-art/Composa/releases/tag/models-moge3-int8-wide-v1
+373,221,394 bytes. SHA-256 3eeb74722598d9df1600631bce049010399dba96842de87a86fa77dd1d8fe37e.
+The weights are downloaded on demand and omitted from the app package.
+
+Optional 4x NMKD Siax 200k by NMKD, WTFPL. Model: https://openmodeldb.info/models/4x-NMKD-Siax-CX
+ONNX export: https://huggingface.co/notaneimu/onnx-image-models/tree/e4cafda1199bcec66a76b10025aafb655cd0ff30

@@ -39,10 +39,12 @@ public sealed partial class MainWindow
     private ModelWorkspace? VisibleSceneModel => ModelFor(session);
     private bool CanOpenModel => session is { IsEditingChannel: false } && VisibleHarmonize == null &&
         VisibleCamera == null && VisibleDepthEdit == null && VisibleMockup == null;
+    private bool CanPlaceSceneModel => CanOpenModel && VisibleSceneModel == null && !IsDragging;
+    private static bool IsSceneModelPath(string path) => Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
 
     private async Task PickSceneModel()
     {
-        if (!CanOpenModel || VisibleSceneModel != null) return;
+        if (!CanPlaceSceneModel || session is not { } owner) return;
         try
         {
             var picker = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -51,17 +53,24 @@ public sealed partial class MainWindow
                 AllowMultiple = false,
                 FileTypeFilter = [new FilePickerFileType("Binary glTF") { Patterns = ["*.glb"] }]
             });
-            if (picker.FirstOrDefault()?.TryGetLocalPath() is { } path) await ImportSceneModelFromPath(path);
+            if (session == owner && picker.FirstOrDefault()?.TryGetLocalPath() is { } path) await PlaceSceneModelPath(path);
         }
         catch (Exception error) { ShowProblem(error.Message); }
     }
 
+    private async Task PlaceSceneModelPath(string path)
+    {
+        if (session == null) throw new InvalidOperationException(Locale.T("Open a document before placing a 3D model."));
+        if (!CanPlaceSceneModel) throw new InvalidOperationException(Locale.T("Finish the current edit before placing a 3D model."));
+        await ImportSceneModelFromPath(path);
+    }
+
     internal async Task<SceneModelDraft?> ImportSceneModelFromPath(string path, bool analyze = true)
     {
-        if (!CanOpenModel || VisibleSceneModel != null || session is not { } owner) return null;
+        if (!CanPlaceSceneModel || session is not { } owner) return null;
         var revision = owner.Revision;
-        var asset = await SceneModelAsset.OpenAsync(path);
-        if (session != owner || revision != owner.Revision || !CanOpenModel || VisibleSceneModel != null) return null;
+        var asset = await Task.Run(() => SceneModelAsset.OpenAsync(path));
+        if (session != owner || revision != owner.Revision || !CanPlaceSceneModel) return null;
         return OpenSceneModel(owner, asset, Path.GetFileNameWithoutExtension(path), null, analyze);
     }
 

@@ -111,18 +111,23 @@ public sealed partial class EditorSession
                 var view = preview;
                 if (target.SmartMockup is { } mockup)
                 {
+                    var artwork = mockup.InkColor is { } ink ? SmartMockupDraft.TintArtwork(preview, ink) : preview;
+                    view = artwork;
                     var receiver = document.Find(mockup.Receiver);
-                    var lighting = mockup.Lighting > 0 && receiver?.Pixels is { } photo ? new MockupIllumination(photo, mockup.Shape?.Kind == MockupSurfaceKind.Fabric) : null;
+                    var lighting = (mockup.Lighting > 0 || mockup.SurfaceTexture > 0 || mockup.Masking?.Active == true) && receiver?.Pixels is { } photo
+                        ? new MockupIllumination(photo, Composa.Vision.MockupIntrinsics.Cached(photo)?.Light ?? mockup.LightMap) : null;
                     if (mockup is { Shape: { } shape, Artwork: { } quad })
                     {
-                        var baked = new MockupSurfaceMapping(quad, shape).RenderLit(preview, document.Bounds, interactive: false,
-                            lighting, receiver?.Matrix ?? SKMatrix.Identity, mockup.Lighting);
+                        var baked = new MockupSurfaceMapping(quad, shape).RenderLit(artwork, document.Bounds, interactive: false,
+                            lighting, receiver?.Matrix ?? SKMatrix.Identity, mockup.Lighting, mockup.SurfaceTexture, mockup.Masking, mockup.PhotoDepth);
                         view = baked.Bitmap;
                         var bounds = baked.Bounds;
                         target.Transform = new LayerTransform { X = bounds.Left, Y = bounds.Top, Width = bounds.Width, Height = bounds.Height };
                     }
                     else if (lighting != null)
-                        view = lighting.Apply(preview, target.Transform.Matrix(1, 1), receiver!.Matrix, mockup.Lighting);
+                        view = lighting.Apply(artwork, target.Transform.Matrix(1, 1), receiver!.Matrix,
+                            mockup.Lighting, mockup.SurfaceTexture, mockup.Masking, mockup.PhotoDepth);
+                    if (artwork != view && artwork != preview) artwork.Dispose();
                 }
                 target.SmartObject = replacement; target.Pixels = view;
                 if (layer.FilterSource != null) target.FilterSource = view;
