@@ -11,7 +11,7 @@ public static partial class AiDialogs
 {
     private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token, ContentControl objectRoute)
     {
-        var rows = Ui.Column(0);
+        var rows = Ui.Column(1);
         var refreshRows = new List<Action>();
         var actions = new Dictionary<BuiltInModels.Group, Control>();
         var status = Caption("");
@@ -100,11 +100,11 @@ public static partial class AiDialogs
             import.IsEnabled = !checking && current == null;
             foreach (var refresh in refreshRows) refresh();
             depthStatus.Text = Locale.T(PanoramaSetup.DepthProblem(settings.DepthModel, analyzer.Availability) ?? "");
-            depthStatus.IsVisible = depthStatus.Text.Length > 0;
+            depthStatus.IsVisible = depthStatus.Text.Length > 0 && analyzer.Availability != MoGeAvailability.WeightsMissing;
             lightStatus.Text = Locale.T(settings.SceneLightModel != SceneLightNormalModel.Metric3D && !settings.AcceptedMarigoldTerms
                 ? "Review the Marigold license and choose Download and use."
                 : SceneLightAnalysis.Problem(settings.SceneLightModel, AppPaths.Cache, PreferGpu()) ?? "");
-            lightStatus.IsVisible = lightStatus.Text.Length > 0;
+            lightStatus.IsVisible = lightStatus.Text.Length > 0 && SceneLightModels.Files(settings.SceneLightModel).All(installed.Contains);
         }
 
         async Task Scan()
@@ -244,7 +244,7 @@ public static partial class AiDialogs
                 var files = Removable();
                 if (files.Length == 0 || current != null) return;
                 var message = string.Format(Locale.T("{0} occupies {1:N0} MB on disk."), group.Name, files.Sum(file => file.Bytes) / 1e6);
-                if (!await Prompts.Confirm(owner, "Delete model?", message, "Delete") || token.IsCancellationRequested) return;
+                if (!await Prompts.Confirm(TopLevel.GetTopLevel(remove) as Window ?? owner, "Delete model?", message, "Delete") || token.IsCancellationRequested) return;
                 await Work(remove, cancel => Task.Run(() =>
                 {
                     foreach (var file in files.Intersect(Removable()))
@@ -284,7 +284,7 @@ public static partial class AiDialogs
                 MoGeVersion.MoGe3 => "High precision", _ when LightVersion(group) == SceneLightNormalModel.MarigoldW4A16 => "Smaller download", _ => ""
             };
             return group.Name + (profile.Length == 0 ? "" : " · " + Locale.T(profile))
-                + $" · {group.Files.Sum(file => file.Bytes) / 1e6:N0} MB";
+                + " · " + string.Format(Locale.T("{0:N0} MB"), group.Files.Sum(file => file.Bytes) / 1e6);
         }
         rows.Children.Add(InsetRow(Columns("1.15*,1.7*,19,13", Caption("Operation"), Caption("Model")), Palette.SettingsSidebar));
         foreach (var section in BuiltInModels.Groups.GroupBy(Operation))
@@ -302,21 +302,23 @@ public static partial class AiDialogs
             if (section.Key == "Scene geometry") fields.Children.Add(depthStatus);
             var detail = InsetRow(fields, Palette.PanelRaised);
             detail.IsVisible = false;
-            Button? header = null;
+            Border? header = null;
             void RefreshRow()
             {
                 var selected = Selected();
                 var complete = !selected.MissingFiles(installed).Any();
                 picker.IsEnabled = variants.Length > 1 && current == null && !checking;
-                header!.Content = Columns("1.15*,1.7*,19,13", Heading(section.Key, 12), Caption(selected.Name),
+                ((Button)header!.Child!).Content = Columns("1.15*,1.7*,19,13", Heading(section.Key, 12), Caption(selected.Name),
                     ConnectionLight(complete ? "Installed" : "Not installed", checking ? null : complete),
                     Chevron(detail.IsVisible ? Icons.ChevronDown : Icons.ChevronRight));
             }
-            header = RowButton(new Border(), () => { detail.IsVisible = !detail.IsVisible; RefreshRow(); });
-            if (section.Key == "Object selection") header.Name = "LocalObjectSelection";
-            header.Padding = new Thickness(15, 8);
-            header.CornerRadius = new CornerRadius(0);
-            rows.Children.Add(new Border { Child = header, BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0) });
+            header = OperationRow(new Border(), () =>
+            {
+                detail.IsVisible = !detail.IsVisible;
+                header!.Background = detail.IsVisible ? Palette.PanelRaised : null;
+                RefreshRow();
+            }, name: section.Key == "Object selection" ? "LocalObjectSelection" : "LocalModel-" + variants[0].Files[0].Id);
+            rows.Children.Add(header);
             rows.Children.Add(detail);
             refreshRows.Add(RefreshRow);
             picker.SelectionChanged += (_, _) =>
@@ -343,7 +345,7 @@ public static partial class AiDialogs
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel), cancel));
         gpuRuntime.Click += async (_, _) => await Work(gpuRuntime, cancel =>
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, true, cancel), cancel));
-        var panel = Ui.Column(9, rows, import,
+        var panel = Ui.Column(9, Card(rows, 0), import,
             runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), progress, status);
         var started = false;
         panel.AttachedToVisualTree += async (_, _) =>

@@ -79,6 +79,12 @@ public sealed class ImageOperationRoutesTests
             var dialog = Assert.Single(owner.OwnedWindows);
             Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(dialog, "image-operation-connections"));
+            var geometry = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "LocalModel-moge2-vits-normal");
+            geometry.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            geometry.BringIntoView();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Screenshots.Save(dialog, "built-in-operation-table"));
+            geometry.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             SelectRoute(AiTaskKind.GenerativeExpand, ImageGenerationRoute.DirectApi);
             SelectRoute(AiTaskKind.Upscale, ImageGenerationRoute.LocalCodex);
             SelectRoute(AiTaskKind.ObjectSelection, ImageGenerationRoute.DirectApi);

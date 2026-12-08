@@ -37,7 +37,11 @@ public sealed partial class MainWindow
             var progress = new DialogWindow("Upscale", new ProgressBar { IsIndeterminate = true, Width = 250 }, "Cancel", false);
             var shown = progress.Ask(this);
             progress.Closed += (_, _) => cancel.Cancel();
-            try { result = await Task.Run(() => SiaxUpscaler.Run(source, scale, cancel.Token), cancel.Token); }
+            try
+            {
+                result = await Task.Run(() => SiaxUpscaler.Run(source, scale, cancel.Token), cancel.Token);
+                cancel.Token.ThrowIfCancellationRequested();
+            }
             finally { if (progress.IsVisible) progress.Close(); await shown; }
             if (session != editor || editor.Revision != revision || editor.IsInteracting || IsDragging) return;
             if (target == null)

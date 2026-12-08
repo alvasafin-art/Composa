@@ -84,37 +84,36 @@ def accelerate_linears(module, bits, quantized_only=False):
             continue
         dense = weight.dequantize() if hasattr(weight, "qtype") else weight.detach()
         try:
-            packed = PackedLinear(dense, layer.bias, bits)
-            # Verify the device kernel and its packing convention before replacing this layer.
-            probe = torch.randn((64, shape[1]), generator=generator).to(device=dense.device, dtype=torch.float16)
-            ref = F.linear(probe.float(), dense.float(), None if layer.bias is None else layer.bias.float())
-            answer = packed(probe).float()
-            error = (answer - ref).norm() / ref.norm().clamp_min(1e-5)
-            accurate = torch.isfinite(error) and error.item() <= (0.01 if bits == 8 else 0.025)
-            if shape not in fast:
-                sample = probe.repeat(8, 1)
-                half = dense.half()
-                bias = None if layer.bias is None else layer.bias.half()
-                sync = torch.cuda.synchronize if dense.device.type == "cuda" else torch.xpu.synchronize
-                native_time = elapsed(lambda: packed(sample), sync)
-                dense_time = elapsed(lambda: F.linear(sample, half, bias), sync)
-                fast[shape] = native_time < dense_time * 0.95
-            if not accurate or not fast[shape]:
-                # Materialize once: a portable quantized module can otherwise unpack
-                # the same matrix at every diffusion step.
-                if quantized_only and dense.device.type == "cuda" and torch.cuda.mem_get_info()[0] > 3 * 1024**3:
-                    linear = nn.Linear(shape[1], shape[0], bias=layer.bias is not None, device="meta")
-                    state = {"weight": dense.half()}
-                    if layer.bias is not None:
-                        state["bias"] = layer.bias.half()
-                    linear.load_state_dict(state, assign=True)
-                    module.set_submodule(name, linear)
-                continue
+            if fast.get(shape, True):
+                packed = PackedLinear(dense, layer.bias, bits)
+                # Verify packing against the layer's actual weights on this device.
+                probe = torch.randn((64, shape[1]), generator=generator).to(device=dense.device, dtype=torch.float16)
+                ref = F.linear(probe.float(), dense.float(), None if layer.bias is None else layer.bias.float())
+                answer = packed(probe).float()
+                error = (answer - ref).norm() / ref.norm().clamp_min(1e-5)
+                accurate = torch.isfinite(error) and error.item() <= (0.01 if bits == 8 else 0.025)
+                if shape not in fast:
+                    sample = probe.repeat(8, 1)
+                    half = dense.half()
+                    bias = None if layer.bias is None else layer.bias.half()
+                    sync = torch.cuda.synchronize if dense.device.type == "cuda" else torch.xpu.synchronize
+                    native_time = elapsed(lambda: packed(sample), sync)
+                    dense_time = elapsed(lambda: F.linear(sample, half, bias), sync)
+                    fast[shape] = native_time < dense_time * 0.95
+                if accurate and fast[shape]:
+                    module.set_submodule(name, packed)
+                    replaced += 1
+                    continue
+            if quantized_only and dense.device.type == "cuda" and torch.cuda.mem_get_info()[0] > 3 * 1024**3:
+                linear = nn.Linear(shape[1], shape[0], bias=layer.bias is not None, device="meta")
+                state = {"weight": dense.half()}
+                if layer.bias is not None:
+                    state["bias"] = layer.bias.half()
+                linear.load_state_dict(state, assign=True)
+                module.set_submodule(name, linear)
         except (RuntimeError, NotImplementedError, AttributeError):
             unavailable.add(shape)
             continue
-        module.set_submodule(name, packed)
-        replaced += 1
     print(f"Composa native GPU {bits}-bit linear kernels: {replaced}", flush=True)
     if cached:
         print(f"Composa cached GPU convolution weights: {cached}", flush=True)

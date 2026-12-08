@@ -840,14 +840,13 @@ public static partial class AiDialogs
             MasterDetail(modelList, modelDetails, 260));
         var promptTable = Ui.Column(0);
         var operationTable = Ui.Column(1);
-        var localRoutes = Ui.Column(1);
         var repairExpanded = false;
         AiTaskKind? expandedOperation = initialOperation;
         bool refreshQueued = false;
         var operationsPage = Page("Operations",
             Ui.Column(8, Heading("Prompt enhancer", 13), Card(promptTable, 0)),
             Ui.Column(8, Heading("Image operations", 13), Heading("External services", 12), Card(operationTable, 0)),
-            firstRun ? new Border() : Ui.Column(8, Heading("Built-in Composa operations", 13), Card(localRoutes, 0), localModels));
+            firstRun ? new Border() : Ui.Column(8, Heading("Built-in Composa operations", 13), localModels));
         var apiTextLight = new Border();
         var apiImageLight = new Border();
         Control ConnectionCard(string title, Control content, Border light) =>
@@ -1222,7 +1221,6 @@ public static partial class AiDialogs
             if (body.SelectedIndex != 6) return;
             promptTable.Children.Clear();
             operationTable.Children.Clear();
-            localRoutes.Children.Clear();
             objectRoute.Content = null;
             const string columns = "1.15*,1.7*,19,13";
             promptTable.Children.Add(InsetRow(Columns(columns, Caption("Model"), Caption("Model and execution route")), Palette.SettingsSidebar));
@@ -1240,12 +1238,11 @@ public static partial class AiDialogs
             foreach (var task in AiGenerationControls.VisibleOperations)
             {
                 var current = OperationDefault(task);
-                var table = current?.BuiltIn == true && !firstRun ? localRoutes : operationTable;
                 var expanded = expandedOperation == task;
                 var name = current == null ? Locale.T("Choose a model") :
                     $"{Locale.T(current.Name)} · {Locale.T(current.ConnectionLabel)}";
-                bool withLocalModel = table == localRoutes && task == AiTaskKind.ObjectSelection;
-                if (!withLocalModel) table.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
+                bool withLocalModel = current?.BuiltIn == true && !firstRun && task == AiTaskKind.ObjectSelection;
+                if (!withLocalModel) operationTable.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
                     Caption(name), OperationConnection(current), Chevron(expanded ? Icons.ChevronDown : Icons.ChevronRight)), () =>
                     {
                         repairExpanded = false;
@@ -1280,7 +1277,7 @@ public static partial class AiDialogs
                 var detail = Ui.Column(7, field);
                 if (!picker.IsEnabled) detail.Children.Add(Caption("No compatible model is available on the configured connections."));
                 if (withLocalModel) objectRoute.Content = detail;
-                else table.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
+                else operationTable.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
             }
 
             var repairOptions = OperationChoices(AiTaskKind.ImageEdit, OperationDefault(AiTaskKind.ImageEdit))
@@ -1314,17 +1311,7 @@ public static partial class AiDialogs
             if (repairExpanded)
                 operationTable.Children.Add(InsetRow(SetupField("Default model", repairPicker), Palette.PanelRaised, vertical: 12));
 
-            Border OperationRow(Control content, Action open, bool expanded = false, bool enabled = true, string? name = null)
-            {
-                var row = RowButton(content, open);
-                row.Name = name;
-                row.IsEnabled = enabled;
-                if (!enabled) row.Resources["ButtonBackgroundDisabled"] = Avalonia.Media.Brushes.Transparent;
-                row.Padding = new Thickness(15, 8);
-                row.CornerRadius = new CornerRadius(0);
-                return new Border { Child = row, Background = expanded ? Palette.PanelRaised : null,
-                    BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0) };
-            }
+
         }
 
         void RenderModels()
