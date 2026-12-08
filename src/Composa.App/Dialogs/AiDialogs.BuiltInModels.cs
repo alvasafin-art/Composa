@@ -32,12 +32,6 @@ public static partial class AiDialogs
         var import = Ui.TextButton("Use installed models…", () => { });
         import.Name = "ImportBuiltInModels";
 
-        var depthStatus = Caption("");
-        depthStatus.Name = "DepthModelAvailability";
-        depthStatus.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        var analyzer = new MoGeDepth(Path.Combine(AppPaths.Cache, "scene-depth"), () => settings.DepthModel, () => PanoramaSetup.Runtime(settings));
-        var lightStatus = Caption("");
-        lightStatus.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         var marigoldLicence = Ui.TextButton("Marigold model license…", () =>
         {
             try
@@ -99,12 +93,7 @@ public static partial class AiDialogs
             gpuRuntime.Content = Locale.T(active == gpuRuntime ? "Cancel" : "Install GPU runtime");
             import.IsEnabled = !checking && current == null;
             foreach (var refresh in refreshRows) refresh();
-            depthStatus.Text = Locale.T(PanoramaSetup.DepthProblem(settings.DepthModel, analyzer.Availability) ?? "");
-            depthStatus.IsVisible = depthStatus.Text.Length > 0 && analyzer.Availability != MoGeAvailability.WeightsMissing;
-            lightStatus.Text = Locale.T(settings.SceneLightModel != SceneLightNormalModel.Metric3D && !settings.AcceptedMarigoldTerms
-                ? "Review the Marigold license and choose Download and use."
-                : SceneLightAnalysis.Problem(settings.SceneLightModel, AppPaths.Cache, PreferGpu()) ?? "");
-            lightStatus.IsVisible = lightStatus.Text.Length > 0 && SceneLightModels.Files(settings.SceneLightModel).All(installed.Contains);
+
         }
 
         async Task Scan()
@@ -298,8 +287,7 @@ public static partial class AiDialogs
             var actionHost = new ContentControl { Content = actions[chosen] };
             var fields = Ui.Column(8, Columns("*,Auto", picker, actionHost));
             if (section.Key == "Object selection") fields.Children.Add(objectRoute);
-            if (section.Key == "Scene lighting") fields.Children.AddRange([lightStatus, marigoldLicence]);
-            if (section.Key == "Scene geometry") fields.Children.Add(depthStatus);
+            if (section.Key == "Scene lighting") fields.Children.Add(marigoldLicence);
             var detail = InsetRow(fields, Palette.PanelRaised);
             detail.IsVisible = false;
             Border? header = null;

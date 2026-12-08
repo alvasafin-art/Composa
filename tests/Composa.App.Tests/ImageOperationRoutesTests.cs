@@ -83,6 +83,8 @@ public sealed class ImageOperationRoutesTests
             geometry.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             geometry.BringIntoView();
             Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), text =>
+                text.IsEffectivelyVisible && text.Text?.Contains("Settings → Operations") == true);
             Assert.True(Screenshots.Save(dialog, "built-in-operation-table"));
             geometry.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             SelectRoute(AiTaskKind.GenerativeExpand, ImageGenerationRoute.DirectApi);
