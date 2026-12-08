@@ -79,7 +79,8 @@ public static class ProjectFile
     }
 
     private sealed record DepthRecord(SceneDepthKind Kind, SceneDepthControls Controls, SceneDepthRegistration Registration,
-        string Map, string? Brush, LayerTransform? BrushPlacement, string? Coverage = null);
+        string Map, string? Brush, LayerTransform? BrushPlacement, string? Coverage = null, LightMaskRecord?[]? LightMasks = null);
+    private sealed record LightMaskRecord(string Image, LayerTransform Placement);
 
     private sealed record SceneModelRecord(SceneModelControls Controls, int Width, int Height, string Map, string Model);
 
@@ -311,7 +312,9 @@ public static class ProjectFile
             CameraRestoration = layer.IsCameraRestoration ? true : null,
             SceneDepth = layer.SceneDepth is { } depth ? new DepthRecord(depth.Kind, depth.Controls, depth.Registration,
                 StoreDepth(depth.Map), depth.Brush == null ? null : Store(depth.Brush, $"{written.Count}.depth-brush.png"),
-                depth.BrushPlacement, depth.Coverage is { } coverage ? StoreCoverage(coverage) : null) : null,
+                depth.BrushPlacement, depth.Coverage is { } coverage ? StoreCoverage(coverage) : null,
+                depth.Controls.AdditionalLights.Select(light => light.Mask != null && light.MaskPlacement is { } placement
+                    ? new LightMaskRecord(Store(light.Mask, $"{written.Count}.light-mask.png"), placement) : null).ToArray()) : null,
             ImageFile = layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
             FilterSourceFile = layer.FilterSource != null ? Store(layer.FilterSource, $"{written.Count}.filter-source.png") : null,
             SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters,
@@ -602,6 +605,18 @@ public static class ProjectFile
                     !IsUsableMaskTransform(recordedDepth.BrushPlacement)))
                     throw new InvalidDataException("The scene depth brush has an invalid frame.");
                 var controls = recordedDepth.Controls.Validated();
+                if (recordedDepth.LightMasks is { Length: > 0 } masks)
+                {
+                    if (masks.Length != controls.AdditionalLights.Count) throw new InvalidDataException("Invalid light mask count.");
+                    for (var i = 0; i < masks.Length; i++)
+                    {
+                        if (masks[i] is not { } mask) continue;
+                        var bitmap = Fetch(mask.Image, mask: false);
+                        if (bitmap.ColorType != SKColorType.Rgba8888 || Math.Max(bitmap.Width, bitmap.Height) > 1536 ||
+                            !IsUsableMaskTransform(mask.Placement)) throw new InvalidDataException("Invalid directional light mask.");
+                        controls = controls.WithLight(i + 1, controls.LightAt(i + 1) with { Mask = bitmap, MaskPlacement = mask.Placement });
+                    }
+                }
                 if (recordedDepth.Kind == SceneDepthKind.SceneLight && controls.Light == null)
                     throw new InvalidDataException("Scene light controls are missing.");
                 var coverage = recordedDepth.Coverage == null ? null : FetchCoverage(recordedDepth.Coverage);

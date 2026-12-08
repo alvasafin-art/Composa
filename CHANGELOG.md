@@ -4,6 +4,13 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.35] - 2026-12-08
+
+- Fit Smart Mockup artwork to the reconstructed surface, preview while dragging and refine on release. Keep printed artwork within the receiver's diffuse illumination.
+- Combine directional lights before applying Soft Light, give each source its own mask, and recover surface detail at two scales. Match the Wide INT8 geometry demo's token budget and edge-aware normal fusion.
+- Sample automatic fog color from the photograph, simplify depth and viewpoint controls, and remember separate brush colors when editing a mask.
+- Import larger static GLB meshes with unused texture coordinates. Choose local upscale directly in Properties, display tile progress and recover from stalled inference on shared Intel graphics.
+
 ## [1.3.0-preview.4.studio.17.34] - 2026-12-08
 
 - Manage built-in model downloads in Operations. Compare variants and their sizes, install on demand and confirm removal of local files. Shared components stay available to installed tools.

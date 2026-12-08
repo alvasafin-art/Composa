@@ -62,7 +62,7 @@ internal sealed class MockupSurfaceMapping
             details.Kind == MockupSurfaceKind.Fabric && fabric.Length != 5 ||
             details.Kind == MockupSurfaceKind.Cylinder && (details.Arc is < 25 or > 178 || details.Rim is < -MaximumRim or > MaximumRim))
             return false;
-        if (details.Photo?.Atlas is { IsValid: true }) return true;
+        if (details.Photo?.Atlas is { IsValid: true } || details.Photo?.Stamp is { IsValid: true }) return true;
         var divisions = details.Kind == MockupSurfaceKind.PhotoSurface ? PhotoSurfaceMesh.Side - 1 : 10;
         var expected = MathF.Sign(Cross(outside.MapPoint(1, 0) - outside.MapPoint(0, 0), outside.MapPoint(0, 1) - outside.MapPoint(0, 0)));
         for (var y = 0; y < divisions; y++)
@@ -133,7 +133,9 @@ internal sealed class MockupSurfaceMapping
     public WarpedPixels RenderLit(SKBitmap texture, SKRectI canvasBounds, bool interactive, MockupIllumination? illumination,
         SKMatrix photoPlacement, double strength, double textureStrength = 0, MockupMasking? masking = null, MoGeMap? geometry = null)
     {
-        var mapped = Render(texture, canvasBounds, interactive);
+        var mapped = details.Photo is { Stamp: { } stamp } mesh && geometry != null
+            ? SurfaceStampRenderer.Render(texture, canvasBounds, interactive, stamp, mesh.ManualAngle, geometry)
+            : Render(texture, canvasBounds, interactive);
         if (illumination == null || strength <= 0 && textureStrength <= 0 && masking?.Active != true) return mapped;
         try
         {

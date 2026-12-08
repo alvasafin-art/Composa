@@ -53,8 +53,8 @@ internal static class RelativeDepthRenderer
 
         if (effect.Kind == SceneDepthKind.Fog)
         {
-            var tint = settings.AutoFogColor ? AirByMap.GetValue(map, EstimateAir).Color :
-                new Vector3(((settings.FogColor >> 16) & 255) / 255f, ((settings.FogColor >> 8) & 255) / 255f, (settings.FogColor & 255) / 255f);
+            var tint = settings.AutoFogColor && settings.SampledAirColor == null ? AirByMap.GetValue(map, m => EstimateAir(m, null)).Color :
+                Rgb(settings.AutoFogColor ? settings.SampledAirColor!.Value : settings.FogColor);
             if (!profile.Equals(RgbProfile.Srgb)) tint = new EncodedRgbTransform(RgbProfile.Srgb, profile).Map(tint);
             var start = (float)settings.FogStart;
             var denominator = Math.Max(1e-3f, 1 - start);
@@ -172,13 +172,29 @@ internal static class RelativeDepthRenderer
         return total > 1e-6f ? bilinear + edge * (sum / total - bilinear) : bilinear;
     }
 
-    private static AirColor EstimateAir(MoGeMap map)
+    private static Vector3 Rgb(uint color) => new(((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f);
+
+    internal static uint AirFromPhoto(MoGeMap map, SKBitmap photo)
+    {
+        var rgb = EstimateAir(map, photo).Color * 255;
+        return (uint)new SKColor((byte)MathF.Round(rgb.X), (byte)MathF.Round(rgb.Y), (byte)MathF.Round(rgb.Z));
+    }
+
+    private static AirColor EstimateAir(MoGeMap map, SKBitmap? photo)
     {
         // A small full-picture sample keeps the color identical across independently rendered bands.
         var histogram = new int[256];
         var scale = Math.Min(1d, 256d / Math.Max(map.Width, map.Height));
         var width = Math.Max(1, (int)Math.Round(map.Width * scale));
         var height = Math.Max(1, (int)Math.Round(map.Height * scale));
+        using var small = photo == null ? null : Pixels.NewColor(width, height);
+        if (small != null)
+        {
+            using var canvas = new SKCanvas(small);
+            canvas.DrawImage(Pixels.ImageOf(photo!), SKRect.Create(width, height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        }
+        var colors = small == null ? default : new PixelBuffer(small);
+        int count = 0;
         var depths = new float[width * height];
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
@@ -187,16 +203,25 @@ internal static class RelativeDepthRenderer
             var sy = (y + .5f) * map.Height / height - .5f;
             var d = RelativeSceneDepth.Bilinear(map.Depth, map.Width, map.Height, sx, sy) - 1;
             depths[y * width + x] = d;
+            if (small != null && colors.Read(x, y).A == 0) continue;
+            count++;
             histogram[Math.Clamp((int)(d * 255.999f), 0, 255)]++;
         }
         var threshold = 0;
-        for (var covered = histogram[0]; threshold < 255 && covered < (int)(depths.Length * .98);)
+        for (var covered = histogram[0]; threshold < 255 && covered < (int)(count * .98);)
             covered += histogram[++threshold];
-        var sum = Vector3.Zero; var used = 0;
+        var sum = Vector3.Zero; float used = 0;
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
         {
             if (depths[y * width + x] < threshold / 255f) continue;
+            if (small != null)
+            {
+                var pixel = colors.Read(x, y);
+                sum += new Vector3(pixel.R, pixel.G, pixel.B);
+                used += pixel.A;
+                continue;
+            }
             var sx = (x + .5f) * map.Width / width - .5f;
             var sy = (y + .5f) * map.Height / height - .5f;
             var left = Math.Clamp((int)MathF.Floor(sx), 0, map.Width - 1);

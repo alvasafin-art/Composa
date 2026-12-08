@@ -84,13 +84,18 @@ def infer(source, destination, weights, device, wide_int8=False):
     if wide_int8 and device.type in ("cuda", "xpu"):
         from quantized_gpu import accelerate_linears
         accelerate_linears(model.encoder.backbone, 8)
-    geometry = model.eval().infer(image, resolution_level=9, refine_steps=3, use_fp16=device.type in ("cuda", "xpu"))
+    options = {"num_tokens": 2500} if wide_int8 else {"resolution_level": 9}
+    geometry = model.eval().infer(image, **options, refine_steps=3, use_fp16=device.type in ("cuda", "xpu"))
     depth = geometry["depth"]
     valid = geometry["mask"] & torch.isfinite(depth) & (depth > 0)
     focal = geometry["intrinsics"][0, 0].item() * width
+    normals = geometry["normal"]
+    if wide_int8:
+        from geometry_refinement import fuse_normals
+        normals = fuse_normals(geometry["points"].float().cpu(), normals.float().cpu(), valid.cpu(), focal)
     with open(destination, "wb") as stream:
         stream.write(struct.pack("<f", focal))
-        for tensor in (torch.where(valid, depth, 0), torch.nan_to_num(geometry["normal"]), valid.float()):
+        for tensor in (torch.where(valid, depth, 0), torch.nan_to_num(normals), valid.float()):
             stream.write(tensor.cpu().numpy().astype("<f4", copy=False).tobytes())
 
 

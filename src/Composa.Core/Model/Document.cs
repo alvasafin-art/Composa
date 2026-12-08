@@ -176,6 +176,8 @@ public sealed class Document
             }
             if (layer.SmartFilterMask != null) into.Add(layer.SmartFilterMask);
             if (layer.SceneDepth?.Brush is { } depthBrush) into.Add(depthBrush);
+            if (layer.SceneDepth?.Controls is { } lights)
+                foreach (var light in lights.AdditionalLights) if (light.Mask != null) into.Add(light.Mask);
             layer.SmartObject?.CollectBitmaps(into, visited);
             if (layer.SceneModel is { } model) foreach (var texture in model.Asset.Bitmaps) into.Add(texture);
         }

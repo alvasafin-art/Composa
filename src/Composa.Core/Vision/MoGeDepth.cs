@@ -171,7 +171,7 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
         var weights = localRuntime != null ? PanoramaExperiment.VerifyWeights(localRuntime, cancellation, version) : null;
         var modelSha = model.Sha256;
         var cacheValidity = detailed || useMoGe3;
-        var key = modelSha[..16] + "-" + (useMoGe3 ? (localRuntime!.IsStandalone ? "r9-fov-auto-r3-local-" : "r9-fov-auto-r3-") : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
+        var key = modelSha[..16] + "-" + (version == MoGeVersion.MoGe3Int8Wide ? "2500-fused-v1-" : useMoGe3 ? (localRuntime!.IsStandalone ? "r9-fov-auto-r3-local-" : "r9-fov-auto-r3-") : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
         var path = Path.Combine(cacheDirectory, key + ".moge");
         serial.Wait(cancellation);
         try

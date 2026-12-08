@@ -17,7 +17,7 @@ internal sealed class MockupPreparationWindow : Window
     private readonly Action cancel;
     private bool finished;
 
-    public MockupPreparationWindow(Action cancel)
+    public MockupPreparationWindow(Action cancel, string? calculation = null, string? previewStage = null)
     {
         this.cancel = cancel;
         Title = Locale.T("Preparing photo");
@@ -33,7 +33,7 @@ internal sealed class MockupPreparationWindow : Window
         close.IsCancel = true;
         var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { title, close } };
         Grid.SetColumn(close, 1);
-        steps = new[] { "Uploading photo", "Separating color, light and shape", "Building editable layers" }
+        steps = new[] { "Loading model", calculation ?? "Estimating depth and surface normals", previewStage ?? "Preparing surface and lighting" }
             .Select(text => new CheckBox
             {
                 Content = Locale.T(text), IsHitTestVisible = false, Focusable = false,
@@ -41,7 +41,7 @@ internal sealed class MockupPreparationWindow : Window
             }).ToArray();
         var stages = Ui.Column(5, steps);
 
-        var maps = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), ColumnSpacing = 8 };
+        var maps = new Grid { IsVisible = calculation == null, ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), ColumnSpacing = 8 };
         cards = new Image[4];
         var labels = new[] { "Base color", "Depth", "Lighting", "Surface normals" };
         for (var index = 0; index < cards.Length; index++)
@@ -60,6 +60,7 @@ internal sealed class MockupPreparationWindow : Window
         }
         status = Ui.Label(Locale.T("Preparing the surface for your artwork…"), Palette.Secondary, 12);
         status.TextWrapping = TextWrapping.Wrap;
+        status.IsVisible = calculation == null;
         progress = new ProgressBar { Height = 4, Minimum = 0, Maximum = 3, Value = 0 };
         Content = new Border
         {

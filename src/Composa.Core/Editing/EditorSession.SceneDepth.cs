@@ -90,9 +90,11 @@ public sealed class SceneDepthDraft
         if (Effect != null) Effect = Effect with { Controls = Controls };
     }
 
-    public void ClearBrush()
+    public void ClearBrush(int lightIndex = 0)
     {
-        if (Effect != null) Effect = Effect with { Brush = null, BrushPlacement = null };
+        if (lightIndex > 0 && DirectionalLight)
+            SetControls(Controls.WithLight(lightIndex, Controls.LightAt(lightIndex) with { Mask = null, MaskPlacement = null }));
+        else if (Effect != null) Effect = Effect with { Brush = null, BrushPlacement = null };
     }
 
     public void Restore(SceneDepthEffect originalEffect)
@@ -101,9 +103,16 @@ public sealed class SceneDepthDraft
         Controls = originalEffect.Controls;
     }
 
-    public void Paint(SKPoint start, SKPoint end, float radius, bool reveal)
+    public void Paint(SKPoint start, SKPoint end, float radius, bool reveal, int lightIndex = 0)
     {
-        if (Effect != null && IsCurrent && MatchesSource) Effect = Effect.Paint(start, end, radius, reveal);
+        if (Effect == null || !IsCurrent || !MatchesSource) return;
+        if (lightIndex == 0 || !DirectionalLight) Effect = Effect.Paint(start, end, radius, reveal);
+        else
+        {
+            var painted = Effect.ForLight(lightIndex).Paint(start, end, radius, reveal);
+            SetControls(Controls.WithLight(lightIndex, Controls.LightAt(lightIndex) with
+                { Mask = painted.Brush, MaskPlacement = painted.BrushPlacement }));
+        }
     }
 
     /// <summary>Captures the source before this operation. Merged analysis ignores installed depth effects
@@ -126,6 +135,8 @@ public sealed class SceneDepthDraft
     public bool Adopt(SceneDepthInput input, MoGeMap map, SceneDepthCoverage? coverage = null)
     {
         if (!IsCurrent || input.Revision != revision || input.Source != Source) return false;
+        if (Kind == SceneDepthKind.Fog && UsesRelativeDepth)
+            Controls = Controls with { SampledAirColor = input.SampleAir(map) };
         var next = SceneDepthEffect.Capture(Kind, Controls, map, Source, input.SourceWidth, input.SourceHeight,
             input.CanvasWidth, input.CanvasHeight, revision, input.ToDocument) with { Coverage = coverage };
         // Manual strokes are already in document coordinates. Keep them when refreshing the same canvas.
@@ -315,6 +326,13 @@ public sealed class SceneDepthInput
         using var original = RenderSource(cancellation, scale);
         return RelativeSceneDepth.Analyze(original, detail, MoGeDepth.Stamp(fingerprint), cancellation);
     }, cancellation);
+
+    internal uint SampleAir(MoGeMap map)
+    {
+        if (pixels != null) return RelativeDepthRenderer.AirFromPhoto(map, pixels);
+        using var photo = RenderSource(CancellationToken.None, Math.Min(1d, 256d / Math.Max(SourceWidth, SourceHeight)));
+        return RelativeDepthRenderer.AirFromPhoto(map, photo);
+    }
 
     public Task<MoGeSourceStamp> Fingerprint(CancellationToken cancellation) => Task.Run(() =>
     {

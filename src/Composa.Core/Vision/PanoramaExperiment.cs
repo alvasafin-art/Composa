@@ -130,7 +130,21 @@ public static class PanoramaExperiment
         File.WriteAllBytes(source, input);
         var arguments = new List<string> { "depth", source, destination, weights };
         if (wide) arguments.Add("--wide-int8");
-        Run(arguments, runtime, cancellation);
+        if (runtime.IsStandalone && runtime.ComputeDevice == "directml")
+        {
+            // This backend can stall in a driver call without raising a Python exception.
+            // The bridge is isolated so we can cancel it, join it, then retry on CPU.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromMinutes(2));
+            try { Run(arguments, runtime, deadline.Token); }
+            catch (Exception error) when (!cancellation.IsCancellationRequested &&
+                (error is OperationCanceledException || error is PanoramaRuntimeException))
+            {
+                Trace.TraceWarning("MoGe-3 DirectML inference failed or timed out. Retrying on CPU: {0}", error.Message);
+                Run(arguments, runtime with { Gpu = false, ComputeDevice = "cpu" }, cancellation);
+            }
+        }
+        else Run(arguments, runtime, cancellation);
         return ReadDepth(destination, width, height);
     }
 

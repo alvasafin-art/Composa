@@ -52,8 +52,7 @@ public sealed class SceneDepthUiTests
             Assert.Equal(SceneDepthDetail.Standard, fog.Detail);
             Assert.True(await window.AnalyzeVisibleSceneDepth());
             Assert.Equal(SceneDepthDetail.Standard, RelativeSceneDepth.DetailOf(fog.Effect?.Map));
-            var quality = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "DepthAnalysisQuality");
-            quality.SelectedIndex = (int)SceneDepthDetail.Fine;
+            Press(window, "DepthQualityFine");
             Assert.True(await window.AnalyzeVisibleSceneDepth());
             Assert.Equal(SceneDepthDetail.Fine, RelativeSceneDepth.DetailOf(fog.Effect?.Map));
             var map = fog.Effect!.Map;

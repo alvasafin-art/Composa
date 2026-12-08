@@ -23,6 +23,48 @@ namespace Composa.App.Tests;
 public sealed class SmartMockupUiTests
 {
     [AvaloniaFact]
+    public async Task Opening_smart_mockup_analyzes_photo_before_artwork_is_chosen()
+    {
+        if (Environment.GetEnvironmentVariable("COMPOSA_STAMP_TEST_PHOTO") is not { } path) return;
+        var cache = Directory.CreateTempSubdirectory("composa-stamp-");
+        var analyzer = new MoGeDepth(cache.FullName, () => MoGeVersion.MoGe2);
+        var window = new MainWindow(analyzer);
+        try
+        {
+            window.Show();
+            var session = (await window.OpenPath(path))!;
+            var draft = window.StartSmartMockup(fromPhoto: true)!;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            while (draft.Current.Shape?.Photo?.Stamp == null)
+            {
+                await Task.Delay(20, timeout.Token);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Assert.Null(draft.Current.Content);
+            var fitted = draft.Current.Shape.Photo;
+            Assert.InRange(Math.Abs(fitted.Anchor.X - session.Document.Width * .5f), 0, .01f);
+            draft.ReplaceContent(Artwork(SKColors.Red, 192, 128));
+            Assert.Equal(1.5f, draft.Current.Shape!.Photo!.Stamp!.Aspect);
+            Assert.Equal(1, analyzer.InferenceCount);
+            session.ApplySmartMockup(draft);
+            var layer = session.ActiveLayer;
+            Assert.NotNull(layer);
+            using var saved = new MemoryStream();
+            ProjectFile.Write(session.Document, saved);
+            saved.Position = 0;
+            var restored = ProjectFile.Read(saved).Find(layer!.Id)!.SmartMockup!;
+            Assert.Equal(draft.Current.Shape.Photo.Stamp, restored.Shape!.Photo!.Stamp);
+            Assert.NotNull(restored.PhotoDepth);
+            session.MarkSaved("stamp-test.cmps", session.History.CurrentId);
+        }
+        finally
+        {
+            window.Close();
+            cache.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public void Cylinder_direction_is_editable_undoable_and_saved_with_the_mockup()
     {
         var window = new MainWindow { Width = 1320, Height = 840 };
@@ -31,7 +73,7 @@ public sealed class SmartMockupUiTests
         window.AddSession(owner);
         try
         {
-            var draft = window.StartSmartMockup(fromPhoto: true)!;
+            var draft = window.StartSmartMockup(fromPhoto: true, analyze: false)!;
             draft.ReplaceContent(Artwork(SKColors.Gold, 193, 128));
             var outline = window.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "MockupOutline");
             var masking = window.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "MockupMasking");
@@ -145,7 +187,7 @@ public sealed class SmartMockupUiTests
         window.AddSession(owner);
         try
         {
-            var draft = window.StartSmartMockup(fromPhoto: true)!;
+            var draft = window.StartSmartMockup(fromPhoto: true, analyze: false)!;
             draft.ReplaceContent(Artwork(SKColors.Gold, 193, 128));
             var initial = draft.Current;
             var center = initial.Artwork.Matrix.MapPoint(.5f, .5f);
@@ -200,7 +242,7 @@ public sealed class SmartMockupUiTests
             owner.AddImageLayer("Receiving photo", photo, fit: false);
             window.Show();
             window.AddSession(owner);
-            var draft = window.StartSmartMockup(fromPhoto: true)!;
+            var draft = window.StartSmartMockup(fromPhoto: true, analyze: false)!;
             var history = owner.History.Count;
             Assert.NotNull(draft);
             Assert.Same(owner, draft.Parent);

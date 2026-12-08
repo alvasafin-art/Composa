@@ -16,6 +16,8 @@ public sealed record SceneLightControls
     public bool Directional { get; init; }
     public SKPoint Direction { get; init; } = new(-.56f, -.40f);
     public float Concentration { get; init; } = .26f;
+    [System.Text.Json.Serialization.JsonIgnore] public SKBitmap? Mask { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public LayerTransform? MaskPlacement { get; init; }
     public float SurfaceTexture { get; init; }
 
     internal SceneLightControls Validated()

@@ -496,6 +496,7 @@ public sealed partial class MainWindow : Window
 #endif
         if (session != null && session != next)
         {
+            upscaleChoice?.TrySetResult(0);
             finishDockRegionEdit?.Invoke(true);
             session.CommitChannelControlEdit();
             if (!CommitWarp(session)) return;
@@ -583,7 +584,7 @@ public sealed partial class MainWindow : Window
         target.Detect = LocalDetect;
         if (lastToolSource is { } from && from != target)
         {
-            target.Foreground = from.Foreground; target.Background = from.Background;
+            target.CopyBrushColorsFrom(from);
             target.ToolBrushes = new(from.ToolBrushes);
             target.RetouchSampleAllLayersByTool = new(from.RetouchSampleAllLayersByTool);
             target.CloneAlignedByTool = new(from.CloneAlignedByTool);
