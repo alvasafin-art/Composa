@@ -33,6 +33,29 @@ public static unsafe class CameraRawPixels
         catch { result.Dispose(); throw; }
     }
 
+    internal static void PaintClipping(SKBitmap result, bool shadows, bool highlights)
+    {
+        if (!shadows && !highlights || result.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32)) return;
+        var floating = result.ColorType == SKColorType.RgbaF32;
+        var pixels = (byte*)result.GetPixels();
+        ForRows(result.Height, y =>
+        {
+            var row = pixels + (long)y * result.RowBytes;
+            for (var x = 0; x < result.Width; x++)
+            {
+                var p = row + x * result.BytesPerPixel;
+                if (Alpha(p, floating) == 0) continue;
+                Read(p, floating, out var r, out var g, out var b);
+                var shadow = shadows && Math.Min(r, Math.Min(g, b)) <= 0.5 / 255;
+                if (shadow) (r, g, b) = (r * 0.35, g * 0.35, b * 0.35 + 0.65);
+                var highlight = highlights && Math.Max(r, Math.Max(g, b)) >= 254.5 / 255;
+                if (highlight) (r, g, b) = (r * 0.35 + 0.65, g * 0.35, b * 0.35);
+                if (shadow || highlight) Write(p, r, g, b, floating);
+            }
+        });
+        Pixels.Invalidate(result);
+    }
+
     private static void ApplyLocal(SKBitmap result, CameraRawSettings s, double scale, uint seed)
     {
         int width = result.Width, height = result.Height, stride = result.RowBytes;

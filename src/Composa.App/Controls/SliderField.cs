@@ -69,8 +69,11 @@ public sealed class SliderField : Control
     public string Label => label;
     internal bool ThinTrack { get; set; }
     internal string Unit { get; set; } = "";
+    internal bool PanelParameter { get; set; }
+    internal double? PanelLabelWidth { get; set; }
+    internal double? TrackCeiling { get; set; }
     private const double NumberWidth = 57;
-    private double TrackLeft => Math.Min(116, Bounds.Width * .46);
+    private double TrackLeft => Math.Min(PanelLabelWidth ?? 116, Bounds.Width * .46);
     private double TrackRight => Math.Max(TrackLeft + 1, Bounds.Width - NumberWidth - 8);
 
     private Control? labelIcon;
@@ -260,15 +263,21 @@ public sealed class SliderField : Control
     {
         var middle = Bounds.Height / 2;
         var span = TrackRight - TrackLeft;
-        double X(double n) => TrackLeft + span * Math.Clamp((n - min) / Math.Max(max - min, double.Epsilon), 0, 1);
+        var ceiling = TrackCeiling ?? max;
+        double X(double n) => TrackLeft + span * Math.Clamp(
+            Logarithmic && min > 0 ? Math.Log(Math.Max(min, n) / min) / Math.Log(ceiling / min)
+                : (n - min) / Math.Max(ceiling - min, double.Epsilon), 0, 1);
         var x = X(value);
         var origin = min < 0 && max > 0 ? X(0) : TrackLeft;
         using var opacity = context.PushOpacity(IsEnabled ? 1 : .45);
-        context.DrawRectangle(Palette.Edge, null, new Rect(TrackLeft, middle - 1, span, 2), 1, 1);
-        context.DrawRectangle(Palette.Foreground, null, new Rect(Math.Min(x, origin), middle - 1, Math.Abs(x - origin), 2), 1, 1);
+        var trackBounds = new Rect(TrackLeft, middle - 1.5, span, 3);
+        context.DrawRectangle(PanelParameter && trackBrush != null ? trackBrush : Palette.Edge, null, trackBounds, 1.5, 1.5);
+        if (!PanelParameter || trackBrush == null)
+            context.DrawRectangle(Palette.Foreground, null, new Rect(Math.Min(x, origin), middle - 1, Math.Abs(x - origin), 2), 1, 1);
         context.DrawEllipse(Palette.Foreground, null, new Point(x, middle), 5, 5);
         var culture = System.Globalization.CultureInfo.CurrentCulture;
-        var labelText = new FormattedText(Locale.T(label), culture, FlowDirection.LeftToRight, new Typeface(TextElement.GetFontFamily(this)), 11, Palette.Secondary)
+        var labelText = new FormattedText(Locale.T(label), culture, FlowDirection.LeftToRight, new Typeface(TextElement.GetFontFamily(this)),
+            PanelParameter ? 12 : 11, PanelParameter ? Palette.Foreground : Palette.Secondary)
         {
             MaxTextWidth = Math.Max(1, TrackLeft - 8)
         };
@@ -276,7 +285,9 @@ public sealed class SliderField : Control
         if (!editing)
         {
             var number = new FormattedText(Text + Unit, culture, FlowDirection.LeftToRight, new Typeface("monospace"), 12, Palette.Foreground);
-            context.DrawText(number, new Point(Bounds.Width - number.Width - 2, middle - number.Height / 2));
+            if (PanelParameter)
+                context.DrawRectangle(Palette.Field, null, new Rect(Bounds.Width - NumberWidth, 2, NumberWidth, Bounds.Height - 4), 3, 3);
+            context.DrawText(number, new Point(Bounds.Width - number.Width - (PanelParameter ? 5 : 2), middle - number.Height / 2));
         }
         if (IsFocused && !editing) context.DrawRectangle(null, FocusPen, new Rect(Bounds.Size).Deflate(1), 4, 4);
     }
@@ -307,7 +318,9 @@ public sealed class SliderField : Control
         {
             dragging = true;
             ScrubStateChanged?.Invoke(true);
-            SetFromUser(min + (max - min) * (pressAt.X - TrackLeft) / (TrackRight - TrackLeft));
+            var fraction = (pressAt.X - TrackLeft) / (TrackRight - TrackLeft);
+            var ceiling = TrackCeiling ?? max;
+            SetFromUser(Logarithmic && min > 0 ? min * Math.Pow(ceiling / min, fraction) : min + (ceiling - min) * fraction);
             dragStart = value;
         }
         e.Handled = true;
@@ -331,11 +344,14 @@ public sealed class SliderField : Control
             InvalidateVisual();
         }
         var logarithmic = Logarithmic && min > 0 && max > min;
-        var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : max - min) / Math.Max(1, ThinTrack ? TrackRight - TrackLeft : Bounds.Width));
+        bool onTrack = ThinTrack && pressAt.X >= TrackLeft && pressAt.X <= TrackRight;
+        var ceiling = onTrack ? TrackCeiling ?? max : max;
+        var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : ceiling - min) / Math.Max(1, ThinTrack ? TrackRight - TrackLeft : Bounds.Width));
         var scale = modifiers.HasFlag(KeyModifiers.Alt) ? FineScale : 1;
         dragTravel += (position.X - lastX) * unitsPerPixel * scale;
         lastX = position.X;
-        SetFromUser(logarithmic ? dragStart * Math.Pow(max / min, dragTravel) : dragStart + dragTravel);
+        var next = logarithmic ? dragStart * Math.Pow(ceiling / min, dragTravel) : dragStart + dragTravel;
+        SetFromUser(onTrack ? Math.Min(ceiling, next) : next);
         return true;
     }
 

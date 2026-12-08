@@ -959,6 +959,10 @@ Halftone Lines	Полутоновые линии
 Halftone Diamonds	Полутоновые ромбы
 Mac Patterns	Узоры Mac
 Dot Pixels	Круглые пиксели
+Pixel Shape	Форма пикселя
+Dot	Круглая
+Click and drag two points on canvas	Перетащите две точки на холсте
+Click or drag on the canvas to move the center	Щёлкните или перетащите указатель на холсте, чтобы переместить центр
 Cell Size	Размер ячейки
 Text Size	Размер текста
 ASCII Characters	Символы ASCII
@@ -974,6 +978,14 @@ Color Split	Разделение цветов
 Black Level	Уровень чёрного
 Two Colors	Два цвета
 Vectorscope	Вектороскоп
+Histogram	Гистограмма
+Three-Way	Три диапазона
+Brightness added by this wheel.	Изменение яркости этим кругом.
+Drag to set hue and saturation. Double-click to reset this wheel.	Перетащите указатель, чтобы задать тон и насыщенность. Двойной щелчок сбрасывает круг.
+Right-click the scope to switch between Histogram and Vectorscope.	Щёлкните правой кнопкой, чтобы переключиться между гистограммой и вектороскопом.
+Show clipped shadows in blue on the preview.	Отметить отсечение теней синим на предпросмотре.
+Show clipped highlights in red on the preview.	Отметить отсечение светов красным на предпросмотре.
+Auto balances the average color; Custom follows Temperature and Tint.	Автоматический режим использует средний цвет. Ручной режим использует настройки температуры и оттенка.
 White Balance Eyedropper	Пипетка баланса белого
 Point Color	Цвет по образцу
 Sample Point Color	Взять образец цвета

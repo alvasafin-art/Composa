@@ -22,6 +22,46 @@ namespace Composa.App.Tests;
 public sealed class InteractiveFilterUiTests
 {
     [AvaloniaFact]
+    public async Task Filter_and_effect_panels_can_be_captured_in_their_default_state()
+    {
+        var session = GridDocument();
+        var window = Open(session);
+        try
+        {
+            var source = session.ActiveLayer!.Pixels!;
+            var (camera, cameraEditor) = await OpenFilter(window, FilterKind.CameraRaw, smart: false);
+            Assert.True(Screenshots.Save(window, "filter-panels-camera-raw-default"));
+            var cameraControls = cameraEditor.GetVisualDescendants();
+            var wheel = cameraControls.OfType<CameraRawGradeWheel>().First(w => w.IsEffectivelyVisible);
+            var center = new Avalonia.Point(wheel.Bounds.Width / 2, wheel.Bounds.Height / 2);
+            var pick = wheel.TranslatePoint(center + new Avalonia.Vector(21, -13), window)!.Value;
+            window.MouseDown(pick, MouseButton.Left);
+            window.MouseUp(pick, MouseButton.Left);
+            await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            await camera;
+            Assert.Same(source, session.ActiveLayer!.Pixels);
+
+            var (blur, blurEditor) = await OpenFilter(window, FilterKind.GaussianBlur, smart: false);
+            Assert.DoesNotContain(blurEditor.GetVisualDescendants().OfType<Image>(), image => image.Name == "FilterLayerPreview");
+            var preview = blurEditor.GetVisualDescendants().OfType<CheckBox>().Single(checkbox => Equals(checkbox.Content, "Preview"));
+            Assert.True(preview.IsChecked);
+            await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
+            SaveFloating(window, (DialogWindow)blurEditor, "filter-panels-gaussian");
+            preview.IsChecked = false;
+            Assert.Equal(source.Bytes, session.ActiveLayer!.Pixels!.Bytes);
+            ((Window)blurEditor).Close(false);
+            await blur;
+
+            var (effect, effectEditor) = await OpenDialog(window, "NewEffect", [LayerEffectKind.DropShadow]);
+            SaveFloating(window, effectEditor, "filter-panels-effects");
+            effectEditor.Close(false);
+            await effect;
+        }
+        finally { Close(window, session); }
+    }
+
+    [AvaloniaFact]
     public async Task Effect_color_tracks_the_picker_and_commits_only_one_step()
     {
         var session = EditorSession.NewCanvas(180, 120, SKColors.SlateGray);
@@ -105,6 +145,11 @@ public sealed class InteractiveFilterUiTests
         {
             InvokeFilterMenu(window, "Camera Raw Filter…");
             var panel = FindDock(window);
+            var clipping = panel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => b.Name == "CameraRawHighlightClipping");
+            clipping.IsChecked = true;
+            await Await(() => source.GetPixel(20, 25) != session.ActiveLayer!.Pixels!.GetPixel(20, 25));
+            clipping.IsChecked = false;
+            await Await(() => source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
             var canvas = window.GetVisualDescendants().OfType<CanvasView>().Single();
             panel.GetVisualDescendants().OfType<Expander>().Single(e => e.Tag is CameraRawGroup.Geometry).IsExpanded = true;
             Pump();
@@ -119,13 +164,14 @@ public sealed class InteractiveFilterUiTests
             window.MouseDown(fromPoint, MouseButton.Left);
             window.MouseUp(endPoint, MouseButton.Left);
             await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
-            panel.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Items.Contains("Vectorscope")).SelectedIndex = 1;
+            var scope = panel.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "CameraRawScope").ContextMenu!;
+            scope.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Vectorscope")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             foreach (var expander in panel.GetVisualDescendants().OfType<Expander>().Where(e => e.Tag is CameraRawGroup group && group != CameraRawGroup.Geometry))
                 expander.IsExpanded = false;
             Pump();
             Assert.True(Screenshots.Save(window, "filter-parity-camera-raw-grid"));
-            var compare = panel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(c => c.Name == "CameraRawBefore");
-            compare.IsChecked = true;
+            var compare = panel.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "CameraRawPreviewToggle");
+            compare.IsChecked = false;
             await Await(() => source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
             var steps = session.History.Count;
             Accept(panel);
@@ -144,7 +190,7 @@ public sealed class InteractiveFilterUiTests
         try
         {
             InvokeFilterMenu(window, "Progressive Blur…");
-            var panel = FindDock(window);
+            var panel = window.OwnedWindows.OfType<DialogWindow>().Single();
             var canvas = window.GetVisualDescendants().OfType<CanvasView>().Single();
             var start = Screen(canvas, window, new(180, 84));
             var end = Screen(canvas, window, new(75, 110));
@@ -154,7 +200,7 @@ public sealed class InteractiveFilterUiTests
             await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
             SetField(panel, "To", 14);
             await Await(() => session.ActiveLayer!.Pixels!.GetPixel(180, 216) != source.GetPixel(180, 216));
-            Assert.True(Screenshots.Save(window, "filter-parity-progressive-blur"));
+            SaveFloating(window, panel, "filter-parity-progressive-blur");
             var steps = session.History.Count;
             Accept(panel);
             await Await(() => session.History.Count == steps + 1);
@@ -447,6 +493,15 @@ public sealed class InteractiveFilterUiTests
         return window;
     }
 
+    private static void SaveFloating(Window owner, DialogWindow panel, string name)
+    {
+        Assert.True(Screenshots.Save(owner, name + "-window"));
+        Assert.True(Screenshots.Save(panel, name + "-panel"));
+        var canvas = owner.GetVisualDescendants().OfType<CanvasView>().Single();
+        var position = DialogWindow.CenterOnCanvasEdge(owner, canvas, panel.ClientSize);
+        File.WriteAllText(Path.Combine(Screenshots.Folder, name + "-position.txt"), $"{(int)position.X},{(int)position.Y}");
+    }
+
     private static async Task<(Task Task, DialogWindow Dialog)> OpenDialog(MainWindow window, string method, object?[] args)
     {
         var task = (Task)typeof(MainWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args)!;
@@ -475,7 +530,7 @@ public sealed class InteractiveFilterUiTests
     }
 
     private static void Accept(Control dialog) => dialog.GetVisualDescendants().OfType<Button>()
-        .Single(b => dialog is DialogWindow ? b.IsDefault : Equals(b.Content, "Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        .Single(b => dialog is DialogWindow ? b.IsDefault : Equals(b.Content, "Apply") || Equals(b.Content, "OK")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static void Close(MainWindow window, EditorSession session)
     {

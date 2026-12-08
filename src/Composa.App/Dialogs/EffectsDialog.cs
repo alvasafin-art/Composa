@@ -15,20 +15,24 @@ public static class EffectsDialog
     /// Edits one effect of a layer. Every change is written to the layer at once so the canvas follows; the caller
     /// wraps the call in Begin/Commit (or Cancel), so the whole dialog undoes as one step.
     /// </summary>
-    public static async Task<bool> Edit(Window owner, EditorSession session, Layer layer, LayerEffectKind kind) =>
-        await EditSettings(owner, session.Document.Profile, layer.Effects ?? LayerEffects.Empty, kind, next => session.SetEffects(layer, next)) != null;
+    public static async Task<bool> Edit(Window owner, EditorSession session, Layer layer, LayerEffectKind kind,
+        Func<DialogWindow, Task<bool>>? showFloating = null) =>
+        await EditSettings(owner, session.Document.Profile, layer.Effects ?? LayerEffects.Empty, kind, next => session.SetEffects(layer, next), showFloating) != null;
 
     internal static async Task<LayerEffects?> EditSettings(Window owner, RgbProfile profile, LayerEffects effects, LayerEffectKind kind,
-        Action<LayerEffects>? preview = null)
+        Action<LayerEffects>? preview = null, Func<DialogWindow, Task<bool>>? showFloating = null)
     {
         if (!effects.Contains(kind)) return null;
         void Set(LayerEffects next) { effects = next; preview?.Invoke(next); }
         var rows = new StackPanel { Spacing = 10 };
         const double fieldWidth = 330;
-        Control Slider(string label, double value, double min, double max, Action<double> changed, double step = 1, string format = "0") =>
-            Ui.SliderField(label, value, min, max, changed, step, format, fieldWidth);
+        Control Slider(string label, double value, double min, double max, Action<double> changed, double step = 1, string format = "0", double? trackCeiling = null) =>
+            showFloating != null ? PanelParameter.Create(label, value, min, max, changed, 300, 74, step, format,
+                label is "Opacity" or "Scale" ? "%" : label == "Angle" ? "°" : " px", trackCeiling: trackCeiling)
+                : Ui.SliderField(label, value, min, max, changed, step, format, fieldWidth);
         // Photoshop's dial for the light's direction, with the field beside it for an exact number; each follows the other.
-        Control Angle(double value, Action<double> changed) => Ui.AngleField("Angle", value, -180, 180, changed, fieldWidth);
+        Control Angle(double value, Action<double> changed) => showFloating != null ? Slider("Angle", value, -180, 180, changed)
+            : Ui.AngleField("Angle", value, -180, 180, changed, fieldWidth);
         Control Swatch(string label = "Color", Func<uint>? get = null, Action<uint>? set = null)
         {
             get ??= () => effects.ColorOf(kind) ?? 0xFF000000;
@@ -50,18 +54,32 @@ public static class EffectsDialog
                 }
                 Preview(await Prompts.Color(window, LayerEffects.DisplayName(kind) + " " + label, original, Preview, profile) ?? original);
             };
-            return Ui.Row(10, Ui.Label(label, Palette.Secondary, weight: FontWeight.Normal) is var l ? Width(l, 70) : l, swatch);
+            if (showFloating != null)
+            {
+                var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                heading.Children.Add(Ui.Label(Locale.T(LayerEffects.DisplayName(kind)), weight: FontWeight.SemiBold));
+                Grid.SetColumn(swatch, 1);
+                heading.Children.Add(swatch);
+                return heading;
+            }
+            return Ui.Row(10, Width(Ui.Label(Locale.T(label), Palette.Secondary), 70), swatch);
         }
 
         switch (kind)
         {
             case LayerEffectKind.Stroke:
                 var stroke = effects.Stroke!;
-                rows.Children.Add(Ui.Row(10, Width(Ui.Label(Locale.T("Position"), Palette.Secondary), 70),
-                    Ui.Combo(new[] { "Outside", "Inside" }, stroke.Inside ? "Inside" : "Outside", Locale.T, v => Set(effects with { Stroke = effects.Stroke! with { Inside = v == "Inside" } }), 120)));
+                Control position = showFloating != null
+                    ? PanelParameter.Choice("Position", "Outside", "Inside", stroke.Inside,
+                        inside => Set(effects with { Stroke = effects.Stroke! with { Inside = inside } }))
+                    : Ui.Row(10, Width(Ui.Label(Locale.T("Position"), Palette.Secondary), 70),
+                    Ui.Combo(new[] { "Outside", "Inside" }, stroke.Inside ? "Inside" : "Outside", v => v,
+                        v => Set(effects with { Stroke = effects.Stroke! with { Inside = v == "Inside" } }), 120));
+                if (showFloating == null) rows.Children.Add(position);
                 rows.Children.Add(Swatch());
-                rows.Children.Add(Slider("Size", stroke.Size, 0, StrokeEffect.MaxSize, v => Set(effects with { Stroke = effects.Stroke! with { Size = v } })));
+                rows.Children.Add(Slider("Size", stroke.Size, 0, StrokeEffect.MaxSize, v => Set(effects with { Stroke = effects.Stroke! with { Size = v } }), trackCeiling: 20));
                 rows.Children.Add(Slider("Opacity", stroke.Opacity * 100, 0, 100, v => Set(effects with { Stroke = effects.Stroke! with { Opacity = v / 100 } })));
+                if (showFloating != null) rows.Children.Add(position);
                 break;
             case LayerEffectKind.DropShadow:
             case LayerEffectKind.InnerShadow:
@@ -71,8 +89,8 @@ public static class EffectsDialog
                 rows.Children.Add(Swatch());
                 rows.Children.Add(Slider("Opacity", shadow.Opacity * 100, 0, 100, v => SetShadow(s => s with { Opacity = v / 100 })));
                 rows.Children.Add(Angle(shadow.Angle, v => SetShadow(s => s with { Angle = v })));
-                rows.Children.Add(Slider("Distance", shadow.Distance, 0, ShadowEffect.MaxDistance, v => SetShadow(s => s with { Distance = v })));
-                rows.Children.Add(Slider("Blur", shadow.Blur, 0, ShadowEffect.MaxBlur, v => SetShadow(s => s with { Blur = v })));
+                rows.Children.Add(Slider("Distance", shadow.Distance, 0, ShadowEffect.MaxDistance, v => SetShadow(s => s with { Distance = v }), trackCeiling: inner ? 50 : 100));
+                rows.Children.Add(Slider("Blur", shadow.Blur, 0, ShadowEffect.MaxBlur, v => SetShadow(s => s with { Blur = v }), trackCeiling: 100));
                 break;
             case LayerEffectKind.ColorOverlay:
                 rows.Children.Add(Swatch());
@@ -93,18 +111,19 @@ public static class EffectsDialog
             case LayerEffectKind.OuterGlow:
                 var glow = effects.OuterGlow!;
                 rows.Children.Add(Swatch());
+                rows.Children.Add(Slider("Size", glow.Size, 0, OuterGlowEffect.MaxSize, v => Set(effects with { OuterGlow = effects.OuterGlow! with { Size = v } }), trackCeiling: 100));
                 rows.Children.Add(Slider("Opacity", glow.Opacity * 100, 0, 100, v => Set(effects with { OuterGlow = effects.OuterGlow! with { Opacity = v / 100 } })));
-                rows.Children.Add(Slider("Size", glow.Size, 0, OuterGlowEffect.MaxSize, v => Set(effects with { OuterGlow = effects.OuterGlow! with { Size = v } })));
                 break;
             case LayerEffectKind.InnerGlow:
                 var innerGlow = effects.InnerGlow!;
                 rows.Children.Add(Swatch());
+                rows.Children.Add(Slider("Size", innerGlow.Size, 0, InnerGlowEffect.MaxSize, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Size = v } }), trackCeiling: 100));
                 rows.Children.Add(Slider("Opacity", innerGlow.Opacity * 100, 0, 100, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Opacity = v / 100 } })));
-                rows.Children.Add(Slider("Size", innerGlow.Size, 0, InnerGlowEffect.MaxSize, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Size = v } })));
                 break;
         }
         var dialog = new DialogWindow(LayerEffects.DisplayName(kind), rows);
-        return await dialog.Ask(owner) ? effects : null;
+        if (showFloating != null) dialog.UseToolPanel(340, 20);
+        return await (showFloating == null ? dialog.Ask(owner) : showFloating(dialog)) ? effects : null;
     }
 
     private static Control Width(TextBlock label, double width)

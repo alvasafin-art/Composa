@@ -13,9 +13,34 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private Action<bool>? finishFilterWorkspace;
+    private Point? toolPanelOrigin;
+
+    private async Task<bool> ShowFloatingFilter(DialogWindow dialog)
+    {
+        var disabled = new Control[] { toolChrome, dock.LeftHost, optionsHost, dock }.Where(c => c.IsEnabled).ToArray();
+        foreach (var control in disabled) control.IsEnabled = false;
+        finishFilterWorkspace = accept =>
+        {
+            if (!dialog.IsVisible || accept && canvas.IsDragging) return;
+            if (canvas.IsDragging) canvas.CancelInteraction();
+            if (accept) dialog.SubmitToolPanel();
+            else dialog.Close(false);
+        };
+        canvas.FilterWorkspaceActive = true;
+        canvas.InvalidateVisual();
+        try { return await dialog.AskFloating(this, canvas, toolPanelOrigin, position => toolPanelOrigin = position); }
+        finally
+        {
+            finishFilterWorkspace = null;
+            canvas.FilterWorkspaceActive = false;
+            foreach (var control in disabled) control.IsEnabled = true;
+            canvas.InvalidateVisual();
+            canvas.Focus();
+        }
+    }
 
     private async Task<FilterSettings?> ProgressiveBlur(EditorSession target, FilterSettings settings,
-        Func<FilterSettings, Task<bool>> preview, Action invalidate)
+        Func<FilterSettings, Task<bool>> preview, Action invalidate, Action showOriginal)
     {
         var bounds = (SKRect)target.Document.Bounds;
         var shown = target.ActiveLayer?.Bounds ?? bounds;
@@ -27,6 +52,7 @@ public sealed partial class MainWindow
             End = new SKPoint(shown.MidX, shown.Bottom)
         };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
+        bool showPreview = true;
         timer.Tick += (_, _) =>
         {
             timer.Stop();
@@ -37,7 +63,7 @@ public sealed partial class MainWindow
             if (value == blur && timer.IsEnabled) return;
             blur = value;
             invalidate();
-            if (!timer.IsEnabled) timer.Start();
+            if (showPreview && !timer.IsEnabled) timer.Start();
             canvas.InvalidateVisual();
         }
         var initial = blur;
@@ -70,16 +96,24 @@ public sealed partial class MainWindow
             context.DrawEllipse(Palette.Field, pen, start, 7, 7);
             context.DrawEllipse(Palette.Accent, pen, end, 7, 7);
         };
-        var rows = Ui.Column(10,
-            Ui.SliderField("From", blur.From, 0, 250, v => Update(blur with { From = v }), .1, "0.0", 320, reset: 0),
-            Ui.SliderField("To", blur.To, 0, 250, v => Update(blur with { To = v }), .1, "0.0", 320, reset: 20),
-            Ui.Check("Radial", blur.Radial, v => Update(blur with { Radial = v })),
-            Ui.Check("Invert", blur.Invert, v => Update(blur with { Invert = v })));
-        rows.Margin = new Thickness(10);
+        var rows = Ui.Column(8,
+            Ui.Label(Locale.T("Click and drag two points on canvas"), Palette.Secondary),
+            PanelParameter.Choice("Shape", "Linear", "Radial", blur.Radial, v => Update(blur with { Radial = v })),
+            PanelParameter.Create("From", blur.From, 0, 250, v => Update(blur with { From = v }), 332, step: .1, format: "0.0", unit: " px", reset: 0),
+            PanelParameter.Create("To", blur.To, 0, 250, v => Update(blur with { To = v }), 332, step: .1, format: "0.0", unit: " px", reset: 20),
+            Ui.Check("Invert", blur.Invert, v => Update(blur with { Invert = v })),
+            Ui.Check("Preview", true, on =>
+            {
+                showPreview = on;
+                timer.Stop();
+                if (on) timer.Start(); else showOriginal();
+            }));
+        var panel = new DialogWindow("Progressive Blur", rows);
+        panel.UseToolPanel(380, 24);
         try
         {
             timer.Start();
-            return await ShowFilterWorkspace("Progressive Blur", rows) ? settings with { ProgressiveBlur = blur } : null;
+            return await ShowFloatingFilter(panel) ? settings with { ProgressiveBlur = blur } : null;
         }
         finally
         {
@@ -96,7 +130,7 @@ public sealed partial class MainWindow
     private static double DistanceBetween(Point a, Point b) => double.Hypot(a.X - b.X, a.Y - b.Y);
 
     private async Task<FilterSettings?> RgbSplit(EditorSession target, FilterSettings settings,
-        Func<FilterSettings, Task<bool>> preview, Action invalidate)
+        Func<FilterSettings, Task<bool>> preview, Action invalidate, Action showOriginal)
     {
         var bounds = (SKRect)target.Document.Bounds;
         var shown = target.ActiveLayer?.Bounds ?? bounds;
@@ -104,17 +138,23 @@ public sealed partial class MainWindow
         if (shown.IsEmpty) shown = bounds;
         var split = settings.RgbSplit with { Center = new SKPoint(shown.MidX, shown.MidY), Reach = double.Hypot(shown.Width, shown.Height) / 2 };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
+        bool showPreview = true;
         void Update(RgbSplitSettings value)
         {
             if (split == value) return;
             split = value;
             invalidate();
-            if (!timer.IsEnabled) timer.Start();
+            if (showPreview && !timer.IsEnabled) timer.Start();
             canvas.InvalidateVisual();
         }
-        var rows = Ui.Column(10);
-        rows.Margin = new Thickness(10);
-        AdjustmentDialogs.AddRgbSplitControls(rows, split, () => split, Update);
+        var rows = Ui.Column(8);
+        AdjustmentDialogs.AddRgbSplitControls(rows, split, () => split, Update, compact: true);
+        rows.Children.Add(Ui.Check("Preview", true, on =>
+        {
+            showPreview = on;
+            timer.Stop();
+            if (on) timer.Start(); else showOriginal();
+        }));
         bool makeLayers = false;
         if (target.CanSplitChannels)
             rows.Children.Add(Ui.TextButton("Split to Layers", () => { makeLayers = true; finishFilterWorkspace?.Invoke(false); }));
@@ -135,10 +175,12 @@ public sealed partial class MainWindow
                 context.DrawEllipse(Palette.Field, new Pen(Palette.Accent, 2), canvas.ToScreen(center), 7, 7);
         };
         bool accepted;
+        var panel = new DialogWindow("RGB Split", rows);
+        panel.UseToolPanel(380, 24);
         try
         {
             timer.Start();
-            accepted = await ShowFilterWorkspace("RGB Split", rows);
+            accepted = await ShowFloatingFilter(panel);
         }
         finally
         {
@@ -158,7 +200,7 @@ public sealed partial class MainWindow
         return accepted ? settings with { RgbSplit = split } : null;
     }
 
-    private async Task<bool> ShowFilterWorkspace(string title, Control content)
+    private async Task<bool> ShowFilterWorkspace(string title, Control content, bool cameraRaw = false)
     {
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Finish(bool accept)
@@ -168,26 +210,59 @@ public sealed partial class MainWindow
             completion.TrySetResult(accept);
         }
         finishFilterWorkspace = Finish;
+        var width = cameraRaw ? Math.Min(440, Bounds.Width * 0.65) : 356;
         var panel = new Grid
         {
-            Name = "FilterWorkspace", Background = Palette.Panel, Width = 356,
-            RowDefinitions = new RowDefinitions("Auto,*,Auto"), Margin = new Thickness(4, 0, 0, 0)
+            Name = "FilterWorkspace", Background = Palette.Panel, Width = width,
+            RowDefinitions = new RowDefinitions("Auto,*,Auto"), Margin = cameraRaw ? default : new Thickness(4, 0, 0, 0)
         };
         var heading = Ui.Label(Locale.T(title), weight: FontWeight.SemiBold);
         heading.Margin = new Thickness(10);
+        if (cameraRaw)
+        {
+            heading.Foreground = Palette.Secondary;
+            heading.HorizontalAlignment = HorizontalAlignment.Center;
+            heading.Margin = new Thickness(0, 6);
+        }
         panel.Children.Add(heading);
         Grid.SetRow(content, 1);
         panel.Children.Add(content);
-        var footer = Ui.Row(8, Ui.TextButton("Cancel", () => Finish(false)), Ui.TextButton("Apply", () => Finish(true)));
-        footer.Margin = new Thickness(10);
-        footer.HorizontalAlignment = HorizontalAlignment.Right;
+        var cancel = Ui.TextButton("Cancel", () => Finish(false));
+        var accept = Ui.TextButton(cameraRaw ? "OK" : "Apply", () => Finish(true), accent: cameraRaw);
+        Control footer;
+        if (cameraRaw)
+        {
+            var buttons = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+            buttons.Children.Add(cancel);
+            AddAt(buttons, accept, 2);
+            footer = Ui.Column(9, Ui.Separator(vertical: false), buttons);
+            footer.Margin = new Thickness(24, 0, 24, 15);
+        }
+        else
+        {
+            footer = Ui.Row(8, cancel, accept);
+            footer.Margin = new Thickness(10);
+            footer.HorizontalAlignment = HorizontalAlignment.Right;
+        }
         Grid.SetRow(footer, 2);
         panel.Children.Add(footer);
         var disabled = new Control[] { toolChrome, dock.LeftHost, optionsHost, dock }.Where(c => c.IsEnabled).ToArray();
         foreach (var control in disabled) control.IsEnabled = false;
         var dockVisible = dock.IsVisible;
         dock.IsVisible = false;
-        AddAt(workspaceGrid, panel, 5);
+        var host = workspaceGrid;
+        Control? spacer = null;
+        if (cameraRaw && Content is Grid root)
+        {
+            spacer = new Border { Width = width };
+            AddAt(workspaceGrid, spacer, 5);
+            host = root;
+            Grid.SetRow(panel, 1);
+            Grid.SetRowSpan(panel, 4);
+            panel.HorizontalAlignment = HorizontalAlignment.Right;
+            host.Children.Add(panel);
+        }
+        else AddAt(host, panel, 5);
         canvas.FilterWorkspaceActive = true;
         canvas.Focus();
         try { return await completion.Task; }
@@ -195,7 +270,8 @@ public sealed partial class MainWindow
         {
             finishFilterWorkspace = null;
             canvas.FilterWorkspaceActive = false;
-            workspaceGrid.Children.Remove(panel);
+            host.Children.Remove(panel);
+            if (spacer != null) workspaceGrid.Children.Remove(spacer);
             dock.IsVisible = dockVisible;
             foreach (var control in disabled) control.IsEnabled = true;
             canvas.Focus();

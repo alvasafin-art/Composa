@@ -322,10 +322,11 @@ public static partial class AdjustmentDialogs
     /// <summary>The editor for a Filter menu command.</summary>
     public static async Task<FilterSettings?> EditFilter(Window owner, FilterSettings initial, Action<FilterSettings> changed,
         SKBitmap? original = null, Action? changing = null, Func<FilterSettings, FilterSettings>? draftSettings = null,
-        bool allowNeutralNoise = false)
+        bool allowNeutralNoise = false, Func<DialogWindow, Task<bool>>? showFloating = null, Action? showOriginal = null)
     {
         var current = initial;
-        var useDraft = original != null && initial.Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur;
+        var useDraft = showFloating == null && original != null && initial.Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur;
+        bool previewEnabled = true;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(useDraft ? 180 : 40) };
         timer.Tick += (_, _) => { timer.Stop(); changed(current); };
         var panel = new StackPanel { Spacing = 8 };
@@ -347,29 +348,35 @@ public static partial class AdjustmentDialogs
         void Update(FilterSettings value)
         {
             current = value;
-            changing?.Invoke();
+            if (showFloating == null) changing?.Invoke();
+            if (!previewEnabled) return;
             if (draft != null) draft.Request(draftSettings?.Invoke(value) ?? value);
             if (useDraft) timer.Stop();
             if (!timer.IsEnabled) timer.Start();
         }
         // A filter opens with its defaults, so Reset puts a slider back to the value it opened with.
-        void Slider(string label, double value, double min, double max, Func<double, FilterSettings> apply, double step = 1, string format = "0", double? reset = null) =>
-            panel.Children.Add(Ui.SliderField(label, value, min, max, v => Update(apply(v)), step, format, FieldWidth, reset: reset ?? value));
+        void Slider(string label, double value, double min, double max, Func<double, FilterSettings> apply, double step = 1,
+            string format = "0", double? reset = null, string unit = "", bool logarithmic = false) =>
+            panel.Children.Add(showFloating != null
+                ? PanelParameter.Create(label, value, min, max, v => Update(apply(v)), 332, 92, step, format, unit,
+                    reset: reset ?? value, logarithmic: logarithmic)
+                : Ui.SliderField(label, value, min, max, v => Update(apply(v)), step, format, FieldWidth, reset: reset ?? value));
         switch (initial.Kind)
         {
             case FilterKind.GaussianBlur:
-                Slider("Radius", initial.Radius, 0.1, 250, v => current with { Radius = v }, 0.1, "0.0");
+                Slider("Radius", initial.Radius, 0.1, 250, v => current with { Radius = v }, 0.1, "0.#", unit: " px", logarithmic: true);
                 panel.Children.Add(Ui.Check("Preserve Transparency", initial.PreserveTransparency, v => Update(current with { PreserveTransparency = v })));
                 break;
             case FilterKind.MotionBlur:
                 var angle = Math.IEEERemainder(initial.Angle, 180);
-                panel.Children.Add(Ui.AngleField("Angle", angle, -90, 90, v => Update(current with { Angle = v }), FieldWidth,
+                if (showFloating != null) Slider("Angle", angle, -90, 90, v => current with { Angle = v }, unit: "°");
+                else panel.Children.Add(Ui.AngleField("Angle", angle, -90, 90, v => Update(current with { Angle = v }), FieldWidth,
                     Controls.AngleDialStyle.Line, angle));
-                Slider("Distance", initial.Radius, 1, 2000, v => current with { Radius = v });
+                Slider("Distance", initial.Radius, 1, 2000, v => current with { Radius = v }, unit: " px", logarithmic: true);
                 break;
             case FilterKind.Sharpen:
-                Slider("Amount", initial.Amount, 0, 300, v => current with { Amount = v });
-                Slider("Radius", initial.Radius, 0.1, 20, v => current with { Radius = v }, 0.1, "0.0");
+                Slider("Amount", initial.Amount, 0, 300, v => current with { Amount = v }, unit: "%");
+                Slider("Radius", initial.Radius, 0.1, 20, v => current with { Radius = v }, 0.1, "0.#", unit: " px", logarithmic: true);
                 break;
             case FilterKind.HighPass:
                 Slider("Radius", initial.Radius, .1, 250, v => current with { Radius = v }, .1, "0.0", reset: 2);
@@ -378,9 +385,11 @@ public static partial class AdjustmentDialogs
                 break;
             case FilterKind.AddNoise:
                 Slider("Amount", initial.Amount, allowNeutralNoise ? 0 : AddNoiseAdjustment.MinAmount, AddNoiseAdjustment.MaxAmount,
-                    v => current with { Amount = v }, 0.1, "0.0");
-                panel.Children.Add(Ui.Row(10, Ui.Label(Locale.T("Distribution"), Palette.Secondary),
-                    Ui.Combo(NoiseDistributions, initial.Gaussian ? "Gaussian" : "Uniform", d => d, d => Update(current with { Gaussian = d == "Gaussian" }), 120)));
+                    v => current with { Amount = v }, 0.1, "0.#", unit: "%", logarithmic: true);
+                panel.Children.Add(showFloating != null
+                    ? PanelParameter.Choice("Distribution", "Uniform", "Gaussian", initial.Gaussian, gaussian => Update(current with { Gaussian = gaussian }))
+                    : Ui.Row(10, Ui.Label(Locale.T("Distribution"), Palette.Secondary),
+                        Ui.Combo(NoiseDistributions, initial.Gaussian ? "Gaussian" : "Uniform", Locale.T, d => Update(current with { Gaussian = d == "Gaussian" }), 120)));
                 panel.Children.Add(Ui.Check("Monochromatic", initial.Monochrome, v => Update(current with { Monochrome = v })));
                 break;
             case FilterKind.ReduceNoise:
@@ -399,13 +408,13 @@ public static partial class AdjustmentDialogs
                 break;
             case FilterKind.Dither:
             case FilterKind.Scanlines:
-                AddScreenControls(owner, panel, initial, () => current, Update);
+                AddScreenControls(owner, panel, initial, () => current, Update, compact: showFloating != null);
                 break;
             case FilterKind.RgbSplit:
                 AddRgbSplitControls(panel, initial.RgbSplit, () => current.RgbSplit, value => Update(current with { RgbSplit = value }));
                 break;
             case FilterKind.LensEffects:
-                AddLensControls(panel, () => current.Lens, value => Update(current with { Lens = value }));
+                AddLensControls(panel, () => current.Lens, value => Update(current with { Lens = value }), compact: showFloating != null);
                 break;
             case FilterKind.Vignette:
                 var swatch = new Controls.ColorSwatch { Width = 44, Height = 24, CornerRadius = new CornerRadius(3), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
@@ -481,12 +490,21 @@ public static partial class AdjustmentDialogs
                 });
                 break;
         }
+        if (showFloating != null)
+            panel.Children.Add(Ui.Check("Preview", true, enabled =>
+            {
+                previewEnabled = enabled;
+                timer.Stop();
+                if (enabled) changed(current);
+                else showOriginal?.Invoke();
+            }));
         var dialog = new DialogWindow(FilterSettings.DisplayName(initial.Kind), new ScrollViewer
         {
             Content = panel, MaxHeight = Math.Max(180, owner.Bounds.Height - 140)
         });
         dialog.Opened += (_, _) => { if (useDraft) Update(current); else changed(current); };
-        var accepted = await dialog.Ask(owner);
+        if (showFloating != null) dialog.UseToolPanel(380, 24);
+        var accepted = await (showFloating == null ? dialog.Ask(owner) : showFloating(dialog));
         timer.Stop();
         changing?.Invoke();
         if (draft != null) await draft.DisposeAsync();
@@ -501,6 +519,7 @@ public sealed class HistogramView : Control
 {
     private int channel = 3;
     public Histogram? Histogram { get; set; }
+    public bool OverlayChannels { get; init; }
     public int Channel { get => channel; set { channel = value; InvalidateVisual(); } }
 
     public override void Render(DrawingContext context)
@@ -508,14 +527,21 @@ public sealed class HistogramView : Control
         var bounds = new Rect(Bounds.Size);
         context.FillRectangle(new SolidColorBrush(Color.Parse("#1C1C1C")), bounds);
         if (Histogram == null) return;
-        Draw(context, Histogram.Channel(channel), bounds, channel switch { 0 => Color.Parse("#E05555"), 1 => Color.Parse("#55C26A"), 2 => Color.Parse("#5590E0"), _ => Color.Parse("#B8B8B8") });
+        Color ChannelColor(int index) => index switch { 0 => Color.Parse("#E05555"), 1 => Color.Parse("#55C26A"), 2 => Color.Parse("#5590E0"), _ => Color.Parse("#B8B8B8") };
+        if (OverlayChannels)
+        {
+            int[][] channels = [Histogram.Channel(0), Histogram.Channel(1), Histogram.Channel(2)];
+            double peak = Math.Max(1, channels.SelectMany(bins => bins).OrderDescending().ElementAt(3) * 1.1);
+            for (var i = 0; i < channels.Length; i++)
+                Draw(context, channels[i], bounds, ChannelColor(i), peak, 0.55);
+        }
+        else Draw(context, Histogram.Channel(channel), bounds, ChannelColor(channel));
     }
 
-    internal static void Draw(DrawingContext context, int[] bins, Rect bounds, Color color)
+    internal static void Draw(DrawingContext context, int[] bins, Rect bounds, Color color, double? scale = null, double opacity = 0.75)
     {
         // The tallest few bins are clipped so one spike (a flat background) doesn't flatten everything else.
-        var sorted = bins.OrderByDescending(v => v).ToArray();
-        double peak = Math.Max(1, sorted[Math.Min(3, sorted.Length - 1)] * 1.1);
+        double peak = scale ?? Math.Max(1, bins.OrderDescending().ElementAt(3) * 1.1);
         var geometry = new StreamGeometry();
         using (var g = geometry.Open())
         {
@@ -525,7 +551,7 @@ public sealed class HistogramView : Control
             g.LineTo(new Point(bounds.Right, bounds.Bottom));
             g.EndFigure(true);
         }
-        context.DrawGeometry(new SolidColorBrush(color, 0.75), null, geometry);
+        context.DrawGeometry(new SolidColorBrush(color, opacity), null, geometry);
     }
 }
 

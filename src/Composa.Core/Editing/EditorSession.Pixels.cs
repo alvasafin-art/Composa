@@ -382,7 +382,10 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Computes against the immutable preview input. Only the current request may publish its result.</summary>
-    public async Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current)
+    public Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current) =>
+        PreviewFilterAsync(settings, current, (false, false));
+
+    public async Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current, (bool Shadows, bool Highlights) clipping)
     {
         if (previewLayer is not { } layer || previewOriginal is not { } original || !current()) return false;
         var adjusted = FilterForPreview(settings);
@@ -391,7 +394,10 @@ public sealed partial class EditorSession
         var (result, growX, growY) = await Task.Run(() =>
         {
             using var component = extract ? Pixels.ExtractChannel(original, channels) : null;
-            return FilterPixels(component ?? original, adjusted);
+            var filtered = FilterPixels(component ?? original, adjusted);
+            if (adjusted.Kind == FilterKind.CameraRaw)
+                CameraRawPixels.PaintClipping(filtered.Result, clipping.Shadows, clipping.Highlights);
+            return filtered;
         });
         if (!current() || previewOriginal != original || previewLayer != layer) { result.Dispose(); return false; }
         ApplyPreviewResult(layer, original, AffectedArea(layer), result, growX, growY, true);
@@ -460,6 +466,8 @@ public sealed partial class EditorSession
     }, mix: false);
 
     public void PreviewComputedFill(SKBitmap bitmap) => Preview(_ => (Pixels.Clone(bitmap), 0, 0), mix: false);
+
+    public void RestorePreviewSource() => Preview(source => (Pixels.Clone(source), 0, 0), mix: false);
 
     private void Preview(Func<SKBitmap, (SKBitmap Result, int GrowX, int GrowY)> run, bool mix = true)
     {

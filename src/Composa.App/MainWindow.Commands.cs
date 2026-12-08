@@ -1340,12 +1340,19 @@ public sealed partial class MainWindow
         if (session == null) return;
         var target = session;
         if (!target.BeginFilter(kind)) { ShowProblem("Select a pixel layer or a mask first."); return; }
-        var queue = new FilterPreviewQueue(target.PreviewFilterAsync, () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
+        (bool Shadows, bool Highlights) clipping = default;
+        var queue = new FilterPreviewQueue((value, valid) => target.PreviewFilterAsync(value, valid, clipping),
+            () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
 
-        async Task<bool> Preview(FilterSettings value)
+        async Task<bool> Preview(FilterSettings value, bool publishInFlight = false)
         {
-            try { return await queue.Render(value); }
+            try { return await queue.Render(value, publishInFlight); }
             catch (Exception error) { if (ReferenceEquals(session, target) && target.IsPreviewing) ShowProblem(error.Message); return false; }
+        }
+        void ShowOriginal()
+        {
+            queue.Reset();
+            target.RestorePreviewSource();
         }
         try
         {
@@ -1357,26 +1364,37 @@ public sealed partial class MainWindow
             }
             else if (kind == FilterKind.ProgressiveBlur)
             {
-                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), Preview, queue.Invalidate);
+                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate, ShowOriginal);
             }
             else if (kind == FilterKind.RgbSplit)
             {
-                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), Preview, queue.Invalidate);
+                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate, ShowOriginal);
             }
             else if (kind == FilterKind.CameraRaw)
             {
                 FilterSettings Grade(CameraRawSettings value) => new() { Kind = kind, CameraRaw = value, Seed = seed };
                 var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!, _ => { },
                     value => Preview(Grade(value)), queue.Invalidate, value => target.FilterForPreview(Grade(value)),
-                    target.PreviewSelectionInPixels, content => ShowFilterWorkspace("Camera Raw Filter", content), canvas,
-                    target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity);
+                    target.PreviewSelectionInPixels, content => ShowFilterWorkspace("Camera Raw Filter", content, cameraRaw: true), canvas,
+                    target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity,
+                    (shadows, highlights) =>
+                    {
+                        if (clipping == (shadows, highlights)) return;
+                        clipping = (shadows, highlights);
+                        queue.Reset();
+                    });
+                if (clipping != default)
+                {
+                    clipping = default;
+                    queue.Reset();
+                }
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
             }
             else
             {
                 var initial = FilterSettings.Defaults(kind, seed);
-                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); },
-                    target.PreviewOriginal, queue.Invalidate, target.FilterForPreview);
+                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value, publishInFlight: true); },
+                    target.PreviewOriginal, queue.Invalidate, target.FilterForPreview, showFloating: ShowFloatingFilter, showOriginal: ShowOriginal);
             }
             if (result == null || result.IsIdentity) { queue.Invalidate(); target.CancelPreview(); return; }
             var enabled = IsEnabled;
@@ -1439,7 +1457,7 @@ public sealed partial class MainWindow
         if (target.ActiveLayer is not { Pixels: not null } layer) { ShowProblem("Select a layer with pixels to add an effect to."); return; }
         if (layer.Effects?.Contains(kind) == true) { await EditEffect(layer, kind); return; }
         if (!target.AddEffect(layer, kind, commit: false)) return;
-        if (await EffectsDialog.Edit(this, target, layer, kind)) target.Commit();
+        if (await EffectsDialog.Edit(this, target, layer, kind, ShowFloatingFilter)) target.Commit();
         else { target.Cancel(); target.SelectedEffect = null; }
         target.NotifyLayersChanged();
     }
@@ -1452,7 +1470,7 @@ public sealed partial class MainWindow
         var original = layer.Effects;
         target.SelectedEffect = (layer.Id, kind);
         target.Begin("Edit " + LayerEffects.DisplayName(kind));
-        if (await EffectsDialog.Edit(this, target, layer, kind) && layer.Effects != original) target.Commit();
+        if (await EffectsDialog.Edit(this, target, layer, kind, ShowFloatingFilter) && layer.Effects != original) target.Commit();
         else target.Cancel();
         target.NotifyLayersChanged();
     }
