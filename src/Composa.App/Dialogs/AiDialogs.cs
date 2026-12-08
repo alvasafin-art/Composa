@@ -834,7 +834,8 @@ public static partial class AiDialogs
         var regionOptions = Ui.Column(6);
         var modelDetails = Card(Ui.Column(14, modelHeading, models, regionOptions, modelUsage));
         modelDetails.VerticalAlignment = VerticalAlignment.Top;
-        var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token);
+        var objectRoute = new ContentControl();
+        var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token, objectRoute);
         var modelPage = Page("Models", firstRun ? new Border() :
             MasterDetail(modelList, modelDetails, 260));
         var promptTable = Ui.Column(0);
@@ -1222,6 +1223,7 @@ public static partial class AiDialogs
             promptTable.Children.Clear();
             operationTable.Children.Clear();
             localRoutes.Children.Clear();
+            objectRoute.Content = null;
             const string columns = "1.15*,1.7*,19,13";
             promptTable.Children.Add(InsetRow(Columns(columns, Caption("Model"), Caption("Model and execution route")), Palette.SettingsSidebar));
             operationTable.Children.Add(InsetRow(Columns(columns, Caption("Operation"), Caption("Default model and execution route")), Palette.SettingsSidebar));
@@ -1242,14 +1244,15 @@ public static partial class AiDialogs
                 var expanded = expandedOperation == task;
                 var name = current == null ? Locale.T("Choose a model") :
                     $"{Locale.T(current.Name)} · {Locale.T(current.ConnectionLabel)}";
-                table.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
+                bool withLocalModel = table == localRoutes && task == AiTaskKind.ObjectSelection;
+                if (!withLocalModel) table.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
                     Caption(name), OperationConnection(current), Chevron(expanded ? Icons.ChevronDown : Icons.ChevronRight)), () =>
                     {
                         repairExpanded = false;
                         expandedOperation = expanded ? null : task;
                         RenderOperations();
-                    }, expanded, AiGenerationControls.IsOperationEnabled(task)));
-                if (!expanded) continue;
+                    }, expanded, AiGenerationControls.IsOperationEnabled(task), "Operation" + task));
+                if (!expanded && !withLocalModel) continue;
 
                 var options = OperationChoices(task, current);
                 var picker = new ComboBox { Name = "DefaultModel" + task, PlaceholderText = Locale.T("Choose a model") };
@@ -1276,7 +1279,8 @@ public static partial class AiDialogs
                 var field = SetupField("Default model", picker);
                 var detail = Ui.Column(7, field);
                 if (!picker.IsEnabled) detail.Children.Add(Caption("No compatible model is available on the configured connections."));
-                table.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
+                if (withLocalModel) objectRoute.Content = detail;
+                else table.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
             }
 
             var repairOptions = OperationChoices(AiTaskKind.ImageEdit, OperationDefault(AiTaskKind.ImageEdit))
@@ -1310,9 +1314,10 @@ public static partial class AiDialogs
             if (repairExpanded)
                 operationTable.Children.Add(InsetRow(SetupField("Default model", repairPicker), Palette.PanelRaised, vertical: 12));
 
-            Border OperationRow(Control content, Action open, bool expanded = false, bool enabled = true)
+            Border OperationRow(Control content, Action open, bool expanded = false, bool enabled = true, string? name = null)
             {
                 var row = RowButton(content, open);
+                row.Name = name;
                 row.IsEnabled = enabled;
                 if (!enabled) row.Resources["ButtonBackgroundDisabled"] = Avalonia.Media.Brushes.Transparent;
                 row.Padding = new Thickness(15, 8);

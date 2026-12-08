@@ -1,0 +1,20 @@
+torch @ https://download-r2.pytorch.org/whl/xpu/torch-2.11.0%2Bxpu-cp312-cp312-win_amd64.whl --hash=sha256:095a50ae7d13fc91cdd07ab893129e10eb5b09e3baff686e91dffe59bfeadaa6
+dpcpp-cpp-rt==2025.3.2 --hash=sha256:3a8645e0ae570f54e2514c92fbfb57c0759158afe576b8c966ba06dc90729ca5
+intel-cmplr-lib-rt==2025.3.2 --hash=sha256:89bba5899d0e057f0ecbc55768558e55bd7a3740950d0e4d0b01d25d8b62b020
+intel-cmplr-lib-ur==2025.3.2 --hash=sha256:28dcf7e7401e54f16c4ece55c07029d9ef2b8fe8602b6530f0bcfec906c63823
+intel-cmplr-lic-rt==2025.3.2 --hash=sha256:b4d79398df82325dbd121ad7239735117e541b768c45ae4ad29fb40b07531d7e
+intel-opencl-rt==2025.3.2 --hash=sha256:fa0df93b218eb1b690729ac2b842aba491648b52556d9d520ac88e0c73a9f8e6
+intel-openmp==2025.3.2 --hash=sha256:8950bb59ffd146232aaf5c0d4272acdfcbe251f5982b83b329dab2e67069dc11
+intel-pti==0.16.0 --hash=sha256:5f50056cea4ef1dbfb0a52c96feab2137e9fc2fbd742e8d4081adfb467d221be
+intel-sycl-rt==2025.3.2 --hash=sha256:c3a38e2ec1f15417c77f67ece1e8ebb0aef81ffab946e0bf8b1aaa2052e700bb
+mkl==2025.3.1 --hash=sha256:74084f58784c4cde1dc3284bdf3a19df30fbfe11416567e4ba6419d3bd9ce33e
+onemkl-license==2025.3.1 --hash=sha256:9fa45b274f05a61797f9ec3166b136124250ec7c9c91dedb87f3a926bfed9a54
+onemkl-sycl-blas==2025.3.1 --hash=sha256:8a094fb2d6f393e6beb030e507475cdb704178ac7afec80b634a5d1eb848b557
+onemkl-sycl-dft==2025.3.1 --hash=sha256:720d31ef23d5fe15355e6b95434244b27e254f817c45c89057f576a8a3e087a1
+onemkl-sycl-lapack==2025.3.1 --hash=sha256:b4df2a705422a7c27d5ad35ea853a26103a39dbfc1fe4c5180c4d7b39ba34e7e
+onemkl-sycl-rng==2025.3.1 --hash=sha256:fe9bf5b9db1bb72578df997beb7e8ff7e4c0345b692fe947ee4a0af284709006
+onemkl-sycl-sparse==2025.3.1 --hash=sha256:994969efc1a4ee0483466ce0b75c510df4c5ffc89a6a12a0e878d5536ce29c69
+tbb==2022.3.1 --hash=sha256:8187e4c50a77c75c51ca9395febddd3a67d88dcb4cc537947d68d244925710f7
+tcmlib==1.4.1 --hash=sha256:5202a1fd8541182fbd4ef72848784e4bf94340152d7ddff33d401d30930fa53c
+umf==1.0.3 --hash=sha256:2182a623433329bd53863ac3b15a4af253d0eda62c603dc7c4e2bdce78658270
+triton-xpu @ https://download-r2.pytorch.org/whl/triton_xpu-3.7.0-cp312-cp312-win_amd64.whl --hash=sha256:5ba3a31c6e1b259ad2d924e1b50f72a78c6ebd7eb4f364473bbf93e144734e80

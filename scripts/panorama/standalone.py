@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parent
 sys.path[:0] = [str(root), str(root / "vendor")]
 
 
-def checkpoint(weights, wide_int8=False):
+def checkpoint(weights, wide_int8=False, device=None):
     from safetensors.torch import load_file
     import torch
 
@@ -29,7 +29,7 @@ def checkpoint(weights, wide_int8=False):
                 raise ValueError(f"Unexpected MoGe-3 Wide INT8 tensor format: {key}")
             shape = (-1,) + (1,) * (quantized.ndim - 1)
             # Restore the experiment's FP16 tensor before the usual device cast.
-            state[key] = (quantized.float() * scale.reshape(shape)).half()
+            state[key] = (quantized.to(device=device, dtype=torch.float32) * scale.to(device=device).reshape(shape)).half()
     prefix = "encoder.backbone."
     if prefix + "embeddings.cls_token" not in state:
         return state
@@ -71,7 +71,7 @@ def infer(source, destination, weights, device, wide_int8=False):
     with torch.device("meta"):
         model = MoGeModel(**config)
     # Copy the published FP16 parameters to FP32 for portable CPU inference.
-    state = checkpoint(weights, wide_int8)
+    state = checkpoint(weights, wide_int8, device if device.type in ("cuda", "xpu") else None)
     expected = model.state_dict()
     def parameter(key, value):
         dtype = expected[key].dtype
@@ -81,7 +81,10 @@ def infer(source, destination, weights, device, wide_int8=False):
 
     model.load_state_dict({key: parameter(key, value) for key, value in state.items()}, strict=True, assign=True)
     del state, expected
-    geometry = model.eval().infer(image, resolution_level=9, refine_steps=3, use_fp16=device.type == "cuda")
+    if wide_int8 and device.type in ("cuda", "xpu"):
+        from quantized_gpu import accelerate_linears
+        accelerate_linears(model.encoder.backbone, 8)
+    geometry = model.eval().infer(image, resolution_level=9, refine_steps=3, use_fp16=device.type in ("cuda", "xpu"))
     depth = geometry["depth"]
     valid = geometry["mask"] & torch.isfinite(depth) & (depth > 0)
     focal = geometry["intrinsics"][0, 0].item() * width

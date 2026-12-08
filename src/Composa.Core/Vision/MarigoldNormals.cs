@@ -26,6 +26,11 @@ public static class MarigoldNormals
                     .ConfigureAwait(false);
                 runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu);
             }
+            if (runtime.Python == null && preferGpu)
+            {
+                await LocalGeometryRuntime.InstallAsync(cache, false, cancellation).ConfigureAwait(false);
+                runtime = LocalGeometryRuntime.FindMarigold(cache, false);
+            }
             if (runtime.Python == null) throw new IOException("A compatible local PyTorch runtime is required for Marigold.");
             var root = Root(cache);
             var stage = root + "-" + Guid.NewGuid().ToString("N");
@@ -54,7 +59,7 @@ public static class MarigoldNormals
     {
         var runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu);
         if (!IsInstalled(cache, preferGpu) || runtime.Python == null)
-            throw new IOException("Install the Marigold runtime in Settings → Models → Built-in models.");
+            throw new IOException("Install the Marigold runtime in Settings → Operations → Built-in Composa operations.");
         var unet = SceneLightModels.Normal(model);
         foreach (var file in new[] { unet, SceneLightModels.Vae, SceneLightModels.Conditioning })
         {

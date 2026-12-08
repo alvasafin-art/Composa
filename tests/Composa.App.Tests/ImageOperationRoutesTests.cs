@@ -100,8 +100,8 @@ public sealed class ImageOperationRoutesTests
 
             void SelectRoute(AiTaskKind task, ImageGenerationRoute route)
             {
-                dialog.GetVisualDescendants().OfType<Button>().Single(button => button.IsEffectivelyVisible &&
-                    button.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == Locale.T(task.DisplayName())))
+                (dialog.GetVisualDescendants().OfType<Button>().SingleOrDefault(button => button.Name == "Operation" + task && button.IsEffectivelyVisible)
+                    ?? dialog.GetVisualDescendants().OfType<Button>().Single(button => task == AiTaskKind.ObjectSelection && button.Name == "LocalObjectSelection" && button.IsEffectivelyVisible))
                     .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
                 var field = dialog.GetVisualDescendants().OfType<ComboBox>().Single(combo => combo.Name == "DefaultModel" + task);

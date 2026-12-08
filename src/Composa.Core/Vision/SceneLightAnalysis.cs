@@ -22,9 +22,9 @@ public static class SceneLightAnalysis
     {
         if (!ModelRunner.IsAvailable) return "Scene Light needs an available ONNX Runtime.";
         if (SceneLightModels.Files(model).Any(file => !file.IsInstalled))
-            return "Download the selected Scene Light model in Settings → Models → Built-in models.";
+            return "Download the selected Scene Light model in Settings → Operations → Built-in Composa operations.";
         return model != SceneLightNormalModel.Metric3D && !MarigoldNormals.IsInstalled(cache, preferGpu)
-            ? "Install the Marigold runtime in Settings → Models → Built-in models." : null;
+            ? "Install the Marigold runtime in Settings → Operations → Built-in Composa operations." : null;
     }
 
     internal static async Task<MoGeMap> Analyze(SKBitmap photo, MoGeSourceStamp stamp, SceneLightNormalModel model,

@@ -4,6 +4,13 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.34] - 2026-12-08
+
+- Manage built-in model downloads in Operations. Compare variants and their sizes, install on demand and confirm removal of local files. Shared components stay available to installed tools.
+- Enlarge a raster layer in place, or open an enlarged visible composition as a new image, using local NMKD Siax at 2× or 4×.
+- Integrate Depth Anything fog and focus blur, Smart Mockup photo preparation, Scene Camera silhouette and GLB placement fixes, editable directional lighting and optional MoGe-3 Wide INT8.
+- Add native XPU and ROCm geometry runtime installation for compatible Windows GPUs. Select supported low-bit linear kernels by a numerical check and device timing, with a dense fallback.
+
 ## [1.3.0-preview.4.studio.17.33] - 2026-12-05
 
 - Restore a missing Windows update baseline from the installed files and checksums in that version's release feed.

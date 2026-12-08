@@ -122,7 +122,7 @@ public static class PanoramaExperiment
     {
         var wide = version == MoGeVersion.MoGe3Int8Wide;
         if (wide && !runtime.IsStandalone)
-            throw new PanoramaRuntimeException("Install the local geometry runtime in Settings → Models → Built-in models.",
+            throw new PanoramaRuntimeException("Install the local geometry runtime in Settings → Operations → Built-in Composa operations.",
                 "MoGe-3 INT8 Wide requires the Composa geometry bridge.");
         using var job = new Job();
         var source = job.PathFor("source.rgb");
@@ -141,8 +141,8 @@ public static class PanoramaExperiment
         var path = FindWeights(runtime, version);
         if (path == null)
             throw new FileNotFoundException(version == MoGeVersion.MoGe3Int8Wide
-                ? "Download MoGe-3 INT8 Wide in Settings → Models → Built-in models."
-                : "Download MoGe-3 in Settings → Models → Built-in models.", path);
+                ? "Download MoGe-3 INT8 Wide in Settings → Operations → Built-in Composa operations."
+                : "Download MoGe-3 in Settings → Operations → Built-in Composa operations.", path);
         var file = new FileInfo(path);
         var identity = (file.FullName, file.Length, file.LastWriteTimeUtc);
         lock (weightLock)
@@ -152,7 +152,7 @@ public static class PanoramaExperiment
             using var stream = file.OpenRead();
             var hash = SHA256.HashDataAsync(stream, cancellation).AsTask().GetAwaiter().GetResult();
             if (Convert.ToHexStringLower(hash) != model.Sha256)
-                throw new PanoramaRuntimeException("The MoGe-3 weights failed verification. Reinstall them in Settings → Models → Built-in models.", file.FullName);
+                throw new PanoramaRuntimeException("The MoGe-3 weights failed verification. Reinstall them in Settings → Operations → Built-in Composa operations.", file.FullName);
             verifiedWeights[model.Sha256] = identity;
         }
         return file.FullName;
@@ -186,7 +186,7 @@ public static class PanoramaExperiment
         cancellation.ThrowIfCancellationRequested();
         var standalone = runtime.IsStandalone;
         if (!runtime.IsAvailable || !standalone && !File.Exists(Bridge))
-            throw new PanoramaRuntimeException("Install the local geometry runtime in Settings → Models → Built-in models.", "No local geometry runtime was found.");
+            throw new PanoramaRuntimeException("Install the local geometry runtime in Settings → Operations → Built-in Composa operations.", "No local geometry runtime was found.");
         var launch = standalone
             ? LocalGeometryRuntime.Launch(runtime.LocalPython!,
                 new[] { LocalGeometryRuntime.Bridge, "--device", runtime.ComputeDevice }.Concat(arguments))

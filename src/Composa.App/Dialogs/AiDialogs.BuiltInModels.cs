@@ -9,7 +9,7 @@ namespace Composa.App.Dialogs;
 
 public static partial class AiDialogs
 {
-    private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token)
+    private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token, ContentControl objectRoute)
     {
         var rows = Ui.Column(0);
         var refreshRows = new List<Action>();
@@ -237,7 +237,7 @@ public static partial class AiDialogs
                     .SelectMany(other => other.Files).Select(file => file.File).ToHashSet();
                 var files = group.Compatible is { } legacy ? group.Files.Append(legacy) : group.Files;
                 return files.Where(file => installed.Contains(file) && !retained.Contains(file.File) &&
-                    file.Path == Path.Combine(OnnxModels.Directory, file.File) && File.Exists(file.Path)).ToArray();
+                    string.Equals(file.Path, Path.Combine(OnnxModels.Directory, file.File), StringComparison.Ordinal) && File.Exists(file.Path)).ToArray();
             }
             remove.Click += async (_, _) =>
             {
@@ -280,8 +280,8 @@ public static partial class AiDialogs
         {
             var profile = DepthVersion(group) switch
             {
-                MoGeVersion.MoGe2 => "Fast", MoGeVersion.MoGe3Int8Wide => "Balanced",
-                MoGeVersion.MoGe3 => "High precision", _ => ""
+                MoGeVersion.MoGe2 => "Compact model", MoGeVersion.MoGe3Int8Wide => "Smaller download",
+                MoGeVersion.MoGe3 => "High precision", _ when LightVersion(group) == SceneLightNormalModel.MarigoldW4A16 => "Smaller download", _ => ""
             };
             return group.Name + (profile.Length == 0 ? "" : " · " + Locale.T(profile))
                 + $" · {group.Files.Sum(file => file.Bytes) / 1e6:N0} MB";
@@ -296,7 +296,11 @@ public static partial class AiDialogs
             var picker = new ComboBox { ItemsSource = variants.Select(Label).ToArray(), SelectedIndex = Array.IndexOf(variants, chosen),
                 HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = variants.Length > 1 };
             var actionHost = new ContentControl { Content = actions[chosen] };
-            var detail = InsetRow(Columns("*,Auto", picker, actionHost), Palette.PanelRaised);
+            var fields = Ui.Column(8, Columns("*,Auto", picker, actionHost));
+            if (section.Key == "Object selection") fields.Children.Add(objectRoute);
+            if (section.Key == "Scene lighting") fields.Children.AddRange([lightStatus, marigoldLicence]);
+            if (section.Key == "Scene geometry") fields.Children.Add(depthStatus);
+            var detail = InsetRow(fields, Palette.PanelRaised);
             detail.IsVisible = false;
             Button? header = null;
             void RefreshRow()
@@ -309,6 +313,7 @@ public static partial class AiDialogs
                     Chevron(detail.IsVisible ? Icons.ChevronDown : Icons.ChevronRight));
             }
             header = RowButton(new Border(), () => { detail.IsVisible = !detail.IsVisible; RefreshRow(); });
+            if (section.Key == "Object selection") header.Name = "LocalObjectSelection";
             header.Padding = new Thickness(15, 8);
             header.CornerRadius = new CornerRadius(0);
             rows.Children.Add(new Border { Child = header, BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0) });
@@ -338,7 +343,7 @@ public static partial class AiDialogs
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel), cancel));
         gpuRuntime.Click += async (_, _) => await Work(gpuRuntime, cancel =>
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, true, cancel), cancel));
-        var panel = Ui.Column(9, rows, depthStatus, lightStatus, marigoldLicence, import,
+        var panel = Ui.Column(9, rows, import,
             runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), progress, status);
         var started = false;
         panel.AttachedToVisualTree += async (_, _) =>

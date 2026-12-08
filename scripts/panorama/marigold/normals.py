@@ -10,7 +10,7 @@ CONFIG = Path(__file__).resolve().parent
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("dependencies")
-    parser.add_argument("--device", choices=("cpu", "cuda", "rocm"), default="cpu")
+    parser.add_argument("--device", choices=("cpu", "cuda", "rocm", "xpu"), default="cpu")
     parser.add_argument("--bits", choices=(4, 8), type=int)
     parser.add_argument("--weights")
     parser.add_argument("--vae")
@@ -73,6 +73,10 @@ def main():
             layer = unet.get_submodule(name)
             if not layer.frozen or layer.weight.qtype.name != mode or layer.weight.device.type != device.type:
                 raise ValueError(f"Incorrect quantized weight at {name}")
+        if device.type in ("cuda", "xpu"):
+            sys.path.insert(0, str(CONFIG.parent))
+            from quantized_gpu import accelerate_linears
+            accelerate_linears(unet, args.bits, quantized_only=True)
         with init_empty_weights():
             vae = AutoencoderKL.from_config(AutoencoderKL.load_config(CONFIG / "vae.json"))
         vae.load_state_dict(load_file(args.vae), assign=True)

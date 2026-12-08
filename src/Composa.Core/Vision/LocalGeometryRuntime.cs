@@ -32,11 +32,27 @@ public static class LocalGeometryRuntime
     public static bool IsSupported => Platform != null;
     private static bool SupportsCuda => OperatingSystem.IsWindows() &&
         File.Exists(Path.Combine(Environment.SystemDirectory, "nvcuda.dll")) && WindowsGpuAdapters.Available.Any(adapter => adapter.Vendor == 0x10de);
+    private static string WindowsDevice
+    {
+        get
+        {
+            foreach (var adapter in WindowsGpuAdapters.Available)
+            {
+                if (adapter.Vendor == 0x10de && SupportsCuda) return "cuda";
+                if (adapter.Vendor == 0x8086 && adapter.Name.Contains("Arc", StringComparison.OrdinalIgnoreCase)) return "xpu";
+                if (adapter.Vendor == 0x1002 && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
+                    new[] { "RX 9070", "RX 9060 XT", "RX 7900 XTX", "W7900", "AI PRO R9700", "RX 7700" }
+                        .Any(name => adapter.Name.Contains(name, StringComparison.OrdinalIgnoreCase))) return "rocm";
+            }
+            return "directml";
+        }
+    }
+
     public static bool SupportsGpu => OperatingSystem.IsLinux() ? LinuxDevices.Value.Length > 0 :
         OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64 &&
         (SupportsCuda || WindowsGpuAdapters.Available.Count > 0);
     internal static bool SupportsMarigoldGpu => OperatingSystem.IsLinux()
-        ? LinuxDevices.Value.FirstOrDefault() is "cuda" or "rocm" : SupportsCuda;
+        ? LinuxDevices.Value.Length > 0 : OperatingSystem.IsWindows() && WindowsDevice != "directml";
 
     private static readonly Lazy<string[]> LinuxDevices = new(DetectLinuxDevices);
 
@@ -96,16 +112,17 @@ public static class LocalGeometryRuntime
         var directMl = InstalledExecutable(Root(cacheDirectory, "directml"));
         if (preferGpu && SupportsGpu)
         {
-            if (SupportsCuda && cuda != null) return (cuda, true, "cuda");
+            var device = WindowsDevice;
+            if (InstalledExecutable(Root(cacheDirectory, device)) is { } native) return (native, true, device);
             if (directMl != null) return (directMl, true, "directml");
         }
-        return (cpu ?? cuda ?? directMl, false, "cpu");
+        return (cpu ?? cuda ?? directMl ?? InstalledExecutable(Root(cacheDirectory, WindowsDevice)), false, "cpu");
     }
 
     internal static (string? Python, string Device) FindMarigold(string cacheDirectory, bool preferGpu)
     {
         var gpu = Find(cacheDirectory, true);
-        if (preferGpu && gpu.Device is "cuda" or "rocm") return (gpu.Python, gpu.Device);
+        if (preferGpu && gpu.Device is "cuda" or "rocm" or "xpu") return (gpu.Python, gpu.Device);
         var cpu = InstalledExecutable(Root(cacheDirectory, "cpu"));
         var fallback = gpu.Device is "cuda" or "rocm" or "xpu" ? gpu.Python : null;
         return (cpu ?? fallback, "cpu");
@@ -121,9 +138,20 @@ public static class LocalGeometryRuntime
 
     public static async Task InstallAsync(string cacheDirectory, bool gpu, CancellationToken cancellation)
     {
-        var platform = Platform ?? throw new IOException("The local geometry runtime is unavailable on this platform.");
+        _ = Platform ?? throw new IOException("The local geometry runtime is unavailable on this platform.");
         if (gpu && !SupportsGpu) throw new IOException("The GPU runtime requires a compatible GPU and graphics driver.");
-        var device = !gpu ? "cpu" : OperatingSystem.IsLinux() ? LinuxDevices.Value[0] : SupportsCuda ? "cuda" : "directml";
+        var device = !gpu ? "cpu" : OperatingSystem.IsLinux() ? LinuxDevices.Value[0] : WindowsDevice;
+        try { await InstallDevice(cacheDirectory, device, cancellation).ConfigureAwait(false); }
+        catch (IOException error) when (OperatingSystem.IsWindows() && device is "xpu" or "rocm")
+        {
+            Trace.TraceWarning("Native {0} runtime unavailable: {1}. Trying DirectML.", device, error.Message);
+            await InstallDevice(cacheDirectory, "directml", cancellation).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task InstallDevice(string cacheDirectory, string device, CancellationToken cancellation)
+    {
+        var platform = Platform!;
         await InstallLock.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
@@ -158,7 +186,11 @@ public static class LocalGeometryRuntime
                 {
                     locks.AddRange(["-r", requirements, "-r", Path.Combine(ScriptDirectory, "requirements-directml.lock")]);
                 }
-                else if (OperatingSystem.IsLinux() && gpu)
+                else if (OperatingSystem.IsWindows() && device is "xpu" or "rocm")
+                {
+                    locks.AddRange(["-r", requirements, "-r", Path.Combine(ScriptDirectory, $"requirements-windows-{device}.lock")]);
+                }
+                else if (OperatingSystem.IsLinux() && device != "cpu")
                 {
                     var arch = platform.TorchTag.EndsWith("aarch64", StringComparison.Ordinal) ? "aarch64" : "x86_64";
                     locks.AddRange(["-r", requirements, "-r", Path.Combine(ScriptDirectory, $"requirements-linux-{device}-{arch}.lock")]);
@@ -177,10 +209,10 @@ public static class LocalGeometryRuntime
                 launch.Environment["TMP"] = launch.Environment["TEMP"] = launch.Environment["TMPDIR"] = stage;
                 await Check(launch, cancellation).ConfigureAwait(false);
                 var executable = Executable(stage);
-                if (OperatingSystem.IsLinux() && gpu)
+                if (OperatingSystem.IsLinux() && device != "cpu")
                     await Check(Launch(executable, ["-m", "pip", "--isolated", "check"]), cancellation).ConfigureAwait(false);
                 await Check(Launch(executable, [Bridge, "--device", device, "probe"]), cancellation).ConfigureAwait(false);
-                if (OperatingSystem.IsLinux() && gpu)
+                if (OperatingSystem.IsLinux() && device != "cpu")
                     await Check(Launch(executable, [LinuxOnnx.Bridge, device, "probe"]), cancellation).ConfigureAwait(false);
                 File.Delete(torch);
                 File.WriteAllText(Path.Combine(stage, "ready"), Version);

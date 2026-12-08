@@ -154,6 +154,8 @@ public sealed class PhotoSurfaceBoxTests
         var placed = draft.ProposePhotoSurface(props, map, photo, receiver.Matrix, anchor);
         Assert.NotNull(placed);
         Assert.True(draft.ApplyPhotoSurface(props, placed));
+        // Check physical dimensions while changing faces, independent of the screen-size preference.
+        draft.SetFixedScreenSize(false);
         var startScale = draft.Current.Shape!.Photo!;
         Assert.True(draft.SetPhotoSizeAndAngle(1.63f, 18, remember: true));
         var rotated = draft.Current;
