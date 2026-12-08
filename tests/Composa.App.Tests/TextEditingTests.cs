@@ -51,10 +51,10 @@ public class TextEditingTests
         Dispatcher.UIThread.RunJobs();
         var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
         var row = panel.GetVisualDescendants().OfType<Border>().Single(border => border.Tag == shape);
-        var menu = row.ContextMenu!;
-        menu.Open(row);
+        var menu = Assert.IsType<MenuFlyout>(row.ContextFlyout);
+        menu.ShowAt(row);
         var item = menu.Items.OfType<MenuItem>().Single(command => (string?)command.Header == "Text on Path…");
-        menu.Close();
+        menu.Hide();
         item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         Dispatcher.UIThread.RunJobs();
         var label = Assert.IsType<Layer>(session.TextEditLayer);

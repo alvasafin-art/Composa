@@ -66,7 +66,7 @@ public sealed partial class LayersPanel
         var layer = entry.Layer;
         if (session == null || host.Shown is not { Renaming: false } state || state.Session != session ||
             layer.Kind != LayerKind.Raster || layer.IsLive || layer.Mask != null || layer.Effects != null ||
-            host.Main == null || host.Main.ContextMenu?.IsOpen == true || !ReferenceEquals(host.Child, host.Main) ||
+            host.Main == null || host.Main.ContextFlyout is MenuFlyout { IsOpen: true } || !ReferenceEquals(host.Child, host.Main) ||
             TopLevel.GetTopLevel(this) == null || !ReferenceEquals(session.Document.Find(layer.Id), layer)) return;
         if (recentRows.Remove(layer, out var previous)) recentOrder.Remove(previous);
         recentRows.Add(layer, recentOrder.AddLast(new RecentRow(layer, entry, host)));
@@ -211,7 +211,7 @@ public sealed partial class LayersPanel
             layer.SmartFilters, layer.SmartFilterMask is {} filterMask ? Thumbnail(filterMask) : null, layer.SmartFilterMaskEnabled);
         if (host.Main is {} existing && !ReferenceEquals(existing.Tag, layer))
         {
-            if (existing.ContextMenu?.IsOpen == true) existing.ContextMenu.Close();
+            if (existing.ContextFlyout is MenuFlyout { IsOpen: true } menu) menu.Hide();
             existing.Tag = layer;
         }
         if (host.Shown == state) return;
@@ -221,7 +221,7 @@ public sealed partial class LayersPanel
             host.Eye is { } eye && host.Contents is { } content &&
             shown with { Visible = state.Visible, ParentVisible = state.ParentVisible } == state)
         {
-            if (row.ContextMenu?.IsOpen == true) row.ContextMenu.Close();
+            if (row.ContextFlyout is MenuFlyout { IsOpen: true } menu) menu.Hide();
             var visible = state.Visible && state.ParentVisible;
             if ((shown.Visible && shown.ParentVisible) != visible) eye.Content = EyeIcon(visible);
             var opacity = visible ? 1 : 0.45;

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using System.Text.Json;
 using Composa.Editing;
 using Composa.Model;
 using Composa.Text;
@@ -18,6 +19,8 @@ public sealed partial class CanvasView
     private SKPoint textResizeOffset;
     private SKPoint textPathGrabOffset;
     private const float TextPathGripDistance = 12;
+    private const int MaxTextClipboardPayload = 4 * 1024 * 1024;
+    private static readonly DataFormat<string> FormattedTextFormat = DataFormat.CreateStringApplicationFormat("composa-text-format-v1");
 
     /// <summary>Raised when text editing starts or ends, so the options bar can swap its buttons.</summary>
     public event Action? TextEditingChanged;
@@ -284,22 +287,80 @@ public sealed partial class CanvasView
     private async Task CopyText(TextEditor editor, bool cut)
     {
         if (!editor.HasSelection) return;
-        var text = editor.SelectedText;
+        var fragment = editor.CopyFormattedSelection();
         if (cut) editor.Insert("");
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
         {
-            try { await clipboard.SetTextAsync(text); }
+            try
+            {
+                var data = new DataTransfer();
+                var item = new DataTransferItem();
+                item.SetText(fragment.Text);
+                var serialized = JsonSerializer.Serialize(fragment);
+                if (serialized.Length <= MaxTextClipboardPayload) item.Set(FormattedTextFormat, serialized);
+                data.Add(item);
+                await clipboard.SetDataAsync(data);
+            }
             catch { /* The desktop clipboard is a convenience; the edit itself has already happened. */ }
         }
     }
 
-    private async Task PasteText(TextEditor editor)
+    private async Task PasteText(TextEditor editor, bool formatted = false)
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        if (formatted)
+        {
+            var fragment = await ReadFormattedText(clipboard);
+            if (fragment != null && session?.TextEdit == editor) editor.InsertFormatted(fragment);
+            return;
+        }
         string? text = null;
         try { text = await clipboard.TryGetTextAsync(); }
         catch { /* Nothing usable on the clipboard. */ }
         if (!string.IsNullOrEmpty(text) && session?.TextEdit == editor) editor.Insert(text);
+    }
+
+    private static async Task<TextStyle?> ReadFormattedText(IClipboard clipboard)
+    {
+        try
+        {
+            using var data = await clipboard.TryGetDataAsync();
+            if (data == null || await data.TryGetValueAsync(FormattedTextFormat) is not { Length: > 0 and <= MaxTextClipboardPayload } value)
+                return null;
+            var fragment = JsonSerializer.Deserialize<TextStyle>(value);
+            if (fragment?.Text is not { Length: > 0 and <= TextStyle.MaxLength } text ||
+                text.AsSpan().IndexOfAny('\r', '\t', '\0') >= 0) return null;
+            return fragment;
+        }
+        catch { return null; }
+    }
+
+    internal IEnumerable<object> TextContextMenu()
+    {
+        if (session?.TextEdit is not { } editor) yield break;
+        MenuItem Item(string name, Action action, Key key = Key.None, bool enabled = true)
+        {
+            var item = new MenuItem { Header = Locale.T(name), IsEnabled = enabled,
+                InputGesture = key == Key.None ? null : new KeyGesture(key, KeyModifiers.Control) };
+            item.Click += (_, _) => { if (session?.TextEdit == editor && drag == Drag.None) action(); };
+            return item;
+        }
+        yield return Item("Cut", () => _ = CopyText(editor, cut: true), Key.X, editor.HasSelection);
+        yield return Item("Copy", () => _ = CopyText(editor, cut: false), Key.C, editor.HasSelection);
+        var formatted = Item("Paste with Formatting", () => _ = PasteText(editor, formatted: true), enabled: false);
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) _ = EnableFormattedPaste(clipboard);
+        yield return formatted;
+        yield return Item("Paste without Formatting", () => _ = PasteText(editor), Key.V);
+        yield return Item("Select All", editor.SelectAll, Key.A, editor.Text.Length > 0);
+        yield return new Separator();
+        yield return Item("Done", () => { session!.FinishText(); TextEditingChanged?.Invoke(); }, Key.Enter);
+        yield return Item("Cancel", () => { session!.CancelText(); TextEditingChanged?.Invoke(); });
+
+        async Task EnableFormattedPaste(IClipboard clipboard)
+        {
+            var fragment = await ReadFormattedText(clipboard);
+            formatted.IsEnabled = fragment != null && session?.TextEdit == editor;
+        }
     }
 
     protected override void OnTextInput(TextInputEventArgs e)

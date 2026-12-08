@@ -111,6 +111,35 @@ public static class Palette
         styles.Resources["ComposaForeground"] = Foreground;
         styles.Add(new Style(x => x.OfType<Window>()) { Setters = { new Setter(TemplatedControl.BackgroundProperty, Window), new Setter(TemplatedControl.FontSizeProperty, 12.5) } });
         styles.Add(new Style(x => x.OfType<TextBlock>()) { Setters = { new Setter(Layoutable.VerticalAlignmentProperty, VerticalAlignment.Center) } });
+        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("editor-context"))
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.BackgroundProperty, Panel),
+                new Setter(TemplatedControl.BorderBrushProperty, Edge),
+                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(7))
+            }
+        });
+        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("editor-context").Template().OfType<Border>().Name("LayoutRoot"))
+        { Setters = { new Setter(Decorator.PaddingProperty, new Thickness(4)) } });
+        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("editor-context").Descendant().OfType<MenuItem>())
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.PaddingProperty, new Thickness(9, 5)),
+                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(4))
+            }
+        });
+        styles.Add(new Style(x => x.OfType<FlyoutPresenter>().Class("editor-tool-context"))
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.BackgroundProperty, Panel),
+                new Setter(TemplatedControl.BorderBrushProperty, Edge),
+                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(7)),
+                new Setter(TemplatedControl.PaddingProperty, new Thickness(12))
+            }
+        });
         // In-window tooltips let pointer events reach the control underneath.
         styles.Add(new Style(x => x.Is<Control>()) { Setters = { new Setter(ToolTip.ShouldUseOverlayLayerProperty, true) } });
         // Animate the existing content so the action remains recognizable throughout the request.

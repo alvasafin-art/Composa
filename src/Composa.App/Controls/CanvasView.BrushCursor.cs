@@ -23,6 +23,7 @@ public sealed partial class CanvasView
     private bool eyedropperCursorUnavailable;
     private BrushOutlineShape? nativeBrushShape;
     private bool nativeBrushCursorActive;
+    private Point? brushContextPosition;
     private int nativeCursorSideLimit = MaxNativeCursorSide;
     private readonly Dictionary<StandardCursorType, Cursor> standardCursors = [];
 
@@ -50,7 +51,7 @@ public sealed partial class CanvasView
 
     private BrushOutlineShape? CurrentNativeBrushShape()
     {
-        if (!OperatingSystem.IsWindows() || canvasCursorType != StandardCursorType.None
+        if (!OperatingSystem.IsWindows() || canvasCursorType != StandardCursorType.None || brushContextPosition != null
             || !cursorInside || brushCursorPointer != PointerType.Mouse || spaceDown || controlHover || temporaryMove
             || session is not { Tool: Tool.Brush or Tool.Eraser or Tool.Smear or Tool.SpotHealing or Tool.HealingBrush or Tool.CloneStamp } painting
             || (drag != Drag.None && (drag != Drag.Stroke || painting.Tool is (Tool.Brush or Tool.Eraser) && painting.Brush.Smoothing > 0))
@@ -68,6 +69,12 @@ public sealed partial class CanvasView
     }
 
     internal void InvalidateBrushCursor() => ApplyCanvasCursor();
+
+    internal void PreviewContextBrush(Point? position)
+    {
+        brushContextPosition = position;
+        InvalidateBrushCursor();
+    }
 
     private void ApplyCanvasCursor(bool updateStandard = false)
     {
@@ -208,21 +215,22 @@ public sealed partial class CanvasView
             var wasLegacy = drawsLegacy;
             var showOutline = false;
             var showSource = false;
-            drawsLegacy = view.IsBrushTool && view.cursorInside && !view.useEyedropperCursor;
+            var contextPoint = view.brushContextPosition;
+            drawsLegacy = view.IsBrushTool && (contextPoint != null || view.cursorInside && !view.useEyedropperCursor);
             if (drawsLegacy && view.session is { Tool: not (Tool.SelectionBrush or Tool.RemoveObject) } painting
                 && ElementComposition.GetElementVisual(this) is { } element)
             {
-                if (!view.nativeBrushCursorActive && !view.spaceDown && !view.controlHover && !view.temporaryMove
-                    && view.drag is Drag.None or Drag.Stroke)
+                if (contextPoint != null || !view.nativeBrushCursorActive && !view.spaceDown && !view.controlHover &&
+                    !view.temporaryMove && view.drag is Drag.None or Drag.Stroke)
                 {
-                    var shape = view.BrushOutline(painting, painting.BrushPressure);
+                    var shape = view.BrushOutline(painting, contextPoint != null ? 1 : painting.BrushPressure);
                     if (float.IsFinite(shape.Radius) && shape.Radius >= 0)
                     {
                         EnsureVisuals(element.Compositor);
-                        var center = painting.BrushPosition is { } strokeCenter ? view.ToScreen(strokeCenter) : view.cursorScreen;
+                        var center = contextPoint ?? (painting.BrushPosition is { } strokeCenter ? view.ToScreen(strokeCenter) : view.cursorScreen);
                         Position(outlineVisual!, shape, center);
                         showOutline = true;
-                        var next = new OutlineContent(shape, view.brushCursorPointer == PointerType.Mouse);
+                        var next = new OutlineContent(shape, contextPoint != null || view.brushCursorPointer == PointerType.Mouse);
                         if (outlineContent != next)
                         {
                             outlineContent = next;
@@ -230,7 +238,8 @@ public sealed partial class CanvasView
                         }
                     }
                 }
-                if (painting.Tool is Tool.CloneStamp or Tool.HealingBrush && painting.CloneSamplePoint(view.currentDocument) is { } sample)
+                if (contextPoint == null && painting.Tool is Tool.CloneStamp or Tool.HealingBrush &&
+                    painting.CloneSamplePoint(view.currentDocument) is { } sample)
                 {
                     EnsureVisuals(element.Compositor);
                     var cross = new BrushOutlineShape(0, 1, 0, (float)view.Scaling);

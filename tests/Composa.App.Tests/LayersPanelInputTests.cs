@@ -259,55 +259,56 @@ public class LayerContextMenuTests
         var layer = session.AddBlankLayer();
         Dispatcher.UIThread.RunJobs();
         var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
-        List<MenuItem> OpenCommands()
+        List<MenuItem> OpenCommands(bool other = false)
         {
             var row = panel.GetVisualDescendants().OfType<Border>().Single(b => b.Tag == layer);
-            var menu = row.ContextMenu!;
+            var menu = Assert.IsType<MenuFlyout>(row.ContextFlyout);
             Assert.Empty(menu.Items);
-            menu.Open(row);
-            var commands = menu.Items.OfType<MenuItem>().ToList();
-            menu.Close();
-            return commands;
+            menu.ShowAt(row);
+            var items = other ? menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Other Actions")).Items : menu.Items;
+            var result = items.OfType<MenuItem>().ToList();
+            menu.Hide();
+            return result;
         }
-        List<string> Headers() => OpenCommands().Select(i => (string)i.Header!).ToList();
-        MenuItem Item(string header) => OpenCommands().Single(i => (string)i.Header! == header);
+        List<string> Headers(bool other = false) => OpenCommands(other).Select(i => (string)i.Header!).ToList();
+        MenuItem Item(string header, bool other = false) => OpenCommands(other).Single(i => (string)i.Header! == header);
 
         var headers = Headers();
-        Assert.Equal(["Duplicate Layer", "Rename…", "Delete Layer"], headers.Take(3));
+        Assert.Equal(["Transform Layer", "Duplicate Layer", "Rename Layer…"], headers.Take(3));
         Assert.Contains("Create Clipping Mask", headers);
-        Assert.Contains("Group Selected Layers", headers);
-        Assert.Contains("Move Out of Folder", headers);
-        Assert.Contains("Merge Down", headers);
-        Assert.Contains("Add Mask", headers);
-        Assert.Contains("Disable Mask", headers);
-        Assert.Contains("Delete Mask", headers);
-        Assert.Equal("Hide Layer", headers[^1]);
+        Assert.Contains("Add Layer Mask", headers);
+        Assert.Contains("Smart Mockup…", headers);
+        Assert.Contains("Convert to Smart Object", headers);
+        Assert.Equal("Delete Layer", headers[^1]);
         Assert.DoesNotContain("Layer Effects", headers);
-        Assert.False(Item("Move Out of Folder").IsEnabled);
-        Assert.False(Item("Delete Mask").IsEnabled);
-        Assert.Equal(["Reveal All (White)", "Hide All (Black)"], Item("Add Mask").Items.OfType<MenuItem>().Select(i => (string)i.Header!));
+        var other = Headers(true);
+        Assert.Contains("Group Selected Layers", other);
+        Assert.Contains("Merge Down", other);
+        Assert.Contains("Add Black Mask", other);
+        Assert.Equal("Hide Layer", other[^1]);
+        Assert.False(Item("Move Out of Folder", true).IsEnabled);
 
         session.AddMask(layer);
         session.SetVisible(layer, false);
         Dispatcher.UIThread.RunJobs();
         headers = Headers();
-        // Adding a mask targets it, so Delete at the top now deletes the mask, as the mask section's own item does.
-        Assert.Equal("Delete Mask", headers[2]);
+        Assert.Equal("Delete Mask", headers[^1]);
+        Assert.Contains("Mask Properties…", headers);
         session.EditingMask = false;
         session.NotifyLayersChanged();
         Dispatcher.UIThread.RunJobs();
         headers = Headers();
-        Assert.Equal("Delete Layer", headers[2]);
-        Assert.False(Item("Add Mask").IsEnabled);
-        Assert.True(Item("Delete Mask").IsEnabled);
-        Assert.Equal("Show Layer", headers[^1]);
+        Assert.Equal("Delete Layer", headers[^1]);
+        Assert.DoesNotContain("Add Layer Mask", headers);
+        Assert.True(Item("Delete Mask", true).IsEnabled);
+        Assert.Equal("Show Layer", Headers(true)[^1]);
 
         // Several selected: the menu says so, and Rename needs one layer.
         session.SelectLayer(session.Document.Layers[0].Id, extend: true);
         Dispatcher.UIThread.RunJobs();
         headers = Headers();
-        Assert.Equal("Duplicate Layers", headers[0]);
-        Assert.Equal("Delete Selected Layers", headers[2]);
-        Assert.False(Item("Rename…").IsEnabled);
+        Assert.Equal("Duplicate Layers", headers[1]);
+        Assert.Equal("Delete Selected Layers", headers[^1]);
+        Assert.DoesNotContain("Rename Layer…", headers);
     }
 }

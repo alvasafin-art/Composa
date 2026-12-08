@@ -229,6 +229,12 @@ public sealed partial class CanvasView
     {
         lastMoveHover = null;
         base.OnPointerPressed(e);
+        // A context click must not capture the pointer or take focus from a text edit.
+        // Space+button is still the existing pan gesture.
+        var point = e.GetCurrentPoint(this);
+        if (point.Properties.IsRightButtonPressed && !point.Properties.IsLeftButtonPressed &&
+            !point.Properties.IsMiddleButtonPressed && !spaceDown)
+            return;
         Focus();
         if (session == null || drag != Drag.None && !(drag == Drag.Lasso && session.LassoKind == LassoKind.Polygonal)) return;
         if (sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.RemoveObject && AiToolsAvailable?.Invoke() != true)
@@ -236,7 +242,6 @@ public sealed partial class CanvasView
         if (sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Wand && session.WandMode == WandMode.Object
             && ObjectSelectionAvailable?.Invoke() == false)
         { Problem?.Invoke(Locale.T("Wait for selection to finish or check the Object Selection connection in AI Settings.")); return; }
-        var point = e.GetCurrentPoint(this);
         brushCursorPointer = e.Pointer.Type;
         pressScreen = cursorScreen = point.Position;
         pressTopLevel = e.GetPosition(TopLevel.GetTopLevel(this));
@@ -591,6 +596,7 @@ public sealed partial class CanvasView
             recapture = true;
             return;
         }
+        if (drag == Drag.None && e.InitialPressMouseButton == MouseButton.Right) return;
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
         if (drag is Drag.AiRectangle or Drag.Shape or Drag.ShapeParameter or Drag.PromptRegion)

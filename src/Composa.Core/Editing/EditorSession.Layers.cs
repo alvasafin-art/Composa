@@ -475,15 +475,19 @@ public sealed partial class EditorSession
         get
         {
             var roots = SelectedRoots();
-            if (roots.SelectMany(r => Document.Flatten([r])).Any(PixelsLocked)) return false;
-            if (roots.Count > 1) return true;
-            if (roots.Count == 0) return false;
-            if (roots[0].IsGroup) return roots[0].Children.Count > 0;
-            var siblings = document.SiblingsOf(roots[0].Id)!;
-            var index = siblings.IndexOf(roots[0]);
-            // Merging into a hidden layer would silently throw that layer's pixels away.
-            return index > 0 && !PixelsLocked(siblings[index - 1]) && !siblings[index - 1].IsAdjustment && siblings[index - 1].Visible && roots[0].Visible;
+            return roots.Count == 1 ? CanMergeLayer(roots[0])
+                : roots.Count > 1 && !roots.SelectMany(r => Document.Flatten([r])).Any(PixelsLocked);
         }
+    }
+
+    public bool CanMergeLayer(Layer layer)
+    {
+        if (Document.Flatten([layer]).Any(PixelsLocked)) return false;
+        if (document.SiblingsOf(layer.Id) is not { } siblings) return false;
+        if (layer.IsGroup) return layer.Children.Count > 0;
+        var index = siblings.IndexOf(layer);
+        // Merging into a hidden layer would silently throw that layer's pixels away.
+        return index > 0 && !PixelsLocked(siblings[index - 1]) && !siblings[index - 1].IsAdjustment && siblings[index - 1].Visible && layer.Visible;
     }
 
     /// <summary>Ctrl+E: merges the selected layers, the active folder, or the active layer into the one below.</summary>

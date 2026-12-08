@@ -131,12 +131,13 @@ public class MaskRefinementUiTests
                 case "context selected row":
                     var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
                     var row = panel.GetVisualDescendants().OfType<Border>().Single(b => b.Tag == layer);
-                    var menu = row.ContextMenu!;
-                    menu.Open(row);
-                    menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Add Mask")
-                        .Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Reveal All (White)")
+                    var menu = Assert.IsType<MenuFlyout>(row.ContextFlyout);
+                    menu.ShowAt(row);
+                    var commands = entry == "context selected row"
+                        ? menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Other Actions")).Items : menu.Items;
+                    commands.OfType<MenuItem>().Single(i => (string?)i.Header == "Add Layer Mask")
                         .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    menu.Close();
+                    menu.Hide();
                     break;
                 case "mcp":
                     await new ComposaTools(window).LayerMask(layer.Name, "add");
