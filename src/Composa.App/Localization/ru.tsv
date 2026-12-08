@@ -2685,3 +2685,14 @@ Not installed	Не установлено
 Smaller download	Малый вес
 Compact model	Компактная модель
 {0:N0} MB	{0:N0} МБ
+Loading model	Загрузка модели
+Estimating depth and surface normals	Расчёт глубины и нормалей поверхности
+Preparing surface and lighting	Подготовка поверхности и освещения
+Estimating depth	Расчёт глубины
+Preparing fog preview	Подготовка предпросмотра тумана
+Preparing focus blur preview	Подготовка предпросмотра размытия
+Preparing light preview	Подготовка предпросмотра освещения
+Preparing depth mask	Подготовка маски глубины
+Estimating scene geometry	Расчёт геометрии сцены
+Preparing camera view	Подготовка ракурса
+Show mask	Показать маску

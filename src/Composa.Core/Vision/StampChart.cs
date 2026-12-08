@@ -162,4 +162,3 @@ internal sealed class StampChart
             material[jy*width+ix]*c+material[jy*width+jx]*d)/coverage-offset;
     }
 }
-

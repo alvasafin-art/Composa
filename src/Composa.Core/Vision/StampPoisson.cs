@@ -93,4 +93,3 @@ internal sealed class StampPoisson
         return solution;
     }
 }
-

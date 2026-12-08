@@ -88,6 +88,14 @@ public sealed partial class EditorSession
     }
     private SKColor layerForeground = SKColors.Black, layerBackground = SKColors.White;
     private SKColor maskForeground = SKColors.Black, maskBackground = SKColors.White;
+    public void CopyBrushColorsFrom(EditorSession source)
+    {
+        layerForeground = source.layerForeground;
+        layerBackground = source.layerBackground;
+        maskForeground = source.maskForeground;
+        maskBackground = source.maskBackground;
+    }
+
     public SKColor Foreground
     {
         get => IsEditingMask ? maskForeground : layerForeground;
