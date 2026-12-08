@@ -16,6 +16,32 @@ public sealed class SceneCameraTests
     private static JsonDocument Config(string name) => JsonDocument.Parse(File.ReadAllText(Input(name + ".json")));
 
     [Fact]
+    public void An_isolated_depth_sample_in_the_sky_does_not_render_a_floating_patch()
+    {
+        const int width = 96, height = 64;
+        var owner = EditorSession.NewCanvas(width, height, SKColors.SteelBlue);
+        var cancellation = CancellationToken.None;
+        using var clean = Render(false);
+        using var speckled = Render(true);
+
+        Assert.Contains(clean.Image.Pixels, pixel => pixel.Alpha == 255);
+        Assert.Equal(clean.Image.Bytes, speckled.Image.Bytes);
+
+        SceneCameraFrame Render(bool speck)
+        {
+            var z = Enumerable.Range(0, width * height).Select(i => i % width < 45 ? 3f : 0f).ToArray();
+            if (speck) z[31 * width + 63] = 3;
+            var map = new MoGeMap(width, height, 80, z, new float[z.Length * 3]);
+            var draft = new SceneCameraDraft(owner);
+            Assert.True(draft.Adopt(map, null, null));
+            draft.SetPose(SceneCameraTarget.Scene, new SceneCameraPose { X = .1f, Z = .45f, KeepSize = false });
+            var effect = draft.Effect;
+            using var plan = SceneCameraRenderer.Prepare(draft.Source, effect, interactive: false, cancellation);
+            return plan.Render(effect.Settings, null, includeMissing: false, cancellation);
+        }
+    }
+
+    [Fact]
     public void Repair_mask_reaches_inside_the_near_side_of_a_depth_step()
     {
         const int width = 160, height = 120;
