@@ -269,6 +269,48 @@ public sealed class SceneDepthUiTests
     }
 
     [AvaloniaFact]
+    public async Task Directional_lights_are_separate_layers_with_independent_masks()
+    {
+        var window = new MainWindow { Width = 1340, Height = 840 };
+        var owner = EditorSession.NewCanvas(320, 220, new SKColor(77, 77, 77));
+        window.Show();
+        window.AddSession(owner);
+        const int w = 80, h = 55;
+        var depth = Enumerable.Range(0, w * h).Select(i => 1f + (i % w) / (float)w).ToArray();
+        var normals = Enumerable.Range(0, w * h * 3).Select(i => i % 3 == 2 ? -1f : 0f).ToArray();
+        var map = new MoGeMap(w, h, 60, depth, normals);
+        try
+        {
+            var first = window.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false, newLight: true)!;
+            Assert.True(first.Adopt(first.CaptureInput(), map));
+            Assert.True(await window.WaitSceneLight());
+            Assert.NotNull(window.GetVisualDescendants().OfType<Composa.App.Controls.LightDirectionPad>().SingleOrDefault());
+            first.Paint(new SKPoint(60, 90), new SKPoint(70, 90), 20, reveal: true);
+            Press(window, "DepthApplyProperties");
+            var firstLayer = Assert.Single(owner.Document.AllLayers().Where(layer => layer.SceneDepth?.Kind == SceneDepthKind.SceneLight));
+            Assert.NotNull(firstLayer.SceneDepth!.Brush);
+            using var firstRender = owner.Flatten();
+            Assert.True(firstRender.GetPixel(65, 90).Red > 77);
+            Assert.Equal((byte)77, firstRender.GetPixel(265, 90).Red);
+
+            var second = window.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false, newLight: true)!;
+            Assert.False(second.HasOriginal);
+            Assert.True(second.Adopt(second.CaptureInput(), map));
+            Assert.True(await window.WaitSceneLight());
+            second.Paint(new SKPoint(255, 90), new SKPoint(265, 90), 20, reveal: true);
+            Press(window, "DepthApplyProperties");
+            var lights = owner.Document.AllLayers().Where(layer => layer.SceneDepth?.Kind == SceneDepthKind.SceneLight).ToArray();
+            Assert.Equal(2, lights.Length);
+            Assert.Same(firstLayer.SceneDepth.Brush, lights[0].SceneDepth!.Brush);
+            Assert.NotSame(lights[0].SceneDepth!.Brush, lights[1].SceneDepth!.Brush);
+            using var both = owner.Flatten();
+            Assert.Equal(firstRender.GetPixel(65, 90), both.GetPixel(65, 90));
+            Assert.True(both.GetPixel(265, 90).Red > 77);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task A_second_light_has_its_own_settings_and_reset_removes_it()
     {
         var window = new MainWindow { Width = 1340, Height = 840 };

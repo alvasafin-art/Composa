@@ -13,7 +13,7 @@ internal static class SceneLightRenderer
 
     internal static void Prepare(SceneDepthEffect effect)
     {
-        if (effect.Controls.LightCount != 0) _ = GetFields(effect);
+        if (effect.Controls.LightCount != 0 && effect.Controls.Light?.Directional != true) _ = GetFields(effect);
     }
 
     private static (SceneLightControls Light, LightField Field)[] GetFields(SceneDepthEffect effect) =>
@@ -24,6 +24,11 @@ internal static class SceneLightRenderer
     internal static void Apply(SceneDepthEffect effect, SKBitmap source, SKBitmap destination,
         double originX, double originY, double step, bool parallel)
     {
+        if (effect.Controls.Light is { Directional: true } light)
+        {
+            ApplyDirectional(effect, light, source, destination, originX, originY, step, parallel);
+            return;
+        }
         var fields = GetFields(effect);
         if (fields.Length == 0) return;
         var profile = Pixels.ProfileOf(source);
@@ -73,6 +78,84 @@ internal static class SceneLightRenderer
             lit += Math.Min(1, rays) * (1 - lit);
             return transfer.Encode(lit, index);
         }
+    }
+
+    private static void ApplyDirectional(SceneDepthEffect effect, SceneLightControls light, SKBitmap source,
+        SKBitmap destination, double originX, double originY, double step, bool parallel)
+    {
+        if (light.Intensity <= 0) return;
+        var xy = new Vector2(light.Direction.X, light.Direction.Y);
+        var direction = new Vector3(xy, -MathF.Sqrt(Math.Max(0, 1 - xy.LengthSquared())));
+        var exponent = 1 + 35 * MathF.Pow(light.Concentration, 1.7f);
+        using var converter = new RgbColorConverter(RgbProfile.Srgb, Pixels.ProfileOf(source));
+        var color = new SKColor(converter.Convert(light.Color));
+        var tint = new Vector3(color.Red / 255f, color.Green / 255f, color.Blue / 255f) * light.Intensity;
+        var sampler = effect.Sampler();
+        var input = new PixelBuffer(source);
+        var output = new PixelBuffer(destination);
+        var map = effect.Map;
+        var textureRadius = Math.Max(1, (int)Math.Round(3 / step));
+        if (parallel && input.Height >= 32) Parallel.For(0, input.Height, Row);
+        else for (var y = 0; y < input.Height; y++) Row(y);
+
+        void Row(int y)
+        {
+            var docY = (float)(originY + (y + .5) * step);
+            for (var x = 0; x < input.Width; x++)
+            {
+                var original = input.Read(x, y);
+                if (original.A <= 0) continue;
+                var docX = (float)(originX + (x + .5) * step);
+                var mapPoint = sampler.MapPoint(new SKPoint(docX, docY));
+                if (!(mapPoint.X >= 0 && mapPoint.X < map.Width && mapPoint.Y >= 0 && mapPoint.Y < map.Height)) continue;
+                var normal = NormalAt(mapPoint);
+                var length = normal.Length();
+                if (length < .35f) continue;
+                var reach = MathF.Pow(Math.Max(Vector3.Dot(normal / length, direction), 0), exponent);
+                if (effect.Brush != null) reach *= sampler.WithBrush(docX, docY, 0);
+                if (reach <= 0) continue;
+                var value = original.Straight;
+                if (light.SurfaceTexture > 0)
+                {
+                    var center = Luma(x, y);
+                    var nearby = (Luma(x - textureRadius, y) + Luma(x + textureRadius, y) +
+                        Luma(x, y - textureRadius) + Luma(x, y + textureRadius)) * .25f;
+                    var detail = Math.Clamp(MathF.Log((center + .05f) / (nearby + .05f)), -1, 1);
+                    reach *= MathF.Exp(light.SurfaceTexture * detail);
+                }
+                var rgb = new Vector3(value.R, value.G, value.B);
+                var curve = new Vector3(SoftLight(rgb.X), SoftLight(rgb.Y), SoftLight(rgb.Z));
+                var lit = Vector3.Clamp(rgb + (curve - rgb) * tint * reach, Vector3.Zero, Vector3.One);
+                output.Write(x, y, new PixelValue(lit.X, lit.Y, lit.Z, value.A).Premultiplied);
+            }
+        }
+
+        float Luma(int x, int y)
+        {
+            var p = input.Read(Math.Clamp(x, 0, input.Width - 1), Math.Clamp(y, 0, input.Height - 1)).Straight;
+            return p.R * .2126f + p.G * .7152f + p.B * .0722f;
+        }
+
+        Vector3 NormalAt(SKPoint point)
+        {
+            var x = Math.Clamp(point.X - .5f, 0, map.Width - 1);
+            var y = Math.Clamp(point.Y - .5f, 0, map.Height - 1);
+            var x0 = (int)x;
+            var y0 = (int)y;
+            var x1 = Math.Min(x0 + 1, map.Width - 1);
+            var y1 = Math.Min(y0 + 1, map.Height - 1);
+            return Vector3.Lerp(Vector3.Lerp(Normal(x0, y0), Normal(x1, y0), x - x0),
+                Vector3.Lerp(Normal(x0, y1), Normal(x1, y1), x - x0), y - y0);
+        }
+
+        Vector3 Normal(int x, int y)
+        {
+            var i = (y * map.Width + x) * 3;
+            return new(map.Normal[i], map.Normal[i + 1], map.Normal[i + 2]);
+        }
+
+        static float SoftLight(float value) => value < .25f
+            ? ((16 * value - 12) * value + 4) * value : MathF.Sqrt(value);
     }
 
     private sealed class TransferTables

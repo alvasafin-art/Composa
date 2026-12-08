@@ -15,6 +15,9 @@ internal static class BuiltInModels
     [
         new("MoGe-2 ViT-S", "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.LocalModel], MoGeDepth.LegacyLocalModel),
         new("MoGe-3 ViT-L FP16", "Fog, scene light, blur, Smart Mockup and Viewpoint", [MoGeDepth.MoGe3LocalModel]),
+        new("Metric3Dv2 ViT-Small", "Scene Light · compact ONNX normals", SceneLightModels.Files(SceneLightNormalModel.Metric3D)),
+        new("Marigold v1.1 W4A16", "Scene Light · 4-bit UNet and FP16 VAE", SceneLightModels.Files(SceneLightNormalModel.MarigoldW4A16)),
+        new("Marigold v1.1 INT8", "Scene Light · 8-bit UNet and FP16 VAE", SceneLightModels.Files(SceneLightNormalModel.MarigoldInt8)),
         new("EfficientSAM S", "Object selection", [PromptModels.EfficientSamS.Encoder, PromptModels.EfficientSamS.Decoder]),
         new("ViTMatte", "Refine selection and remove backgrounds", [RefinementModels.VitMatte]),
         new("EfficientSAM Ti", "Object selection and depth edges", [PromptModels.EfficientSamTi.Encoder, PromptModels.EfficientSamTi.Decoder]),
@@ -22,7 +25,7 @@ internal static class BuiltInModels
         new("MODNet", "Person selection", [SubjectModels.ModNet])
     ];
 
-    internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files).Append(MoGeDepth.LegacyLocalModel);
+    internal static IEnumerable<OnnxModel> Files => Groups.SelectMany(group => group.Files).Distinct().Append(MoGeDepth.LegacyLocalModel);
     internal static Task Migration { get; private set; } = Task.CompletedTask;
 
     internal static void Initialize()

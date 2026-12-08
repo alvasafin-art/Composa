@@ -71,7 +71,8 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
 {
     [JsonIgnore] internal bool InteractiveLight { get; init; }
     [JsonIgnore] public SceneDepthCoverage? Coverage { get; init; }
-    public double SamplingMargin => Kind == SceneDepthKind.FocusBlur ? Math.Clamp(Controls.Radius, 0, 96) + 2 : 0;
+    public double SamplingMargin => Kind == SceneDepthKind.FocusBlur ? Math.Clamp(Controls.Radius, 0, 96) + 2 :
+        Kind == SceneDepthKind.SceneLight && Controls.Light is { Directional: true, SurfaceTexture: > 0 } ? 4 : 0;
     public string Label => Kind switch
     {
         SceneDepthKind.RangeMask => "Depth Range Mask",
@@ -126,7 +127,8 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
         using (var paint = new SKPaint { IsAntialias = true, Color = reveal ? SKColors.White : SKColors.Black,
             StrokeWidth = Math.Max(1, radius * 2), StrokeCap = SKStrokeCap.Round })
         {
-            if (Brush == null) canvas.Clear(SKColors.Transparent);
+            if (Brush == null) canvas.Clear(Kind == SceneDepthKind.SceneLight && Controls.Light?.Directional == true
+                ? reveal ? SKColors.Black : SKColors.White : SKColors.Transparent);
             canvas.SetMatrix(inverse);
             if (start == end) canvas.DrawCircle(start, radius, paint);
             else canvas.DrawLine(start, end, paint);

@@ -76,7 +76,7 @@ public sealed partial class CanvasView
             return;
         }
         lightDrag = SceneDepthPointer.None;
-        if (depthDraft.Controls.LightCount > 0 && depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract))
+        if (!depthDraft.DirectionalLight && depthDraft.Controls.LightCount > 0 && depthPointer is not (SceneDepthPointer.Add or SceneDepthPointer.Subtract))
         {
             var nearest = Enumerable.Range(0, depthDraft.Controls.LightCount)
                 .MinBy(index => SKPoint.Distance(pressDocument, DepthLightPosition(depthDraft.Controls.LightAt(index).Position)));
@@ -151,7 +151,7 @@ public sealed partial class CanvasView
         var pen = view.MapPoint(currentDocument);
         var radius = depthBrushRadius * view.ScaleX;
         var controls = depthDraft?.Controls;
-        var markers = Enumerable.Range(0, controls?.LightCount ?? 0).Select(index =>
+        var markers = Enumerable.Range(0, depthDraft?.DirectionalLight == true ? 0 : controls?.LightCount ?? 0).Select(index =>
         {
             var lamp = controls!.LightAt(index);
             return (Position: view.MapPoint(DepthLightPosition(lamp.Position)), Aim: view.MapPoint(DepthLightPosition(lamp.Aim)),

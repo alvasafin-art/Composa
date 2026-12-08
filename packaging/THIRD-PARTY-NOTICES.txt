@@ -78,3 +78,21 @@ Optional MoGe-3 ViT-L FP16 weights, Comfy Org and the MoGe authors, MIT.
 Source: https://huggingface.co/Comfy-Org/MoGe/tree/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2
 740,652,334 bytes. SHA-256 52ad9a13037a28fd65003cae7df056c8f903f5aed2c3a5c802be0f5c74a6a7b8.
 The weights are downloaded on demand and loaded by the local ComfyUI runtime.
+
+Optional Scene Light model files are installed on demand:
+
+Depth Anything V2 Small, the Depth Anything V2 authors, Apache 2.0.
+Source: https://huggingface.co/depth-anything/Depth-Anything-V2-Small
+ONNX export: https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d
+
+Metric3Dv2, Copyright (c) 2024 Wei Yin and Mu Hu, BSD 2-Clause.
+Source and full notice: https://github.com/YvanYin/Metric3D/blob/main/LICENSE
+Original ONNX Community export: https://huggingface.co/onnx-community/metric3d-vit-small
+
+Marigold Normals v1.1, ETH Zürich Photogrammetry and Remote Sensing Lab, derived from Stability AI's Stable Diffusion 2.
+Source: https://huggingface.co/prs-eth/marigold-normals-v1-1/tree/09cfdd258cb281fa006cf1afcd2284376d16687d
+The model is governed by the CreativeML Open RAIL++-M License, including the use restrictions in Section 5 and Attachment A.
+The full license accompanies the optional downloads and is also in scripts/panorama/marigold/LICENSE-Marigold.txt.
+Composa modified the UNet weights with Optimum Quanto (INT4 W4A16 or INT8 W8A16) and precomputed the empty-prompt conditioning.
+The FP16 VAE comes from the original release. Versioned modified weights and notices:
+https://github.com/alvasafin-art/Composa/releases/tag/models-marigold-normals-v1
