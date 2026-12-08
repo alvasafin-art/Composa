@@ -35,6 +35,8 @@ public static class LocalGeometryRuntime
     public static bool SupportsGpu => OperatingSystem.IsLinux() ? LinuxDevices.Value.Length > 0 :
         OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64 &&
         (SupportsCuda || WindowsGpuAdapters.Available.Count > 0);
+    internal static bool SupportsMarigoldGpu => OperatingSystem.IsLinux()
+        ? LinuxDevices.Value.FirstOrDefault() is "cuda" or "rocm" : SupportsCuda;
 
     private static readonly Lazy<string[]> LinuxDevices = new(DetectLinuxDevices);
 
@@ -98,6 +100,15 @@ public static class LocalGeometryRuntime
             if (directMl != null) return (directMl, true, "directml");
         }
         return (cpu ?? cuda ?? directMl, false, "cpu");
+    }
+
+    internal static (string? Python, string Device) FindMarigold(string cacheDirectory, bool preferGpu)
+    {
+        var gpu = Find(cacheDirectory, true);
+        if (preferGpu && gpu.Device is "cuda" or "rocm") return (gpu.Python, gpu.Device);
+        var cpu = InstalledExecutable(Root(cacheDirectory, "cpu"));
+        var fallback = gpu.Device is "cuda" or "rocm" or "xpu" ? gpu.Python : null;
+        return (cpu ?? fallback, "cpu");
     }
 
     private static string Root(string cacheDirectory, string device) =>
@@ -215,7 +226,7 @@ public static class LocalGeometryRuntime
         return launch;
     }
 
-    private static async Task Check(ProcessStartInfo launch, CancellationToken cancellation)
+    internal static async Task Check(ProcessStartInfo launch, CancellationToken cancellation)
     {
         using var process = Process.Start(launch) ?? throw new IOException("The local geometry runtime could not start.");
         var errors = process.StandardError.ReadToEndAsync();

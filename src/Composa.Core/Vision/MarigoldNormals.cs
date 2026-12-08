@@ -1,0 +1,84 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using SkiaSharp;
+
+namespace Composa.Vision;
+
+public static class MarigoldNormals
+{
+    private const string Version = "marigold-normals-1";
+    private static readonly SemaphoreSlim Installer = new(1);
+    private static string Bridge => Path.Combine(LocalGeometryRuntime.ScriptDirectory, "marigold", "normals.py");
+    private static string Root(string cache) => Path.Combine(cache, "geometry-runtime", Version);
+    public static bool IsInstalled(string cache, bool preferGpu) =>
+        LocalGeometryRuntime.FindMarigold(cache, preferGpu).Python != null && File.Exists(Path.Combine(Root(cache), "ready"));
+
+    public static async Task InstallAsync(string cache, bool preferGpu, CancellationToken cancellation)
+    {
+        await Installer.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            if (IsInstalled(cache, preferGpu)) return;
+            var runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu);
+            if (runtime.Python == null)
+            {
+                await LocalGeometryRuntime.InstallAsync(cache, preferGpu && LocalGeometryRuntime.SupportsMarigoldGpu, cancellation)
+                    .ConfigureAwait(false);
+                runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu);
+            }
+            if (runtime.Python == null) throw new IOException("A compatible local PyTorch runtime is required for Marigold.");
+            var root = Root(cache);
+            var stage = root + "-" + Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(stage);
+            try
+            {
+                await LocalGeometryRuntime.Check(LocalGeometryRuntime.Launch(runtime.Python,
+                    ["-m", "pip", "--isolated", "--disable-pip-version-check", "install", "--no-input", "--no-cache-dir",
+                        "--only-binary=:all:", "--require-hashes", "--no-deps", "--index-url", "https://pypi.org/simple",
+                        "--target", stage, "-r", Path.Combine(LocalGeometryRuntime.ScriptDirectory, "requirements-marigold.lock")]),
+                    cancellation).ConfigureAwait(false);
+                await LocalGeometryRuntime.Check(LocalGeometryRuntime.Launch(runtime.Python,
+                    [Bridge, stage, "--probe"]), cancellation).ConfigureAwait(false);
+                await File.WriteAllTextAsync(Path.Combine(stage, "ready"), Version, cancellation).ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
+                if (!Directory.Exists(root)) Directory.Move(stage, root);
+                else if (!IsInstalled(cache, preferGpu)) throw new IOException("An incomplete Marigold runtime folder exists.");
+            }
+            finally { if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true); }
+        }
+        finally { Installer.Release(); }
+    }
+
+    internal static async Task<float[]> Analyze(SKBitmap image, SceneLightNormalModel model,
+        string cache, bool preferGpu, CancellationToken cancellation)
+    {
+        var runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu);
+        if (!IsInstalled(cache, preferGpu) || runtime.Python == null)
+            throw new IOException("Install the Marigold runtime in Settings → Models → Built-in models.");
+        var unet = SceneLightModels.Normal(model);
+        foreach (var file in new[] { unet, SceneLightModels.Vae, SceneLightModels.Conditioning })
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!file.Verify()) throw new InvalidDataException($"{file.Name} is missing or damaged.");
+        }
+        var directory = Directory.CreateTempSubdirectory("composa-marigold-");
+        try
+        {
+            var input = Path.Combine(directory.FullName, "source.png");
+            var output = Path.Combine(directory.FullName, "normals.bin");
+            using (var png = image.Encode(SKEncodedImageFormat.Png, 100))
+            using (var stream = File.Create(input)) png.SaveTo(stream);
+            var launch = LocalGeometryRuntime.Launch(runtime.Python,
+                [Bridge, Root(cache), "--device", runtime.Device, "--bits", model == SceneLightNormalModel.MarigoldW4A16 ? "4" : "8",
+                 "--weights", unet.Path, "--vae", SceneLightModels.Vae.Path, "--conditioning", SceneLightModels.Conditioning.Path,
+                 "--input", input, "--output", output]);
+            await LocalGeometryRuntime.Check(launch, cancellation).ConfigureAwait(false);
+            var count = checked(image.Width * image.Height * 3);
+            if (new FileInfo(output).Length != count * (long)sizeof(float))
+                throw new InvalidDataException("Marigold returned a normal map with the wrong size.");
+            var bytes = await File.ReadAllBytesAsync(output, cancellation).ConfigureAwait(false);
+            return MemoryMarshal.Cast<byte, float>(bytes).ToArray();
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+}

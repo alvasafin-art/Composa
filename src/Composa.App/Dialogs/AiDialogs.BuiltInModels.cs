@@ -40,6 +40,11 @@ public static partial class AiDialogs
         var modelChoice = Ui.Combo(versions, settings.DepthModel,
             version => version == MoGeVersion.MoGe3 ? "MoGe-3 ViT-L FP16" : "MoGe-2 ViT-S", _ => { }, width: 180);
         modelChoice.Name = "SceneDepthModel";
+        var lightModels = Enum.GetValues<SceneLightNormalModel>();
+        var lightChoice = Ui.Combo(lightModels, settings.SceneLightModel, model => SceneLightModels.Normal(model).Name, _ => { }, width: 200);
+        lightChoice.Name = "SceneLightNormalModel";
+        var lightStatus = Caption("");
+        lightStatus.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         modelChoice.SelectionChanged += (_, _) =>
         {
             if (modelChoice.SelectedIndex < 0) return;
@@ -47,10 +52,34 @@ public static partial class AiDialogs
             settings.Save();
             Sync();
         };
+        lightChoice.SelectionChanged += (_, _) =>
+        {
+            if (lightChoice.SelectedIndex < 0) return;
+            settings.SceneLightModel = lightModels[lightChoice.SelectedIndex];
+            settings.Save();
+            Sync();
+        };
+        var marigoldLicence = Ui.TextButton("Marigold model license…", () =>
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    SceneLightModels.Release) { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                status.Text = SceneLightModels.Release;
+            }
+        });
 
         static MoGeVersion? DepthVersion(BuiltInModels.Group group) =>
             group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
                 group.Files[0] == MoGeDepth.LocalModel ? MoGeVersion.MoGe2 : null;
+
+        static SceneLightNormalModel? LightVersion(BuiltInModels.Group group) =>
+            group.Files[0] == SceneLightModels.Metric ? SceneLightNormalModel.Metric3D :
+            group.Files[0] == SceneLightModels.W4A16 ? SceneLightNormalModel.MarigoldW4A16 :
+            group.Files[0] == SceneLightModels.Int8 ? SceneLightNormalModel.MarigoldInt8 : null;
 
         void Sync()
         {
@@ -58,15 +87,20 @@ public static partial class AiDialogs
             {
                 var missing = group.MissingFiles(installed).Sum(file => file.Bytes);
                 var version = DepthVersion(group);
-                var selected = version == settings.DepthModel;
-                var runtimeMissing = version == MoGeVersion.MoGe3 && LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null;
+                var light = LightVersion(group);
+                var marigold = light is SceneLightNormalModel.MarigoldInt8 or SceneLightNormalModel.MarigoldW4A16;
+                var selected = version == settings.DepthModel || light == settings.SceneLightModel;
+                var runtimeMissing = (version == MoGeVersion.MoGe3 && LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null)
+                    || (marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, PreferGpu()));
                 state.Text = checking ? Locale.T("Checking installed models…") :
                     missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : selected ? "Selected · Installed" : "Installed") :
                     $"{missing / 1_000_000d:F0} MB";
-                action.IsVisible = checking || missing > 0 || runtimeMissing || action == active || version.HasValue && !selected;
-                action.IsEnabled = !checking && (current == null || action == active) && (version != MoGeVersion.MoGe3 || LocalGeometryRuntime.IsSupported);
+                action.IsVisible = checking || missing > 0 || runtimeMissing || action == active ||
+                    (version.HasValue || light.HasValue) && (!selected || marigold && !settings.AcceptedMarigoldTerms);
+                action.IsEnabled = !checking && (current == null || action == active) &&
+                    (version != MoGeVersion.MoGe3 && !marigold || LocalGeometryRuntime.IsSupported);
                 action.Content = Locale.T(action == active ? "Cancel" :
-                    !version.HasValue ? "Download" : missing == 0 && !runtimeMissing ? "Use model" : "Download and use");
+                    !version.HasValue && !light.HasValue ? "Download" : missing == 0 && !runtimeMissing ? "Use model" : "Download and use");
             }
             var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
             runtimeState.Text = local.Gpu
@@ -82,8 +116,13 @@ public static partial class AiDialogs
             gpuRuntime.Content = Locale.T(active == gpuRuntime ? "Cancel" : "Install GPU runtime");
             import.IsEnabled = !checking && current == null;
             modelChoice.IsEnabled = current == null;
+            lightChoice.IsEnabled = current == null;
             depthStatus.Text = Locale.T(PanoramaSetup.DepthProblem(settings.DepthModel, analyzer.Availability) ?? "");
             depthStatus.IsVisible = depthStatus.Text.Length > 0;
+            lightStatus.Text = Locale.T(settings.SceneLightModel != SceneLightNormalModel.Metric3D && !settings.AcceptedMarigoldTerms
+                ? "Review the Marigold license and choose Download and use."
+                : SceneLightAnalysis.Problem(settings.SceneLightModel, AppPaths.Cache, PreferGpu()) ?? "");
+            lightStatus.IsVisible = lightStatus.Text.Length > 0;
         }
 
         async Task Scan()
@@ -154,10 +193,21 @@ public static partial class AiDialogs
             button.Click += async (_, _) =>
             {
                 var version = DepthVersion(group);
+                var light = LightVersion(group);
+                var marigold = light is SceneLightNormalModel.MarigoldInt8 or SceneLightNormalModel.MarigoldW4A16;
+                if (marigold && current == null && !settings.AcceptedMarigoldTerms)
+                {
+                    if (!await Prompts.Confirm(owner, "Marigold model license",
+                        "Marigold weights are subject to the CreativeML Open RAIL++-M License. By continuing, you agree to its terms and use restrictions (Section 5 and Attachment A). The complete license is linked beside the model selector.",
+                        "Agree and continue") || token.IsCancellationRequested) return;
+                    settings.AcceptedMarigoldTerms = true;
+                    settings.Save();
+                }
                 var files = group.MissingFiles(installed).ToArray();
                 var installRuntime = version == MoGeVersion.MoGe3 &&
                     LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null;
-                if ((files.Length > 0 || installRuntime) && !await Work(button, async cancel =>
+                var installMarigold = marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, PreferGpu());
+                if ((files.Length > 0 || installRuntime || installMarigold) && !await Work(button, async cancel =>
                 {
                     var sum = files.Sum(file => file.Bytes);
                     long completed = 0;
@@ -181,9 +231,18 @@ public static partial class AiDialogs
                         }
                         await Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, PreferGpu(), cancel), cancel);
                     }
+                    if (installMarigold)
+                    {
+                        status.Text = Locale.T("Installing the Marigold runtime…");
+                        progress.IsIndeterminate = true;
+                        await Task.Run(() => MarigoldNormals.InstallAsync(AppPaths.Cache, PreferGpu(), cancel), cancel);
+                    }
                 })) return;
                 if (version is { } selected && !token.IsCancellationRequested)
                     modelChoice.SelectedIndex = Array.IndexOf(versions, selected);
+                if (light is { } selectedLight && !token.IsCancellationRequested)
+                    lightChoice.SelectedIndex = Array.IndexOf(lightModels, selectedLight);
+                Sync();
             };
             controls.Add((group, state, button));
             var usage = Caption(group.Usage);
@@ -204,7 +263,8 @@ public static partial class AiDialogs
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel), cancel));
         gpuRuntime.Click += async (_, _) => await Work(gpuRuntime, cancel =>
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, true, cancel), cancel));
-        var panel = Ui.Column(9, Field("Scene depth model", modelChoice), depthStatus, details, rows, import,
+        var panel = Ui.Column(9, Field("Scene depth model", modelChoice), depthStatus,
+            Field("Scene Light normals", lightChoice), lightStatus, marigoldLicence, details, rows, import,
             runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), progress, status);
         var started = false;
         panel.AttachedToVisualTree += async (_, _) =>

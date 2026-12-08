@@ -36,7 +36,9 @@ public sealed class SceneDepthDraft
     public SceneDepthDetail Detail { get; private set; }
     public void SetDetail(SceneDepthDetail detail) => Detail = detail;
 
-    public SceneDepthDraft(EditorSession parent, SceneDepthKind kind, Layer? originalLayer = null)
+    public bool DirectionalLight => Kind == SceneDepthKind.SceneLight && Controls.Light?.Directional == true;
+
+    public SceneDepthDraft(EditorSession parent, SceneDepthKind kind, Layer? originalLayer = null, bool directionalLight = false)
     {
         Parent = parent;
         Kind = kind;
@@ -46,7 +48,10 @@ public sealed class SceneDepthDraft
         Detail = RelativeSceneDepth.DetailOf(Effect?.Map) ?? SceneDepthDetail.Standard;
         Controls = Effect?.Controls ?? new SceneDepthControls
         {
-            Light = kind == SceneDepthKind.SceneLight ? new SceneLightControls() : null
+            Light = kind == SceneDepthKind.SceneLight ? new SceneLightControls
+            {
+                Directional = directionalLight, Intensity = directionalLight ? 1.85f : .85f
+            } : null
         };
         if (Effect == null && UsesRelativeDepth)
             Controls = Controls with { FocusRange = .15, Radius = Math.Min(96, .008 * Math.Max(parent.Document.Width, parent.Document.Height)),
@@ -240,7 +245,7 @@ public sealed class SceneDepthDraft
             return;
         }
         var priorSource = old?.SceneDepth?.Registration.SourceLayer;
-        var placed = old ?? new Layer { Kind = LayerKind.Adjustment, Name = document.UniqueName(Effect!.Label) };
+        var placed = old ?? new Layer { Kind = LayerKind.Adjustment, Name = document.UniqueName(DirectionalLight ? "Scene Light" : Effect!.Label) };
         placed.SceneDepth = interactiveLight && Kind == SceneDepthKind.SceneLight ? Effect! with { InteractiveLight = true } : Effect;
         if (old != null && old.Clipped == BackgroundOnly && (!BackgroundOnly || Source == priorSource))
             return;
@@ -317,6 +322,17 @@ public sealed class SceneDepthInput
         using var reduced = RenderSource(cancellation);
         return MoGeDepth.Stamp(reduced);
     }, cancellation);
+
+    public async Task<MoGeMap> AnalyzeLight(SceneLightNormalModel model, string cache, bool preferGpu,
+        CancellationToken cancellation)
+    {
+        var stamp = await Fingerprint(cancellation).ConfigureAwait(false);
+        if (pixels != null)
+            return await SceneLightAnalysis.Analyze(pixels, stamp, model, cache, preferGpu, cancellation).ConfigureAwait(false);
+        var scale = Math.Min(1, (double)SceneLightAnalysis.AnalysisEdge / Math.Max(SourceWidth, SourceHeight));
+        using var image = await Task.Run(() => RenderSource(cancellation, scale), cancellation).ConfigureAwait(false);
+        return await SceneLightAnalysis.Analyze(image, stamp, model, cache, preferGpu, cancellation).ConfigureAwait(false);
+    }
 
     public Task<SceneDepthCoverage> Refine(MoGeMap map, CancellationToken cancellation, bool neural = true) => Task.Run(() =>
     {
