@@ -333,7 +333,7 @@ public static class CameraRawDialog
                 return field;
             }
             Control Column(params Control[] rows) => Ui.Column(docked ? 1 : 6, rows);
-            Control Heading(string text) { var label = Ui.Label(text, Palette.Secondary); label.Margin = new Thickness(0, 4, 0, 0); return label; }
+            Control Heading(string text) { var label = Ui.Label(Locale.T(text), Palette.Secondary); label.Margin = new Thickness(0, 4, 0, 0); return label; }
 
             // Light.
             Group(CameraRawGroup.Light, "Light", Column(
@@ -351,7 +351,14 @@ public static class CameraRawDialog
             setTint = v => tint.Value = v;
             var balanceLabel = Ui.Label(Locale.T("White Balance"));
             balanceLabel.Width = LabelWidth;
-            balance = Ui.Combo(new[] { "Custom", "Auto" }, initial.WhiteBalance == CameraRawWhiteBalance.Auto ? "Auto" : "Custom", c => c, choice =>
+            string BalanceCaption(string mode) => mode switch
+            {
+                "Custom" when Locale.Language == "ru" => Locale.T("Manual"),
+                "Custom" => mode,
+                _ => Locale.T(mode)
+            };
+            balance = Ui.Combo(new[] { "Custom", "Auto" }, initial.WhiteBalance == CameraRawWhiteBalance.Auto ? "Auto" : "Custom",
+                BalanceCaption, choice =>
             {
                 if (syncingBalance) return;
                 if (choice != "Auto") { Update(current with { WhiteBalance = CameraRawWhiteBalance.Custom }); return; }
@@ -387,7 +394,7 @@ public static class CameraRawDialog
                 CameraRawVignetteStyle.HighlightPriority => "Highlight Priority", CameraRawVignetteStyle.ColorPriority => "Color Priority",
                 CameraRawVignetteStyle.PaintOverlay => "Paint Overlay", _ => style.ToString()
             };
-            Control StyleRow(string label, Control combo) { var text = Ui.Label(label); text.Width = LabelWidth; return Ui.Row(8, text, combo); }
+            Control StyleRow(string label, Control combo) { var text = Ui.Label(Locale.T(label)); text.Width = LabelWidth; return Ui.Row(8, text, combo); }
             Group(CameraRawGroup.Effects, "Effects", Column(
                 Slider("Texture", s => s.Texture, -100, 100, (s, v) => s with { Texture = v }, tip: "Adds or softens small detail"),
                 Slider("Clarity", s => s.Clarity, -100, 100, (s, v) => s with { Clarity = v }, tip: "Adds or softens contrast along broader shapes"),
@@ -458,7 +465,7 @@ public static class CameraRawDialog
             }
             BuildMixer();
             var families = Column(Ui.Row(8, Ui.Label(Locale.T("Adjust"), Palette.Secondary),
-                Ui.Combo(mixerTabs, "Hue", t => t, t => { mixerTab = Array.IndexOf(mixerTabs, t); BuildMixer(); }, 130)), mixerRows);
+                Ui.Combo(mixerTabs, "Hue", Locale.T, t => { mixerTab = Array.IndexOf(mixerTabs, t); BuildMixer(); }, 130)), mixerRows);
             var pointRows = new StackPanel { Spacing = 6 };
             var pointPage = Ui.Column(6, pointRows);
             if (canvas != null)
@@ -503,7 +510,7 @@ public static class CameraRawDialog
             BuildPoints();
             pointPage.IsVisible = false;
             Group(CameraRawGroup.Mixer, "Color Mixer", Column(
-                Ui.Combo(new[] { "HSL", "Point Color" }, "HSL", name => name, name =>
+                Ui.Combo(new[] { "HSL", "Point Color" }, "HSL", Locale.T, name =>
                 {
                     pointPage.IsVisible = name == "Point Color";
                     families.IsVisible = !pointPage.IsVisible;
@@ -563,7 +570,7 @@ public static class CameraRawDialog
                     if (upright != null) upright.SelectedIndex = 1;
                     SetGeometry(g => g with { Guided = true });
                 });
-                upright = Ui.Combo(new[] { "Off", "Guided" }, geometry.Guided ? "Guided" : "Off", v => v, mode =>
+                upright = Ui.Combo(new[] { "Off", "Guided" }, geometry.Guided ? "Guided" : "Off", Locale.T, mode =>
                 {
                     if (mode == "Off") guideMode.IsChecked = false;
                     SetGeometry(g => g with { Guided = mode == "Guided" });
@@ -574,7 +581,7 @@ public static class CameraRawDialog
                     guideMode,
                     Ui.TextButton("Clear Guides", () => SetGeometry(g => g with { Guides = [] })),
                     Ui.Row(8, Ui.Label(Locale.T("Projection")), Ui.Combo(new[] { "Perspective", "Rectilinear" }, geometry.Rectilinear ? "Rectilinear" : "Perspective",
-                        v => v, mode => SetGeometry(g => g with { Rectilinear = mode == "Rectilinear" }), 145)),
+                        Locale.T, mode => SetGeometry(g => g with { Rectilinear = mode == "Rectilinear" }), 145)),
                     Slider("Vertical", s => s.Geometry.Vertical, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Vertical = v } }),
                     Slider("Horizontal", s => s.Geometry.Horizontal, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Horizontal = v } }),
                     Slider("Rotate", s => s.Geometry.Rotate, -45, 45, (s, v) => s with { Geometry = s.Geometry with { Rotate = v } }, .1, "0.0"),

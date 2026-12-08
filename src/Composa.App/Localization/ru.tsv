@@ -986,6 +986,36 @@ Right-click the scope to switch between Histogram and Vectorscope.	Щёлкни�
 Show clipped shadows in blue on the preview.	Отметить отсечение теней синим на предпросмотре.
 Show clipped highlights in red on the preview.	Отметить отсечение светов красным на предпросмотре.
 Auto balances the average color; Custom follows Temperature and Tint.	Автоматический режим использует средний цвет. Ручной режим использует настройки температуры и оттенка.
+Light	Свет
+Manual	Вручную
+Color Grading	Тонирование
+Effects	Эффекты
+Curve	Кривая
+Color Mixer	Микшер цветов
+Detail	Детализация
+Optics	Оптика
+Calibration	Калибровка
+Exposure	Экспозиция
+Shadows	Тени
+Whites	Белые
+Blacks	Чёрные
+Vibrance	Красочность
+Blending	Смешивание
+Balance	Баланс
+Global	Всё изображение
+Perspective	Перспектива
+Refine Saturation	Уточнение насыщенности
+Luminance	Яркость
+Shape	Форма
+Linear	Линейная
+Radial	Радиальная
+Inner Glow	Внутреннее свечение
+Outer Glow	Внешнее свечение
+Drop Shadow	Внешняя тень
+Intensity	Интенсивность
+Blur	Размытие
+Angle	Угол
+Vignette	Виньетка
 White Balance Eyedropper	Пипетка баланса белого
 Point Color	Цвет по образцу
 Sample Point Color	Взять образец цвета
