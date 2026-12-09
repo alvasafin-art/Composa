@@ -13,7 +13,7 @@ public enum MoGeAvailability { Ready, WeightsMissing, RuntimeMissing, RuntimeInc
 
 /// <summary>Local MoGe analysis and a content-addressed cache of calibrated maps.</summary>
 
-public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selection = null, Func<PanoramaRuntime>? runtime = null)
+public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selection = null, Func<PanoramaRuntime>? runtime = null, Func<bool>? preferOnnxGpu = null)
 {
     public const string ModelSha256 = "24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0";
     internal const string LegacyModelSha256 = "7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086";
@@ -171,7 +171,7 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
         var weights = localRuntime != null ? PanoramaExperiment.VerifyWeights(localRuntime, cancellation, version) : null;
         var modelSha = model.Sha256;
         var cacheValidity = detailed || useMoGe3;
-        var key = modelSha[..16] + "-" + (version == MoGeVersion.MoGe3Int8Wide ? "2500-fused-v1-" : useMoGe3 ? (localRuntime!.IsStandalone ? "r9-fov-auto-r3-local-" : "r9-fov-auto-r3-") : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
+        var key = modelSha[..16] + "-" + (version == MoGeVersion.MoGe3Int8Wide ? "2500-fused-v1-" : useMoGe3 ? (localRuntime!.ComputeDevice == "vulkan" ? "r9-fov-auto-r3-vulkan-" : localRuntime.IsStandalone ? "r9-fov-auto-r3-local-" : "r9-fov-auto-r3-") : detailed ? $"{tokenBudget}-" : "") + input.Sha256;
         var path = Path.Combine(cacheDirectory, key + ".moge");
         serial.Wait(cancellation);
         try
@@ -182,7 +182,7 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
             {
                 Interlocked.Increment(ref runs);
                 map = useMoGe3 ? PanoramaExperiment.Analyze(w, h, pixels, weights!, localRuntime!, cancellation, version)
-                    : RunOnnx(model, w, h, pixels, tokenBudget, cancellation);
+                    : RunOnnx(model, w, h, pixels, tokenBudget, cancellation, preferOnnxGpu?.Invoke());
                 Save(path, map, cacheValidity, cancellation);
             }
             cancellation.ThrowIfCancellationRequested();
@@ -196,13 +196,13 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
     }
 
     private static MoGeMap RunOnnx(OnnxModel model, int w, int h, byte[] pixels, int tokenBudget,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool? preferGpu)
     {
         var tensor = new DenseTensor<float>(pixels.AsSpan(8).ToArray().Select(value => value / 255f).ToArray(), [1, 3, h, w]);
         var tokens = new DenseTensor<long>(new long[] { tokenBudget }, []);
         NamedOnnxValue[] inputs = [NamedOnnxValue.CreateFromTensor("image", tensor),
             NamedOnnxValue.CreateFromTensor("num_tokens", tokens)];
-        var raw = ModelRunner.RunTensors(model, inputs, model is DepthFile ? officialOutputs : legacyOutputs, cancellation);
+        var raw = ModelRunner.RunTensors(model, inputs, model is DepthFile ? officialOutputs : legacyOutputs, cancellation, preferGpu);
         cancellation.ThrowIfCancellationRequested();
         return MoGeMap.Calibrate(w, h, raw[0].Data, raw[1].Data, raw[2].Data, raw[3].Data[0], cancellation);
     }

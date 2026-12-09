@@ -55,20 +55,20 @@ public static class ModelRunner
     /// do: the first output's values with its width and height. The same loading, hashing and cancellation rules as
     /// <see cref="Run"/>.
     /// </summary>
-    public static (float[] Planes, int Width, int Height) RunImage(OnnxModel model, float[] input, int width, int height, CancellationToken cancellation = default)
+    public static (float[] Planes, int Width, int Height) RunImage(OnnxModel model, float[] input, int width, int height, CancellationToken cancellation = default, bool? preferGpu = null)
     {
         var channels = input.Length / (width * height);
         var tensor = new DenseTensor<float>(input, [1, channels, height, width]);
-        var output = RunTensors(model, [NamedOnnxValue.CreateFromTensor("", tensor)], null, cancellation)[0];
+        var output = RunTensors(model, [NamedOnnxValue.CreateFromTensor("", tensor)], null, cancellation, preferGpu)[0];
         return (output.Data, output.Dimensions[^1], output.Dimensions[^2]);
     }
 
     internal sealed record Output(float[] Data, int[] Dimensions);
 
     internal static Output[] RunTensors(OnnxModel model, IReadOnlyList<NamedOnnxValue> inputs, string[]? outputs,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool? preferGpu = null)
     {
-        if (PreferGpu && LinuxGpu is { } gpu)
+        if ((preferGpu ?? PreferGpu) && LinuxGpu is { } gpu)
         {
             cancellation.ThrowIfCancellationRequested();
             Verify(model);
@@ -93,7 +93,7 @@ public static class ModelRunner
             {
                 throw new OperationCanceledException(cancellation);
             }
-        }, cancellation);
+        }, cancellation, preferGpu: preferGpu);
     }
 
     private sealed class GpuModel
@@ -158,31 +158,31 @@ public static class ModelRunner
         }
     }
 
-    public static string? DeviceFor(OnnxModel model)
+    public static string? DeviceFor(OnnxModel model, bool? preferGpu = null)
     {
-        if (PreferGpu && OperatingSystem.IsLinux())
+        if ((preferGpu ?? PreferGpu) && OperatingSystem.IsLinux())
             return LinuxGpu != null ? LinuxOnnx.DeviceFor(model) :
                 LocalGeometryRuntime.SupportsGpu ? "CPU (GPU runtime not installed)" : "CPU";
-        if (PreferGpu && gpuModels.TryGetValue((model.Path, model.Sha256), out var gpu))
+        if ((preferGpu ?? PreferGpu) && gpuModels.TryGetValue((model.Path, model.Sha256), out var gpu))
         {
             if (gpu.Failure != null) return "CPU (" + gpu.Failure + ")";
             if (gpu.Ran) return gpu.Device;
         }
-        if (!PreferGpu) return "CPU";
+        if (!(preferGpu ?? PreferGpu)) return "CPU";
         return HasHardwareProvider ? null : "CPU";
     }
 
-    internal static T Execute<T>(OnnxModel model, Func<InferenceSession, T> run, CancellationToken cancellation, bool recordExecution = true)
+    internal static T Execute<T>(OnnxModel model, Func<InferenceSession, T> run, CancellationToken cancellation, bool recordExecution = true, bool? preferGpu = null)
     {
         cancellation.ThrowIfCancellationRequested();
-        if (PreferGpu && providers.Value.Length > 0)
+        if ((preferGpu ?? PreferGpu) && providers.Value.Length > 0)
         {
             var gpu = gpuModels.GetOrAdd((model.Path, model.Sha256), _ => new());
             gpu.Access.Wait(cancellation);
             try
             {
                 var candidates = providers.Value;
-                while (PreferGpu && gpu.Candidate < candidates.Length)
+                while ((preferGpu ?? PreferGpu) && gpu.Candidate < candidates.Length)
                 {
                     var provider = candidates[gpu.Candidate];
                     try

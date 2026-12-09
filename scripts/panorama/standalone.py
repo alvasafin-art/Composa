@@ -101,13 +101,15 @@ def infer(source, destination, weights, device, wide_int8=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--device", choices=("cpu", "cuda", "rocm", "xpu", "directml"), default="cpu")
+    parser.add_argument("--device", choices=("cpu", "cuda", "rocm", "xpu", "directml", "vulkan"), default="cpu")
     operations = parser.add_subparsers(dest="operation", required=True)
     operations.add_parser("probe")
     depth = operations.add_parser("depth")
     for argument in ("source", "destination", "weights"):
         depth.add_argument(argument)
     depth.add_argument("--wide-int8", action="store_true")
+    depth.add_argument("--vulkan-runner")
+    depth.add_argument("--vulkan-cache")
     camera = operations.add_parser("camera")
     for argument in ("source", "destination", "weights", "upstream", "pose"):
         camera.add_argument(argument)
@@ -123,6 +125,12 @@ def main():
 
     torch.set_num_threads(min(8, os.cpu_count() or 1))
     torch.set_num_interop_threads(1)
+    if args.device == "vulkan":
+        if args.operation != "depth" or args.wide_int8 or not args.vulkan_runner or not args.vulkan_cache:
+            parser.error("A Vulkan runner and cache are required for MoGe-3 FP16 depth.")
+        from vulkan_depth import infer_vulkan
+        infer_vulkan(args, checkpoint)
+        return
     if args.device in ("cuda", "rocm"):
         if not torch.cuda.is_available() or (torch.version.hip is not None) != (args.device == "rocm"):
             raise SystemExit(23)

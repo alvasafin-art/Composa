@@ -1,0 +1,16 @@
+diff --git a/src/moge/model/Predictor.cpp b/src/moge/model/Predictor.cpp
+--- a/src/moge/model/Predictor.cpp
++++ b/src/moge/model/Predictor.cpp
+@@ -138,8 +138,12 @@ Prediction Predictor::predict(const float* rgb, int width, int height,
+     // About `num_tokens` patches at the image's own aspect ratio, capped at
+     // what the image holds -- more would upsample into the network for nothing.
+     const double ar = (double)width / (double)height;
++#if defined(COMPOSA_MOGE_EXACT_TOKENS)
++    const double tokens = (double)std::max(opts.num_tokens, 1);
++#else
+     const int64_t cap = (width / P) * (height / P);
+     const double tokens = (double)std::min<int64_t>(std::max(opts.num_tokens, 1), cap);
++#endif
+     const int64_t gh = std::max<int64_t>(1, std::lround(std::sqrt(tokens / ar)));
+     const int64_t gw = std::max<int64_t>(1, std::lround(std::sqrt(tokens * ar)));
+     const int64_t ih = gh * P, iw = gw * P;

@@ -825,7 +825,8 @@ public static partial class AiDialogs
         var contextRow = Columns("Auto,*,Auto", contextPercent, contextNote, resetContext);
         contextRow.ColumnSpacing = 12;
         var generationsPage = Page("Generations", Card(Ui.Column(4, Caption(contextPaddingLabel), contextRow)));
-        var performancePage = Page("Performance", PerformanceSections(settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices));
+        var performancePage = Page("Performance", PerformanceSections(owner, settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices, lifetime.Token,
+            out var applyGeometry));
         var modelMaster = Ui.Column(2);
         var modelUsage = Ui.Column(6);
         var modelHeading = Heading("", 15);
@@ -1669,6 +1670,7 @@ public static partial class AiDialogs
         settings.AiTaskEngineIds = taskDrafts;
         settings.SceneCameraRepairModelKey = cameraRepairModelKey;
         settings.UseSelectionGpu = selectionGpu.IsChecked == true;
+        applyGeometry();
         Composa.Vision.ModelRunner.PreferGpu = settings.UseSelectionGpu;
         settings.UseRasterFilterGpu = rasterGpu.IsChecked == true;
         var editorGpuChanged = settings.UseEditorGpu != (editorGpu.IsChecked == true);

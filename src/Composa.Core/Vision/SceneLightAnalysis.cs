@@ -18,26 +18,27 @@ public static class SceneLightAnalysis
     internal static string Fingerprint(SceneLightNormalModel model) => Convert.ToHexStringLower(SHA256.HashData(
         Encoding.UTF8.GetBytes("scene-light-v1:" + RelativeLightDepth.Hash + ":" + SceneLightModels.Normal(model).Sha256)));
 
-    public static string? Problem(SceneLightNormalModel model, string cache, bool preferGpu)
+    public static string? Problem(SceneLightNormalModel model, string cache, bool preferGpu, GeometryBackend? backend = null)
     {
         if (!ModelRunner.IsAvailable) return "Scene Light needs an available ONNX Runtime.";
         if (SceneLightModels.Files(model).Any(file => !file.IsInstalled))
             return "Download the selected Scene Light model in Settings → Operations → Built-in Composa operations.";
-        return model != SceneLightNormalModel.Metric3D && !MarigoldNormals.IsInstalled(cache, preferGpu)
+        return model != SceneLightNormalModel.Metric3D && !MarigoldNormals.IsInstalled(cache, preferGpu, backend)
             ? "Install the Marigold runtime in Settings → Operations → Built-in Composa operations." : null;
     }
 
     internal static async Task<MoGeMap> Analyze(SKBitmap photo, MoGeSourceStamp stamp, SceneLightNormalModel model,
-        string cache, bool preferGpu, CancellationToken cancellation)
+        string cache, bool preferGpu, CancellationToken cancellation, GeometryBackend? backend = null,
+        bool? preferOnnxGpu = null)
     {
         await Serial.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
             using var input = PrepareInput(photo);
-            var depth = await Task.Run(() => RelativeLightDepth.Analyze(input, cancellation), cancellation).ConfigureAwait(false);
+            var depth = await Task.Run(() => RelativeLightDepth.Analyze(input, cancellation, preferOnnxGpu), cancellation).ConfigureAwait(false);
             var normal = model == SceneLightNormalModel.Metric3D
-                ? await Task.Run(() => MetricNormals(input, cancellation), cancellation).ConfigureAwait(false)
-                : await MarigoldNormals.Analyze(input, model, cache, preferGpu, cancellation).ConfigureAwait(false);
+                ? await Task.Run(() => MetricNormals(input, cancellation, preferOnnxGpu), cancellation).ConfigureAwait(false)
+                : await MarigoldNormals.Analyze(input, model, cache, preferGpu, cancellation, backend).ConfigureAwait(false);
             Normalize(normal);
             return new MoGeMap(input.Width, input.Height, Math.Max(input.Width, input.Height) / (2 * MathF.Tan(MathF.PI / 6)), depth, normal)
             {
@@ -61,7 +62,7 @@ public static class SceneLightAnalysis
         return photo;
     }
 
-    private static float[] MetricNormals(SKBitmap image, CancellationToken cancellation)
+    private static float[] MetricNormals(SKBitmap image, CancellationToken cancellation, bool? preferGpu)
     {
         const int width = 1064, height = 616, plane = width * height;
         var scale = Math.Min(width / (double)image.Width, height / (double)image.Height);
@@ -92,7 +93,7 @@ public static class SceneLightAnalysis
         }
         var output = ModelRunner.RunTensors(SceneLightModels.Metric,
             [NamedOnnxValue.CreateFromTensor("pixel_values", new DenseTensor<float>(chw, [1, 3, height, width]))],
-            ["predicted_normal"], cancellation)[0];
+            ["predicted_normal"], cancellation, preferGpu)[0];
         if (!output.Dimensions.SequenceEqual([1, 3, height, width]) || output.Data.Length != chw.Length)
             throw new InvalidDataException("Metric3Dv2 returned a normal map with the wrong dimensions.");
         var normal = new float[image.Width * image.Height * 3];

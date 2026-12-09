@@ -318,13 +318,13 @@ public sealed class SceneDepthInput
         };
     }
 
-    public Task<MoGeMap> AnalyzeRelative(SceneDepthDetail detail, CancellationToken cancellation) => Task.Run(() =>
+    public Task<MoGeMap> AnalyzeRelative(SceneDepthDetail detail, CancellationToken cancellation, bool? preferGpu = null) => Task.Run(() =>
     {
-        if (pixels != null) return RelativeSceneDepth.Analyze(pixels, detail, MoGeDepth.Stamp(pixels), cancellation);
+        if (pixels != null) return RelativeSceneDepth.Analyze(pixels, detail, MoGeDepth.Stamp(pixels), cancellation, preferGpu);
         using var fingerprint = RenderSource(cancellation);
         var scale = Math.Min(1d, (double)MoGeDepth.DetailedAnalysisEdge / Math.Max(SourceWidth, SourceHeight));
         using var original = RenderSource(cancellation, scale);
-        return RelativeSceneDepth.Analyze(original, detail, MoGeDepth.Stamp(fingerprint), cancellation);
+        return RelativeSceneDepth.Analyze(original, detail, MoGeDepth.Stamp(fingerprint), cancellation, preferGpu);
     }, cancellation);
 
     internal uint SampleAir(MoGeMap map)
@@ -342,14 +342,14 @@ public sealed class SceneDepthInput
     }, cancellation);
 
     public async Task<MoGeMap> AnalyzeLight(SceneLightNormalModel model, string cache, bool preferGpu,
-        CancellationToken cancellation)
+        CancellationToken cancellation, GeometryBackend? backend = null, bool? preferOnnxGpu = null)
     {
         var stamp = await Fingerprint(cancellation).ConfigureAwait(false);
         if (pixels != null)
-            return await SceneLightAnalysis.Analyze(pixels, stamp, model, cache, preferGpu, cancellation).ConfigureAwait(false);
+            return await SceneLightAnalysis.Analyze(pixels, stamp, model, cache, preferGpu, cancellation, backend, preferOnnxGpu).ConfigureAwait(false);
         var scale = Math.Min(1, (double)SceneLightAnalysis.AnalysisEdge / Math.Max(SourceWidth, SourceHeight));
         using var image = await Task.Run(() => RenderSource(cancellation, scale), cancellation).ConfigureAwait(false);
-        return await SceneLightAnalysis.Analyze(image, stamp, model, cache, preferGpu, cancellation).ConfigureAwait(false);
+        return await SceneLightAnalysis.Analyze(image, stamp, model, cache, preferGpu, cancellation, backend, preferOnnxGpu).ConfigureAwait(false);
     }
 
     public Task<SceneDepthCoverage> Refine(MoGeMap map, CancellationToken cancellation, bool neural = true) => Task.Run(() =>

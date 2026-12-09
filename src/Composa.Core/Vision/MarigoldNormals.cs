@@ -10,23 +10,27 @@ public static class MarigoldNormals
     private static readonly SemaphoreSlim Installer = new(1);
     private static string Bridge => Path.Combine(LocalGeometryRuntime.ScriptDirectory, "marigold", "normals.py");
     private static string Root(string cache) => Path.Combine(cache, "geometry-runtime", Version);
-    public static bool IsInstalled(string cache, bool preferGpu) =>
-        LocalGeometryRuntime.FindMarigold(cache, preferGpu).Python != null && File.Exists(Path.Combine(Root(cache), "ready"));
+    public static bool IsInstalled(string cache, bool preferGpu, GeometryBackend? backend = null) =>
+        LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend).Python != null && File.Exists(Path.Combine(Root(cache), "ready"));
 
-    public static async Task InstallAsync(string cache, bool preferGpu, CancellationToken cancellation)
+    public static async Task InstallAsync(string cache, bool preferGpu, CancellationToken cancellation,
+        GeometryBackend? backend = null)
     {
         await Installer.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
-            if (IsInstalled(cache, preferGpu)) return;
-            var runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu);
+            if (IsInstalled(cache, preferGpu, backend)) return;
+            var runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend);
             if (runtime.Python == null)
             {
-                await LocalGeometryRuntime.InstallAsync(cache, preferGpu && LocalGeometryRuntime.SupportsMarigoldGpu, cancellation)
-                    .ConfigureAwait(false);
-                runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu);
+                if (backend is { } selected)
+                    await LocalGeometryRuntime.InstallAsync(cache, selected, cancellation).ConfigureAwait(false);
+                else
+                    await LocalGeometryRuntime.InstallAsync(cache, preferGpu && LocalGeometryRuntime.SupportsMarigoldGpu, cancellation)
+                        .ConfigureAwait(false);
+                runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend);
             }
-            if (runtime.Python == null && preferGpu)
+            if (runtime.Python == null && preferGpu && backend == null)
             {
                 await LocalGeometryRuntime.InstallAsync(cache, false, cancellation).ConfigureAwait(false);
                 runtime = LocalGeometryRuntime.FindMarigold(cache, false);
@@ -47,7 +51,7 @@ public static class MarigoldNormals
                 await File.WriteAllTextAsync(Path.Combine(stage, "ready"), Version, cancellation).ConfigureAwait(false);
                 cancellation.ThrowIfCancellationRequested();
                 if (!Directory.Exists(root)) Directory.Move(stage, root);
-                else if (!IsInstalled(cache, preferGpu)) throw new IOException("An incomplete Marigold runtime folder exists.");
+                else if (!IsInstalled(cache, preferGpu, backend)) throw new IOException("An incomplete Marigold runtime folder exists.");
             }
             finally { if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true); }
         }
@@ -55,10 +59,10 @@ public static class MarigoldNormals
     }
 
     internal static async Task<float[]> Analyze(SKBitmap image, SceneLightNormalModel model,
-        string cache, bool preferGpu, CancellationToken cancellation)
+        string cache, bool preferGpu, CancellationToken cancellation, GeometryBackend? backend = null)
     {
-        var runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu);
-        if (!IsInstalled(cache, preferGpu) || runtime.Python == null)
+        var runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend);
+        if (!IsInstalled(cache, preferGpu, backend) || runtime.Python == null)
             throw new IOException("Install the Marigold runtime in Settings → Operations → Built-in Composa operations.");
         var unet = SceneLightModels.Normal(model);
         foreach (var file in new[] { unet, SceneLightModels.Vae, SceneLightModels.Conditioning })

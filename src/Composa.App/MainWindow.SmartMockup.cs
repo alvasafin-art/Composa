@@ -37,7 +37,8 @@ public sealed partial class MainWindow
     private string? DepthModelProblem => PanoramaSetup.DepthProblem(MockupDepthAnalyzer.SelectedVersion, MockupDepthAnalyzer.Availability);
     internal MainWindow(MoGeDepth analyzer) : this() => depthModel = analyzer;
     internal MoGeDepth MockupDepthAnalyzer => depthModel ??= new MoGeDepth(Path.Combine(AppPaths.Cache, "scene-depth"),
-        () => settings.DepthModel, () => PanoramaSetup.Runtime(settings));
+        () => settings.DepthModel, () => PanoramaSetup.Runtime(settings),
+        () => PanoramaSetup.UseOnnxGpu(settings));
     private bool reviewingMockupClose;
     private Action? syncMockupProperties;
 

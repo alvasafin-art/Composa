@@ -6,6 +6,8 @@ using System.Security.Cryptography;
 
 namespace Composa.Vision;
 
+public enum GeometryBackend { Cpu, OnnxDirectMl, Cuda, Xpu, Rocm, Vulkan, OnnxGpu }
+
 public static class LocalGeometryRuntime
 {
     private sealed record Archive(string Platform, string PythonHash, string TorchTag, string CpuHash);
@@ -32,6 +34,12 @@ public static class LocalGeometryRuntime
     public static bool IsSupported => Platform != null;
     private static bool SupportsCuda => OperatingSystem.IsWindows() &&
         File.Exists(Path.Combine(Environment.SystemDirectory, "nvcuda.dll")) && WindowsGpuAdapters.Available.Any(adapter => adapter.Vendor == 0x10de);
+    private static bool SupportsWindowsXpu(WindowsGpuAdapters.Adapter adapter) =>
+        adapter.Vendor == 0x8086 && adapter.Name.Contains("Arc", StringComparison.OrdinalIgnoreCase);
+    private static bool SupportsWindowsRocm(WindowsGpuAdapters.Adapter adapter) =>
+        adapter.Vendor == 0x1002 && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
+        new[] { "RX 9070", "RX 9060 XT", "RX 7900 XTX", "W7900", "AI PRO R9700", "RX 7700" }
+            .Any(name => adapter.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
     private static string WindowsDevice
     {
         get
@@ -39,10 +47,8 @@ public static class LocalGeometryRuntime
             foreach (var adapter in WindowsGpuAdapters.Available)
             {
                 if (adapter.Vendor == 0x10de && SupportsCuda) return "cuda";
-                if (adapter.Vendor == 0x8086 && adapter.Name.Contains("Arc", StringComparison.OrdinalIgnoreCase)) return "xpu";
-                if (adapter.Vendor == 0x1002 && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
-                    new[] { "RX 9070", "RX 9060 XT", "RX 7900 XTX", "W7900", "AI PRO R9700", "RX 7700" }
-                        .Any(name => adapter.Name.Contains(name, StringComparison.OrdinalIgnoreCase))) return "rocm";
+                if (SupportsWindowsXpu(adapter)) return "xpu";
+                if (SupportsWindowsRocm(adapter)) return "rocm";
             }
             return "directml";
         }
@@ -92,8 +98,55 @@ public static class LocalGeometryRuntime
         "rocm" => "AMD ROCm",
         "xpu" => "Intel XPU / OpenVINO",
         "directml" => "DirectML",
+        "vulkan" => "Vulkan",
         _ => "CPU"
     };
+
+    public static IReadOnlyList<GeometryBackend> NativeBackends { get; } =
+        [GeometryBackend.Cuda, GeometryBackend.Xpu, GeometryBackend.Rocm];
+
+    public static string BackendName(GeometryBackend backend) => backend switch
+    {
+        GeometryBackend.OnnxDirectMl => "ONNX Runtime + DirectML",
+        GeometryBackend.OnnxGpu => "ONNX Runtime + GPU",
+        GeometryBackend.Cuda => "PyTorch + CUDA",
+        GeometryBackend.Xpu => "PyTorch + XPU",
+        GeometryBackend.Rocm => "PyTorch + ROCm",
+        GeometryBackend.Vulkan => "Vulkan",
+        _ => "CPU"
+    };
+
+    public static string DeviceKey(GeometryBackend backend) => backend.ToString().ToLowerInvariant();
+
+    public static bool SupportsBackend(GeometryBackend backend)
+    {
+        if (backend == GeometryBackend.Cpu) return IsSupported;
+        if (backend == GeometryBackend.OnnxDirectMl)
+            return OperatingSystem.IsWindows() && WindowsGpuAdapters.Available.Count > 0;
+        if (!IsSupported || !NativeBackends.Contains(backend)) return false;
+        if (OperatingSystem.IsLinux()) return LinuxDevices.Value.Contains(DeviceKey(backend));
+        return OperatingSystem.IsWindows() && backend switch
+        {
+            GeometryBackend.Cuda => SupportsCuda,
+            GeometryBackend.Xpu => WindowsGpuAdapters.Available.Any(SupportsWindowsXpu),
+            GeometryBackend.Rocm => WindowsGpuAdapters.Available.Any(SupportsWindowsRocm),
+            _ => false
+        };
+    }
+
+    public static bool PrefersDirectMl => SupportsBackend(GeometryBackend.OnnxDirectMl) &&
+        WindowsGpuAdapters.Available.Any(adapter => adapter.DedicatedMemory >= 1024u * 1024 * 1024);
+
+    public static string? FindInstalled(string cacheDirectory, GeometryBackend backend) =>
+        SupportsBackend(backend) && backend != GeometryBackend.OnnxDirectMl
+            ? InstalledExecutable(Root(cacheDirectory, DeviceKey(backend))) : null;
+
+    public static Task InstallAsync(string cacheDirectory, GeometryBackend backend, CancellationToken cancellation)
+    {
+        if (!SupportsBackend(backend) || backend == GeometryBackend.OnnxDirectMl)
+            throw new IOException("The selected geometry backend is unavailable on this device.");
+        return InstallDevice(cacheDirectory, DeviceKey(backend), cancellation);
+    }
 
     public static bool IsInstalled(string cacheDirectory, bool gpu) => gpu
         ? Find(cacheDirectory, true).Gpu
@@ -119,8 +172,11 @@ public static class LocalGeometryRuntime
         return (cpu ?? cuda ?? directMl ?? InstalledExecutable(Root(cacheDirectory, WindowsDevice)), false, "cpu");
     }
 
-    internal static (string? Python, string Device) FindMarigold(string cacheDirectory, bool preferGpu)
+    internal static (string? Python, string Device) FindMarigold(string cacheDirectory, bool preferGpu,
+        GeometryBackend? backend = null)
     {
+        if (backend is { } selected)
+            return (FindInstalled(cacheDirectory, selected), DeviceKey(selected));
         var gpu = Find(cacheDirectory, true);
         if (preferGpu && gpu.Device is "cuda" or "rocm" or "xpu") return (gpu.Python, gpu.Device);
         var cpu = InstalledExecutable(Root(cacheDirectory, "cpu"));

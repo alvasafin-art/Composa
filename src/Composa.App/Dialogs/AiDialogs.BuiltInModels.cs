@@ -28,7 +28,14 @@ public static partial class AiDialogs
         gpuRuntime.Name = "InstallGeometryNvidia";
         var runtimeState = Caption("");
         runtimeState.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        bool PreferGpu() => settings.UseSelectionGpu && LocalGeometryRuntime.SupportsGpu;
+        GeometryBackend RuntimeBackend(MoGeVersion version)
+        {
+            var backend = PanoramaSetup.DepthBackend(settings, version);
+            return backend == GeometryBackend.Vulkan ? GeometryBackend.Cpu : backend;
+        }
+        GeometryBackend UninstalledGpu() => LocalGeometryRuntime.NativeBackends.FirstOrDefault(backend =>
+            LocalGeometryRuntime.SupportsBackend(backend) && LocalGeometryRuntime.FindInstalled(AppPaths.Cache, backend) == null);
+        GeometryBackend MarigoldBackend() => PanoramaSetup.LightBackend(settings);
         var import = Ui.TextButton("Use installed models…", () => { });
         import.Name = "ImportBuiltInModels";
 
@@ -60,7 +67,8 @@ public static partial class AiDialogs
 
         void Sync()
         {
-            var local = LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu());
+            var local = PanoramaSetup.Runtime(settings);
+            var optional = UninstalledGpu();
             foreach (var (group, state, action) in controls)
             {
                 var missing = group.MissingFiles(installed).Sum(file => file.Bytes);
@@ -68,8 +76,8 @@ public static partial class AiDialogs
                 var light = LightVersion(group);
                 var marigold = light is SceneLightNormalModel.MarigoldInt8 or SceneLightNormalModel.MarigoldW4A16;
                 var selected = version == settings.DepthModel || light == settings.SceneLightModel;
-                var runtimeMissing = (NeedsRuntime(version) && LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null)
-                    || (marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, PreferGpu()));
+                var runtimeMissing = (NeedsRuntime(version) && !PanoramaSetup.Runtime(settings, version).IsAvailable)
+                    || (marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, settings.UseSelectionGpu, MarigoldBackend()));
                 state.Text = checking ? Locale.T("Checking installed models…") :
                     missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : "Installed") :
                     $"{missing / 1_000_000d:F0} MB";
@@ -80,13 +88,12 @@ public static partial class AiDialogs
                 action.Content = Locale.T(action == active ? "Cancel" :
                     missing == 0 && !runtimeMissing ? "Use model" : "Install");
             }
-            runtimeState.Text = local.Gpu
-                ? string.Format(Locale.T("Local inference uses {0}."), LocalGeometryRuntime.DeviceName(local.Device))
-                : Locale.T(local.Python != null
-                    ? PreferGpu() ? "Local geometry uses CPU until GPU components are installed." : "Local geometry uses CPU."
-                    : "Install once to use MoGe-3 and the Panorama camera locally.");
-            cpuRuntime.IsVisible = LocalGeometryRuntime.IsSupported && local.Python == null || active == cpuRuntime;
-            gpuRuntime.IsVisible = LocalGeometryRuntime.SupportsGpu && !LocalGeometryRuntime.IsInstalled(AppPaths.Cache, true) || active == gpuRuntime;
+            runtimeState.Text = local.IsAvailable
+                ? string.Format(Locale.T("Local inference uses {0}."), LocalGeometryRuntime.DeviceName(local.ComputeDevice))
+                : Locale.T("Install once to use MoGe-3 and the Panorama camera locally.");
+            cpuRuntime.IsVisible = LocalGeometryRuntime.IsSupported &&
+                LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) == null || active == cpuRuntime;
+            gpuRuntime.IsVisible = optional != GeometryBackend.Cpu || active == gpuRuntime;
             cpuRuntime.IsEnabled = current == null || active == cpuRuntime;
             gpuRuntime.IsEnabled = current == null || active == gpuRuntime;
             cpuRuntime.Content = Locale.T(active == cpuRuntime ? "Cancel" : "Install CPU runtime");
@@ -175,9 +182,9 @@ public static partial class AiDialogs
                     settings.Save();
                 }
                 var files = group.MissingFiles(installed).ToArray();
-                var installRuntime = NeedsRuntime(version) &&
-                    LocalGeometryRuntime.Find(AppPaths.Cache, PreferGpu()).Python == null;
-                var installMarigold = marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, PreferGpu());
+                var installRuntime = NeedsRuntime(version) && !PanoramaSetup.Runtime(settings, version).IsAvailable;
+                var lightBackend = MarigoldBackend();
+                var installMarigold = marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, settings.UseSelectionGpu, lightBackend);
                 if ((files.Length > 0 || installRuntime || installMarigold) && !await Work(button, async cancel =>
                 {
                     var sum = files.Sum(file => file.Bytes);
@@ -201,13 +208,13 @@ public static partial class AiDialogs
                             status.Text = Locale.T("Installing local geometry runtime…");
                             progress.IsIndeterminate = true;
                         }
-                        await Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, PreferGpu(), cancel), cancel);
+                        await Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, RuntimeBackend(version!.Value), cancel), cancel);
                     }
                     if (installMarigold)
                     {
                         status.Text = Locale.T("Installing the Marigold runtime…");
                         progress.IsIndeterminate = true;
-                        await Task.Run(() => MarigoldNormals.InstallAsync(AppPaths.Cache, PreferGpu(), cancel), cancel);
+                        await Task.Run(() => MarigoldNormals.InstallAsync(AppPaths.Cache, settings.UseSelectionGpu, cancel, lightBackend), cancel);
                     }
                 })) return;
                 if (version is { } selected && !token.IsCancellationRequested)
@@ -332,7 +339,7 @@ public static partial class AiDialogs
         cpuRuntime.Click += async (_, _) => await Work(cpuRuntime, cancel =>
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel), cancel));
         gpuRuntime.Click += async (_, _) => await Work(gpuRuntime, cancel =>
-            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, true, cancel), cancel));
+            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, UninstalledGpu(), cancel), cancel));
         var panel = Ui.Column(9, Card(rows, 0), import,
             runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), progress, status);
         var started = false;

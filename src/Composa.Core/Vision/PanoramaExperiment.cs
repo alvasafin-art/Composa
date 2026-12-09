@@ -11,6 +11,8 @@ public sealed record PanoramaRuntime(string? Python, string? ComfyRoot, string? 
 {
     public IReadOnlyList<string> LegacyModelDirectories { get; init; } = [];
     public string ComputeDevice { get; init; } = "cpu";
+    public string? VulkanRunner { get; init; }
+    public string? VulkanCache { get; init; }
     public bool IsStandalone => File.Exists(LocalPython) && File.Exists(LocalGeometryRuntime.Bridge);
     public bool IsAvailable => IsStandalone || File.Exists(Python) && Directory.Exists(ComfyRoot) &&
         File.Exists(Path.Combine(ComfyRoot!, "comfy_api", "latest", "__init__.py"));
@@ -113,7 +115,7 @@ public static class PanoramaExperiment
             }
             arguments.AddRange(["--map", map]);
         }
-        Run(arguments, local, cancellation);
+        Run(arguments, local.ComputeDevice == "vulkan" ? local with { ComputeDevice = "cpu" } : local, cancellation);
         return SKBitmap.Decode(destination) ?? throw new InvalidDataException("Panorama Studio returned an invalid frame.");
     }
 
@@ -130,6 +132,13 @@ public static class PanoramaExperiment
         File.WriteAllBytes(source, input);
         var arguments = new List<string> { "depth", source, destination, weights };
         if (wide) arguments.Add("--wide-int8");
+        if (runtime.ComputeDevice == "vulkan")
+        {
+            if (wide || !File.Exists(runtime.VulkanRunner) || runtime.VulkanCache == null)
+                throw new PanoramaRuntimeException("Choose a compatible Vulkan runner in Settings → Performance.",
+                    "Vulkan runner unavailable for the requested MoGe-3 model.");
+            arguments.AddRange(["--vulkan-runner", runtime.VulkanRunner!, "--vulkan-cache", runtime.VulkanCache]);
+        }
         if (runtime.IsStandalone && runtime.ComputeDevice == "directml")
         {
             // This backend can stall in a driver call without raising a Python exception.

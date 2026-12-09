@@ -9,8 +9,8 @@ namespace Composa.App.Dialogs;
 
 public static partial class AiDialogs
 {
-    private static Control[] PerformanceSections(Settings settings, CanvasView? canvas, CheckBox editorGpu, CheckBox rasterGpu,
-        CheckBox selectionGpu, OnnxModel[] models)
+    private static Control[] PerformanceSections(Window owner, Settings settings, CanvasView? canvas, CheckBox editorGpu, CheckBox rasterGpu,
+        CheckBox selectionGpu, OnnxModel[] models, CancellationToken lifetime, out Action applyGeometry)
     {
         CheckBox[] options = [editorGpu, rasterGpu, selectionGpu];
         var supported = options.Where(option => option.IsEnabled).ToArray();
@@ -34,6 +34,7 @@ public static partial class AiDialogs
                 syncing = false;
             };
 
+        var geometry = GeometryPerformance(owner, settings, selectionGpu, lifetime, out var refreshGeometry, out applyGeometry);
         var adapter = Caption("");
         var deviceRows = Ui.Column(0, InsetRow(Columns("*,130", Caption("Module"), Caption("Available device")), Palette.SettingsSidebar));
         var skia = AddDevice("Canvas preview (Skia)", "CanvasPreviewDevice");
@@ -76,7 +77,9 @@ public static partial class AiDialogs
             var local = PanoramaSetup.Runtime(settings);
             SetDevice(scene, MoGeDepth.RequiresGeometryRuntime(settings.DepthModel)
                 ? local.IsAvailable ? LocalGeometryRuntime.DeviceName(local.ComputeDevice) : null
-                : selectionEnabled ? ModelRunner.DeviceFor(MoGeDepth.LocalModel) : "CPU");
+                : PanoramaSetup.UseOnnxGpu(settings)
+                    ? ModelRunner.DeviceFor(MoGeDepth.LocalModel, preferGpu: true) : "CPU");
+            refreshGeometry();
 
             void SetOpenCl(TextBlock row, bool enabled, bool supported) =>
                 SetDevice(row, !enabled ? "CPU" : !openCl.Probed ? null : supported ? "GPU" : "CPU");
@@ -92,7 +95,7 @@ public static partial class AiDialogs
         };
         deviceRows.DetachedFromVisualTree += (_, _) => timer.Stop();
         return [Card(Ui.Column(8, Columns("*,Auto", Heading("Hardware acceleration", 14), master), editorGpu, rasterGpu, selectionGpu), 16),
-            Ui.Column(8, Heading("Devices", 13), adapter, Card(deviceRows, 0))];
+            geometry, Ui.Column(8, Heading("Devices", 13), adapter, Card(deviceRows, 0))];
     }
 
     private static void SetDevice(TextBlock value, string? device)

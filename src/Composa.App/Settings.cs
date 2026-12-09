@@ -22,6 +22,10 @@ public sealed class Settings
     public string? SceneCameraRepairModelKey { get; set; }
     public MoGeVersion DepthModel { get; set; }
     public SceneLightNormalModel SceneLightModel { get; set; }
+    public GeometryBackend? OnnxGeometryBackend { get; set; }
+    public GeometryBackend? MoGe3Backend { get; set; }
+    public GeometryBackend? MarigoldBackend { get; set; }
+    public string? MoGe3VulkanRunner { get; set; }
     public bool AcceptedMarigoldTerms { get; set; }
     public string? PanoramaPythonPath { get; set; }
     public string? PanoramaComfyRoot { get; set; }
@@ -312,6 +316,9 @@ public sealed class Settings
     {
         var value = JsonSerializer.Deserialize<Settings>(json, PreferencesJson) ?? new Settings();
         if (value.Language is not ("en" or "ru")) value.Language = "en";
+        if (value.OnnxGeometryBackend is { } onnx && !Enum.IsDefined(onnx)) value.OnnxGeometryBackend = null;
+        if (value.MoGe3Backend is { } moge && !Enum.IsDefined(moge)) value.MoGe3Backend = null;
+        if (value.MarigoldBackend is { } marigold && !Enum.IsDefined(marigold)) value.MarigoldBackend = null;
         if (!Enum.IsDefined(value.DepthModel)) value.DepthModel = MoGeVersion.MoGe2;
         if (!Enum.IsDefined(value.SceneLightModel)) value.SceneLightModel = SceneLightNormalModel.Metric3D;
         value.ImageOperationApiModels ??= [];

@@ -29,7 +29,8 @@ public static class RelativeSceneDepth
 
     private readonly record struct Field(int Width, int Height, float[] Values);
 
-    internal static MoGeMap Analyze(SKBitmap photo, SceneDepthDetail detail, MoGeSourceStamp stamp, CancellationToken cancellation)
+    internal static MoGeMap Analyze(SKBitmap photo, SceneDepthDetail detail, MoGeSourceStamp stamp, CancellationToken cancellation,
+        bool? preferGpu = null)
     {
         var cap = MoGeDepth.DetailedAnalysisEdge;
         var scale = Math.Min(1d, (double)cap / Math.Max(photo.Width, photo.Height));
@@ -37,9 +38,9 @@ public static class RelativeSceneDepth
         var height = Math.Max(1, (int)Math.Round(photo.Height * scale));
         var whole = new SKRectI(0, 0, photo.Width, photo.Height);
         var input = NetworkSize(photo.Width, photo.Height);
-        var prediction = Predict(photo, whole, input.Width, input.Height, cancellation);
+        var prediction = Predict(photo, whole, input.Width, input.Height, cancellation, preferGpu);
         if (detail == SceneDepthDetail.Fine && Math.Min(width, height) > 2)
-            prediction = RefineTiles(photo, prediction, width, height, cancellation);
+            prediction = RefineTiles(photo, prediction, width, height, cancellation, preferGpu);
 
         var rgb = ReadRgb(photo, whole, width, height);
         var guide = new float[width * height];
@@ -76,7 +77,7 @@ public static class RelativeSceneDepth
         return (Align(width), Align(height));
     }
 
-    private static Field Predict(SKBitmap source, SKRectI crop, int width, int height, CancellationToken cancellation)
+    private static Field Predict(SKBitmap source, SKRectI crop, int width, int height, CancellationToken cancellation, bool? preferGpu)
     {
         cancellation.ThrowIfCancellationRequested();
         var color = ReadRgb(source, crop, width, height);
@@ -89,7 +90,7 @@ public static class RelativeSceneDepth
             nchw[i + count] = sample.Y;
             nchw[i + 2 * count] = sample.Z;
         }
-        var (values, w, h) = ModelRunner.RunImage(Model, nchw, width, height, cancellation);
+        var (values, w, h) = ModelRunner.RunImage(Model, nchw, width, height, cancellation, preferGpu);
         if (w != width || h != height || values.Length != count || values.Any(v => !float.IsFinite(v)))
             throw new InvalidDataException("Depth Anything V2 returned an invalid disparity map.");
         return new(w, h, values);
@@ -116,7 +117,8 @@ public static class RelativeSceneDepth
         return rgb;
     }
 
-    private static Field RefineTiles(SKBitmap photo, Field overview, int width, int height, CancellationToken cancellation)
+    private static Field RefineTiles(SKBitmap photo, Field overview, int width, int height, CancellationToken cancellation,
+        bool? preferGpu)
     {
         // Four tiles with one-quarter of each tile overlapping its neighbor. Blend aligned
         // high frequencies into a smooth global estimate to keep overall depth consistent.
@@ -141,7 +143,7 @@ public static class RelativeSceneDepth
         {
             cancellation.ThrowIfCancellationRequested();
             var tile = Resize(Predict(photo, SKRectI.Create(col * (photo.Width - sw), row * (photo.Height - sh), sw, sh),
-                overview.Width, overview.Height, cancellation), tw, th);
+                overview.Width, overview.Height, cancellation, preferGpu), tw, th);
             var blurred = Gaussian(tile, sigma);
             var x0 = col * (w - tw);
             var y0 = row * (h - th);

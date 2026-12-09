@@ -2696,3 +2696,9 @@ Preparing depth mask	Подготовка маски глубины
 Estimating scene geometry	Расчёт геометрии сцены
 Preparing camera view	Подготовка ракурса
 Show mask	Показать маску
+ONNX geometry models	ONNX-модели геометрии
+Local model engines	Движки локальных моделей
+Install runtime	Установить движок
+Use Vulkan runner…	Подключить движок Vulkan…
+Could not use the Vulkan runner.	Не удалось подключить движок Vulkan.
+Choose a compatible Vulkan runner in Settings → Performance.	Выберите совместимый движок Vulkan в разделе Настройки → Производительность.
