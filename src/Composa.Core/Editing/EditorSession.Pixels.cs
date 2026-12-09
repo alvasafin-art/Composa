@@ -383,9 +383,12 @@ public sealed partial class EditorSession
 
     /// <summary>Computes against the immutable preview input. Only the current request may publish its result.</summary>
     public Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current) =>
-        PreviewFilterAsync(settings, current, (false, false));
+        PreviewFilterAsync(settings, current, default(CameraRawPreview));
 
-    public async Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current, (bool Shadows, bool Highlights) clipping)
+    public Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current, (bool Shadows, bool Highlights) clipping) =>
+        PreviewFilterAsync(settings, current, new CameraRawPreview(CameraRawPreviewMode.Grade, ShadowWarning: clipping.Shadows, HighlightWarning: clipping.Highlights));
+
+    public async Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current, CameraRawPreview preview)
     {
         if (previewLayer is not { } layer || previewOriginal is not { } original || !current()) return false;
         var adjusted = FilterForPreview(settings);
@@ -394,10 +397,7 @@ public sealed partial class EditorSession
         var (result, growX, growY) = await Task.Run(() =>
         {
             using var component = extract ? Pixels.ExtractChannel(original, channels) : null;
-            var filtered = FilterPixels(component ?? original, adjusted);
-            if (adjusted.Kind == FilterKind.CameraRaw)
-                CameraRawPixels.PaintClipping(filtered.Result, clipping.Shadows, clipping.Highlights);
-            return filtered;
+            return FilterPixels(component ?? original, adjusted, preview);
         });
         if (!current() || previewOriginal != original || previewLayer != layer) { result.Dispose(); return false; }
         ApplyPreviewResult(layer, original, AffectedArea(layer), result, growX, growY, true);
@@ -451,11 +451,15 @@ public sealed partial class EditorSession
         return settings;
     }
 
-    private static (SKBitmap Result, int GrowX, int GrowY) FilterPixels(SKBitmap source, FilterSettings settings)
+    private static (SKBitmap Result, int GrowX, int GrowY) FilterPixels(SKBitmap source, FilterSettings settings, CameraRawPreview preview = default)
     {
-        if (source.ColorType != SKColorType.Alpha8) return ImageFilters.Run(source, settings);
+        (SKBitmap Result, int GrowX, int GrowY) Run(SKBitmap pixels) =>
+            preview != default && settings.Kind == FilterKind.CameraRaw
+                ? (CameraRawPixels.Apply(pixels, settings.CameraRaw, settings.CameraRawScale, settings.Seed, preview), 0, 0)
+                : ImageFilters.Run(pixels, settings);
+        if (source.ColorType != SKColorType.Alpha8) return Run(source);
         using var color = MaskToColor(source);
-        var (result, growX, growY) = ImageFilters.Run(color, settings);
+        var (result, growX, growY) = Run(color);
         using (result) return (ColorToMask(result), growX, growY);
     }
 

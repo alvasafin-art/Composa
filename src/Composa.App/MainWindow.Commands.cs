@@ -1361,8 +1361,8 @@ public sealed partial class MainWindow
         if (session == null) return;
         var target = session;
         if (!target.BeginFilter(kind)) { ShowProblem("Select a pixel layer or a mask first."); return; }
-        (bool Shadows, bool Highlights) clipping = default;
-        var queue = new FilterPreviewQueue((value, valid) => target.PreviewFilterAsync(value, valid, clipping),
+        CameraRawPreview cameraRawPreview = default;
+        var queue = new FilterPreviewQueue((value, valid) => target.PreviewFilterAsync(value, valid, cameraRawPreview),
             () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
 
         async Task<bool> Preview(FilterSettings value, bool publishInFlight = false)
@@ -1390,21 +1390,12 @@ public sealed partial class MainWindow
             {
                 FilterSettings Grade(CameraRawSettings value) => new() { Kind = kind, CameraRaw = value, Seed = seed };
                 var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!,
-                    value => Preview(Grade(value), publishInFlight: true), queue.Invalidate, value => target.FilterForPreview(Grade(value)),
+                    (value, view) => { cameraRawPreview = view; return Preview(Grade(value), publishInFlight: true); },
+                    queue.Reset, value => target.FilterForPreview(Grade(value)),
                     ShowCameraRawProperties, canvas,
                     target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity,
-                    target.PreviewSelectionInPixels,
-                    (shadows, highlights) =>
-                    {
-                        if (clipping == (shadows, highlights)) return;
-                        clipping = (shadows, highlights);
-                        queue.Reset();
-                    });
-                if (clipping != default)
-                {
-                    clipping = default;
-                    queue.Reset();
-                }
+                    target.PreviewSelectionInPixels);
+                cameraRawPreview = default;
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
             }
             else

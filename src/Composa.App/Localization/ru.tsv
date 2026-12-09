@@ -2935,3 +2935,7 @@ Shift	Сдвиг
 Point Curve	Точечная кривая
 Remove Color Point	Удалить точку цвета
 Luminance Noise	Яркостный шум
+Hold Alt while dragging for the diagnostic preview.	Удерживайте Alt при перетаскивании для временного предпросмотра.
+Defringe Eyedropper	Пипетка цветной каймы
+Click a purple or green fringe to set its hue range.	Щёлкните по пурпурной или зелёной кайме, чтобы задать диапазон оттенков.
+Visualize Range	Подсветить диапазон

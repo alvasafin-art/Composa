@@ -17,7 +17,8 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Renders a borrowed snapshot off the UI thread and only adopts the current dialog's result.</summary>
-    public async Task<bool> PreviewSmartFiltersAsync(Layer layer, SmartFilter[] filters, Func<bool> current)
+    public async Task<bool> PreviewSmartFiltersAsync(Layer layer, SmartFilter[] filters, Func<bool> current,
+        Guid? cameraRawFilter = null, CameraRawPreview cameraRawPreview = default)
     {
         if (!current() || !IsInteracting || PixelsLocked(layer) || layer.Pixels == null || document.Find(layer.Id) != layer) return false;
         if (filters.Length > 64) throw new InvalidOperationException("This layer already has 64 smart filters.");
@@ -29,7 +30,7 @@ public sealed partial class EditorSession
         var oldMask = candidate.Mask;
         candidate.FilterSource = oldSource;
         candidate.SmartFilters = filters.Select(f => f.Normalized()).ToArray();
-        await Task.Run(() => RenderSmartFilters(candidate, snapshot));
+        await Task.Run(() => RenderSmartFilters(candidate, snapshot, cameraRawFilter, cameraRawPreview));
         if (!current() || pendingBefore != edit || document.Find(layer.Id) != layer || layer.Pixels != oldPixels)
         {
             if (candidate.Pixels != oldPixels && candidate.Pixels != oldSource && candidate.Pixels != candidate.FilterSource)
@@ -110,7 +111,8 @@ public sealed partial class EditorSession
         return bounds.Left <= .5f && bounds.Top <= .5f && bounds.Right >= owner.Width - .5f && bounds.Bottom >= owner.Height - .5f;
     }
 
-    private static (SKBitmap Result, int GrowX, int GrowY) RunSmartFilter(SKBitmap input, SmartFilter filter, bool coversCanvas, double scale = 1)
+    private static (SKBitmap Result, int GrowX, int GrowY) RunSmartFilter(SKBitmap input, SmartFilter filter, bool coversCanvas, double scale = 1,
+        CameraRawPreview preview = default)
     {
         var settings = filter.Settings;
         if (scale != 1)
@@ -122,6 +124,8 @@ public sealed partial class EditorSession
                 Painterly = settings.Painterly with { BrushSize = settings.Painterly.BrushSize * scale }
             };
         }
+        if (preview != default && settings.Kind == FilterKind.CameraRaw)
+            return (CameraRawPixels.Apply(input, settings.CameraRaw, settings.CameraRawScale, settings.Seed, preview), 0, 0);
         var next = ImageFilters.Run(input, settings with { ClampEdges = coversCanvas || settings.ClampEdges });
         try
         {
@@ -157,7 +161,8 @@ public sealed partial class EditorSession
     private FilterPrefix? filterPrefix;
     private const long PrefixByteLimit = 128L * 1024 * 1024;
 
-    private void RenderSmartFilters(Layer layer, Document? budgetDocument = null)
+    private void RenderSmartFilters(Layer layer, Document? budgetDocument = null, Guid? cameraRawFilter = null,
+        CameraRawPreview cameraRawPreview = default)
     {
         var source = layer.FilterSource!; var old = layer.Pixels!;
         var maskPlacement = layer.MaskTransform != null ? layer.MaskMatrix : (SKMatrix?)null;
@@ -173,7 +178,11 @@ public sealed partial class EditorSession
         {
             if (Pixels.DepthOf(source) != working.WorkingDepth || !Pixels.ProfileOf(source).Equals(working.Profile))
                 result = source = Pixels.ConvertWorking(source, working.WorkingDepth, working.Profile);
-            var filters = layer.SmartFilters.Where(f => f.Enabled && !f.Settings.IsIdentity).ToArray();
+            var filters = layer.SmartFilters.Where(f => f.Id == cameraRawFilter || f.Enabled && !f.Settings.IsIdentity).ToArray();
+            // Diagnostics inspect the Camera Raw step itself. Its predecessors are still evaluated and can be cached.
+            var previewIndex = cameraRawFilter is { } id ? Array.FindIndex(filters, filter => filter.Id == id) : -1;
+            if (previewIndex >= 0)
+                filters = filters[..(previewIndex + 1)];
             var generation = filters.Length > 1 ? Pixels.ImageOf(source) : null;
             var cached = Volatile.Read(ref filterPrefix);
             List<FilterStep> steps = [];
@@ -195,7 +204,8 @@ public sealed partial class EditorSession
 #if CANVAS_PERFORMANCE
                 var runStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                var next = RunSmartFilter(result, filters[i], coversCanvas);
+                var next = RunSmartFilter(result, filters[i], coversCanvas,
+                    preview: filters[i].Id == cameraRawFilter ? cameraRawPreview : default);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("Smart Filter kernel and output", runStart);
 #endif

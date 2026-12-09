@@ -5,6 +5,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.Automation;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -20,9 +21,9 @@ internal static class CameraRawDialog
 {
     /// <param name="original">The layer's pixels before the filter, for the eyedropper and Auto.</param>
     internal static async Task<CameraRawSettings?> Show(Window owner, CameraRawSettings initial, SKBitmap original,
-        Func<CameraRawSettings, Task<bool>> render, Action invalidate, Func<CameraRawSettings, FilterSettings> draftSettings,
+        Func<CameraRawSettings, CameraRawPreview, Task<bool>> render, Action resetPreview, Func<CameraRawSettings, FilterSettings> draftSettings,
         Func<Control, Control, Task<bool>> show, Controls.CanvasView canvas, SKMatrix sourceToDocument,
-        SKBitmap? selection = null, Action<bool, bool>? setClipping = null)
+        SKBitmap? selection = null)
     {
         var current = initial;
         var hidden = new HashSet<CameraRawGroup>();
@@ -59,7 +60,43 @@ internal static class CameraRawDialog
         bool ShowingOriginal() => compare.IsChecked == true;
         CameraRawSettings PreviewGrade() => ShowingOriginal() ? new() : Rendered();
         bool shadowClipping = false, highlightClipping = false;
-        void SyncClipping() => setClipping?.Invoke(!ShowingOriginal() && shadowClipping, !ShowingOriginal() && highlightClipping);
+        bool showPointRange = false;
+        bool pointPageActive = false;
+        int selectedPoint = -1;
+        ToggleButton? picker = null, pointPicker = null, defringePicker = null, guideMode = null;
+        bool pickingWhite = false, drawingGuide = false, pickingPoint = false, pickingDefringe = false;
+        void SyncPickCursor() => canvas.SetFilterPicker(!ShowingOriginal() && (pickingWhite || pickingPoint || pickingDefringe));
+        void DeselectOtherPickers(ToggleButton? active)
+        {
+            foreach (var control in new[] { picker, pointPicker, defringePicker, guideMode })
+                if (control != null && control != active) control.IsChecked = false;
+        }
+        CameraRawPreviewMode altPreview = default;
+        CameraRawPreview preview = default;
+        CameraRawPreview PreviewMode()
+        {
+            if (ShowingOriginal()) return default;
+            if (altPreview != CameraRawPreviewMode.Grade && (altPreview != CameraRawPreviewMode.SharpenMask || !hidden.Contains(CameraRawGroup.Detail)))
+                return new(altPreview);
+            if (pointPageActive && showPointRange && (uint)selectedPoint < (uint)current.Mixer.Points.Length && !hidden.Contains(CameraRawGroup.Mixer))
+                return new(CameraRawPreviewMode.PointRange, selectedPoint);
+            return new(CameraRawPreviewMode.Grade, ShadowWarning: shadowClipping, HighlightWarning: highlightClipping);
+        }
+        void SetAltPreview(CameraRawPreviewMode mode)
+        {
+            if (altPreview == mode) return;
+            altPreview = mode;
+            Refresh();
+        }
+        void AltDown(object? sender, KeyEventArgs e)
+        {
+            if (e.Key is Key.LeftAlt or Key.RightAlt) e.Handled = true;
+        }
+        void AltUp(object? sender, KeyEventArgs e)
+        {
+            if (e.Key is Key.LeftAlt or Key.RightAlt) SetAltPreview(default);
+        }
+        void WindowDeactivated(object? sender, EventArgs e) => SetAltPreview(default);
         ToggleButton ClippingButton(bool shadow)
         {
             var tip = shadow ? "Show clipped shadows in blue on the preview." : "Show clipped highlights in red on the preview.";
@@ -78,7 +115,6 @@ internal static class CameraRawDialog
                 bool enabled = button.IsChecked == true;
                 if (shadow) shadowClipping = enabled; else highlightClipping = enabled;
                 button.Content = Icons.Create(triangle, 10, enabled ? shadow ? Brushes.DodgerBlue : Brushes.Tomato : Palette.Secondary);
-                SyncClipping();
                 Refresh();
             };
             return button;
@@ -88,25 +124,28 @@ internal static class CameraRawDialog
         {
             histogram.Histogram = bins; histogram.InvalidateVisual();
         });
-        if (setClipping != null)
-        {
-            scopeGraph.Children.Add(ClippingButton(true));
-            scopeGraph.Children.Add(ClippingButton(false));
-        }
+        scopeGraph.Children.Add(ClippingButton(true));
+        scopeGraph.Children.Add(ClippingButton(false));
         compare.IsCheckedChanged += (_, _) =>
         {
-            invalidate();
-            SyncClipping();
+            resetPreview();
+            SyncPickCursor();
             canvas.InvalidateVisual();
             Refresh();
         };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            _ = render(PreviewGrade());
+            _ = render(PreviewGrade(), preview);
         };
         void Refresh()
         {
+            var mode = PreviewMode();
+            if (mode != preview)
+            {
+                preview = mode;
+                resetPreview();
+            }
             draft.Request(draftSettings(PreviewGrade()));
             if (!timer.IsEnabled) timer.Start();
         }
@@ -143,9 +182,7 @@ internal static class CameraRawDialog
         }
         readout.Margin = new Thickness(2, 0, 0, 0);
 
-        ToggleButton? picker = null, pointPicker = null, guideMode = null;
-        bool pickingWhite = false, drawingGuide = false, pickingPoint = false;
-        int selectedPoint = -1;
+        Action<CameraRawOptics>? syncDefringe = null;
         Action? rebuildPointControls = null;
         CameraRawGuide? guideDraft = null;
         bool canSample = sourceToDocument.TryInvert(out var documentToSource);
@@ -189,6 +226,16 @@ internal static class CameraRawDialog
                     return false;
                 }
                 if (pickingWhite) { SetWhiteBalance(documentToSource.MapPoint(p)); return false; }
+                if (pickingDefringe)
+                {
+                    var pixel = documentToSource.MapPoint(p);
+                    if (CameraRawPixels.DefringeAt(original, (int)Math.Floor(pixel.X), (int)Math.Floor(pixel.Y), current.Optics) is { } optics)
+                    {
+                        Update(current with { Optics = optics });
+                        syncDefringe?.Invoke(optics);
+                    }
+                    return false;
+                }
                 if (!drawingGuide) return false;
                 var at = Normalize(p);
                 guideDraft = new(at.X, at.Y, at.X, at.Y);
@@ -210,7 +257,8 @@ internal static class CameraRawDialog
             };
             canvas.DrawFilterHandles = context =>
             {
-                if (ShowingOriginal() || !current.Geometry.Guided || hidden.Contains(CameraRawGroup.Geometry)) return;
+                if (ShowingOriginal() || preview.Mode != CameraRawPreviewMode.Grade || !current.Geometry.Guided ||
+                    hidden.Contains(CameraRawGroup.Geometry)) return;
                 var pen = new Pen(Palette.Accent, 2);
                 foreach (var guide in current.Geometry.Guides)
                     context.DrawLine(pen, Screen(guide.StartX, guide.StartY), Screen(guide.EndX, guide.EndY));
@@ -293,24 +341,34 @@ internal static class CameraRawDialog
                 return expander;
             }
             var defaults = new CameraRawSettings();
-            Controls.SliderField Slider(string label, Func<CameraRawSettings, double> get, double min, double max, Func<CameraRawSettings, double, CameraRawSettings> set, double step = 1, string format = "0", string? tip = null, IReadOnlyList<Color>? track = null)
+            Controls.SliderField Slider(string label, Func<CameraRawSettings, double> get, double min, double max,
+                Func<CameraRawSettings, double, CameraRawSettings> set, double step = 1, string format = "0", string? tip = null,
+                IReadOnlyList<Color>? track = null, CameraRawPreviewMode altMode = default)
             {
                 var field = PanelParameter.Create(label, get(current), min, max, v => Update(set(current, v)),
                     step: step, format: format, track: track, reset: get(defaults), unit: label == "Rotate" ? "°" : "");
                 field.Height = 24;
                 if (tip != null) Locale.Tip(field, tip);
+                if (altMode != CameraRawPreviewMode.Grade)
+                {
+                    field.ScrubModifiersChanged += modifiers =>
+                        SetAltPreview(modifiers.HasFlag(KeyModifiers.Alt) ? altMode : default);
+                    var hint = Locale.T("Hold Alt while dragging for the diagnostic preview.");
+                    Locale.Tip(field, tip == null ? hint : Locale.T(tip) + "\n" + hint);
+                }
                 return field;
             }
             // Light.
             Group(CameraRawGroup.Light, "Light", Groups(
                 Rows(
-                    Slider("Exposure", s => s.Exposure, -5, 5, (s, v) => s with { Exposure = v }, 0.05, "0.00", "Brightens or darkens the whole picture, in stops of light"),
+                    Slider("Exposure", s => s.Exposure, -5, 5, (s, v) => s with { Exposure = v }, 0.05, "0.00", "Brightens or darkens the whole picture, in stops of light",
+                        altMode: CameraRawPreviewMode.HighlightClipping),
                     Slider("Contrast", s => s.Contrast, -100, 100, (s, v) => s with { Contrast = v }, tip: "Makes light and dark tones more or less different, mostly around the middle")),
                 Rows(
-                    Slider("Highlights", s => s.Highlights, -100, 100, (s, v) => s with { Highlights = v }),
-                    Slider("Shadows", s => s.Shadows, -100, 100, (s, v) => s with { Shadows = v }),
-                    Slider("Whites", s => s.Whites, -100, 100, (s, v) => s with { Whites = v }, tip: "Sets the brightest point"),
-                    Slider("Blacks", s => s.Blacks, -100, 100, (s, v) => s with { Blacks = v }, tip: "Sets the darkest point"))), open: true);
+                    Slider("Highlights", s => s.Highlights, -100, 100, (s, v) => s with { Highlights = v }, altMode: CameraRawPreviewMode.HighlightClipping),
+                    Slider("Shadows", s => s.Shadows, -100, 100, (s, v) => s with { Shadows = v }, altMode: CameraRawPreviewMode.ShadowClipping),
+                    Slider("Whites", s => s.Whites, -100, 100, (s, v) => s with { Whites = v }, tip: "Sets the brightest point", altMode: CameraRawPreviewMode.HighlightClipping),
+                    Slider("Blacks", s => s.Blacks, -100, 100, (s, v) => s with { Blacks = v }, tip: "Sets the darkest point", altMode: CameraRawPreviewMode.ShadowClipping))), open: true);
 
             // Color, with Auto white balance from the layer's average.
             var temperature = Slider("Temperature", s => s.Temperature, -100, 100, (s, v) => s with { Temperature = v, WhiteBalance = CameraRawWhiteBalance.Custom }, tip: "Shifts the picture from blue to yellow", track: Controls.SliderTracks.Temperature);
@@ -343,9 +401,8 @@ internal static class CameraRawDialog
             picker.IsCheckedChanged += (_, _) =>
             {
                 pickingWhite = picker.IsChecked == true;
-                if (!pickingWhite) return;
-                if (pointPicker != null) pointPicker.IsChecked = false;
-                if (guideMode != null) guideMode.IsChecked = false;
+                if (pickingWhite) DeselectOtherPickers(picker);
+                SyncPickCursor();
             };
             var balanceRow = FieldWithAction("White Balance", balance, picker);
             Group(CameraRawGroup.Color, "Color", Groups(
@@ -445,9 +502,8 @@ internal static class CameraRawDialog
             pointPicker = Ui.Switch("Sample Point Color", pickingPoint, on =>
             {
                 pickingPoint = on;
-                if (!on) return;
-                if (guideMode != null) guideMode.IsChecked = false;
-                picker.IsChecked = false;
+                if (on) DeselectOtherPickers(pointPicker);
+                SyncPickCursor();
             });
             pointPicker.IsEnabled = canSample;
             var pointPage = Ui.Column(8, pointPicker, pointRows);
@@ -458,7 +514,7 @@ internal static class CameraRawDialog
                 selectedPoint = Math.Clamp(selectedPoint, 0, current.Mixer.Points.Length - 1);
                 var points = Enumerable.Range(0, current.Mixer.Points.Length).ToArray();
                 var point = Ui.Combo(points, selectedPoint, index => $"{Locale.T("Point")} {index + 1}",
-                    index => { selectedPoint = index; BuildPoints(); }, double.NaN);
+                    index => { selectedPoint = index; BuildPoints(); Refresh(); }, double.NaN);
                 point.Height = PanelParameter.ControlHeight;
                 var remove = TrashButton("Remove Color Point", "CameraRawRemoveColorPoint", () =>
                 {
@@ -466,9 +522,13 @@ internal static class CameraRawDialog
                     {
                         Points = current.Mixer.Points.Where((_, index) => index != selectedPoint).ToArray()
                     } });
+                    if (current.Mixer.Points.Length == 0) showPointRange = false;
                     BuildPoints();
+                    Refresh();
                 });
-                pointRows.Children.Add(WithTrailingAction(point, remove));
+                var showRange = Ui.Switch("Visualize Range", showPointRange, on => { showPointRange = on; Refresh(); });
+                showRange.Name = "CameraRawVisualizeRange";
+                pointRows.Children.Add(Rows(WithTrailingAction(point, remove), showRange));
                 var baseline = new CameraRawPointColor(0, 0, 0);
                 Control PointSlider(string label, string name, Func<CameraRawPointColor, double> read, double min, double max,
                     Func<CameraRawPointColor, double, CameraRawPointColor> change, double step = 1)
@@ -493,22 +553,27 @@ internal static class CameraRawDialog
             }
             rebuildPointControls = BuildPoints;
             BuildPoints();
-            pointPage.IsVisible = false;
+            pointPage.IsVisible = pointPageActive;
+            families.IsVisible = !pointPageActive;
             var mixerMode = Guid.NewGuid().ToString();
-            var hsl = new RadioButton { Content = Locale.T("HSL"), GroupName = mixerMode, IsChecked = true };
-            var pointColor = new RadioButton { Content = Locale.T("Point Color"), GroupName = mixerMode };
+            var hsl = new RadioButton { Content = Locale.T("HSL"), GroupName = mixerMode, IsChecked = !pointPageActive };
+            var pointColor = new RadioButton { Content = Locale.T("Point Color"), GroupName = mixerMode, IsChecked = pointPageActive };
             hsl.IsCheckedChanged += (_, _) =>
             {
                 if (hsl.IsChecked != true) return;
+                pointPageActive = false;
                 pointPage.IsVisible = false;
                 families.IsVisible = true;
                 pointPicker.IsChecked = false;
+                Refresh();
             };
             pointColor.IsCheckedChanged += (_, _) =>
             {
                 if (pointColor.IsChecked != true) return;
+                pointPageActive = true;
                 pointPage.IsVisible = true;
                 families.IsVisible = false;
+                Refresh();
             };
             Group(CameraRawGroup.Mixer, "Color Mixer", Groups(
                 PanelParameter.Segments(hsl, pointColor), families, pointPage));
@@ -519,7 +584,8 @@ internal static class CameraRawDialog
                     Slider("Amount", s => s.Detail.SharpenAmount, 0, 150, (s, v) => s with { Detail = s.Detail with { SharpenAmount = v } }),
                     Slider("Radius", s => s.Detail.SharpenRadius, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenRadius = v } }),
                     Slider("Detail", s => s.Detail.SharpenDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenDetail = v } }),
-                    Slider("Masking", s => s.Detail.SharpenMasking, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenMasking = v } }, tip: "Keeps sharpening to the edges")),
+                    Slider("Masking", s => s.Detail.SharpenMasking, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenMasking = v } },
+                        tip: "Keeps sharpening to the edges", altMode: CameraRawPreviewMode.SharpenMask)),
                 Section("Noise Reduction",
                     Ui.Column(9,
                         Section("Luminance Noise", 11,
@@ -533,6 +599,42 @@ internal static class CameraRawDialog
 
             // Optics.
             var o = initial.Optics;
+            const string defringeTip = "Click a purple or green fringe to set its hue range.";
+            var fringeButton = new ToggleButton
+            {
+                Classes = { "flat", "layout-toggle" }, Name = "CameraRawDefringePicker",
+                Width = 28, Height = 28, MinWidth = 0, MinHeight = 0, Padding = default,
+                Content = Icons.Create(Icons.Eyedropper, 15), IsChecked = pickingDefringe, IsEnabled = canSample
+            };
+            defringePicker = fringeButton;
+            AutomationProperties.SetName(fringeButton, Locale.T("Defringe Eyedropper"));
+            Locale.Tip(fringeButton, defringeTip);
+            var fringeHint = Ui.Label(Locale.T(defringeTip), Palette.Secondary, 11);
+            fringeHint.TextWrapping = TextWrapping.Wrap;
+            fringeHint.Margin = new Thickness(2, 0, 0, 2);
+            fringeHint.IsVisible = pickingDefringe;
+            fringeButton.IsCheckedChanged += (_, _) =>
+            {
+                pickingDefringe = fringeButton.IsChecked == true;
+                if (pickingDefringe) DeselectOtherPickers(fringeButton);
+                fringeHint.IsVisible = pickingDefringe;
+                SyncPickCursor();
+            };
+            var purpleAmount = Slider("Purple Amount", s => s.Optics.PurpleAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { PurpleAmount = v } });
+            var purpleLow = Slider("Purple Hue Low", s => s.Optics.PurpleHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueLow = v } });
+            var purpleHigh = Slider("Purple Hue High", s => s.Optics.PurpleHueHigh, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueHigh = v } });
+            var greenAmount = Slider("Green Amount", s => s.Optics.GreenAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { GreenAmount = v } });
+            var greenLow = Slider("Green Hue Low", s => s.Optics.GreenHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { GreenHueLow = v } });
+            var greenHigh = Slider("Green Hue High", s => s.Optics.GreenHueHigh, 0, 360, (s, v) => s with { Optics = s.Optics with { GreenHueHigh = v } });
+            syncDefringe = optics =>
+            {
+                purpleAmount.Value = optics.PurpleAmount;
+                purpleLow.Value = optics.PurpleHueLow;
+                purpleHigh.Value = optics.PurpleHueHigh;
+                greenAmount.Value = optics.GreenAmount;
+                greenLow.Value = optics.GreenHueLow;
+                greenHigh.Value = optics.GreenHueHigh;
+            };
             Group(CameraRawGroup.Optics, "Optics", Groups(
                 Ui.Column(9,
                     Rows(
@@ -543,13 +645,8 @@ internal static class CameraRawDialog
                         Slider("Vignetting", s => s.Optics.ProfileVignetting, 0, 100, (s, v) => s with { Optics = s.Optics with { ProfileVignetting = v } }))),
                 Section("Manual",
                     Slider("Distortion", s => s.Optics.Distortion, -100, 100, (s, v) => s with { Optics = s.Optics with { Distortion = v } }, tip: "Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion).")),
-                Section("Defringe",
-                    Slider("Purple Amount", s => s.Optics.PurpleAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { PurpleAmount = v } }),
-                    Slider("Purple Hue Low", s => s.Optics.PurpleHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueLow = v } }),
-                    Slider("Purple Hue High", s => s.Optics.PurpleHueHigh, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueHigh = v } }),
-                    Slider("Green Amount", s => s.Optics.GreenAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { GreenAmount = v } }),
-                    Slider("Green Hue Low", s => s.Optics.GreenHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { GreenHueLow = v } }),
-                    Slider("Green Hue High", s => s.Optics.GreenHueHigh, 0, 360, (s, v) => s with { Optics = s.Optics with { GreenHueHigh = v } })),
+                Rows(WithTrailingAction(SectionHeading("Defringe", 12), fringeButton), fringeHint,
+                    purpleAmount, purpleLow, purpleHigh, greenAmount, greenLow, greenHigh),
                 Section("Vignette",
                     Slider("Amount", s => s.Optics.VignetteAmount, -100, 100, (s, v) => s with { Optics = s.Optics with { VignetteAmount = v } }, tip: "Brightens the corners to counter lens falloff"),
                     Slider("Midpoint", s => s.Optics.VignetteMidpoint, 0, 100, (s, v) => s with { Optics = s.Optics with { VignetteMidpoint = v } }))));
@@ -567,8 +664,7 @@ internal static class CameraRawDialog
                 {
                     drawingGuide = on;
                     if (!on) return;
-                    picker.IsChecked = false;
-                    pointPicker.IsChecked = false;
+                    DeselectOtherPickers(guideMode);
                     if (upright != null) upright.SelectedIndex = 1;
                     SetGeometry(g => g with { Guided = true });
                 });
@@ -638,13 +734,20 @@ internal static class CameraRawDialog
         try
         {
             BuildGroups();
+            owner.AddHandler(InputElement.KeyDownEvent, AltDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+            owner.AddHandler(InputElement.KeyUpEvent, AltUp, RoutingStrategies.Tunnel, handledEventsToo: true);
+            owner.Deactivated += WindowDeactivated;
             Refresh();
             return await show(inspector, compare) ? Rendered() : null;
         }
         finally
         {
             timer.Stop();
-            invalidate();
+            resetPreview();
+            owner.RemoveHandler(InputElement.KeyDownEvent, AltDown);
+            owner.RemoveHandler(InputElement.KeyUpEvent, AltUp);
+            owner.Deactivated -= WindowDeactivated;
+            canvas.SetFilterPicker(false);
             canvas.StartFilterPointer = null;
             canvas.HoverFilterPointer = null;
             canvas.MoveFilterPointer = null;
@@ -662,11 +765,17 @@ internal static class CameraRawDialog
 
     private static StackPanel Section(string title, double headingSize, params Control[] controls)
     {
+        var section = Rows(controls);
+        section.Children.Insert(0, SectionHeading(title, headingSize));
+        return section;
+    }
+
+    private static TextBlock SectionHeading(string title, double headingSize)
+    {
         var heading = Ui.Label(Locale.T(title), size: headingSize, weight: FontWeight.SemiBold);
         heading.Margin = new Thickness(2, 0, 0, 2);
-        var section = Rows(controls);
-        section.Children.Insert(0, heading);
-        return section;
+        heading.VerticalAlignment = VerticalAlignment.Center;
+        return heading;
     }
 
     private static Button TrashButton(string label, string name, Action remove)

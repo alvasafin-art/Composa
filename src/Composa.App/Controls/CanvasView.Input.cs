@@ -187,6 +187,8 @@ public sealed partial class CanvasView
         if (session != null)
         {
             if (spaceDown || drag == Drag.Pan) type = StandardCursorType.Hand;
+            else if (FilterWorkspaceActive && filterPicker)
+            { useEyedropperCursor = true; type = StandardCursorType.Cross; }
             else if (sceneModelDraft != null || geometryHarmonize != null || cameraPose != null || depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
             else if (!controlHover && HitShapeFrame(cursorScreen) is var shapeHandle &&
                 shapeHandle is not (TransformHandle.None or TransformHandle.Move)) type = TransformCursor(shapeHandle);
@@ -208,6 +210,13 @@ public sealed partial class CanvasView
         }
         canvasCursorType = type;
         ApplyCanvasCursor(updateStandard: true);
+    }
+
+    private bool filterPicker;
+    internal void SetFilterPicker(bool active)
+    {
+        filterPicker = active;
+        UpdateCursor();
     }
 
     private static SelectionMode ModeFor(KeyModifiers modifiers)

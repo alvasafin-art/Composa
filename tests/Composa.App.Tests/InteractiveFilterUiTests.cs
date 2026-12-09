@@ -200,6 +200,130 @@ public sealed class InteractiveFilterUiTests
         finally { Close(window, session); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Camera_Raw_samples_fringes_and_applies_without_the_point_range_preview(bool smart)
+    {
+        var session = EditorSession.NewCanvas(300, 180, SKColors.White);
+        var image = Pixels.NewColor(300, 180);
+        using (var drawing = new SKCanvas(image))
+        using (var fill = new SKPaint { Color = SKColors.Magenta })
+        {
+            drawing.Clear(SKColors.Cyan);
+            drawing.DrawRect(SKRect.Create(0, 0, 100, 180), fill);
+            fill.Color = SKColors.Lime;
+            drawing.DrawRect(SKRect.Create(100, 0, 100, 180), fill);
+        }
+        var layer = session.AddImageLayer("Sample stripes", image, fit: false);
+        var window = Open(session);
+        try
+        {
+            var steps = session.History.Count;
+            var (operation, editor) = await OpenFilter(window, FilterKind.CameraRaw, smart, layer);
+            var optics = ShowCameraSection(editor, CameraRawGroup.Optics);
+            var eyedropper = optics.GetVisualDescendants().OfType<ToggleButton>().Single(button => button.Name == "CameraRawDefringePicker");
+            eyedropper.IsChecked = true;
+            Click(new(50, 90));
+            Click(new(150, 90));
+            double Value(string name) => optics.GetVisualDescendants().OfType<SliderField>().Single(slider => slider.Label == name).Value;
+            Assert.Equal(50, Value("Purple Amount"));
+            Assert.Equal(275, Value("Purple Hue Low"));
+            Assert.Equal(325, Value("Purple Hue High"));
+            Assert.Equal(50, Value("Green Amount"));
+            Assert.Equal(95, Value("Green Hue Low"));
+            Assert.Equal(145, Value("Green Hue High"));
+            await Await(() => layer.Pixels!.GetPixel(50, 90) != SKColors.Magenta && layer.Pixels.GetPixel(150, 90) != SKColors.Lime);
+            var mixer = ShowCameraSection(editor, CameraRawGroup.Mixer);
+            mixer.GetVisualDescendants().OfType<RadioButton>().Single(button => Equals(button.Content, "Point Color")).IsChecked = true;
+            Pump();
+            mixer.GetVisualDescendants().OfType<CheckBox>().Single(control => Equals(control.Content, "Sample Point Color")).IsChecked = true;
+            Assert.False(eyedropper.IsChecked);
+            Click(new(50, 90));
+            var beforeRange = layer.Pixels!.Bytes;
+            var chosenColor = layer.Pixels.GetPixel(50, 90);
+            var unrelatedColor = layer.Pixels.GetPixel(250, 90);
+            mixer.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "CameraRawVisualizeRange").IsChecked = true;
+            await Await(() => layer.Pixels!.GetPixel(250, 90).Blue < unrelatedColor.Blue / 2);
+            Assert.Equal(chosenColor, layer.Pixels!.GetPixel(50, 90));
+            Assert.Equal(steps, session.History.Count);
+            Accept(editor);
+            await operation.WaitAsync(TimeSpan.FromSeconds(12));
+            Assert.Equal(beforeRange, layer.Pixels!.Bytes);
+            Assert.Equal(steps + 1, session.History.Count);
+
+            void Click(SKPoint position)
+            {
+                var at = Screen(window.Canvas, window, position);
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseUp(at, MouseButton.Left);
+                Pump();
+            }
+        }
+        finally { Close(window, session); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Camera_Raw_alt_shows_clipped_channels_and_sharpen_mask_without_committing_the_diagnostics(bool smart)
+    {
+        var session = GridDocument();
+        var layer = session.ActiveLayer!;
+        var window = Open(session);
+        try
+        {
+            var (operation, editor) = await OpenFilter(window, FilterKind.CameraRaw, smart, layer);
+            var light = ShowCameraSection(editor, CameraRawGroup.Light);
+            AltDrag(light, "Exposure", 9);
+            await Await(() => layer.Pixels!.GetPixel(35, 35) == SKColors.Black);
+            window.KeyReleaseQwerty(PhysicalKey.AltLeft, RawInputModifiers.None);
+            await Await(() => layer.Pixels!.GetPixel(35, 35).Blue > 40);
+            AltDrag(light, "Blacks", 9);
+            await Await(() => layer.Pixels!.GetPixel(35, 35) == SKColors.White);
+            window.KeyReleaseQwerty(PhysicalKey.AltLeft, RawInputModifiers.None);
+            await Await(() => layer.Pixels!.GetPixel(35, 35).Blue > layer.Pixels.GetPixel(35, 35).Red);
+            var grade = layer.Pixels!.Bytes;
+            var detail = ShowCameraSection(editor, CameraRawGroup.Detail);
+            AltDrag(detail, "Masking", 9);
+            await Await(() =>
+            {
+                var flat = layer.Pixels!.GetPixel(35, 35);
+                var edge = layer.Pixels.GetPixel(20, 36);
+                return flat == SKColors.Black && edge.Red > flat.Red && edge.Red == edge.Blue;
+            });
+            Accept(editor);
+            await operation.WaitAsync(TimeSpan.FromSeconds(12));
+            window.KeyReleaseQwerty(PhysicalKey.AltLeft, RawInputModifiers.None);
+            Assert.Equal(grade, layer.Pixels!.Bytes);
+
+            void AltDrag(Expander section, string label, double delta)
+            {
+                var field = section.GetVisualDescendants().OfType<SliderField>().Single(slider => slider.Label == label);
+                field.BringIntoView();
+                Pump();
+                var start = field.TranslatePoint(new Avalonia.Point(130, field.Bounds.Height / 2), window)!.Value;
+                var end = start + new Avalonia.Vector(delta, 0);
+                window.KeyPressQwerty(PhysicalKey.AltLeft, RawInputModifiers.Alt);
+                window.MouseDown(start, MouseButton.Left, RawInputModifiers.Alt);
+                window.MouseMove(end, RawInputModifiers.LeftMouseButton | RawInputModifiers.Alt);
+                window.MouseUp(end, MouseButton.Left, RawInputModifiers.Alt);
+            }
+        }
+        finally { Close(window, session); }
+    }
+
+    private static Expander ShowCameraSection(Control editor, CameraRawGroup group)
+    {
+        var sections = editor.GetVisualDescendants().OfType<Expander>().ToArray();
+        foreach (var section in sections) section.IsExpanded = Equals(section.Tag, group);
+        Pump();
+        var expanded = sections.Single(section => section.IsExpanded);
+        expanded.BringIntoView();
+        Pump();
+        return expanded;
+    }
+
     [AvaloniaFact]
     public async Task Progressive_Blur_handles_move_on_canvas_and_save_the_applied_render()
     {

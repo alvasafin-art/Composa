@@ -40,6 +40,7 @@ public sealed partial class MainWindow
         var initial = existing?.Settings ?? FilterSettings.Defaults(kind, (uint)Random.Shared.Next());
         var revision = target.Revision;
         var editing = false;
+        CameraRawPreview cameraRawPreview = default;
         void BeginEdit()
         {
             target.Begin(existing == null ? "Add Smart Filter" : "Change Smart Filter");
@@ -48,7 +49,8 @@ public sealed partial class MainWindow
         var queue = new FilterPreviewQueue((settings, current) =>
         {
             var filters = existing == null ? old.Append(new SmartFilter(id, settings)).ToArray() : old.Select(f => f.Id == id ? f with { Settings = settings } : f).ToArray();
-            return target.PreviewSmartFiltersAsync(layer, filters, current);
+            return target.PreviewSmartFiltersAsync(layer, filters, current,
+                cameraRawPreview == default ? null : id, cameraRawPreview);
         }, () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
         async Task<bool> Preview(FilterSettings settings, bool publishInFlight = false)
         {
@@ -84,9 +86,10 @@ public sealed partial class MainWindow
                     target.IsInteracting || target.Document.Find(layer.Id) != layer) return;
                 BeginEdit();
                 var grade = await CameraRawDialog.Show(this, initial.CameraRaw, prefix ?? source,
-                    g => Preview(initial with { CameraRaw = g }, publishInFlight: true), queue.Invalidate,
+                    (g, view) => { cameraRawPreview = view; return Preview(initial with { CameraRaw = g }, publishInFlight: true); }, queue.Reset,
                     g => initial with { CameraRaw = g, CameraRawScale = initial.CameraRawScale * draftScale },
                     ShowCameraRawProperties, canvas, draft.DraftToSource.PostConcat(mapping));
+                cameraRawPreview = default;
                 result = grade == null ? null : initial with { CameraRaw = grade };
             }
             else

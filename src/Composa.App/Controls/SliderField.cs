@@ -46,6 +46,7 @@ public sealed class SliderField : Control
     /// <summary>Raised for every value the user sets, already rounded to <paramref name="step"/> and clamped.</summary>
     public event Action<double>? Changed;
     internal event Action<bool>? ScrubStateChanged;
+    internal event Action<KeyModifiers>? ScrubModifiersChanged;
 
     public SliderField(string label, double value, double min, double max, double step = 1, string format = "0")
     {
@@ -375,6 +376,7 @@ public sealed class SliderField : Control
         {
             dragging = true;
             ScrubStateChanged?.Invoke(true);
+            ScrubModifiersChanged?.Invoke(e.KeyModifiers);
             SetFromUser(TrackValue((pressAt.X - TrackLeft) / (TrackRight - TrackLeft), TrackCeiling ?? max));
             dragStart = value;
         }
@@ -399,6 +401,7 @@ public sealed class SliderField : Control
             InvalidateVisual();
         }
         var ceiling = AbsoluteTrack && pressAt.X >= TrackLeft && pressAt.X <= TrackRight ? TrackCeiling ?? max : max;
+        ScrubModifiersChanged?.Invoke(modifiers);
         var logarithmic = UsesLogarithmicTrack && ceiling > min && DragUnitsPerPixel == null;
         var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : ceiling - min) / Math.Max(1, AbsoluteTrack ? TrackRight - TrackLeft : Bounds.Width));
         var scale = modifiers.HasFlag(KeyModifiers.Alt) ? FineScale : 1;
