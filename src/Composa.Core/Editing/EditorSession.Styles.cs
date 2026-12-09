@@ -115,15 +115,6 @@ public sealed partial class EditorSession
     public bool UpdateLayerStyle(LayerStyleDefinition definition)
     {
         FinishInteraction();
-        return UpdateLayerStyle(definition, preview: false);
-    }
-
-    /// <summary>Previews a shared-style change within an open editor transaction.</summary>
-    public bool PreviewLayerStyle(LayerStyleDefinition definition) =>
-        IsInteracting && UpdateLayerStyle(definition, preview: true);
-
-    private bool UpdateLayerStyle(LayerStyleDefinition definition, bool preview)
-    {
         if (definition.Normalized() is not { } next || !document.Styles.TryGetValue(next.Id, out var old)
             || old.Kind != next.Kind || old.Fields != next.Fields || next == old
             || !IsStyleNameAvailable(next.Kind, next.Name, next.Id)) return false;
@@ -133,7 +124,7 @@ public sealed partial class EditorSession
             Problem?.Invoke("Unlock the linked layers before editing their style.");
             return false;
         }
-        void Replace()
+        Apply("Edit Shared Style", () =>
         {
             var changes = new Dictionary<Layer, StyleFields>();
             foreach (var layer in links) changes.Add(layer, StyleOverrides(layer, next.Kind));
@@ -151,9 +142,7 @@ public sealed partial class EditorSession
             if (groups.Count > 0)
                 foreach (var layer in document.AllLayers())
                     if (groups.Contains(layer)) ReflowAutoLayout(layer);
-        }
-        if (preview) Replace();
-        else Apply("Edit Shared Style", Replace);
+        });
         LayersChanged?.Invoke();
         return true;
     }

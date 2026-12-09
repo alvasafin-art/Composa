@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -17,33 +16,22 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private Action<bool>? finishFilterWorkspace;
-    private Action<bool>? chooseFilterWorkspace;
     private bool editingFilterProperties;
 
-    private delegate Task<bool> ShowPropertiesPage(string title, Control content, Control? actions = null,
-        bool scrollContent = true, BindingBase? canApply = null);
-
-    private Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null, bool scrollContent = true,
-        bool keepLayerList = true) =>
-        UsePropertiesEditor(show => show(title, content, actions, scrollContent), keepLayerList);
-
-    private async Task<bool> UsePropertiesEditor(Func<ShowPropertiesPage, Task<bool>> edit, bool keepLayerList = true,
-        Action? dismiss = null)
+    private async Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null, bool scrollContent = true,
+        bool keepLayerList = true)
     {
         if (finishFilterWorkspace != null) return false;
         var wasCanvasOnly = settings.CanvasOnly;
         if (wasCanvasOnly) SetCanvasOnly(false, persist: false);
-        bool dismissed = false;
-        void FinishWorkspace(bool accept)
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Finish(bool accept)
         {
-            if (!accept && !dismissed)
-            {
-                dismissed = true;
-                dismiss?.Invoke();
-            }
-            chooseFilterWorkspace?.Invoke(accept);
+            if (accept && canvas.IsDragging) return;
+            if (canvas.IsDragging) canvas.CancelInteraction();
+            completion.TrySetResult(accept);
         }
-        finishFilterWorkspace = FinishWorkspace;
+        finishFilterWorkspace = Finish;
         editingFilterProperties = true;
         var layout = dock.CaptureLayout();
         var section = dock.Section("Properties");
@@ -71,20 +59,36 @@ public sealed partial class MainWindow
         section.TemporarilyCollapsed = false;
         section.ExtraHeight = 0;
         section.IsEditing = true;
+        SetPropertiesHeading(title, actions);
         dock.RestoreLayout(temporary, persist: false);
         var disabled = new[] { toolChrome, optionsHost }
             .Concat(dock.GetVisualDescendants().Concat(dock.LeftHost.GetVisualDescendants()).OfType<DockGroup>()
                 .Where(group => group.Active != section))
             .Where(control => control.IsEnabled).ToArray();
         foreach (var control in disabled) control.IsEnabled = false;
+        var body = scrollContent ? new ScrollViewer
+        {
+            Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(12, 4, 12, 0)
+        } : content;
+        var cancel = Ui.TextButton("Cancel", () => Finish(false));
+        cancel.Classes.Add("dialog-secondary");
+        var accept = Ui.TextButton("Apply", () => Finish(true), accent: true);
+        cancel.Height = accept.Height = PanelParameter.ControlHeight;
+        var buttons = Ui.Row(8, cancel, accept);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Margin = new Thickness(12, 10, 12, 12);
+        var inspector = new Grid { Name = "FilterWorkspace", RowDefinitions = new RowDefinitions("*,Auto"), Children = { body } };
+        Grid.SetRow(buttons, 1); inspector.Children.Add(buttons);
         propertiesView.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        propertiesView.Content = inspector;
+        propertiesView.Offset = default;
         canvas.FilterWorkspaceActive = true;
-        try { return await edit(ShowPage) && !dismissed; }
+        canvas.InvalidateVisual();
+        canvas.Focus();
+        try { return await completion.Task; }
         finally
         {
-            if (!dismissed) dismiss?.Invoke();
             finishFilterWorkspace = null;
-            chooseFilterWorkspace = null;
             canvas.FilterWorkspaceActive = false;
             propertiesView.Content = null;
             propertiesView.VerticalScrollBarVisibility = outerScroll;
@@ -99,48 +103,6 @@ public sealed partial class MainWindow
             if (wasCanvasOnly) SetCanvasOnly(true, persist: false);
             canvas.InvalidateVisual();
             canvas.Focus();
-        }
-
-        async Task<bool> ShowPage(string title, Control content, Control? actions, bool scrollContent, BindingBase? canApply)
-        {
-            if (dismissed) return false;
-            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Button? apply = null;
-            var cancel = Ui.TextButton("Cancel", () => Choose(false));
-            cancel.Classes.Add("dialog-secondary");
-            apply = Ui.TextButton("Apply", () => Choose(true), accent: true);
-            if (canApply != null) apply.Bind(IsEnabledProperty, canApply);
-            cancel.Height = apply.Height = PanelParameter.ControlHeight;
-            var buttons = Ui.Row(8, cancel, apply);
-            buttons.HorizontalAlignment = HorizontalAlignment.Right;
-            buttons.Margin = new Thickness(12, 10, 12, 12);
-            var scroll = scrollContent ? new ScrollViewer
-            {
-                Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(12, 4, 12, 0)
-            } : null;
-            var inspector = new Grid { Name = "FilterWorkspace", RowDefinitions = new RowDefinitions("*,Auto"), Children = { scroll ?? content } };
-            Grid.SetRow(buttons, 1);
-            inspector.Children.Add(buttons);
-            void Choose(bool accept)
-            {
-                if (accept && (apply?.IsEnabled != true || canvas.IsDragging)) return;
-                if (canvas.IsDragging) canvas.CancelInteraction();
-                completion.TrySetResult(accept);
-            }
-            chooseFilterWorkspace = Choose;
-            SetPropertiesHeading(title, actions);
-            propertiesView.Content = inspector;
-            propertiesView.Offset = default;
-            canvas.InvalidateVisual();
-            canvas.Focus();
-            try { return await completion.Task && !dismissed; }
-            finally
-            {
-                chooseFilterWorkspace = null;
-                propertiesView.Content = null;
-                if (scroll != null) scroll.Content = null;
-                else inspector.Children.Remove(content);
-            }
         }
     }
 
