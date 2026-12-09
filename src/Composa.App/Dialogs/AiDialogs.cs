@@ -139,7 +139,7 @@ public static partial class AiDialogs
         service = live.SettingsPreview();
         using var lifetime = new CancellationTokenSource();
         DialogWindow? settingsDialog = null;
-        var showContext = new CheckBox { Content = Locale.T("Show AI context bounds after selection"), IsChecked = settings.AiShowContextBounds };
+        var showContext = new Controls.EditorSwitch { Content = Locale.T("Show AI context bounds after selection"), IsChecked = settings.AiShowContextBounds };
         var contextPercent = Ui.Number(settings.AiSelectionContextPercent, AutomaticAiMask.MinimumContextPercent,
             AutomaticAiMask.MaximumContextPercent, _ => { }, step: 5, width: 130);
         contextPercent.Name = "AiSelectionContextPercent";
@@ -726,25 +726,25 @@ public static partial class AiDialogs
         aiPanelPicker.Name = "EditorAiPanelPicker";
         Avalonia.Automation.AutomationProperties.SetName(aiPanelPicker, "AI panel placement");
         const string rememberPromptsLabel = "Remember prompts per operation in each open document";
-        var rememberPrompts = new CheckBox { Name = "RememberAiPrompts", Content = Locale.T(rememberPromptsLabel), IsChecked = settings.RememberAiPrompts };
+        var rememberPrompts = new Controls.EditorSwitch { Name = "RememberAiPrompts", Content = Locale.T(rememberPromptsLabel), IsChecked = settings.RememberAiPrompts };
         Locale.Tip(rememberPrompts, "Prompts stay in memory until the editor closes. Turning this off clears the drafts.");
         const string gpuLabel = "Use GPU for local selection, matting, and scene depth when available";
-        var selectionGpu = new CheckBox { Name = "UseSelectionGpu", Content = Locale.T(gpuLabel),
+        var selectionGpu = new Controls.EditorSwitch { Name = "UseSelectionGpu", Content = Locale.T(gpuLabel),
             IsChecked = settings.UseSelectionGpu, IsEnabled = OperatingSystem.IsWindows() || Composa.Vision.LocalGeometryRuntime.SupportsGpu || Composa.Vision.ModelRunner.HasHardwareProvider };
         const string rasterGpuLabel = "Use GPU for large RGB16 blur filters";
-        var rasterGpu = new CheckBox { Name = "UseRasterFilterGpu", Content = Locale.T(rasterGpuLabel),
+        var rasterGpu = new Controls.EditorSwitch { Name = "UseRasterFilterGpu", Content = Locale.T(rasterGpuLabel),
             IsChecked = settings.UseRasterFilterGpu, IsEnabled = Composa.Rendering.GpuAcceleration.CanEnable };
         const string editorGpuLabel = "Use GPU acceleration for editing";
-        var editorGpu = new CheckBox { Name = "UseEditorGpu", Content = Locale.T(editorGpuLabel),
+        var editorGpu = new Controls.EditorSwitch { Name = "UseEditorGpu", Content = Locale.T(editorGpuLabel),
             IsChecked = settings.UseEditorGpu, IsEnabled = Composa.Rendering.GpuAcceleration.CanEnable };
         var devices = new Composa.Vision.OnnxModel[] { Composa.Vision.PromptModels.EfficientSamS.Encoder,
             Composa.Vision.PromptModels.EfficientSamS.Decoder, Composa.Vision.RefinementModels.VitMatte };
         var usedDevices = devices.Select(m => (m.Name, Device: Composa.Vision.ModelRunner.DeviceFor(m)))
             .Where(m => m.Device != null).Select(m => $"{m.Name}: {m.Device}").ToArray();
         if (usedDevices.Length > 0) ToolTip.SetTip(selectionGpu, string.Join(Environment.NewLine, usedDevices));
-        var groupedPanels = new CheckBox { Content = Locale.T("Group side panels in tabs"), IsChecked = settings.TabbedPanels };
-        var linkedSources = new CheckBox { Content = Locale.T("Automatically refresh linked files"), IsChecked = settings.AutoUpdateLinkedSources };
-        var updates = new CheckBox { Content = Locale.T("Check for updates on startup"), IsChecked = settings.CheckForUpdates };
+        var groupedPanels = new Controls.EditorSwitch { Content = Locale.T("Group side panels in tabs"), IsChecked = settings.TabbedPanels };
+        var linkedSources = new Controls.EditorSwitch { Content = Locale.T("Automatically refresh linked files"), IsChecked = settings.AutoUpdateLinkedSources };
+        var updates = new Controls.EditorSwitch { Content = Locale.T("Check for updates on startup"), IsChecked = settings.CheckForUpdates };
         var workflowDraft = settings.Workflows.Copy();
         service.WorkflowSettings = () => workflowDraft;
         var selectedWorkflow = focusField?.StartsWith("workflow:", StringComparison.Ordinal) == true ? focusField[9..] : null;
@@ -1819,7 +1819,7 @@ public static partial class AiDialogs
         else if (service?.SelectedEngine?.Lora.Supported == true)
         {
             var rows = new StackPanel { Spacing = 9, IsEnabled = lorasEnabled };
-            extra.Children.Add(Ui.Check("Enable LoRAs", lorasEnabled, value => { lorasEnabled = value; rows.IsEnabled = value; }));
+            extra.Children.Add(Ui.Switch("Enable LoRAs", lorasEnabled, value => { lorasEnabled = value; rows.IsEnabled = value; }));
             var names = service.ServerCapabilities?.ModelChoices.GetValueOrDefault("LoraLoaderModelOnly.lora_name") ?? [];
             for (var i = 0; i < 3; i++)
             {
@@ -1828,7 +1828,7 @@ public static partial class AiDialogs
                 var combo = Ui.Combo(options, string.IsNullOrWhiteSpace(draft.Name) ? "None" : draft.Name, value => value,
                     value => loras[index] = loras[index] with { Name = value == "None" ? "" : value }, 255);
                 combo.IsEnabled = service.ConnectionState == ComfyConnectionState.Connected && names.Count > 0;
-                var toggle = Ui.Check("", draft.Enabled, value => loras[index] = loras[index] with { Enabled = value }); Locale.Tip(toggle, "Enable this LoRA");
+                var toggle = Ui.Switch("", draft.Enabled, value => loras[index] = loras[index] with { Enabled = value }); Locale.Tip(toggle, "Enable this LoRA");
                 var strength = Ui.SliderField("", Math.Clamp(draft.Strength, 0, 3), 0, 3, value => loras[index] = loras[index] with { Strength = value }, 0.01, "0.00", 100, reset: 1);
                 loras[index] = loras[index] with { Strength = Math.Clamp(draft.Strength, 0, 3) };
                 rows.Children.Add(Ui.Column(3, Ui.Label($"LoRA {i + 1}", Palette.Secondary), Ui.Row(7, toggle, combo, strength)));

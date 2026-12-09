@@ -57,8 +57,10 @@ internal sealed class DockGroup : UserControl
             {
                 Name = "DockPanelTab", Tag = section, Classes = { "dock-tab" },
                 HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-                Height = 30, MinHeight = 0, MinWidth = 0, Padding = new Thickness(8, 0),
-                BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(5),
+                Height = 30, MinHeight = 0, MinWidth = 0,
+                Padding = visible.Length == 1
+                    ? new Thickness(section.Title == "Layers" ? 2 : 4, 0, 8, 0) : new Thickness(8, 0),
+                BorderThickness = new Thickness(0), CornerRadius = Palette.Capsule,
                 Content = title
             };
             tab.Click += (_, _) =>

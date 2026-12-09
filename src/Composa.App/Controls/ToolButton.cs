@@ -46,6 +46,7 @@ public sealed class ToolButton : ToggleButton
     {
         this.group = group ?? [];
         Classes.Add("tool");
+        CornerRadius = new CornerRadius(7);
         Show(icon);
         SetPassiveTip(this, Locale.T(tip));
         holdTimer = new DispatcherTimer { Interval = HoldDelay };

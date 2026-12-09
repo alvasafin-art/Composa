@@ -32,7 +32,8 @@ public class ChannelUiTests
             window.KeyTextInput("9"); Dispatcher.UIThread.RunJobs(); Assert.NotNull(session.Transform);
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
             Assert.Null(session.Transform); Assert.Same(original, session.Document.AlphaChannels["Object"]); Assert.Equal(history, session.History.Count);
-            var label = window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "∠"); var at = label.TranslatePoint(new Point(5, 5), window)!.Value;
+            var scrub = window.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "TransformRotationScrub");
+            var at = scrub.TranslatePoint(new Point(5, 5), window)!.Value;
             window.MouseDown(at, MouseButton.Left); window.MouseMove(at + new Vector(20, 0), RawInputModifiers.LeftMouseButton); Assert.NotNull(session.Transform);
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
             window.MouseMove(at + new Vector(30, 0), RawInputModifiers.LeftMouseButton); window.MouseUp(at + new Vector(30, 0), MouseButton.Left);

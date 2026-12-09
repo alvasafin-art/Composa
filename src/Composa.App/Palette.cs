@@ -9,6 +9,11 @@ namespace Composa.App;
 
 public static class Palette
 {
+    internal static readonly CornerRadius Capsule = new(100);
+    internal static readonly AttachedProperty<bool> UpdatedControlsProperty =
+        AvaloniaProperty.RegisterAttached<StyledElement, bool>("UpdatedControls", typeof(Palette), defaultValue: true, inherits: true);
+    internal static readonly Geometry Chevron = Geometry.Parse("M0 1.3 Q0 .5 .9 .5 L5.5 4.9 L10.1 .5 Q11 .5 11 1.3 Q11 1.7 10.7 2 L6.2 6.5 Q5.5 7.2 4.8 6.5 L.3 2 Q0 1.7 0 1.3 Z");
+
     // Controls, icons and custom drawing pens keep these brushes for their lifetime.
     // Updating their colors also updates open dialogs and already-created panel content.
     private static readonly List<(SolidColorBrush Brush, Color Classic, Color Dark, Color Light)> colors = new();
@@ -48,6 +53,11 @@ public static class Palette
     internal static readonly SolidColorBrush ActivePressed = Brush("#308BE7", "#A6A6A6", "#0B0C0D");
     internal static readonly SolidColorBrush OnActive = Brush("#FFFFFF", "#202020", "#F1F1F1");
     internal static readonly SolidColorBrush ActionText = Brush("#222326", "#202020", "#F1F1F1");
+    internal static readonly SolidColorBrush SegmentSelected = Brush("#DFE1E4", "#4A4D51", "#D9D9D9");
+    internal static readonly SolidColorBrush SegmentText = Brush("#222326", "#FFFFFF", "#202020");
+    private static readonly SolidColorBrush Primary = Brush("#066ACE", "#535353", "#121315");
+    private static readonly SolidColorBrush PrimaryHover = Brush("#0878DF", "#444444", "#292A2C");
+    private static readonly SolidColorBrush PrimaryPressed = Brush("#055EB5", "#393939", "#0B0C0D");
     internal static readonly SolidColorBrush DropFill = Brush("#343D9BFF", "#34555555", "#34B8B8B8");
     internal static readonly SolidColorBrush SliderFill = Brush("#394F69", "#CCCCCC", "#1B1C1E");
     internal static readonly SolidColorBrush Pasteboard = Brush("#1E1E1E", "#D3D3D3");
@@ -121,12 +131,56 @@ public static class Palette
         pulse.Children.Add(new Avalonia.Animation.KeyFrame { Cue = new Avalonia.Animation.Cue(1), Setters = { new Setter(Visual.OpacityProperty, .42d) } });
         busy.Animations.Add(pulse);
         styles.Add(busy);
-        styles.Add(new Style(x => x.OfType<ComboBox>().Class("model-field").Template().OfType<PathIcon>().Name("DropDownGlyph"))
+        styles.Add(new Style(x => x.OfType<ComboBox>().PropertyEquals(UpdatedControlsProperty, true)
+            .Template().OfType<PathIcon>().Name("DropDownGlyph"))
         {
             Setters =
             {
-                new Setter(Layoutable.WidthProperty, 11d), new Setter(Layoutable.HeightProperty, 11d),
-                new Setter(PathIcon.DataProperty, Geometry.Parse("M0 2 Q0 1 1 1 L5.5 5.4 L10 1 Q11 1 11 2 L6 7 Q5.5 7.5 5 7 Z"))
+                new Setter(Layoutable.WidthProperty, 11d), new Setter(Layoutable.HeightProperty, 7d),
+                new Setter(PathIcon.DataProperty, Chevron)
+            }
+        });
+        styles.Add(new Style(x => x.OfType<ComboBox>().PropertyEquals(UpdatedControlsProperty, true))
+        {
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
+        });
+        styles.Add(new Style(x => x.OfType<NumericUpDown>().PropertyEquals(UpdatedControlsProperty, true))
+        {
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
+        });
+        styles.Add(new Style(x => x.OfType<Button>().Class("dialog-secondary").PropertyEquals(UpdatedControlsProperty, true)
+            .Not(s => s.Class(":pointerover")).Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Field) }
+        });
+        styles.Add(new Style(x => x.OfType<Button>().Class("accent").PropertyEquals(UpdatedControlsProperty, true)
+            .Not(s => s.Class(":disabled")).Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Primary), new Setter(TemplatedControl.ForegroundProperty, Brushes.White) }
+        });
+        foreach (var (state, brush) in new[] { (":pointerover", PrimaryHover), (":pressed", PrimaryPressed) })
+        {
+            styles.Add(new Style(x => x.OfType<Button>().Class("accent").PropertyEquals(UpdatedControlsProperty, true)
+                .Class(state).Not(s => s.Class(":disabled")).Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+            {
+                Setters = { new Setter(TemplatedControl.BackgroundProperty, brush), new Setter(TemplatedControl.ForegroundProperty, Brushes.White) }
+            });
+        }
+        styles.Add(new Style(x => x.OfType<Expander>().PropertyEquals(UpdatedControlsProperty, true)
+            .Template().OfType<ToggleButton>().Name("ExpanderHeader").Template().OfType<Border>().Name("ExpandCollapseChevronBorder"))
+        {
+            Setters = { new Setter(Border.BackgroundProperty, Brushes.Transparent), new Setter(Border.BorderThicknessProperty, new Thickness(0)) }
+        });
+        styles.Add(new Style(x => x.OfType<Expander>().PropertyEquals(UpdatedControlsProperty, true)
+            .Template().OfType<ToggleButton>().Name("ExpanderHeader").Template()
+            .OfType<Avalonia.Controls.Shapes.Path>().Name("ExpandCollapseChevron"))
+        {
+            Setters =
+            {
+                new Setter(Avalonia.Controls.Shapes.Path.DataProperty, Chevron),
+                new Setter(Layoutable.WidthProperty, 11d), new Setter(Layoutable.HeightProperty, 7d),
+                new Setter(Avalonia.Controls.Shapes.Shape.StretchProperty, Stretch.Uniform),
+                new Setter(Avalonia.Controls.Shapes.Shape.FillProperty, Foreground)
             }
         });
         // The options bar under the tabs: every control takes the slider fields' height, so combos, number boxes, buttons and fields
@@ -161,6 +215,32 @@ public static class Palette
                 new Setter(TemplatedControl.PaddingProperty, new Thickness(6)), new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6))
             }
         });
+        styles.Add(new Style(x => x.OfType<Button>().Class("header-action"))
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.PaddingProperty, new Thickness(12, 4)),
+                new Setter(Layoutable.MinHeightProperty, 30d),
+                new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0))
+            }
+        });
+        styles.Add(new Style(x => x.Is<Button>().Not(s => s.Is<CheckBox>()).Not(s => s.Is<RadioButton>())
+            .PropertyEquals(UpdatedControlsProperty, true))
+        {
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
+        });
+        styles.Add(new Style(x => x.Is<Button>().Class("segment"))
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Field), new Setter(TemplatedControl.ForegroundProperty, Foreground) }
+        });
+        foreach (var selectedClass in new[] { "segment-selected", ":checked" })
+        {
+            styles.Add(new Style(x => x.Is<Button>().Class("segment").Class(selectedClass)
+                .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+            {
+                Setters = { new Setter(TemplatedControl.BackgroundProperty, SegmentSelected), new Setter(TemplatedControl.ForegroundProperty, SegmentText) }
+            });
+        }
         styles.Add(new Style(x => x.OfType<Button>().Class("dock-tab").Class(":pointerover")
             .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
         {
@@ -223,7 +303,7 @@ public static class Palette
             {
                 new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent), new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
                 new Setter(Layoutable.WidthProperty, 36.0), new Setter(Layoutable.HeightProperty, 33.0), new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
-                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(7)),
+                new Setter(TemplatedControl.CornerRadiusProperty, Capsule),
                 new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center), new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center)
             }
         });

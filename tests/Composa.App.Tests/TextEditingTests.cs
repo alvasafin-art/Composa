@@ -248,6 +248,38 @@ public class TextEditingTests
         Dispatcher.UIThread.RunJobs();
     }
 
+    [AvaloniaFact]
+    public void The_hex_field_colors_selected_letters_and_rejects_invalid_input()
+    {
+        Click(80, 120);
+        window.KeyTextInput("Color");
+        window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Shift);
+        window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Shift);
+        Dispatcher.UIThread.RunJobs();
+        var layer = session.TextEditLayer!;
+        var hex = window.GetVisualDescendants().OfType<TextBox>().Single(field => field.Name == "TextColorHex");
+        Assert.Equal("FFC857", hex.Text);
+
+        void Enter(string value)
+        {
+            hex.Focus();
+            hex.SelectAll();
+            window.KeyTextInput(value);
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Enter("#a6c");
+        Assert.Equal([new TextColorRun(3, 2, 0xFFAA66CC)], layer.Text!.ColorRuns);
+        Assert.Equal("AA66CC", hex.Text);
+        Assert.Equal("or", session.TextEdit!.SelectedText);
+        Assert.Equal(new SKColor(0xAA, 0x66, 0xCC), session.Foreground);
+
+        Enter("wrong");
+        Assert.Equal("AA66CC", hex.Text);
+        Assert.Equal([new TextColorRun(3, 2, 0xFFAA66CC)], layer.Text!.ColorRuns);
+    }
+
     /// <summary>The picker's working color shows on the text as it changes, from the Type bar's swatch and from the foreground swatch alike; Cancel puts the text's own color back.</summary>
     [AvaloniaFact]
     public async Task Text_being_typed_previews_the_color_picker_and_cancel_restores_it()

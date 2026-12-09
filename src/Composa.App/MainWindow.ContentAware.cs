@@ -205,7 +205,7 @@ public sealed partial class MainWindow
         RefreshSampling(); resultBitmap = Display(original); resultView.Source = resultBitmap;
         var tools = Ui.Row(10, Ui.Combo(new[] { "Exclude sampling", "Include sampling" }, "Exclude sampling", Locale.T, s => erase = s == "Include sampling", 170),
             Ui.SliderField("Brush size", radius * 2, 4, 500, v => radius = v / 2, width: 140), Ui.TextButton("Reset sampling", () => { excluded.Erase(SKColors.Transparent); RefreshSampling(); QueuePreview(); }),
-            Ui.Check("Zoom to selection", zoomToSelection, v =>
+            Ui.Switch("Zoom to selection", zoomToSelection, v =>
             {
                 view = v ? detailView : fullView;
                 RefreshSampling();
@@ -213,8 +213,8 @@ public sealed partial class MainWindow
                 resultView.Source = next; resultBitmap?.Dispose(); resultBitmap = next;
                 if (!ready) QueuePreview();
             }),
-            Ui.Check("Fast preview", draft, v => { draft = v; QueuePreview(); }),
-            Ui.Check("Output to new layer", true, v => outputLayer = v));
+            Ui.Switch("Fast preview", draft, v => { draft = v; QueuePreview(); }),
+            Ui.Switch("Output to new layer", true, v => outputLayer = v));
         var toolWrap = new WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
         var toolItems = tools.Children.ToArray(); tools.Children.Clear();
         foreach (var control in toolItems) { control.Margin = new Thickness(0, 0, 10, 6); toolWrap.Children.Add(control); }

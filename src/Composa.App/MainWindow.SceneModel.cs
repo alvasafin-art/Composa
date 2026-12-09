@@ -376,7 +376,7 @@ public sealed partial class MainWindow
         Slider("Pitch · °", "SceneModelPitch", -90, 90, v => v.Pitch, (v, n) => v with { Pitch = n });
         Slider("Roll · °", "SceneModelRoll", -180, 180, v => v.Roll, (v, n) => v with { Roll = n });
         body.Children.Add(Ui.Label(Locale.T("Photo occlusion and shadow"), weight: FontWeight.SemiBold));
-        var occlusion = Ui.Check("Occlude using photo depth", state.Draft.Controls.Occlude, value =>
+        var occlusion = Ui.Switch("Occlude using photo depth", state.Draft.Controls.Occlude, value =>
         {
             if (!sync) SceneModelChange(state.Draft.Controls with { Occlude = value }, false);
         });

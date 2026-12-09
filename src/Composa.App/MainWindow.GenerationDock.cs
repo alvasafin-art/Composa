@@ -69,7 +69,7 @@ public sealed partial class MainWindow
         PopulateDockOperations(menu);
         dockOperation = new Button { Flyout = menu };
         dockOperation.Name = "AiDockOperation";
-        dockOperation.Content = Ui.Row(5, dockOperationName, Icons.Create(Icons.ChevronDown, 13, Palette.Secondary));
+        dockOperation.Content = Ui.Row(7, dockOperationName, Ui.DropArrow(Palette.Secondary));
         dockOperation.Classes.Add("flat");
         dockOperation.Classes.Add("ai-panel-control");
         dockOperation.MinWidth = 0;

@@ -9,8 +9,6 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private const double SceneButtonRadius = 6;
-
     private static Button SceneButton(string title, Action action, string? name = null, bool accent = false)
     {
         var button = Ui.TextButton(title, action, accent);
@@ -21,7 +19,7 @@ public sealed partial class MainWindow
         button.Padding = new Thickness(9, 0);
         button.FontSize = 11.5;
         button.VerticalContentAlignment = VerticalAlignment.Center;
-        button.CornerRadius = new CornerRadius(SceneButtonRadius);
+        button.CornerRadius = Palette.Capsule;
         return button;
     }
 
@@ -94,7 +92,7 @@ public sealed partial class MainWindow
 
     private static void UseSceneSlider(SliderField field, string unit = "")
     {
-        field.ThinTrack = true;
+        field.AbsoluteTrack = true;
         field.Unit = unit;
         field.Height = 30;
         field.Width = double.NaN;
@@ -105,6 +103,11 @@ public sealed partial class MainWindow
 
     private static void SelectSceneButton(Button button, bool selected)
     {
+        if (button.Classes.Contains("segment"))
+        {
+            Ui.SelectSegment(button, selected);
+            return;
+        }
         if (selected)
         {
             button.Background = Palette.Foreground;

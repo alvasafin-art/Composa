@@ -598,7 +598,6 @@ public sealed partial class MainWindow
             return map == null ? null : new SceneCameraProjection(map, draft.Source.Width, draft.Source.Height, Pose());
         }
         Button Button(string title, string id, Action action) => SceneButton(title, action, id);
-        Control Pair(Control first, Control second) => ScenePair(first, second);
         void AddSlider(Panel panel, string name, string id, double min, double max, Func<SceneCameraPose, float> read,
             Func<SceneCameraPose, float, SceneCameraPose> update, double step = 1, string format = "0", string unit = "")
         {
@@ -650,7 +649,7 @@ public sealed partial class MainWindow
             else UpdateCameraOverlay(camera);
             QueueCameraFrame(camera);
         });
-        body.Children.AddRange([SceneHeading("Viewpoint", before, reset, analysis), SceneSection("Camera mode"), Pair(rotate, move), status, progress]);
+        body.Children.AddRange([SceneHeading("Viewpoint", before, reset, analysis), SceneSection("Camera mode"), Ui.Segments(rotate, move), status, progress]);
 
         var translations = new StackPanel { Spacing = 3, Margin = new Thickness(0, 6, 0, 0) };
         AddSlider(translations, "Left / right", "CameraX", -45, 45, p => p.X * 100, (p, n) => p with { X = n / 100 }, unit: "%");
@@ -658,6 +657,7 @@ public sealed partial class MainWindow
         AddSlider(translations, "Back / forward", "CameraZ", -45, 45, p => p.Z * 100, (p, n) => p with { Z = n / 100 }, unit: "%");
         var keep = Button("Dolly Zoom", "CameraKeepSize", () =>
         { if (!syncing) ChangeCameraPose(Pose() with { KeepSize = !Pose().KeepSize }); });
+        planet.Padding = keep.Padding = new Thickness(13, 0);
         var rotation = new StackPanel { Spacing = 3, Margin = new Thickness(0, 6, 0, 0) };
         AddSlider(rotation, "Left / right", "CameraYaw", -35, 35, p => p.Yaw, (p, n) => p with { Yaw = n }, .2, "0.0", "°");
         AddSlider(rotation, "Up / down", "CameraPitch", -35, 35, p => p.Pitch, (p, n) => p with { Pitch = n }, .2, "0.0", "°");

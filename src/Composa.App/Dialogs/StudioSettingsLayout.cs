@@ -123,7 +123,9 @@ internal static class StudioSettingsLayout
 
     internal static Control Chevron(Icons.Icon icon)
     {
-        var control = Icons.Create(icon, 13, Palette.Secondary);
+        var control = icon == Icons.ChevronUp || icon == Icons.ChevronDown
+            ? Ui.DropArrow(Palette.Secondary) : Icons.Create(icon, 13, Palette.Secondary);
+        if (icon == Icons.ChevronUp) control.RenderTransform = new RotateTransform(180);
         control.HorizontalAlignment = HorizontalAlignment.Center;
         control.VerticalAlignment = VerticalAlignment.Center;
         return control;

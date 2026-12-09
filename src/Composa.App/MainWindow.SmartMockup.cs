@@ -500,12 +500,11 @@ public sealed partial class MainWindow
         if (receivers.Items.Count > 1) more.Items.Add(receivers);
         before.ContextFlyout = more;
 
-        var modes = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 3 };
         var choices = new (MockupSurfaceKind Kind, string Title, string Name)[]
         {
             (MockupSurfaceKind.Flat, "Flat", "MockupPlane"),
             (MockupSurfaceKind.Flat, "Tilt", "MockupTilt"),
-            (MockupSurfaceKind.PhotoSurface, "Warp", "MockupFitPhotoSurface"),
+            (MockupSurfaceKind.PhotoSurface, "Relief", "MockupFitPhotoSurface"),
             (MockupSurfaceKind.LinkedPlanes, "Faces", "MockupFaces"),
             (MockupSurfaceKind.Cylinder, "Cylinder", "MockupCylinder"),
             (MockupSurfaceKind.Fabric, "Fabric", "MockupFabric")
@@ -533,20 +532,19 @@ public sealed partial class MainWindow
             item.Click += (_, _) => ChooseMode(choice);
             more.Items.Add(item);
         }
-        var buttons = choices.Take(3).Select((choice, index) =>
+        var buttons = choices.Take(3).Select(choice =>
         {
             var button = SceneButton(choice.Title, () => ChooseMode(choice), choice.Name);
-            button.FontSize = 10;
-            button.Padding = new Thickness(5, 0);
-            button.HorizontalAlignment = HorizontalAlignment.Stretch;
-            Grid.SetColumn(button, index);
-            modes.Children.Add(button);
+            if (choice.Kind == MockupSurfaceKind.PhotoSurface) Locale.Tip(button, "Warp");
             return button;
         }).ToArray();
+        var modes = Ui.Segments(buttons);
         Control ChoiceRow(string label, Control content)
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("87,*"), ColumnSpacing = 6 };
-            AddAt(row, Ui.Label(Locale.T(label), Palette.Secondary, 11), 0);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("62,*"), ColumnSpacing = 8 };
+            var caption = Ui.Label(Locale.T(label), Palette.Secondary, 11);
+            caption.TextWrapping = TextWrapping.Wrap;
+            AddAt(row, caption, 0);
             AddAt(row, content, 1);
             return row;
         }
@@ -554,11 +552,11 @@ public sealed partial class MainWindow
         {
             if (draft.SetInkColor(null)) RepaintSmartMockup(state);
         }, "MockupOriginalColor");
-        var foregroundColor = SceneButton("Foreground", () =>
+        var foregroundColor = SceneButton("Main color", () =>
         {
             if (draft.SetInkColor((uint)draft.Parent.Foreground)) RepaintSmartMockup(state);
         }, "MockupForegroundColor");
-        var fixedScreen = SceneButton("Fixed", () =>
+        var fixedScreen = SceneButton("Fixed size", () =>
         {
             if (draft.SetFixedScreenSize(true)) RepaintSmartMockup(state);
         }, "MockupFixedSize");
@@ -606,9 +604,11 @@ public sealed partial class MainWindow
             if (!canvas.IsDragging && Geometry(s => s.WithCylinderBend(draft.Current.Artwork, vertical), remember: true))
                 RepaintSmartMockup(state);
         }
-        var horizontalBend = SceneButton("Horizontal bend", () => BendCylinder(false), "MockupCylinderBendHorizontal");
-        var verticalBend = SceneButton("Vertical bend", () => BendCylinder(true), "MockupCylinderBendVertical");
-        var bend = ScenePair(horizontalBend, verticalBend, "*,*");
+        var horizontalBend = SceneButton("Along X", () => BendCylinder(false), "MockupCylinderBendHorizontal");
+        var verticalBend = SceneButton("Along Y", () => BendCylinder(true), "MockupCylinderBendVertical");
+        Locale.Tip(horizontalBend, "Horizontal bend");
+        Locale.Tip(verticalBend, "Vertical bend");
+        var bend = ChoiceRow("Bend", Ui.Segments(horizontalBend, verticalBend));
         var arc = Parameter("Visible arc", "MockupCylinderArc", 145, 25, 178, "°", (n, keep) => Geometry(s => s with { Arc = n }, keep));
         var rimLimit = Math.Round(MockupSurfaceDetails.MaximumRim * 100);
         var rim = Parameter("Rim curve", "MockupCylinderRim", 0, -rimLimit, rimLimit, "%",
@@ -668,8 +668,8 @@ public sealed partial class MainWindow
         var preview = new MockupArtworkPreview { Name = "MockupArtworkPreview" };
         body.Children.AddRange([SceneHeading("Smart Mockup panel", before, reset), preview, outline, choose, message, progress,
             size, angle, opacity, light, texture,
-            ChoiceRow("Color", ScenePair(originalColor, foregroundColor, "*,*")), ChoiceRow("Shape", modes),
-            ChoiceRow("Sizing", ScenePair(fixedScreen, distanceScaled, "*,*")),
+            ChoiceRow("Color", Ui.Segments(originalColor, foregroundColor)), ChoiceRow("Shape", modes),
+            ChoiceRow("Sizing", Ui.Segments(fixedScreen, distanceScaled)),
             join, bend, arc, rim, maskRow, maskColor, maskDistance, maskOrientation, footer]);
 
         syncMockupProperties = () =>

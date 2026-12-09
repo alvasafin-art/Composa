@@ -13,22 +13,39 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private static Control BrushDynamics(EditorSession target, Action refreshCursor)
+    private Button BrushAdvanced(EditorSession target)
     {
         var flyout = new Flyout();
         var button = new Button
         {
-            Name = "BrushDynamics", Classes = { "flat" }, Flyout = flyout,
-            Content = Ui.Row(5, Ui.Label(Locale.T("Dynamics")), Icons.Create(Icons.ChevronDown, 12))
+            Name = "BrushDynamics", Flyout = flyout, MinHeight = 28, Padding = new Thickness(12, 0),
+            Content = Ui.Row(7, Ui.Label(Locale.T("Advanced settings")), Ui.DropArrow())
         };
-        flyout.Opening += (_, _) => flyout.Content = Ui.Column(5,
-            Ui.Check("Pressure size", target.Brush.PressureSize, v => target.Brush = target.Brush with { PressureSize = v }),
-            Ui.Check("Pressure flow", target.Brush.PressureFlow, v => target.Brush = target.Brush with { PressureFlow = v }),
-            Ui.Check("Full brush outline", target.Brush.FullCursor, v =>
+        flyout.Opening += (_, _) =>
+        {
+            var spacing = Ui.SliderField("Spacing", target.Brush.Spacing * 100, 1, 100,
+                v => target.Brush = target.Brush with { Spacing = v / 100 }, width: 260);
+            var smoothing = Ui.SliderField("Smoothing", target.Brush.Smoothing, 0, 100,
+                v => target.Brush = target.Brush with { Smoothing = v }, width: 260);
+            spacing.Width = smoothing.Width = double.NaN;
+            spacing.HorizontalAlignment = smoothing.HorizontalAlignment = HorizontalAlignment.Stretch;
+            flyout.Content = new StackPanel
             {
-                target.Brush = target.Brush with { FullCursor = v };
-                refreshCursor();
-            }));
+                Width = 260, Spacing = 6,
+                Children =
+                {
+                    spacing, smoothing, Ui.Separator(false),
+                    Ui.Label(Locale.T("Dynamics"), Palette.Secondary, 11),
+                    Ui.Switch("Pressure size", target.Brush.PressureSize, v => target.Brush = target.Brush with { PressureSize = v }),
+                    Ui.Switch("Pressure flow", target.Brush.PressureFlow, v => target.Brush = target.Brush with { PressureFlow = v }),
+                    Ui.Switch("Full brush outline", target.Brush.FullCursor, v =>
+                    {
+                        target.Brush = target.Brush with { FullCursor = v };
+                        canvas.InvalidateBrushCursor();
+                    })
+                }
+            };
+        };
         return button;
     }
 
@@ -98,7 +115,7 @@ public sealed partial class MainWindow
         var button = new Button
         {
             Name = "BrushPresetPicker", Flyout = flyout,
-            Content = Ui.Row(6, sample, Ui.Label(Locale.T("Presets")), Icons.Create(Icons.ChevronDown, 12))
+            Content = Ui.Row(7, sample, Ui.Label(Locale.T("Presets")), Ui.DropArrow())
         };
         Locale.Tip(button, title);
         Action? refreshOpen = null;

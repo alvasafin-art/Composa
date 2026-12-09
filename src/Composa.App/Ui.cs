@@ -1,6 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Templates;
+using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -49,12 +52,84 @@ public static class Ui
         return button;
     }
 
+    internal static PathIcon DropArrow(IBrush? foreground = null) => new()
+    {
+        Width = 11, Height = 7, Data = Palette.Chevron, Foreground = foreground ?? Palette.Foreground,
+        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+    };
+
     public static CheckBox Check(string text, bool value, Action<bool> changed)
     {
         var box = new CheckBox { Content = Locale.T(text), IsChecked = value };
         box.IsCheckedChanged += (_, _) => changed(box.IsChecked == true);
         return box;
     }
+
+    public static CheckBox Switch(string text, bool value, Action<bool> changed)
+    {
+        var control = new Controls.EditorSwitch { Content = Locale.T(text), IsChecked = value };
+        control.IsCheckedChanged += (_, _) => changed(control.IsChecked == true);
+        return control;
+    }
+
+    internal static Grid Segments(params Button[] choices)
+    {
+        var row = new Grid { ColumnSpacing = 1 };
+        for (var index = 0; index < choices.Length; index++)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            var choice = choices[index];
+            choice.Classes.Add("segment");
+            choice.HorizontalAlignment = HorizontalAlignment.Stretch;
+            choice.VerticalAlignment = VerticalAlignment.Stretch;
+            choice.HorizontalContentAlignment = HorizontalAlignment.Center;
+            choice.VerticalContentAlignment = VerticalAlignment.Center;
+            choice.Height = double.NaN;
+            choice.MinWidth = 0;
+            choice.MinHeight = 28;
+            var inset = choice.Content is string ? 10 : 6;
+            choice.Padding = new Thickness(inset + (index == 0 ? 2 : 0), 4,
+                inset + (index == choices.Length - 1 ? 2 : 0), 4);
+            var left = index == 0 ? Palette.Capsule.TopLeft : 0;
+            var right = index == choices.Length - 1 ? Palette.Capsule.TopRight : 0;
+            choice.CornerRadius = new CornerRadius(left, right, right, left);
+            if (choice.Content is string label)
+            {
+                choice.ContentTemplate = SegmentLabel;
+                if (ToolTip.GetTip(choice) == null) Locale.Tip(choice, label);
+            }
+            if (choice is RadioButton radio) radio.Template = SegmentRadioTemplate;
+            Grid.SetColumn(choice, index);
+            row.Children.Add(choice);
+        }
+        return row;
+    }
+
+    internal static void SelectSegment(Button choice, bool selected) => choice.Classes.Set("segment-selected", selected);
+
+    private static readonly FuncDataTemplate<string> SegmentLabel = new((label, _) => new TextBlock
+    {
+        Text = label, FontSize = 11.5, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis,
+        TextAlignment = TextAlignment.Center
+    });
+
+    private static readonly FuncControlTemplate<RadioButton> SegmentRadioTemplate = new((_, names) =>
+    {
+        var presenter = new ContentPresenter
+        {
+            Name = "PART_ContentPresenter", RecognizesAccessKey = true,
+            [!ContentPresenter.BackgroundProperty] = new TemplateBinding(TemplatedControl.BackgroundProperty),
+            [!ContentPresenter.ForegroundProperty] = new TemplateBinding(TemplatedControl.ForegroundProperty),
+            [!ContentPresenter.PaddingProperty] = new TemplateBinding(TemplatedControl.PaddingProperty),
+            [!ContentPresenter.CornerRadiusProperty] = new TemplateBinding(TemplatedControl.CornerRadiusProperty),
+            [!ContentPresenter.ContentProperty] = new TemplateBinding(ContentControl.ContentProperty),
+            [!ContentPresenter.ContentTemplateProperty] = new TemplateBinding(ContentControl.ContentTemplateProperty),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        names.Register(presenter.Name, presenter);
+        return presenter;
+    });
 
     public static ComboBox Combo<T>(IEnumerable<T> items, T selected, Func<T, string> label, Action<T> changed, double width = 130)
     {
@@ -140,8 +215,8 @@ public static class Ui
         return label;
     }
 
-    /// <summary>A Krita-style field whose fill is the slider: drag to change, Alt-drag for fine steps, double-click to type. See <see cref="Controls.SliderField"/>.</summary>
-    /// <param name="track">The colors along the box when the value is a color or moves one (see <see cref="Controls.SliderTracks"/>).</param>
+    /// <summary>A track with a numeric readout. Drag to change, Alt-drag for fine steps, or double-click to type.</summary>
+    /// <param name="track">The gradient for a value that controls color (see <see cref="Controls.SliderTracks"/>).</param>
     /// <param name="reset">The value the field's Reset button puts back; null leaves the button out.</param>
     public static Controls.SliderField SliderField(string label, double value, double min, double max, Action<double> changed, double step = 1, string format = "0", double width = 120,
         IReadOnlyList<Avalonia.Media.Color>? track = null, double? reset = null)

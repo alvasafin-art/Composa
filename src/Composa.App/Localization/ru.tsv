@@ -169,8 +169,8 @@ Blends the color into the edges while keeping the center. On an empty layer it p
 Blue	Синий
 Boolean fields need true/false.	Логические поля принимают значения true и false.
 Bottom	К нижнему краю
-Bottom left	Слева ↓
-Bottom right	Справа ↓
+Bottom left	Нижний левый
+Bottom right	Нижний правый
 Brightness/Contrast…	Яркость и контрастность…
 Browse…	Обзор…
 Brush	Кисть
@@ -332,6 +332,7 @@ Cooler to warmer, and green to magenta, away from the camera's own white balance
 Copy	Копировать
 Copy Merged	Скопировать совмещённые данные
 Copy script	Скопировать сценарий
+Corner radii	Радиусы углов
 Corner radius	Радиус углов
 Correcting the script after a rolled-back edit…	Исправление сценария после отмены изменений…
 Could not attach layer pixels to Skia.	Не удалось передать пиксели слоя в Skia.
@@ -436,6 +437,7 @@ Drag to pan	Потяните для перемещения холста
 Drag to push pixels	Потяните для сдвига пикселей
 Drag to round corners	Перетащите для скругления углов
 Drag to round corners · Alt changes one corner	Перетащите для скругления углов · Alt меняет один угол
+Drag to round one corner	Перетащите для скругления одного угла
 Drag to select	Потяните для выделения
 Drag to sharpen	Потяните для повышения резкости
 Drag to smudge	Потяните для размазывания
@@ -655,7 +657,6 @@ Import Script	Импортировать сценарий
 Import Script…	Импортировать сценарий…
 Import as	Импортировать как
 Include sampling	Включить в выборку
-Individual corners	Углы по отдельности
 Inner radius %	Внутренний радиус, %
 Input	Вход
 Input black	Чёрная точка входа
@@ -779,7 +780,7 @@ Model components	Компоненты модели
 Model components…	Компоненты модели…
 Model input including padding exceeds document limits. Reduce image size.	Вход модели с техническими полями превышает допустимые размеры. Уменьшите изображение.
 Model returned {0} × {1}; expected {2} × {3}. No edit was applied.	Модель вернула {0} × {1}, ожидалось {2} × {3}. Правка не применена.
-Modify ▾	Изменить ▾
+Modify	Изменить
 Monochromatic	Монохромный
 Monochrome	Монохромный
 More	Ещё
@@ -1473,8 +1474,8 @@ Too many file calls while authoring a script.	Слишком много обра
 Tool	Инструмент
 Tool arguments must be a valid JSON object. Received:	Аргументы инструмента должны быть корректным объектом JSON. Получено:
 Top	К верхнему краю
-Top left	Слева ↑
-Top right	Справа ↑
+Top left	Верхний левый
+Top right	Верхний правый
 Tracking	Трекинг
 Transform	Трансформация
 Transform Controls	Рамка трансформации
@@ -1676,6 +1677,8 @@ Grid exceeds available space	Сетка не помещается на холс�
 Landscape	Альбомная
 Layout Grid	Сетка макета
 Link safe area sides	Связать стороны безопасной зоны
+Link corner radii	Связать радиусы углов
+Unlink corner radii	Разъединить радиусы углов
 Live Preview	Предпросмотр
 Millimeters	Миллиметры
 Outer margins (px)	Внешние поля (пикс.)
@@ -2696,3 +2699,24 @@ Preparing depth mask	Подготовка маски глубины
 Estimating scene geometry	Расчёт геометрии сцены
 Preparing camera view	Подготовка ракурса
 Show mask	Показать маску
+Shape	Форма
+Transparent Pixels	Прозрачные пиксели
+Top Left Pixel Color	Цвет верхнего левого пикселя
+Bottom Right Pixel Color	Цвет нижнего правого пикселя
+Transparency	Прозрачность
+Top left color	Цвет слева вверху
+Bottom right color	Цвет справа внизу
+Relief	Рельеф
+Main color	Основной
+Along X	По X
+Along Y	По Y
+Finish path	Завершить
+Close path	Замкнуть
+Path to selection	Контур в выделение
+Top edge	Сверху
+Bottom edge	Снизу
+Advanced settings	Дополнительно
+Miter angle (°)	Предел угла (°)
+Drag to change the rotation angle (Alt: finer)	Потяните, чтобы изменить угол поворота (Alt для точности)
+Left	Слева
+Right	Справа

@@ -321,7 +321,7 @@ internal sealed class ConnectionModelCatalog
             CheckBox? upscale = null;
             if (allowUpscalers)
             {
-                upscale = new CheckBox { IsChecked = row.Upscale, HorizontalAlignment = HorizontalAlignment.Center };
+                upscale = new Controls.EditorSwitch { IsChecked = row.Upscale, HorizontalAlignment = HorizontalAlignment.Center };
                 Avalonia.Automation.AutomationProperties.SetName(upscale, Locale.T("Upscaler"));
                 Locale.Tip(upscale, "Use this model for Upscale.");
                 upscale.IsCheckedChanged += (_, _) => { row.Upscale = upscale.IsChecked == true; Changed?.Invoke(); };
