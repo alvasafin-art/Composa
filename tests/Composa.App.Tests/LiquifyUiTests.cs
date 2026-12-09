@@ -92,6 +92,7 @@ public class LiquifyUiTests
         try
         {
             var task = Invoke(window); var dialog = OpenDock(window); await Preview(dialog);
+            Assert.Equal(["LiquifyReset", "LiquifyOriginal"], Assert.IsType<StackPanel>(dialog.State.HeaderActions).Children.Select(button => button.Name));
             var original = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(c => c.Name == "LiquifyOriginal"); original.IsChecked = true;
             Drag(dialog, new(160, 150), new(190, 150)); Assert.False(dialog.Field.HasDeformation); original.IsChecked = false;
             for (var i = 0; i < 5; i++) Drag(dialog, new(160 + i * 4, 150), new(180 + i * 4, 150));

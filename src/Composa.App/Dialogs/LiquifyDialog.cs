@@ -36,7 +36,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     private readonly StackPanel controls;
     private readonly ScrollViewer sidebar;
     private readonly CheckBox fullResolution;
-    private readonly Button undo, redo, reset;
+    private readonly Button reset;
     private LiquifyTool tool;
     private double strength = .5, hardness = .5;
     private bool showFreeze = true, showOriginal, fullPreview, closed, finalizing;
@@ -58,23 +58,16 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         current = new(source.Width, source.Height); history = new(current);
         view = new(source.Width, source.Height) { Name = "LiquifyPreview", Focusable = true, MinHeight = 250, BrushSize = 150,
             ShowStrokeOverlay = false, Cursor = new Cursor(StandardCursorType.Cross) };
-        Button ActionButton(Icons.Icon icon, string label, string name, Action action)
-        {
-            var button = Ui.IconButton(icon, label, action, 16);
-            button.Name = name;
-            button.Width = button.Height = PanelParameter.ControlHeight;
-            button.MinWidth = button.MinHeight = 0;
-            button.Padding = default;
-            button.HorizontalContentAlignment = HorizontalAlignment.Center;
-            button.VerticalContentAlignment = VerticalAlignment.Center;
-            return button;
-        }
-        undo = ActionButton(Icons.Undo, "Undo stroke", "LiquifyUndo", () => { if (BusyStroke) return; history.Undo(); current = history.Current; Changed(); });
-        redo = ActionButton(Icons.Redo, "Redo stroke", "LiquifyRedo", () => { if (BusyStroke) return; history.Redo(); current = history.Current; Changed(); });
-        reset = ActionButton(Icons.Packed("rotate-left"), "Restore all distortions", "LiquifyReset", () => Change(current.RestoreAll()));
+        reset = Ui.IconButton(Icons.Packed("rotate-left"), "Restore all distortions", () => Change(current.RestoreAll()), 16);
+        reset.Name = "LiquifyReset";
+        reset.Width = reset.Height = PanelParameter.ControlHeight;
+        reset.MinWidth = reset.MinHeight = 0;
+        reset.Padding = default;
+        reset.HorizontalContentAlignment = HorizontalAlignment.Center;
+        reset.VerticalContentAlignment = VerticalAlignment.Center;
         var original = PanelParameter.OriginalComparison("LiquifyOriginal");
         original.IsCheckedChanged += (_, _) => { showOriginal = original.IsChecked == true; RequestPreview(); };
-        HeaderActions = Ui.Row(3, undo, redo, reset, original);
+        HeaderActions = Ui.Row(3, reset, original);
         var toolMenu = Ui.Combo(Enum.GetValues<LiquifyTool>(), tool, t => t == LiquifyTool.Push ? "Forward Warp" : t.ToString(), t => tool = t, double.NaN); toolMenu.Name = "LiquifyTool";
         fullResolution = Ui.Switch("Full-resolution preview", false, v => { fullPreview = v; RequestPreview(); });
         var brush = Ui.Column(8, PanelParameter.Labeled("Tool", toolMenu),
@@ -99,7 +92,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         CanResize = true; SizeToContent = SizeToContent.Manual; Width = 1150; Height = 800; MinWidth = 850; MinHeight = 560;
         view.StrokeStarted += () =>
         {
-            undo.IsEnabled = redo.IsEnabled = reset.IsEnabled = false;
+            reset.IsEnabled = false;
             if (!fullPreview) return;
             if (renderingNative) previewCancellation?.Cancel();
             RequestPreview();
@@ -109,7 +102,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         {
             if (closed || finalizing) return;
             history.Push(current);
-            RefreshHistoryButtons();
+            RefreshResetButton();
             // The final segment already requested this field. Only a change back to native quality needs another render.
             if (fullPreview) RequestPreview();
         };
@@ -119,13 +112,8 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     }
     private bool BusyStroke => closed || finalizing || view.IsPainting || dockPainting;
     private void Change(LiquifyField value) { if (BusyStroke || !history.Push(value)) return; current = value; Changed(); }
-    private void RefreshHistoryButtons()
-    {
-        undo.IsEnabled = !BusyStroke && history.CanUndo;
-        redo.IsEnabled = !BusyStroke && history.CanRedo;
-        reset.IsEnabled = !BusyStroke && current.HasDeformation;
-    }
-    private void Changed() { RefreshHistoryButtons(); RequestPreview(); }
+    private void RefreshResetButton() => reset.IsEnabled = !BusyStroke && current.HasDeformation;
+    private void Changed() { RefreshResetButton(); RequestPreview(); }
     private void Paint(SKPoint from, SKPoint to, bool alt)
     {
         if (closed || finalizing || showOriginal) return;
@@ -159,7 +147,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
             last = inverse.MapPoint(p);
             if (last.X < 0 || last.Y < 0 || last.X >= source.Width || last.Y >= source.Height) return false;
             dockPainting = true;
-            RefreshHistoryButtons();
+            RefreshResetButton();
             Paint(last, last, canvas.FilterPointerAlt);
             return true;
         };

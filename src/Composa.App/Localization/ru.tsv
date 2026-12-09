@@ -1049,7 +1049,7 @@ Blending	Смешивание
 Balance	Баланс
 Global	Всё изображение
 Perspective	Перспектива
-Refine Saturation	Уточнение насыщенности
+Refine Saturation	Учёт насыщ.
 Luminance	Яркость
 Linear	Линейная
 Radial	Радиальная
@@ -2920,3 +2920,15 @@ The 2012 response. Calibration reaches most of the strength used by Version 6.	�
 Close to the current process, with slightly softer primary and shadow shifts.	Близка к текущей версии. Основные цвета и оттенок теней меняются немного мягче.
 Current default. The calibration sliders below apply at full strength.	Текущая версия. Калибровка применяется в полную силу.
 Version {0}	Версия {0}
+Reds	Красные
+Oranges	Оранжевые
+Yellows	Жёлтые
+Greens	Зелёные
+Aquas	Бирюзовые
+Blues	Синие
+Purples	Фиолетовые
+Magentas	Пурпурные
+Highlight Priority	Приоритет светов
+Color Priority	Приоритет цвета
+Paint Overlay	Наложение цвета
+Shift	Сдвиг

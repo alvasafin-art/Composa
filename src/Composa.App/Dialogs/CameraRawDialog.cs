@@ -390,7 +390,7 @@ internal static class CameraRawDialog
                 Slider("Roughness", s => s.GrainRoughness, 0, 100, (s, v) => s with { GrainRoughness = v })));
 
             // Curve: the parametric sliders and a point curve per channel.
-            var curveEditor = new CurveEditor { Height = 200 };
+            var curveEditor = new CurveEditor { Height = 200, Margin = new Thickness(0, 5, 0, 0) };
             var channels = new[] { "RGB", "Red", "Green", "Blue" };
             CurvesAdjustment ToEditor(CameraRawCurve c)
             {
@@ -405,7 +405,7 @@ internal static class CameraRawDialog
                 CurvePoint[] Points(int channel) => curves.Channels[channel].Select(p => new CurvePoint(p.X / 255, p.Y / 255)).ToArray();
                 Update(current with { Curve = current.Curve with { Rgb = Points(0), Red = Points(1), Green = Points(2), Blue = Points(3) } });
             };
-            var channelPicker = Ui.Combo(channels, "RGB", c => c, c => curveEditor.Channel = Array.IndexOf(channels, c), 100);
+            var channelPicker = Ui.Combo(channels, "RGB", Locale.T, c => curveEditor.Channel = Array.IndexOf(channels, c), 100);
             var resetCurve = Ui.TextButton("Reset", () => { Update(current with { Curve = new CameraRawCurve() }); curveEditor.Curves = ToEditor(current.Curve); });
             resetCurve.MinWidth = 0;
             Group(CameraRawGroup.Curve, "Curve", Column(
@@ -472,20 +472,26 @@ internal static class CameraRawDialog
                 Grid.SetColumn(remove, 1);
                 pointRows.Children.Add(pointRow);
                 var baseline = new CameraRawPointColor(0, 0, 0);
-                void Add(string label, Func<CameraRawPointColor, double> read, double min, double max,
-                    Func<CameraRawPointColor, double, CameraRawPointColor> change, double step = 1) =>
-                    pointRows.Children.Add(PanelParameter.Create(label, read(current.Mixer.Points[selectedPoint]), min, max, value =>
+                void Add(string label, string name, Func<CameraRawPointColor, double> read, double min, double max,
+                    Func<CameraRawPointColor, double, CameraRawPointColor> change, double step = 1)
+                {
+                    var field = PanelParameter.Create(label, read(current.Mixer.Points[selectedPoint]), min, max, value =>
                     {
                         var copy = (CameraRawPointColor[])current.Mixer.Points.Clone();
                         copy[selectedPoint] = change(copy[selectedPoint], value);
                         Update(current with { Mixer = current.Mixer with { Points = copy } });
-                    }, step: step, format: step < 1 ? "0.00" : "0", reset: read(baseline)));
-                Add("Hue Shift", p => p.HueShift, -100, 100, (p, v) => p with { HueShift = v });
-                Add("Saturation Shift", p => p.SaturationShift, -100, 100, (p, v) => p with { SaturationShift = v });
-                Add("Luminance Shift", p => p.LuminanceShift, -100, 100, (p, v) => p with { LuminanceShift = v });
-                Add("Hue Range", p => p.HueRange, 5, 180, (p, v) => p with { HueRange = v });
-                Add("Saturation Range", p => p.SaturationRange, .05, 1, (p, v) => p with { SaturationRange = v }, .01);
-                Add("Luminance Range", p => p.LuminanceRange, .05, 1, (p, v) => p with { LuminanceRange = v }, .01);
+                    }, step: step, format: step < 1 ? "0.00" : "0", reset: read(baseline));
+                    AutomationProperties.SetName(field, Locale.T(name));
+                    pointRows.Children.Add(field);
+                }
+                pointRows.Children.Add(Heading("Shift"));
+                Add("Hue", "Hue Shift", p => p.HueShift, -100, 100, (p, v) => p with { HueShift = v });
+                Add("Saturation", "Saturation Shift", p => p.SaturationShift, -100, 100, (p, v) => p with { SaturationShift = v });
+                Add("Luminance", "Luminance Shift", p => p.LuminanceShift, -100, 100, (p, v) => p with { LuminanceShift = v });
+                pointRows.Children.Add(Heading("Range"));
+                Add("Hue", "Hue Range", p => p.HueRange, 5, 180, (p, v) => p with { HueRange = v });
+                Add("Saturation", "Saturation Range", p => p.SaturationRange, .05, 1, (p, v) => p with { SaturationRange = v }, .01);
+                Add("Luminance", "Luminance Range", p => p.LuminanceRange, .05, 1, (p, v) => p with { LuminanceRange = v }, .01);
             }
             rebuildPointControls = BuildPoints;
             BuildPoints();
