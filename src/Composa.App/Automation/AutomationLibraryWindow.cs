@@ -45,7 +45,7 @@ public sealed class AutomationLibraryWindow : Window
             body.Children.Add(Ui.Label(Locale.T("Installed Plugins"), weight: FontWeight.SemiBold));
             foreach (var plugin in catalog.Plugins)
             {
-                var checkbox = Ui.Check(plugin.Manifest.Name + " · " + plugin.Manifest.Version, !settings.DisabledScriptPlugins.Contains(plugin.Manifest.Id), enabled =>
+                var checkbox = Ui.Switch(plugin.Manifest.Name + " · " + plugin.Manifest.Version, !settings.DisabledScriptPlugins.Contains(plugin.Manifest.Id), enabled =>
                 {
                     settings.DisabledScriptPlugins.Remove(plugin.Manifest.Id); if (!enabled) settings.DisabledScriptPlugins.Add(plugin.Manifest.Id);
                     settings.Save(); Refresh();

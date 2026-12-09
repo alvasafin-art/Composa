@@ -11,8 +11,8 @@ public sealed partial class MainWindow
         if (fromSelection && target.Selection == null) { ShowProblem("Make a selection before saving it as a channel."); return; }
         var number = 1; while (target.Document.AlphaChannels.ContainsKey("Alpha " + number)) number++;
         var name = new TextBox { Text = "Alpha " + number, Width = 280, MaxLength = 200 };
-        var selection = new CheckBox { Content = Locale.T("Use current selection"), IsChecked = fromSelection, IsEnabled = target.Selection != null };
-        var white = new CheckBox { Content = Locale.T("Start with white (reveal all)"), IsEnabled = !fromSelection };
+        var selection = new Controls.EditorSwitch { Content = Locale.T("Use current selection"), IsChecked = fromSelection, IsEnabled = target.Selection != null };
+        var white = new Controls.EditorSwitch { Content = Locale.T("Start with white (reveal all)"), IsEnabled = !fromSelection };
         selection.IsCheckedChanged += (_, _) => white.IsEnabled = selection.IsChecked != true;
         var dialog = new DialogWindow("New Alpha Channel", Ui.Column(12, Ui.Row(10, Ui.Label(Locale.T("Name")), name), selection, white));
         void Validate() => dialog.CanAccept = !string.IsNullOrWhiteSpace(name.Text) && !target.Document.AlphaChannels.ContainsKey(name.Text.Trim());

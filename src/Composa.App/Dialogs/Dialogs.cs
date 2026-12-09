@@ -32,6 +32,7 @@ public class DialogWindow : Window
         {
             var cancel = Ui.TextButton("Cancel", Reject);
             cancel.Classes.Add("flat");
+            cancel.Classes.Add("dialog-secondary");
             cancel.IsCancel = true;
             Buttons.Children.Add(cancel);
         }
@@ -175,7 +176,7 @@ public static partial class CanvasDialogs
         var relative = false;
         var widthBox = Ui.Number(width, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, v => width = (int)v, width: 120);
         var heightBox = Ui.Number(height, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, v => height = (int)v, width: 120);
-        var relativeBox = Ui.Check("Relative", false, v =>
+        var relativeBox = Ui.Switch("Relative", false, v =>
         {
             relative = v;
             widthBox.Value = v ? 0 : currentWidth;
@@ -227,7 +228,7 @@ public static partial class CanvasDialogs
         var body = Ui.Column(12,
             Ui.Label($"Current size: {currentWidth} × {currentHeight} px", Palette.Secondary),
             Form(("Width", Ui.Row(6, widthBox, Ui.Label("px", Palette.Secondary))), ("Height", Ui.Row(6, heightBox, Ui.Label("px", Palette.Secondary))),
-                ("", Ui.Check("Constrain proportions", true, v => constrain = v)), ("Resolution", Ui.Row(6, resolutionBox, Ui.Label("ppi", Palette.Secondary), printSize))));
+                ("", Ui.Switch("Constrain proportions", true, v => constrain = v)), ("Resolution", Ui.Row(6, resolutionBox, Ui.Label("ppi", Palette.Secondary), printSize))));
         if (!await new DialogWindow("Image Size", body).Ask(owner)) return null;
         return (width, height, resolution);
     }

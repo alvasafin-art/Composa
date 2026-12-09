@@ -183,12 +183,33 @@ public sealed partial class MainWindow
             Item("Flip Canvas Horizontal", () => session!.FlipCanvas(true)),
             Item("Flip Canvas Vertical", () => session!.FlipCanvas(false)));
 
-        Top("F_ilter", new object[] {
-            Item("Focus Blur by Depth…", () => StartSceneDepth(SceneDepthKind.FocusBlur), enabled: () => CanStartDepth(SceneDepthKind.FocusBlur), viewOnly: true),
-            Item("Distance Fog…", () => StartSceneDepth(SceneDepthKind.Fog), enabled: () => CanStartDepth(SceneDepthKind.Fog), viewOnly: true),
-            Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight, newLight: true), enabled: () => CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),
-            Line(), Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify), Line(), Sub("Add Smart Filter", Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = SmartFilter(kind), enabled: () => session!.CanSmartFilter, id: "Smart Filter: " + kind)).ToArray()), Line() }
-            .Concat(Enum.GetValues<FilterKind>().Select(kind => (object)Item(FilterSettings.DisplayName(kind) + "…", () => _ = Filter(kind), enabled: () => session!.CanEditPixels, unavailableReason: "Select an unlocked pixel layer or mask."))).ToArray());
+        // Match Compositor's order for shared filters, with Composa's commands after them.
+        FilterKind[] layeredFilters = [FilterKind.GaussianBlur, FilterKind.MotionBlur, FilterKind.Sharpen,
+            FilterKind.AddNoise, FilterKind.Vignette, FilterKind.BloomGlow, FilterKind.TonalContrast];
+        FilterKind[] otherSharedFilters = [FilterKind.LensCorrection, FilterKind.CameraRaw, FilterKind.RemoveBackground];
+        var composaFilters = Enum.GetValues<FilterKind>().Except(layeredFilters).Except(otherSharedFilters);
+        object[] FilterItems(bool smart)
+        {
+            object Entry(FilterKind kind)
+            {
+                var label = FilterSettings.DisplayName(kind) + "…";
+                return smart
+                    ? Item(label, () => _ = SmartFilter(kind), enabled: () => session!.CanSmartFilter, id: "Smart Filter: " + kind)
+                    : Item(label, () => _ = Filter(kind), enabled: () => session!.CanEditPixels,
+                        unavailableReason: "Select an unlocked pixel layer or mask.");
+            }
+
+            return [.. layeredFilters.Select(Entry), Line(), .. otherSharedFilters.Select(Entry),
+                Line(), .. composaFilters.Select(Entry)];
+        }
+
+        Top("F_ilter",
+            [.. FilterItems(smart: false),
+                Item("Focus Blur by Depth…", () => StartSceneDepth(SceneDepthKind.FocusBlur), enabled: () => CanStartDepth(SceneDepthKind.FocusBlur), viewOnly: true),
+                Item("Distance Fog…", () => StartSceneDepth(SceneDepthKind.Fog), enabled: () => CanStartDepth(SceneDepthKind.Fog), viewOnly: true),
+                Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight, newLight: true), enabled: () => CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),
+                Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify),
+                Line(), Sub("Add Smart Filter", FilterItems(smart: true))]);
 
         var assistantItem = Item("Assistant…", ShowAssistant, enabled: () => false, needsDocument: false);
         assistantItem.IsEnabled = false;

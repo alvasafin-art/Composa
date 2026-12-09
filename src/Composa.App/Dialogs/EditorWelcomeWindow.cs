@@ -33,12 +33,12 @@ internal sealed class EditorWelcomeWindow : Window
         };
         var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
         var scale = screen?.Scaling ?? 1;
-        Width = Math.Min(1050, (screen?.WorkingArea.Width ?? 1280) / scale - 24);
-        Height = Math.Min(720, (screen?.WorkingArea.Height ?? 800) / scale - 54);
-        MinWidth = Math.Min(650, Width);
+        Width = Math.Min(920, (screen?.WorkingArea.Width ?? 1280) / scale - 24);
+        Height = Math.Min(505, (screen?.WorkingArea.Height ?? 800) / scale - 54);
+        MinWidth = Math.Min(780, Width);
         MinHeight = Math.Min(430, Height);
         RenderOptions.SetBitmapInterpolationMode(preview, BitmapInterpolationMode.HighQuality);
-        preview.MaxHeight = Math.Clamp(Height - 355, 158, 370);
+        preview.MaxHeight = 270;
 
         var languages = Ui.Combo(new[] { "en", "ru" }, selection.Language, code => code == "ru" ? "Русский" : "English", code =>
         {
@@ -54,15 +54,28 @@ internal sealed class EditorWelcomeWindow : Window
         }, double.NaN);
         languages.Name = "WelcomeLanguage";
         themes.Name = "WelcomeTheme";
-        var content = Ui.Column(13, Heading("Set up your interface", 25),
-            Card(Columns("*,*", Field("Language", languages), Field("Interface theme", themes)), 16),
+        var languageAndTheme = Columns("*,*", Field("Language", languages), Field("Interface theme", themes));
+        languageAndTheme.ColumnSpacing = 12;
+        var choices = Ui.Column(15, languageAndTheme,
             Options("Workspace layout", selection.Setup.Layout, EditorSetup.LayoutLabel,
                 layout => layout == EditorLayoutPreset.Modern ? "Compact tools and panels" : "Classic editor panel arrangement",
                 layout => selection.Setup with { Layout = layout }),
             Options("AI panel placement", selection.Setup.AiPanel, EditorSetup.AiPanelLabel,
                 placement => placement == AiPanelPlacement.Sidebar ? "Docked beside the workspace" : "Appears beside the selected area",
-                placement => selection.Setup with { AiPanel = placement }),
-            Card(preview, 7));
+                placement => selection.Setup with { AiPanel = placement }));
+        choices.MaxWidth = 520;
+        choices.HorizontalAlignment = HorizontalAlignment.Left;
+        var previewCard = Card(preview, 7);
+        previewCard.MaxWidth = 456;
+        previewCard.HorizontalAlignment = HorizontalAlignment.Left;
+        previewCard.VerticalAlignment = VerticalAlignment.Top;
+        var setup = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("0.94*,1.06*"),
+            ColumnSpacing = 24, Children = { choices, previewCard }
+        };
+        Grid.SetColumn(previewCard, 1);
+        var content = Ui.Column(18, Heading("Set up your interface", 25), setup);
         content.Margin = new Thickness(34, 25, 34, 20);
         var skip = Ui.TextButton("Skip setup", () => Close(null));
         skip.Name = "WelcomeSkip";
@@ -86,28 +99,30 @@ internal sealed class EditorWelcomeWindow : Window
     private Control Options<T>(string group, T current, Func<T, string> label, Func<T, string> description,
         Func<T, EditorSetup> choose) where T : struct, Enum
     {
-        var cards = new List<Control>();
+        var choices = new List<RadioButton>();
+        var descriptions = new List<Control>();
         foreach (var value in Enum.GetValues<T>())
         {
             var item = new RadioButton { Content = Locale.T(label(value)), Tag = value, GroupName = group, IsChecked = value.Equals(current) };
-            var card = Card(Ui.Column(1, item, Caption(description(value))), 9);
-            card.BorderBrush = item.IsChecked == true ? Palette.Accent : Palette.SettingsLine;
-            card.Background = item.IsChecked == true ? Palette.SettingsSelection : Palette.Panel;
-            card.PointerPressed += (_, args) =>
+            var caption = Caption(description(value));
+            caption.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+            caption.VerticalAlignment = VerticalAlignment.Top;
+            caption.Foreground = Palette.Secondary;
+            caption.Margin = new Thickness(8, 2);
+            caption.PointerPressed += (_, args) =>
             {
-                if (args.GetCurrentPoint(card).Properties.IsLeftButtonPressed) item.IsChecked = true;
+                if (args.GetCurrentPoint(caption).Properties.IsLeftButtonPressed) item.IsChecked = true;
             };
             item.IsCheckedChanged += (_, _) =>
             {
-                card.BorderBrush = item.IsChecked == true ? Palette.Accent : Palette.SettingsLine;
-                card.Background = item.IsChecked == true ? Palette.SettingsSelection : Palette.Panel;
                 if (item.IsChecked != true) return;
                 selection = selection with { Setup = choose(value) };
                 RefreshPreview();
             };
-            cards.Add(card);
+            choices.Add(item);
+            descriptions.Add(caption);
         }
-        return Ui.Column(7, Heading(group, 14), Columns("*,*", cards.ToArray()));
+        return Ui.Column(7, Heading(group, 14), Ui.Segments(choices.ToArray()), Columns("*,*", descriptions.ToArray()));
     }
 
     private void RefreshPreview()

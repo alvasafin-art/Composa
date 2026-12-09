@@ -170,6 +170,7 @@ public sealed partial class MainWindow : Window
             Ui.Label(Locale.T("Assistant"), Palette.Secondary));
         Avalonia.Automation.AutomationProperties.SetName(assistantButton, Locale.T("Assistant"));
         assistantButton.Classes.Add("flat");
+        assistantButton.Classes.Add("header-action");
         assistantButton.MinWidth = 0;
         Locale.Tip(assistantButton, "Open the local editing Assistant");
         generativeExpandButton = Ui.TextButton("Generative expand", () => _ = RunAi(AiTaskKind.GenerativeExpand));
@@ -343,7 +344,7 @@ public sealed partial class MainWindow : Window
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { ShowProblem("Couldn't read recovery copies: " + error.Message); return; }
         if (abandoned.Count == 0) return;
-        var choices = abandoned.Select(entry => (Entry: entry, Check: new CheckBox
+        var choices = abandoned.Select(entry => (Entry: entry, Check: new Controls.EditorSwitch
         {
             Content = $"{entry.Title} · {entry.SavedAt:g}", IsChecked = true
         })).ToArray();
@@ -641,7 +642,7 @@ public sealed partial class MainWindow : Window
             var tab = new Border
             {
                 Tag = item,
-                Child = Ui.Row(5, label, mode, close), Padding = new Thickness(12, 4, 6, 4), CornerRadius = new CornerRadius(6),
+                Child = Ui.Row(5, label, mode, close), Padding = new Thickness(12, 4, 8, 4), CornerRadius = Palette.Capsule,
                 Background = item == session ? Palette.ActiveTab : Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand)
             };
             if (item != session)

@@ -136,7 +136,7 @@ public class ToolPalettePersistenceTests
     [AvaloniaTheory]
     [InlineData(IconStyle.Outline)]
     [InlineData(IconStyle.Filled)]
-    public void Alignment_icons_follow_the_style_and_are_separated_from_the_reference_selector(IconStyle style)
+    public void Alignment_uses_filled_icons_and_keeps_the_reference_selector_separate(IconStyle style)
     {
         var app = (App)Application.Current!;
         app.ApplyIconStyle(style);
@@ -151,11 +151,20 @@ public class ToolPalettePersistenceTests
             var start = left.TranslatePoint(default, window)!.Value.X;
             var end = reference.TranslatePoint(new Point(reference.Bounds.Width, 0), window)!.Value.X;
             Assert.True(start - end >= 14, $"Gap: {start - end}");
-            var buttons = window.GetVisualDescendants().OfType<Button>()
-                .Where(b => b.Name?.StartsWith("Align") == true || b.Name?.StartsWith("Flip") == true);
-            foreach (var button in buttons)
-                Assert.Contains(button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>(),
-                    glyph => style == IconStyle.Filled ? glyph.Fill != null : glyph.StrokeThickness > 0);
+            var buttons = window.GetVisualDescendants().OfType<Button>().ToArray();
+            foreach (var button in buttons.Where(b => b.Name?.StartsWith("Align") == true || b.Name?.StartsWith("Distribute") == true))
+            {
+                Assert.Contains("flat", button.Classes);
+                Assert.DoesNotContain("segment", button.Classes);
+                // The horizontal spacing glyph in the filled pack still uses strokes.
+                if (button.Name != "DistributeHorizontal")
+                    Assert.Contains(button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>(), glyph => glyph.Fill != null);
+            }
+            foreach (var button in buttons.Where(b => b.Name?.StartsWith("Flip") == true))
+            {
+                Assert.Contains("flat", button.Classes);
+                Assert.Contains(button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>(), glyph => glyph.Fill != null);
+            }
             Screenshots.Save(window, $"alignment-{style.ToString().ToLowerInvariant()}");
         }
         finally { app.ApplyIconStyle(IconStyle.Outline); window.Close(); }

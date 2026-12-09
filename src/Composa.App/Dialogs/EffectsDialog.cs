@@ -97,6 +97,7 @@ public static class EffectsDialog
                 break;
         }
         var dialog = new DialogWindow(LayerEffects.DisplayName(kind), rows);
+        dialog.SetValue(Palette.UpdatedControlsProperty, false);
         return await dialog.Ask(owner) ? effects : null;
     }
 

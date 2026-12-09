@@ -37,12 +37,17 @@ public sealed partial class MainWindow
     {
         const string label = "Change viewpoint with AI";
         var run = SceneButton(label, () => _ = RestoreCameraFrame(camera), "CameraRestoreAi", accent: true);
-        run.CornerRadius = new CornerRadius(SceneButtonRadius, 0, 0, SceneButtonRadius);
+        var radius = run.Height / 2;
+        run.CornerRadius = new CornerRadius(radius, 0, 0, radius);
         var arrow = SceneIcon(Icons.ChevronDown, "Choose restoration model", "CameraRestoreModel", () => { });
+        var glyph = Ui.DropArrow(Avalonia.Media.Brushes.White);
+        arrow.Content = glyph;
         arrow.Classes.Add("accent");
         arrow.Width = 35;
         arrow.Height = run.Height;
-        arrow.CornerRadius = new CornerRadius(0, SceneButtonRadius, SceneButtonRadius, 0);
+        run.BorderThickness = arrow.BorderThickness = new Thickness(0);
+        run.VerticalAlignment = arrow.VerticalAlignment = VerticalAlignment.Center;
+        arrow.CornerRadius = new CornerRadius(0, radius, radius, 0);
         arrow.HorizontalContentAlignment = HorizontalAlignment.Center;
         arrow.VerticalContentAlignment = VerticalAlignment.Center;
         void Choose(string? key)
@@ -88,8 +93,8 @@ public sealed partial class MainWindow
                 menu.Items.Add(new MenuItem { Header = Locale.T("No compatible model is available on the configured connections."), IsEnabled = false });
             menu.ShowAt(arrow);
         };
-        menu.Opened += (_, _) => arrow.Content = Icons.Create(Icons.ChevronUp, 13);
-        menu.Closed += (_, _) => arrow.Content = Icons.Create(Icons.ChevronDown, 13);
+        menu.Opened += (_, _) => glyph.RenderTransform = new Avalonia.Media.RotateTransform(180);
+        menu.Closed += (_, _) => glyph.RenderTransform = null;
         var row = (Grid)ScenePair(run, arrow, "*,35");
         row.ColumnSpacing = 1;
         row.Margin = new Thickness(0, 8, 0, 5);

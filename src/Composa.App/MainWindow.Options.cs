@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -145,7 +146,7 @@ public sealed partial class MainWindow
         }
         Control Title(string text)
         {
-            var label = Ui.Label(Locale.T(text), weight: Avalonia.Media.FontWeight.SemiBold);
+            var label = Ui.Label(Locale.T(text), Palette.Secondary, weight: Avalonia.Media.FontWeight.SemiBold);
             Locale.Tip(label, Hint(s));
             return label;
         }
@@ -244,25 +245,16 @@ public sealed partial class MainWindow
                 if (s.Tool != Tool.SpotHealing)
                 {
                     var opacity = Ui.SliderField(s.Tool == Tool.Smear ? "Strength" : "Opacity", s.Brush.Opacity * 100, 1, 100, v => { s.Brush = s.Brush with { Opacity = v / 100 }; refreshTip?.Invoke(); });
-                    if (s.Tool is Tool.Brush or Tool.Eraser)
-                    {
-                        opacity.UseIcon(Icons.Adjust);
-                        opacity.Width = 76;
-                    }
+                    Avalonia.Automation.AutomationProperties.SetName(opacity, Locale.T(opacity.Label));
                     setOpacity = v => opacity.Value = v;
                     Add(opacity);
                 }
                 if (s.Tool is Tool.Brush or Tool.Eraser)
-                {
-                    var spacing = Ui.SliderField("Spacing", s.Brush.Spacing * 100, 1, 100, v => s.Brush = s.Brush with { Spacing = v / 100 }, width: 105);
-                    var smoothing = Ui.SliderField("Smoothing", s.Brush.Smoothing, 0, 100, v => s.Brush = s.Brush with { Smoothing = v });
-                    Add(spacing, smoothing, BrushDynamics(s, canvas.InvalidateBrushCursor));
-                    refreshOptions += () => { spacing.Value = s.Brush.Spacing * 100; smoothing.Value = s.Brush.Smoothing; };
-                }
+                    Add(BrushAdvanced(s));
                 if (s.Tool is Tool.CloneStamp or Tool.HealingBrush)
-                    Add(Ui.Check("Aligned", s.CloneAligned, v => s.CloneAligned = v));
+                    Add(Ui.Switch("Aligned", s.CloneAligned, v => s.CloneAligned = v));
                 if (s.Tool is Tool.CloneStamp or Tool.HealingBrush or Tool.SpotHealing)
-                    Add(Ui.Check("Sample all layers", s.RetouchSampleAllLayers, v => { s.RetouchSampleAllLayers = v; RememberToolSettings(); }));
+                    Add(Ui.Switch("Sample all layers", s.RetouchSampleAllLayers, v => { s.RetouchSampleAllLayers = v; RememberToolSettings(); }));
                 if (s.Tool == Tool.Smear && s.SmearMode == SmearMode.Liquify)
                 {
                     var workspace = Ui.TextButton("Freeze / Reconstruct…", () => _ = Liquify()); workspace.Name = "LiquifyWorkspace";
@@ -279,7 +271,7 @@ public sealed partial class MainWindow
                 Add(Title("Clone Stamp"), StampMode(), Ui.Label(Locale.T("Select with a marquee or lasso, then drag the selected area to a clean donor · Esc cancels"), Palette.Secondary));
                 break;
             case Tool.Pen:
-                var maskToggle = Ui.Check("Edit vector mask", canvas.EditVectorMask, v => { canvas.EditVectorMask = v; canvas.InvalidateCanvas(); });
+                var maskToggle = Ui.Switch("Edit vector mask", canvas.EditVectorMask, v => { canvas.EditVectorMask = v; canvas.InvalidateCanvas(); });
                 void RefreshMaskToggle()
                 {
                     maskToggle.IsEnabled = s.ActiveLayer?.VectorMask != null;
@@ -287,7 +279,9 @@ public sealed partial class MainWindow
                 }
                 refreshOptions += RefreshMaskToggle;
                 RefreshMaskToggle();
-                Add(BuildPenModes(), Ui.Separator(true), Flat("Finish path", () => canvas.FinishPen()), Flat("Close path", () => canvas.FinishPen(closed: true)),
+                var contourActions = Ui.Row(4, Flat("Finish path", () => canvas.FinishPen()),
+                    Flat("Close path", () => canvas.FinishPen(closed: true)));
+                Add(BuildPenModes(), Ui.Separator(true), contourActions,
                     maskToggle,
                     Flat("Path to selection", () => { if (s.ActiveLayer is { } path) s.PathToSelection(path); }));
                 if (s.ActiveLayer?.Shape != null && !dock.Section("Properties").State.Visible) BuildShapeFields(row);
@@ -297,7 +291,7 @@ public sealed partial class MainWindow
                 if (s.Tool == Tool.Wand)
                 {
                     if (s.WandMode == WandMode.Wand)
-                        Add(Ui.SliderField("Tolerance", s.WandTolerance, 0, 255, v => s.WandTolerance = (int)v, width: 130), Ui.Check("Contiguous", s.WandContiguous, v => s.WandContiguous = v));
+                        Add(Ui.SliderField("Tolerance", s.WandTolerance, 0, 255, v => s.WandTolerance = (int)v, width: 130), Ui.Switch("Contiguous", s.WandContiguous, v => s.WandContiguous = v));
                     else
                     {
                         Add(ObjectSelectionModelMenu());
@@ -305,7 +299,7 @@ public sealed partial class MainWindow
                         Locale.Tip(edge, "Positive values tighten the detected outline inward; negative values loosen it outward");
                         Add(Ui.Row(5, Ui.Scrub(Ui.Label(Locale.T("Edge"), Palette.Secondary), edge), edge, Ui.Label("px", Palette.Secondary)));
                     }
-                    Add(Ui.Check("Sample all layers", s.SampleAllLayers, v => { s.SampleAllLayers = v; RememberToolSettings(); }));
+                    Add(Ui.Switch("Sample all layers", s.SampleAllLayers, v => { s.SampleAllLayers = v; RememberToolSettings(); }));
                     if (s.WandMode == WandMode.Object)
                     {
                         Add(SelectionModifyMenu(), Flat("Deselect", s.Deselect), Ui.Label(Locale.T("Click or draw a rectangle"), Palette.Secondary));
@@ -352,7 +346,7 @@ public sealed partial class MainWindow
                     Flat("Edit stops…", () => _ = EditGradientRamp()),
                     Flat("Use foreground / background", () => s.GradientRamp = null),
                     Ui.Combo(new[] { "Linear", "Radial" }, s.GradientRadial ? "Radial" : "Linear", Locale.T, v => s.GradientRadial = v == "Radial", 90),
-                    Ui.Check("Foreground to transparent", s.GradientToTransparent, v => { s.GradientToTransparent = v; s.GradientRamp = null; UpdateStatus(); }));
+                    Ui.Switch("Foreground to transparent", s.GradientToTransparent, v => { s.GradientToTransparent = v; s.GradientRamp = null; UpdateStatus(); }));
                 var gradientOpacity = Ui.SliderField("Opacity", s.GradientOpacity * 100, 1, 100, v => s.GradientOpacity = v / 100);
                 Add(gradientOpacity);
                 refreshOptions = () => gradientOpacity.Value = s.GradientOpacity * 100;
@@ -431,6 +425,7 @@ public sealed partial class MainWindow
         var draft = initial;
         Action? refresh = null;
         var updating = false;
+        var inProperties = includeStrokeControls && row.Orientation == Orientation.Vertical;
         Layer? Current() => draft == null && id is { } selected ? s.Document.Find(selected) : null;
         ShapeStyle? ReadStyle() => draft ?? Current()?.Shape;
         void Change(Func<ShapeStyle, ShapeStyle> change, bool merge = true)
@@ -509,12 +504,22 @@ public sealed partial class MainWindow
                     Change(st=>SetColor(st,(Color(st)&0xffffff)|((uint)Math.Round(value*255/100)<<24)));
             });
             Locale.Tip(hex,label+" HEX · first color stop for gradients"); Locale.Tip(opacity,label+" opacity");
-            var eye=Ui.IconButton(Icons.Eye,label+" visibility",()=>Change(st=>stroke
-                ? st with { Stroke=Color(st),StrokeEnabled=!Visible(st) } : st.Kind == ShapeKind.Line ? st with { StrokeEnabled=!st.StrokeEnabled } : st with { FillEnabled=!Visible(st) }),14);
+            void TogglePaint() => Change(st => stroke
+                ? st with { Stroke = Color(st), StrokeEnabled = !Visible(st) }
+                : st.Kind == ShapeKind.Line ? st with { StrokeEnabled = !st.StrokeEnabled } : st with { FillEnabled = !Visible(st) });
+            var eye = Ui.IconButton(Icons.Eye, label + " visibility", TogglePaint, 14);
             eye.Name=label+"Visibility"; eye.Width=24; eye.Padding=new Thickness(2);
-            var field=new Border { Background=Palette.PanelRaised,CornerRadius=new CornerRadius(4),Padding=new Thickness(4,0),
-                Child=Ui.Row(1,swatch,Controls.PaintLayout.Caption("#"),hex,new Border { Width=1,Height=14,Background=Palette.Edge },opacity,Ui.Label("%",Palette.Secondary,11)) };
+            var prefix = Controls.PaintLayout.Caption("#");
+            prefix.Margin = new Thickness(4, 0, 0, 0);
+            var paint = Ui.Row(1, swatch, prefix, hex, opacity, Ui.Label("%", Palette.Secondary, 11));
+            var field = new Border { Background = inProperties ? Brushes.Transparent : Palette.PanelRaised,
+                CornerRadius = Palette.Capsule, Padding = new Thickness(7, 0), Child = paint };
             bool? shown=null;
+            if (inProperties)
+            {
+                hex.BorderThickness = opacity.BorderThickness = new Thickness(0, 0, 0, 1);
+            }
+            else paint.Children.Insert(3, new Border { Width = 1, Height = 14, Background = Palette.Edge });
             refresh+=()=>
             {
                 if(ReadStyle() is not {} st) return;
@@ -531,6 +536,66 @@ public sealed partial class MainWindow
             caption.VerticalAlignment = VerticalAlignment.Center;
             paintRow.Children.Add(caption); AddAt(paintRow, field, 1); AddAt(paintRow, eye, 2);
             return paintRow;
+        }
+        Control RectangleCorners()
+        {
+            var title = Ui.Label(Locale.T("Corner radii"), weight: FontWeight.SemiBold);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            var link = new ToggleButton
+            {
+                Name = "LinkRectangleCorners", Classes = { "layout-toggle" },
+                Width = 30, Height = 28, MinWidth = 0, MinHeight = 0, Padding = default,
+                CornerRadius = Palette.Capsule, HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            AutomationProperties.SetName(link, Locale.T("Link corner radii"));
+            link.Click += (_, _) =>
+            {
+                Change(st => st with { LinkCorners = link.IsChecked == true }, merge: false);
+                Sync();
+            };
+            var header = Ui.Row(8, title, link);
+
+            var fields = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto"),
+                ColumnSpacing = 8, RowSpacing = 8
+            };
+            (int Index, string Name, string Label)[] corners =
+                [(0, "CornerTopLeft", "Top left"), (1, "CornerTopRight", "Top right"),
+                 (3, "CornerBottomLeft", "Bottom left"), (2, "CornerBottomRight", "Bottom right")];
+            for (var i = 0; i < corners.Length; i++)
+            {
+                var (index, name, label) = corners[i];
+                var caption = Locale.T(label);
+                var number = Ui.Number(style.RadiusAt(index), 0, DocumentLimits.MaxSide,
+                    value => Change(st => st.AreCornersLinked() ? st.WithRadius(value) : st.WithCorner(index, value)),
+                    width: double.NaN, format: "0.##");
+                number.Name = name;
+                number.MinWidth = 0;
+                number.Height = 28;
+                number.Padding = new Thickness(10, 0);
+                number.VerticalContentAlignment = VerticalAlignment.Center;
+                AutomationProperties.SetName(number, caption);
+                var cell = Ui.Column(4, Ui.Label(caption, Palette.Secondary, 11), number);
+                Grid.SetRow(cell, i / 2);
+                AddAt(fields, cell, i % 2);
+                refresh += () => { if (ReadStyle() is { } live) number.Value = (decimal)live.RadiusAt(index); };
+            }
+            bool? shownLinked = null;
+            refresh += () =>
+            {
+                if (ReadStyle() is not { } live) return;
+                bool linked = live.AreCornersLinked();
+                link.IsChecked = linked;
+                if (shownLinked == linked) return;
+                link.Content = Icons.Create(linked ? Icons.Link : Icons.Unlink, 15);
+                Locale.Tip(link, linked ? "Unlink corner radii" : "Link corner radii");
+                shownLinked = linked;
+            };
+            var section = Ui.Column(7, header, fields);
+            section.Name = "RectangleCornerRadii";
+            return section;
         }
         var paints=quick ?? row;
         if (style.Kind!=ShapeKind.Line) paints.Children.Add(PaintRow("Fill",false));
@@ -554,38 +619,39 @@ public sealed partial class MainWindow
                 if (ReadStyle() is not { } live) return;
                 width.Value = live.StrokeWidth;
             };
-            if (style.IsRectangle() || style.IsRadial())
+            if (style.IsRectangle())
+            {
+                var corners = RectangleCorners();
+                if (row.Orientation == Orientation.Vertical)
+                    row.Children.Add(corners);
+                else
+                {
+                    corners.Width = 224;
+                    row.Children.Add(new Button
+                    {
+                        Content = Ui.Row(7, Ui.Label(Locale.T("Corner radii")), Ui.DropArrow()),
+                        Flyout = new Flyout { Content = corners }, MinHeight = 28, Padding = new Thickness(12, 0)
+                    });
+                }
+            }
+            if (style.IsRadial())
             {
                 var radius = Ui.SliderField("Corner radius", style.RadiusAt(0), 0, DocumentLimits.MaxSide, v => Change(st => st.WithRadius(v)), width: 140);
-                radius.DragUnitsPerPixel = 1;
+                if (inProperties) radius.TrackStartsAtZero = true;
+                else radius.DragUnitsPerPixel = 1;
                 row.Children.Add(radius);
                 refresh += () => { if (ReadStyle() is {} live) radius.Value = live.RadiusAt(0); };
-                if (style.IsRectangle())
-                {
-                    var corners = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto"), RowSpacing = 6, ColumnSpacing = 8 };
-                    string[] names = ["Top left", "Top right", "Bottom right", "Bottom left"];
-                    for (int i=0; i<4; i++)
-                    {
-                        int index=i;
-                        var number=Ui.Number(style.RadiusAt(i),0,DocumentLimits.MaxSide,v => Change(st => st.WithCorner(index,v)),width:46);
-                        number.Width=double.NaN;
-                        var cell = Ui.Column(4, Ui.Label(Locale.T(names[i]), Palette.Secondary, 11), number);
-                        Grid.SetRow(cell, i < 2 ? 0 : 1);
-                        AddAt(corners, cell, i is 1 or 2 ? 1 : 0);
-                        refresh += () => { if (ReadStyle() is {} live) number.Value=(decimal)live.RadiusAt(index); };
-                    }
-                    row.Children.Add(new Expander { Header=Locale.T("Individual corners"), Content=corners, IsExpanded=style.Corners!=null });
-                }
-                if (style.IsRadial())
-                {
-                    var count = Ui.SliderField(style.Kind == ShapeKind.Star ? "Points" : "Sides", style.Points,3,64,v=>Change(st=>st with {Points=(int)v}));
-                    row.Children.Add(count); refresh += () => { if (ReadStyle() is {} live) count.Value=live.Points; };
-                    if (style.Kind == ShapeKind.Star) { var ratio=Ui.SliderField("Inner radius %",style.InnerRatio*100,5,95,v=>Change(st=>st with {InnerRatio=v/100})); row.Children.Add(ratio); refresh += () => { if(ReadStyle() is {} live) ratio.Value=live.InnerRatio*100; }; }
-                }
+                var count = Ui.SliderField(style.Kind == ShapeKind.Star ? "Points" : "Sides", style.Points,3,64,v=>Change(st=>st with {Points=(int)v}));
+                row.Children.Add(count); refresh += () => { if (ReadStyle() is {} live) count.Value=live.Points; };
+                if (style.Kind == ShapeKind.Star) { var ratio=Ui.SliderField("Inner radius %",style.InnerRatio*100,5,95,v=>Change(st=>st with {InnerRatio=v/100})); row.Children.Add(ratio); refresh += () => { if(ReadStyle() is {} live) ratio.Value=live.InnerRatio*100; }; }
             }
         }
         if (row.Orientation == Orientation.Vertical)
-            foreach (var field in row.Children.OfType<Controls.SliderField>()) { field.Width=double.NaN; field.HorizontalAlignment=HorizontalAlignment.Stretch; }
+            foreach (var field in row.Children.OfType<Controls.SliderField>())
+            {
+                if (inProperties) UseSceneSlider(field);
+                else { field.Width = double.NaN; field.HorizontalAlignment = HorizontalAlignment.Stretch; }
+            }
         void Sync() { updating = true; try { refresh?.Invoke(); } finally { updating = false; } }
         if (initial == null) refreshOptions += Sync;
         Sync();
@@ -645,6 +711,14 @@ public sealed partial class MainWindow
         };
         var swatch = new Controls.ColorSwatch { Width = 34, Height = 22, CornerRadius = new Avalonia.CornerRadius(3), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
         Locale.Tip(swatch, Locale.T("Text color"));
+        void ApplyTextColor(SKColor color)
+        {
+            if (updating || session != s) return;
+            s.SetTextColor((uint)color | 0xFF000000);
+            s.Foreground = color;
+            UpdateColors();
+            refreshOptions?.Invoke();
+        }
         swatch.PointerPressed += async (_, _) =>
         {
             // The picker's working color shows on the canvas as it changes. Text being typed takes it as any bar change;
@@ -668,11 +742,7 @@ public sealed partial class MainWindow
                 if (editing != null && s.TextEdit == editing) s.RestoreTextColors(original);
                 return;
             }
-            if (!updating) s.SetTextColor((uint)color | 0xFF000000);
-            // The text color is the foreground color: picking one in the Type bar moves the swatch too.
-            s.Foreground = color;
-            UpdateColors();
-            refreshOptions?.Invoke();
+            ApplyTextColor(color);
         };
         var pathAlignments = new Dictionary<TextPathAlignment, ToggleButton>();
         var pathAlignmentRow = new Grid
@@ -716,10 +786,9 @@ public sealed partial class MainWindow
             ? PropertyPair(pathAlignmentRow, new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { editCurve } })
             : Ui.Row(5, pathAlignmentRow, editCurve);
         var alignments = new Dictionary<TextAlignment, ToggleButton>();
-        var alignRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         foreach (var (alignment, icon) in new[] { (TextAlignment.Left, Icons.AlignLeft), (TextAlignment.Center, Icons.AlignCenter), (TextAlignment.Right, Icons.AlignRight), (TextAlignment.Justify, Icons.Packed("justify")) })
         {
-            var button = new ToggleButton { Classes = { "tool" }, Width = 30, Height = 26, Content = Icons.Create(icon, 15), IsChecked = style.Alignment == alignment };
+            var button = new ToggleButton { Content = Icons.Create(icon, 15), IsChecked = style.Alignment == alignment };
             Locale.Tip(button, Locale.T(style.Path != null || style.IsVertical ? alignment switch
             {
                 TextAlignment.Left => "Align to start", TextAlignment.Right => "Align to end", _ => "Align center"
@@ -727,8 +796,9 @@ public sealed partial class MainWindow
             if (style.Path != null || style.IsVertical) button.IsVisible = alignment != TextAlignment.Justify;
             button.Click += (_, _) => { s.FormatText(st => st with { Alignment = alignment }, paragraph: true); refreshOptions?.Invoke(); };
             alignments[alignment] = button;
-            alignRow.Children.Add(button);
         }
+        var alignmentGroup = Ui.Segments(alignments.Values.Where(button => button.IsVisible).ToArray());
+        if (!properties) alignmentGroup.Width = alignmentGroup.Children.Count * 30;
         var tracking = Ui.Number(style.Tracking, -100, 1000, v => Change(st => st with { Tracking = v }), 1, "0.##", 58);
         Locale.Tip(tracking, Locale.T("Letter spacing · px or % of each character’s size"));
         var leading = Ui.Number(style.Leading, 0, 5000, v => Change(st => st with { Leading = v }), 1, properties ? "0.#;-0.#;'Auto'" : "0", 58);
@@ -739,6 +809,7 @@ public sealed partial class MainWindow
         foreach (var button in new[] { done, cancel, edit }) button.MinWidth = 0;
         TextBlock? trackingUnit = null, leadingUnit = null;
         ToggleButton? underline = null, strike = null;
+        Controls.PaintValueField? colorHex = null;
         font.Name = "FontFamilyPicker";
         if (properties)
         {
@@ -772,37 +843,43 @@ public sealed partial class MainWindow
                 double value = percent ? st.Tracking * 100 / st.Size : st.Tracking * st.Size / 100;
                 return st with { Tracking = value, Type = st.Type with { PercentTracking = percent } };
             }));
-            row.Children.Add(PropertyPair(
-                Ui.Column(4, Ui.Label(Locale.T("Line height"), Palette.Secondary, 11), PropertyNumber(leading, Icons.LineHeight, "Line height", lineUnit)),
-                Ui.Column(4, Ui.Label(Locale.T("Letter spacing"), Palette.Secondary, 11), PropertyNumber(tracking, Icons.LetterSpacing, "Letter spacing", letterUnit))));
             ToggleButton Decoration(string icon, string name, Func<Typography,Typography> toggle)
             {
-                var button = new ToggleButton { Classes = { "tool" }, Content = icon, Height = 28, Padding = default };
-                button.HorizontalAlignment = HorizontalAlignment.Stretch; button.HorizontalContentAlignment = HorizontalAlignment.Center;
+                var button = new ToggleButton
+                {
+                    Classes = { "tool" }, Content = icon, Width = 22, Height = 28, MinWidth = 0, Padding = default,
+                    HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+                };
                 Locale.Tip(button, Locale.T(name)); Avalonia.Automation.AutomationProperties.SetName(button, name);
                 button.Click += (_,_) => Change(st => st with { Type = toggle(st.Type) });
                 return button;
             }
             underline = Decoration("U̲", "Underline", t => t with { Underline = !s.InspectedTextStyle.Type.Underline });
             strike = Decoration("S̶", "Strikethrough", t => t with { Strike = !s.InspectedTextStyle.Type.Strike });
-            var decoration = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 2 };
-            decoration.Children.Add(underline); AddAt(decoration,strike,1);
-            swatch.Width = double.NaN; swatch.Height = 18; swatch.Margin = new Thickness(4,0);
-            swatch.VerticalAlignment = VerticalAlignment.Center;
-            AddAt(decoration,swatch,2);
-            var alignmentGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), ColumnSpacing = 1 };
-            foreach (var button in alignRow.Children.OfType<ToggleButton>().ToArray())
+            var layerId = s.ActiveLayer?.Id;
+            colorHex = new Controls.PaintValueField("TextColorHex", 47, value =>
             {
-                alignRow.Children.Remove(button); button.Width = double.NaN; button.Height = 28; button.MinWidth = 0; button.Padding = default;
-                button.HorizontalAlignment = HorizontalAlignment.Stretch; button.HorizontalContentAlignment = HorizontalAlignment.Center;
-                AddAt(alignmentGrid,button,alignmentGrid.Children.Count);
-            }
-            row.Children.Add(PropertyPair(alignmentGrid,decoration));
+                if (s.ActiveLayer?.Id == layerId && Controls.PaintValueField.TryRgb(value, out var rgb))
+                    ApplyTextColor(new SKColor(rgb | 0xFF000000));
+            }) { Padding = new Thickness(1, 0) };
+            AutomationProperties.SetName(colorHex, $"{Locale.T("Text color")} (HEX)");
+            swatch.Width = swatch.Height = 18;
+            var prefix = Controls.PaintLayout.Caption("#");
+            prefix.Margin = new Thickness(3, 0, 0, 0);
+            var color = Ui.Row(1, swatch, prefix, colorHex);
+            color.HorizontalAlignment = HorizontalAlignment.Right;
+            var decoration = Controls.PaintLayout.Columns("Auto,*", 4, Ui.Row(1, underline, strike), color);
+            var lineHeight = Ui.Column(4, Ui.Label(Locale.T("Line height"), Palette.Secondary, 11),
+                PropertyNumber(leading, Icons.LineHeight, "Line height", lineUnit));
+            var letterSpacing = Ui.Column(4, Ui.Label(Locale.T("Letter spacing"), Palette.Secondary, 11),
+                PropertyNumber(tracking, Icons.LetterSpacing, "Letter spacing", letterUnit));
+            row.Children.Add(PropertyPair(Ui.Column(row.Spacing, lineHeight, alignmentGroup),
+                Ui.Column(row.Spacing, letterSpacing, decoration), minPairedWidth: 268));
             row.Children.Add(pathControls);
         }
         else
         {
-            row.Children.AddRange([font, faceMenu, Ui.Row(4, size, Ui.Scrub(Ui.Label("px", Palette.Secondary), size)), swatch, alignRow,
+            row.Children.AddRange([font, faceMenu, Ui.Row(4, size, Ui.Scrub(Ui.Label("px", Palette.Secondary), size)), swatch, alignmentGroup,
                 Ui.Row(5, Ui.Scrub(Ui.Label(Locale.T("Tracking"), Palette.Secondary), tracking), tracking),
                 Ui.Row(5, Ui.Scrub(Ui.Label(Locale.T("Leading"), Palette.Secondary), leading), leading), Ui.Separator()]);
             row.Children.Add(pathControls);
@@ -837,8 +914,14 @@ public sealed partial class MainWindow
             faceMenu.PlaceholderText = uniformFace == null ? Locale.T("(Multiple)") : Composa.Text.FontCatalog.Closest(face.FontFamily, face).Name;
             var faceIndex = uniformFace == null ? -1 : faceChoices.ToList().IndexOf(Composa.Text.FontCatalog.Closest(face.FontFamily, face));
             if (faceMenu.SelectedIndex != faceIndex) faceMenu.SelectedIndex = faceIndex;
-            swatch.Background = new Avalonia.Media.SolidColorBrush(new SKColor(s.CurrentTextColor).ToDisplay(s.Document.Profile, DisplayProfile));
-            foreach (var (alignment, button) in alignments) button.IsChecked = current.Alignment == alignment;
+            var color = s.CurrentTextColor;
+            swatch.Background = new SolidColorBrush(new SKColor(color).ToDisplay(s.Document.Profile, DisplayProfile));
+            colorHex?.Show($"{color & 0xFFFFFF:X6}");
+            foreach (var (alignment, button) in alignments)
+            {
+                button.IsChecked = current.Alignment == alignment;
+                button.Resources["ComposaForeground"] = button.IsChecked == true ? Palette.SegmentText : Palette.Foreground;
+            }
             updating = false;
         }
         refreshOptions += RefreshText;
@@ -857,7 +940,9 @@ public sealed partial class MainWindow
     private Control SelectionModifyMenu()
     {
         var s = session!;
-        var button = Ui.TextButton("Modify ▾", () => { });
+        var button = Ui.TextButton("Modify", () => { });
+        button.Content = Ui.Row(6, Ui.Label(Locale.T("Modify")), Ui.DropArrow());
+        Avalonia.Automation.AutomationProperties.SetName(button, Locale.T("Modify"));
         button.Name = "SelectionModify"; button.MinWidth = 0;
         button.Click += (_, _) =>
         {
@@ -881,17 +966,19 @@ public sealed partial class MainWindow
     {
         var s = session!;
         var layer = s.IsEditingChannel ? s.ChannelControlLayer : s.ActiveLayer;
-        var autoSelect = Ui.Check("Auto Select", canvas.AutoSelect, v => { canvas.AutoSelect = v; RememberToolSettings(); });
+        var autoSelect = Ui.Switch("Auto Select", canvas.AutoSelect, v => { canvas.AutoSelect = v; RememberToolSettings(); });
         autoSelect.IsEnabled = !s.IsEditingChannel;
         Locale.Tip(autoSelect, "Click a layer's pixels to select it. Off, a drag moves the current layer from anywhere; Ctrl-click still picks.");
         row.Children.Add(autoSelect);
-        row.Children.Add(Ui.Check("Controls", canvas.ShowTransformControls, v => { canvas.ShowTransformControls = v; canvas.InvalidateCanvas(); RememberToolSettings(); }));
+        row.Children.Add(Ui.Switch("Controls", canvas.ShowTransformControls, v => { canvas.ShowTransformControls = v; canvas.InvalidateCanvas(); RememberToolSettings(); }));
         if (s.IndependentMaskTarget != null) row.Children.Add(Ui.Label(Locale.T("Mask"), Palette.Secondary));
         if (layer == null || layer.Pixels == null && s.IndependentMaskTarget != layer)
         {
             if (layer != null) row.Children.Add(Ui.Label(Locale.T(layer.IsGroup ? "Moves every layer in the folder" : "This layer has no pixels"), Palette.Secondary));
             return;
         }
+        var transformFields = Ui.Row(7);
+        row.Children.Add(transformFields);
         var updating = false;
         TransformEdit? inspectorTransform = null;
         void FinishChannelInspector(bool keep)
@@ -914,24 +1001,41 @@ public sealed partial class MainWindow
             {
                 var expected = inspectorTransform;
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                { if (expected != null && inspectorTransform == expected && !row.IsKeyboardFocusWithin) FinishChannelInspector(keep: true); });
+                { if (expected != null && inspectorTransform == expected && !transformFields.IsKeyboardFocusWithin) FinishChannelInspector(keep: true); });
             };
             box.KeyUp += (_, e) => { if (e.Key == Key.Enter) FinishChannelInspector(keep: true); };
             box.AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Key.Escape && inspectorTransform != null) { FinishChannelInspector(keep: false); e.Handled = true; } }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
-            if (label == "∠") { box.Name = "TransformRotation"; Avalonia.Automation.AutomationProperties.SetName(box, "Rotation (degrees)"); Locale.Tip(box, Locale.T("Rotation (degrees)")); }
-            var scrub = Ui.Scrub(Ui.Label(Locale.T(label), Palette.Secondary), box);
+            box.Padding = new Thickness(8, 0);
+            box.Height = 28;
+            box.MinHeight = 0;
+            box.VerticalAlignment = VerticalAlignment.Center;
+            box.VerticalContentAlignment = VerticalAlignment.Center;
+            Control caption = Ui.Label(Locale.T(label), Palette.Secondary);
+            if (label == "Rotation (degrees)")
+            {
+                box.Name = "TransformRotation";
+                Avalonia.Automation.AutomationProperties.SetName(box, label);
+                Locale.Tip(box, label);
+                caption = new Border
+                {
+                    Name = "TransformRotationScrub", Background = Brushes.Transparent,
+                    Child = Icons.Create(Icons.Angle, 17, Palette.Secondary)
+                };
+                Locale.Tip(caption, "Drag to change the rotation angle (Alt: finer)");
+            }
+            var scrub = Ui.Scrub(caption, box);
             scrub.AddHandler(PointerPressedEvent, (_, e) => { if (s.IsEditingChannel && e.GetCurrentPoint(scrub).Properties.IsLeftButtonPressed) { channelInspectorDragging = true; channelInspectorPointer = e.Pointer; } }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
-            void EndScrub() { if (!channelInspectorDragging) return; channelInspectorDragging = false; channelInspectorPointer = null; if (!row.IsKeyboardFocusWithin) FinishChannelInspector(keep: true); }
+            void EndScrub() { if (!channelInspectorDragging) return; channelInspectorDragging = false; channelInspectorPointer = null; if (!transformFields.IsKeyboardFocusWithin) FinishChannelInspector(keep: true); }
             scrub.AddHandler(PointerReleasedEvent, (_, _) => EndScrub(), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
             scrub.PointerCaptureLost += (_, _) => EndScrub();
-            row.Children.Add(Ui.Row(5, scrub, box));
+            transformFields.Children.Add(Ui.Row(5, scrub, box));
             return box;
         }
         var x = Field("X", t => t.X, (t, v) => t with { X = v }, -100000, 100000, "0.#");
         var y = Field("Y", t => t.Y, (t, v) => t with { Y = v }, -100000, 100000, "0.#");
         var w = Field("W", t => t.Width, (t, v) => t with { Width = Math.Max(1, v), Height = Math.Max(1, t.Height * v / Math.Max(1e-6, t.Width)) }, 1, 100000, "0.#");
         var h = Field("H", t => t.Height, (t, v) => t with { Height = Math.Max(1, v) }, 1, 100000, "0.#");
-        var angle = Field("∠", t => t.Rotation, (t, v) => t with { Rotation = v }, -360, 360, "0.##");
+        var angle = Field("Rotation (degrees)", t => t.Rotation, (t, v) => t with { Rotation = v }, -360, 360, "0.##");
         refreshTransformFields = () =>
         {
             var live = s.IsEditingChannel ? s.ChannelControlLayer : s.Document.Find(layer.Id);

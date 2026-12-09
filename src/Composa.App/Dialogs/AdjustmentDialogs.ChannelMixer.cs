@@ -28,7 +28,7 @@ public static partial class AdjustmentDialogs
             var output = Ui.Combo(names, mixer.Monochrome ? "Gray" : names[outputIndex], v => v, v => { if (refreshing) return; if (!mixer.Monochrome) outputIndex = Array.IndexOf(names, v); BuildRows(); }, FieldWidth);
             output.Name = "MixerOutput"; outputHost.Child = output; BuildRows();
         }
-        var mono = Ui.Check("Monochrome", mixer.Monochrome, v => { if (refreshing) return; update(mixer = mixer with { Monochrome = v }); BuildOutput(); SyncPreset(); }); mono.Name = "MixerMonochrome";
+        var mono = Ui.Switch("Monochrome", mixer.Monochrome, v => { if (refreshing) return; update(mixer = mixer with { Monochrome = v }); BuildOutput(); SyncPreset(); }); mono.Name = "MixerMonochrome";
         void ApplyPreset(ChannelMixerAdjustment next)
         { mixer = next; update(mixer); refreshing = true; mono.IsChecked = mixer.Monochrome; refreshing = false; BuildOutput(); }
         var selected = ChannelMixerAdjustment.Presets.FirstOrDefault(p => p.Value.ContentEquals(mixer)).Key ?? "Custom";

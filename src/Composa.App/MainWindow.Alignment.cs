@@ -11,7 +11,6 @@ public sealed partial class MainWindow
     private void BuildAlignmentFields(StackPanel row)
     {
         var s = session!;
-        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1, Margin = new Avalonia.Thickness(10, 0, 0, 0) };
         var reference = Ui.Combo(new[] { AlignmentReference.Selection, AlignmentReference.Canvas }, alignmentReference,
             v => v == AlignmentReference.Canvas ? "Align to Canvas" : "Selection", v => { alignmentReference = v; refreshOptions?.Invoke(); }, 127);
         reference.Name = "AlignmentReference";
@@ -19,6 +18,19 @@ public sealed partial class MainWindow
         row.Children.Add(reference);
         var alignButtons = new List<Button>();
         var distributeButtons = new List<Button>();
+        Button AlignmentButton(string name, string glyph, string tip, Action click)
+        {
+            var button = Ui.IconButton(Icons.Packed(glyph), tip, click, 16);
+            button.Name = name;
+            button.Classes.Add("alignment");
+            button.Width = 26;
+            button.Height = 28;
+            button.MinWidth = button.MinHeight = 0;
+            button.Padding = new Avalonia.Thickness(4, 0);
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.VerticalContentAlignment = VerticalAlignment.Center;
+            return button;
+        }
         foreach (var (alignment, glyph) in new[]
         {
             (ObjectAlignment.Left, "align-object-left"), (ObjectAlignment.Center, "align-object-center"),
@@ -26,19 +38,16 @@ public sealed partial class MainWindow
             (ObjectAlignment.Middle, "align-object-middle"), (ObjectAlignment.Bottom, "align-object-bottom")
         })
         {
-            var button = new Button { Classes = { "flat", "alignment" }, Padding = new Avalonia.Thickness(4, 0), HorizontalContentAlignment = HorizontalAlignment.Center, Width = 26, Content = Icons.Create(Icons.Packed(glyph), 16), Name = "Align" + alignment };
-            Locale.Tip(button, Locale.T("Align " + alignment.ToString().ToLowerInvariant()));
-            button.Click += (_, _) => { s.AlignObjects(alignment, alignmentReference); refreshOptions?.Invoke(); };
+            var button = AlignmentButton("Align" + alignment, glyph, "Align " + alignment.ToString().ToLowerInvariant(),
+                () => { s.AlignObjects(alignment, alignmentReference); refreshOptions?.Invoke(); });
             alignButtons.Add(button);
-            group.Children.Add(button);
         }
         foreach (var horizontal in new[] { true, false })
         {
-            var button = new Button { Classes = { "flat", "alignment" }, Padding = new Avalonia.Thickness(4, 0), HorizontalContentAlignment = HorizontalAlignment.Center, Width = 26, Content = Icons.Create(Icons.Packed(horizontal ? "distribute-x" : "distribute-y"), 16), Name = horizontal ? "DistributeHorizontal" : "DistributeVertical" };
-            Locale.Tip(button, Locale.T(horizontal ? "Equal horizontal gaps (3+ objects)" : "Equal vertical gaps (3+ objects)"));
-            button.Click += (_, _) => { s.DistributeObjectGaps(horizontal); refreshOptions?.Invoke(); };
+            var button = AlignmentButton(horizontal ? "DistributeHorizontal" : "DistributeVertical", horizontal ? "distribute-x" : "distribute-y",
+                horizontal ? "Equal horizontal gaps (3+ objects)" : "Equal vertical gaps (3+ objects)",
+                () => { s.DistributeObjectGaps(horizontal); refreshOptions?.Invoke(); });
             distributeButtons.Add(button);
-            group.Children.Add(button);
         }
         refreshOptions += () =>
         {
@@ -46,8 +55,14 @@ public sealed partial class MainWindow
             foreach (var button in alignButtons) button.IsEnabled = count >= 1;
             foreach (var button in distributeButtons) button.IsEnabled = count >= 3;
         };
-        row.Children.Add(group);
+        var alignGroup = Ui.Row(1, alignButtons.ToArray());
+        var distributeGroup = Ui.Row(1, distributeButtons.ToArray());
+        var alignmentActions = Ui.Row(5, alignGroup, distributeGroup);
+        alignmentActions.Resources[Icons.StyleResource] = IconStyle.Filled;
+        alignmentActions.Margin = new Avalonia.Thickness(10, 0, 0, 0);
+        row.Children.Add(alignmentActions);
         var flips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Avalonia.Thickness(10, 0, 0, 0) };
+        flips.Resources[Icons.StyleResource] = IconStyle.Filled;
         foreach (var horizontal in new[] { true, false })
         {
             var button = new Button { Classes = { "flat", "alignment" }, Padding = new Avalonia.Thickness(4, 0), HorizontalContentAlignment = HorizontalAlignment.Center, Width = 28, Name = horizontal ? "FlipHorizontal" : "FlipVertical",

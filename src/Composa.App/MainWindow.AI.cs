@@ -385,9 +385,9 @@ public sealed partial class MainWindow
             item.Click += (_, _) => ChooseAiOperation(task);
             flyout.Items.Add(item);
         }
-        var button = new Button { Name = "AiTaskMenu",
-            Content = Ui.Row(4, Icons.Create(Icons.Ai, 15), Ui.Label(Locale.T("AI ▾"))), Flyout = flyout, MinWidth = 0 };
-        Avalonia.Automation.AutomationProperties.SetName(button, Locale.T("AI ▾"));
+        var button = new Button { Name = "AiTaskMenu", Classes = { "header-action" },
+            Content = Ui.Row(6, Icons.Create(Icons.Ai, 15), Ui.Label(Locale.T("AI")), Ui.DropArrow()), Flyout = flyout, MinWidth = 0 };
+        Avalonia.Automation.AutomationProperties.SetName(button, Locale.T("AI"));
         Locale.Tip(button, "Choose AI operation");
         return button;
     }

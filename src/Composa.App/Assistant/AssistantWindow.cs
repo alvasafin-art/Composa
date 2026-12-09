@@ -66,7 +66,7 @@ public sealed class AssistantWindow : Window
         header.Children.Add(Ui.Label(Locale.T("Assistant"), size: 16, weight: FontWeight.SemiBold));
         At(header, newChat, column: 1); At(header, preferences, column: 2);
         scroll = new ScrollViewer { Content = messages, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
-        var applyEdits = Ui.Check("Apply requested edits", settings.AssistantApplyEdits, value => { settings.AssistantApplyEdits = value; settings.Save(); });
+        var applyEdits = Ui.Switch("Apply requested edits", settings.AssistantApplyEdits, value => { settings.AssistantApplyEdits = value; settings.Save(); });
         mode = new ComboBox { ItemsSource = new[] { "Auto", "Composa script", "Photoshop script (.jsx)" },
             SelectedIndex = settings.AssistantMode == "photoshop" ? 2 : settings.AssistantMode == "composa" ? 1 : 0, MinWidth = 150 };
         mode.SelectionChanged += (_, _) => { settings.AssistantMode = mode.SelectedIndex == 2 ? "photoshop" : mode.SelectedIndex == 1 ? "composa" : "auto"; settings.Save(); };
@@ -413,10 +413,10 @@ public static class AssistantDialogs
             roots.Text = string.Join("\n", paths);
         }
         var diagnostics = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 150, Width = 340 };
-        var auto = new CheckBox { Content = Locale.T("Start local server when needed"), IsChecked = settings.AssistantAutoStart };
+        var auto = new Controls.EditorSwitch { Content = Locale.T("Start local server when needed"), IsChecked = settings.AssistantAutoStart };
         using var dialogLifetime = new CancellationTokenSource();
         var probing = false;
-        var vision = new CheckBox { Content = Locale.T("Send document preview and attached images (vision model)"), IsChecked = settings.AssistantVision };
+        var vision = new Controls.EditorSwitch { Content = Locale.T("Send document preview and attached images (vision model)"), IsChecked = settings.AssistantVision };
         Settings Draft() => new()
         {
             AssistantServerUrl = url.Text?.Trim() ?? "", AssistantServerExecutable = executable.Text?.Trim() ?? "",
@@ -445,7 +445,7 @@ public static class AssistantDialogs
             catch (Exception error) { diagnostics.Text = Locale.Message(error.Message + "\n" + host.Diagnostics); }
             finally { probing = false; }
         }
-        var json = new CheckBox { Content = Locale.T("Request JSON response format (if supported)"), IsChecked = settings.AssistantJsonResponse };
+        var json = new Controls.EditorSwitch { Content = Locale.T("Request JSON response format (if supported)"), IsChecked = settings.AssistantJsonResponse };
         var local = CanvasDialogs.Form(("Server URL", url),
             ("llama.cpp folder", Ui.Column(6, Ui.TextButton("Choose folder & create launcher…", () => _ = PickDirectory()), launcherNote)),
             ("llama-server", Ui.Row(6, executable, Ui.TextButton("Browse…", () => _ = Pick(executable, "llama-server", "*")))),

@@ -55,7 +55,7 @@ internal sealed class ScriptDialogs(Window owner) : IScriptDialogs
             }
             else if (field.Type == "boolean")
             {
-                var check = new CheckBox { IsChecked = field.Value.GetBoolean() };
+                var check = new Controls.EditorSwitch { IsChecked = field.Value.GetBoolean() };
                 values[field.Name] = check.IsChecked == true;
                 check.IsCheckedChanged += (_, _) => values[field.Name] = check.IsChecked == true;
                 input = check;

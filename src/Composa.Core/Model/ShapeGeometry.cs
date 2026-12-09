@@ -23,6 +23,9 @@ public sealed partial record ShapeStyle
     public int Points { get; init; } = 5;
     public double InnerRatio { get; init; } = .5;
     public CornerRadii? Corners { get; init; }
+    // Older documents encode independent radii by storing explicit corners.
+    public bool? LinkCorners { get; init; }
+    public bool AreCornersLinked() => LinkCorners ?? (Corners is null);
     public bool IsRectangle() => Kind is ShapeKind.Rectangle or ShapeKind.RoundedRectangle;
     public bool IsRadial() => Kind is ShapeKind.Polygon or ShapeKind.Star;
     public double RadiusAt(int i) => Corners?.At(i) ?? (Kind == ShapeKind.Rectangle ? 0 : CornerRadius);

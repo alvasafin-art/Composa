@@ -13,14 +13,14 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private static Grid PropertyPair(Control first, Control second)
+    private static Grid PropertyPair(Control first, Control second, double minPairedWidth = 215)
     {
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 8 };
         row.RowDefinitions = new RowDefinitions("Auto,Auto");
         row.Children.Add(first); AddAt(row, second, 1);
         row.SizeChanged += (_, e) =>
         {
-            bool stack = e.NewSize.Width < 215;
+            bool stack = e.NewSize.Width < minPairedWidth;
             if (stack == (Grid.GetRow(second) == 1)) return;
             row.RowSpacing = stack ? 8 : 0;
             Grid.SetColumnSpan(first, stack ? 2 : 1);
@@ -72,7 +72,7 @@ public sealed partial class MainWindow
         AddAt(field, unit, 2);
         return new Border
         {
-            Height = 30, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(4),
+            Height = 30, Padding = new Thickness(10, 0), CornerRadius = Palette.Capsule,
             Background = Palette.Field, Child = field, ClipToBounds = true
         };
     }
@@ -195,13 +195,6 @@ public sealed partial class MainWindow
             else body.Children.Add(Ui.Label(Locale.T("Channel"), Palette.Secondary));
             return;
         }
-        if (CanStartSmartMockup && (SmartMockupDraft.CanReceive(layer) || SmartMockupDraft.CanUseArtwork(layer) || layer.SmartMockup != null))
-        {
-            var action = Flat(layer.SmartMockup == null ? "Smart Mockup…" : "Edit Smart Mockup…",
-                () => { if (CurrentLayer() is { } live) StartSmartMockup(live); });
-            action.Name = "LayerSmartMockup";
-            body.Children.Add(action);
-        }
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
         if (layer.Text != null)
@@ -226,9 +219,9 @@ public sealed partial class MainWindow
 
     private StackPanel TypeGroup(string name, Control content)
     {
-        var arrow = Icons.Create(Icons.ChevronDown, 20, Palette.Secondary);
+        var arrow = Ui.DropArrow();
         var title = Ui.Label(Locale.T(name), weight: Avalonia.Media.FontWeight.SemiBold);
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,20") };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
         header.Children.Add(title);
         AddAt(header, arrow, 1);
         var button = new Button
@@ -248,39 +241,8 @@ public sealed partial class MainWindow
         return Ui.Column(6, rule, button, content);
     }
 
-    private static CheckBox PropertySwitch(string label, bool showState = false)
-    {
-        var box = new CheckBox { Content = label, MinHeight = 28, HorizontalAlignment = HorizontalAlignment.Stretch };
-        box.Template = new FuncControlTemplate<CheckBox>((toggle, _) =>
-        {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions(showState ? "Auto,22" : "22,*"), ColumnSpacing = 8,
-                Background = Avalonia.Media.Brushes.Transparent };
-            var caption = Ui.Label(Locale.T(label), size: 12);
-            caption.VerticalAlignment = VerticalAlignment.Center;
-            caption.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-            AddAt(row, caption, showState ? 0 : 1);
-            var thumb = new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(5) };
-            var track = new Border { Height = 13, CornerRadius = new CornerRadius(7), Padding = new Thickness(2),
-                VerticalAlignment = VerticalAlignment.Center, Child = thumb };
-            AddAt(row, track, showState ? 1 : 0);
-            void Draw()
-            {
-                bool on = toggle.IsChecked == true;
-                if (showState) caption.Text = Locale.T(on ? "On" : "Off");
-                track.Background = on ? Palette.Active : Palette.Edge;
-                thumb.Background = on ? Palette.OnActive : Palette.Secondary;
-                thumb.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-                row.Opacity = toggle.IsEnabled ? 1 : .48;
-            }
-            Draw();
-            toggle.PropertyChanged += (_, e) =>
-            {
-                if (e.Property == CheckBox.IsCheckedProperty || e.Property == IsEnabledProperty) Draw();
-            };
-            return row;
-        });
-        return box;
-    }
+    private static CheckBox PropertySwitch(string label, bool showState = false) =>
+        new EditorSwitch(showState) { Content = Locale.T(label), MinHeight = 28, HorizontalAlignment = HorizontalAlignment.Stretch };
 
     private void BuildTypography(StackPanel body, EditorSession s)
     {
@@ -311,22 +273,28 @@ public sealed partial class MainWindow
         Control Choices<T>(string name, Func<Typography, T> get, Func<Typography, T, Typography> set,
             params (T Value, string Icon, string Tip)[] entries)
         {
-            var row = new Grid { ColumnSpacing = 2 };
+            var buttons = new List<ToggleButton>(entries.Length);
             foreach (var (value, icon, tip) in entries)
             {
                 var b = new ToggleButton
                 {
-                    Classes = { "tool" }, Width = double.NaN, Height = 26, MinWidth = 0, Padding = new Thickness(3, 0), Content = value is TextVertical align ? Icons.Create(align switch { TextVertical.Top => Icons.TextTop, TextVertical.Bottom => Icons.TextBottom, _ => Icons.TextMiddle }, 18) : Locale.T(icon),
-                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center
+                    Content = value is TextVertical align
+                        ? Icons.Create(align switch { TextVertical.Top => Icons.TextTop, TextVertical.Bottom => Icons.TextBottom, _ => Icons.TextMiddle }, 18)
+                        : Locale.T(icon)
                 };
                 Locale.Tip(b, Locale.T(tip)); AutomationProperties.SetName(b, tip); RegisterFeature(b, tip);
                 b.Click += (_, _) => { Change(t => set(t, value), name is "Wrap" or "List", value is TextVertical); refreshOptions?.Invoke(); };
-                refresh.Add(t => b.IsChecked = EqualityComparer<T>.Default.Equals(get(t), value));
-                row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-                AddAt(row, b, row.Children.Count);
+                refresh.Add(t =>
+                {
+                    b.IsChecked = EqualityComparer<T>.Default.Equals(get(t), value);
+                    if (value is TextVertical) b.Resources["ComposaForeground"] = b.IsChecked == true ? Palette.SegmentText : Palette.Foreground;
+                });
+                buttons.Add(b);
             }
+            var row = Ui.Segments(buttons.ToArray());
             if (name == "Wrap")
             {
+                var radii = buttons.Select(button => button.CornerRadius).ToArray();
                 row.SizeChanged += (_, e) =>
                 {
                     bool compact = e.NewSize.Width < 210;
@@ -336,14 +304,14 @@ public sealed partial class MainWindow
                     for (int i = 0; i < row.Children.Count; i++)
                     {
                         if (compact) row.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                        buttons[i].CornerRadius = compact ? Palette.Capsule : radii[i];
                         Grid.SetRow(row.Children[i], compact ? i : 0);
                         Grid.SetColumn(row.Children[i], compact ? 0 : i);
                         Grid.SetColumnSpan(row.Children[i], compact ? row.Children.Count : 1);
                     }
                 };
             }
-            var group = new Border { Background = Palette.Field, CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Child = row };
-            return Ui.Column(5, Ui.Label(Locale.T(name), Palette.Secondary, 11), group);
+            return Ui.Column(5, Ui.Label(Locale.T(name), Palette.Secondary, 11), row);
         }
 
         Control Flag(string label, string tip, Func<Typography, bool> get, Func<Typography, bool, Typography> set)
@@ -371,7 +339,7 @@ public sealed partial class MainWindow
         var list = Choices("List", t => t.List, (t, v) => t with { List = v },
             (TextList.None, "—", "No list"), (TextList.Bullets, "• ≡", "Bulleted list"), (TextList.Numbers, "1 ≡", "Numbered list"));
         var wrap = Choices("Wrap", t => t.Wrap, (t, v) => t with { Wrap = v },
-            (TextWrap.Word, "Words", "Word wrap"), (TextWrap.Character, "Characters", "Wrap characters"), (TextWrap.None, "No wrap", "No wrap"));
+            (TextWrap.Word, "Words", "Word wrap"), (TextWrap.Character, "Characters", "Wrap characters"), (TextWrap.None, "Off", "No wrap"));
         var flowFlags = PropertyPair(Flag("Ellipsis", "Truncate with ellipsis", t => t.Ellipsis, (t, v) => t with { Ellipsis = v }),
             Flag("Trim height", "Trim vertical font metrics", t => t.Trim, (t, v) => t with { Trim = v }));
         var indentFlags = PropertyPair(Flag("Punctuation", "Hanging punctuation", t => t.HangingPunctuation, (t, v) => t with { HangingPunctuation = v }),

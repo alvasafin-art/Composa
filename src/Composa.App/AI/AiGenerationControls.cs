@@ -95,14 +95,9 @@ internal static class AiGenerationControls
     internal static StackPanel RunGroup(Button run, StackPanel variants)
     {
         run.Name = "AiRun";
-        run.Resources["AccentButtonBackground"] = Palette.Active;
-        run.Resources["AccentButtonBackgroundPointerOver"] = Palette.ActiveHover;
-        run.Resources["AccentButtonBackgroundPressed"] = Palette.ActivePressed;
-        foreach (var state in new[] { "", "PointerOver", "Pressed" })
-            run.Resources["AccentButtonForeground" + state] = Palette.ActionText;
         run.BorderThickness = new Thickness(0);
-        run.CornerRadius = new CornerRadius(4);
-        run.Content = Ui.Row(3, Icons.Create(Icons.Run, 14, Palette.ActionText),
+        run.CornerRadius = Palette.Capsule;
+        run.Content = Ui.Row(3, Icons.Create(Icons.Run, 14, Brushes.White),
             new TextBlock { Text = Locale.T("Run"), FontWeight = FontWeight.SemiBold });
         run.MinHeight = run.Height = 28; run.MinWidth = 64; run.Padding = new Thickness(9, 0);
         run.HorizontalContentAlignment = HorizontalAlignment.Center; run.VerticalContentAlignment = VerticalAlignment.Center;
@@ -166,7 +161,7 @@ internal static class AiGenerationControls
     internal static void StyleModelField(ComboBox picker, string label)
     {
         picker.Classes.Add("model-field");
-        picker.Height = 30; picker.MinHeight = 0; picker.CornerRadius = new CornerRadius(6);
+        picker.Height = 30; picker.MinHeight = 0; picker.CornerRadius = Palette.Capsule;
         picker.Padding = new Thickness(9, 0, 5, 0);
         picker.VerticalContentAlignment = VerticalAlignment.Center;
         picker.Background = Palette.Field;

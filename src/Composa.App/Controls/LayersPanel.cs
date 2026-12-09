@@ -25,7 +25,7 @@ public sealed partial class LayersPanel : UserControl
     private const double HeaderFieldHeight = 28;
     private readonly ComboBox blend;
     private readonly Slider opacity;
-    private readonly NumericUpDown opacityNumber = new() { Name="LayerOpacity", Width=44, Minimum=0, Maximum=100, Increment=1,
+    private readonly NumericUpDown opacityNumber = new() { Name="LayerOpacity", Width=36, Minimum=0, Maximum=100, Increment=1,
         ShowButtonSpinner=false, ClipValueToMinMax=true, FormatString="0", Padding=new Thickness(3,0), VerticalContentAlignment=VerticalAlignment.Center };
 
     private readonly Border dropLine = new() { Height = 2, Background = Palette.Accent, IsVisible = false, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
@@ -129,8 +129,14 @@ public sealed partial class LayersPanel : UserControl
         opacity.Resources["SliderPreContentMargin"] = GridLength.Star;
         opacity.Resources["SliderPostContentMargin"] = GridLength.Star;
         opacity.Resources["SliderHorizontalHeight"] = HeaderFieldHeight;
-        opacity.Resources["SliderHorizontalThumbHeight"] = 14d;
-        opacity.Resources["SliderHorizontalThumbWidth"] = 14d;
+        opacity.Resources["SliderHorizontalThumbHeight"] = 9d;
+        opacity.Resources["SliderHorizontalThumbWidth"] = 9d;
+        foreach (var state in new[] { "", "PointerOver", "Pressed" })
+        {
+            opacity.Resources["SliderTrackFill" + state] = Palette.Edge;
+            opacity.Resources["SliderTrackValueFill" + state] = Palette.Foreground;
+            opacity.Resources["SliderThumbBackground" + state] = Palette.Foreground;
+        }
         opacity.IsSnapToTickEnabled = true;
         opacity.TickFrequency = 1;
         opacity.ValueChanged += (_, e) =>
@@ -151,6 +157,10 @@ public sealed partial class LayersPanel : UserControl
         Grid.SetRow(blend, 1);
         header.Children.Add(blend);
 
+        opacityNumber.Background = Brushes.Transparent;
+        opacityNumber.Resources["TextControlBackground"] = Brushes.Transparent;
+        opacityNumber.Resources["TextControlBackgroundPointerOver"] = Brushes.Transparent;
+        opacityNumber.Resources["TextControlBackgroundDisabled"] = Brushes.Transparent;
         opacityNumber.ValueChanged += (_, e) =>
         {
             if (updating || e.NewValue is not {} value || opacity.Value == (double)value) return;
@@ -494,6 +504,7 @@ public sealed partial class LayersPanel : UserControl
             Child = content, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(4, 1), Height = 24,
             CornerRadius = new CornerRadius(4), Margin = new Thickness(4, 0), Tag = (layer, kind)
         };
+        row.SetValue(Palette.UpdatedControlsProperty, false);
         Locale.Tip(row, "Click to select, double-click to edit, Alt-drag onto another layer to copy the " + LayerEffects.DisplayName(kind).ToLowerInvariant());
         row.PointerPressed += (_, e) =>
         {
@@ -537,6 +548,7 @@ public sealed partial class LayersPanel : UserControl
         Locale.Tip(blending, $"Smart filter blending: {filter.Blend.DisplayName()}, {filter.Opacity:P0}");
         var delete = Ui.IconButton(Icons.Trash, "Delete smart filter", () => current.ChangeSmartFilter(layer, filter.Id, remove: true));
         var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = Ui.Row(5, toggle, edit, blending, delete) };
+        row.SetValue(Palette.UpdatedControlsProperty, false);
         var menu = new ContextMenu();
         void Add(string name, Action action, bool enabled = true)
         {
@@ -573,6 +585,7 @@ public sealed partial class LayersPanel : UserControl
         }
         content.Children.Add(Ui.Label(Locale.T("Smart Filters"), Palette.Secondary));
         var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = content };
+        row.SetValue(Palette.UpdatedControlsProperty, false);
         var menu = new ContextMenu();
         void Add(string title, Action action, bool enabled = true)
         {

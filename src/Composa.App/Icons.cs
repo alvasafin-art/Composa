@@ -61,9 +61,10 @@ public static partial class Icons
     public static readonly Icon Trash = Packed("trash");
     public static readonly Icon Mask = Packed("mask");
     public static readonly Icon Adjust = Packed("adjust");
+    internal static readonly Icon Angle = new("M4 19H21 M4 19L16 5 M11 19A7 7 0 0 0 8.6 13.7");
     public static readonly Icon ChevronRight = Packed("chevron-right");
-    public static readonly Icon ChevronDown = Packed("chevron-down");
-    public static readonly Icon ChevronUp = new("M6 15 L12 9 L18 15");
+    public static readonly Icon ChevronDown = new("M5 9 L12 16 L19 9");
+    public static readonly Icon ChevronUp = new("M5 15 L12 8 L19 15");
     public static readonly Icon ChevronLeft = new("M15 6 L9 12 L15 18");
     public static readonly Icon Sliders = new("M4 6h16M4 12h16M4 18h16 M6 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z " +
         "M14 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z M8 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z");

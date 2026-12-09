@@ -79,7 +79,6 @@ public sealed partial class MainWindow
         var button = Ui.TextButton(label, action, accent);
         button.MinWidth = 0;
         button.MinHeight = 30;
-        button.CornerRadius = new CornerRadius(5);
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         return button;
     }

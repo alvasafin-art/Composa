@@ -10,12 +10,8 @@ using Avalonia.Media;
 namespace Composa.App.Controls;
 
 /// <summary>
-/// A numeric field whose fill is the slider, as in Krita and Affinity Photo: drag anywhere on it to change the value, hold Alt while
-/// dragging for ten times finer steps, double-click to type an exact value, and step by one with the scroll wheel or the arrow keys.
-/// Label and value are drawn inside the box, so a row of them stays on one centre line. Setting <see cref="Value"/> from code
-/// redraws without raising <see cref="Changed"/>; only the user's input does. A <see cref="Track"/> paints the colors the value
-/// moves through along the box, and a <see cref="Reset"/> value adds a button on the left while the editor is open that puts the
-/// value back to it.
+/// An exact numeric field with a thin track. Drag to change its value, hold Alt for fine steps, or double-click
+/// to type. Arrow keys and the mouse wheel step by one. Programmatic updates do not raise <see cref="Changed"/>.
 /// </summary>
 public sealed class SliderField : Control
 {
@@ -27,10 +23,9 @@ public sealed class SliderField : Control
     /// <summary>For positive ranges spanning several orders of magnitude, such as zoom. Typing and key steps stay in the displayed units.</summary>
     public bool Logarithmic { get; init; }
 
-    private static readonly IBrush FillBrush = Palette.SliderFill;
+    private static readonly IBrush TextShadowBrush = new SolidColorBrush(Color.Parse("#B0000000"));
     private static readonly IPen FocusPen = new Pen(Palette.Accent);
     private static readonly IPen HoverPen = new Pen(new SolidColorBrush(Color.Parse("#6A6A6A")));
-    private static readonly IBrush TextShadowBrush = new SolidColorBrush(Color.Parse("#B0000000"));
     /// <summary>How much of the track shows beyond the value, and how much up to it.</summary>
     private const double TrackRestOpacity = 0.3, TrackFillOpacity = 0.85;
     private const double ResetWidth = 48, ResetMargin = 3;
@@ -67,11 +62,33 @@ public sealed class SliderField : Control
     }
 
     public string Label => label;
-    internal bool ThinTrack { get; set; }
+    internal bool AbsoluteTrack { get; set; }
+    internal bool TrackStartsAtZero { get; set; }
     internal string Unit { get; set; } = "";
-    private const double NumberWidth = 57;
-    private double TrackLeft => Math.Min(116, Bounds.Width * .46);
-    private double TrackRight => Math.Max(TrackLeft + 1, Bounds.Width - NumberWidth - 8);
+    // Narrow toolbar fields keep their full scrub area and put the track under the label and value.
+    private static bool IsStacked(double width) => width < 212;
+    private static double ValueColumn(double width) => IsStacked(width) ? Math.Min(56, width * .36) : 57;
+    private bool ShowThinTrack => GetValue(Palette.UpdatedControlsProperty);
+    private bool Stacked => IsStacked(Bounds.Width);
+    private double ValueWidth => ValueColumn(Bounds.Width);
+    private double TrackLeft => Stacked ? 4 : Math.Min(160, Bounds.Width * .5);
+    private double TrackRight => Stacked ? Bounds.Width - 4 : Bounds.Width - ValueWidth - 8;
+    private double TextCenter => Stacked ? (Bounds.Height - 9) / 2 : Bounds.Height / 2;
+    private double TrackCenter => Stacked ? Bounds.Height - 5 : Bounds.Height / 2;
+    private bool UsesLogarithmicTrack => TrackStartsAtZero || (Logarithmic && min > 0);
+    private double TrackOffset => TrackStartsAtZero ? 1 - min : 0;
+
+    private double TrackFraction(double number)
+    {
+        if (max <= min) return 0;
+        return UsesLogarithmicTrack
+            ? Math.Log((number + TrackOffset) / (min + TrackOffset)) / Math.Log((max + TrackOffset) / (min + TrackOffset))
+            : (number - min) / (max - min);
+    }
+
+    private double TrackValue(double fraction) => UsesLogarithmicTrack
+        ? (min + TrackOffset) * Math.Pow((max + TrackOffset) / (min + TrackOffset), fraction) - TrackOffset
+        : min + (max - min) * fraction;
 
     private Control? labelIcon;
     internal void UseIcon(Icons.Icon icon)
@@ -81,7 +98,6 @@ public sealed class SliderField : Control
         labelIcon.IsHitTestVisible = false;
         VisualChildren.Add(labelIcon);
         Avalonia.Automation.AutomationProperties.SetName(this, Locale.T(label));
-        Locale.Tip(this, Ui.Column(4, Ui.Label(Locale.T(label)), BuildTip()));
         InvalidateMeasure();
     }
 
@@ -157,7 +173,8 @@ public sealed class SliderField : Control
 
     private Control BuildTip() => new ContentControl
     {
-        Template = new FuncControlTemplate<ContentControl>((_, _) => BuildTipGrid())
+        Template = new FuncControlTemplate<ContentControl>((_, _) => label.Length == 0
+            ? BuildTipGrid() : Ui.Column(6, Ui.Label(Locale.T(label)), BuildTipGrid()))
     };
 
     private Control BuildTipGrid()
@@ -173,7 +190,7 @@ public sealed class SliderField : Control
         }
         Row(0, "Change", "Drag left or right");
         Row(1, "Fine steps", "Hold Alt while dragging");
-        Row(2, "Exact value", ThinTrack ? "Click the value to type" : "Double-click to type");
+        Row(2, "Exact value", AbsoluteTrack ? "Click the value to type" : "Double-click to type");
         Row(3, $"Step by {unit}", "Arrow keys or scroll wheel");
         if (reset != null) Row(4, "Reset", "Double-click, then Reset");
         return grid;
@@ -189,11 +206,21 @@ public sealed class SliderField : Control
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        // The Reset button takes the left of the box while it shows; the editor has the rest.
-        var left = ThinTrack ? Math.Max(0, finalSize.Width - NumberWidth) : IsResetVisible ? ResetWidth + ResetMargin * 2 : 0;
-        resetButton?.Arrange(new Rect(ResetMargin, ResetMargin, ResetWidth, Math.Max(0, finalSize.Height - ResetMargin * 2)));
-        labelIcon?.Arrange(new Rect(8, (finalSize.Height - 16) / 2, 16, 16));
-        editor?.Arrange(new Rect(left, 0, Math.Max(0, finalSize.Width - left), finalSize.Height));
+        if (!ShowThinTrack)
+        {
+            var editorLeft = IsResetVisible ? ResetWidth + ResetMargin * 2 : 0;
+            resetButton?.Arrange(new Rect(ResetMargin, ResetMargin, ResetWidth, Math.Max(0, finalSize.Height - ResetMargin * 2)));
+            labelIcon?.Arrange(new Rect(8, (finalSize.Height - 16) / 2, 16, 16));
+            editor?.Arrange(new Rect(editorLeft, 0, Math.Max(0, finalSize.Width - editorLeft), finalSize.Height));
+            return finalSize;
+        }
+        var textHeight = IsStacked(finalSize.Width) ? Math.Max(0, finalSize.Height - 9) : finalSize.Height;
+        var left = AbsoluteTrack ? Math.Max(0, finalSize.Width - ValueColumn(finalSize.Width))
+            : IsResetVisible ? ResetWidth + ResetMargin * 2 : 0;
+        var resetWidth = Math.Min(ResetWidth, Math.Max(0, left - ResetMargin * 2));
+        resetButton?.Arrange(new Rect(ResetMargin, 0, resetWidth, textHeight));
+        labelIcon?.Arrange(new Rect(2, textHeight / 2 - 8, 16, 16));
+        editor?.Arrange(new Rect(left, 0, Math.Max(0, finalSize.Width - left), textHeight));
         return finalSize;
     }
 
@@ -205,9 +232,8 @@ public sealed class SliderField : Control
 
     // ---- Drawing -----------------------------------------------------------------------------------------------------
 
-    public override void Render(DrawingContext context)
+    private void RenderFilledField(DrawingContext context)
     {
-        if (ThinTrack) { RenderThinTrack(context); return; }
         var bounds = new Rect(Bounds.Size);
         var radius = 4.0;
         var outline = bounds.Deflate(0.5);
@@ -229,7 +255,7 @@ public sealed class SliderField : Control
                             context.DrawRectangle(trackBrush, null, bounds);
                 }
                 else if (fillWidth > 0)
-                    context.DrawRectangle(FillBrush, null, new Rect(0, 0, fillWidth, bounds.Height));
+                    context.DrawRectangle(Palette.SliderFill, null, new Rect(0, 0, fillWidth, bounds.Height));
             }
             var fontSize = TextElement.GetFontSize(this);
             var typeface = new Typeface(TextElement.GetFontFamily(this));
@@ -256,29 +282,58 @@ public sealed class SliderField : Control
             context.DrawRectangle(null, dragging || editing || IsFocused ? FocusPen : HoverPen, outline, radius, radius);
     }
 
-    private void RenderThinTrack(DrawingContext context)
+    public override void Render(DrawingContext context)
     {
-        var middle = Bounds.Height / 2;
-        var span = TrackRight - TrackLeft;
-        double X(double n) => TrackLeft + span * Math.Clamp((n - min) / Math.Max(max - min, double.Epsilon), 0, 1);
-        var x = X(value);
-        var origin = min < 0 && max > 0 ? X(0) : TrackLeft;
-        using var opacity = context.PushOpacity(IsEnabled ? 1 : .45);
-        context.DrawRectangle(Palette.Edge, null, new Rect(TrackLeft, middle - 1, span, 2), 1, 1);
-        context.DrawRectangle(Palette.Foreground, null, new Rect(Math.Min(x, origin), middle - 1, Math.Abs(x - origin), 2), 1, 1);
-        context.DrawEllipse(Palette.Foreground, null, new Point(x, middle), 5, 5);
-        var culture = System.Globalization.CultureInfo.CurrentCulture;
-        var labelText = new FormattedText(Locale.T(label), culture, FlowDirection.LeftToRight, new Typeface(TextElement.GetFontFamily(this)), 11, Palette.Secondary)
+        if (!ShowThinTrack)
         {
-            MaxTextWidth = Math.Max(1, TrackLeft - 8)
-        };
-        context.DrawText(labelText, new Point(0, middle - labelText.Height / 2));
+            RenderFilledField(context);
+            return;
+        }
+        var bounds = new Rect(Bounds.Size);
+        context.DrawRectangle(Brushes.Transparent, null, bounds);
+        var span = TrackRight - TrackLeft;
+        if (span <= 0) return;
+
+        var x = TrackLeft + span * TrackFraction(value);
+        var origin = min < 0 && max > 0 ? TrackLeft + span * TrackFraction(0) : TrackLeft;
+        var rail = new Rect(TrackLeft, TrackCenter - 1, span, 2);
+        var filled = new Rect(Math.Min(x, origin), rail.Y, Math.Abs(x - origin), rail.Height);
+        using var opacity = context.PushOpacity(IsEnabled ? 1 : .45);
+        context.DrawRectangle(Palette.Edge, null, rail, 1, 1);
+        if (trackBrush is { } colors)
+        {
+            using (context.PushOpacity(TrackRestOpacity))
+                context.DrawRectangle(colors, null, rail, 1, 1);
+            if (filled.Width > 0)
+                using (context.PushClip(filled))
+                using (context.PushOpacity(TrackFillOpacity))
+                    context.DrawRectangle(colors, null, rail, 1, 1);
+        }
+        else if (filled.Width > 0)
+            context.DrawRectangle(Palette.Foreground, null, filled, 1, 1);
+        var radius = Stacked ? 3.5 : 4.5;
+        context.DrawEllipse(Palette.Foreground, null, new Point(x, TrackCenter), radius, radius);
+
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var typeface = new Typeface(TextElement.GetFontFamily(this));
+        if (labelIcon == null && !IsResetVisible)
+        {
+            var right = Stacked ? Bounds.Width - ValueWidth : TrackLeft;
+            var caption = new FormattedText(Locale.T(label), culture, FlowDirection.LeftToRight, typeface, 11, Palette.Secondary)
+            {
+                MaxTextWidth = Math.Max(1, right - 10),
+                MaxLineCount = 1,
+                Trimming = TextTrimming.CharacterEllipsis
+            };
+            context.DrawText(caption, new Point(2, TextCenter - caption.Height / 2));
+        }
         if (!editing)
         {
-            var number = new FormattedText(Text + Unit, culture, FlowDirection.LeftToRight, new Typeface("monospace"), 12, Palette.Foreground);
-            context.DrawText(number, new Point(Bounds.Width - number.Width - 2, middle - number.Height / 2));
+            var number = new FormattedText(Text + Unit, culture, FlowDirection.LeftToRight, typeface, 12, Palette.Foreground);
+            context.DrawText(number, new Point(Bounds.Width - number.Width - 2, TextCenter - number.Height / 2));
         }
-        if (IsFocused && !editing) context.DrawRectangle(null, FocusPen, new Rect(Bounds.Size).Deflate(1), 4, 4);
+        if (IsFocused || dragging || hovered)
+            context.DrawRectangle(null, IsFocused || dragging ? FocusPen : HoverPen, bounds.Deflate(1), 4, 4);
     }
 
     protected override void OnPointerEntered(PointerEventArgs e) { base.OnPointerEntered(e); hovered = true; InvalidateVisual(); }
@@ -290,7 +345,7 @@ public sealed class SliderField : Control
     {
         base.OnPointerPressed(e);
         if (editing || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (ThinTrack && e.GetPosition(this).X >= Bounds.Width - NumberWidth) { BeginEdit(); e.Handled = true; return; }
+        if (AbsoluteTrack && e.GetPosition(this).X >= Bounds.Width - ValueWidth) { BeginEdit(); e.Handled = true; return; }
         // Avalonia counts a press soon after another at the same spot as a double-click even when the first one dragged;
         // two quick drags in a row must stay drags, so only a press after a plain click opens the editor.
         if (e.ClickCount >= 2 && !lastPressDragged) { BeginEdit(); e.Handled = true; return; }
@@ -303,11 +358,12 @@ public sealed class SliderField : Control
         pressed = true;
         dragging = false;
         e.Pointer.Capture(this);
-        if (ThinTrack && pressAt.X >= TrackLeft && pressAt.X <= TrackRight)
+        if (AbsoluteTrack && pressAt.X >= TrackLeft && pressAt.X <= TrackRight &&
+            Math.Abs(pressAt.Y - TrackCenter) <= 5 && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
         {
             dragging = true;
             ScrubStateChanged?.Invoke(true);
-            SetFromUser(min + (max - min) * (pressAt.X - TrackLeft) / (TrackRight - TrackLeft));
+            SetFromUser(TrackValue((pressAt.X - TrackLeft) / (TrackRight - TrackLeft)));
             dragStart = value;
         }
         e.Handled = true;
@@ -330,12 +386,12 @@ public sealed class SliderField : Control
             lastX = pressAt.X;
             InvalidateVisual();
         }
-        var logarithmic = Logarithmic && min > 0 && max > min;
-        var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : max - min) / Math.Max(1, ThinTrack ? TrackRight - TrackLeft : Bounds.Width));
+        var logarithmic = UsesLogarithmicTrack && max > min && DragUnitsPerPixel == null;
+        var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : max - min) / Math.Max(1, AbsoluteTrack ? TrackRight - TrackLeft : Bounds.Width));
         var scale = modifiers.HasFlag(KeyModifiers.Alt) ? FineScale : 1;
         dragTravel += (position.X - lastX) * unitsPerPixel * scale;
         lastX = position.X;
-        SetFromUser(logarithmic ? dragStart * Math.Pow(max / min, dragTravel) : dragStart + dragTravel);
+        SetFromUser(logarithmic ? TrackValue(Math.Clamp(TrackFraction(dragStart) + dragTravel, 0, 1)) : dragStart + dragTravel);
         return true;
     }
 
@@ -416,8 +472,9 @@ public sealed class SliderField : Control
     {
         var box = new TextBox
         {
-            IsVisible = false, TextAlignment = TextAlignment.Right, MinHeight = 0, Padding = new Thickness(6, 0), FontSize = 12.5,
-            VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(4)
+            IsVisible = false, TextAlignment = TextAlignment.Right, MinHeight = 0, Padding = new Thickness(ShowThinTrack ? 2 : 6, 0), FontSize = ShowThinTrack ? 12 : 12.5,
+            VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(ShowThinTrack ? 3 : 4),
+            BorderThickness = ShowThinTrack ? new Thickness(0, 0, 0, 1) : new Thickness(1)
         };
         box.KeyDown += OnEditorKeyDown;
         box.LostFocus += (_, _) => { if (editing) CommitEdit(); };
@@ -437,7 +494,7 @@ public sealed class SliderField : Control
     {
         var text = new TextBlock { Text = Locale.T("Reset"), FontSize = 11.5, Foreground = Palette.Secondary, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         // Pressing Reset keeps focus in the editor until the button closes it.
-        var button = new Border { Background = Palette.PanelRaised, CornerRadius = new CornerRadius(3), Child = text, Cursor = new Cursor(StandardCursorType.Hand), Focusable = false };
+        var button = new Border { Background = Palette.PanelRaised, CornerRadius = ShowThinTrack ? Palette.Capsule : new CornerRadius(3), Child = text, Cursor = new Cursor(StandardCursorType.Hand), Focusable = false };
         button.PointerEntered += (_, _) => text.Foreground = Palette.Foreground;
         button.PointerExited += (_, _) => text.Foreground = Palette.Secondary;
         button.PointerPressed += OnResetPressed;
@@ -467,7 +524,7 @@ public sealed class SliderField : Control
         var typed = double.TryParse(editor!.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var parsed)
             || double.TryParse(editor.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out parsed);
         EndEdit();
-        if (typed) SetFromUser(parsed);
+        if (typed && double.IsFinite(parsed)) SetFromUser(parsed);
     }
 
     private void CancelEdit()

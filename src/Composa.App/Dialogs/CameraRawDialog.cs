@@ -352,6 +352,7 @@ public static class CameraRawDialog
         if (wide) Grid.SetColumn(controls, 2); else Grid.SetRow(controls, 2);
         body.Children.Add(controls);
         var dialog = new DialogWindow("Camera Raw Filter", body);
+        dialog.SetValue(Palette.UpdatedControlsProperty, false);
         dialog.Opened += (_, _) => Refresh();
         var accepted = await dialog.Ask(owner);
         timer.Stop();
