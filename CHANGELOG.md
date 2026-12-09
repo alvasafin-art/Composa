@@ -4,6 +4,13 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.36] - 2026-12-09
+
+- Open layer effects, filters, Smart Filters and Camera Raw in Properties with a live preview. Add on-canvas color sampling, clipping and sharpening views, and interactive Levels and Hue/Saturation controls.
+- Add context menus for the canvas, transforms, selections, layers and masks. Keep brush presets in view and offer an explicit formatted-paste command for text.
+- Unify editor controls and refine the text and shape inspectors. Edit text color by HEX and save each rectangle's corner-link setting with the document.
+- Choose separate engines for local ONNX models, MoGe 3 and Marigold in Performance settings. Add support for a separately installed MoGe 3 Vulkan runner and improve CPU inference for quantized Marigold models.
+
 ## [1.3.0-preview.4.studio.17.35] - 2026-12-08
 
 - Fit Smart Mockup artwork to the reconstructed surface, preview while dragging and refine on release. Keep printed artwork within the receiver's diffuse illumination.

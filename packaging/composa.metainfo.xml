@@ -50,6 +50,9 @@
     added along with the CHANGELOG.md section when a release is cut; see RELEASING.md.
   -->
   <releases>
+    <release version="1.3.0-preview.4.studio.17.36" date="2026-12-09" type="development">
+      <description><p>Live filter and Camera Raw properties, canvas and layer context menus, updated object inspectors and selectable local model engines.</p></description>
+    </release>
     <release version="1.3.0-preview.4.studio.17.35" date="2026-12-08" type="development">
       <description><p>Surface-fitted Smart Mockup, independent directional lights, improved depth normals, photographic fog color and larger GLB imports.</p></description>
     </release>
