@@ -8,7 +8,7 @@ public sealed partial class CanvasView
 {
     private Guid? contextLayerId;
 
-    internal bool CanOpenEditorContext => session != null && drag == Drag.None && !spaceDown &&
+    internal bool CanOpenEditorContext => session != null && !FilterWorkspaceActive && drag == Drag.None && !spaceDown &&
         (session.IsEditingText || !session.IsInteracting) && !session.IsPreviewing &&
         session.WarpEdit == null && session.ColorRange == null && !HasCrop && penDraft.Count == 0 &&
         mockup == null && depthDraft == null && cameraPose == null && geometryHarmonize == null && sceneModelDraft == null;

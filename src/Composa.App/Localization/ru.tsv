@@ -2976,11 +2976,9 @@ Select All	Выделить всё
 Duplicate Layer	Дублировать слой
 Duplicate Layers	Дублировать слои
 Delete Selected Layers	Удалить выделенные слои
-Path to selection	Контур в выделение
 Merge Group	Объединить группу
 Merge Layers	Объединить слои
 Move Out of Folder	Вынести из папки
-Transparency	Прозрачность
 Add Black Mask	Добавить чёрную маску
 Enable Mask	Включить маску
 Disable Mask	Отключить маску
@@ -2998,3 +2996,4 @@ Install runtime	Установить движок
 Use Vulkan runner…	Подключить движок Vulkan…
 Could not use the Vulkan runner.	Не удалось подключить движок Vulkan.
 Choose a compatible Vulkan runner in Settings → Performance.	Выберите совместимый движок Vulkan в разделе Настройки → Производительность.
+Palette	Палитра

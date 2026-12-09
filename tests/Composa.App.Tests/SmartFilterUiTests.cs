@@ -41,7 +41,7 @@ public class SmartFilterUiTests
     }
 
     [AvaloniaFact]
-    public void Blending_previews_cancel_accept_and_filter_reordering_are_undoable()
+    public async Task Blending_previews_cancel_accept_and_filter_reordering_are_undoable()
     {
         var window = new MainWindow { Width = 1280, Height = 800 }; window.Show();
         try
@@ -51,17 +51,34 @@ public class SmartFilterUiTests
             var noise = layer.SmartFilters.Single(); session.AddSmartFilter(layer, new() { Kind = FilterKind.GaussianBlur, Radius = 2, ClampEdges = true });
             Dispatcher.UIThread.RunJobs();
             Button BlendingButton() => window.GetVisualDescendants().OfType<Button>().First(b => ToolTip.GetTip(b)?.ToString()?.StartsWith("Smart filter blending:") == true);
-            void Open() { BlendingButton().RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs(); }
-            Open(); var dialog = window.OwnedWindows.Single(); var combo = dialog.GetVisualDescendants().OfType<ComboBox>().Single();
+            Grid Open()
+            {
+                BlendingButton().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                return window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
+            }
+            async Task Finish(Grid panel, string action)
+            {
+                panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, action))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (var i = 0; i < 300 && session.HasPendingEdit; i++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    await Task.Delay(10, TestContext.Current.CancellationToken);
+                }
+                Assert.False(session.HasPendingEdit);
+            }
+            var panel = Open(); var combo = panel.GetVisualDescendants().OfType<ComboBox>().Single();
             combo.SelectedIndex = BlendModeExtensions.Groups.SelectMany(g => g).Where(b => b != BlendMode.PassThrough).ToList().IndexOf(BlendMode.Luminosity);
             Dispatcher.UIThread.RunJobs(); Assert.Equal(BlendMode.Luminosity, layer.SmartFilters[^1].Blend);
-            dialog.Close(false); Dispatcher.UIThread.RunJobs(); layer = session.ActiveLayer!; Assert.Equal(BlendMode.Normal, layer.SmartFilters[^1].Blend);
-            Open(); dialog = window.OwnedWindows.Single(); var field = dialog.GetVisualDescendants().OfType<SliderField>().Single();
-            var at = field.TranslatePoint(new Point(field.Bounds.Width * .9, field.Bounds.Height / 2), dialog)!.Value;
-            var to = at - new Vector(field.Bounds.Width * .65, 0);
-            dialog.MouseDown(at, MouseButton.Left); dialog.MouseMove(to, RawInputModifiers.LeftMouseButton); dialog.MouseUp(to, MouseButton.Left);
+            await Finish(panel, "Cancel"); layer = session.ActiveLayer!; Assert.Equal(BlendMode.Normal, layer.SmartFilters[^1].Blend);
+            panel = Open(); var field = panel.GetVisualDescendants().OfType<SliderField>().Single();
+            field.BeginEdit();
+            Dispatcher.UIThread.RunJobs();
+            field.GetVisualDescendants().OfType<TextBox>().Single().Text = "35";
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs(); Assert.Equal(.35, layer.SmartFilters[^1].Opacity);
-            Assert.True(Screenshots.Save(dialog, "smart-filter-blending")); dialog.Close(true); Dispatcher.UIThread.RunJobs();
+            Assert.True(Screenshots.Save(window, "smart-filter-blending")); await Finish(panel, "Apply");
             Assert.False(session.HasPendingEdit); Assert.Equal("Smart Filter Blending", session.History.UndoName);
             var row = BlendingButton().GetVisualAncestors().OfType<Border>().First(b => b.ContextMenu != null);
             row.ContextMenu!.Items.OfType<MenuItem>().Single(i => i.Header as string == "Move Filter Down").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

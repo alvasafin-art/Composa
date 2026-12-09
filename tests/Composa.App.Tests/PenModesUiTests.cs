@@ -224,6 +224,8 @@ public class PenModesUiTests
             var picking = Prompts.Color(window, "Color", SKColors.Black);
             Dispatcher.UIThread.RunJobs();
             var dialog = window.OwnedWindows.Single();
+            dialog.GetVisualDescendants().OfType<Expander>().Single().IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
             var view = dialog.GetVisualDescendants().OfType<ColorView>().Single();
             view.SelectedIndex = (int)ColorViewTab.Palette;
             Dispatcher.UIThread.RunJobs();
@@ -232,6 +234,7 @@ public class PenModesUiTests
             var selected = view.PaletteColors.First(c => c != view.Color);
             palette.SelectedItem = selected;
             Assert.Equal(selected, view.Color);
+            Assert.Equal(selected.ToSkia(), dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Color);
             dialog.Close(false);
             Dispatcher.UIThread.RunJobs();
             Assert.True(picking.IsCompleted);

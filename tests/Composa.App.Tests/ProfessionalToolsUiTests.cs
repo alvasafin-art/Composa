@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Composa.App.Controls;
@@ -123,20 +124,24 @@ public class ProfessionalToolsUiTests
         Assert.Equal("New Retouch Layer", session.History.UndoName); session.Undo(); Assert.Single(session.Document.Layers); Assert.Same(pixels, session.ActiveLayer!.Pixels); window.Close();
     }
     [AvaloniaFact]
-    public async Task Smart_filter_dialog_previews_and_cancel_restores_the_unfiltered_source()
+    public async Task Smart_filter_properties_preview_and_cancel_restores_the_unfiltered_source()
     {
         var window = new MainWindow { Width = 1280, Height = 800 }; window.Show(); var session = EditorSession.NewCanvas(80, 60, SKColors.Red); window.AddSession(session);
         var source = session.ActiveLayer!.Pixels;
         var method = typeof(MainWindow).GetMethod("SmartFilter", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var edit = (Task)method.Invoke(window, new object?[] { Composa.Filters.FilterKind.GaussianBlur, null, null })!; Dispatcher.UIThread.RunJobs();
-        var dialog = window.OwnedWindows.OfType<DialogWindow>().Single();
-        var radius = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Radius"); radius.Focus(); dialog.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
+        var panel = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
+        var radius = panel.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Radius");
+        radius.Focus(); window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
         var deadline = System.Diagnostics.Stopwatch.StartNew();
         while (session.ActiveLayer.SmartFilters.FirstOrDefault()?.Settings.Radius != radius.Value && deadline.Elapsed < TimeSpan.FromSeconds(10))
         { await Task.Delay(10, TestContext.Current.CancellationToken); Dispatcher.UIThread.RunJobs(); }
         Assert.NotNull(session.ActiveLayer.FilterSource); Assert.Single(session.ActiveLayer.SmartFilters); Assert.NotSame(source, session.ActiveLayer.Pixels);
         Assert.Equal(radius.Value, session.ActiveLayer.SmartFilters.Single().Settings.Radius);
-        Screenshots.Save(dialog, "professional-smart-filter-preview"); dialog.Close(false); await edit;
+        Screenshots.Save(window, "professional-smart-filter-preview");
+        panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Cancel"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await edit;
         Assert.Same(source, session.ActiveLayer!.Pixels); Assert.Null(session.ActiveLayer.FilterSource); Assert.False(session.IsInteracting); window.Close();
     }
     [AvaloniaFact]

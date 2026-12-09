@@ -340,7 +340,8 @@ public sealed partial class MainWindow
             var entry = Ui.SliderField(caption, read(target.Brush), min, max,
                 value => Update(edit(target.Brush, value)));
             entry.Width = panel.Width;
-            entry.ThinTrack = true;
+            entry.SetValue(Palette.UpdatedControlsProperty, true);
+            entry.AbsoluteTrack = true;
             entry.Unit = " " + unit;
             fields.Add((entry, () => read(target.Brush)));
             panel.Children.Add(entry);

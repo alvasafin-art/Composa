@@ -1,10 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using Composa.ColorManagement;
 using Composa.Editing;
 using Composa.Model;
 using SkiaSharp;
@@ -121,7 +123,29 @@ public static class Prompts
         }
         var picker = new Controls.WorkingColorPicker(initial, profile, display, colorMode: model);
         if (preview != null) picker.Changed += preview;
-        return await new DialogWindow(title, picker).Ask(owner) ? picker.Color : null;
+        var palette = new ColorView
+        {
+            Color = profile.ConvertColor(initial, RgbProfile.Srgb).ToAvalonia(),
+            IsColorPaletteVisible = true, IsColorSpectrumVisible = false, IsColorComponentsVisible = false,
+            IsColorPreviewVisible = false, IsHexInputVisible = false, IsAlphaEnabled = false, IsAlphaVisible = false,
+            SelectedIndex = (int)ColorViewTab.Palette
+        };
+        palette.TemplateApplied += (_, e) =>
+        {
+            var tabs = e.NameScope.Find("PART_TabControl") as TabControl;
+            var samples = tabs?.Items.OfType<TabItem>().Select(tab => tab.Content).OfType<ListBox>().FirstOrDefault();
+            if (samples == null) return;
+            samples.ItemTemplate = new FuncDataTemplate<Color>((color, _) =>
+            {
+                var sample = new Controls.ColorSwatch { Background = new SolidColorBrush(RgbProfile.Srgb.ConvertColor(color.ToSkia(), display).ToAvalonia()) };
+                Avalonia.Automation.AutomationProperties.SetName(sample, color.ToString());
+                ToolTip.SetTip(sample, color.ToString());
+                return sample;
+            });
+        };
+        palette.ColorChanged += (_, e) => picker.Set(RgbProfile.Srgb.ConvertColor(e.NewColor.ToSkia(), profile));
+        var paletteSection = new Expander { Header = Locale.T("Palette"), Content = palette };
+        return await new DialogWindow(title, Ui.Column(6, picker, paletteSection)).Ask(owner) ? picker.Color : null;
     }
 
 }

@@ -48,17 +48,18 @@ public class ChannelMixerHighPassUiTests
         var window = new MainWindow { Width = 1280, Height = 860 }; window.Show(); var session = Scene(); window.AddSession(session); var layer = session.ActiveLayer!; var source = layer.Pixels!; var bytes = source.Bytes; var state = session.History.CurrentId;
         try
         {
-            var task = Invoke(window, "SmartFilter", FilterKind.HighPass, null, null); var dialog = window.OwnedWindows.OfType<DialogWindow>().Single(); Dispatcher.UIThread.RunJobs();
-            Assert.Equal(2, Field(dialog, "Radius").Value);
-            Number(dialog, "Radius", "3.5"); Assert.Equal(3.5, Field(dialog, "Radius").Value);
+            var task = Invoke(window, "SmartFilter", FilterKind.HighPass, null, null);
+            var panel = Properties(window);
+            Assert.Equal(2, Field(panel, "Radius").Value);
+            Number(window, panel, "Radius", "3.5"); Assert.Equal(3.5, Field(panel, "Radius").Value);
             await AwaitRadius(layer, 3.5);
             Assert.Equal(state, session.History.CurrentId); Assert.Same(source, layer.FilterSource); Assert.Equal(bytes, source.Bytes);
-            Accept(dialog); await Finish(task); Assert.Equal("Add Smart Filter", session.History.UndoName); var filter = layer.SmartFilters[0];
+            Press(panel, "Apply"); await Finish(task); Assert.Equal("Add Smart Filter", session.History.UndoName); var filter = layer.SmartFilters[0];
             Assert.True(Screenshots.Save(window, "high-pass-rgb16"));
-            task = Invoke(window, "SmartFilter", FilterKind.HighPass, layer, filter); dialog = window.OwnedWindows.OfType<DialogWindow>().Single();
-            Number(dialog, "Radius", "12"); Assert.Equal(12, Field(dialog, "Radius").Value);
+            task = Invoke(window, "SmartFilter", FilterKind.HighPass, layer, filter); panel = Properties(window);
+            Number(window, panel, "Radius", "12"); Assert.Equal(12, Field(panel, "Radius").Value);
             await AwaitRadius(layer, 12);
-            dialog.Close(false); await Finish(task); layer = session.ActiveLayer!; Assert.Equal(3.5, layer.SmartFilters[0].Settings.Radius); Assert.Same(source, layer.FilterSource);
+            Press(panel, "Cancel"); await Finish(task); layer = session.ActiveLayer!; Assert.Equal(3.5, layer.SmartFilters[0].Settings.Radius); Assert.Same(source, layer.FilterSource);
             session.Undo(); Assert.Empty(session.ActiveLayer!.SmartFilters); Assert.Same(source, session.ActiveLayer.Pixels); Assert.Equal(state, session.History.CurrentId);
         }
         finally { session.MarkSaved("high-pass-ui.cmps", session.History.CurrentId); window.Close(); }
@@ -73,10 +74,19 @@ public class ChannelMixerHighPassUiTests
         { canvas.DrawRect(10, 10, 340, 220, paint); paint.Color = SKColors.Gold.WithAlpha(180); for (var x = 35; x < 330; x += 35) canvas.DrawRect(x, 35, 12, 170, paint); }
         document.InsertAboveActive(Layer.Raster("Texture", image)); return new(document);
     }
-    private static SliderField Field(DialogWindow dialog, string label) => dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label);
+    private static Grid Properties(MainWindow window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        return window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
+    }
+    private static void Press(Control panel, string action) => panel.GetVisualDescendants().OfType<Button>()
+        .Single(button => Equals(button.Content, action)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static SliderField Field(Control editor, string label) => editor.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label);
     private static ComboBox Combo(DialogWindow dialog, string name) => dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == name);
     private static void Number(DialogWindow dialog, string label, string value)
-    { var field = Field(dialog, label); field.BeginEdit(); Dispatcher.UIThread.RunJobs(); field.GetVisualDescendants().OfType<TextBox>().Single().Text = value; dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None); Dispatcher.UIThread.RunJobs(); }
+        => Number(dialog, dialog, label, value);
+    private static void Number(Window window, Control editor, string label, string value)
+    { var field = Field(editor, label); field.BeginEdit(); Dispatcher.UIThread.RunJobs(); field.GetVisualDescendants().OfType<TextBox>().Single().Text = value; window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None); Dispatcher.UIThread.RunJobs(); }
     private static Task Invoke(MainWindow window, string name, params object?[] args) => (Task)typeof(MainWindow).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, args)!;
     private static void Accept(DialogWindow dialog) => dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static async Task Tick() { await Task.Delay(60); Dispatcher.UIThread.RunJobs(); }

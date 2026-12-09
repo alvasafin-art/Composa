@@ -5,6 +5,7 @@ using Avalonia.VisualTree;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Composa.Editing;
 using Composa.App.Controls;
@@ -293,7 +294,7 @@ public class TextEditingTests
         PressSwatch("Text color");
         await Pump(() => window.OwnedWindows.Count > 0);
         var dialog = Assert.Single(window.OwnedWindows);
-        dialog.GetVisualDescendants().OfType<ColorView>().First().Color = Avalonia.Media.Color.FromRgb(0x20, 0xC0, 0xFF);
+        dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x20, 0xC0, 0xFF));
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(0xFF20C0FFu, layer.Text!.Color);                    // Previewed live on the canvas.
         Assert.Equal(new SKColor(0xFF, 0xC8, 0x57), session.Foreground);   // The swatch waits for OK.
@@ -306,13 +307,15 @@ public class TextEditingTests
         Assert.Equal("Color!", layer.Text!.Text);
 
         PressSwatch("Foreground color");
-        await Pump(() => window.OwnedWindows.Count > 0);
-        dialog = Assert.Single(window.OwnedWindows);
-        dialog.GetVisualDescendants().OfType<ColorView>().First().Color = Avalonia.Media.Color.FromRgb(0x10, 0x80, 0x30);
+        Grid? Properties() => window.GetVisualDescendants().OfType<Grid>().SingleOrDefault(grid => grid.Name == "FilterWorkspace");
+        await Pump(() => Properties() != null);
+        var panel = Assert.IsType<Grid>(Properties());
+        panel.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x10, 0x80, 0x30));
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(0xFF108030u, layer.Text!.Color);
-        dialog.Close(true);
-        await Pump(() => window.OwnedWindows.Count == 0);
+        panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Apply"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Pump(() => Properties() == null);
         Assert.Equal(0xFF108030u, layer.Text!.Color);
         Assert.Equal(new SKColor(0x10, 0x80, 0x30), session.Foreground);   // OK: the text color is the foreground color.
         Assert.Equal("Color!", layer.Text.Text);
@@ -339,7 +342,7 @@ public class TextEditingTests
         PressSwatch("Text color");
         await Pump(() => window.OwnedWindows.Count > 0);
         var dialog = Assert.Single(window.OwnedWindows);
-        dialog.GetVisualDescendants().OfType<ColorView>().First().Color = Avalonia.Media.Color.FromRgb(0x20, 0xC0, 0xFF);
+        dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x20, 0xC0, 0xFF));
         Dispatcher.UIThread.RunJobs();
         Assert.Equal([new TextColorRun(3, 2, 0xFF20C0FF)], layer.Text!.ColorRuns); // Only the selected letters, previewed live.
         Assert.Equal(0xFFFFC857u, layer.Text.Color);
@@ -351,7 +354,7 @@ public class TextEditingTests
         PressSwatch("Text color");
         await Pump(() => window.OwnedWindows.Count > 0);
         dialog = Assert.Single(window.OwnedWindows);
-        dialog.GetVisualDescendants().OfType<ColorView>().First().Color = Avalonia.Media.Color.FromRgb(0x10, 0x80, 0x30);
+        dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x10, 0x80, 0x30));
         Dispatcher.UIThread.RunJobs();
         dialog.Close(true);
         await Pump(() => window.OwnedWindows.Count == 0);
@@ -463,7 +466,7 @@ public class TextEditingTests
         PressSwatch("Text color");
         await Pump(() => window.OwnedWindows.Count > 0);
         var dialog = Assert.Single(window.OwnedWindows);
-        dialog.GetVisualDescendants().OfType<ColorView>().First().Color = Avalonia.Media.Color.FromRgb(0x20, 0xC0, 0xFF);
+        dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x20, 0xC0, 0xFF));
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(0xFF20C0FFu, layer.Text!.Color);                    // Previewed live on the canvas.
         Assert.False(session.IsEditingText);
@@ -475,9 +478,9 @@ public class TextEditingTests
         PressSwatch("Text color");
         await Pump(() => window.OwnedWindows.Count > 0);
         dialog = Assert.Single(window.OwnedWindows);
-        dialog.GetVisualDescendants().OfType<ColorView>().First().Color = Avalonia.Media.Color.FromRgb(0x10, 0x80, 0x30);
+        dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x10, 0x80, 0x30));
         Dispatcher.UIThread.RunJobs();
-        dialog.GetVisualDescendants().OfType<ColorView>().First().Color = Avalonia.Media.Color.FromRgb(0x10, 0x80, 0x40);
+        dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x10, 0x80, 0x40));
         Dispatcher.UIThread.RunJobs();
         dialog.Close(true);
         await Pump(() => window.OwnedWindows.Count == 0);
