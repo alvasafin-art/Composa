@@ -57,7 +57,7 @@ internal static class PaintLayout
         }
         void Apply(SKColor value)
         {
-            var next = (uint)value | 0xFF000000;
+            var next = ((uint)value & 0x00FFFFFF) | (initial & 0xFF000000);
             if (next == color) return;
             color = next;
             changed(color);

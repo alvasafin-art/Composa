@@ -46,7 +46,7 @@ internal sealed class CameraRawGradeControls : StackPanel
             AutomationProperties.SetName(disk, name);
             Locale.Tip(disk, "Drag to set hue and saturation. Double-click to reset this wheel.");
             var luminance = PanelParameter.Create("", values[index].Luminance, -100, 100,
-                value => Set(values[index] with { Luminance = value }), width - 4, labelWidth: 0, reset: 0);
+                value => Set(values[index] with { Luminance = value }), width - 4, labelWidth: 0, reset: 0, legacy: true);
             luminance.HorizontalAlignment = HorizontalAlignment.Center;
             var luminanceName = Locale.T("Brightness added by this wheel.");
             AutomationProperties.SetName(luminance, luminanceName);

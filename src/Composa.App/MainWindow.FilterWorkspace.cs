@@ -101,15 +101,15 @@ public sealed partial class MainWindow
             PanelParameter.Choice("Shape", "Linear", "Radial", blur.Radial, v => Update(blur with { Radial = v })),
             PanelParameter.Create("From", blur.From, 0, 250, v => Update(blur with { From = v }), 332, step: .1, format: "0.0", unit: " px", reset: 0),
             PanelParameter.Create("To", blur.To, 0, 250, v => Update(blur with { To = v }), 332, step: .1, format: "0.0", unit: " px", reset: 20),
-            Ui.Check("Invert", blur.Invert, v => Update(blur with { Invert = v })),
-            Ui.Check("Preview", true, on =>
+            Ui.Switch("Invert", blur.Invert, v => Update(blur with { Invert = v })),
+            Ui.Switch("Preview", true, on =>
             {
                 showPreview = on;
                 timer.Stop();
                 if (on) timer.Start(); else showOriginal();
             }));
         var panel = new DialogWindow("Progressive Blur", rows);
-        panel.UseToolPanel(380, 24);
+        panel.UseToolPanel(380, 24, modernControls: true);
         try
         {
             timer.Start();
@@ -149,7 +149,7 @@ public sealed partial class MainWindow
         }
         var rows = Ui.Column(8);
         AdjustmentDialogs.AddRgbSplitControls(rows, split, () => split, Update, compact: true);
-        rows.Children.Add(Ui.Check("Preview", true, on =>
+        rows.Children.Add(Ui.Switch("Preview", true, on =>
         {
             showPreview = on;
             timer.Stop();
@@ -176,7 +176,7 @@ public sealed partial class MainWindow
         };
         bool accepted;
         var panel = new DialogWindow("RGB Split", rows);
-        panel.UseToolPanel(380, 24);
+        panel.UseToolPanel(380, 24, modernControls: true);
         try
         {
             timer.Start();
@@ -228,7 +228,7 @@ public sealed partial class MainWindow
         Grid.SetRow(content, 1);
         panel.Children.Add(content);
         var cancel = Ui.TextButton("Cancel", () => Finish(false));
-        var accept = Ui.TextButton(cameraRaw ? "OK" : "Apply", () => Finish(true), accent: cameraRaw);
+        var accept = Ui.TextButton(cameraRaw ? "OK" : "Apply", () => Finish(true), accent: true);
         Control footer;
         if (cameraRaw)
         {
@@ -240,9 +240,11 @@ public sealed partial class MainWindow
         }
         else
         {
-            footer = Ui.Row(8, cancel, accept);
-            footer.Margin = new Thickness(10);
-            footer.HorizontalAlignment = HorizontalAlignment.Right;
+            cancel.Classes.Add("dialog-secondary");
+            var buttons = Ui.Row(8, cancel, accept);
+            buttons.HorizontalAlignment = HorizontalAlignment.Right;
+            footer = Ui.Column(10, Ui.Separator(vertical: false), buttons);
+            footer.Margin = new Thickness(16, 0, 16, 14);
         }
         Grid.SetRow(footer, 2);
         panel.Children.Add(footer);

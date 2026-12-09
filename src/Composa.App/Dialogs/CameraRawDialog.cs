@@ -326,7 +326,7 @@ public static class CameraRawDialog
             {
                 var field = docked
                     ? PanelParameter.Create(label, get(current), min, max, v => Update(set(current, v)), fieldWidth,
-                        labelWidth: LabelWidth, step: step, format: format, track: track, reset: get(defaults))
+                        labelWidth: LabelWidth, step: step, format: format, track: track, reset: get(defaults), legacy: true)
                     : Ui.SliderField(label, get(current), min, max, v => Update(set(current, v)), step, format, FieldWidth, track, get(defaults));
                 // The field's own tip explains its gestures; what the slider adjusts goes above that.
                 if (tip != null) Locale.Tip(field, tip);

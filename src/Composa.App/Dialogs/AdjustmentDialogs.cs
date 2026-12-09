@@ -329,7 +329,7 @@ public static partial class AdjustmentDialogs
         bool previewEnabled = true;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(useDraft ? 180 : 40) };
         timer.Tick += (_, _) => { timer.Stop(); changed(current); };
-        var panel = new StackPanel { Spacing = 8 };
+        var panel = new StackPanel { Spacing = 8, Width = PanelParameter.Width };
         FilterDraftPreview? draft = null;
         Avalonia.Media.Imaging.Bitmap? thumbnail = null;
         Image? sample = null;
@@ -357,15 +357,13 @@ public static partial class AdjustmentDialogs
         // A filter opens with its defaults, so Reset puts a slider back to the value it opened with.
         void Slider(string label, double value, double min, double max, Func<double, FilterSettings> apply, double step = 1,
             string format = "0", double? reset = null, string unit = "", bool logarithmic = false) =>
-            panel.Children.Add(showFloating != null
-                ? PanelParameter.Create(label, value, min, max, v => Update(apply(v)), 332, 92, step, format, unit,
-                    reset: reset ?? value, logarithmic: logarithmic)
-                : Ui.SliderField(label, value, min, max, v => Update(apply(v)), step, format, FieldWidth, reset: reset ?? value));
+            panel.Children.Add(PanelParameter.Create(label, value, min, max, v => Update(apply(v)), step: step,
+                format: format, unit: unit, reset: reset ?? value, logarithmic: logarithmic));
         switch (initial.Kind)
         {
             case FilterKind.GaussianBlur:
                 Slider("Radius", initial.Radius, 0.1, 250, v => current with { Radius = v }, 0.1, "0.#", unit: " px", logarithmic: true);
-                panel.Children.Add(Ui.Check("Preserve Transparency", initial.PreserveTransparency, v => Update(current with { PreserveTransparency = v })));
+                panel.Children.Add(Ui.Switch("Preserve Transparency", initial.PreserveTransparency, v => Update(current with { PreserveTransparency = v })));
                 break;
             case FilterKind.MotionBlur:
                 var angle = Math.IEEERemainder(initial.Angle, 180);
@@ -379,69 +377,49 @@ public static partial class AdjustmentDialogs
                 Slider("Radius", initial.Radius, 0.1, 20, v => current with { Radius = v }, 0.1, "0.#", unit: " px", logarithmic: true);
                 break;
             case FilterKind.HighPass:
-                Slider("Radius", initial.Radius, .1, 250, v => current with { Radius = v }, .1, "0.0", reset: 2);
-                var highPassHint = Ui.Label(Locale.T("Neutral gray carries no detail. Use Overlay or Soft Light for sharpening."), Palette.Secondary); highPassHint.TextWrapping = TextWrapping.Wrap; highPassHint.Width = FieldWidth;
+                Slider("Radius", initial.Radius, .1, 250, v => current with { Radius = v }, .1, "0.0", reset: 2, unit: " px");
+                var highPassHint = Ui.Label(Locale.T("Neutral gray carries no detail. Use Overlay or Soft Light for sharpening."), Palette.Secondary); highPassHint.TextWrapping = TextWrapping.Wrap;
                 panel.Children.Add(highPassHint);
                 break;
             case FilterKind.AddNoise:
                 Slider("Amount", initial.Amount, allowNeutralNoise ? 0 : AddNoiseAdjustment.MinAmount, AddNoiseAdjustment.MaxAmount,
                     v => current with { Amount = v }, 0.1, "0.#", unit: "%", logarithmic: true);
-                panel.Children.Add(showFloating != null
-                    ? PanelParameter.Choice("Distribution", "Uniform", "Gaussian", initial.Gaussian, gaussian => Update(current with { Gaussian = gaussian }))
-                    : Ui.Row(10, Ui.Label(Locale.T("Distribution"), Palette.Secondary),
-                        Ui.Combo(NoiseDistributions, initial.Gaussian ? "Gaussian" : "Uniform", Locale.T, d => Update(current with { Gaussian = d == "Gaussian" }), 120)));
-                panel.Children.Add(Ui.Check("Monochromatic", initial.Monochrome, v => Update(current with { Monochrome = v })));
+                panel.Children.Add(PanelParameter.Choice("Distribution", "Uniform", "Gaussian", initial.Gaussian, gaussian => Update(current with { Gaussian = gaussian })));
+                panel.Children.Add(Ui.Switch("Monochromatic", initial.Monochrome, v => Update(current with { Monochrome = v })));
                 break;
             case FilterKind.ReduceNoise:
                 Slider("Strength", initial.ReduceNoise.NoiseLuminance, 0, 100,
-                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseLuminance = v } });
+                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseLuminance = v } }, unit: "%");
                 Slider("Preserve Details", initial.ReduceNoise.NoiseLuminanceDetail, 0, 100,
-                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseLuminanceDetail = v } });
+                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseLuminanceDetail = v } }, unit: "%");
                 Slider("Color Noise", initial.ReduceNoise.NoiseColor, 0, 100,
-                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseColor = v } });
+                    v => current with { ReduceNoise = current.ReduceNoise with { NoiseColor = v } }, unit: "%");
                 break;
             case FilterKind.ProgressiveBlur:
-                Slider("From", initial.ProgressiveBlur.From, 0, 250, v => current with { ProgressiveBlur = current.ProgressiveBlur with { From = v } }, .1, "0.0");
-                Slider("To", initial.ProgressiveBlur.To, 0, 250, v => current with { ProgressiveBlur = current.ProgressiveBlur with { To = v } }, .1, "0.0");
-                panel.Children.Add(Ui.Check("Radial", initial.ProgressiveBlur.Radial, v => Update(current with { ProgressiveBlur = current.ProgressiveBlur with { Radial = v } })));
-                panel.Children.Add(Ui.Check("Invert", initial.ProgressiveBlur.Invert, v => Update(current with { ProgressiveBlur = current.ProgressiveBlur with { Invert = v } })));
+                Slider("From", initial.ProgressiveBlur.From, 0, 250, v => current with { ProgressiveBlur = current.ProgressiveBlur with { From = v } }, .1, "0.0", unit: " px");
+                Slider("To", initial.ProgressiveBlur.To, 0, 250, v => current with { ProgressiveBlur = current.ProgressiveBlur with { To = v } }, .1, "0.0", unit: " px");
+                panel.Children.Add(PanelParameter.Choice("Shape", "Linear", "Radial", initial.ProgressiveBlur.Radial,
+                    v => Update(current with { ProgressiveBlur = current.ProgressiveBlur with { Radial = v } })));
+                panel.Children.Add(Ui.Switch("Invert", initial.ProgressiveBlur.Invert, v => Update(current with { ProgressiveBlur = current.ProgressiveBlur with { Invert = v } })));
                 break;
             case FilterKind.Dither:
             case FilterKind.Scanlines:
-                AddScreenControls(owner, panel, initial, () => current, Update, compact: showFloating != null);
+                AddScreenControls(owner, panel, initial, () => current, Update);
                 break;
             case FilterKind.RgbSplit:
                 AddRgbSplitControls(panel, initial.RgbSplit, () => current.RgbSplit, value => Update(current with { RgbSplit = value }));
                 break;
             case FilterKind.LensEffects:
-                AddLensControls(panel, () => current.Lens, value => Update(current with { Lens = value }), compact: showFloating != null);
+                AddLensControls(panel, () => current.Lens, value => Update(current with { Lens = value }));
                 break;
             case FilterKind.Vignette:
-                var swatch = new Controls.ColorSwatch { Width = 44, Height = 24, CornerRadius = new CornerRadius(3), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
-                void PaintSwatch() => swatch.Background = new SolidColorBrush(new SKColor(current.VignetteColor).ToDisplay(Ui.WorkingProfile(owner), Ui.DisplayProfile(owner)));
-                PaintSwatch();
-                Locale.Tip(swatch, "Choose the vignette color");
-                swatch.PointerPressed += async (_, _) =>
-                {
-                    var originalColor = new SKColor(current.VignetteColor);
-                    void Preview(SKColor color)
-                    {
-                        var opaque = (uint)color | 0xFF000000;
-                        if (opaque == current.VignetteColor) return;
-                        Update(current with { VignetteColor = opaque });
-                        PaintSwatch();
-                    }
-                    var window = (Window)TopLevel.GetTopLevel(swatch)!;
-                    Preview(await Prompts.Color(window, "Vignette Color", originalColor, Preview) ?? originalColor);
-                };
-                var colorLabel = Ui.Label(Locale.T("Color"), Palette.Secondary);
-                colorLabel.Width = 90;
-                panel.Children.Add(Ui.Row(8, colorLabel, swatch));
-                Slider("Amount", initial.VignetteAmount, 0, 100, v => current with { VignetteAmount = v });
-                Slider("Midpoint", initial.VignetteMidpoint, 0, 100, v => current with { VignetteMidpoint = v });
-                Slider("Roundness", initial.VignetteRoundness, -100, 100, v => current with { VignetteRoundness = v });
-                Slider("Feather", initial.VignetteFeather, 0, 100, v => current with { VignetteFeather = v });
-                Slider("Highlights", initial.VignetteHighlights, 0, 100, v => current with { VignetteHighlights = v });
+                panel.Children.Add(PanelParameter.Labeled("Color", Controls.PaintLayout.InlineColor(owner, Ui.WorkingProfile(owner),
+                    "VignetteColorHex", "Vignette Color", current.VignetteColor, v => Update(current with { VignetteColor = v }))));
+                Slider("Amount", initial.VignetteAmount, 0, 100, v => current with { VignetteAmount = v }, unit: "%");
+                Slider("Midpoint", initial.VignetteMidpoint, 0, 100, v => current with { VignetteMidpoint = v }, unit: "%");
+                Slider("Roundness", initial.VignetteRoundness, -100, 100, v => current with { VignetteRoundness = v }, unit: "%");
+                Slider("Feather", initial.VignetteFeather, 0, 100, v => current with { VignetteFeather = v }, unit: "%");
+                Slider("Highlights", initial.VignetteHighlights, 0, 100, v => current with { VignetteHighlights = v }, unit: "%");
                 panel.Children.Add(new TextBlock
                 {
                     Text = Locale.T("Blends the color into the edges while keeping the center. On an empty layer it paints across the whole canvas."),
@@ -449,15 +427,15 @@ public static partial class AdjustmentDialogs
                 });
                 break;
             case FilterKind.BloomGlow:
-                Slider("Amount", initial.BloomAmount, 0, 100, v => current with { BloomAmount = v });
-                Slider("Radius", initial.BloomRadius, 1, 150, v => current with { BloomRadius = v });
+                Slider("Amount", initial.BloomAmount, 0, 100, v => current with { BloomAmount = v }, unit: "%");
+                Slider("Radius", initial.BloomRadius, 1, 150, v => current with { BloomRadius = v }, unit: " px");
                 break;
             case FilterKind.TonalContrast:
                 Slider("Amount", initial.TonalAmount, 0, 100, v => current with { TonalAmount = v });
                 Slider("Shadows", initial.TonalShadows, -100, 100, v => current with { TonalShadows = v });
                 Slider("Midtones", initial.TonalMidtones, -100, 100, v => current with { TonalMidtones = v });
                 Slider("Highlights", initial.TonalHighlights, -100, 100, v => current with { TonalHighlights = v });
-                Slider("Radius", initial.TonalRadius, 1, 100, v => current with { TonalRadius = v });
+                Slider("Radius", initial.TonalRadius, 1, 100, v => current with { TonalRadius = v }, unit: " px");
                 break;
             case FilterKind.LensCorrection:
                 Slider("Remove Distortion", initial.Distortion, -100, 100, v => current with { Distortion = v });
@@ -470,8 +448,8 @@ public static partial class AdjustmentDialogs
                 });
                 break;
             case FilterKind.Painterly:
-                panel.Children.Add(Ui.Row(10, Ui.Label(Locale.T("Style"), Palette.Secondary),
-                    Ui.Combo(Enum.GetValues<PainterlyStyle>(), initial.Painterly.Style, PainterlySettings.DisplayName, v => Update(current with { Painterly = current.Painterly with { Style = v } }), 140)));
+                panel.Children.Add(PanelParameter.Labeled("Style",
+                    Ui.Combo(Enum.GetValues<PainterlyStyle>(), initial.Painterly.Style, PainterlySettings.DisplayName, v => Update(current with { Painterly = current.Painterly with { Style = v } }), double.NaN)));
                 Slider("Brush Size", initial.Painterly.BrushSize, 0, 200, v => current with { Painterly = current.Painterly with { BrushSize = v } });
                 Slider("Passes", initial.Painterly.Passes, 1, 4, v => current with { Painterly = current.Painterly with { Passes = (int)Math.Round(v) } });
                 Slider("Detail", initial.Painterly.Detail, 0, 100, v => current with { Painterly = current.Painterly with { Detail = v } });
@@ -491,20 +469,24 @@ public static partial class AdjustmentDialogs
                 break;
         }
         if (showFloating != null)
-            panel.Children.Add(Ui.Check("Preview", true, enabled =>
+        {
+            var previewToggle = Ui.Switch("Preview", true, enabled =>
             {
                 previewEnabled = enabled;
                 timer.Stop();
                 if (enabled) changed(current);
                 else showOriginal?.Invoke();
-            }));
+            });
+            previewToggle.Margin = new Thickness(0, 5, 0, 0);
+            panel.Children.Add(previewToggle);
+        }
         var dialog = new DialogWindow(FilterSettings.DisplayName(initial.Kind), new ScrollViewer
         {
-            Content = panel, MaxHeight = Math.Max(180, owner.Bounds.Height - 140)
+            Content = panel, MaxHeight = Math.Max(180, owner.Bounds.Height - 140),
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
         });
-        dialog.SetValue(Palette.UpdatedControlsProperty, false);
         dialog.Opened += (_, _) => { if (useDraft) Update(current); else changed(current); };
-        if (showFloating != null) dialog.UseToolPanel(380, 24);
+        if (showFloating != null) dialog.UseToolPanel(380, 24, modernControls: true);
         var accepted = await (showFloating == null ? dialog.Ask(owner) : showFloating(dialog));
         timer.Stop();
         changing?.Invoke();

@@ -541,15 +541,22 @@ public sealed partial class LayersPanel : UserControl
     private Control BuildSmartFilterRow(Layer layer, SmartFilter filter, int depth)
     {
         var current = session!;
-        var toggle = Ui.Check("", filter.Enabled, enabled => current.ChangeSmartFilter(layer, filter.Id, enabled: enabled));
-        var edit = Ui.TextButton(FilterSettings.DisplayName(filter.Settings.Kind) + "…", () => EditSmartFilterRequested?.Invoke(layer, filter));
-        edit.MaxWidth = 130;
+        var toggle = Ui.Switch("", filter.Enabled, enabled => current.ChangeSmartFilter(layer, filter.Id, enabled: enabled));
+        Locale.Tip(toggle, "Smart Filters");
+        var title = FilterSettings.DisplayName(filter.Settings.Kind) + "…";
+        var edit = Ui.TextButton(title, () => EditSmartFilterRequested?.Invoke(layer, filter));
+        edit.MinWidth = 0;
+        edit.Padding = new Thickness(8, 0);
+        var caption = Ui.Label(Locale.T(title));
+        caption.TextTrimming = TextTrimming.CharacterEllipsis;
+        edit.Content = caption;
         Locale.Tip(edit, FilterSettings.DisplayName(filter.Settings.Kind));
         var blending = Ui.TextButton($"{filter.Opacity:P0}", () => EditSmartFilterBlendingRequested?.Invoke(layer, filter));
+        blending.MinWidth = 0;
+        blending.Padding = new Thickness(8, 0);
         Locale.Tip(blending, $"Smart filter blending: {filter.Blend.DisplayName()}, {filter.Opacity:P0}");
         var delete = Ui.IconButton(Icons.Trash, "Delete smart filter", () => current.ChangeSmartFilter(layer, filter.Id, remove: true));
-        var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = Ui.Row(5, toggle, edit, blending, delete) };
-        row.SetValue(Palette.UpdatedControlsProperty, false);
+        var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = PaintLayout.Columns("Auto,*,Auto,Auto", 5, toggle, edit, blending, delete) };
         var menu = new ContextMenu();
         void Add(string name, Action action, bool enabled = true)
         {

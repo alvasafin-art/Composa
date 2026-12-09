@@ -44,7 +44,7 @@ public sealed class InteractiveFilterUiTests
 
             var (blur, blurEditor) = await OpenFilter(window, FilterKind.GaussianBlur, smart: false);
             Assert.DoesNotContain(blurEditor.GetVisualDescendants().OfType<Image>(), image => image.Name == "FilterLayerPreview");
-            var preview = blurEditor.GetVisualDescendants().OfType<CheckBox>().Single(checkbox => Equals(checkbox.Content, "Preview"));
+            var preview = blurEditor.GetVisualDescendants().OfType<EditorSwitch>().Single(toggle => Equals(toggle.Content, "Preview"));
             Assert.True(preview.IsChecked);
             await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
             SaveFloating(window, (DialogWindow)blurEditor, "filter-panels-gaussian");

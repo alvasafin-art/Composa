@@ -21,11 +21,10 @@ public sealed partial class MainWindow
         var rows = new StackPanel { Spacing = 12 };
         rows.Children.Add(Ui.Label(FilterSettings.DisplayName(filter.Settings.Kind), Palette.Secondary));
         rows.Children.Add(Ui.Combo(BlendModeExtensions.Groups.SelectMany(g => g).Where(b => b != BlendMode.PassThrough).ToArray(), filter.Blend, b => b.DisplayName(), b => { edited = edited with { Blend = b }; Preview(); }, 330));
-        rows.Children.Add(Ui.SliderField("Opacity", filter.Opacity * 100, 0, 100, v => { edited = edited with { Opacity = v / 100 }; Preview(); }, 1, "0", 330, reset: 100));
+        rows.Children.Add(PanelParameter.Create("Opacity", filter.Opacity * 100, 0, 100, v => { edited = edited with { Opacity = v / 100 }; Preview(); }, unit: "%", reset: 100));
         try
         {
             var dialog = new DialogWindow("Smart Filter Blending", rows);
-            dialog.SetValue(Palette.UpdatedControlsProperty, false);
             if (await dialog.Ask(this) && edited != filter) { Preview(); target.Commit(); }
             else target.Cancel();
         }

@@ -98,13 +98,16 @@ public static class EffectsDialog
             case LayerEffectKind.GradientOverlay:
                 var gradient = effects.GradientOverlay!;
                 rows.Children.Add(new Controls.GradientEditor(owner, gradient.Ramp ?? GradientRamp.Between(gradient.StartColor, gradient.EndColor),
-                    ramp => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Ramp = ramp } })));
+                    ramp => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Ramp = ramp } }),
+                    reverse: gradient.Reverse, reverseChanged: v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Reverse = v } }))
+                {
+                    Margin = new Thickness(0, 0, 0, 12)
+                });
                 rows.Children.Add(Choice("Style", "Linear", "Radial", gradient.Radial,
                     radial => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Radial = radial } })));
                 rows.Children.Add(Slider("Opacity", gradient.Opacity * 100, 0, 100, v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Opacity = v / 100 } })));
                 rows.Children.Add(Angle(gradient.Angle, v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Angle = v } })));
                 rows.Children.Add(Slider("Scale", gradient.Scale, 1, 1000, v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Scale = v } })));
-                rows.Children.Add(Ui.Switch("Reverse", gradient.Reverse, v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Reverse = v } })));
                 break;
             case LayerEffectKind.OuterGlow:
                 var glow = effects.OuterGlow!;

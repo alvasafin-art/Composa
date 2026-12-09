@@ -1,22 +1,21 @@
 using Avalonia.Controls;
-using Avalonia.Media;
-using Composa.ColorManagement;
+using Avalonia;
+using Composa.App.Controls;
 using Composa.Filters;
-using SkiaSharp;
 
 namespace Composa.App.Dialogs;
 
 public static partial class AdjustmentDialogs
 {
-    private static void AddLensControls(StackPanel panel, Func<LensEffectSettings> get, Action<LensEffectSettings> set, bool compact)
+    private static void AddLensControls(StackPanel panel, Func<LensEffectSettings> get, Action<LensEffectSettings> set)
     {
         var fields = new StackPanel { Spacing = 8 };
-        panel.Children.Add(Ui.Row(8, Ui.Label(Locale.T("Style")), Ui.Combo(Enum.GetValues<LensEffect>(), get().Effect,
+        panel.Children.Add(PanelParameter.Labeled("Style", Ui.Combo(Enum.GetValues<LensEffect>(), get().Effect,
             e => e == LensEffect.AnamorphicFlare ? "Anamorphic Flare" : e.ToString(), v =>
             {
                 set(get() with { Effect = v });
                 Rebuild();
-            }, 175)));
+            }, double.NaN)));
         panel.Children.Add(fields);
         Rebuild();
         void Rebuild()
@@ -26,11 +25,8 @@ public static partial class AdjustmentDialogs
             var defaults = new LensEffectSettings();
             void Field(string label, double value, double min, double max, double reset,
                 Func<LensEffectSettings, double, LensEffectSettings> update, double step = 1) =>
-                fields.Children.Add(compact
-                    ? PanelParameter.Create(label, value, min, max, v => set(update(get(), v)), 332, 92, step,
-                        step < 1 ? "0.0" : "0", label == "Angle" ? "°" : "", reset: reset)
-                    : Ui.SliderField(label, value, min, max, v => set(update(get(), v)), step,
-                    step < 1 ? "0.0" : "0", 320, reset: reset));
+                fields.Children.Add(PanelParameter.Create(label, value, min, max, v => set(update(get(), v)), step: step,
+                    format: step < 1 ? "0.0" : "0", unit: label == "Angle" ? "°" : "", reset: reset));
             switch (s.Effect)
             {
                 case LensEffect.AnamorphicFlare:
@@ -44,8 +40,8 @@ public static partial class AdjustmentDialogs
                     Field("Length", s.StarLength, 2, 40, defaults.StarLength, (g, v) => g with { StarLength = v });
                     Field("Threshold", s.Threshold, 50, 100, defaults.Threshold, (g, v) => g with { Threshold = v });
                     Field("Angle", s.StarAngle, -180, 180, defaults.StarAngle, (g, v) => g with { StarAngle = v });
-                    fields.Children.Add(Ui.Row(8, Ui.Label(Locale.T("Points")), Ui.Combo(new[] { 4, 6, 8, 12, 14 }, s.StarPoints,
-                        v => v.ToString(), v => set(get() with { StarPoints = v }), 110)));
+                    fields.Children.Add(PanelParameter.Labeled("Points", Ui.Combo(new[] { 4, 6, 8, 12, 14 }, s.StarPoints,
+                        v => v.ToString(), v => set(get() with { StarPoints = v }), double.NaN)));
                     break;
                 case LensEffect.Mist:
                     Field("Strength", s.MistStrength, 0, 100, defaults.MistStrength, (g, v) => g with { MistStrength = v });
@@ -58,14 +54,14 @@ public static partial class AdjustmentDialogs
                     Field("Angle", s.PrismAngle, -180, 180, defaults.PrismAngle, (g, v) => g with { PrismAngle = v });
                     Field("Blur", s.PrismBlur, 0, 100, defaults.PrismBlur, (g, v) => g with { PrismBlur = v });
                     Field("Fringe", s.PrismFringe, 0, 100, defaults.PrismFringe, (g, v) => g with { PrismFringe = v });
-                    fields.Children.Add(Ui.Check("Both Ways", s.PrismBothWays, v => set(get() with { PrismBothWays = v })));
+                    fields.Children.Add(Ui.Switch("Both Ways", s.PrismBothWays, v => set(get() with { PrismBothWays = v })));
                     break;
                 case LensEffect.Bokeh:
                     Field("Size", s.BokehRadius, .5, 6, defaults.BokehRadius, (g, v) => g with { BokehRadius = v }, .1);
                     Field("Brightness", s.BokehBrightness, 0, 100, defaults.BokehBrightness, (g, v) => g with { BokehBrightness = v });
                     Field("Ring", s.BokehRing, 0, 100, defaults.BokehRing, (g, v) => g with { BokehRing = v });
-                    fields.Children.Add(Ui.Row(8, Ui.Label(Locale.T("Shape")), Ui.Combo(Enum.GetValues<BokehShape>(), s.BokehShape,
-                        v => v == BokehShape.CatsEye ? "Cat's Eye" : v.ToString(), v => set(get() with { BokehShape = v }), 135)));
+                    fields.Children.Add(PanelParameter.Labeled("Shape", Ui.Combo(Enum.GetValues<BokehShape>(), s.BokehShape,
+                        v => v == BokehShape.CatsEye ? "Cat's Eye" : v.ToString(), v => set(get() with { BokehShape = v }), double.NaN)));
                     break;
             }
         }
@@ -74,8 +70,7 @@ public static partial class AdjustmentDialogs
     internal static void AddRgbSplitControls(StackPanel panel, RgbSplitSettings initial, Func<RgbSplitSettings> get, Action<RgbSplitSettings> set, bool compact = false)
     {
         Control Field(string label, double value, double min, double max, double reset, string unit, Action<double> changed) =>
-            compact ? PanelParameter.Create(label, value, min, max, changed, 332, 92, unit: unit, reset: reset)
-                : Ui.SliderField(label, value, min, max, changed, width: 320, reset: reset);
+            PanelParameter.Create(label, value, min, max, changed, unit: unit, reset: reset);
         var hint = Ui.Label(Locale.T("Click or drag on the canvas to move the center"), Palette.Secondary);
         var angle = Field("Angle", initial.Angle, -180, 180, 0, "°", v => set(get() with { Angle = v }));
         void SetShape(bool radial)
@@ -86,44 +81,41 @@ public static partial class AdjustmentDialogs
         }
         hint.IsVisible = compact && initial.Radial;
         angle.IsVisible = !compact || !initial.Radial;
-        panel.Children.Add(compact ? PanelParameter.Choice("Shape", "Linear", "Radial", initial.Radial, SetShape)
-            : Ui.Check("Radial", initial.Radial, SetShape));
+        panel.Children.Add(PanelParameter.Choice("Shape", "Linear", "Radial", initial.Radial, SetShape));
         panel.Children.Add(hint);
         panel.Children.Add(Field("Distance", initial.Distance, 0, 200, 10, " px", v => set(get() with { Distance = v })));
         panel.Children.Add(Field("Blur", initial.Blur, 0, 400, 0, " px", v => set(get() with { Blur = v })));
         panel.Children.Add(angle);
     }
 
-    private static void AddScreenControls(Window owner, StackPanel panel, FilterSettings start, Func<FilterSettings> get, Action<FilterSettings> set, bool compact)
+    private static void AddScreenControls(Window owner, StackPanel panel, FilterSettings start, Func<FilterSettings> get, Action<FilterSettings> set)
     {
         var dither = start.Kind == FilterKind.Dither;
         void D(Func<DitherSettings, DitherSettings> change) => set(get() with { Dither = change(get().Dither) });
         void S(Func<ScanlinesSettings, ScanlinesSettings> change) => set(get() with { Scanlines = change(get().Scanlines) });
         Controls.SliderField Field(string label, double value, double min, double max, Action<double> change, string unit = "")
         {
-            var field = compact ? PanelParameter.Create(label, value, min, max, change, 332, 92, unit: unit, reset: value)
-                : Ui.SliderField(label, value, min, max, change, width: 320, reset: value);
+            var field = PanelParameter.Create(label, value, min, max, change, unit: unit, reset: value);
             panel.Children.Add(field);
             return field;
         }
-        var ditherShape = Ui.Combo(new[] { "Square", "Dot" }, start.Dither.DotPixels ? "Dot" : "Square", Locale.T,
-            v => D(s => s with { DotPixels = v == "Dot" }), 108);
-        var pixelShape = Ui.Row(8, Ui.Label(Locale.T("Pixel Shape")), ditherShape);
-        var marks = Ui.Check("Light on Dark", start.Dither.LightOnDark, v => D(s => s with { LightOnDark = v }));
+        var pixelShape = PanelParameter.Choice("Pixel Shape", "Square", "Dot", start.Dither.DotPixels,
+            v => D(s => s with { DotPixels = v }));
+        var marks = Ui.Switch("Light on Dark", start.Dither.LightOnDark, v => D(s => s with { LightOnDark = v }));
         if (dither)
         {
             var d = start.Dither;
             string[] styles = ["Atkinson (Classic Mac)", "Floyd–Steinberg", "Bayer 2 × 2", "Bayer 4 × 4", "Bayer 8 × 8",
                 "Halftone Dots", "Halftone Lines", "Halftone Diamonds", "Mac Patterns", "ASCII"];
-            var style = Ui.Combo(Enum.GetValues<DitherStyle>(), d.Style, v => styles[(int)v], v => D(s => s with { Style = v }), 190);
-            panel.Children.Add(Ui.Row(8, Ui.Label(Locale.T("Style")), style));
+            var style = Ui.Combo(Enum.GetValues<DitherStyle>(), d.Style, v => styles[(int)v], v => D(s => s with { Style = v }), double.NaN);
+            panel.Children.Add(PanelParameter.Labeled("Style", style));
             var pixels = Field("Pixel Size", d.PixelSize, 1, 32, v => D(s => s with { PixelSize = (int)v }), " px");
             var textSize = Field("Text Size", d.TextSize, 6, 64, v => D(s => s with { TextSize = (int)v }), " px");
             var cell = Field("Cell Size", d.CellSize, 4, 64, v => D(s => s with { CellSize = (int)v }), " px");
             var angle = Field("Angle", d.Angle, -90, 90, v => D(s => s with { Angle = v }), "°");
-            var characters = new TextBox { Text = d.Characters, MaxLength = 64, Width = 185 };
+            var characters = new TextBox { Text = d.Characters, MaxLength = 64, CornerRadius = Palette.Capsule, Padding = new Thickness(12, 3) };
             characters.TextChanged += (_, _) => D(s => s with { Characters = characters.Text ?? "" });
-            var ascii = Ui.Row(8, Ui.Label(Locale.T("ASCII Characters")), characters);
+            var ascii = PanelParameter.Labeled("ASCII Characters", characters);
             panel.Children.Add(ascii);
             var tones = Field("Tones", d.Levels, 2, 8, v => D(s => s with { Levels = (int)v }));
             var diffusion = Field("Diffusion", d.Diffusion, 0, 100, v => D(s => s with { Diffusion = v }), "%");
@@ -161,44 +153,23 @@ public static partial class AdjustmentDialogs
             Field("Contrast", s.Contrast, -100, 100, v => S(g => g with { Contrast = v }));
             Field("Black Level", s.BlackLevel, 0, 100, v => S(g => g with { BlackLevel = v }), "%");
         }
-        var dark = ColorButton(owner, "Dark", () => dither ? get().Dither.Dark : get().Scanlines.Dark,
+        var profile = Ui.WorkingProfile(owner);
+        var dark = PaintLayout.InlineColor(owner, profile, "FilterDarkHex", "Dark", dither ? start.Dither.Dark : start.Scanlines.Dark,
             v => { if (dither) D(s => s with { Dark = v }); else S(s => s with { Dark = v }); });
-        var light = ColorButton(owner, "Light", () => dither ? get().Dither.Light : get().Scanlines.Light,
+        var light = PaintLayout.InlineColor(owner, profile, "FilterLightHex", "Light Color", dither ? start.Dither.Light : start.Scanlines.Light,
             v => { if (dither) D(s => s with { Light = v }); else S(s => s with { Light = v }); });
-        var colors = Ui.Row(8, dark, light);
+        var colors = Ui.Column(6, PanelParameter.Labeled("Dark", dark), PanelParameter.Labeled("Light Color", light));
         var mode = dither ? start.Dither.Colors : start.Scanlines.Colors;
         colors.IsVisible = mode == ScreenColors.TwoColors;
-        panel.Children.Add(Ui.Row(8, Ui.Label(Locale.T("Colors")), Ui.Combo(Enum.GetValues<ScreenColors>(), mode,
+        panel.Children.Add(PanelParameter.Labeled("Colors", Ui.Combo(Enum.GetValues<ScreenColors>(), mode,
             c => c == ScreenColors.BlackWhite ? "Black & White" : c == ScreenColors.TwoColors ? "Two Colors" : "Original",
             v =>
             {
                 if (dither) D(s => s with { Colors = v }); else S(s => s with { Colors = v });
                 colors.IsVisible = v == ScreenColors.TwoColors;
-            }, 145)));
+            }, double.NaN)));
         panel.Children.Add(colors);
         if (dither) panel.Children.AddRange([pixelShape, marks]);
     }
 
-    private static Button ColorButton(Window owner, string title, Func<uint> read, Action<uint> write)
-    {
-        var profile = Ui.WorkingProfile(owner);
-        var display = Ui.DisplayProfile(owner);
-        var sample = new Controls.ColorSwatch { Width = 22, Height = 18 };
-        void Paint(SKColor color) => sample.Background = new SolidColorBrush(color.ToDisplay(profile, display));
-        Paint(new(read()));
-        var button = new Button { Content = Ui.Row(6, sample, Ui.Label(Locale.T(title))) };
-        button.Click += async (_, _) =>
-        {
-            var original = new SKColor(read());
-            void Preview(SKColor color)
-            {
-                if ((uint)color == read()) return;
-                write((uint)color);
-                Paint(color);
-            }
-            var window = TopLevel.GetTopLevel(button) as Window ?? owner;
-            Preview(await Prompts.Color(window, title, original, Preview, profile) ?? original);
-        };
-        return button;
-    }
 }

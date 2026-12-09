@@ -942,6 +942,46 @@ Split to Layers	Разложить по слоям
 Split Channels	Разложение каналов
 The channel layers exceed the document raster memory budget.	Слои каналов превышают лимит растровой памяти документа.
 Lens Effects	Эффекты объектива
+Gaussian Blur	Размытие по Гауссу
+Motion Blur	Размытие в движении
+Sharpen	Повышение резкости
+Add Noise	Добавление шума
+Bloom / Glow	Свечение
+Tonal Contrast	Тональный контраст
+Lens Correction	Коррекция объектива
+Remove Background	Удаление фона
+Painterly	Живопись
+High Pass	Высокие частоты
+Radius	Радиус
+Uniform	Равномерное
+Gaussian	Гауссово
+Midpoint	Середина
+Colors	Цвета
+Pixel Size	Размер пикселя
+Threshold	Порог
+Smoothness	Плавность
+Glow	Свечение
+Length	Длина
+From	От
+To	До
+Offset	Смещение
+Brightness	Яркость
+Remove Distortion	Искажения
+Brush Size	Размер кисти
+Passes	Проходы
+Black & White	Чёрно-белое
+Dark	Тёмный
+Light Color	Светлый
+Impressionist	Импрессионизм
+Expressionist	Экспрессионизм
+Colorist Wash	Цветовая заливка
+Pointillist	Пуантилизм
+Forward Warp	Деформация
+Freeze	Заморозка
+Thaw	Разморозка
+Reconstruct	Восстановление
+Freeze protects the current shape.	Заморозка защищает форму от деформации.
+The selection protects unselected pixels.	Деформация действует в пределах выделения.
 Anamorphic Flare	Анаморфный блик
 Starburst	Звёздный блик
 Mist	Дымка
@@ -954,7 +994,7 @@ Copies	Копии
 Both Ways	В обе стороны
 Fringe	Цветная кайма
 Ring	Кольцо
-Atkinson (Classic Mac)	Аткинсон (классический Mac)
+Atkinson (Classic Mac)	Аткинсон (Mac)
 Floyd–Steinberg	Флойд — Стейнберг
 Bayer 2 × 2	Байер 2 × 2
 Bayer 4 × 4	Байер 4 × 4
@@ -1149,6 +1189,7 @@ Restore all distortions	Сбросить все искажения
 Restore default	Восстановить по умолчанию
 Reveal All	Показать всё
 Reverse	Обратить
+Reverse gradient	Инвертировать градиент
 Rotate	Поворот
 Rotate Canvas 90° Clockwise	Повернуть холст на 90° по часовой
 Rotate Canvas 90° Counterclockwise	Повернуть холст на 90° против часовой

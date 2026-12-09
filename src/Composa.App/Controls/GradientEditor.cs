@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -18,19 +19,44 @@ public sealed class GradientEditor : StackPanel
     private readonly Action<GradientRamp> changed;
     private readonly RampPreview preview;
     private readonly Window profileOwner;
-    private readonly StackPanel opacityStops = Ui.Column(7);
+    private readonly ContentControl presetPicker = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    private readonly Control presetBar;
+    private readonly StackPanel opacityStops = new() { Spacing = 6, Margin = new Thickness(0, 12, 0, 0) };
     private readonly List<NumericUpDown> colorOpacities = [];
     private readonly List<NumericUpDown> opacityValues = [];
     private const int StopLimit = 64;
     private const string ColorColumns = "68,90,*,26", OpacityColumns = "68,*,26";
     private int movingStop = -1;
     private bool moveOpacity, syncingOpacity;
-    public GradientEditor(Window owner, GradientRamp ramp, Action<GradientRamp> changed, Window? profileOwner = null)
+    public GradientEditor(Window owner, GradientRamp ramp, Action<GradientRamp> changed, Window? profileOwner = null,
+        bool reverse = false, Action<bool>? reverseChanged = null)
     {
         this.profileOwner = profileOwner ?? owner; this.ramp = ramp.Normalized(); this.changed = changed;
-        preview = new(Ui.WorkingProfile(profileOwner ?? owner), Ui.DisplayProfile(profileOwner ?? owner)) { Width = double.NaN };
+        preview = new(Ui.WorkingProfile(profileOwner ?? owner), Ui.DisplayProfile(profileOwner ?? owner))
+        {
+            Width = double.NaN, Reverse = reverse, Margin = new Thickness(0, 0, 0, 9)
+        };
         Width = 304;
-        Spacing = 7;
+        Spacing = 6;
+        presetBar = presetPicker;
+        if (reverseChanged != null)
+        {
+            var invert = new ToggleButton
+            {
+                Name = "ReverseGradient", Classes = { "layout-toggle" }, Content = Icons.Create(Icons.Swap, 16),
+                IsChecked = reverse, Width = 30, Height = 28, MinWidth = 0, MinHeight = 0, Padding = default,
+                HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+            };
+            Avalonia.Automation.AutomationProperties.SetName(invert, Locale.T("Reverse gradient"));
+            Locale.Tip(invert, "Reverse gradient");
+            invert.IsCheckedChanged += (_, _) =>
+            {
+                preview.Reverse = invert.IsChecked == true;
+                reverseChanged(preview.Reverse);
+                Build();
+            };
+            presetBar = PaintLayout.Columns("*,30", 8, presetPicker, invert);
+        }
         Styles.Add(new Style(x => x.OfType<Button>().Class("gradient-stop-action").Class(":disabled").Template().OfType<ContentPresenter>())
         {
             Setters = { new Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent), new Setter(OpacityProperty, .48) }
@@ -134,7 +160,9 @@ public sealed class GradientEditor : StackPanel
         var presets = Ui.Combo(new[] { custom }.Concat(GradientRamp.Presets.Keys).ToArray(), preset, Locale.T,
             s => { if (s != custom) { Set(GradientRamp.Presets[s]); Build(); } }, double.NaN);
         presets.HorizontalAlignment = HorizontalAlignment.Stretch;
-        Children.Add(presets);
+        presets.Height = 28;
+        presetPicker.Content = presets;
+        Children.Add(presetBar);
         preview.Ramp = normalized;
         Children.Add(preview);
         Children.Add(Heading("Color stops", "Add color stop", ramp.Colors.Length < StopLimit, () =>
@@ -154,7 +182,12 @@ public sealed class GradientEditor : StackPanel
                     stops[at] = stops[at] with { Color = value };
                     Set(ramp with { Colors = stops });
                 });
-            var position = Percent("Position", stop.Position, v => { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Colors = stops }); }, out _);
+            var position = Percent("Position", preview.DisplayPosition(stop.Position), v =>
+            {
+                var stops = ramp.Colors.ToArray();
+                stops[at] = stops[at] with { Position = preview.DisplayPosition(v) };
+                Set(ramp with { Colors = stops });
+            }, out _);
             var opacity = Percent("Opacity at this stop", normalized.OpacityAt(stop.Position), v => UpdateOpacityAtColor(at, v), out var opacityField);
             colorOpacities.Add(opacityField);
             Children.Add(PaintLayout.Columns(ColorColumns, 8, position, color, opacity, RemoveStop(ramp.Colors.Length > 2,
@@ -180,7 +213,12 @@ public sealed class GradientEditor : StackPanel
             var at = index; var stop = ramp.Opacities[at];
             var value = Percent("Opacity", stop.Opacity, v => SetOpacity(at, v), out var opacityField);
             opacityValues.Add(opacityField);
-            var position = Percent("Position", stop.Position, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Opacities = stops }); }, out _);
+            var position = Percent("Position", preview.DisplayPosition(stop.Position), v =>
+            {
+                var stops = ramp.Opacities.ToArray();
+                stops[at] = stops[at] with { Position = preview.DisplayPosition(v) };
+                Set(ramp with { Opacities = stops });
+            }, out _);
             opacityStops.Children.Add(PaintLayout.Columns(OpacityColumns, 8, position, value, RemoveStop(ramp.Opacities.Length > 2,
                 () => { Set(ramp with { Opacities = ramp.Opacities.Where((_, i) => i != at).ToArray() }); BuildOpacityStops(); })));
         }
@@ -190,20 +228,17 @@ public sealed class GradientEditor : StackPanel
 
     private static Control Percent(string label, double value, Action<double> changed, out NumericUpDown field)
     {
-        field = Ui.Number(value * 100, 0, 100, v => changed(v / 100), width: 43, format: "0.##");
+        field = Ui.Number(value * 100, 0, 100, v => changed(v / 100), width: 62, format: "{0:0.##} %");
         field.MinWidth = 0;
-        field.Padding = new Thickness(3, 0);
+        field.Padding = default;
         field.BorderThickness = default;
         field.Background = Brushes.Transparent;
         field.Height = 24;
         field.VerticalContentAlignment = VerticalAlignment.Center;
-        field.TemplateApplied += (_, e) =>
-        {
-            if (e.NameScope.Find("PART_TextBox") is TextBox text) text.TextAlignment = Avalonia.Media.TextAlignment.Right;
-        };
         Avalonia.Automation.AutomationProperties.SetName(field, Locale.T(label));
         Locale.Tip(field, label);
-        return Ui.Row(1, field, PaintLayout.Caption("%"));
+        field.HorizontalAlignment = HorizontalAlignment.Left;
+        return field;
     }
 
     private static Control Heading(string title, string addLabel, bool enabled, Action add) =>
@@ -232,7 +267,9 @@ public sealed class GradientEditor : StackPanel
         internal bool PairedStops { get; init; }
         internal double? SelectedPosition { get; set; }
         private GradientRamp stops = new();
-        public double Position(double x) => Math.Clamp((x-7)/Math.Max(1,Bounds.Width-14),0,1);
+        internal bool Reverse { get; set; }
+        internal double DisplayPosition(double position) => Reverse ? 1 - position : position;
+        public double Position(double x) => DisplayPosition(Math.Clamp((x-7)/Math.Max(1,Bounds.Width-14),0,1));
         public GradientRamp Ramp
         {
             set
@@ -242,7 +279,7 @@ public sealed class GradientEditor : StackPanel
                 var bytes = image.GetPixelSpan();
                 for (var x = 0; x < image.Width; x++)
                 {
-                    var color = value.Sample(x / (image.Width - 1d)); var at = x * 4;
+                    var color = value.Sample(DisplayPosition(x / (image.Width - 1d))); var at = x * 4;
                     bytes[at] = (byte)(color.Red * color.Alpha / 255); bytes[at + 1] = (byte)(color.Green * color.Alpha / 255);
                     bytes[at + 2] = (byte)(color.Blue * color.Alpha / 255); bytes[at + 3] = color.Alpha;
                 }
@@ -264,12 +301,12 @@ public sealed class GradientEditor : StackPanel
             {
                 var color = new SKColor(stop.Color).ToDisplay(profile, displayProfile);
                 context.DrawEllipse(new SolidColorBrush(color), ColorSwatch.NeedsEdge(color, Palette.Window.Color) ? ColorSwatch.ContrastPen : null,
-                    new Point(bar.X+stop.Position*bar.Width,8),5,5);
+                    new Point(bar.X+DisplayPosition(stop.Position)*bar.Width,8),5,5);
             }
             if (PairedStops)
             {
                 if (SelectedPosition is {} selected)
-                    context.DrawEllipse(null,new Pen(Palette.Accent,2),new Point(bar.X+selected*bar.Width,8),6,6);
+                    context.DrawEllipse(null,new Pen(Palette.Accent,2),new Point(bar.X+DisplayPosition(selected)*bar.Width,8),6,6);
                 return;
             }
             foreach (var stop in stops.Opacities)
@@ -277,7 +314,7 @@ public sealed class GradientEditor : StackPanel
                 byte level=(byte)Math.Round(stop.Opacity*255);
                 var color = Color.FromRgb(level, level, level);
                 context.DrawRectangle(new SolidColorBrush(color), ColorSwatch.NeedsEdge(color, Palette.Window.Color) ? ColorSwatch.ContrastPen : null,
-                    new Rect(bar.X+stop.Position*bar.Width-4,34,8,8),1,1);
+                    new Rect(bar.X+DisplayPosition(stop.Position)*bar.Width-4,34,8,8),1,1);
             }
         }
     }

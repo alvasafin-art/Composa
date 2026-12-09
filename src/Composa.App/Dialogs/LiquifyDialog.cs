@@ -23,7 +23,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     private LiquifyField? renderedField;
     private SKBitmap? draftPixels;
     private readonly MaskRefineView view;
-    private readonly TextBlock status = new() { Name = "LiquifyStatus", Text = "Preparing preview…", Foreground = Palette.Secondary };
+    private readonly TextBlock status = new() { Name = "LiquifyStatus", Text = Locale.T("Preparing preview…"), Foreground = Palette.Secondary };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(45) };
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim renderGate = new(1);
@@ -50,26 +50,29 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     // Both inputs are borrowed immutable planes. The caller retains them until DisposeAsync has joined all work.
     public LiquifyDialog(SKBitmap source, SKBitmap? selection, RgbProfile displayProfile) : base("Liquify", new Border())
     {
-        SetValue(Palette.UpdatedControlsProperty, false);
         this.source = source; this.selection = selection; this.displayProfile = displayProfile;
         current = new(source.Width, source.Height); history = new(current);
         view = new(source.Width, source.Height) { Name = "LiquifyPreview", Focusable = true, MinHeight = 250, BrushSize = 150,
             ShowStrokeOverlay = false, Cursor = new Cursor(StandardCursorType.Cross) };
         undo = Ui.TextButton("Undo stroke", () => { if (BusyStroke) return; history.Undo(); current = history.Current; Changed(); }); undo.Name = "LiquifyUndo";
         redo = Ui.TextButton("Redo stroke", () => { if (BusyStroke) return; history.Redo(); current = history.Current; Changed(); }); redo.Name = "LiquifyRedo";
-        var toolMenu = Ui.Combo(Enum.GetValues<LiquifyTool>(), tool, t => t == LiquifyTool.Push ? "Forward Warp" : t.ToString(), t => tool = t, 220); toolMenu.Name = "LiquifyTool";
-        fullResolution = Ui.Check("Full-resolution preview", false, v => { fullPreview = v; RequestPreview(); });
-        var controls = Ui.Column(12, Ui.Label(Locale.T("Tool"), Palette.Secondary), toolMenu,
-            Ui.SliderField("Size", 150, 1, 2000, v => { view.BrushSize = v; view.InvalidateVisual(); }, width: 220, reset: 150),
-            Ui.SliderField("Strength", 50, 1, 100, v => strength = v / 100, width: 220, reset: 50),
-            Ui.SliderField("Hardness", 50, 0, 100, v => hardness = v / 100, width: 220, reset: 50),
-            Ui.Row(8, undo, redo),
+        var toolMenu = Ui.Combo(Enum.GetValues<LiquifyTool>(), tool, t => t == LiquifyTool.Push ? "Forward Warp" : t.ToString(), t => tool = t, double.NaN); toolMenu.Name = "LiquifyTool";
+        fullResolution = Ui.Switch("Full-resolution preview", false, v => { fullPreview = v; RequestPreview(); });
+        var brush = Ui.Column(8, PanelParameter.Labeled("Tool", toolMenu),
+            PanelParameter.Create("Size", 150, 1, 2000, v => { view.BrushSize = v; view.InvalidateVisual(); }, width: double.NaN, unit: " px", reset: 150),
+            PanelParameter.Create("Strength", 50, 1, 100, v => strength = v / 100, width: double.NaN, unit: "%", reset: 50),
+            PanelParameter.Create("Hardness", 50, 0, 100, v => hardness = v / 100, width: double.NaN, unit: "%", reset: 50));
+        var strokes = Ui.Column(8, Ui.Row(8, undo, redo),
             Ui.TextButton("Restore all distortions", () => Change(current.RestoreAll())),
-            Ui.TextButton("Thaw all marks", () => Change(current.ThawAll())),
-            Ui.Check("Show frozen areas", true, v => { showFreeze = v; RequestPreview(); }),
-            Ui.Check("Show original", false, v => { showOriginal = v; RequestPreview(); }),
-            Ui.Row(8, Ui.TextButton("Fit", () => (dockFit ?? view.Fit)()), Ui.TextButton("100%", () => { (dockActual ?? view.ActualSize)(); fullResolution.IsChecked = true; })), fullResolution,
-            Ui.Label(selection == null ? "Freeze protects the current shape." : "The selection protects unselected pixels.", Palette.Secondary));
+            Ui.TextButton("Thaw all marks", () => Change(current.ThawAll())));
+        var note = Ui.Label(Locale.T(selection == null ? "Freeze protects the current shape." : "The selection protects unselected pixels."), Palette.Secondary);
+        note.TextWrapping = TextWrapping.Wrap;
+        var previewControls = Ui.Column(8,
+            Ui.Switch("Show frozen areas", true, v => { showFreeze = v; RequestPreview(); }),
+            Ui.Switch("Show original", false, v => { showOriginal = v; RequestPreview(); }),
+            Ui.Row(8, Ui.TextButton("Fit", () => (dockFit ?? view.Fit)()), Ui.TextButton("100%", () => { (dockActual ?? view.ActualSize)(); fullResolution.IsChecked = true; })),
+            fullResolution, note);
+        var controls = Ui.Column(12, brush, Ui.Separator(false), strokes, Ui.Separator(false), previewControls);
         var grid = new Grid { ColumnDefinitions = new("*,18,250"), RowDefinitions = new("Auto,*,Auto") };
         var help = Ui.Label(Locale.T("Wheel: zoom · Middle drag: pan · Alt: reconstruct / thaw · Ctrl+Z: undo stroke"), Palette.Secondary);
         Grid.SetColumnSpan(help, 3); grid.Children.Add(help); Grid.SetRow(view, 1); grid.Children.Add(view);

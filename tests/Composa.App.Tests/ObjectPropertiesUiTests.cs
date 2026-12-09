@@ -261,7 +261,11 @@ public class ObjectPropertiesUiTests
         Assert.Equal(0xFF862727u, layer.Effects!.GradientOverlay!.Ramp!.Colors[0].Color);
         var opacity = stops.GetVisualDescendants().OfType<NumericUpDown>()
             .First(field => Avalonia.Automation.AutomationProperties.GetName(field) == "Opacity");
-        opacity.Value = 43;
+        var opacityEditor = opacity.GetVisualDescendants().OfType<TextBox>().Single();
+        opacityEditor.Focus();
+        opacityEditor.Text = "43 %";
+        hex.Focus();
+        Dispatcher.UIThread.RunJobs();
         Assert.Equal(.43, layer.Effects.GradientOverlay.Ramp.Opacities[0].Opacity, 3);
         NumericUpDown[] ColorOpacities() => stops.GetVisualDescendants().OfType<NumericUpDown>()
             .Where(field => Avalonia.Automation.AutomationProperties.GetName(field) == "Opacity at this stop").ToArray();
@@ -284,11 +288,16 @@ public class ObjectPropertiesUiTests
         Dispatcher.UIThread.RunJobs();
         Click(dialog, radial);
         Assert.True(layer.Effects!.GradientOverlay!.Radial);
-        var reverse = dialog.GetVisualDescendants().OfType<EditorSwitch>().Single(c => c.Content as string == "Reverse");
+        var reverse = stops.GetVisualDescendants().OfType<ToggleButton>().Single(c => c.Name == "ReverseGradient");
         reverse.BringIntoView();
         Dispatcher.UIThread.RunJobs();
         Click(dialog, reverse);
         Assert.True(layer.Effects.GradientOverlay.Reverse);
+        Assert.True(reverse.IsChecked);
+        Assert.Equal(ramp, layer.Effects.GradientOverlay.Ramp);
+        var preview = stops.GetVisualDescendants().OfType<GradientEditor.RampPreview>().Single();
+        Assert.Equal(1, preview.Position(7));
+        Assert.Equal(0, preview.Position(preview.Bounds.Width - 7));
         Screenshots.Save(dialog, "gradient-overlay-dialog");
         dialog.Close(false); Dispatcher.UIThread.RunJobs(); session.Cancel();
         Assert.Null(session.ActiveLayer!.Effects); Assert.False(session.IsInteracting);
