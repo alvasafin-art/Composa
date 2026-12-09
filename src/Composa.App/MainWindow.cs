@@ -211,9 +211,16 @@ public sealed partial class MainWindow : Window
         canvas.ObjectSelectionPointRequested += (x, y, mode) => _ = RunObjectSelection(null, mode, new SkiaSharp.SKPointI(x, y));
         // Opening text from the canvas with another tool switches to the Type tool, so the toolbar has to follow.
         canvas.TextEditingChanged += () => { if (session != null) ShowTool(session.Tool); RebuildOptions(); UpdateStatus(); };
+        canvas.ContextRequested += CanvasContextRequested;
         layers.EditTextRequested += BeginTextEdit;
         layers.AutoLayoutRequested += () => _ = PrepareAutoLayout();
         layers.EditShapeRequested += layer => { session?.SelectLayer(layer.Id); SelectTool(Tool.Shape); };
+        layers.TransformRequested += () => Execute(commands.First(c => c.Id == "Transform Layer"));
+        layers.ContextGesture = id => commands.FirstOrDefault(c => c.Id == id)?.Gesture;
+        layers.CanOpenLayerContext = () => canvas.CanOpenEditorContext && session?.IsEditingText == false && !IsDragging && layoutProposal == null;
+        layers.CanMockupLayer = (layer, fromPhoto) => session != null && (fromPhoto
+            ? CanStartSmartMockup && SmartMockupDraft.CanReceive(layer) && session.Document.IsEffectivelyVisible(layer)
+            : CanStartSmartMockupFor(session, layer));
         layers.EditAdjustmentRequested += layer => _ = EditAdjustmentLayer(layer, isNew: false);
         layers.NewAdjustmentRequested += kind => _ = NewAdjustmentLayer(kind);
         layers.EditEffectRequested += (layer, kind) => _ = EditEffect(layer, kind);
@@ -273,6 +280,7 @@ public sealed partial class MainWindow : Window
         layers.EditSmartFilterBlendingRequested += (layer, filter) => _ = SmartFilterBlending(layer, filter);
 
         AddHandler(KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnEditorContextKeyUp, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, e) =>
         {
             CommitRegionPromptOutside(e.Source as Visual);
@@ -498,6 +506,7 @@ public sealed partial class MainWindow : Window
         if (session != null && session != next)
         {
             finishFilterWorkspace?.Invoke(false);
+            editorContextFlyout?.Hide();
             upscaleChoice?.TrySetResult(0);
             finishDockRegionEdit?.Invoke(true);
             session.CommitChannelControlEdit();

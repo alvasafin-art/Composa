@@ -612,6 +612,8 @@ public sealed partial class MainWindow
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
+        // Popup keys belong to the menu or its controls, including Escape while typing on the canvas.
+        if (editorContextFlyout?.IsOpen == true || layers.IsRowContextOpen) return;
         if (Content is Control { IsEnabled: false })
         { if (e.Key == Key.Escape) automationCancellation?.Cancel(); e.Handled = true; return; }
         if (e.Key == Key.Escape && cancelDockDrag is { } cancel)
@@ -628,6 +630,7 @@ public sealed partial class MainWindow
             if (focused == canvas && e.Key == Key.Space) canvas.HandleKeyDown(e);
             return;
         }
+        if (OpenEditorContextFromKeyboard(e, focused)) { e.Handled = true; return; }
         if (focused is Button { Tag: Controls.DockSection } && e.KeyModifiers == KeyModifiers.None
             && e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.Enter or Key.Space)
             return;

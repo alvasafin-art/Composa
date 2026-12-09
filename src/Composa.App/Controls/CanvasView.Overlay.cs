@@ -29,7 +29,9 @@ public sealed partial class CanvasView
         }
 
         var anchor = session!.AlignmentAnchor;
-        if (cursorInside && moveHover is { } id && session.Document.Find(id) is { } hover && hover.Id != anchor?.Id &&
+        if (contextLayerId is { } targetId && session.Document.Find(targetId) is { } target)
+            Frame(target, Accent, 2);
+        else if (cursorInside && moveHover is { } id && session.Document.Find(id) is { } hover && hover.Id != anchor?.Id &&
             (!ShowTransformControls || session.Document.SelectedLayerIds.Count != 1 || hover.Id != session.Document.ActiveLayerId))
             Frame(hover, Accent, 1.5f);
         if (anchor != null) Frame(anchor, new SKColor(20, 117, 227), 3);
@@ -94,7 +96,7 @@ public sealed partial class CanvasView
                 canvas.DrawLine(point.X, point.Y - 5 * hair, point.X, point.Y + 5 * hair, pen);
             });
         }
-        if (tool == Tool.Move && drag == Drag.None) CaptureMoveTargets(steps, view, hair);
+        if ((tool == Tool.Move || contextLayerId != null) && drag == Drag.None) CaptureMoveTargets(steps, view, hair);
 
         if (aiContextBounds is { } aiBounds && session.Selection != null && !session.IsPaintingSelection && drag == Drag.None)
         {

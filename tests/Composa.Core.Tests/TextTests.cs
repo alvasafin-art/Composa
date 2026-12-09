@@ -13,6 +13,40 @@ public class TextLayoutTests
     private static readonly string Family = EditorSession.FontFamilies.FirstOrDefault(f => f.Contains("Sans", StringComparison.OrdinalIgnoreCase)) ?? EditorSession.FontFamilies.First();
 
     [Fact]
+    public void Formatted_paste_keeps_the_source_ranges_and_destination_style_in_one_undo_step()
+    {
+        var source = new TextEditor(new TextStyle
+        {
+            Text = "abc", Size = 20, FontFamily = Family, Color = 0xff0088cc,
+            ColorRuns = [new(1, 1, 0xffab4411)], SizeRuns = [new(1, 1, 28)],
+            FontRuns = [new(1, 1, Family, true, false)],
+            FormatRuns = [new(1, 1, new(Typography.Default, 36, 0, TextAlignment.Left))]
+        });
+        source.MoveToDocumentEdge(true, false);
+        source.MoveHorizontal(-1, true);
+        source.MoveHorizontal(-1, true);
+        var target = new TextEditor(new TextStyle { Text = "XYZ", Size = 40, ColorRuns = [new(1, 2, 0xffaa9933)] });
+        target.MoveToDocumentEdge(false, false);
+        target.MoveHorizontal(1, false);
+        target.MoveHorizontal(1, true);
+        target.InsertFormatted(source.CopyFormattedSelection());
+        Assert.Equal("XbcZ", target.Text);
+        Assert.Equal(28, target.Style.SizeAt(1));
+        Assert.Equal(20, target.Style.SizeAt(2));
+        Assert.Equal(40, target.Style.SizeAt(3));
+        Assert.True(target.Style.FaceAt(1).Bold);
+        Assert.Equal(36, target.Style.FormatAt(1).Tracking);
+        Assert.Equal(0xffab4411u, target.Style.ColorAt(1));
+        Assert.Equal(0xff0088ccu, target.Style.ColorAt(2));
+        Assert.Equal(0xffaa9933u, target.Style.ColorAt(3));
+        target.Undo();
+        Assert.Equal("XYZ", target.Text);
+        Assert.Equal("Y", target.SelectedText);
+        target.Redo();
+        Assert.Equal("XbcZ", target.Text);
+    }
+
+    [Fact]
     public void Point_text_is_as_big_as_its_longest_line()
     {
         var layout = new TextLayout(new TextStyle { Text = "Hello\nComposa for Linux", Size = 40, FontFamily = Family });

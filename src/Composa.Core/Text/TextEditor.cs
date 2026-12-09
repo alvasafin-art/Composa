@@ -29,6 +29,7 @@ public sealed class TextEditor
     public int SelectionStart => Math.Min(Caret, Anchor);
     public int SelectionEnd => Math.Max(Caret, Anchor);
     public string SelectedText => Text.Substring(SelectionStart, SelectionEnd - SelectionStart);
+    public TextStyle CopyFormattedSelection() => Style.CopyCharacters(SelectionStart, SelectionEnd);
     public bool CanUndo => undo.Count > 0;
     public bool CanRedo => redo.Count > 0;
 
@@ -50,6 +51,17 @@ public sealed class TextEditor
         var content = Text.Remove(start, end - start).Insert(start, text);
         if (content.Length > TextStyle.MaxLength) return;
         Apply(Style.WithReplacedCharacters(start, end, text.Length) with { Text = content }, start + text.Length);
+    }
+
+    public void InsertFormatted(TextStyle fragment)
+    {
+        // Clipboard fragments describe character styles only. The receiving layer owns its box and path.
+        fragment = (fragment with { BoxWidth = null, BoxHeight = null, Path = null }).Clamped();
+        int start = SelectionStart, end = SelectionEnd;
+        var length = fragment.Text.Length;
+        if (length == 0 || Text.Length - (end - start) + length > TextStyle.MaxLength) return;
+        Record(typing: false);
+        Apply(Style.PasteCharacters(start, end, fragment), start + length);
     }
 
     public void Backspace(bool word = false)

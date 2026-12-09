@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -94,6 +95,10 @@ public sealed partial class LayersPanel : UserControl
     public event Action<Layer>? EditTagsRequested;
     public event Action<Layer>? EditBlendingRequested;
     public event Action<Layer>? EditMaskPropertiesRequested;
+    internal event Action? TransformRequested;
+    internal Func<string, KeyGesture?>? ContextGesture { get; set; }
+    internal Func<bool>? CanOpenLayerContext { get; set; }
+    internal Func<Layer, bool, bool>? CanMockupLayer { get; set; }
 
     /// <summary>The blend mode at each index of the blend menu; null for the lines between groups.</summary>
     private readonly List<BlendMode?> blendAt = [];
@@ -373,6 +378,7 @@ public sealed partial class LayersPanel : UserControl
         Locale.Tip(eye, "Show or hide (drag down the column to swipe, Alt-click to show only this layer)");
         eye.AddHandler(PointerPressedEvent, (_, e) =>
         {
+            if (!e.GetCurrentPoint(eye).Properties.IsLeftButtonPressed) return;
             if (e.KeyModifiers.HasFlag(KeyModifiers.Alt))
             {
                 current.SoloLayerId = current.SoloLayerId == entry.Layer.Id ? null : entry.Layer.Id;
@@ -403,7 +409,8 @@ public sealed partial class LayersPanel : UserControl
         {
             var pixelThumb = Thumb(new Image { Source = state.Pixels, Stretch = Stretch.Uniform }, state.ActivePixels);
             // The row's own press handler (which bubbles next) selects the layer and then applies this target.
-            pixelThumb.PointerPressed += (_, _) => thumbnailTarget = false;
+            pixelThumb.PointerPressed += (_, e) =>
+            { if (e.GetCurrentPoint(pixelThumb).Properties.IsLeftButtonPressed) thumbnailTarget = false; };
             pixelThumb.AddHandler(PointerPressedEvent, (_, e) =>
             {
                 if (!e.GetCurrentPoint(pixelThumb).Properties.IsLeftButtonPressed || !e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
@@ -429,13 +436,16 @@ public sealed partial class LayersPanel : UserControl
             content.Children.Add(link);
             var maskThumb = Thumb(new Image { Source = state.Mask, Stretch = Stretch.Uniform, Opacity = layer.MaskEnabled ? 1 : 0.35 },
                 state.ActiveMask, mask: true);
-            maskThumb.PointerPressed += (_, _) => thumbnailTarget = true;
+            maskThumb.PointerPressed += (_, e) =>
+            { if (e.GetCurrentPoint(maskThumb).Properties.IsLeftButtonPressed) thumbnailTarget = true; };
             Locale.Tip(maskThumb, "Layer mask: click to paint on it, Shift-click to disable, Ctrl-click to load as selection");
             maskThumb.AddHandler(PointerPressedEvent, (_, e) =>
             {
+                if (!e.GetCurrentPoint(maskThumb).Properties.IsLeftButtonPressed) return;
                 if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) { current.SetMaskEnabled(entry.Layer, !entry.Layer.MaskEnabled); e.Handled = true; }
                 else if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) { current.SelectLayerMask(entry.Layer); e.Handled = true; }
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            SetRowContext(maskThumb, entry, maskOnly: true);
             content.Children.Add(maskThumb);
         }
 
@@ -477,13 +487,13 @@ public sealed partial class LayersPanel : UserControl
         var row = new Border
         {
             Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(4, 3), MinHeight = 40,
-            CornerRadius = new CornerRadius(4), Margin = new Thickness(4, 0), Tag = layer
+            CornerRadius = new CornerRadius(4), Margin = new Thickness(4, 0), Tag = layer, Focusable = true
         };
         row.PointerPressed += (_, e) => RowPressed(entry.Layer, row, e);
         row.PointerMoved += (_, e) => RowMoved(e);
         row.PointerReleased += (_, e) => RowReleased(e);
         row.PointerCaptureLost += (_, _) => { if (dragging) EndRowDrag(); };
-        row.ContextMenu = BuildMenu(entry);
+        SetRowContext(row, entry, maskOnly: false);
         return row;
     }
 
@@ -756,54 +766,178 @@ public sealed partial class LayersPanel : UserControl
         return bitmap;
     }
 
-    /// <summary>
-    /// The row's menu, as the macOS app orders it: the layer itself, then clipping and folders, then its mask, then
-    /// visibility. Layer effects have their own rows and footer button, so they are not repeated here. A right-click
-    /// on a layer outside the selection selects it first (see <see cref="RowPressed"/>); inside a selection of several,
-    /// the whole selection is what Duplicate, Delete, Group and Merge act on.
-    /// </summary>
-    private ContextMenu BuildMenu(Entry entry)
+    internal bool IsRowContextOpen { get; private set; }
+
+    private void SetRowContext(Control host, Entry entry, bool maskOnly)
     {
-        var menu = new ContextMenu();
-        // Rows are refreshed during ordinary edits. Only the menu being opened needs
-        // commands or a scan of the other layers for merge, clipping and mask targets.
-        void EnsureCommands(object? sender, EventArgs e)
+        var menu = new MenuFlyout { OverlayDismissEventPassThrough = false };
+        menu.FlyoutPresenterClasses.Add("editor-context");
+        IInputElement? previous = null;
+        void Prepare()
         {
-            if (menu.Items.Count == 0) PopulateMenu(menu, entry.Layer);
+            if (menu.Items.Count > 0) return;
+            previous = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+            if (maskOnly) PopulateMaskMenu(menu, entry.Layer);
+            else PopulateMenu(menu, entry.Layer);
         }
-        menu.Opening += EnsureCommands;
-        menu.Opened += EnsureCommands; // Programmatic Open bypasses Opening in Avalonia.
-        menu.Closed += (_, _) => menu.Items.Clear();
-        return menu;
+        host.ContextRequested += (_, e) =>
+        {
+            e.Handled = true;
+            if (session is not { } current || dragging || eyeSwipe != null || renaming != null ||
+                CanOpenLayerContext?.Invoke() == false) return;
+            var atPointer = e.TryGetPosition(host, out Point _);
+            Control anchor = host;
+            if (!current.Document.SelectedLayerIds.Contains(entry.Layer.Id))
+            {
+                // Selecting an inactive layer can replace its row. Do that after the completed
+                // gesture and place the menu against the row that is now in the visual tree.
+                current.SelectLayer(entry.Layer.Id);
+                if (rowFor.TryGetValue(entry.Layer.Id, out var row))
+                    anchor = maskOnly
+                        ? row.GetVisualDescendants().OfType<Border>().FirstOrDefault(item => item.ContextFlyout is MenuFlyout) ?? row
+                        : row;
+            }
+            Prepare();
+            if (menu.Items.Count > 0) menu.ShowAt(anchor, atPointer);
+        };
+        menu.Opening += (_, _) => Prepare();
+        menu.Opened += (_, _) => IsRowContextOpen = true;
+        menu.Closed += (_, _) =>
+        {
+            IsRowContextOpen = false;
+            menu.Items.Clear();
+            var focus = previous;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (IsRowContextOpen || TopLevel.GetTopLevel(this)?.FocusManager is not { } manager ||
+                    manager.GetFocusedElement() is Visual current && current.IsAttachedToVisualTree()) return;
+                if (focus is Visual visual && visual.IsAttachedToVisualTree()) focus.Focus();
+                else if (session?.ActiveLayer is { } layer && rowFor.TryGetValue(layer.Id, out var row)) row.Focus();
+            });
+        };
+        host.ContextFlyout = menu;
     }
 
-    private void PopulateMenu(ContextMenu menu, Layer layer)
+    private void PopulateMaskMenu(MenuFlyout menu, Layer layer)
+    {
+        if (session is not { } current || layer.Mask == null) return;
+        var editable = !current.PixelsLocked(layer);
+        void Add(string caption, Action action, bool enabled = true)
+        {
+            var item = new MenuItem { Header = Locale.T(caption), IsEnabled = enabled };
+            item.Click += (_, _) =>
+            {
+                if (session != current || CanOpenLayerContext?.Invoke() == false ||
+                    !ReferenceEquals(current.Document.Find(layer.Id), layer) || layer.Mask == null) return;
+                action();
+            };
+            menu.Items.Add(item);
+        }
+        Add("Mask Properties…", () => EditMaskPropertiesRequested?.Invoke(layer));
+        Add("Invert Layer Mask", () =>
+        {
+            current.SelectLayer(layer.Id);
+            current.EditingMask = true;
+            current.Adjust(new InvertAdjustment());
+        }, editable);
+        Add(layer.MaskEnabled ? "Disable Mask" : "Enable Mask", () => current.SetMaskEnabled(layer, !layer.MaskEnabled), !current.IsLocked(layer));
+        Add(layer.MaskLinked ? "Unlink Mask" : "Link Mask", () => current.SetMaskLinked(layer, !layer.MaskLinked), !current.IsLocked(layer));
+        Add("Select Mask", () => current.SelectLayerMask(layer));
+        menu.Items.Add(new Separator());
+        Add("Apply Mask", () => current.ApplyMask(layer), editable && layer.Pixels != null && !layer.IsSmartObject &&
+            !layer.IsLive && layer.FilterSource == null && !current.EffectiveLocks(layer).HasFlag(LayerLocks.Transparency));
+        Add("Delete Mask", () => current.DeleteMask(layer), editable);
+    }
+
+    private void PopulateMenu(MenuFlyout menu, Layer layer)
     {
         var current = session!;
+        var more = new MenuItem { Header = Locale.T("Other Actions") };
+        var destination = menu.Items;
         var locks = new MenuItem { Header = Locale.T("Lock") };
         foreach (var (flag, title) in new[] { (LayerLocks.Pixels, "Pixels"), (LayerLocks.Position, "Position"), (LayerLocks.Transparency, "Transparency") })
         {
             var item = new MenuItem { Header = Locale.T(title), ToggleType = MenuItemToggleType.CheckBox, IsChecked = layer.Locks.HasFlag(flag) };
-            item.Click += (_, _) => current.SetLayerLocks(layer, layer.Locks ^ flag);
+            item.Click += (_, _) =>
+            {
+                if (Current()) current.SetLayerLocks(layer, layer.Locks ^ flag);
+            };
             locks.Items.Add(item);
         }
-        MenuItem Add(string header, Action action, bool enabled = true, MenuItem? parent = null)
+        bool Current() => session == current && CanOpenLayerContext?.Invoke() != false && ReferenceEquals(current.Document.Find(layer.Id), layer);
+        MenuItem Add(string header, Action action, bool enabled = true, MenuItem? parent = null, string? gesture = null)
         {
-            var item = new MenuItem { Header = Locale.T(header), IsEnabled = enabled };
-            item.Click += (_, _) => { if (!current.Document.SelectedLayerIds.Contains(layer.Id)) current.SelectLayer(layer.Id); action(); };
-            (parent?.Items ?? menu.Items).Add(item);
+            var item = new MenuItem { Header = Locale.T(header), IsEnabled = enabled,
+                InputGesture = gesture != null ? ContextGesture?.Invoke(gesture) : null };
+            item.Click += (_, _) =>
+            {
+                if (!Current()) return;
+                if (!current.Document.SelectedLayerIds.Contains(layer.Id)) current.SelectLayer(layer.Id);
+                action();
+            };
+            (parent?.Items ?? destination).Add(item);
             return item;
         }
         var several = current.Document.SelectedLayerIds.Count > 1 && current.Document.SelectedLayerIds.Contains(layer.Id);
         var targetsMask = current.IsEditingMask && layer.Id == current.ActiveLayer?.Id && layer.Mask != null;
+        var editable = !current.PixelsLocked(layer);
+        bool CanConvert()
+        {
+            var roots = several ? current.SelectedRoots() : [layer];
+            var parent = current.Document.ParentOf(roots[0].Id);
+            return roots.All(root => current.Document.ParentOf(root.Id) == parent &&
+                !Document.Flatten([root]).Any(current.PixelsLocked));
+        }
 
-        Add(several ? "Duplicate Layers" : "Duplicate Layer", () => current.DuplicateSelectedLayers());
-        Add("Rename…", () => { renaming = layer.Id; Rebuild(); }, !several);
-        Add(targetsMask ? "Delete Mask" : several ? "Delete Selected Layers" : "Delete Layer", () => { if (targetsMask) current.DeleteMask(layer); else current.DeleteSelectedLayers(); });
+        Add("Transform Layer", () => TransformRequested?.Invoke(),
+            several ? current.TransformTargets().Count > 0 : layer.Pixels != null && !current.PositionLocked(layer),
+            gesture: "Transform Layer");
+        Add(several ? "Duplicate Layers" : "Duplicate Layer", () => current.DuplicateSelectedLayers(),
+            gesture: current.Selection == null ? "Duplicate Layer / Layer via Copy" : null);
+        if (!several)
+        {
+            Add("Rename Layer…", () => { renaming = layer.Id; Rebuild(); }, gesture: "Rename Layer");
+            menu.Items.Add(new Separator());
+            if (layer.Mask == null) Add("Add Layer Mask", () => current.AddMask(layer), editable &&
+                (current.Selection == null || layer.Pixels == null || layer.Matrix.TryInvert(out _)));
+            else Add("Mask Properties…", () => EditMaskPropertiesRequested?.Invoke(layer));
+            Add(layer.Clipped ? "Release Clipping Mask" : "Create Clipping Mask", () => current.ToggleClippingMask(layer),
+                !current.IsLocked(layer) && current.CanClip(layer), gesture: "Create Clipping Mask");
+            Add("Blending Options…", () => EditBlendingRequested?.Invoke(layer));
+        }
+        else
+        {
+            menu.Items.Add(new Separator());
+            Add("Group Selected Layers", current.GroupSelectedLayers, gesture: "Group Selected Layers");
+            Add(current.MergeTitle, current.MergeLayers, current.CanMerge, gesture: "Merge Down");
+        }
+        menu.Items.Add(new Separator());
+        Add("Smart Mockup…", () => SmartMockupRequested?.Invoke(layer, false),
+            !several && (CanMockupLayer?.Invoke(layer, false) ?? (layer.SmartMockup != null || SmartMockupDraft.CanUseArtwork(layer))));
+        if (!several && SmartMockupDraft.CanReceive(layer))
+            Add("Smart Mockup from Photo…", () => SmartMockupRequested?.Invoke(layer, true),
+                CanMockupLayer?.Invoke(layer, true) ?? true);
+        menu.Items.Add(new Separator());
+        if (several || !layer.IsSmartObject) Add("Convert to Smart Object", () => current.ConvertToSmartObject(), CanConvert());
+        else Add("Edit Smart Object Contents…", () => EditSmartObjectRequested?.Invoke(layer));
+        if (!several && layer.Text != null) Add("Edit Text…", () => EditTextRequested?.Invoke(layer), editable);
+        if (!several && layer.Shape != null) Add("Shape Properties…", () => EditShapeRequested?.Invoke(layer));
+        if (!several && current.CanCreateTextOnPath(layer)) Add("Text on Path…", () =>
+        {
+            if (current.BeginTextOnPath(layer) is { } created) EditTextRequested?.Invoke(created);
+        });
+        if (!several && layer.IsLive) Add("Rasterize Layer", () => current.RasterizeShape(layer), editable);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(more);
+        Add(targetsMask ? "Delete Mask" : several ? "Delete Selected Layers" : "Delete Layer",
+            () => { if (targetsMask) current.DeleteMask(layer); else current.DeleteSelectedLayers(); },
+            targetsMask ? editable : several ? current.SelectedRoots().Any(item => !current.IsLocked(item)) : !current.IsLocked(layer));
+
+        destination = more.Items;
         Add("Upscale layer…", () => UpscaleRequested?.Invoke(layer), !several && !targetsMask && current.CanUpscaleLayer(layer));
-        menu.Items.Add(locks);
+        destination.Add(locks);
         Add("Tags…", () => EditTagsRequested?.Invoke(layer), !several);
-        Add("Blending Options…", () => EditBlendingRequested?.Invoke(layer), !several);
+        destination.Add(new Separator());
         if (layer.Adjustment != null) Add("Edit Adjustment…", () => EditAdjustmentRequested?.Invoke(layer));
         if (layer.IsAdjustment)
         {
@@ -816,33 +950,20 @@ public sealed partial class LayersPanel : UserControl
         }
         if (layer.SceneModel != null)
             Add("Edit 3D Model…", () => SceneModelRequested?.Invoke(layer), !several);
-        if ((layer.SmartMockup != null || SmartMockupDraft.CanUseArtwork(layer)))
-            Add("Smart Mockup…", () => SmartMockupRequested?.Invoke(layer, false), !several);
-        if (SmartMockupDraft.CanReceive(layer))
-            Add("Smart Mockup from Photo…", () => SmartMockupRequested?.Invoke(layer, true), !several);
-        if (layer.Shape != null) Add("Shape Properties…", () => EditShapeRequested?.Invoke(layer));
-        if (current.CanCreateTextOnPath(layer)) Add("Text on Path…", () =>
-        {
-            if (current.BeginTextOnPath(layer) is { } created) EditTextRequested?.Invoke(created);
-        });
-        if (layer.Text != null) Add("Edit Text…", () => EditTextRequested?.Invoke(layer));
-        if (layer.IsLive) Add("Rasterize Layer", () => current.RasterizeShape(layer));
         if (layer.Shape?.Path is { Closed: true })
         {
             var targets = new MenuItem { Header = Locale.T("Use path as vector mask") };
             foreach (var target in current.Document.AllLayers().Where(l => l.Id != layer.Id && l.Pixels != null))
                 Add(target.Name, () => current.ApplyPathAsVectorMask(layer, target), !current.PixelsLocked(target), targets);
-            menu.Items.Add(targets);
+            destination.Add(targets);
         }
         if (layer.VectorMask != null)
         {
             Add("Vector mask to selection", () => current.PathToSelection(layer));
             Add("Delete vector mask", () => current.RemoveVectorMask(layer));
         }
-        if (!layer.IsSmartObject) Add("Convert to Smart Object", () => current.ConvertToSmartObject());
-        else
+        if (!several && layer.IsSmartObject)
         {
-            Add("Edit Smart Object Contents…", () => EditSmartObjectRequested?.Invoke(layer));
             Add("New Smart Object via Copy", () => current.DuplicateSmartObjectIndependent(layer));
             Add("Replace Contents…", () => ReplaceSmartObjectRequested?.Invoke(layer, false));
             Add("Relink to File…", () => ReplaceSmartObjectRequested?.Invoke(layer, true));
@@ -853,10 +974,7 @@ public sealed partial class LayersPanel : UserControl
                 Add("Linked Source Info…", () => LinkedSourceInfoRequested?.Invoke(layer));
             }
         }
-        menu.Items.Add(new Separator());
-
-        Add(layer.Clipped ? "Release Clipping Mask" : "Create Clipping Mask", () => current.ToggleClippingMask(layer), current.CanClip(layer));
-        Add("Group Selected Layers", current.GroupSelectedLayers);
+        if (!several) Add("Group Selected Layers", current.GroupSelectedLayers, gesture: "Group Selected Layers");
         if (several || layer is { IsGroup: true, AutoLayout: null, Children.Count: > 1 })
             Add("Auto Layout", () => AutoLayoutRequested?.Invoke());
         if (layer.AutoLayout != null)
@@ -865,22 +983,25 @@ public sealed partial class LayersPanel : UserControl
         if (SaveLibraryElementRequested != null)
             Add("Save to Library…", () => SaveLibraryElementRequested?.Invoke(), current.CanSaveLibraryElement);
         Add("Move Out of Folder", () => current.MoveOutOfFolder(layer), current.Document.ParentOf(layer.Id) != null);
-        Add(current.MergeTitle, current.MergeLayers, current.CanMerge);
-        menu.Items.Add(new Separator());
-
-        var addMask = new MenuItem { Header = Locale.T("Add Mask"), IsEnabled = layer.Mask == null };
-        Add("Reveal All (White)", () => current.AddMask(layer), parent: addMask);
-        Add("Hide All (Black)", () => current.AddMask(layer, hideAll: true), parent: addMask);
-        menu.Items.Add(addMask);
-        Add(layer.Mask is { } && !layer.MaskEnabled ? "Enable Mask" : "Disable Mask", () => current.SetMaskEnabled(layer, !layer.MaskEnabled), layer.Mask != null);
-        Add(layer.MaskLinked ? "Unlink Mask" : "Link Mask", () => current.SetMaskLinked(layer, !layer.MaskLinked), layer.Mask != null);
-        Add("Mask Properties…", () => EditMaskPropertiesRequested?.Invoke(layer), layer.Mask != null);
-        Add("Delete Mask", () => current.DeleteMask(layer), layer.Mask != null);
-        Add("Apply Mask", () => current.ApplyMask(layer), layer.Mask != null && layer.Pixels != null && !layer.IsSmartObject);
-        Add("Select Mask", () => current.SelectLayerMask(layer), layer.Mask != null);
-        if (layer.Pixels != null) Add("Select Pixels", () => current.SelectLayerPixels(layer));
-        menu.Items.Add(new Separator());
-
+        if (!several) Add(layer.IsGroup ? "Merge Group" : "Merge Down", current.MergeLayers, current.CanMergeLayer(layer), gesture: "Merge Down");
+        destination.Add(new Separator());
+        if (layer.Mask == null)
+        {
+            var canMask = editable && (current.Selection == null || layer.Pixels == null || layer.Matrix.TryInvert(out _));
+            if (several) Add("Add Layer Mask", () => current.AddMask(layer), canMask);
+            Add("Add Black Mask", () => current.AddMask(layer, hideAll: true), canMask);
+        }
+        else if (!several && layer.Mask != null)
+        {
+            Add(layer.MaskEnabled ? "Disable Mask" : "Enable Mask", () => current.SetMaskEnabled(layer, !layer.MaskEnabled), !current.IsLocked(layer));
+            Add(layer.MaskLinked ? "Unlink Mask" : "Link Mask", () => current.SetMaskLinked(layer, !layer.MaskLinked), !current.IsLocked(layer));
+            if (!targetsMask) Add("Delete Mask", () => current.DeleteMask(layer), editable);
+            Add("Apply Mask", () => current.ApplyMask(layer), editable && layer.Pixels != null && !layer.IsLive &&
+                !layer.IsSmartObject && layer.FilterSource == null && !current.EffectiveLocks(layer).HasFlag(LayerLocks.Transparency));
+            Add("Select Mask", () => current.SelectLayerMask(layer));
+        }
+        if (!several && layer.Pixels != null) Add("Layer's Pixels", () => current.SelectLayerPixels(layer));
+        destination.Add(new Separator());
         Add(layer.Visible ? "Hide Layer" : "Show Layer", () => current.SetVisible(layer, !layer.Visible));
     }
 
@@ -891,14 +1012,9 @@ public sealed partial class LayersPanel : UserControl
         if (session == null || e.Source is TextBox || (e.Source as Control)?.FindAncestorOfType<TextBox>() != null) return;
         // Selection can now leave the preceding row attached. Commit the draft explicitly
         // before changing the active layer instead of relying on its editor being detached.
-        if (renaming != layer.Id) finishRename?.Invoke(true);
         var properties = e.GetCurrentPoint(row).Properties;
-        if (properties.IsRightButtonPressed)
-        {
-            if (!session.Document.SelectedLayerIds.Contains(layer.Id)) session.SelectLayer(layer.Id);
-            return;
-        }
-        if (!properties.IsLeftButtonPressed) return;
+        if (!properties.IsLeftButtonPressed || properties.IsRightButtonPressed) return;
+        if (renaming != layer.Id) finishRename?.Invoke(true);
         if (e.ClickCount == 2)
         {
             // Selecting on the first click rebuilt the rows, so the control's own double-tap never sees both clicks.

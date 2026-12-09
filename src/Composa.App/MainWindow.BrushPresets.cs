@@ -213,6 +213,40 @@ public sealed partial class MainWindow
         return button;
     }
 
+    private Control BuildContextBrushPresets(EditorSession target, Action<BrushSettings> apply)
+    {
+        var eraser = target.Tool == Tool.Eraser;
+        var saved = eraser ? settings.EraserPresets : settings.BrushPresets;
+        var list = Ui.Column(2);
+        var entries = new List<(BrushSettings Settings, Button Button)>();
+        void Add(BrushPreset preset, bool userPreset)
+        {
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("31,*,Auto"), ColumnSpacing = 7 };
+            grid.Children.Add(new TipSample(preset.Settings, 25));
+            AddAt(grid, Ui.Label(userPreset ? preset.Name : Locale.T(preset.Name)), 1);
+            AddAt(grid, Ui.Label($"{preset.Settings.Hardness:P0}", Palette.Secondary), 2);
+            var button = new Button
+            {
+                Classes = { "flat" }, Content = grid, Padding = new Thickness(5, 2),
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            button.Click += (_, _) =>
+            {
+                apply(preset.Settings);
+                foreach (var entry in entries)
+                    entry.Button.Background = entry.Settings == target.Brush ? Palette.Selected : Brushes.Transparent;
+            };
+            if (preset.Settings == target.Brush) button.Background = Palette.Selected;
+            entries.Add((preset.Settings, button));
+            list.Children.Add(button);
+        }
+        foreach (var preset in BrushPresets.All) Add(preset, false);
+        if (saved.Count > 0) list.Children.Add(Ui.Label(Locale.T("My presets"), Palette.Secondary, 11));
+        foreach (var (name, brush) in saved.OrderBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase))
+            Add(new BrushPreset(name, brush), true);
+        return new ScrollViewer { Content = list, MaxHeight = 190 };
+    }
+
     private async Task SaveBrushPreset(BrushSettings brush, bool eraser)
     {
         var presets = eraser ? settings.EraserPresets : settings.BrushPresets;

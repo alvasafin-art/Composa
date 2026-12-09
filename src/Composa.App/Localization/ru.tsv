@@ -2966,3 +2966,29 @@ Background Color	Фоновый цвет
 Black point	Чёрная
 Gray point	Серая
 White point	Белая
+Other Actions	Другие действия
+Stamp mode	Режим штампа
+Patch	Заплатка
+Smear	Размазывание
+Paste with Formatting	Вставить с форматированием
+Paste without Formatting	Вставить без форматирования
+Select All	Выделить всё
+Duplicate Layer	Дублировать слой
+Duplicate Layers	Дублировать слои
+Delete Selected Layers	Удалить выделенные слои
+Path to selection	Контур в выделение
+Merge Group	Объединить группу
+Merge Layers	Объединить слои
+Move Out of Folder	Вынести из папки
+Transparency	Прозрачность
+Add Black Mask	Добавить чёрную маску
+Enable Mask	Включить маску
+Disable Mask	Отключить маску
+Link Mask	Связать маску со слоем
+Unlink Mask	Отвязать маску от слоя
+Select Mask	Выделить маску
+Delete Mask	Удалить маску
+Apply Mask	Применить маску
+Hide Layer	Скрыть слой
+Show Layer	Показать слой
+Mask Properties…	Свойства маски…

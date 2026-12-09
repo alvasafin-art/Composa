@@ -52,6 +52,16 @@ public sealed partial class MainWindow
     private bool CanStartSmartMockup => VisibleSceneModel == null && VisibleHarmonize == null && VisibleCamera == null && VisibleDepthEdit == null && session is { IsEditingChannel: false } s
         && (VisibleMockup != null || MockupReceivers(s).Any());
 
+    private bool CanStartSmartMockupFor(EditorSession target, Layer layer)
+    {
+        if (session != target || !CanStartSmartMockup || !target.Document.IsEffectivelyVisible(layer)) return false;
+        var editable = !target.PixelsLocked(layer) && !target.PositionLocked(layer);
+        if (layer.SmartMockup != null) return editable;
+        var hasReceiver = SmartMockupDraft.CanUseArtwork(layer) && target.Document.SiblingsOf(layer.Id) is { } siblings &&
+            siblings.Take(siblings.IndexOf(layer)).Any(item => SmartMockupDraft.CanReceive(item) && target.Document.IsEffectivelyVisible(item));
+        return hasReceiver ? editable : SmartMockupDraft.CanReceive(layer);
+    }
+
     internal SmartMockupDraft? StartSmartMockup(Layer? layer = null, bool fromPhoto = false, bool analyze = true)
     {
         if (!CanStartSmartMockup || session is not { } active) return null;

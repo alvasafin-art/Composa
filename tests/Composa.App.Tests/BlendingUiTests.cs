@@ -26,8 +26,9 @@ public class BlendingUiTests
         Dispatcher.UIThread.RunJobs();
         var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
         var row = panel.GetVisualDescendants().OfType<Border>().Single(b => b.Tag is Layer);
-        row.ContextMenu!.Open(row);
-        row.ContextMenu.Items.OfType<MenuItem>().Single(m => m.Header as string == "Mask Properties…")
+        var menu = Assert.IsType<MenuFlyout>(row.ContextFlyout);
+        menu.ShowAt(row);
+        menu.Items.OfType<MenuItem>().Single(m => m.Header as string == "Mask Properties…")
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Dispatcher.UIThread.RunJobs();
         var dialog = window.OwnedWindows.Single();
@@ -62,8 +63,9 @@ public class BlendingUiTests
         Dispatcher.UIThread.RunJobs();
         var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
         var row = panel.GetVisualDescendants().OfType<Border>().Single(b => b.Tag is Layer);
-        row.ContextMenu!.Open(row);
-        var command = row.ContextMenu.Items.OfType<MenuItem>().Single(m => m.Header as string == "Blending Options…");
+        var menu = Assert.IsType<MenuFlyout>(row.ContextFlyout);
+        menu.ShowAt(row);
+        var command = menu.Items.OfType<MenuItem>().Single(m => m.Header as string == "Blending Options…");
         command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Dispatcher.UIThread.RunJobs();
         var dialog = window.OwnedWindows.Single();
