@@ -35,6 +35,8 @@ public class PromptRegionTests
     }
 
     [Theory]
+    [InlineData(IdeogramWorkflow.EngineId, RegionDelivery.Coordinates)]
+    [InlineData(IdeogramWorkflow.EngineId, RegionDelivery.Overlay)]
     [InlineData("flux3-image-klein", RegionDelivery.Coordinates)]
     [InlineData("qwen-image-2.1-turbo", RegionDelivery.Coordinates)]
     [InlineData("qwen-image-2.1-turbo", RegionDelivery.Overlay)]
@@ -58,7 +60,8 @@ public class PromptRegionTests
         var flux = engine == Flux3Workflow.EngineId;
         var graph = native.Bind(catalog.ReadWorkflow(pack, pack.Workflow(pack.Binding(request.Task)!.Workflow)),
             native.Images.Keys.ToDictionary(key => key, key => key + ".png"), 73, flux);
-        var prompt = graph[flux ? "prompt" : "conditioning"]!["inputs"]![flux ? "text" : "prompt"]!.GetValue<string>();
+        var plain = flux || engine == IdeogramWorkflow.EngineId;
+        var prompt = graph[plain ? "prompt" : "conditioning"]!["inputs"]![plain ? "text" : "prompt"]!.GetValue<string>();
         Assert.NotEqual(session.Document.Bounds, native.Bounds);
         Assert.Contains("First island", prompt);
         Assert.Contains("Second island", prompt);
@@ -70,7 +73,13 @@ public class PromptRegionTests
             Assert.Equal(SKColors.White, prepared.ContextImage.GetPixel(124, 124));
             Assert.Equal(request.Regions[0].Ink.Color, prepared.SourceImage.GetPixel(124, 124));
         }
+        else if (engine == IdeogramWorkflow.EngineId) Assert.Contains("of image 1", prompt);
         else Assert.Contains(flux ? "\"src_bbox\"" : "\"bbox\"", prompt);
+        if (engine == IdeogramWorkflow.EngineId)
+        {
+            Assert.Equal("clean", graph["snapback"]!["inputs"]!["reference"]![0]!.GetValue<string>());
+            Assert.Equal("mask", graph["snapback"]!["inputs"]!["mask"]![0]!.GetValue<string>());
+        }
         var noise = native.Images["noiseMask"];
         byte At(int x, int y) => noise.GetPixel((x - native.Bounds.Left) * native.ContentSize.Width / native.Bounds.Width,
             (y - native.Bounds.Top) * native.ContentSize.Height / native.Bounds.Height).Alpha;
