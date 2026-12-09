@@ -74,6 +74,23 @@ def main():
 
         torch.nn.Conv2d._conv_forward = cpu_conv
 
+        from optimum.quanto.tensor.function import QuantizedLinearFunction
+        from optimum.quanto.tensor.qbits import QBitsTensor
+
+        quanto_linear = QuantizedLinearFunction.forward
+
+        def cpu_qbits_linear(ctx, activations, weights, bias=None):
+            if activations.dtype != torch.float16 or not isinstance(weights, QBitsTensor):
+                return quanto_linear(ctx, activations, weights, bias)
+            # Keep Quanto's dequantization and separate FP16 bias add. Use the
+            # optimized FP32 CPU kernel for the dot products between them.
+            ctx.save_for_backward(activations, weights)
+            dense = weights.dequantize().float()
+            result = torch.matmul(activations.float(), dense.t()).to(activations.dtype)
+            return result if bias is None else result + bias
+
+        QuantizedLinearFunction.forward = staticmethod(cpu_qbits_linear)
+
         quanto_mm = import_module("optimum.quanto.library.qbytes_mm")
         qbytes_mm = quanto_mm.qbytes_mm
 
