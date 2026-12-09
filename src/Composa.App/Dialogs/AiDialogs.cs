@@ -728,7 +728,7 @@ public static partial class AiDialogs
         const string rememberPromptsLabel = "Remember prompts per operation in each open document";
         var rememberPrompts = new Controls.EditorSwitch { Name = "RememberAiPrompts", Content = Locale.T(rememberPromptsLabel), IsChecked = settings.RememberAiPrompts };
         Locale.Tip(rememberPrompts, "Prompts stay in memory until the editor closes. Turning this off clears the drafts.");
-        const string gpuLabel = "Use GPU for local selection, matting, and scene depth when available";
+        const string gpuLabel = "Use GPU for local AI models";
         var selectionGpu = new Controls.EditorSwitch { Name = "UseSelectionGpu", Content = Locale.T(gpuLabel),
             IsChecked = settings.UseSelectionGpu, IsEnabled = OperatingSystem.IsWindows() || Composa.Vision.LocalGeometryRuntime.SupportsGpu || Composa.Vision.ModelRunner.HasHardwareProvider };
         const string rasterGpuLabel = "Use GPU for large RGB16 blur filters";
@@ -825,7 +825,8 @@ public static partial class AiDialogs
         var contextRow = Columns("Auto,*,Auto", contextPercent, contextNote, resetContext);
         contextRow.ColumnSpacing = 12;
         var generationsPage = Page("Generations", Card(Ui.Column(4, Caption(contextPaddingLabel), contextRow)));
-        var performancePage = Page("Performance", PerformanceSections(settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices));
+        var performancePage = Page("Performance", PerformanceSections(owner, settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices, lifetime.Token,
+            out var applyGeometry));
         var modelMaster = Ui.Column(2);
         var modelUsage = Ui.Column(6);
         var modelHeading = Heading("", 15);
@@ -1669,7 +1670,8 @@ public static partial class AiDialogs
         settings.AiTaskEngineIds = taskDrafts;
         settings.SceneCameraRepairModelKey = cameraRepairModelKey;
         settings.UseSelectionGpu = selectionGpu.IsChecked == true;
-        Composa.Vision.ModelRunner.PreferGpu = settings.UseSelectionGpu;
+        applyGeometry();
+        Composa.Vision.ModelRunner.PreferGpu = PanoramaSetup.UseOnnxGpu(settings);
         settings.UseRasterFilterGpu = rasterGpu.IsChecked == true;
         var editorGpuChanged = settings.UseEditorGpu != (editorGpu.IsChecked == true);
         if (settings.UseEditorGpu && editorGpuChanged) Composa.Rendering.GpuAcceleration.ReleaseCanvasCache();

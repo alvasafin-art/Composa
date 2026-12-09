@@ -8,18 +8,64 @@ internal static class PanoramaSetup
     private static readonly Lazy<PanoramaRuntime?> detected = new(() => DetectDesktop(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Comfy Desktop", "installations.json")));
 
-    internal static PanoramaRuntime Runtime(Settings settings)
+    internal static GeometryBackend[] OnnxBackends() => LocalGeometryRuntime.SupportsBackend(GeometryBackend.OnnxDirectMl)
+        ? [GeometryBackend.Cpu, GeometryBackend.OnnxDirectMl]
+        : !OperatingSystem.IsWindows() && ModelRunner.HasHardwareProvider
+            ? [GeometryBackend.Cpu, GeometryBackend.OnnxGpu] : [GeometryBackend.Cpu];
+
+    internal static GeometryBackend OnnxBackend(Settings settings) =>
+        !settings.UseSelectionGpu ? GeometryBackend.Cpu :
+        settings.OnnxGeometryBackend is { } backend && OnnxBackends().Contains(backend) ? backend :
+        OperatingSystem.IsWindows() ? (LocalGeometryRuntime.PrefersDirectMl ? GeometryBackend.OnnxDirectMl : GeometryBackend.Cpu) :
+        OnnxBackends().Last();
+
+    internal static bool UseOnnxGpu(Settings settings) => OnnxBackend(settings) != GeometryBackend.Cpu;
+
+    internal static GeometryBackend[] TorchBackends() =>
+        [GeometryBackend.Cpu, .. LocalGeometryRuntime.NativeBackends.Where(LocalGeometryRuntime.SupportsBackend)];
+
+    internal static bool HasVulkan(Settings settings) =>
+        OperatingSystem.IsWindows() && File.Exists(settings.MoGe3VulkanRunner);
+
+    internal static GeometryBackend[] DepthBackends(Settings settings, MoGeVersion model) =>
+        model == MoGeVersion.MoGe3 && HasVulkan(settings)
+            ? [.. TorchBackends(), GeometryBackend.Vulkan] : TorchBackends();
+
+    internal static GeometryBackend ChooseTorchBackend(GeometryBackend? saved, IReadOnlyList<GeometryBackend> choices,
+        bool preferGpu, Func<GeometryBackend, bool> installed)
     {
-        var local = LocalGeometryRuntime.Find(AppPaths.Cache, settings.UseSelectionGpu);
+        if (!preferGpu) return GeometryBackend.Cpu;
+        if (saved is { } selected && choices.Contains(selected)) return selected;
+        return choices.FirstOrDefault(backend =>
+            backend is GeometryBackend.Cuda or GeometryBackend.Xpu or GeometryBackend.Rocm && installed(backend), GeometryBackend.Cpu);
+    }
+
+    private static bool HasTorch(GeometryBackend backend) =>
+        LocalGeometryRuntime.FindInstalled(AppPaths.Cache, backend) != null;
+
+    internal static GeometryBackend DepthBackend(Settings settings, MoGeVersion model) =>
+        ChooseTorchBackend(settings.MoGe3Backend, DepthBackends(settings, model), settings.UseSelectionGpu, HasTorch);
+
+    internal static GeometryBackend LightBackend(Settings settings) =>
+        ChooseTorchBackend(settings.MarigoldBackend, TorchBackends(), settings.UseSelectionGpu, HasTorch);
+
+    internal static PanoramaRuntime Runtime(Settings settings, MoGeVersion? model = null)
+    {
+        var selection = model ?? settings.DepthModel;
+        var backend = DepthBackend(settings, MoGeDepth.RequiresGeometryRuntime(selection) ? selection : MoGeVersion.MoGe3);
+        var vulkan = backend == GeometryBackend.Vulkan;
+        var python = LocalGeometryRuntime.FindInstalled(AppPaths.Cache, vulkan ? GeometryBackend.Cpu : backend);
         var oldModels = detected.Value?.GeometryModelDirectories() ?? [];
         if (!string.IsNullOrWhiteSpace(settings.PanoramaComfyRoot))
         {
             var root = ComfyRoot(settings.PanoramaComfyRoot.Trim().Trim('"'));
             oldModels = oldModels.Concat(new PanoramaRuntime(null, root).GeometryModelDirectories());
         }
-        return new(null, null, LocalPython: local.Python, Gpu: local.Gpu)
+        return new(null, null, LocalPython: python, Gpu: backend != GeometryBackend.Cpu)
         {
-            ComputeDevice = local.Device,
+            ComputeDevice = LocalGeometryRuntime.DeviceKey(backend),
+            VulkanRunner = vulkan ? settings.MoGe3VulkanRunner : null,
+            VulkanCache = vulkan ? Path.Combine(AppPaths.Cache, "geometry-runtime", "vulkan-weights") : null,
             LegacyModelDirectories = oldModels.Distinct().ToArray()
         };
     }

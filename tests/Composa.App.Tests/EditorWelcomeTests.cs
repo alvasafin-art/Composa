@@ -198,6 +198,15 @@ public sealed class EditorWelcomeTests
             var dialog = Assert.Single(window.OwnedWindows);
             var elements = dialog.GetVisualDescendants().ToArray();
             var master = elements.OfType<ToggleSwitch>().Single(control => control.Name == "UseHardwareAcceleration");
+            var engines = elements.OfType<ComboBox>().Where(control =>
+                control.Name is "OnnxGeometryBackend" or "MoGe3Backend" or "MarigoldBackend").ToArray();
+            Assert.Equal(3, engines.Length);
+            Assert.All(engines, engine =>
+            {
+                Assert.NotNull(engine.SelectedItem);
+                Assert.Contains(Locale.T("CPU"), engine.Items.Cast<string>());
+                Assert.DoesNotContain(Locale.T("Auto"), engine.Items.Cast<string>());
+            });
             var options = elements.OfType<CheckBox>().Where(control => control.Name is "UseEditorGpu" or "UseRasterFilterGpu" or "UseSelectionGpu").ToArray();
             Assert.Equal(3, options.Length);
             var supported = options.Where(control => control.IsEnabled).ToArray();
@@ -214,6 +223,12 @@ public sealed class EditorWelcomeTests
             {
                 master.IsChecked = false;
                 Assert.All(supported, option => Assert.False(option.IsChecked));
+                if (supported.Any(option => option.Name == "UseSelectionGpu"))
+                    Assert.All(engines, engine =>
+                    {
+                        Assert.Equal(Locale.T("CPU"), engine.SelectedItem);
+                        Assert.False(engine.IsEnabled);
+                    });
                 supported[0].IsChecked = true;
                 Assert.True(master.IsChecked);
                 Assert.All(supported.Skip(1), option => Assert.False(option.IsChecked));

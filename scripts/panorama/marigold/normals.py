@@ -1,4 +1,5 @@
 import argparse
+from importlib import import_module
 import os
 from pathlib import Path
 import sys
@@ -59,6 +60,49 @@ def main():
             return resize(image.float(), size, mode, is_aa).to(image.dtype)
 
         MarigoldImageProcessor.resize_antialias = staticmethod(cpu_resize)
+
+        conv_forward = torch.nn.Conv2d._conv_forward
+
+        def cpu_conv(layer, image, weight, bias):
+            if image.dtype != torch.float16:
+                return conv_forward(layer, image, weight, bias)
+            # Widen the exact FP16 operands for the optimized CPU convolution,
+            # then return FP16 activations to the quantized model and scheduler.
+            dense = weight.dequantize() if hasattr(weight, "qtype") else weight
+            return conv_forward(layer, image.float(), dense.float(),
+                                None if bias is None else bias.float()).to(image.dtype)
+
+        torch.nn.Conv2d._conv_forward = cpu_conv
+
+        from optimum.quanto.tensor.function import QuantizedLinearFunction
+        from optimum.quanto.tensor.qbits import QBitsTensor
+
+        quanto_linear = QuantizedLinearFunction.forward
+
+        def cpu_qbits_linear(ctx, activations, weights, bias=None):
+            if activations.dtype != torch.float16 or not isinstance(weights, QBitsTensor):
+                return quanto_linear(ctx, activations, weights, bias)
+            # Keep Quanto's dequantization and separate FP16 bias add. Use the
+            # optimized FP32 CPU kernel for the dot products between them.
+            ctx.save_for_backward(activations, weights)
+            dense = weights.dequantize().float()
+            result = torch.matmul(activations.float(), dense.t()).to(activations.dtype)
+            return result if bias is None else result + bias
+
+        QuantizedLinearFunction.forward = staticmethod(cpu_qbits_linear)
+
+        quanto_mm = import_module("optimum.quanto.library.qbytes_mm")
+        qbytes_mm = quanto_mm.qbytes_mm
+
+        def cpu_qbytes_mm(activations, weights, scales):
+            if activations.dtype != torch.float16 or weights.dtype != torch.int8 or scales.dtype != torch.float16:
+                return qbytes_mm(activations, weights, scales)
+            # Multiply the scales in FP16 as Quanto does. Its caller still adds
+            # the bias in FP16 after this operation.
+            dense = (scales * weights).float()
+            return torch.matmul(activations.float(), dense.t()).to(scales.dtype)
+
+        quanto_mm.qbytes_mm = cpu_qbytes_mm
 
     with torch.inference_mode():
         with init_empty_weights():

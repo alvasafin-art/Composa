@@ -15,13 +15,13 @@ internal static class RelativeLightDepth
 
     private readonly record struct Field(int Width, int Height, float[] Values);
 
-    internal static float[] Analyze(SKBitmap photo, CancellationToken cancellation)
+    internal static float[] Analyze(SKBitmap photo, CancellationToken cancellation, bool? preferGpu = null)
     {
         var width = photo.Width;
         var height = photo.Height;
         var whole = new SKRectI(0, 0, width, height);
         var input = NetworkSize(width, height);
-        var prediction = Predict(photo, whole, input.Width, input.Height, cancellation);
+        var prediction = Predict(photo, whole, input.Width, input.Height, cancellation, preferGpu);
         var rgb = ReadRgb(photo, whole, width, height);
         var guide = new float[width * height];
         for (var i = 0; i < guide.Length; i++)
@@ -55,7 +55,7 @@ internal static class RelativeLightDepth
         return (Align(width), Align(height));
     }
 
-    private static Field Predict(SKBitmap source, SKRectI crop, int width, int height, CancellationToken cancellation)
+    private static Field Predict(SKBitmap source, SKRectI crop, int width, int height, CancellationToken cancellation, bool? preferGpu)
     {
         cancellation.ThrowIfCancellationRequested();
         var color = ReadRgb(source, crop, width, height);
@@ -68,7 +68,7 @@ internal static class RelativeLightDepth
             nchw[i + count] = sample.Y;
             nchw[i + 2 * count] = sample.Z;
         }
-        var (values, w, h) = ModelRunner.RunImage(Model, nchw, width, height, cancellation);
+        var (values, w, h) = ModelRunner.RunImage(Model, nchw, width, height, cancellation, preferGpu);
         if (w != width || h != height || values.Length != count || values.Any(v => !float.IsFinite(v)))
             throw new InvalidDataException("Depth Anything V2 returned an invalid disparity map.");
         return new(w, h, values);

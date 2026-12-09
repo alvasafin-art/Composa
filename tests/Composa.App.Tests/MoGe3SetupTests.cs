@@ -57,6 +57,50 @@ public sealed class MoGe3SetupTests
         }
     }
 
+    [Fact]
+    public void Legacy_profiles_default_to_cpu_without_an_installed_native_runtime()
+    {
+        var settings = Settings.FromJson("""{"UseSelectionGpu":true}""");
+        var choices = new[] { GeometryBackend.Cpu, GeometryBackend.Xpu };
+        Assert.Null(settings.MoGe3Backend);
+        Assert.Null(settings.MarigoldBackend);
+        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.ChooseTorchBackend(settings.MoGe3Backend, choices, true,
+            backend => backend == GeometryBackend.Cpu));
+        Assert.Equal(GeometryBackend.Xpu, PanoramaSetup.ChooseTorchBackend(settings.MoGe3Backend, choices, true,
+            backend => backend == GeometryBackend.Xpu));
+    }
+
+    [Fact]
+    public void Explicit_choices_survive_reload_and_never_select_an_incompatible_engine()
+    {
+        var settings = new Settings { MoGe3Backend = GeometryBackend.Cpu, MarigoldBackend = GeometryBackend.Xpu }.CopyPreferences();
+        GeometryBackend[] choices = [GeometryBackend.Cpu, GeometryBackend.Xpu];
+        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.ChooseTorchBackend(settings.MoGe3Backend, choices, true, _ => true));
+        Assert.Equal(GeometryBackend.Xpu, PanoramaSetup.ChooseTorchBackend(settings.MarigoldBackend, choices, true, _ => false));
+        Assert.Equal(GeometryBackend.Xpu, PanoramaSetup.ChooseTorchBackend(GeometryBackend.Vulkan, choices, true, _ => true));
+    }
+
+    [Fact]
+    public void Turning_off_local_model_acceleration_uses_cpu_with_saved_gpu_engines()
+    {
+        var settings = new Settings
+        {
+            UseSelectionGpu = false,
+            OnnxGeometryBackend = GeometryBackend.OnnxDirectMl,
+            MoGe3Backend = GeometryBackend.Xpu,
+            MarigoldBackend = GeometryBackend.Xpu
+        }.CopyPreferences();
+        GeometryBackend[] choices = [GeometryBackend.Cpu, GeometryBackend.Xpu];
+        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.OnnxBackend(settings));
+        Assert.False(PanoramaSetup.UseOnnxGpu(settings));
+        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.ChooseTorchBackend(
+            settings.MoGe3Backend, choices, settings.UseSelectionGpu, _ => true));
+        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.ChooseTorchBackend(
+            settings.MarigoldBackend, choices, settings.UseSelectionGpu, _ => true));
+        Assert.Equal(GeometryBackend.Xpu, settings.MoGe3Backend);
+        Assert.Equal(GeometryBackend.Xpu, settings.MarigoldBackend);
+    }
+
     [AvaloniaFact]
     public async Task Installed_MoGe3_works_in_the_editor_without_experiment_paths()
     {
@@ -66,8 +110,16 @@ public sealed class MoGe3SetupTests
         Assert.Null(Environment.GetEnvironmentVariable("COMPOSA_MOGE3_WEIGHTS"));
         Assert.Null(Environment.GetEnvironmentVariable("COMPOSA_EXPERIMENT_PYTHON"));
         var device = Environment.GetEnvironmentVariable("COMPOSA_MOGE3_TEST_DEVICE");
-        if (device is "cpu" or "cuda")
-            await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, device == "cuda", TestContext.Current.CancellationToken);
+        var backend = device switch
+        {
+            "cpu" => GeometryBackend.Cpu,
+            "cuda" => GeometryBackend.Cuda,
+            "xpu" => GeometryBackend.Xpu,
+            "rocm" => GeometryBackend.Rocm,
+            _ => (GeometryBackend?)null
+        };
+        if (backend is { } selection)
+            await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, selection, TestContext.Current.CancellationToken);
         var models = OnnxModels.UserDirectory;
         OnnxModels.UserDirectory = Path.Combine(AppPaths.Cache, "models");
         var window = new MainWindow { Width = 1400, Height = 900 };
@@ -77,9 +129,9 @@ public sealed class MoGe3SetupTests
             window.Settings.DepthModel = wide ? MoGeVersion.MoGe3Int8Wide : MoGeVersion.MoGe3;
             if (wide && Environment.GetEnvironmentVariable("COMPOSA_MOGE3_TEST_DOWNLOAD_WIDE") == "1")
                 await LocalModelStore.DownloadAsync(MoGeDepth.MoGe3WideLocalModel, null, TestContext.Current.CancellationToken);
-            if (device is "cpu" or "cuda" or "directml")
+            if (backend is { } selected)
             {
-                window.Settings.UseSelectionGpu = device != "cpu";
+                window.Settings.MoGe3Backend = selected;
                 var runtime = PanoramaSetup.Runtime(window.Settings);
                 Assert.True(runtime.IsStandalone);
                 Assert.Equal(device, runtime.ComputeDevice);

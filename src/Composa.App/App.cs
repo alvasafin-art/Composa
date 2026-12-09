@@ -55,7 +55,7 @@ public sealed class App : Application
         Locale.Language = settings.Language;
         ApplyIconStyle(settings.IconStyle);
         Composa.Vision.ModelRunner.LinuxRuntimeCache = AppPaths.Cache;
-        Composa.Vision.ModelRunner.PreferGpu = settings.UseSelectionGpu;
+        Composa.Vision.ModelRunner.PreferGpu = PanoramaSetup.UseOnnxGpu(settings);
         Composa.Rendering.GpuAcceleration.Configure(settings.UseRasterFilterGpu, settings.UseEditorGpu);
         Palette.Use(EditorTheme.Classic);
         RequestedThemeVariant = ThemeVariant.Dark;
