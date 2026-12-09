@@ -163,9 +163,17 @@ public sealed class InteractiveFilterUiTests
             var canvas = window.GetVisualDescendants().OfType<CanvasView>().Single();
             panel.GetVisualDescendants().OfType<Expander>().Single(e => e.Tag is CameraRawGroup.Geometry).IsExpanded = true;
             Pump();
+            var clear = panel.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CameraRawClearGuides");
+            Assert.False(clear.IsEnabled);
             panel.GetVisualDescendants().OfType<CheckBox>().Single(c => Equals(c.Content, "Draw Guides")).IsChecked = true;
             var start = Screen(canvas, window, new(50, 40));
             var end = Screen(canvas, window, new(60, 190));
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Assert.True(clear.IsEnabled);
+            clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(clear.IsEnabled);
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(end, RawInputModifiers.LeftMouseButton);
             window.MouseUp(end, MouseButton.Left);

@@ -112,6 +112,7 @@ internal static class CameraRawDialog
         }
         var eyes = new Dictionary<CameraRawGroup, Button>();
         var resets = new Dictionary<CameraRawGroup, Button>();
+        Button? clearGuides = null;
         ComboBox? balance = null;
         var syncingBalance = false;
         void Update(CameraRawSettings value)
@@ -125,6 +126,7 @@ internal static class CameraRawDialog
             }
             foreach (var (group, eye) in eyes) eye.IsVisible = current.Adjusts(group);
             foreach (var (group, reset) in resets) reset.IsVisible = current.Adjusts(group);
+            if (clearGuides != null) clearGuides.IsEnabled = current.Geometry.Guides.Length > 0;
             Refresh();
         }
 
@@ -247,7 +249,7 @@ internal static class CameraRawDialog
                 Locale.Tip(reset, "Reset " + title);
                 resets[group] = reset;
                 eye.IsVisible = reset.IsVisible = initial.Adjusts(group);
-                body.Margin = new Thickness(0, 3, 0, 8);
+                body.Margin = new Thickness(0, 7, 0, 11);
                 var expander = new Expander
                 {
                     Header = Locale.T(title), Content = body, Tag = group,
@@ -299,16 +301,16 @@ internal static class CameraRawDialog
                 if (tip != null) Locale.Tip(field, tip);
                 return field;
             }
-            Control Column(params Control[] rows) => Ui.Column(3, rows);
-            Control Heading(string text) { var label = Ui.Label(Locale.T(text), Palette.Secondary, 11); label.Margin = new Thickness(2, 6, 0, 0); return label; }
             // Light.
-            Group(CameraRawGroup.Light, "Light", Column(
-                Slider("Exposure", s => s.Exposure, -5, 5, (s, v) => s with { Exposure = v }, 0.05, "0.00", "Brightens or darkens the whole picture, in stops of light"),
-                Slider("Contrast", s => s.Contrast, -100, 100, (s, v) => s with { Contrast = v }, tip: "Makes light and dark tones more or less different, mostly around the middle"),
-                Slider("Highlights", s => s.Highlights, -100, 100, (s, v) => s with { Highlights = v }),
-                Slider("Shadows", s => s.Shadows, -100, 100, (s, v) => s with { Shadows = v }),
-                Slider("Whites", s => s.Whites, -100, 100, (s, v) => s with { Whites = v }, tip: "Sets the brightest point"),
-                Slider("Blacks", s => s.Blacks, -100, 100, (s, v) => s with { Blacks = v }, tip: "Sets the darkest point")), open: true);
+            Group(CameraRawGroup.Light, "Light", Groups(
+                Rows(
+                    Slider("Exposure", s => s.Exposure, -5, 5, (s, v) => s with { Exposure = v }, 0.05, "0.00", "Brightens or darkens the whole picture, in stops of light"),
+                    Slider("Contrast", s => s.Contrast, -100, 100, (s, v) => s with { Contrast = v }, tip: "Makes light and dark tones more or less different, mostly around the middle")),
+                Rows(
+                    Slider("Highlights", s => s.Highlights, -100, 100, (s, v) => s with { Highlights = v }),
+                    Slider("Shadows", s => s.Shadows, -100, 100, (s, v) => s with { Shadows = v }),
+                    Slider("Whites", s => s.Whites, -100, 100, (s, v) => s with { Whites = v }, tip: "Sets the brightest point"),
+                    Slider("Blacks", s => s.Blacks, -100, 100, (s, v) => s with { Blacks = v }, tip: "Sets the darkest point"))), open: true);
 
             // Color, with Auto white balance from the layer's average.
             var temperature = Slider("Temperature", s => s.Temperature, -100, 100, (s, v) => s with { Temperature = v, WhiteBalance = CameraRawWhiteBalance.Custom }, tip: "Shifts the picture from blue to yellow", track: Controls.SliderTracks.Temperature);
@@ -346,17 +348,17 @@ internal static class CameraRawDialog
                 if (guideMode != null) guideMode.IsChecked = false;
             };
             var balanceRow = FieldWithAction("White Balance", balance, picker);
-            Group(CameraRawGroup.Color, "Color", Column(
-                balanceRow,
-                temperature, tint,
-                Slider("Vibrance", s => s.Vibrance, -100, 100, (s, v) => s with { Vibrance = v }, tip: "Strengthens quiet colors more than strong ones, and protects skin tones", track: Controls.SliderTracks.Chroma),
-                Slider("Saturation", s => s.Saturation, -100, 100, (s, v) => s with { Saturation = v }, track: Controls.SliderTracks.Chroma)), open: true);
+            Group(CameraRawGroup.Color, "Color", Groups(
+                Rows(balanceRow, temperature, tint),
+                Rows(
+                    Slider("Vibrance", s => s.Vibrance, -100, 100, (s, v) => s with { Vibrance = v }, tip: "Strengthens quiet colors more than strong ones, and protects skin tones", track: Controls.SliderTracks.Chroma),
+                    Slider("Saturation", s => s.Saturation, -100, 100, (s, v) => s with { Saturation = v }, track: Controls.SliderTracks.Chroma))), open: true);
 
             var wheels = new CameraRawGradeControls(current.Grading, (index, wheel) =>
                 Update(current with { Grading = current.Grading.WithWheel(index, wheel) }));
-            Group(CameraRawGroup.Grading, "Color Grading", Column(wheels,
+            Group(CameraRawGroup.Grading, "Color Grading", Groups(wheels, Rows(
                 Slider("Blending", s => s.Grading.Blending, 0, 100, (s, v) => s with { Grading = s.Grading with { Blending = v } }, tip: "How much the three tonal wheels overlap"),
-                Slider("Balance", s => s.Grading.Balance, -100, 100, (s, v) => s with { Grading = s.Grading with { Balance = v } }, tip: "Negative favors the shadows, positive the highlights")), open: true);
+                Slider("Balance", s => s.Grading.Balance, -100, 100, (s, v) => s with { Grading = s.Grading with { Balance = v } }, tip: "Negative favors the shadows, positive the highlights"))), open: true);
 
             // Effects.
             var glowStyles = Enum.GetValues<CameraRawGlowStyle>();
@@ -367,27 +369,28 @@ internal static class CameraRawDialog
                 CameraRawVignetteStyle.PaintOverlay => "Paint Overlay", _ => style.ToString()
             };
             Control StyleRow(string label, Control combo) => PanelParameter.Labeled(label, combo);
-            Group(CameraRawGroup.Effects, "Effects", Column(
-                Slider("Texture", s => s.Texture, -100, 100, (s, v) => s with { Texture = v }, tip: "Adds or softens small detail"),
-                Slider("Clarity", s => s.Clarity, -100, 100, (s, v) => s with { Clarity = v }, tip: "Adds or softens contrast along broader shapes"),
-                Slider("Dehaze", s => s.Dehaze, -100, 100, (s, v) => s with { Dehaze = v }, tip: "Clears haze when raised, adds it when lowered"),
-                Heading("Glow"),
-                Slider("Glow", s => s.Glow, 0, 100, (s, v) => s with { Glow = v }, tip: "Spreads a glow from the bright areas"),
-                StyleRow("Style", Ui.Combo(glowStyles, initial.GlowStyle, v => StyleName(v), v => Update(current with { GlowStyle = v }), 140)),
-                Slider("Range", s => s.GlowRange, -100, 100, (s, v) => s with { GlowRange = v }, tip: "How bright an area must be to glow; idle until Glow is raised"),
-                Slider("Spread", s => s.GlowSpread, -100, 100, (s, v) => s with { GlowSpread = v }, tip: "How far the glow reaches; idle until Glow is raised"),
-                Slider("Warmth", s => s.GlowWarmth, -100, 100, (s, v) => s with { GlowWarmth = v }, tip: "Cool to warm; Halation stays red", track: Controls.SliderTracks.Temperature),
-                Heading("Vignette"),
-                Slider("Amount", s => s.VignetteAmount, -100, 100, (s, v) => s with { VignetteAmount = v }, tip: "Darkens or lightens the edges; the center does not change"),
-                StyleRow("Style", Ui.Combo(vignetteStyles, initial.VignetteStyle, v => StyleName(v), v => Update(current with { VignetteStyle = v }), 140)),
-                Slider("Midpoint", s => s.VignetteMidpoint, 0, 100, (s, v) => s with { VignetteMidpoint = v }),
-                Slider("Roundness", s => s.VignetteRoundness, -100, 100, (s, v) => s with { VignetteRoundness = v }),
-                Slider("Feather", s => s.VignetteFeather, 0, 100, (s, v) => s with { VignetteFeather = v }),
-                Slider("Highlights", s => s.VignetteHighlights, 0, 100, (s, v) => s with { VignetteHighlights = v }, tip: "Protects bright edges while the vignette darkens (Highlight Priority)"),
-                Heading("Grain"),
-                Slider("Amount", s => s.GrainAmount, 0, 100, (s, v) => s with { GrainAmount = v }),
-                Slider("Size", s => s.GrainSize, 0, 100, (s, v) => s with { GrainSize = v }),
-                Slider("Roughness", s => s.GrainRoughness, 0, 100, (s, v) => s with { GrainRoughness = v })));
+            Group(CameraRawGroup.Effects, "Effects", Groups(
+                Rows(
+                    Slider("Texture", s => s.Texture, -100, 100, (s, v) => s with { Texture = v }, tip: "Adds or softens small detail"),
+                    Slider("Clarity", s => s.Clarity, -100, 100, (s, v) => s with { Clarity = v }, tip: "Adds or softens contrast along broader shapes"),
+                    Slider("Dehaze", s => s.Dehaze, -100, 100, (s, v) => s with { Dehaze = v }, tip: "Clears haze when raised, adds it when lowered")),
+                Section("Glow",
+                    Slider("Glow", s => s.Glow, 0, 100, (s, v) => s with { Glow = v }, tip: "Spreads a glow from the bright areas"),
+                    StyleRow("Style", Ui.Combo(glowStyles, initial.GlowStyle, v => StyleName(v), v => Update(current with { GlowStyle = v }), 140)),
+                    Slider("Range", s => s.GlowRange, -100, 100, (s, v) => s with { GlowRange = v }, tip: "How bright an area must be to glow; idle until Glow is raised"),
+                    Slider("Spread", s => s.GlowSpread, -100, 100, (s, v) => s with { GlowSpread = v }, tip: "How far the glow reaches; idle until Glow is raised"),
+                    Slider("Warmth", s => s.GlowWarmth, -100, 100, (s, v) => s with { GlowWarmth = v }, tip: "Cool to warm; Halation stays red", track: Controls.SliderTracks.Temperature)),
+                Section("Vignette",
+                    Slider("Amount", s => s.VignetteAmount, -100, 100, (s, v) => s with { VignetteAmount = v }, tip: "Darkens or lightens the edges; the center does not change"),
+                    StyleRow("Style", Ui.Combo(vignetteStyles, initial.VignetteStyle, v => StyleName(v), v => Update(current with { VignetteStyle = v }), 140)),
+                    Slider("Midpoint", s => s.VignetteMidpoint, 0, 100, (s, v) => s with { VignetteMidpoint = v }),
+                    Slider("Roundness", s => s.VignetteRoundness, -100, 100, (s, v) => s with { VignetteRoundness = v }),
+                    Slider("Feather", s => s.VignetteFeather, 0, 100, (s, v) => s with { VignetteFeather = v }),
+                    Slider("Highlights", s => s.VignetteHighlights, 0, 100, (s, v) => s with { VignetteHighlights = v }, tip: "Protects bright edges while the vignette darkens (Highlight Priority)")),
+                Section("Grain",
+                    Slider("Amount", s => s.GrainAmount, 0, 100, (s, v) => s with { GrainAmount = v }),
+                    Slider("Size", s => s.GrainSize, 0, 100, (s, v) => s with { GrainSize = v }),
+                    Slider("Roughness", s => s.GrainRoughness, 0, 100, (s, v) => s with { GrainRoughness = v }))));
 
             // Curve: the parametric sliders and a point curve per channel.
             var curveEditor = new CurveEditor { Height = 200, Margin = new Thickness(0, 5, 0, 0) };
@@ -408,21 +411,21 @@ internal static class CameraRawDialog
             var channelPicker = Ui.Combo(channels, "RGB", Locale.T, c => curveEditor.Channel = Array.IndexOf(channels, c), 100);
             var resetCurve = Ui.TextButton("Reset", () => { Update(current with { Curve = new CameraRawCurve() }); curveEditor.Curves = ToEditor(current.Curve); });
             resetCurve.MinWidth = 0;
-            Group(CameraRawGroup.Curve, "Curve", Column(
-                Heading("Parametric"),
-                Slider("Highlights", s => s.Curve.Highlights, -100, 100, (s, v) => s with { Curve = s.Curve with { Highlights = v } }),
-                Slider("Lights", s => s.Curve.Lights, -100, 100, (s, v) => s with { Curve = s.Curve with { Lights = v } }),
-                Slider("Darks", s => s.Curve.Darks, -100, 100, (s, v) => s with { Curve = s.Curve with { Darks = v } }),
-                Slider("Shadows", s => s.Curve.Shadows, -100, 100, (s, v) => s with { Curve = s.Curve with { Shadows = v } }),
-                Slider("Refine Saturation", s => s.Curve.RefineSaturation, -100, 100, (s, v) => s with { Curve = s.Curve with { RefineSaturation = v } }, tip: "How much the curve also changes saturation"),
-                Heading("Point"),
-                FieldWithAction("Channel", channelPicker, resetCurve),
-                curveEditor));
+            Group(CameraRawGroup.Curve, "Curve", Groups(
+                Section("Parametric",
+                    Slider("Highlights", s => s.Curve.Highlights, -100, 100, (s, v) => s with { Curve = s.Curve with { Highlights = v } }),
+                    Slider("Lights", s => s.Curve.Lights, -100, 100, (s, v) => s with { Curve = s.Curve with { Lights = v } }),
+                    Slider("Darks", s => s.Curve.Darks, -100, 100, (s, v) => s with { Curve = s.Curve with { Darks = v } }),
+                    Slider("Shadows", s => s.Curve.Shadows, -100, 100, (s, v) => s with { Curve = s.Curve with { Shadows = v } }),
+                    Slider("Refine Saturation", s => s.Curve.RefineSaturation, -100, 100, (s, v) => s with { Curve = s.Curve with { RefineSaturation = v } }, tip: "How much the curve also changes saturation")),
+                Section("Point Curve",
+                    FieldWithAction("Channel", channelPicker, resetCurve),
+                    curveEditor)));
 
             // Color Mixer: one tab of eight families at a time.
             var mixerTabs = new[] { "Hue", "Saturation", "Luminance" };
             var mixerTab = 0;
-            var mixerRows = new StackPanel { Spacing = 6 };
+            var mixerRows = Rows();
             void BuildMixer()
             {
                 mixerRows.Children.Clear();
@@ -436,10 +439,9 @@ internal static class CameraRawDialog
                 }
             }
             BuildMixer();
-            var families = Column(StyleRow("Adjust",
+            var families = Ui.Column(8, StyleRow("Adjust",
                 Ui.Combo(mixerTabs, "Hue", Locale.T, t => { mixerTab = Array.IndexOf(mixerTabs, t); BuildMixer(); }, 130)), mixerRows);
-            var pointRows = new StackPanel { Spacing = 6 };
-            var pointPage = Ui.Column(6, pointRows);
+            var pointRows = Groups();
             pointPicker = Ui.Switch("Sample Point Color", pickingPoint, on =>
             {
                 pickingPoint = on;
@@ -448,7 +450,7 @@ internal static class CameraRawDialog
                 picker.IsChecked = false;
             });
             pointPicker.IsEnabled = canSample;
-            pointPage.Children.Insert(0, pointPicker);
+            var pointPage = Ui.Column(8, pointPicker, pointRows);
             void BuildPoints()
             {
                 pointRows.Children.Clear();
@@ -458,7 +460,7 @@ internal static class CameraRawDialog
                 var point = Ui.Combo(points, selectedPoint, index => $"{Locale.T("Point")} {index + 1}",
                     index => { selectedPoint = index; BuildPoints(); }, double.NaN);
                 point.Height = PanelParameter.ControlHeight;
-                var remove = Ui.TextButton("Remove", () =>
+                var remove = TrashButton("Remove Color Point", "CameraRawRemoveColorPoint", () =>
                 {
                     Update(current with { Mixer = current.Mixer with
                     {
@@ -466,13 +468,9 @@ internal static class CameraRawDialog
                     } });
                     BuildPoints();
                 });
-                remove.Height = PanelParameter.ControlHeight;
-                var pointRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8,
-                    Children = { point, remove } };
-                Grid.SetColumn(remove, 1);
-                pointRows.Children.Add(pointRow);
+                pointRows.Children.Add(WithTrailingAction(point, remove));
                 var baseline = new CameraRawPointColor(0, 0, 0);
-                void Add(string label, string name, Func<CameraRawPointColor, double> read, double min, double max,
+                Control PointSlider(string label, string name, Func<CameraRawPointColor, double> read, double min, double max,
                     Func<CameraRawPointColor, double, CameraRawPointColor> change, double step = 1)
                 {
                     var field = PanelParameter.Create(label, read(current.Mixer.Points[selectedPoint]), min, max, value =>
@@ -482,16 +480,16 @@ internal static class CameraRawDialog
                         Update(current with { Mixer = current.Mixer with { Points = copy } });
                     }, step: step, format: step < 1 ? "0.00" : "0", reset: read(baseline));
                     AutomationProperties.SetName(field, Locale.T(name));
-                    pointRows.Children.Add(field);
+                    return field;
                 }
-                pointRows.Children.Add(Heading("Shift"));
-                Add("Hue", "Hue Shift", p => p.HueShift, -100, 100, (p, v) => p with { HueShift = v });
-                Add("Saturation", "Saturation Shift", p => p.SaturationShift, -100, 100, (p, v) => p with { SaturationShift = v });
-                Add("Luminance", "Luminance Shift", p => p.LuminanceShift, -100, 100, (p, v) => p with { LuminanceShift = v });
-                pointRows.Children.Add(Heading("Range"));
-                Add("Hue", "Hue Range", p => p.HueRange, 5, 180, (p, v) => p with { HueRange = v });
-                Add("Saturation", "Saturation Range", p => p.SaturationRange, .05, 1, (p, v) => p with { SaturationRange = v }, .01);
-                Add("Luminance", "Luminance Range", p => p.LuminanceRange, .05, 1, (p, v) => p with { LuminanceRange = v }, .01);
+                pointRows.Children.Add(Section("Shift",
+                    PointSlider("Hue", "Hue Shift", p => p.HueShift, -100, 100, (p, v) => p with { HueShift = v }),
+                    PointSlider("Saturation", "Saturation Shift", p => p.SaturationShift, -100, 100, (p, v) => p with { SaturationShift = v }),
+                    PointSlider("Luminance", "Luminance Shift", p => p.LuminanceShift, -100, 100, (p, v) => p with { LuminanceShift = v })));
+                pointRows.Children.Add(Section("Range",
+                    PointSlider("Hue", "Hue Range", p => p.HueRange, 5, 180, (p, v) => p with { HueRange = v }),
+                    PointSlider("Saturation", "Saturation Range", p => p.SaturationRange, .05, 1, (p, v) => p with { SaturationRange = v }, .01),
+                    PointSlider("Luminance", "Luminance Range", p => p.LuminanceRange, .05, 1, (p, v) => p with { LuminanceRange = v }, .01)));
             }
             rebuildPointControls = BuildPoints;
             BuildPoints();
@@ -512,44 +510,49 @@ internal static class CameraRawDialog
                 pointPage.IsVisible = true;
                 families.IsVisible = false;
             };
-            Group(CameraRawGroup.Mixer, "Color Mixer", Column(
+            Group(CameraRawGroup.Mixer, "Color Mixer", Groups(
                 PanelParameter.Segments(hsl, pointColor), families, pointPage));
 
-
             // Detail.
-            Group(CameraRawGroup.Detail, "Detail", Column(
-                Heading("Sharpening"),
-                Slider("Amount", s => s.Detail.SharpenAmount, 0, 150, (s, v) => s with { Detail = s.Detail with { SharpenAmount = v } }),
-                Slider("Radius", s => s.Detail.SharpenRadius, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenRadius = v } }),
-                Slider("Detail", s => s.Detail.SharpenDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenDetail = v } }),
-                Slider("Masking", s => s.Detail.SharpenMasking, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenMasking = v } }, tip: "Keeps sharpening to the edges"),
-                Heading("Noise Reduction"),
-                Slider("Luminance", s => s.Detail.NoiseLuminance, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminance = v } }),
-                Slider("Detail", s => s.Detail.NoiseLuminanceDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminanceDetail = v } }),
-                Slider("Contrast", s => s.Detail.NoiseLuminanceContrast, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminanceContrast = v } }),
-                Slider("Color", s => s.Detail.NoiseColor, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColor = v } }),
-                Slider("Detail", s => s.Detail.NoiseColorDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColorDetail = v } }),
-                Slider("Smoothness", s => s.Detail.NoiseColorSmoothness, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColorSmoothness = v } })));
+            Group(CameraRawGroup.Detail, "Detail", Groups(
+                Section("Sharpening",
+                    Slider("Amount", s => s.Detail.SharpenAmount, 0, 150, (s, v) => s with { Detail = s.Detail with { SharpenAmount = v } }),
+                    Slider("Radius", s => s.Detail.SharpenRadius, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenRadius = v } }),
+                    Slider("Detail", s => s.Detail.SharpenDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenDetail = v } }),
+                    Slider("Masking", s => s.Detail.SharpenMasking, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenMasking = v } }, tip: "Keeps sharpening to the edges")),
+                Section("Noise Reduction",
+                    Ui.Column(9,
+                        Rows(
+                            Slider("Luminance", s => s.Detail.NoiseLuminance, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminance = v } }),
+                            Slider("Detail", s => s.Detail.NoiseLuminanceDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminanceDetail = v } }),
+                            Slider("Contrast", s => s.Detail.NoiseLuminanceContrast, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminanceContrast = v } })),
+                        Rows(
+                            Slider("Color", s => s.Detail.NoiseColor, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColor = v } }),
+                            Slider("Detail", s => s.Detail.NoiseColorDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColorDetail = v } }),
+                            Slider("Smoothness", s => s.Detail.NoiseColorSmoothness, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColorSmoothness = v } }))))));
 
             // Optics.
             var o = initial.Optics;
-            Group(CameraRawGroup.Optics, "Optics", Column(
-                Ui.Switch("Remove Chromatic Aberration", o.RemoveChromaticAberration, v => Update(current with { Optics = current.Optics with { RemoveChromaticAberration = v } })),
-                Ui.Switch("Enable Lens Profile Corrections", o.EnableLensProfile, v => Update(current with { Optics = current.Optics with { EnableLensProfile = v } })),
-                Slider("Distortion", s => s.Optics.ProfileDistortion, 0, 100, (s, v) => s with { Optics = s.Optics with { ProfileDistortion = v } }, tip: "Profile strength; a rendered layer carries no lens data, so this scales a generic correction"),
-                Slider("Vignetting", s => s.Optics.ProfileVignetting, 0, 100, (s, v) => s with { Optics = s.Optics with { ProfileVignetting = v } }),
-                Heading("Manual"),
-                Slider("Distortion", s => s.Optics.Distortion, -100, 100, (s, v) => s with { Optics = s.Optics with { Distortion = v } }, tip: "Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion)."),
-                Heading("Defringe"),
-                Slider("Purple Amount", s => s.Optics.PurpleAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { PurpleAmount = v } }),
-                Slider("Purple Hue Low", s => s.Optics.PurpleHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueLow = v } }),
-                Slider("Purple Hue High", s => s.Optics.PurpleHueHigh, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueHigh = v } }),
-                Slider("Green Amount", s => s.Optics.GreenAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { GreenAmount = v } }),
-                Slider("Green Hue Low", s => s.Optics.GreenHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { GreenHueLow = v } }),
-                Slider("Green Hue High", s => s.Optics.GreenHueHigh, 0, 360, (s, v) => s with { Optics = s.Optics with { GreenHueHigh = v } }),
-                Heading("Vignette"),
-                Slider("Amount", s => s.Optics.VignetteAmount, -100, 100, (s, v) => s with { Optics = s.Optics with { VignetteAmount = v } }, tip: "Brightens the corners to counter lens falloff"),
-                Slider("Midpoint", s => s.Optics.VignetteMidpoint, 0, 100, (s, v) => s with { Optics = s.Optics with { VignetteMidpoint = v } })));
+            Group(CameraRawGroup.Optics, "Optics", Groups(
+                Ui.Column(9,
+                    Rows(
+                        Ui.Switch("Remove Chromatic Aberration", o.RemoveChromaticAberration, v => Update(current with { Optics = current.Optics with { RemoveChromaticAberration = v } })),
+                        Ui.Switch("Enable Lens Profile Corrections", o.EnableLensProfile, v => Update(current with { Optics = current.Optics with { EnableLensProfile = v } }))),
+                    Rows(
+                        Slider("Distortion", s => s.Optics.ProfileDistortion, 0, 100, (s, v) => s with { Optics = s.Optics with { ProfileDistortion = v } }, tip: "Profile strength; a rendered layer carries no lens data, so this scales a generic correction"),
+                        Slider("Vignetting", s => s.Optics.ProfileVignetting, 0, 100, (s, v) => s with { Optics = s.Optics with { ProfileVignetting = v } }))),
+                Section("Manual",
+                    Slider("Distortion", s => s.Optics.Distortion, -100, 100, (s, v) => s with { Optics = s.Optics with { Distortion = v } }, tip: "Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion).")),
+                Section("Defringe",
+                    Slider("Purple Amount", s => s.Optics.PurpleAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { PurpleAmount = v } }),
+                    Slider("Purple Hue Low", s => s.Optics.PurpleHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueLow = v } }),
+                    Slider("Purple Hue High", s => s.Optics.PurpleHueHigh, 0, 360, (s, v) => s with { Optics = s.Optics with { PurpleHueHigh = v } }),
+                    Slider("Green Amount", s => s.Optics.GreenAmount, 0, 100, (s, v) => s with { Optics = s.Optics with { GreenAmount = v } }),
+                    Slider("Green Hue Low", s => s.Optics.GreenHueLow, 0, 360, (s, v) => s with { Optics = s.Optics with { GreenHueLow = v } }),
+                    Slider("Green Hue High", s => s.Optics.GreenHueHigh, 0, 360, (s, v) => s with { Optics = s.Optics with { GreenHueHigh = v } })),
+                Section("Vignette",
+                    Slider("Amount", s => s.Optics.VignetteAmount, -100, 100, (s, v) => s with { Optics = s.Optics with { VignetteAmount = v } }, tip: "Brightens the corners to counter lens falloff"),
+                    Slider("Midpoint", s => s.Optics.VignetteMidpoint, 0, 100, (s, v) => s with { Optics = s.Optics with { VignetteMidpoint = v } }))));
 
             // Geometry uses the canvas for guide placement.
             {
@@ -575,21 +578,21 @@ internal static class CameraRawDialog
                     SetGeometry(g => g with { Guided = mode == "Guides" });
                 }, 125);
                 guideMode.IsEnabled = canSample;
-                var clearGuides = Ui.TextButton("Clear Guides", () => SetGeometry(g => g with { Guides = [] }));
-                clearGuides.Height = PanelParameter.ControlHeight;
-                Group(CameraRawGroup.Geometry, "Geometry", Column(
-                    StyleRow("Upright", upright),
-                    guideMode,
-                    clearGuides,
-                    StyleRow("Projection", Ui.Combo(new[] { "Perspective", "Rectilinear" }, geometry.Rectilinear ? "Rectilinear" : "Perspective",
-                        Locale.T, mode => SetGeometry(g => g with { Rectilinear = mode == "Rectilinear" }), 145)),
-                    Slider("Vertical", s => s.Geometry.Vertical, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Vertical = v } }),
-                    Slider("Horizontal", s => s.Geometry.Horizontal, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Horizontal = v } }),
-                    Slider("Rotate", s => s.Geometry.Rotate, -45, 45, (s, v) => s with { Geometry = s.Geometry with { Rotate = v } }, .1, "0.0"),
-                    Slider("Aspect", s => s.Geometry.Aspect, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Aspect = v } }),
-                    Slider("Scale", s => s.Geometry.Scale, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Scale = v } }),
-                    Slider("Offset X", s => s.Geometry.OffsetX, -100, 100, (s, v) => s with { Geometry = s.Geometry with { OffsetX = v } }),
-                    Slider("Offset Y", s => s.Geometry.OffsetY, -100, 100, (s, v) => s with { Geometry = s.Geometry with { OffsetY = v } }),
+                clearGuides = TrashButton("Clear Guides", "CameraRawClearGuides", () => SetGeometry(g => g with { Guides = [] }));
+                clearGuides.IsEnabled = geometry.Guides.Length > 0;
+                guideMode.VerticalAlignment = VerticalAlignment.Center;
+                Group(CameraRawGroup.Geometry, "Geometry", Groups(
+                    Rows(StyleRow("Upright", upright), WithTrailingAction(guideMode, clearGuides)),
+                    Rows(
+                        StyleRow("Projection", Ui.Combo(new[] { "Perspective", "Rectilinear" }, geometry.Rectilinear ? "Rectilinear" : "Perspective",
+                            Locale.T, mode => SetGeometry(g => g with { Rectilinear = mode == "Rectilinear" }), 145)),
+                        Slider("Vertical", s => s.Geometry.Vertical, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Vertical = v } }),
+                        Slider("Horizontal", s => s.Geometry.Horizontal, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Horizontal = v } }),
+                        Slider("Rotate", s => s.Geometry.Rotate, -45, 45, (s, v) => s with { Geometry = s.Geometry with { Rotate = v } }, .1, "0.0"),
+                        Slider("Aspect", s => s.Geometry.Aspect, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Aspect = v } }),
+                        Slider("Scale", s => s.Geometry.Scale, -100, 100, (s, v) => s with { Geometry = s.Geometry with { Scale = v } }),
+                        Slider("Offset X", s => s.Geometry.OffsetX, -100, 100, (s, v) => s with { Geometry = s.Geometry with { OffsetX = v } }),
+                        Slider("Offset Y", s => s.Geometry.OffsetY, -100, 100, (s, v) => s with { Geometry = s.Geometry with { OffsetY = v } })),
                     Ui.Switch("Constrain Crop", geometry.ConstrainCrop, on => SetGeometry(g => g with { ConstrainCrop = on }))));
             }
 
@@ -599,24 +602,24 @@ internal static class CameraRawDialog
             static string ProcessSummary(int process) => Locale.T(CameraRawCalibration.ProcessSummary(process));
             var processSummary = Ui.Label(ProcessSummary(c.Process), Palette.Secondary, 11);
             processSummary.TextWrapping = TextWrapping.Wrap;
+            processSummary.Margin = new Thickness(2, 0, 6, 0);
             var process = Ui.Combo(processes, c.Process, p => string.Format(Locale.T("Version {0}"), p), p =>
             {
                 Update(current with { Calibration = current.Calibration with { Process = p } });
                 processSummary.Text = ProcessSummary(p);
             });
-            Group(CameraRawGroup.Calibration, "Calibration", Column(
-                StyleRow("Process", process),
-                processSummary,
+            Group(CameraRawGroup.Calibration, "Calibration", Groups(
+                Ui.Column(8, StyleRow("Process", process), processSummary),
                 Slider("Shadow Tint", s => s.Calibration.ShadowTint, -100, 100, (s, v) => s with { Calibration = s.Calibration with { ShadowTint = v } }, track: Controls.SliderTracks.Tint, tip: "Green to magenta in the shadows"),
-                Heading("Red Primary"),
-                Slider("Hue", s => s.Calibration.RedHue, -100, 100, (s, v) => s with { Calibration = s.Calibration with { RedHue = v } }, track: Controls.SliderTracks.Hue(0)),
-                Slider("Saturation", s => s.Calibration.RedSaturation, -100, 100, (s, v) => s with { Calibration = s.Calibration with { RedSaturation = v } }, track: Controls.SliderTracks.Saturation(0)),
-                Heading("Green Primary"),
-                Slider("Hue", s => s.Calibration.GreenHue, -100, 100, (s, v) => s with { Calibration = s.Calibration with { GreenHue = v } }, track: Controls.SliderTracks.Hue(120)),
-                Slider("Saturation", s => s.Calibration.GreenSaturation, -100, 100, (s, v) => s with { Calibration = s.Calibration with { GreenSaturation = v } }, track: Controls.SliderTracks.Saturation(120)),
-                Heading("Blue Primary"),
-                Slider("Hue", s => s.Calibration.BlueHue, -100, 100, (s, v) => s with { Calibration = s.Calibration with { BlueHue = v } }, track: Controls.SliderTracks.Hue(240)),
-                Slider("Saturation", s => s.Calibration.BlueSaturation, -100, 100, (s, v) => s with { Calibration = s.Calibration with { BlueSaturation = v } }, track: Controls.SliderTracks.Saturation(240))));
+                Section("Red Primary",
+                    Slider("Hue", s => s.Calibration.RedHue, -100, 100, (s, v) => s with { Calibration = s.Calibration with { RedHue = v } }, track: Controls.SliderTracks.Hue(0)),
+                    Slider("Saturation", s => s.Calibration.RedSaturation, -100, 100, (s, v) => s with { Calibration = s.Calibration with { RedSaturation = v } }, track: Controls.SliderTracks.Saturation(0))),
+                Section("Green Primary",
+                    Slider("Hue", s => s.Calibration.GreenHue, -100, 100, (s, v) => s with { Calibration = s.Calibration with { GreenHue = v } }, track: Controls.SliderTracks.Hue(120)),
+                    Slider("Saturation", s => s.Calibration.GreenSaturation, -100, 100, (s, v) => s with { Calibration = s.Calibration with { GreenSaturation = v } }, track: Controls.SliderTracks.Saturation(120))),
+                Section("Blue Primary",
+                    Slider("Hue", s => s.Calibration.BlueHue, -100, 100, (s, v) => s with { Calibration = s.Calibration with { BlueHue = v } }, track: Controls.SliderTracks.Hue(240)),
+                    Slider("Saturation", s => s.Calibration.BlueSaturation, -100, 100, (s, v) => s with { Calibration = s.Calibration with { BlueSaturation = v } }, track: Controls.SliderTracks.Saturation(240)))));
 
         }
         var scopes = Ui.Column(6, scopeTabs, new Border { Child = scopeGraph, CornerRadius = new CornerRadius(8), ClipToBounds = true }, readout);
@@ -649,6 +652,39 @@ internal static class CameraRawDialog
             canvas.DrawFilterHandles = null;
             canvas.InvalidateVisual();
         }
+    }
+
+    private static StackPanel Rows(params Control[] controls) => Ui.Column(4, controls);
+
+    private static StackPanel Groups(params Control[] controls) => Ui.Column(14, controls);
+
+    private static StackPanel Section(string title, params Control[] controls)
+    {
+        var heading = Ui.Label(Locale.T(title), size: 12, weight: FontWeight.SemiBold);
+        heading.Margin = new Thickness(2, 0, 0, 2);
+        var section = Rows(controls);
+        section.Children.Insert(0, heading);
+        return section;
+    }
+
+    private static Button TrashButton(string label, string name, Action remove)
+    {
+        var button = Ui.IconButton(Icons.Trash, label, remove, 15);
+        button.Name = name;
+        button.Width = button.Height = PanelParameter.ControlHeight;
+        button.MinWidth = button.MinHeight = 0;
+        button.Padding = default;
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        return button;
+    }
+
+    private static Grid WithTrailingAction(Control content, Button action)
+    {
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8,
+            Children = { content, action } };
+        Grid.SetColumn(action, 1);
+        return row;
     }
 
     private static Grid FieldWithAction(string label, Control field, Control action)
