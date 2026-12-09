@@ -266,11 +266,8 @@ public sealed partial class MainWindow
     private async Task EditSharedAppearanceStyle(EditorSession target, LayerStyleDefinition style, AppearanceStyleDefinition original)
     {
         var draft = original;
-        var styleName = style.Name;
         var revision = target.Revision;
         bool previewing = false, dismissed = false;
-        var linked = Locale.T("Linked Objects") + " · " + target.StyleLinkCount(style);
-        var selected = original.Effects?.Kinds.FirstOrDefault() ?? LayerEffectKind.Stroke;
 
         bool CanContinue() => !dismissed && session == target && target.Revision == revision;
         void Rollback()
@@ -291,65 +288,53 @@ public sealed partial class MainWindow
             draft = value;
         }
 
-        await UsePropertiesEditor(async show =>
+        var name = new TextBox
         {
-            while (CanContinue())
+            Text = style.Name, Name = "SharedStyleName", MaxLength = LayerStyleDefinition.MaxNameLength,
+            CornerRadius = Palette.Capsule, MinHeight = 0, Height = PanelParameter.ControlHeight,
+            Padding = new Thickness(10, 0), VerticalContentAlignment = VerticalAlignment.Center
+        };
+        var count = Ui.Label(Locale.T("Linked Objects") + " · " + target.StyleLinkCount(style), Palette.Secondary, 11);
+        count.Name = "SharedStyleLinkedCount";
+        var rows = Ui.Column(10, count, CanvasLayoutEditor.Field("Style Name", name),
+            PanelParameter.Create("Opacity", draft.Opacity * 100, 0, 100, value => Change(draft with { Opacity = value / 100 }), unit: "%"));
+        rows.Margin = new Thickness(0, 0, 5, 0);
+        if (original.Paint is { } paint)
+        {
+            var paints = Ui.Column(6);
+            var shape = new ShapeStyle(ShapeKind.Rectangle, paint.Fill, 0)
             {
-                LayerEffectKind? requested = null;
-                var name = new TextBox { Text = styleName, Name = "SharedStyleName", MaxLength = LayerStyleDefinition.MaxNameLength,
-                    CornerRadius = Palette.Capsule, MinHeight = 0, Height = PanelParameter.ControlHeight, VerticalContentAlignment = VerticalAlignment.Center };
-                var count = Ui.Label(linked, Palette.Secondary, 11);
-                count.Name = "SharedStyleLinkedCount";
-                var rows = Ui.Column(10, count, CanvasLayoutEditor.Field("Style Name", name));
-                rows.Margin = new Thickness(0, 0, 5, 0);
-                BuildAppearanceStyleEditor(rows, target, draft, Change, selected, effect =>
-                {
-                    requested = effect;
-                    chooseFilterWorkspace?.Invoke(false);
-                });
-                var validation = new Binding(nameof(TextBox.Text))
-                {
-                    Source = name,
-                    Converter = new FuncValueConverter<string, bool>(value => target.IsStyleNameAvailable(style.Kind, value, style.Id))
-                };
-                var accepted = await show("Appearance style", rows, canApply: validation);
-                if (!CanContinue()) return false;
-                styleName = name.Text ?? "";
-                if (requested is { } kind && draft.Effects is { } before)
-                {
-                    selected = kind;
-                    var baseline = before.Contains(kind) ? before
-                        : EditorSession.AddDefaultStyleEffect(before, kind, (uint)target.Foreground, (uint)target.Background | 0xff000000);
-                    var edited = await EffectsDialog.EditSettings(this, target.Document.Profile, baseline, kind,
-                        value => Change(draft with { Effects = value }), (title, controls) =>
-                        {
-                            var scope = Ui.Label(styleName, weight: FontWeight.SemiBold);
-                            scope.Name = "SharedStyleEffectName";
-                            scope.TextWrapping = TextWrapping.Wrap;
-                            var effectRows = Ui.Column(12, Ui.Column(4, scope, Ui.Label(linked, Palette.Secondary, 11)), controls);
-                            var shown = show(title, effectRows);
-                            if (!before.Contains(kind)) Change(draft with { Effects = baseline });
-                            return shown;
-                        });
-                    if (CanContinue()) Change(draft with { Effects = edited ?? before });
-                    continue;
-                }
-                if (!accepted || LayerStyleDefinition.NormalizeName(styleName) is not { } normalized) return false;
-                var result = style with { Name = normalized, Appearance = draft };
-                if (result != style)
-                {
-                    if (previewing)
-                    {
-                        target.PreviewLayerStyle(result);
-                        target.Commit();
-                        previewing = false;
-                    }
-                    else target.UpdateLayerStyle(result);
-                }
-                return true;
+                FillGradient = paint.FillGradient, FillEnabled = paint.FillEnabled, Stroke = paint.Stroke,
+                StrokeGradient = paint.StrokeGradient, StrokeEnabled = paint.StrokeEnabled, StrokeWidth = paint.StrokeWidth
+            };
+            BuildShapeFields(paints, initial: shape, draftChanged: current => Change(draft with { Paint = ShapePaintDefinition.From(current) }),
+                paintOnly: true);
+            rows.Children.Add(paints);
+        }
+        if (original.Effects != null)
+            rows.Children.Add(BuildSharedStyleEffects(target, () => draft.Effects!, effects => Change(draft with { Effects = effects })));
+
+        var validation = new Binding(nameof(TextBox.Text))
+        {
+            Source = name,
+            Converter = new FuncValueConverter<string, bool>(value => target.IsStyleNameAvailable(style.Kind, value, style.Id))
+        };
+        try
+        {
+            var accepted = await ShowPropertiesEditor("Appearance style", rows, canApply: validation,
+                dismiss: () => { dismissed = true; Rollback(); });
+            if (!accepted || !CanContinue() || LayerStyleDefinition.NormalizeName(name.Text) is not { } normalized) return;
+            var result = style with { Name = normalized, Appearance = draft };
+            if (result == style) return;
+            if (previewing)
+            {
+                target.PreviewLayerStyle(result);
+                target.Commit();
+                previewing = false;
             }
-            return false;
-        }, dismiss: () => { dismissed = true; Rollback(); });
+            else target.UpdateLayerStyle(result);
+        }
+        finally { Rollback(); }
     }
 
     private void BuildTextStyleEditor(StackPanel body, Window dialog, EditorSession target,
@@ -422,89 +407,91 @@ public sealed partial class MainWindow
         UpdateSample();
     }
 
-    private void BuildAppearanceStyleEditor(StackPanel body, EditorSession target, AppearanceStyleDefinition draft,
-        Action<AppearanceStyleDefinition> changed, LayerEffectKind selected, Action<LayerEffectKind> editEffect)
+    private Control BuildSharedStyleEffects(EditorSession target, Func<LayerEffects> read, Action<LayerEffects> change)
     {
-        void Change(AppearanceStyleDefinition value) { draft = value; changed(value); }
-        body.Children.Add(PanelParameter.Create("Opacity", draft.Opacity * 100, 0, 100,
-            value => Change(draft with { Opacity = value / 100 }), unit: "%"));
-        if (draft.Paint is { } paint)
+        var list = Ui.Column(4);
+        var menu = new ContextMenu { Placement = PlacementMode.BottomEdgeAlignedRight };
+        var add = ActionButton(Icons.Plus, "Add Effect…", () => { });
+        add.Name = "SharedStyleAddEffect";
+        add.ContextMenu = menu;
+        add.Click += (_, _) => menu.Open(add);
+        var title = Ui.Label(Locale.T("Effects"), weight: FontWeight.SemiBold);
+        var section = Ui.Column(5, PaintLayout.Columns("*,Auto", 6, title, add), list);
+        section.Margin = new Thickness(0, 5, 0, 0);
+        foreach (var kind in read().Kinds) Append(kind);
+        RefreshMenu();
+        return section;
+
+        void RefreshMenu()
         {
-            void Paint(ShapePaintDefinition value) => Change(draft with { Paint = value });
-            Button Brush(bool stroke)
+            var current = read();
+            menu.Items.Clear();
+            foreach (var kind in Enum.GetValues<LayerEffectKind>().Where(kind => !current.Contains(kind)))
             {
-                var label = stroke ? "Stroke" : "Fill";
-                var button = LayoutButton(label, () => { });
-                void Preview()
+                var item = new MenuItem { Header = Locale.T(LayerEffects.DisplayName(kind)) };
+                item.Click += (_, _) =>
                 {
-                    var state = draft.Paint!;
-                    var color = stroke ? state.Stroke ?? 0xff000000 : state.Fill;
-                    button.BorderBrush = StyleBrush(target, color);
-                    button.BorderThickness = new Thickness(1);
-                }
-                button.Click += async (_, _) =>
-                {
-                    var state = draft.Paint!;
-                    var presented = state;
-                    var accepted = await VectorPaintDialog.Edit(this, label, stroke ? state.Stroke ?? 0xff000000 : state.Fill,
-                        stroke ? state.StrokeGradient : state.FillGradient, (color, gradient) =>
-                        {
-                            presented = stroke ? state with { Stroke = color, StrokeGradient = gradient } : state with { Fill = color, FillGradient = gradient };
-                        });
-                    if (accepted) { Paint(presented); Preview(); }
+                    menu.Close();
+                    change(EditorSession.AddDefaultStyleEffect(read(), kind, (uint)target.Foreground, (uint)target.Background | 0xff000000));
+                    var added = Append(kind);
+                    RefreshMenu();
+                    Dispatcher.UIThread.Post(() => added.BringIntoView(), DispatcherPriority.Loaded);
                 };
-                Preview();
-                return button;
+                menu.Items.Add(item);
             }
-            body.Children.Add(CanvasLayoutEditor.Pair(Brush(false), Brush(true)));
-            body.Children.Add(CanvasLayoutEditor.Pair(
-                Ui.Switch("Show fill", paint.FillEnabled, value => Paint(draft.Paint! with { FillEnabled = value })),
-                Ui.Switch("Show stroke", paint.StrokeEnabled, value => Paint(draft.Paint! with
-                {
-                    StrokeEnabled = value, Stroke = value ? draft.Paint!.Stroke ?? 0xff000000 : draft.Paint!.Stroke
-                }))));
-            var width = CanvasLayoutEditor.Number("Stroke width", paint.StrokeWidth, 0, 500,
-                value => Paint(draft.Paint! with { StrokeWidth = value }), format: "0.##");
-            width.Name = "SharedStyleStrokeWidth";
-            body.Children.Add(CanvasLayoutEditor.Field("Stroke width", width, "px"));
+            add.IsEnabled = menu.Items.Count > 0;
         }
-        if (draft.Effects == null) return;
-        var effects = Enum.GetValues<LayerEffectKind>();
-        var state = Ui.Label("", Palette.Secondary, 11);
-        var edit = Ui.TextButton("Edit Effect…", () => editEffect(selected));
-        edit.Name = "SharedStyleEditEffect";
-        edit.Height = PanelParameter.ControlHeight;
-        var visibility = EffectAction(Icons.Eye, "Show or Hide", () =>
+
+        Control Append(LayerEffectKind kind)
         {
-            if (draft.Effects!.Contains(selected)) Change(draft with { Effects = draft.Effects.WithEnabled(selected, !draft.Effects.IsEnabled(selected)) });
-        });
-        var remove = EffectAction(Icons.Trash, "Remove", () => Change(draft with { Effects = draft.Effects!.Without(selected) }));
-        var selector = Ui.Combo(effects, selected, LayerEffects.DisplayName, value => { selected = value; SyncEffects(); }, double.NaN);
-        selector.Name = "SharedStyleEffect";
-        body.Children.Add(PanelParameter.Labeled("Effects", selector));
-        visibility.Click += (_, _) => SyncEffects();
-        remove.Click += (_, _) => SyncEffects();
-        body.Children.Add(Ui.Row(6, edit, visibility, remove));
-        body.Children.Add(state);
-        state.TextWrapping = TextWrapping.Wrap;
-        SyncEffects();
-        void SyncEffects()
-        {
-            var current = draft.Effects!;
-            var exists = current.Contains(selected);
-            edit.Content = Locale.T(exists ? "Edit Effect…" : "Add Effect…");
-            visibility.IsEnabled = remove.IsEnabled = exists;
-            visibility.Content = Icons.Create(current.IsEnabled(selected) ? Icons.Eye : Icons.EyeOff, 14);
-            state.Text = string.Join(" · ", current.Kinds.Select(kind => Locale.T(LayerEffects.DisplayName(kind)) +
-                (current.IsEnabled(kind) ? "" : " (" + Locale.T("Hidden Effect") + ")")));
-            state.IsVisible = state.Text.Length > 0;
+            var caption = Locale.T(LayerEffects.DisplayName(kind));
+            var label = Ui.Label(caption);
+            var settings = new Border { IsVisible = false, Padding = new Thickness(0, 2, 0, 7) };
+            var toggle = ActionButton(Icons.ChevronDown, "Expand effect settings", () => { });
+            toggle.Name = "SharedStyleExpand" + kind;
+            toggle.Content = Icons.Create(Icons.ChevronDown, 16, Palette.Secondary);
+            toggle.Click += (_, _) =>
+            {
+                settings.Child ??= EffectsDialog.BuildSettings(this, target.Document.Profile, kind, read, change);
+                settings.IsVisible = !settings.IsVisible;
+                toggle.Content = Icons.Create(settings.IsVisible ? Icons.ChevronUp : Icons.ChevronDown, 16, Palette.Secondary);
+                var hint = Locale.T(settings.IsVisible ? "Collapse effect settings" : "Expand effect settings");
+                AutomationProperties.SetName(toggle, caption + " · " + hint);
+                Locale.Tip(toggle, hint);
+            };
+            AutomationProperties.SetName(toggle, caption + " · " + Locale.T("Expand effect settings"));
+            var visibility = ActionButton(Icons.Eye, "Show or Hide", () => change(read().WithEnabled(kind, !read().IsEnabled(kind))));
+            visibility.Name = "SharedStyleVisibility" + kind;
+            void SyncVisibility()
+            {
+                var visible = read().IsEnabled(kind);
+                visibility.Content = Icons.Create(visible ? Icons.Eye : Icons.EyeOff, 14, Palette.Secondary);
+                label.Foreground = visible ? Palette.Foreground : Palette.Secondary;
+            }
+            visibility.Click += (_, _) => SyncVisibility();
+            var entry = Ui.Column(3);
+            var remove = ActionButton(Icons.Trash, "Remove", () =>
+            {
+                change(read().Without(kind));
+                list.Children.Remove(entry);
+                RefreshMenu();
+            });
+            remove.Name = "SharedStyleRemove" + kind;
+            entry.Children.Add(PaintLayout.Columns("*,Auto,Auto,Auto", 3, label, visibility, remove, toggle));
+            entry.Children.Add(settings);
+            SyncVisibility();
+            list.Children.Add(entry);
+            return entry;
         }
-        static Button EffectAction(Icons.Icon icon, string label, Action action)
+
+        static Button ActionButton(Icons.Icon icon, string label, Action action)
         {
             var button = Ui.IconButton(icon, label, action, 14);
             button.Width = button.Height = PanelParameter.ControlHeight;
             button.MinWidth = button.MinHeight = 0;
             button.Padding = default;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.VerticalContentAlignment = VerticalAlignment.Center;
             return button;
         }
     }
