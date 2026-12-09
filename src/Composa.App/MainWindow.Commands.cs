@@ -621,8 +621,8 @@ public sealed partial class MainWindow
         {
             if (focused is TextBox or ComboBox) return;
             if (ActiveLiquify?.HandleStrokeHistory(e) == true) return;
-            if (e.Key == Key.Escape) { finishFilterWorkspace(false); e.Handled = true; return; }
-            if (focused == canvas && e.Key == Key.Enter) { finishFilterWorkspace(true); e.Handled = true; return; }
+            if (e.Key == Key.Escape) { chooseFilterWorkspace?.Invoke(false); e.Handled = true; return; }
+            if (focused == canvas && e.Key == Key.Enter) { chooseFilterWorkspace?.Invoke(true); e.Handled = true; return; }
             if (focused == canvas && e.Key == Key.Space) canvas.HandleKeyDown(e);
             return;
         }
