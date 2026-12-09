@@ -12,12 +12,19 @@ namespace Composa.App.Controls;
 internal sealed class HueBandEditor : Control
 {
     private HueBand band;
-    private readonly IBrush[] hues;
+    private readonly Color[] hues;
+    private readonly LinearGradientBrush original = Spectrum();
+    private readonly LinearGradientBrush adjusted = Spectrum();
+    private const int Segments = 72;
+    private double shift;
+    private bool inverted;
+    internal double Shift { get => shift; set { if (shift == value) return; shift = value; UpdateSpectrum(); } }
+    internal bool Inverted { get => inverted; set { if (inverted == value) return; inverted = value; UpdateSpectrum(); } }
     private int selected = 4, dragging = -1;
     private double pressX;
     private double[]? pressEdges;
     private HueBand before;
-    public HueBand Band { get => band; set { band = value.Normalized(); InvalidateVisual(); } }
+    public HueBand Band { get => band; set { band = value.Normalized(); UpdateSpectrum(); } }
     public event Action<HueBand>? Changed;
     private double Left => 6;
     private double TrackWidth => Math.Max(1, Bounds.Width - 12);
@@ -25,29 +32,50 @@ internal sealed class HueBandEditor : Control
     private double[] Edges => [band.Start, band.Start + band.FadeIn, band.Start + band.FadeIn + band.Width, band.Start + band.FadeIn + band.Width + band.FadeOut];
     public HueBandEditor(HueBand band, RgbProfile profile, RgbProfile displayProfile)
     {
-        Band = band; Height = 46; Focusable = true; Cursor = new Cursor(StandardCursorType.SizeWestEast);
+        Height = 44; Focusable = true; Cursor = new Cursor(StandardCursorType.SizeWestEast);
         hues = Enumerable.Range(0, 360).Select(i =>
         {
             var color = new HsvColor(1, i, .85, .9).ToRgb();
-            return (IBrush)new SolidColorBrush(new SKColor(color.R, color.G, color.B).ToDisplay(profile, displayProfile));
+            return new SKColor(color.R, color.G, color.B).ToDisplay(profile, displayProfile);
         }).ToArray();
+        for (var i = 0; i <= Segments; i++)
+        {
+            var offset = i / (double)Segments;
+            original.GradientStops.Add(new GradientStop(hues[(i * 5) % 360], offset));
+            adjusted.GradientStops.Add(new GradientStop(Colors.Transparent, offset));
+        }
+        Band = band;
         Locale.Tip(this, "Drag the four handles to set the full hue range and its feathered edges. Drag elsewhere to move the band. Left/Right: 1°, Alt: 0.1°. Up/Down: choose handle. Escape: cancel drag.");
     }
+    private static LinearGradientBrush Spectrum() => new()
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative)
+    };
+
+    private void UpdateSpectrum()
+    {
+        for (var i = 0; i <= Segments; i++)
+        {
+            var degrees = i * 5;
+            var weight = band.Weight(degrees);
+            if (inverted) weight = 1 - weight;
+            adjusted.GradientStops[i].Color = hues[(int)HueBand.Wrap(degrees + shift * weight)];
+        }
+        InvalidateVisual();
+    }
+
     public override void Render(DrawingContext context)
     {
         context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
-        for (var i = 0; i < 360; i++)
-        {
-            using (context.PushOpacity(.22 + .78 * band.Weight(i + .5)))
-                context.FillRectangle(hues[i], new Rect(Left + i / 360.0 * TrackWidth, 12, TrackWidth / 360 + .3, 20));
-        }
+        context.DrawRectangle(original, null, new Rect(Left, 3, TrackWidth, 11), 3, 3);
+        context.DrawRectangle(adjusted, null, new Rect(Left, 30, TrackWidth, 11), 3, 3);
         var edges = Edges;
         for (var i = 0; i < edges.Length; i++)
         {
             var x = X(edges[i]); IBrush brush = i == selected && IsFocused ? Palette.Accent : Brushes.White;
-            context.DrawLine(new Pen(Brushes.Black, 3), new(x, 10), new(x, 35));
-            context.DrawLine(new Pen(brush, 1.5), new(x, 10), new(x, 35));
-            context.DrawRectangle(brush, new Pen(Brushes.Black), new Rect(x - 4, i is 0 or 3 ? 3 : 34, 8, 8));
+            if (i is 0 or 3) context.FillRectangle(brush, new Rect(x - 3, 20, 6, 4));
+            else context.DrawLine(new Pen(brush, 2), new(x, 17), new(x, 27));
         }
     }
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -74,11 +102,20 @@ internal sealed class HueBandEditor : Control
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     { base.OnPointerReleased(e); dragging = -1; pressEdges = null; e.Pointer.Capture(null); e.Handled = true; }
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { base.OnPointerCaptureLost(e); dragging = -1; pressEdges = null; }
+    internal bool CancelDrag()
+    {
+        if (dragging < 0) return false;
+        dragging = -1;
+        pressEdges = null;
+        Band = before;
+        Changed?.Invoke(band);
+        return true;
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e); if (e.Handled) return;
-        if (e.Key == Key.Escape && dragging >= 0)
-        { dragging = -1; pressEdges = null; Band = before; Changed?.Invoke(band); e.Handled = true; }
+        if (e.Key == Key.Escape && CancelDrag()) e.Handled = true;
         else if (e.Key is Key.Left or Key.Right)
         { SetEdges(Edges, selected, (e.Key == Key.Left ? -1 : 1) * (e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? .1 : 1)); e.Handled = true; }
         else if (e.Key is Key.Up or Key.Down) { selected = (selected + (e.Key == Key.Up ? 4 : 1)) % 5; InvalidateVisual(); e.Handled = true; }

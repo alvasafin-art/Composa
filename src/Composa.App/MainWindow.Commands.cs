@@ -621,6 +621,8 @@ public sealed partial class MainWindow
         {
             if (focused is TextBox or ComboBox) return;
             if (ActiveLiquify?.HandleStrokeHistory(e) == true) return;
+            if (e.Key == Key.Escape && focused is Controls.HueBandEditor band && band.CancelDrag())
+            { e.Handled = true; return; }
             if (e.Key == Key.Escape) { finishFilterWorkspace(false); e.Handled = true; return; }
             if (focused == canvas && e.Key == Key.Enter) { finishFilterWorkspace(true); e.Handled = true; return; }
             if (focused == canvas && e.Key == Key.Space) canvas.HandleKeyDown(e);
@@ -1344,7 +1346,9 @@ public sealed partial class MainWindow
         var target = session;
         var histogram = HistogramOfActive();
         if (!target.BeginPreview(Adjustment.Create(kind).DisplayName)) { ShowProblem("Select a pixel layer or a mask first."); return; }
-        var result = await AdjustmentDialogs.Edit(this, Adjustment.Create(kind), target.PreviewAdjustment, histogram, target.Foreground, target.Background);
+        var adjustment = Adjustment.Create(kind);
+        var mapping = target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity;
+        var result = await EditAdjustmentSettings(target, adjustment, target.PreviewAdjustment, histogram, target.PreviewOriginal, mapping);
         if (result == null || result.IsIdentity) target.CancelPreview();
         else { target.PreviewAdjustment(result); target.CommitPreview(); }
     }
@@ -1430,7 +1434,7 @@ public sealed partial class MainWindow
         // The layer and its settings are one undo step, and cancelling the dialog leaves no trace of either.
         var target = session;
         var layer = target.AddAdjustmentLayer(adjustment, commit: false);
-        var result = await AdjustmentDialogs.Edit(this, adjustment, a => target.SetAdjustment(layer, a), Histogram.Of(target.Composite()), target.Foreground, target.Background);
+        var result = await EditLayerAdjustmentSettings(target, layer, adjustment);
         if (result == null) target.Cancel();
         else
         {
@@ -1446,15 +1450,47 @@ public sealed partial class MainWindow
         var target = session;
         var original = layer.Adjustment;
         if (original is InvertAdjustment) return;
-        var histogram = Histogram.Of(target.Composite());
         target.Begin("Edit Adjustment");
-        var result = await AdjustmentDialogs.Edit(this, original, a => target.SetAdjustment(layer, a), histogram, target.Foreground, target.Background);
+        var result = await EditLayerAdjustmentSettings(target, layer, original);
         if (result != null && !result.ContentEquals(original))
         {
             target.SetAdjustment(layer, result);
             target.Commit();
         }
         else target.Cancel();
+    }
+
+    private async Task<Adjustment?> EditLayerAdjustmentSettings(EditorSession target, Layer layer, Adjustment adjustment)
+    {
+        void Apply(Adjustment value) => target.SetAdjustment(layer, value);
+        if (adjustment.Kind is not (AdjustmentKind.Levels or AdjustmentKind.HueSaturation))
+            return await AdjustmentDialogs.Edit(this, adjustment, Apply, Histogram.Of(target.Composite()), target.Foreground, target.Background);
+
+        var before = target.Document.Clone();
+        if (before.Find(layer.Id) is { } adjustmentLayer) adjustmentLayer.Visible = false;
+        using var source = Composa.Rendering.DocumentRenderer.Flatten(before);
+        return await EditAdjustmentSettings(target, adjustment, Apply,
+            adjustment.Kind == AdjustmentKind.Levels ? Histogram.Of(source) : null, source, SKMatrix.Identity);
+    }
+
+    private Task<Adjustment?> EditAdjustmentSettings(EditorSession target, Adjustment adjustment, Action<Adjustment> changed,
+        Histogram? histogram, SKBitmap? source, SKMatrix toDocument)
+    {
+        if (adjustment.Kind is not (AdjustmentKind.Levels or AdjustmentKind.HueSaturation))
+            return AdjustmentDialogs.Edit(this, adjustment, changed, histogram, target.Foreground, target.Background);
+
+        AdjustmentDialogs.AdjustmentSample? sample = null;
+        if (source != null && toDocument.TryInvert(out var toPixel))
+        {
+            sample = new(canvas, point =>
+            {
+                if (session != target || !target.Document.Bounds.Contains((int)Math.Floor(point.X), (int)Math.Floor(point.Y))) return null;
+                var pixel = toPixel.MapPoint(point);
+                return CameraRawPixels.StraightColor(source, (int)Math.Floor(pixel.X), (int)Math.Floor(pixel.Y));
+            });
+        }
+        return AdjustmentDialogs.Edit(this, adjustment, changed, histogram, target.Foreground, target.Background,
+            (title, body) => ShowPropertiesEditor(title, body, keepLayerList: adjustment.Kind != AdjustmentKind.Levels), sample);
     }
 
     /// <summary>Adds an effect to the active layer and opens its settings; cancelling the dialog takes the effect away again.</summary>

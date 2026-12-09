@@ -2942,3 +2942,27 @@ Visualize Range	Подсветить диапазон
 Expand effect settings	Развернуть настройки эффекта
 Collapse effect settings	Свернуть настройки эффекта
 Add Effect…	Добавить эффект…
+Click the canvas to sample	Щёлкните по холсту, чтобы взять пробу
+New color	Новый цвет
+Original color	Исходный цвет
+Color + neutral midtones	Цвет и нейтральные средние тона
+Gamma	Гамма
+Gray	Серая
+Sample	Проба цвета
+Input levels	Входные уровни
+Output levels	Выходные уровни
+Add sampled hue	Расширить диапазон по образцу
+Remove sampled hue	Сузить диапазон по образцу
+Targeted adjustment	Коррекция по области на холсте
+Sample hue	Взять образец тона
+Drag to change saturation · Alt for hue	Перетащите для насыщенности, с Alt — для тона
+Hue range boundaries	Границы диапазона
+Apply outside this range	Применять вне диапазона
+Master	Все цвета
+Levels	Уровни
+Hue/Saturation	Цветовой тон и насыщенность
+Foreground Color	Основной цвет
+Background Color	Фоновый цвет
+Black point	Чёрная
+Gray point	Серая
+White point	Белая

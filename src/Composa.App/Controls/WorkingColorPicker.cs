@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Composa.ColorManagement;
@@ -10,62 +11,138 @@ using SkiaSharp;
 
 namespace Composa.App.Controls;
 
-/// <summary>A working-RGB picker whose spectrum is converted for display, while numeric fields keep document RGB.</summary>
+/// <summary>A working-RGB picker with a display-corrected spectrum and RGB or CMYK numeric entry.</summary>
 public sealed class WorkingColorPicker : StackPanel
 {
+    private const int RowGap = 4;
     private readonly Spectrum square, hueStrip;
-    private readonly SliderField red, green, blue;
-    private readonly TextBox hex;
+    private readonly PaintValueField[] fields;
+    private readonly bool usesCmyk;
+    private readonly PaintValueField hex;
+    private readonly double[] ink = new double[4];
+    private readonly ColorSwatch sample;
+    private readonly RgbProfile profile, display;
     private float hue, saturation, value;
     private SKColor color;
     public SKColor Color => color;
     public event Action<SKColor>? Changed;
 
-    public WorkingColorPicker(SKColor initial, RgbProfile profile, RgbProfile? displayProfile = null)
+    public WorkingColorPicker(SKColor initial, RgbProfile profile, RgbProfile? displayProfile = null,
+        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB)
     {
-        Spacing = 10; color = initial.WithAlpha(255); color.ToHsv(out hue, out saturation, out value);
-        square = new Spectrum(profile, displayProfile ?? RgbProfile.Srgb, false, Pick); hueStrip = new Spectrum(profile, displayProfile ?? RgbProfile.Srgb, true, Pick);
-        Children.Add(Ui.Row(10, square, hueStrip));
-        SliderField Channel(string name, byte start, Action<byte> set)
+        this.profile = profile;
+        display = displayProfile ?? RgbProfile.Srgb;
+        color = initial.WithAlpha(255);
+        color.ToHsv(out hue, out saturation, out value);
+        usesCmyk = colorMode == CanvasColorMode.CMYK;
+        if (usesCmyk) CmykInk.FromRgb(color, ink);
+        sample = MakeSwatch();
+        var original = MakeSwatch();
+        original.Background = new SolidColorBrush(color.ToDisplay(profile, display));
+        Locale.Tip(sample, "New color");
+        Locale.Tip(original, "Original color");
+        var previews = new Border
         {
-            var field = new SliderField("", start, 0, 255) { Width = 250 };
-            field.Changed += n => set((byte)Math.Round(n));
-            Children.Add(Ui.Row(10, new TextBlock { Text = name, Width = 34 }, field)); return field;
-        }
-        red = Channel("Red", color.Red, c => Set(new(c, color.Green, color.Blue)));
-        green = Channel("Green", color.Green, c => Set(new(color.Red, c, color.Blue)));
-        blue = Channel("Blue", color.Blue, c => Set(new(color.Red, color.Green, c)));
-        hex = new TextBox { Text = $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}", Width = 120, MaxLength = 7 };
-        void ReadHex()
+            CornerRadius = new CornerRadius(5), ClipToBounds = true,
+            Child = PaintLayout.Columns("*,*", 0, sample, original)
+        };
+
+        var labels = usesCmyk ? new[] { "C", "M", "Y", "K" } : new[] { "R", "G", "B" };
+        fields = labels.Select((label, i) => Channel(label, usesCmyk ? 100 : 255, number => SetChannel(i, number))).ToArray();
+        hex = new PaintValueField("ColorHex", double.NaN, text =>
         {
-            var text = hex.Text?.Trim().TrimStart('#');
-            if (text?.Length == 6 && uint.TryParse(text, System.Globalization.NumberStyles.HexNumber, null, out var number)) Set(new SKColor(number | 0xFF000000));
+            if (PaintValueField.TryRgb(text, out var rgbValue)) Set(new SKColor(rgbValue | 0xff000000));
+        });
+        var numbers = Ui.Column(RowGap, labels.Select((label, i) => Row(label, fields[i])).Append(Row("#", hex)).ToArray());
+        var size = compact ? 146 : 232;
+        var height = size + (usesCmyk ? hex.Height + RowGap : 0);
+        square = new Spectrum(profile, display, false, Pick) { Name = "ColorSquare", Width = size, Height = height };
+        hueStrip = new Spectrum(profile, display, true, Pick) { Name = "ColorHue", Width = 15, Height = height };
+        var info = new DockPanel { LastChildFill = true, Width = compact ? 88 : 106 };
+        DockPanel.SetDock(previews, Dock.Top);
+        DockPanel.SetDock(numbers, Dock.Bottom);
+        numbers.Margin = new Thickness(0, 7, 0, 0);
+        info.Children.AddRange([previews, numbers, new Border()]);
+
+        Children.Add(new WrapPanel
+        {
+            ItemSpacing = 9, LineSpacing = 8, Orientation = Orientation.Horizontal,
+            Children = { Ui.Row(9, square, hueStrip), info }
+        });
+        if (compact)
+        {
+            var hint = PaintLayout.Caption(Locale.T("Click the canvas to sample"));
+            hint.Margin = new Thickness(0, 8, 0, 0);
+            hint.TextWrapping = TextWrapping.Wrap;
+            Children.Add(hint);
         }
-        hex.LostFocus += (_, _) => ReadHex();
-        hex.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ReadHex(); e.Handled = true; } };
-        Children.Add(Ui.Row(10, new TextBlock { Text = Locale.T("Hex"), Width = 34 }, hex));
-        Children.Add(Ui.Label(profile.Name + " · document RGB", Palette.Secondary, 11));
         Refresh();
     }
 
-    private void Set(SKColor next)
+    private void SetChannel(int index, double number)
     {
-        color = next.WithAlpha(255); color.ToHsv(out var h, out var s, out var v);
+        if (usesCmyk)
+        {
+            ink[index] = number;
+            Set(CmykInk.ToRgb(ink), keepInk: true);
+            return;
+        }
+        var components = new[] { color.Red, color.Green, color.Blue };
+        components[index] = (byte)Math.Round(number);
+        Set(new SKColor(components[0], components[1], components[2]));
+    }
+
+    private static PaintValueField Channel(string label, double maximum, Action<double> set) =>
+        new("Color" + label, double.NaN, text =>
+        {
+            if (PaintValueField.TryNumber(text, maximum, out var number)) set(number);
+        });
+
+    private static Control Row(string label, PaintValueField field) =>
+        PaintLayout.Columns("12,*", 5, PaintLayout.Caption(label), field);
+
+    private static ColorSwatch MakeSwatch() => new() { Height = 31, CornerRadius = default };
+
+    internal void Set(SKColor next) => Set(next, keepInk: false);
+
+    private void Set(SKColor next, bool keepInk)
+    {
+        color = next.WithAlpha(255);
+        color.ToHsv(out var h, out var s, out var v);
         if (s > 0 && v > 0) hue = h;
         if (v > 0) saturation = s;
-        value = v; Refresh(); Changed?.Invoke(color);
+        value = v;
+        if (usesCmyk && !keepInk) CmykInk.FromRgb(color, ink);
+        Refresh();
+        Changed?.Invoke(color);
     }
+
     private void Pick(bool strip, double x, double y)
     {
         if (strip) hue = (float)(y * 359.999);
         else { saturation = (float)(x * 100); value = (float)((1 - y) * 100); }
-        color = SKColor.FromHsv(hue, saturation, value); Refresh(); Changed?.Invoke(color);
+        color = SKColor.FromHsv(hue, saturation, value);
+        if (usesCmyk) CmykInk.FromRgb(color, ink);
+        Refresh();
+        Changed?.Invoke(color);
     }
+
     private void Refresh()
     {
-        square.Update(hue, saturation, value); hueStrip.Update(hue, saturation, value);
-        red.Value = color.Red; green.Value = color.Green; blue.Value = color.Blue;
-        hex.Text = $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
+        square.Update(hue, saturation, value);
+        hueStrip.Update(hue, saturation, value);
+        if (usesCmyk)
+        {
+            for (var i = 0; i < fields.Length; i++) fields[i].Show(ink[i].ToString("0.#"));
+        }
+        else
+        {
+            fields[0].Show(color.Red.ToString());
+            fields[1].Show(color.Green.ToString());
+            fields[2].Show(color.Blue.ToString());
+        }
+        hex.Show($"{color.Red:X2}{color.Green:X2}{color.Blue:X2}");
+        sample.Background = new SolidColorBrush(color.ToDisplay(profile, display));
     }
 
     internal sealed class Spectrum : Control
@@ -76,6 +153,7 @@ public sealed class WorkingColorPicker : StackPanel
         private readonly bool horizontal;
         private readonly Action<bool, double, double> pick;
         private Bitmap? bitmap;
+        private PixelSize paintedSize;
         private float paintedHue = -1, hue, saturation, value;
         public Spectrum(RgbProfile profile, RgbProfile displayProfile, bool strip, Action<bool, double, double> pick, bool horizontal = false)
         {
@@ -87,9 +165,10 @@ public sealed class WorkingColorPicker : StackPanel
         public void Update(float hue, float saturation, float value)
         {
             this.hue = hue; this.saturation = saturation; this.value = value;
-            if (bitmap == null || !strip && paintedHue != hue)
+            var size = new PixelSize((int)Width, (int)Height);
+            if (bitmap == null || size != paintedSize || !strip && paintedHue != hue)
             {
-                using var pixels = Pixels.NewWorkingColor((int)Width, (int)Height, ColorDepth.Eight, profile);
+                using var pixels = Pixels.NewWorkingColor(size.Width, size.Height, ColorDepth.Eight, profile);
                 var bytes = pixels.GetPixelSpan();
                 for (var y = 0; y < pixels.Height; y++) for (var x = 0; x < pixels.Width; x++)
                 {
@@ -97,7 +176,7 @@ public sealed class WorkingColorPicker : StackPanel
                         : SKColor.FromHsv(hue, x * 100f / (pixels.Width - 1), (1 - y / (pixels.Height - 1f)) * 100);
                     var at = y * pixels.RowBytes + x * 4; bytes[at] = c.Red; bytes[at + 1] = c.Green; bytes[at + 2] = c.Blue; bytes[at + 3] = 255;
                 }
-                var next = Ui.ToAvaloniaBitmap(pixels, 256, displayProfile); var old = bitmap; bitmap = next; paintedHue = hue; old?.Dispose();
+                var next = Ui.ToAvaloniaBitmap(pixels, 256, displayProfile); var old = bitmap; bitmap = next; paintedHue = hue; paintedSize = size; old?.Dispose();
             }
             InvalidateVisual();
         }

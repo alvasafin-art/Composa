@@ -91,16 +91,16 @@ public sealed class InteractiveFilterUiTests
                 return window.OwnedWindows.OfType<DialogWindow>().Single();
             }
             var canceled = await OpenColor();
-            var picker = canceled.GetVisualDescendants().OfType<ColorView>().Single();
-            picker.Color = Avalonia.Media.Colors.Red;
+            var picker = canceled.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
+            picker.Set(SKColors.Red);
             Assert.Equal(SKColors.Red, session.Composite().GetPixel(20, 20));
             Assert.Equal(steps, session.History.Count);
             canceled.Close(false);
             await Await(() => session.Composite().GetPixel(20, 20) == start);
             var accepted = await OpenColor();
-            picker = accepted.GetVisualDescendants().OfType<ColorView>().Single();
-            picker.Color = Avalonia.Media.Colors.Orange;
-            picker.Color = Avalonia.Media.Colors.Cyan;
+            picker = accepted.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
+            picker.Set(SKColors.Orange);
+            picker.Set(SKColors.Cyan);
             Assert.Equal(SKColors.Cyan, session.Composite().GetPixel(20, 20));
             Accept(accepted);
             Pump();
@@ -483,7 +483,7 @@ public sealed class InteractiveFilterUiTests
     [AvaloniaTheory]
     [InlineData(AdjustmentKind.BrightnessContrast, "Brightness", 1)]
     [InlineData(AdjustmentKind.HueSaturation, "Hue", 1)]
-    [InlineData(AdjustmentKind.Levels, "Midtones", .02)]
+    [InlineData(AdjustmentKind.Levels, "Gamma", .02)]
     [InlineData(AdjustmentKind.Exposure, "Exposure", .01)]
     public async Task Direct_adjustments_render_during_a_stream_of_slider_changes(AdjustmentKind kind, string label, double increment)
     {
@@ -492,14 +492,16 @@ public sealed class InteractiveFilterUiTests
         try
         {
             var history = session.History.Count;
-            var (operation, dialog) = await OpenDialog(window, "Adjust", [kind]);
-            var field = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label);
-            var start = field.Value;
+            (Task operation, Control dialog) = kind is AdjustmentKind.HueSaturation or AdjustmentKind.Levels
+                ? await OpenProperties(window, "Adjust", [kind]) : await OpenDialog(window, "Adjust", [kind]);
+            var start = kind == AdjustmentKind.Levels ? (double)LevelField(dialog, label).Value!.Value
+                : dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label).Value;
             var last = session.ActiveLayer!.Pixels;
             var frames = 0;
             for (var i = 1; i <= 64; i++)
             {
-                SetField(dialog, label, start + i * increment);
+                if (kind == AdjustmentKind.Levels) LevelField(dialog, label).Value = (decimal)(start + i * increment);
+                else SetField(dialog, label, start + i * increment);
                 await Task.Delay(8, TestContext.Current.CancellationToken);
                 Pump();
                 if (ReferenceEquals(last, session.ActiveLayer.Pixels)) continue;
@@ -521,12 +523,12 @@ public sealed class InteractiveFilterUiTests
         var window = Open(session);
         try
         {
-            var (operation, dialog) = await OpenDialog(window, "NewAdjustmentLayer", [AdjustmentKind.Levels]);
-            SetField(dialog, "Input white", 65);
-            SetField(dialog, "Input black", 100);
-            Assert.Equal(63, dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Input black").Value);
-            SetField(dialog, "Input white", 10);
-            Assert.Equal(65, dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Input white").Value);
+            var (operation, dialog) = await OpenProperties(window, "NewAdjustmentLayer", [AdjustmentKind.Levels]);
+            LevelField(dialog, "Input white").Value = 65;
+            LevelField(dialog, "Input black").Value = 100;
+            Assert.Equal(63, LevelField(dialog, "Input black").Value);
+            LevelField(dialog, "Input white").Value = 10;
+            Assert.Equal(65, LevelField(dialog, "Input white").Value);
             Accept(dialog);
             await operation.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
             var levels = Assert.IsType<LevelsAdjustment>(session.ActiveLayer!.Adjustment);
@@ -647,6 +649,9 @@ public sealed class InteractiveFilterUiTests
 
     private static void Cancel(Control panel) => panel.GetVisualDescendants().OfType<Button>()
         .Single(button => Equals(button.Content, "Cancel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static NumericUpDown LevelField(Control panel, string name) => panel.GetVisualDescendants().OfType<NumericUpDown>()
+        .Single(field => field.Name == "Levels" + name.Replace(" ", ""));
 
     private static void SetField(Control dialog, string label, double value)
     {

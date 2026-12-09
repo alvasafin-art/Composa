@@ -19,7 +19,7 @@ internal sealed class VectorColorFields : StackPanel
     private SKColor color;
     private float hue, saturation, brightness;
     private bool cmyk;
-    private double[] ink = new double[4];
+    private readonly double[] ink = new double[4];
     public VectorColorFields(RgbProfile profile, RgbProfile display, Action<SKColor> changed, Action<byte> changeAlpha)
     {
         this.changed = changed; this.profile = profile; this.display = display; Spacing = 8;
@@ -63,8 +63,7 @@ internal sealed class VectorColorFields : StackPanel
                 if (cmyk)
                 {
                     ink[index] = value;
-                    byte Rgb(int j) => (byte)Math.Round(255 * (1 - ink[j] / 100) * (1 - ink[3] / 100));
-                    Set(new SKColor(Rgb(0), Rgb(1), Rgb(2)), true, keepInk: true);
+                    Set(CmykInk.ToRgb(ink), true, keepInk: true);
                 }
                 else
                 {
@@ -96,12 +95,7 @@ internal sealed class VectorColorFields : StackPanel
             if (v > 0) saturation = s;
             brightness = v;
         }
-        if (!keepInk && different)
-        {
-            double max = Math.Max(next.Red, Math.Max(next.Green, next.Blue));
-            ink = [max==0?0:100*(1-next.Red/max),max==0?0:100*(1-next.Green/max),
-                max==0?0:100*(1-next.Blue/max),100*(1-max/255)];
-        }
+        if (!keepInk && different) CmykInk.FromRgb(next, ink);
         Refresh(); if (notify) changed(color);
     }
     private void Pick(bool strip, double x, double y)

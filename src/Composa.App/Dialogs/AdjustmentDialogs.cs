@@ -1,9 +1,12 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Composa.App.Controls;
 using Composa.Filters;
 using SkiaSharp;
 
@@ -15,7 +18,10 @@ public static partial class AdjustmentDialogs
     private static readonly string[] Channels = ["RGB", "Red", "Green", "Blue"];
 
     /// <summary>Shows the editor for an adjustment and coalesces live updates at a fixed cadence.</summary>
-    public static async Task<Adjustment?> Edit(Window owner, Adjustment initial, Action<Adjustment> changed, Histogram? histogram, SKColor foreground, SKColor background)
+    internal sealed record AdjustmentSample(CanvasView Canvas, Func<SKPoint, (double Red, double Green, double Blue)?> Read);
+
+    internal static async Task<Adjustment?> Edit(Window owner, Adjustment initial, Action<Adjustment> changed, Histogram? histogram,
+        SKColor foreground, SKColor background, Func<string, Control, Task<bool>>? showProperties = null, AdjustmentSample? sample = null)
     {
         var current = initial;
         var preview = true;
@@ -25,9 +31,9 @@ public static partial class AdjustmentDialogs
 
         var body = initial switch
         {
-            LevelsAdjustment levels => LevelsEditor(levels, histogram, Update),
+            LevelsAdjustment levels => LevelsEditor(levels, histogram, Update, sample),
             CurvesAdjustment curves => CurvesEditor(curves, histogram, Update),
-            HueSaturationAdjustment hue => HueEditor(owner, hue, Update),
+            HueSaturationAdjustment hue => HueEditor(owner, hue, Update, sample),
             // Reset puts a slider back to the value a new adjustment starts with, not to what the dialog opened with.
             ExposureAdjustment exposure => Sliders(
                 ("Exposure", exposure.Exposure, -5, 5, 0.01, "0.00", v => Update(exposure = exposure with { Exposure = v }), new ExposureAdjustment().Exposure),
@@ -53,12 +59,29 @@ public static partial class AdjustmentDialogs
             ColorLookupAdjustment lookup => ColorLookupEditor(owner, lookup, Update),
             _ => Ui.Label(Locale.T("This adjustment has no settings."), Palette.Secondary)
         };
-        var previewBox = Ui.Switch("Preview", true, v => { preview = v; timer.Stop(); timer.Start(); });
-        var dialog = new DialogWindow(initial.DisplayName, Ui.Column(12, body, previewBox));
-        dialog.Opened += (_, _) => changed(current);
-        var accepted = await dialog.Ask(owner);
-        timer.Stop();
-        return accepted ? current : null;
+        try
+        {
+            if (showProperties != null)
+            {
+                changed(current);
+                return await showProperties(initial.DisplayName, body) ? current : null;
+            }
+            var previewBox = Ui.Switch("Preview", true, v => { preview = v; timer.Stop(); timer.Start(); });
+            var dialog = new DialogWindow(initial.DisplayName, Ui.Column(12, body, previewBox));
+            dialog.Opened += (_, _) => changed(current);
+            return await dialog.Ask(owner) ? current : null;
+        }
+        finally
+        {
+            timer.Stop();
+            if (sample != null)
+            {
+                sample.Canvas.StartFilterPointer = null;
+                sample.Canvas.MoveFilterPointer = null;
+                sample.Canvas.EndFilterPointer = null;
+                sample.Canvas.SetFilterPicker(false);
+            }
+        }
     }
 
     private static Adjustment Identity(Adjustment like) => Adjustment.Create(like.Kind) switch
@@ -93,47 +116,6 @@ public static partial class AdjustmentDialogs
         return Ui.Column(10, amount, Ui.Row(10, Ui.Label(Locale.T("Distribution"), Palette.Secondary), distribution), mono);
     }
 
-    private static Control LevelsEditor(LevelsAdjustment levels, Histogram? histogram, Action<Adjustment> update)
-    {
-        var channel = 0;
-        var graph = new HistogramView { Histogram = histogram, Width = 360, Height = 110 };
-        var rows = new StackPanel { Spacing = 8 };
-        void Build()
-        {
-            rows.Children.Clear();
-            var range = levels.Ranges[channel];
-            void Set(LevelsRange next) { range = next; update(levels = levels.WithRange(channel, next)); }
-            Controls.SliderField black = null!, white = null!;
-            black = Ui.SliderField("Input black", range.InputBlack, 0, 253, v =>
-            {
-                var value = Math.Min(v, range.InputWhite - 2);
-                black.Value = value;
-                Set(range with { InputBlack = value });
-            }, 1, "0", FieldWidth);
-            rows.Children.Add(black);
-            rows.Children.Add(Ui.SliderField("Midtones", range.Gamma, 0.1, 5, v => Set(range with { Gamma = v }), 0.01, "0.00", FieldWidth));
-            white = Ui.SliderField("Input white", range.InputWhite, 2, 255, v =>
-            {
-                var value = Math.Max(v, range.InputBlack + 2);
-                white.Value = value;
-                Set(range with { InputWhite = value });
-            }, 1, "0", FieldWidth);
-            rows.Children.Add(white);
-            rows.Children.Add(Ui.SliderField("Output black", range.OutputBlack, 0, 255, v => Set(range with { OutputBlack = v }), 1, "0", FieldWidth));
-            rows.Children.Add(Ui.SliderField("Output white", range.OutputWhite, 0, 255, v => Set(range with { OutputWhite = v }), 1, "0", FieldWidth));
-        }
-        var picker = Ui.Combo(Channels, "RGB", c => c, c => { channel = Array.IndexOf(Channels, c); graph.Channel = channel == 0 ? 3 : channel - 1; Build(); });
-        var auto = Ui.TextButton("Auto", () =>
-        {
-            if (histogram == null) return;
-            update(levels = LevelsAdjustment.Auto(histogram));
-            Build();
-        });
-        var reset = Ui.TextButton("Reset", () => { update(levels = new LevelsAdjustment()); Build(); });
-        Build();
-        return Ui.Column(10, Ui.Row(10, Ui.Label(Locale.T("Channel"), Palette.Secondary), picker, auto, reset), graph, rows);
-    }
-
     private static Control CurvesEditor(CurvesAdjustment curves, Histogram? histogram, Action<Adjustment> update)
     {
         var editor = new CurveEditor { Width = 300, Height = 300, Curves = curves, Histogram = histogram };
@@ -151,70 +133,6 @@ public static partial class AdjustmentDialogs
         return Ui.Column(10, Ui.Row(10, Ui.Label(Locale.T("Channel"), Palette.Secondary), picker, reset), editor,
             Ui.Row(10, input, output),
             Ui.Label(Locale.T("Drag a point · arrows adjust (Shift: 10) · Ctrl-click or Delete removes it."), Palette.Secondary));
-    }
-
-    private static Control HueEditor(Window owner, HueSaturationAdjustment hue, Action<Adjustment> update)
-    {
-        var range = HueRange.Master;
-        var rows = new StackPanel { Spacing = 8 };
-        void Build()
-        {
-            rows.Children.Clear();
-            var shift = hue.Shifts[(int)range];
-            void Set(HslShift next) { shift = next; update(hue = hue.WithShift(range, next)); }
-            var colorizing = hue.Colorize && range == HueRange.Master;
-            // The hue track is the hue circle centred on the range's own color (red for Master), so the color under the value is
-            // what that range becomes; colorizing picks an absolute hue, so its track runs red to red. Saturation runs from gray to
-            // the range's color, or to the tint being picked. Reset is no shift; colorizing at zero is Photoshop's starting tint.
-            var rangeHue = Math.Max(0, (int)range - 1) * 60.0;
-            Controls.SliderField saturation = null!;
-            var hueField = Ui.SliderField("Hue", shift.Hue, colorizing ? 0 : -180, colorizing ? 360 : 180, v =>
-            {
-                Set(shift with { Hue = v });
-                if (colorizing) saturation.Track = Controls.SliderTracks.Saturation(v);
-            }, 1, "0", FieldWidth, Controls.SliderTracks.Spectrum(colorizing ? 180 : rangeHue), reset: 0);
-            saturation = Ui.SliderField("Saturation", shift.Saturation, -100, 100, v => Set(shift with { Saturation = v }), 1, "0", FieldWidth,
-                Controls.SliderTracks.Saturation(colorizing ? shift.Hue : rangeHue), reset: 0);
-            rows.Children.Add(hueField);
-            rows.Children.Add(saturation);
-            rows.Children.Add(Ui.SliderField("Lightness", shift.Lightness, -100, 100, v => Set(shift with { Lightness = v }), 1, "0", FieldWidth, Controls.SliderTracks.Lightness, reset: 0));
-            if (range != HueRange.Master && !hue.Colorize)
-            {
-                var band = hue.BandFor(range); var defaults = HueBand.Default(range);
-                var editor = new Controls.HueBandEditor(band, Ui.WorkingProfile(owner), Ui.DisplayProfile(owner)) { Name = "HueBand", Width = FieldWidth };
-                var fields = new List<Controls.SliderField>();
-                void SetBand(HueBand next)
-                {
-                    band = next.Normalized(); update(hue = hue.WithBand(range, band)); editor.Band = band;
-                    var values = new[] { band.Start, band.FadeIn, band.Width, band.FadeOut };
-                    for (var i = 0; i < fields.Count; i++) fields[i].Value = values[i];
-                }
-                editor.Changed += SetBand;
-                rows.Children.Add(Ui.Label(Locale.T("Hue range and feathering"), Palette.Secondary)); rows.Children.Add(editor);
-                var labels = new[] { "Range start", "Fade in", "Full range", "Fade out" };
-                var values = new[] { band.Start, band.FadeIn, band.Width, band.FadeOut }; var resets = new[] { defaults.Start, defaults.FadeIn, defaults.Width, defaults.FadeOut };
-                for (var i = 0; i < labels.Length; i++)
-                {
-                    var index = i;
-                    var field = Ui.SliderField(labels[i], values[i], 0, 360, v => SetBand(index switch { 0 => band with { Start = v }, 1 => band with { FadeIn = v }, 2 => band with { Width = v }, _ => band with { FadeOut = v } }), .1, "0.0", FieldWidth, reset: resets[i]);
-                    fields.Add(field); rows.Children.Add(field);
-                }
-                rows.Children.Add(Ui.TextButton("Reset hue range", () => SetBand(defaults)));
-            }
-        }
-        var picker = Ui.Combo(Enum.GetValues<HueRange>(), HueRange.Master, r => r.ToString(), r => { range = r; Build(); });
-        var colorize = Ui.Switch("Colorize", hue.Colorize, v =>
-        {
-            var master = hue.Shifts[0];
-            hue = (hue with { Colorize = v }).WithShift(HueRange.Master, master with { Hue = v ? Math.Max(0, master.Hue) : Math.Min(180, master.Hue) });
-            if (v) { range = HueRange.Master; picker.SelectedIndex = 0; }
-            picker.IsEnabled = !v;
-            update(hue);
-            Build();
-        });
-        Build();
-        picker.IsEnabled = !hue.Colorize;
-        return Ui.Column(10, Ui.Row(10, Ui.Label(Locale.T("Range"), Palette.Secondary), picker, colorize), rows);
     }
 
     private static readonly string[] ColorFamilies = ["Reds", "Yellows", "Greens", "Cyans", "Blues", "Magentas"];

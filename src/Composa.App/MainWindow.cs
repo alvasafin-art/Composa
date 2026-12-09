@@ -1233,14 +1233,33 @@ public sealed partial class MainWindow : Window
 
     private async Task PickColor(bool foreground)
     {
-        if (session == null) return;
+        if (session == null || finishFilterWorkspace != null) return;
         var target = session;
         // Text being typed follows the foreground color, so it previews the picker's working color as the Type bar's own
         // swatch does (on the selected letters, or all of them), and goes back to its own colors on Cancel.
         var editing = foreground ? target.TextEdit : null;
         var original = target.CurrentTextStyle;
         void Recolor(SKColor color) { if (editing != null && target.TextEdit == editing) target.SetTextColor((uint)color | 0xFF000000); }
-        var picked = await Dialogs.Prompts.Color(this, foreground ? "Foreground Color" : "Background Color", foreground ? target.Foreground : target.Background, editing != null ? Recolor : null);
+        var picker = new WorkingColorPicker(foreground ? target.Foreground : target.Background, target.Document.Profile,
+            DisplayProfile, compact: true, colorMode: target.Document.ColorMode);
+        picker.Changed += Recolor;
+        bool accepted;
+        canvas.StartFilterPointer = point =>
+        {
+            var x = (int)Math.Floor(point.X);
+            var y = (int)Math.Floor(point.Y);
+            if (target.Document.Bounds.Contains(x, y) && target.SampleColor(x, y) is { Alpha: > 0 } sampled)
+                picker.Set(sampled);
+            return false;
+        };
+        canvas.SetFilterPicker(true);
+        try { accepted = await ShowPropertiesEditor(foreground ? "Foreground Color" : "Background Color", picker); }
+        finally
+        {
+            canvas.StartFilterPointer = null;
+            canvas.SetFilterPicker(false);
+        }
+        SKColor? picked = accepted && session == target ? picker.Color : null;
         if (picked is not { } color)
         {
             if (editing != null && target.TextEdit == editing) target.RestoreTextColors(original);
