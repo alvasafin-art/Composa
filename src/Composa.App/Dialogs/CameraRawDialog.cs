@@ -522,11 +522,11 @@ internal static class CameraRawDialog
                     Slider("Masking", s => s.Detail.SharpenMasking, 0, 100, (s, v) => s with { Detail = s.Detail with { SharpenMasking = v } }, tip: "Keeps sharpening to the edges")),
                 Section("Noise Reduction",
                     Ui.Column(9,
-                        Rows(
+                        Section("Luminance Noise", 11,
                             Slider("Luminance", s => s.Detail.NoiseLuminance, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminance = v } }),
                             Slider("Detail", s => s.Detail.NoiseLuminanceDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminanceDetail = v } }),
                             Slider("Contrast", s => s.Detail.NoiseLuminanceContrast, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseLuminanceContrast = v } })),
-                        Rows(
+                        Section("Color Noise", 11,
                             Slider("Color", s => s.Detail.NoiseColor, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColor = v } }),
                             Slider("Detail", s => s.Detail.NoiseColorDetail, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColorDetail = v } }),
                             Slider("Smoothness", s => s.Detail.NoiseColorSmoothness, 0, 100, (s, v) => s with { Detail = s.Detail with { NoiseColorSmoothness = v } }))))));
@@ -658,9 +658,11 @@ internal static class CameraRawDialog
 
     private static StackPanel Groups(params Control[] controls) => Ui.Column(14, controls);
 
-    private static StackPanel Section(string title, params Control[] controls)
+    private static StackPanel Section(string title, params Control[] controls) => Section(title, 12, controls);
+
+    private static StackPanel Section(string title, double headingSize, params Control[] controls)
     {
-        var heading = Ui.Label(Locale.T(title), size: 12, weight: FontWeight.SemiBold);
+        var heading = Ui.Label(Locale.T(title), size: headingSize, weight: FontWeight.SemiBold);
         heading.Margin = new Thickness(2, 0, 0, 2);
         var section = Rows(controls);
         section.Children.Insert(0, heading);
