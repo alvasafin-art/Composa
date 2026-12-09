@@ -71,13 +71,13 @@ public static partial class AiDialogs
             SetOpenCl(blur, editorEnabled, openCl.LayerBlur);
             SetOpenCl(stroke, editorEnabled, openCl.LayerStroke);
             SetOpenCl(rgb16, filtersEnabled, openCl.Rgb16Blur);
-            var selectionEnabled = selectionGpu.IsEnabled && settings.UseSelectionGpu;
+            var selectionEnabled = PanoramaSetup.UseOnnxGpu(settings);
             SetDevice(sam, selectionEnabled ? ModelRunner.DeviceFor(models[0]) ?? ModelRunner.DeviceFor(models[1]) : "CPU");
             SetDevice(matte, selectionEnabled ? ModelRunner.DeviceFor(models[2]) : "CPU");
             var local = PanoramaSetup.Runtime(settings);
             SetDevice(scene, MoGeDepth.RequiresGeometryRuntime(settings.DepthModel)
                 ? local.IsAvailable ? LocalGeometryRuntime.DeviceName(local.ComputeDevice) : null
-                : PanoramaSetup.UseOnnxGpu(settings)
+                : selectionEnabled
                     ? ModelRunner.DeviceFor(MoGeDepth.LocalModel, preferGpu: true) : "CPU");
             refreshGeometry();
 

@@ -76,8 +76,29 @@ public sealed class MoGe3SetupTests
         var settings = new Settings { MoGe3Backend = GeometryBackend.Cpu, MarigoldBackend = GeometryBackend.Xpu }.CopyPreferences();
         GeometryBackend[] choices = [GeometryBackend.Cpu, GeometryBackend.Xpu];
         Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.ChooseTorchBackend(settings.MoGe3Backend, choices, true, _ => true));
-        Assert.Equal(GeometryBackend.Xpu, PanoramaSetup.ChooseTorchBackend(settings.MarigoldBackend, choices, false, _ => false));
-        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.ChooseTorchBackend(GeometryBackend.Vulkan, choices, false, _ => true));
+        Assert.Equal(GeometryBackend.Xpu, PanoramaSetup.ChooseTorchBackend(settings.MarigoldBackend, choices, true, _ => false));
+        Assert.Equal(GeometryBackend.Xpu, PanoramaSetup.ChooseTorchBackend(GeometryBackend.Vulkan, choices, true, _ => true));
+    }
+
+    [Fact]
+    public void Turning_off_local_model_acceleration_uses_cpu_with_saved_gpu_engines()
+    {
+        var settings = new Settings
+        {
+            UseSelectionGpu = false,
+            OnnxGeometryBackend = GeometryBackend.OnnxDirectMl,
+            MoGe3Backend = GeometryBackend.Xpu,
+            MarigoldBackend = GeometryBackend.Xpu
+        }.CopyPreferences();
+        GeometryBackend[] choices = [GeometryBackend.Cpu, GeometryBackend.Xpu];
+        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.OnnxBackend(settings));
+        Assert.False(PanoramaSetup.UseOnnxGpu(settings));
+        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.ChooseTorchBackend(
+            settings.MoGe3Backend, choices, settings.UseSelectionGpu, _ => true));
+        Assert.Equal(GeometryBackend.Cpu, PanoramaSetup.ChooseTorchBackend(
+            settings.MarigoldBackend, choices, settings.UseSelectionGpu, _ => true));
+        Assert.Equal(GeometryBackend.Xpu, settings.MoGe3Backend);
+        Assert.Equal(GeometryBackend.Xpu, settings.MarigoldBackend);
     }
 
     [AvaloniaFact]

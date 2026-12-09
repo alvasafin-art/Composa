@@ -223,6 +223,12 @@ public sealed class EditorWelcomeTests
             {
                 master.IsChecked = false;
                 Assert.All(supported, option => Assert.False(option.IsChecked));
+                if (supported.Any(option => option.Name == "UseSelectionGpu"))
+                    Assert.All(engines, engine =>
+                    {
+                        Assert.Equal(Locale.T("CPU"), engine.SelectedItem);
+                        Assert.False(engine.IsEnabled);
+                    });
                 supported[0].IsChecked = true;
                 Assert.True(master.IsChecked);
                 Assert.All(supported.Skip(1), option => Assert.False(option.IsChecked));

@@ -31,7 +31,7 @@ public static partial class AiDialogs
         MoGeVersion DisplayedDepthModel() => MoGeDepth.RequiresGeometryRuntime(settings.DepthModel)
             ? settings.DepthModel : MoGeVersion.MoGe3;
 
-        var onnx = Row("ONNX geometry models", "OnnxGeometryBackend", PanoramaSetup.OnnxBackends,
+        var onnx = Row("ONNX models", "OnnxGeometryBackend", PanoramaSetup.OnnxBackends,
             () => PanoramaSetup.OnnxBackend(draft), backend => draft.OnnxGeometryBackend = backend,
             installed: _ => true);
         var depth = Row("MoGe 3", "MoGe3Backend", () => PanoramaSetup.DepthBackends(draft, DisplayedDepthModel()),
@@ -77,7 +77,7 @@ public static partial class AiDialogs
             light.Update();
             runner.IsVisible = PanoramaSetup.HasVulkan(draft);
             runner.Text = runner.IsVisible ? draft.MoGe3VulkanRunner : "";
-            vulkan.IsEnabled = !busy;
+            vulkan.IsEnabled = !busy && draft.UseSelectionGpu;
         }
         refresh = update = Refresh;
         selectionGpu.IsCheckedChanged += (_, _) => update();
@@ -142,7 +142,7 @@ public static partial class AiDialogs
                 }
                 var backend = selected();
                 combo.SelectedIndex = Array.IndexOf(options, backend);
-                combo.IsEnabled = !busy;
+                combo.IsEnabled = !busy && draft.UseSelectionGpu;
                 install.IsVisible = !installed(backend) && LocalGeometryRuntime.SupportsBackend(PackageFor(backend));
                 install.IsEnabled = !busy;
                 refreshing = false;

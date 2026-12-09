@@ -2632,7 +2632,7 @@ Installing local geometry runtime…	Устанавливаем компонен
 Local geometry uses NVIDIA GPU.	Локальная геометрия использует видеокарту NVIDIA.
 Local geometry uses CPU.	Локальная геометрия использует процессор.
 Model downloaded	Модель скачана
-Use GPU for local selection, matting, and scene depth when available	Использовать видеокарту для выделения, уточнения краёв и расчёта глубины сцены
+Use GPU for local AI models	Использовать видеокарту для локальных моделей ИИ
 Install GPU runtime	Установить компоненты для GPU
 Local geometry uses NVIDIA CUDA.	Локальная геометрия использует NVIDIA CUDA.
 Local geometry uses DirectML.	Локальная геометрия использует DirectML.
@@ -2696,7 +2696,7 @@ Preparing depth mask	Подготовка маски глубины
 Estimating scene geometry	Расчёт геометрии сцены
 Preparing camera view	Подготовка ракурса
 Show mask	Показать маску
-ONNX geometry models	ONNX-модели геометрии
+ONNX models	Модели ONNX
 Local model engines	Движки локальных моделей
 Install runtime	Установить движок
 Use Vulkan runner…	Подключить движок Vulkan…

@@ -14,8 +14,8 @@ internal static class PanoramaSetup
             ? [GeometryBackend.Cpu, GeometryBackend.OnnxGpu] : [GeometryBackend.Cpu];
 
     internal static GeometryBackend OnnxBackend(Settings settings) =>
-        settings.OnnxGeometryBackend is { } backend && OnnxBackends().Contains(backend) ? backend :
         !settings.UseSelectionGpu ? GeometryBackend.Cpu :
+        settings.OnnxGeometryBackend is { } backend && OnnxBackends().Contains(backend) ? backend :
         OperatingSystem.IsWindows() ? (LocalGeometryRuntime.PrefersDirectMl ? GeometryBackend.OnnxDirectMl : GeometryBackend.Cpu) :
         OnnxBackends().Last();
 
@@ -34,10 +34,10 @@ internal static class PanoramaSetup
     internal static GeometryBackend ChooseTorchBackend(GeometryBackend? saved, IReadOnlyList<GeometryBackend> choices,
         bool preferGpu, Func<GeometryBackend, bool> installed)
     {
+        if (!preferGpu) return GeometryBackend.Cpu;
         if (saved is { } selected && choices.Contains(selected)) return selected;
-        return preferGpu ? choices.FirstOrDefault(backend =>
-            backend is GeometryBackend.Cuda or GeometryBackend.Xpu or GeometryBackend.Rocm && installed(backend), GeometryBackend.Cpu)
-            : GeometryBackend.Cpu;
+        return choices.FirstOrDefault(backend =>
+            backend is GeometryBackend.Cuda or GeometryBackend.Xpu or GeometryBackend.Rocm && installed(backend), GeometryBackend.Cpu);
     }
 
     private static bool HasTorch(GeometryBackend backend) =>
