@@ -53,10 +53,11 @@ public class EffectsUiTests
         window.MouseDown(point, MouseButton.Left);
         window.MouseUp(point, MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
-        var dialog = Assert.Single(window.OwnedWindows);
-        Assert.Equal("Stroke", dialog.Title);
-        Screenshots.Save(dialog, "23-stroke-dialog");
-        dialog.Close(false);
+        Assert.Empty(window.OwnedWindows);
+        var editor = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
+        Assert.Equal("Stroke", editor.GetVisualAncestors().OfType<DockGroup>().First().Active.ContextTitle);
+        Screenshots.Save(window, "23-stroke-properties");
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(8, session.Document.Find(layer.Id)!.Effects!.Stroke!.Size);
 

@@ -44,18 +44,17 @@ public sealed class InteractiveFilterUiTests
 
             var (blur, blurEditor) = await OpenFilter(window, FilterKind.GaussianBlur, smart: false);
             Assert.DoesNotContain(blurEditor.GetVisualDescendants().OfType<Image>(), image => image.Name == "FilterLayerPreview");
-            var preview = blurEditor.GetVisualDescendants().OfType<EditorSwitch>().Single(toggle => Equals(toggle.Content, "Preview"));
-            Assert.True(preview.IsChecked);
+            Assert.DoesNotContain(blurEditor.GetVisualDescendants().OfType<CheckBox>(), toggle => Equals(toggle.Content, "Preview"));
+            Assert.Empty(window.OwnedWindows);
             await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
-            SaveFloating(window, (DialogWindow)blurEditor, "filter-panels-gaussian");
-            preview.IsChecked = false;
-            Assert.Equal(source.Bytes, session.ActiveLayer!.Pixels!.Bytes);
-            ((Window)blurEditor).Close(false);
+            Assert.True(Screenshots.Save(window, "filter-panels-gaussian"));
+            Cancel(blurEditor);
             await blur;
+            Assert.Same(source, session.ActiveLayer!.Pixels);
 
-            var (effect, effectEditor) = await OpenDialog(window, "NewEffect", [LayerEffectKind.DropShadow]);
-            SaveFloating(window, effectEditor, "filter-panels-effects");
-            effectEditor.Close(false);
+            var (effect, effectEditor) = await OpenProperties(window, "NewEffect", [LayerEffectKind.DropShadow]);
+            Assert.True(Screenshots.Save(window, "filter-panels-effects"));
+            Cancel(effectEditor);
             await effect;
         }
         finally { Close(window, session); }
@@ -69,11 +68,11 @@ public sealed class InteractiveFilterUiTests
         try
         {
             int steps = session.History.Count;
-            var (operation, editor) = await OpenDialog(window, "NewEffect", [LayerEffectKind.ColorOverlay]);
+            var (operation, editor) = await OpenProperties(window, "NewEffect", [LayerEffectKind.ColorOverlay]);
             var hex = editor.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "EffectColorHex");
             hex.Focus();
             hex.Text = "#abc";
-            editor.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Assert.Equal("AABBCC", hex.Text);
             Assert.Equal(new SKColor(0xAA, 0xBB, 0xCC), session.Composite().GetPixel(20, 20));
             Assert.Equal(steps, session.History.Count);
@@ -81,11 +80,11 @@ public sealed class InteractiveFilterUiTests
             var swatch = editor.GetVisualDescendants().OfType<ColorSwatch>().Single();
             async Task<DialogWindow> OpenColor()
             {
-                var at = swatch.TranslatePoint(new Point(swatch.Bounds.Width / 2, swatch.Bounds.Height / 2), editor)!.Value;
-                editor.MouseDown(at, MouseButton.Left);
-                editor.MouseUp(at, MouseButton.Left);
-                await Await(() => editor.OwnedWindows.OfType<DialogWindow>().Any());
-                return editor.OwnedWindows.OfType<DialogWindow>().Single();
+                var at = swatch.TranslatePoint(new Point(swatch.Bounds.Width / 2, swatch.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseUp(at, MouseButton.Left);
+                await Await(() => window.OwnedWindows.OfType<DialogWindow>().Any());
+                return window.OwnedWindows.OfType<DialogWindow>().Single();
             }
             var canceled = await OpenColor();
             var picker = canceled.GetVisualDescendants().OfType<ColorView>().Single();
@@ -127,7 +126,7 @@ public sealed class InteractiveFilterUiTests
             Assert.NotEqual(initial.Bytes, noisy);
             var (canceled, cancelEditor) = await OpenFilter(window, FilterKind.AddNoise, smart: false);
             SetField(cancelEditor, "Amount", 2);
-            ((DialogWindow)cancelEditor).Close(false);
+            Cancel(cancelEditor);
             await canceled;
             var second = session.AddImageLayer("Second", Pixels.Clone(initial), new SKPoint(90, 60), fit: false);
             var steps = session.History.Count;
@@ -197,7 +196,7 @@ public sealed class InteractiveFilterUiTests
         try
         {
             InvokeFilterMenu(window, "Progressive Blur…");
-            var panel = window.OwnedWindows.OfType<DialogWindow>().Single();
+            var panel = FindDock(window);
             var canvas = window.GetVisualDescendants().OfType<CanvasView>().Single();
             var start = Screen(canvas, window, new(180, 84));
             var end = Screen(canvas, window, new(75, 110));
@@ -207,7 +206,7 @@ public sealed class InteractiveFilterUiTests
             await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
             SetField(panel, "To", 14);
             await Await(() => session.ActiveLayer!.Pixels!.GetPixel(180, 216) != source.GetPixel(180, 216));
-            SaveFloating(window, panel, "filter-parity-progressive-blur");
+            Assert.True(Screenshots.Save(window, "filter-parity-progressive-blur"));
             var steps = session.History.Count;
             Accept(panel);
             await Await(() => session.History.Count == steps + 1);
@@ -340,7 +339,7 @@ public sealed class InteractiveFilterUiTests
         var window = Open(session);
         try
         {
-            var (operation, dialog) = await OpenDialog(window, "SmartFilter", [kind, layer, existing]);
+            var (operation, dialog) = await OpenFilter(window, kind, smart: true, layer, existing);
             SetField(dialog, field, 0);
             Accept(dialog);
             await operation.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
@@ -500,13 +499,11 @@ public sealed class InteractiveFilterUiTests
         return window;
     }
 
-    private static void SaveFloating(Window owner, DialogWindow panel, string name)
+    private static async Task<(Task Task, Control Editor)> OpenProperties(MainWindow window, string method, object?[] args)
     {
-        Assert.True(Screenshots.Save(owner, name + "-window"));
-        Assert.True(Screenshots.Save(panel, name + "-panel"));
-        var canvas = owner.GetVisualDescendants().OfType<CanvasView>().Single();
-        var position = DialogWindow.CenterOnCanvasEdge(owner, canvas, panel.ClientSize);
-        File.WriteAllText(Path.Combine(Screenshots.Folder, name + "-position.txt"), $"{(int)position.X},{(int)position.Y}");
+        var task = (Task)typeof(MainWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args)!;
+        await Await(() => window.GetVisualDescendants().OfType<Grid>().Any(grid => grid.Name == "FilterWorkspace"));
+        return (task, FindDock(window));
     }
 
     private static async Task<(Task Task, DialogWindow Dialog)> OpenDialog(MainWindow window, string method, object?[] args)
@@ -520,15 +517,16 @@ public sealed class InteractiveFilterUiTests
     private static async Task<(Task Task, Control Editor)> OpenFilter(MainWindow window, FilterKind kind, bool smart,
         Layer? layer = null, SmartFilter? existing = null)
     {
-        if (smart || kind != FilterKind.CameraRaw)
+        if (smart && kind == FilterKind.CameraRaw)
         {
-            var (task, dialog) = await OpenDialog(window, smart ? "SmartFilter" : "Filter", smart ? [kind, layer, existing] : [kind]);
+            var (task, dialog) = await OpenDialog(window, "SmartFilter", [kind, layer, existing]);
             return (task, dialog);
         }
-        var result = (Task)typeof(MainWindow).GetMethod("Filter", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [kind])!;
-        await Await(() => window.GetVisualDescendants().OfType<Grid>().Any(grid => grid.Name == "FilterWorkspace"));
-        return (result, FindDock(window));
+        return await OpenProperties(window, smart ? "SmartFilter" : "Filter", smart ? [kind, layer, existing] : [kind]);
     }
+
+    private static void Cancel(Control panel) => panel.GetVisualDescendants().OfType<Button>()
+        .Single(button => Equals(button.Content, "Cancel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static void SetField(Control dialog, string label, double value)
     {

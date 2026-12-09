@@ -17,6 +17,45 @@ namespace Composa.App.Tests;
 public sealed class DockTabsTests
 {
     [AvaloniaFact]
+    public void Properties_names_its_context_and_keeps_a_stable_caption_when_tabbed()
+    {
+        var window = new MainWindow { Width = 1200, Height = 850 };
+        var document = EditorSession.NewCanvas(520, 320, SKColors.White);
+        window.Show();
+        window.AddSession(document);
+        document.AddShape(new(Composa.Model.ShapeKind.Rectangle, (uint)SKColors.Blue, 0), new SKRect(50, 50, 300, 220));
+        try
+        {
+            var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
+            var properties = dock.Section("Properties");
+            var layers = dock.Section("Layers");
+            window.SelectTool(Tool.Move);
+            Assert.Equal(Locale.T("Move"), Caption());
+            window.SelectTool(Tool.Brush);
+            Assert.Equal(Locale.T("Brush"), Caption());
+
+            dock.JoinTabs("Properties", Assert.IsType<DockGroup>(layers.Frame), null);
+            window.UpdateLayout();
+            Assert.Equal(Locale.T("Properties"), Caption());
+            Assert.Equal(Locale.T("Brush"), Heading().Text);
+            Assert.True(Heading().IsEffectivelyVisible);
+            dock.Activate(layers);
+            Assert.Equal(Locale.T("Properties"), Caption());
+            Assert.False(Heading().IsEffectivelyVisible);
+            dock.Activate(properties);
+            Assert.True(Heading().IsEffectivelyVisible);
+            dock.SetVisible(layers, false);
+            Assert.Equal(Locale.T("Brush"), Caption());
+
+            string? Caption() => Assert.IsType<TextBlock>(Assert.IsType<DockGroup>(properties.Frame).Tabs
+                .Single(tab => tab.Section == properties).Tab.Content).Text;
+            TextBlock Heading() => Assert.IsType<DockGroup>(properties.Frame).GetVisualDescendants().OfType<TextBlock>()
+                .Single(label => label.Name == "DockContextHeading");
+        }
+        finally { document.MarkSaved("properties-heading.cmps"); window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Resources_open_separately_join_a_tab_strip_and_keep_the_active_tab_in_saved_layouts()
     {
         var app = Assert.IsType<App>(Application.Current);
@@ -164,7 +203,7 @@ public sealed class DockTabsTests
             Assert.All(tabs, button =>
             {
                 Assert.Equal(default, button.BorderThickness);
-                Assert.Equal(new CornerRadius(5), button.CornerRadius);
+                Assert.Equal(Palette.Capsule, button.CornerRadius);
             });
             var current = Assert.Single(tabs, button => button.Classes.Contains("dock-selected"));
             Assert.Equal("Resources", Assert.IsType<DockSection>(current.Tag).Title);

@@ -14,6 +14,12 @@ internal sealed class DockGroup : UserControl
     private const string SelectedClass = "dock-selected";
     private readonly SideDock dock;
     private readonly Border body = new();
+    private readonly Border standaloneActions = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border tabbedActions = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid contextRow = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+        Margin = new Thickness(12, 0, 12, 0), MinHeight = 30 };
+    private readonly TextBlock contextLabel = Ui.Label("", size: 13, weight: FontWeight.SemiBold);
+    private readonly Button? menu;
     private readonly Dictionary<DockSection, Button> tabs = new();
     private readonly DockSection[] visible;
     public IReadOnlyList<DockSection> Members { get; }
@@ -80,7 +86,10 @@ internal sealed class DockGroup : UserControl
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false
         };
         Header.Children.Add(stripScroll);
+        Grid.SetColumn(standaloneActions, 1);
+        Header.Children.Add(standaloneActions);
         var more = Ui.IconButton(Icons.MoreActions, "Panel Menu", () => { }, 14);
+        menu = more;
         more.Name = "DockPanelMenu";
         more.Width = more.Height = 26;
         more.MinHeight = more.MinWidth = 0;
@@ -91,8 +100,15 @@ internal sealed class DockGroup : UserControl
         more.Click += (_, _) => OpenMenu(more);
         Grid.SetColumn(more, 1);
         Header.Children.Add(more);
-        var frame = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Background = Palette.Panel, Children = { Header } };
-        Grid.SetRow(body, 1); frame.Children.Add(body);
+        contextLabel.Name = "DockContextHeading";
+        contextLabel.VerticalAlignment = VerticalAlignment.Center;
+        contextLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+        contextRow.Children.Add(contextLabel);
+        Grid.SetColumn(tabbedActions, 1);
+        contextRow.Children.Add(tabbedActions);
+        var frame = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Background = Palette.Panel, Children = { Header } };
+        Grid.SetRow(contextRow, 1); frame.Children.Add(contextRow);
+        Grid.SetRow(body, 2); frame.Children.Add(body);
         Content = frame;
         Display(Active);
     }
@@ -115,9 +131,38 @@ internal sealed class DockGroup : UserControl
             AutomationProperties.SetName(tab, Locale.T(caption));
             Locale.Tip(tab, caption);
         }
+        UpdateHeading();
     }
 
-    internal void Release() => body.Child = null;
+    internal void UpdateHeading()
+    {
+        if (menu == null) return;
+        bool standalone = visible.Length == 1;
+        var caption = Active.ContextTitle;
+        if (standalone)
+        {
+            var tab = tabs[Active];
+            var title = (TextBlock)tab.Content!;
+            title.Text = caption ?? Locale.T(Active.Title);
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
+        contextLabel.Text = caption;
+        contextRow.IsVisible = !standalone && !Collapsed && caption != null;
+        standaloneActions.Child = null;
+        tabbedActions.Child = null;
+        menu.IsVisible = !Active.IsEditing;
+        menu.IsEnabled = !Active.IsEditing;
+        foreach (var tab in tabs.Values) tab.Focusable = tab.IsHitTestVisible = !Active.IsEditing;
+        if (Active.ContextActions != null)
+            (standalone ? standaloneActions : tabbedActions).Child = Active.ContextActions;
+    }
+
+    internal void Release()
+    {
+        body.Child = null;
+        standaloneActions.Child = null;
+        tabbedActions.Child = null;
+    }
 
     private void Navigate(DockSection section, KeyEventArgs e)
     {
@@ -251,11 +296,15 @@ internal sealed class DockColumn : UserControl
         fitting = true;
         try
         {
-            int primary = Array.FindIndex(groups, group => !group.Collapsed && !group.IsCompact);
+            int editing = Array.FindIndex(groups, group => group.Active.IsEditing && !group.Collapsed);
+            int primary = editing >= 0 ? editing : Array.FindIndex(groups, group => !group.Collapsed && !group.IsCompact);
             var top = groups[0];
             double height = Math.Max(0, Bounds.Height - (footer?.MinimumHeight ?? 0));
+            double Minimum(DockGroup group) => editing >= 0 && !group.Active.IsEditing && group.ContainsLayers
+                ? Math.Min(group.MinimumHeight, height * .35) : group.MinimumHeight;
+            double Preferred(DockGroup group) => editing >= 0 && group.ContainsLayers ? Minimum(group) : group.PreferredHeight;
             double minimum = groups.Select((group, i) => group == footer ? 0 : group.Collapsed ? group.Header.Height :
-                i == primary ? group.MinimumHeight : group.PreferredHeight).Sum() + splitters.Length * 5;
+                i == primary ? Minimum(group) : Preferred(group)).Sum() + splitters.Length * 5;
             bool pinned = primary == 0 && top.ContainsLayers && height > 0 && minimum > height;
             if (pinned && top.Parent == grid)
             {
@@ -276,11 +325,11 @@ internal sealed class DockColumn : UserControl
                 if (group == footer) { row.Height = new GridLength(0); continue; }
                 if (i > 0) splitters[i - 1].IsEnabled = !group.Collapsed && !groups[i - 1].Collapsed &&
                     !group.IsCompact && !groups[i - 1].IsCompact && !(pinned && i == 1);
-                row.MinHeight = group.Collapsed || pinned && i == 0 ? 0 : group.MinimumHeight;
+                row.MinHeight = group.Collapsed || pinned && i == 0 ? 0 : Minimum(group);
                 row.Height = (pinned && i == 0) ? new GridLength(0)
                     : group.Collapsed ? GridLength.Auto
                     : i == primary ? GridLength.Star
-                    : new GridLength(group.PreferredHeight);
+                    : new GridLength(Preferred(group));
             }
             grid.Height = pinned ? minimum - top.MinimumHeight : Math.Max(height, minimum);
         }

@@ -666,7 +666,8 @@ public sealed partial class MainWindow
             more.Items.Add(item);
         }
         var preview = new MockupArtworkPreview { Name = "MockupArtworkPreview" };
-        body.Children.AddRange([SceneHeading("Smart Mockup panel", before, reset), preview, outline, choose, message, progress,
+        SetPropertiesHeading("Smart Mockup", Ui.Row(4, before, reset));
+        body.Children.AddRange([preview, outline, choose, message, progress,
             size, angle, opacity, light, texture,
             ChoiceRow("Color", Ui.Segments(originalColor, foregroundColor)), ChoiceRow("Shape", modes),
             ChoiceRow("Sizing", Ui.Segments(fixedScreen, distanceScaled)),

@@ -649,7 +649,8 @@ public sealed partial class MainWindow
             else UpdateCameraOverlay(camera);
             QueueCameraFrame(camera);
         });
-        body.Children.AddRange([SceneHeading("Viewpoint", before, reset, analysis), SceneSection("Camera mode"), Ui.Segments(rotate, move), status, progress]);
+        SetPropertiesHeading("Viewpoint", Ui.Row(4, before, reset, analysis));
+        body.Children.AddRange([SceneSection("Camera mode"), Ui.Segments(rotate, move), status, progress]);
 
         var translations = new StackPanel { Spacing = 3, Margin = new Thickness(0, 6, 0, 0) };
         AddSlider(translations, "Left / right", "CameraX", -45, 45, p => p.X * 100, (p, n) => p with { X = n / 100 }, unit: "%");

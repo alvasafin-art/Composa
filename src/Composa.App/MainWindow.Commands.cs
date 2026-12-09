@@ -305,7 +305,8 @@ public sealed partial class MainWindow
             viewToggles.Add((item, get));
             return item;
         }
-        canvasOnlyItem = Item("Canvas Only", () => SetCanvasOnly(!settings.CanvasOnly), Key.F6, needsDocument: false, viewOnly: true);
+        canvasOnlyItem = Item("Canvas Only", () => SetCanvasOnly(!settings.CanvasOnly), Key.F6, needsDocument: false,
+            enabled: () => !editingFilterProperties, viewOnly: true);
         canvasOnlyItem.ToggleType = MenuItemToggleType.CheckBox; canvasOnlyItem.IsChecked = settings.CanvasOnly;
         Top("_View",
             Item("Find Command…", () => _ = FindCommand(), Key.P, ctrl | shift, needsDocument: false, viewOnly: true),
@@ -362,7 +363,8 @@ public sealed partial class MainWindow
 
         MenuItem PanelToggle(string title)
         {
-            var item = Item(title, () => { dock.SetVisible(dock.Section(title), !dock.Section(title).State.Visible); if (title == "Properties") RebuildOptions(); }, needsDocument: false, viewOnly: true);
+            var item = Item(title, () => { dock.SetVisible(dock.Section(title), !dock.Section(title).State.Visible); if (title == "Properties") RebuildOptions(); },
+                needsDocument: false, enabled: () => !editingFilterProperties, viewOnly: true);
             item.ToggleType = MenuItemToggleType.CheckBox;
             panelToggles.Add((item, title));
             return item;
@@ -373,7 +375,7 @@ public sealed partial class MainWindow
         {
             dock.SetTabbed(!dock.Tabbed);
             settings.TabbedPanels = dock.Tabbed; settings.Save();
-        }, needsDocument: false, viewOnly: true);
+        }, needsDocument: false, enabled: () => !editingFilterProperties, viewOnly: true);
         tabbedPanelItem.ToggleType = MenuItemToggleType.CheckBox;
         Top("_Window", PanelToggle("Layers"), PanelToggle("Document Info"), PanelToggle("Resources"), PanelToggle("Properties"), PanelToggle("Navigator"), PanelToggle("Channels"), PanelToggle("AI Generation"), PanelToggle("History"), Line(), tabbedPanelItem,
             Item("Workspaces…", () => _ = new WorkspacesWindow(settings, CaptureWorkspace, ApplyWorkspace).ShowDialog(this), needsDocument: false, viewOnly: true));
@@ -1368,11 +1370,6 @@ public sealed partial class MainWindow
             try { return await queue.Render(value, publishInFlight); }
             catch (Exception error) { if (ReferenceEquals(session, target) && target.IsPreviewing) ShowProblem(error.Message); return false; }
         }
-        void ShowOriginal()
-        {
-            queue.Reset();
-            target.RestorePreviewSource();
-        }
         try
         {
             FilterSettings? result;
@@ -1383,11 +1380,11 @@ public sealed partial class MainWindow
             }
             else if (kind == FilterKind.ProgressiveBlur)
             {
-                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate, ShowOriginal);
+                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate);
             }
             else if (kind == FilterKind.RgbSplit)
             {
-                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate, ShowOriginal);
+                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate);
             }
             else if (kind == FilterKind.CameraRaw)
             {
@@ -1413,7 +1410,7 @@ public sealed partial class MainWindow
             {
                 var initial = FilterSettings.Defaults(kind, seed);
                 result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value, publishInFlight: true); },
-                    target.PreviewOriginal, queue.Invalidate, target.FilterForPreview, showFloating: ShowFloatingFilter, showOriginal: ShowOriginal);
+                    changing: queue.Invalidate, showProperties: (title, body) => ShowPropertiesEditor(title, body));
             }
             if (result == null || result.IsIdentity) { queue.Invalidate(); target.CancelPreview(); return; }
             var enabled = IsEnabled;
@@ -1476,7 +1473,7 @@ public sealed partial class MainWindow
         if (target.ActiveLayer is not { Pixels: not null } layer) { ShowProblem("Select a layer with pixels to add an effect to."); return; }
         if (layer.Effects?.Contains(kind) == true) { await EditEffect(layer, kind); return; }
         if (!target.AddEffect(layer, kind, commit: false)) return;
-        if (await EffectsDialog.Edit(this, target, layer, kind, ShowFloatingFilter)) target.Commit();
+        if (await EffectsDialog.Edit(this, target, layer, kind, (title, body) => ShowPropertiesEditor(title, body))) target.Commit();
         else { target.Cancel(); target.SelectedEffect = null; }
         target.NotifyLayersChanged();
     }
@@ -1489,7 +1486,7 @@ public sealed partial class MainWindow
         var original = layer.Effects;
         target.SelectedEffect = (layer.Id, kind);
         target.Begin("Edit " + LayerEffects.DisplayName(kind));
-        if (await EffectsDialog.Edit(this, target, layer, kind, ShowFloatingFilter) && layer.Effects != original) target.Commit();
+        if (await EffectsDialog.Edit(this, target, layer, kind, (title, body) => ShowPropertiesEditor(title, body)) && layer.Effects != original) target.Commit();
         else target.Cancel();
         target.NotifyLayersChanged();
     }

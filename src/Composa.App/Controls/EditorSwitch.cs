@@ -90,10 +90,11 @@ internal sealed class EditorSwitch : CheckBox
     {
         if (track is not { } rail || thumb is not { } dot) return;
         var on = IsChecked == true;
-        rail.Background = on ? Palette.Active : Palette.Edge;
+        bool active = on && IsEffectivelyEnabled;
+        rail.Background = active ? Palette.Active : Palette.Edge;
         rail.BorderBrush = IsFocused ? Palette.Foreground : Brushes.Transparent;
         if (layout != null) layout.Opacity = IsEffectivelyEnabled ? 1 : .48;
-        dot.Background = on ? Palette.OnActive : Palette.Secondary;
+        dot.Background = active ? Palette.OnActive : Palette.Secondary;
         dot.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         if (stateLabel != null) stateLabel.Text = Locale.T(on ? "On" : "Off");
     }

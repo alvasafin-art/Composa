@@ -90,7 +90,7 @@ public class LiquifyUiTests
         try
         {
             var task = Invoke(window); var dialog = OpenDock(window); await Preview(dialog);
-            var original = dialog.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Content as string == "Show original"); original.IsChecked = true;
+            var original = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(c => c.Name == "LiquifyOriginal"); original.IsChecked = true;
             Drag(dialog, new(160, 150), new(190, 150)); Assert.False(dialog.Field.HasDeformation); original.IsChecked = false;
             for (var i = 0; i < 5; i++) Drag(dialog, new(160 + i * 4, 150), new(180 + i * 4, 150));
             Assert.True(dialog.Field.HasDeformation); dialog.Button("Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Finish(task);
@@ -160,7 +160,7 @@ public class LiquifyUiTests
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         var panel = window.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "FilterWorkspace");
-        return new(window, panel, Assert.IsType<LiquifyDialog>(window.ActiveLiquify),
+        return new(window, panel.GetVisualAncestors().OfType<DockGroup>().First(), Assert.IsType<LiquifyDialog>(window.ActiveLiquify),
             window.GetVisualDescendants().OfType<CanvasView>().Single());
     }
 

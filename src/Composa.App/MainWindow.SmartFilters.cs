@@ -20,12 +20,11 @@ public sealed partial class MainWindow
         }
         var rows = new StackPanel { Spacing = 12 };
         rows.Children.Add(Ui.Label(FilterSettings.DisplayName(filter.Settings.Kind), Palette.Secondary));
-        rows.Children.Add(Ui.Combo(BlendModeExtensions.Groups.SelectMany(g => g).Where(b => b != BlendMode.PassThrough).ToArray(), filter.Blend, b => b.DisplayName(), b => { edited = edited with { Blend = b }; Preview(); }, 330));
+        rows.Children.Add(PanelParameter.Labeled("Blend Mode", Ui.Combo(BlendModeExtensions.Groups.SelectMany(g => g).Where(b => b != BlendMode.PassThrough).ToArray(), filter.Blend, b => b.DisplayName(), b => { edited = edited with { Blend = b }; Preview(); }, double.NaN)));
         rows.Children.Add(PanelParameter.Create("Opacity", filter.Opacity * 100, 0, 100, v => { edited = edited with { Opacity = v / 100 }; Preview(); }, unit: "%", reset: 100));
         try
         {
-            var dialog = new DialogWindow("Smart Filter Blending", rows);
-            if (await dialog.Ask(this) && edited != filter) { Preview(); target.Commit(); }
+            if (await ShowPropertiesEditor("Smart Filter Blending", rows) && edited != filter) { Preview(); target.Commit(); }
             else target.Cancel();
         }
         catch { target.Cancel(); throw; }
@@ -50,9 +49,9 @@ public sealed partial class MainWindow
             var filters = existing == null ? old.Append(new SmartFilter(id, settings)).ToArray() : old.Select(f => f.Id == id ? f with { Settings = settings } : f).ToArray();
             return target.PreviewSmartFiltersAsync(layer, filters, current);
         }, () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
-        async Task<bool> Preview(FilterSettings settings)
+        async Task<bool> Preview(FilterSettings settings, bool publishInFlight = false)
         {
-            try { return await queue.Render(settings); }
+            try { return await queue.Render(settings, publishInFlight); }
             catch (Exception error) { if (ReferenceEquals(session, target) && target.IsInteracting) ShowProblem(error.Message); return false; }
         }
         try
@@ -77,8 +76,8 @@ public sealed partial class MainWindow
             else
             {
                 BeginEdit();
-                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value); },
-                    layer.FilterSource ?? layer.Pixels, queue.Invalidate, allowNeutralNoise: existing != null);
+                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value, publishInFlight: true); },
+                    changing: queue.Invalidate, allowNeutralNoise: existing != null, showProperties: (title, body) => ShowPropertiesEditor(title, body));
             }
             if (result == null || existing == null && result.IsIdentity) { queue.Invalidate(); target.Cancel(); }
             else

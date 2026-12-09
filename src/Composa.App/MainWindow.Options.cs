@@ -40,6 +40,7 @@ public sealed partial class MainWindow
     /// <summary>Rebuilds the bar under the tabs with the current tool's settings.</summary>
     private void RebuildOptions(bool updateLayout = true)
     {
+        if (editingFilterProperties) return;
         syncMockupProperties = null;
         syncDepthProperties = null;
         syncHarmonize = null;
@@ -79,7 +80,7 @@ public sealed partial class MainWindow
             _ => 0
         };
         dock.SetExtraHeight(propertiesPanel, Math.Max(0, inspectorHeight - propertiesPanel.State.Height));
-        if (session == null) { toolOptionsHost.Child = null; return; }
+        if (session == null) { toolOptionsHost.Child = null; SetPropertiesHeading("Canvas"); return; }
         var s = session;
         StackPanel? inspector = null;
         StackPanel? appearance = null;

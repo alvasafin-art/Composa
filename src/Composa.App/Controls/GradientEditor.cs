@@ -25,7 +25,7 @@ public sealed class GradientEditor : StackPanel
     private readonly List<NumericUpDown> colorOpacities = [];
     private readonly List<NumericUpDown> opacityValues = [];
     private const int StopLimit = 64;
-    private const string ColorColumns = "68,90,*,26", OpacityColumns = "68,*,26";
+    private const string ColorColumns = "62,84,*,26", OpacityColumns = "62,*,26";
     private int movingStop = -1;
     private bool moveOpacity, syncingOpacity;
     public GradientEditor(Window owner, GradientRamp ramp, Action<GradientRamp> changed, Window? profileOwner = null,
@@ -171,7 +171,9 @@ public sealed class GradientEditor : StackPanel
             Set(ramp with { Colors = [..ramp.Colors, new(.5, color)] });
             Build();
         }));
-        Children.Add(PaintLayout.Columns(ColorColumns, 8, Caption("Position"), Caption("Color"), Caption("Opacity")));
+        var columnTitles = PaintLayout.Columns(ColorColumns, 6, Caption("Position"), Caption("Color"), Caption("Opacity"));
+        Grid.SetColumnSpan(columnTitles.Children[2], 2);
+        Children.Add(columnTitles);
         for (var index = 0; index < ramp.Colors.Length; index++)
         {
             var at = index; var stop = ramp.Colors[at];
@@ -190,7 +192,7 @@ public sealed class GradientEditor : StackPanel
             }, out _);
             var opacity = Percent("Opacity at this stop", normalized.OpacityAt(stop.Position), v => UpdateOpacityAtColor(at, v), out var opacityField);
             colorOpacities.Add(opacityField);
-            Children.Add(PaintLayout.Columns(ColorColumns, 8, position, color, opacity, RemoveStop(ramp.Colors.Length > 2,
+            Children.Add(PaintLayout.Columns(ColorColumns, 6, position, color, opacity, RemoveStop(ramp.Colors.Length > 2,
                 () => { Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() }); Build(); })));
         }
         BuildOpacityStops();

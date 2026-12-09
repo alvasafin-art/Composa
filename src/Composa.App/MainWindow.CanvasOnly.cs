@@ -10,10 +10,11 @@ public sealed partial class MainWindow
         var host = new Border { Child = child, IsVisible = !settings.CanvasOnly };
         canvasChrome.Add(host); return host;
     }
-    internal void SetCanvasOnly(bool enabled)
+    internal void SetCanvasOnly(bool enabled, bool persist = true)
     {
         if (settings.CanvasOnly == enabled) return;
-        settings.CanvasOnly = enabled; settings.Save();
+        settings.CanvasOnly = enabled;
+        if (persist) settings.Save();
         foreach (var host in canvasChrome) host.IsVisible = !enabled;
         aiFloatingLayer.IsVisible = !enabled;
         RefreshAiUi();

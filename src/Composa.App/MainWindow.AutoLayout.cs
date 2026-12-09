@@ -100,7 +100,6 @@ public sealed partial class MainWindow
     {
         if (optionsLayoutInspector == LayoutInspector.Preview && layoutProposal is { } pending)
         {
-            body.Children.Add(CanvasLayoutEditor.Heading("Auto Layout Preview"));
             var proposal = pending.Proposal;
             var flow = proposal.Settings.Direction == LayoutDirection.Row ? Locale.T("Row") : Locale.T("Column");
             var details = Ui.Label($"{flow}  ·  {proposal.Settings.Gap:0.##} px", Palette.Secondary);

@@ -362,7 +362,6 @@ public sealed partial class MainWindow
             controls.Add((field, read));
             body.Children.Add(field);
         }
-        body.Children.Add(Ui.Label(Locale.T("3D Model"), weight: FontWeight.SemiBold));
         var asset = state.Draft.Asset;
         body.Children.Add(Ui.Label(string.Format(Locale.T("{0:N0} triangles · {1} materials · {2} textures"),
             asset.Triangles, asset.Materials, asset.Textures), Palette.Secondary, 11));

@@ -25,7 +25,8 @@ public sealed partial class MainWindow
             ActiveLiquify = dialog;
             try
             {
-                accepted = await dialog.ShowOnCanvas(canvas, mapping, controls => ShowFilterWorkspace("Liquify", controls), pixels =>
+                accepted = await dialog.ShowOnCanvas(canvas, mapping,
+                    controls => ShowPropertiesEditor("Liquify", controls, dialog.HeaderActions, scrollContent: false), pixels =>
                 {
                     if (ReferenceEquals(session, target) && target.IsPreviewing) target.PreviewComputedFill(pixels);
                 });

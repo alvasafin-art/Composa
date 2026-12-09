@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -23,7 +25,8 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     private LiquifyField? renderedField;
     private SKBitmap? draftPixels;
     private readonly MaskRefineView view;
-    private readonly TextBlock status = new() { Name = "LiquifyStatus", Text = Locale.T("Preparing preview…"), Foreground = Palette.Secondary };
+    private readonly TextBlock status = new() { Name = "LiquifyStatus", Text = Locale.T("Preparing preview…"),
+        Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(45) };
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim renderGate = new(1);
@@ -31,9 +34,10 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     private CancellationTokenSource? previewCancellation;
     private bool renderingNative;
     private readonly Control body;
+    private readonly StackPanel controls;
     private readonly ScrollViewer sidebar;
     private readonly CheckBox fullResolution;
-    private readonly Button undo, redo;
+    private readonly Button undo, redo, reset;
     private LiquifyTool tool;
     private double strength = .5, hardness = .5;
     private bool showFreeze = true, showOriginal, fullPreview, closed, finalizing;
@@ -45,6 +49,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     public SKBitmap? Result { get; private set; }
     internal MaskRefineView View => view;
     internal LiquifyField Field => current;
+    internal Control HeaderActions { get; }
     internal bool IsRendering => tasks.Count > 0 || timer.IsEnabled;
 
     // Both inputs are borrowed immutable planes. The caller retains them until DisposeAsync has joined all work.
@@ -54,25 +59,44 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         current = new(source.Width, source.Height); history = new(current);
         view = new(source.Width, source.Height) { Name = "LiquifyPreview", Focusable = true, MinHeight = 250, BrushSize = 150,
             ShowStrokeOverlay = false, Cursor = new Cursor(StandardCursorType.Cross) };
-        undo = Ui.TextButton("Undo stroke", () => { if (BusyStroke) return; history.Undo(); current = history.Current; Changed(); }); undo.Name = "LiquifyUndo";
-        redo = Ui.TextButton("Redo stroke", () => { if (BusyStroke) return; history.Redo(); current = history.Current; Changed(); }); redo.Name = "LiquifyRedo";
+        Button ActionButton(Icons.Icon icon, string label, string name, Action action)
+        {
+            var button = Ui.IconButton(icon, label, action, 16);
+            button.Name = name;
+            button.Width = button.Height = PanelParameter.ControlHeight;
+            button.MinWidth = button.MinHeight = 0;
+            button.Padding = default;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.VerticalContentAlignment = VerticalAlignment.Center;
+            return button;
+        }
+        undo = ActionButton(Icons.Undo, "Undo stroke", "LiquifyUndo", () => { if (BusyStroke) return; history.Undo(); current = history.Current; Changed(); });
+        redo = ActionButton(Icons.Redo, "Redo stroke", "LiquifyRedo", () => { if (BusyStroke) return; history.Redo(); current = history.Current; Changed(); });
+        reset = ActionButton(Icons.Packed("rotate-left"), "Restore all distortions", "LiquifyReset", () => Change(current.RestoreAll()));
+        var original = new ToggleButton
+        {
+            Name = "LiquifyOriginal", Classes = { "layout-toggle" }, Content = Icons.Create(Icons.Eye, 16),
+            Width = PanelParameter.ControlHeight, Height = PanelParameter.ControlHeight, MinWidth = 0, MinHeight = 0, Padding = default,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(original, Locale.T("Show original"));
+        Locale.Tip(original, "Show original");
+        original.IsCheckedChanged += (_, _) => { showOriginal = original.IsChecked == true; RequestPreview(); };
+        HeaderActions = Ui.Row(3, undo, redo, reset, original);
         var toolMenu = Ui.Combo(Enum.GetValues<LiquifyTool>(), tool, t => t == LiquifyTool.Push ? "Forward Warp" : t.ToString(), t => tool = t, double.NaN); toolMenu.Name = "LiquifyTool";
         fullResolution = Ui.Switch("Full-resolution preview", false, v => { fullPreview = v; RequestPreview(); });
         var brush = Ui.Column(8, PanelParameter.Labeled("Tool", toolMenu),
             PanelParameter.Create("Size", 150, 1, 2000, v => { view.BrushSize = v; view.InvalidateVisual(); }, width: double.NaN, unit: " px", reset: 150),
             PanelParameter.Create("Strength", 50, 1, 100, v => strength = v / 100, width: double.NaN, unit: "%", reset: 50),
             PanelParameter.Create("Hardness", 50, 0, 100, v => hardness = v / 100, width: double.NaN, unit: "%", reset: 50));
-        var strokes = Ui.Column(8, Ui.Row(8, undo, redo),
-            Ui.TextButton("Restore all distortions", () => Change(current.RestoreAll())),
-            Ui.TextButton("Thaw all marks", () => Change(current.ThawAll())));
         var note = Ui.Label(Locale.T(selection == null ? "Freeze protects the current shape." : "The selection protects unselected pixels."), Palette.Secondary);
         note.TextWrapping = TextWrapping.Wrap;
         var previewControls = Ui.Column(8,
             Ui.Switch("Show frozen areas", true, v => { showFreeze = v; RequestPreview(); }),
-            Ui.Switch("Show original", false, v => { showOriginal = v; RequestPreview(); }),
+            Ui.TextButton("Thaw all marks", () => Change(current.ThawAll())),
             Ui.Row(8, Ui.TextButton("Fit", () => (dockFit ?? view.Fit)()), Ui.TextButton("100%", () => { (dockActual ?? view.ActualSize)(); fullResolution.IsChecked = true; })),
             fullResolution, note);
-        var controls = Ui.Column(12, brush, Ui.Separator(false), strokes, Ui.Separator(false), previewControls);
+        controls = Ui.Column(12, HeaderActions, brush, Ui.Separator(false), previewControls);
         var grid = new Grid { ColumnDefinitions = new("*,18,250"), RowDefinitions = new("Auto,*,Auto") };
         var help = Ui.Label(Locale.T("Wheel: zoom · Middle drag: pan · Alt: reconstruct / thaw · Ctrl+Z: undo stroke"), Palette.Secondary);
         Grid.SetColumnSpan(help, 3); grid.Children.Add(help); Grid.SetRow(view, 1); grid.Children.Add(view);
@@ -83,7 +107,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         CanResize = true; SizeToContent = SizeToContent.Manual; Width = 1150; Height = 800; MinWidth = 850; MinHeight = 560;
         view.StrokeStarted += () =>
         {
-            undo.IsEnabled = redo.IsEnabled = false;
+            undo.IsEnabled = redo.IsEnabled = reset.IsEnabled = false;
             if (!fullPreview) return;
             if (renderingNative) previewCancellation?.Cancel();
             RequestPreview();
@@ -103,7 +127,12 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     }
     private bool BusyStroke => closed || finalizing || view.IsPainting || dockPainting;
     private void Change(LiquifyField value) { if (BusyStroke || !history.Push(value)) return; current = value; Changed(); }
-    private void RefreshHistoryButtons() { undo.IsEnabled = !BusyStroke && history.CanUndo; redo.IsEnabled = !BusyStroke && history.CanRedo; }
+    private void RefreshHistoryButtons()
+    {
+        undo.IsEnabled = !BusyStroke && history.CanUndo;
+        redo.IsEnabled = !BusyStroke && history.CanRedo;
+        reset.IsEnabled = !BusyStroke && current.HasDeformation;
+    }
     private void Changed() { RefreshHistoryButtons(); RequestPreview(); }
     private void Paint(SKPoint from, SKPoint to, bool alt)
     {
@@ -117,6 +146,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         Action<SKBitmap> showPixels)
     {
         if (!mapping.TryInvert(out var inverse)) return false;
+        controls.Children.Remove(HeaderActions);
         var grid = (Grid)body;
         grid.Children.Remove(sidebar);
         grid.Children.Remove(status);
@@ -124,7 +154,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         Grid.SetRow(sidebar, 0);
         Grid.SetColumnSpan(status, 1);
         Grid.SetRow(status, 1);
-        var dock = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Margin = new Thickness(8, 0),
+        var dock = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Margin = new Thickness(12, 0),
             Children = { sidebar, status } };
         publishCanvas = showPixels;
         fullResolution.IsVisible = false;

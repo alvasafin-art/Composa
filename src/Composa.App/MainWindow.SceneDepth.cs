@@ -557,10 +557,11 @@ public sealed partial class MainWindow
             workspace.Before = false;
             RepaintDepth(workspace);
         }
-        var undoLight = SceneIcon(new Icons.Icon("M9 8H4v-5 M4 8a8 8 0 1 1-1 8"), "Undo", "SceneLightUndo", () => MoveLightHistory(-1));
-        var redoLight = SceneIcon(new Icons.Icon("M15 8h5v-5 M20 8a8 8 0 1 0 1 8"), "Redo", "SceneLightRedo", () => MoveLightHistory(1));
-        body.Children.AddRange([directional ? SceneHeading(DepthName(kind), before, undoLight, redoLight, analysis)
-            : SceneHeading(DepthName(kind), before, resetEffect, analysis), status, progress]);
+        var undoLight = SceneIcon(Icons.Undo, "Undo", "SceneLightUndo", () => MoveLightHistory(-1));
+        var redoLight = SceneIcon(Icons.Redo, "Redo", "SceneLightRedo", () => MoveLightHistory(1));
+        SetPropertiesHeading(DepthName(kind), directional ? Ui.Row(4, before, undoLight, redoLight, analysis)
+            : Ui.Row(4, before, resetEffect, analysis));
+        body.Children.AddRange([status, progress]);
         Button[] quality = [];
         Button? installDepth = null;
         if (draft.UsesRelativeDepth)

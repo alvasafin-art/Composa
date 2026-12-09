@@ -15,7 +15,6 @@ namespace Composa.App.Dialogs;
 public class DialogWindow : Window
 {
     private readonly Button ok;
-    private bool accepted;
     protected readonly StackPanel Buttons;
     internal StackPanel FooterButtons => Buttons;
 
@@ -60,86 +59,13 @@ public class DialogWindow : Window
     }
 
     internal void SubmitGeneration() { if (ok.IsEnabled) Accept(); }
-    internal void SubmitToolPanel() { if (ok.IsEnabled) Accept(); }
 
     public async Task<bool> Ask(Window owner) => await ShowDialog<bool?>(owner) == true;
-
-    internal void UseToolPanel(double width, double inset, bool modernControls = false)
-    {
-        SetValue(Palette.UpdatedControlsProperty, modernControls);
-        var existing = (StackPanel)Content!;
-        var body = existing.Children[0];
-        existing.Children.Clear();
-        Width = width;
-        SizeToContent = SizeToContent.Height;
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        WindowDecorations = Avalonia.Controls.WindowDecorations.None;
-        var title = new TextBlock
-        {
-            Text = Title, Foreground = modernControls ? Palette.Foreground : Palette.Secondary, FontWeight = FontWeight.SemiBold,
-            HorizontalAlignment = modernControls ? HorizontalAlignment.Left : HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center, Margin = modernControls ? new Thickness(inset, 0) : default
-        };
-        var caption = new Border { Background = Palette.Panel, Height = modernControls ? 36 : 29, Child = title };
-        caption.PointerPressed += (_, e) =>
-        {
-            if (e.GetCurrentPoint(caption).Properties.IsLeftButtonPressed) BeginMoveDrag(e);
-        };
-        var footer = new Grid { ColumnDefinitions = new ColumnDefinitions(modernControls ? "*,Auto,Auto" : "Auto,*,Auto"), ColumnSpacing = modernControls ? 8 : 0 };
-        var cancel = Buttons.Children.OfType<Button>().FirstOrDefault(button => button.IsCancel);
-        Buttons.Children.Clear();
-        if (cancel != null)
-        {
-            Grid.SetColumn(cancel, modernControls ? 1 : 0);
-            footer.Children.Add(cancel);
-        }
-        Grid.SetColumn(ok, 2);
-        footer.Children.Add(ok);
-        var line = Ui.Separator(vertical: false);
-        line.Margin = new Thickness(0);
-        var fields = Ui.Column(12, body, line, footer);
-        fields.Margin = new Thickness(inset, 17, inset, 18);
-        Content = Ui.Column(0, caption, fields);
-    }
-
-    internal static Point CenterOnCanvasEdge(Window owner, Control anchor, Size size)
-    {
-        var edge = anchor.TranslatePoint(new Point(anchor.Bounds.Width, anchor.Bounds.Height / 2), owner)
-            ?? new Point(owner.ClientSize.Width, owner.ClientSize.Height / 2);
-        return edge - new Vector(size.Width / 2, size.Height / 2);
-    }
-
-    internal Task<bool> AskFloating(Window owner, Control anchor, Point? lastOrigin, Action<Point> moved)
-    {
-        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        ShowActivated = true;
-        Opened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            if (!IsVisible) return;
-            var origin = owner.PointToScreen(default);
-            double scale = owner.RenderScaling;
-            var anchored = lastOrigin ?? CenterOnCanvasEdge(owner, anchor, ClientSize);
-            var position = new PixelPoint(origin.X + (int)(anchored.X * scale), origin.Y + (int)(anchored.Y * scale));
-            var viewport = owner.Screens.ScreenFromWindow(owner)?.WorkingArea;
-            if (viewport is { } area)
-            {
-                position = new PixelPoint(
-                    Math.Clamp(position.X, area.X, Math.Max(area.X, area.Right - (int)(ClientSize.Width * scale))),
-                    Math.Clamp(position.Y, area.Y, Math.Max(area.Y, area.Bottom - (int)(ClientSize.Height * scale))));
-            }
-            Position = position;
-            PositionChanged += (_, e) => moved(new Point((e.Point.X - origin.X) / scale, (e.Point.Y - origin.Y) / scale));
-        }, Avalonia.Threading.DispatcherPriority.Loaded);
-        Closed += (_, _) => completion.TrySetResult(accepted);
-        Show(owner);
-        return completion.Task;
-    }
 
     /// <summary>OK and Enter. A panel shown without <see cref="Ask"/> overrides these to act instead of closing with a result.</summary>
     protected virtual void Accept()
     {
         if (ValidateAccept?.Invoke() == false) return;
-        accepted = true;
         Close(true);
     }
     /// <summary>Cancel and Escape.</summary>

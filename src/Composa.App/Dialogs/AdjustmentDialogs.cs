@@ -322,14 +322,13 @@ public static partial class AdjustmentDialogs
     /// <summary>The editor for a Filter menu command.</summary>
     public static async Task<FilterSettings?> EditFilter(Window owner, FilterSettings initial, Action<FilterSettings> changed,
         SKBitmap? original = null, Action? changing = null, Func<FilterSettings, FilterSettings>? draftSettings = null,
-        bool allowNeutralNoise = false, Func<DialogWindow, Task<bool>>? showFloating = null, Action? showOriginal = null)
+        bool allowNeutralNoise = false, Func<string, Control, Task<bool>>? showProperties = null)
     {
         var current = initial;
-        var useDraft = showFloating == null && original != null && initial.Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur;
-        bool previewEnabled = true;
+        var useDraft = showProperties == null && original != null && initial.Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(useDraft ? 180 : 40) };
         timer.Tick += (_, _) => { timer.Stop(); changed(current); };
-        var panel = new StackPanel { Spacing = 8, Width = PanelParameter.Width };
+        var panel = new StackPanel { Spacing = 8, Width = showProperties == null ? PanelParameter.Width : double.NaN };
         FilterDraftPreview? draft = null;
         Avalonia.Media.Imaging.Bitmap? thumbnail = null;
         Image? sample = null;
@@ -348,8 +347,7 @@ public static partial class AdjustmentDialogs
         void Update(FilterSettings value)
         {
             current = value;
-            if (showFloating == null) changing?.Invoke();
-            if (!previewEnabled) return;
+            if (showProperties == null) changing?.Invoke();
             if (draft != null) draft.Request(draftSettings?.Invoke(value) ?? value);
             if (useDraft) timer.Stop();
             if (!timer.IsEnabled) timer.Start();
@@ -367,7 +365,7 @@ public static partial class AdjustmentDialogs
                 break;
             case FilterKind.MotionBlur:
                 var angle = Math.IEEERemainder(initial.Angle, 180);
-                if (showFloating != null) Slider("Angle", angle, -90, 90, v => current with { Angle = v }, unit: "°");
+                if (showProperties != null) Slider("Angle", angle, -90, 90, v => current with { Angle = v }, unit: "°");
                 else panel.Children.Add(Ui.AngleField("Angle", angle, -90, 90, v => Update(current with { Angle = v }), FieldWidth,
                     Controls.AngleDialStyle.Line, angle));
                 Slider("Distance", initial.Radius, 1, 2000, v => current with { Radius = v }, unit: " px", logarithmic: true);
@@ -468,26 +466,23 @@ public static partial class AdjustmentDialogs
                 });
                 break;
         }
-        if (showFloating != null)
+        var title = FilterSettings.DisplayName(initial.Kind);
+        bool accepted;
+        if (showProperties != null)
         {
-            var previewToggle = Ui.Switch("Preview", true, enabled =>
-            {
-                previewEnabled = enabled;
-                timer.Stop();
-                if (enabled) changed(current);
-                else showOriginal?.Invoke();
-            });
-            previewToggle.Margin = new Thickness(0, 5, 0, 0);
-            panel.Children.Add(previewToggle);
+            timer.Start();
+            accepted = await showProperties(title, panel);
         }
-        var dialog = new DialogWindow(FilterSettings.DisplayName(initial.Kind), new ScrollViewer
+        else
         {
-            Content = panel, MaxHeight = Math.Max(180, owner.Bounds.Height - 140),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
-        });
-        dialog.Opened += (_, _) => { if (useDraft) Update(current); else changed(current); };
-        if (showFloating != null) dialog.UseToolPanel(380, 24, modernControls: true);
-        var accepted = await (showFloating == null ? dialog.Ask(owner) : showFloating(dialog));
+            var dialog = new DialogWindow(title, new ScrollViewer
+            {
+                Content = panel, MaxHeight = Math.Max(180, owner.Bounds.Height - 140),
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+            });
+            dialog.Opened += (_, _) => { if (useDraft) Update(current); else changed(current); };
+            accepted = await dialog.Ask(owner);
+        }
         timer.Stop();
         changing?.Invoke();
         if (draft != null) await draft.DisposeAsync();

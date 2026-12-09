@@ -151,7 +151,7 @@ public sealed partial class MainWindow : Window
             new DockSection("Resources", libraryPanel, DefaultResourcePlacement),
             new DockSection("Document Info", documentInfoPanel, new(Height: 26, Order: int.MaxValue, Standalone: true), compactHeight: 26));
         dock.RestoreLayout(settings.Dock, persist: false);
-        dock.LayoutChanged += () => { settings.Dock = dock.CaptureLayout(); settings.Save(); };
+        dock.LayoutChanged += () => { if (!editingFilterProperties) { settings.Dock = dock.CaptureLayout(); settings.Save(); } };
         AddAt(center, Chrome(dock.LeftHost), 1);
         AttachPanelDrag(toolSurface, "Tools", topOnly: true);
         PlaceTools(settings.ToolsPosition);

@@ -17,16 +17,17 @@ public static class EffectsDialog
     /// wraps the call in Begin/Commit (or Cancel), so the whole dialog undoes as one step.
     /// </summary>
     public static async Task<bool> Edit(Window owner, EditorSession session, Layer layer, LayerEffectKind kind,
-        Func<DialogWindow, Task<bool>>? showFloating = null) =>
-        await EditSettings(owner, session.Document.Profile, layer.Effects ?? LayerEffects.Empty, kind, next => session.SetEffects(layer, next), showFloating) != null;
+        Func<string, Control, Task<bool>>? showProperties = null) =>
+        await EditSettings(owner, session.Document.Profile, layer.Effects ?? LayerEffects.Empty, kind, next => session.SetEffects(layer, next), showProperties) != null;
 
     internal static async Task<LayerEffects?> EditSettings(Window owner, RgbProfile profile, LayerEffects effects, LayerEffectKind kind,
-        Action<LayerEffects>? preview = null, Func<DialogWindow, Task<bool>>? showFloating = null)
+        Action<LayerEffects>? preview = null, Func<string, Control, Task<bool>>? showProperties = null)
     {
         if (!effects.Contains(kind)) return null;
         void Set(LayerEffects next) { effects = next; preview?.Invoke(next); }
         var rows = new StackPanel { Spacing = 8 };
-        const double fieldWidth = 304, labelWidth = 114, inset = 20;
+        const double fieldWidth = 304;
+        const double labelWidth = PanelParameter.LabelWidth;
         SliderField Slider(string label, double value, double min, double max, Action<double> changed, double? trackCeiling = null)
         {
             var field = new SliderField(label, value, min, max)
@@ -40,7 +41,7 @@ public static class EffectsDialog
         }
         Control Angle(double value, Action<double> changed)
         {
-            if (showFloating != null) return Slider("Angle", value, -180, 180, changed);
+            if (showProperties != null) return Slider("Angle", value, -180, 180, changed);
             var row = Ui.AngleField("Angle", value, -180, 180, changed, fieldWidth);
             var number = ((StackPanel)row).Children.OfType<SliderField>().Single();
             number.Width = fieldWidth - AngleDial.DefaultSize - 10;
@@ -53,7 +54,7 @@ public static class EffectsDialog
         {
             var caption = PaintLayout.Caption(Locale.T(label));
             caption.Margin = new Thickness(2, 0, 0, 0);
-            return PaintLayout.Columns("106,*", 8, caption, control);
+            return PaintLayout.Columns($"{labelWidth - 8},*", 8, caption, control);
         }
 
         Control Choice(string label, string first, string second, bool secondSelected, Action<bool> changed)
@@ -63,7 +64,7 @@ public static class EffectsDialog
             var right = new RadioButton { GroupName = group, Content = Locale.T(second), IsChecked = secondSelected };
             left.IsCheckedChanged += (_, _) => { if (left.IsChecked == true) changed(false); };
             right.IsCheckedChanged += (_, _) => { if (right.IsChecked == true) changed(true); };
-            return Labeled(label, Ui.Segments(left, right));
+            return Labeled(label, PanelParameter.Segments(left, right));
         }
 
         if (kind != LayerEffectKind.GradientOverlay && effects.ColorOf(kind) is { } initialColor)
@@ -101,6 +102,7 @@ public static class EffectsDialog
                     ramp => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Ramp = ramp } }),
                     reverse: gradient.Reverse, reverseChanged: v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Reverse = v } }))
                 {
+                    Width = showProperties == null ? fieldWidth : double.NaN,
                     Margin = new Thickness(0, 0, 0, 12)
                 });
                 rows.Children.Add(Choice("Style", "Linear", "Radial", gradient.Radial,
@@ -120,13 +122,14 @@ public static class EffectsDialog
                 rows.Children.Add(Slider("Opacity", innerGlow.Opacity * 100, 0, 100, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Opacity = v / 100 } })));
                 break;
         }
+        var title = LayerEffects.DisplayName(kind);
+        if (showProperties != null) return await showProperties(title, rows) ? effects : null;
         var panel = new ScrollViewer
         {
             Width = fieldWidth, MaxHeight = Math.Max(180, owner.Bounds.Height - 140),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = rows
         };
-        var dialog = new DialogWindow(LayerEffects.DisplayName(kind), panel);
-        if (showFloating != null) dialog.UseToolPanel(fieldWidth + 2 * inset, inset, modernControls: true);
-        return await (showFloating == null ? dialog.Ask(owner) : showFloating(dialog)) ? effects : null;
+        var dialog = new DialogWindow(title, panel);
+        return await dialog.Ask(owner) ? effects : null;
     }
 }

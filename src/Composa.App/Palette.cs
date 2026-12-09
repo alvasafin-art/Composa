@@ -97,6 +97,11 @@ public static class Palette
         Set(Hover, "TextControlBackgroundPointerOver", "ComboBoxBackgroundPointerOver", "ButtonBackgroundPointerOver",
             "ToggleButtonBackgroundPointerOver", "ComboBoxItemBackgroundPointerOver", "MenuFlyoutItemBackgroundPointerOver");
         Set(PanelRaised, "TextControlBackgroundFocused", "ExpanderHeaderBackgroundPointerOver", "ExpanderHeaderBackgroundPressed");
+        Set(Brushes.Transparent, "ButtonBackgroundDisabled", "ToggleButtonBackgroundDisabled", "AccentButtonBackgroundDisabled",
+            "ButtonBorderBrushDisabled", "ToggleButtonBorderBrushDisabled", "AccentButtonBorderBrushDisabled",
+            "ComboBoxBackgroundDisabled", "ComboBoxBorderBrushDisabled", "TextControlBackgroundDisabled", "TextControlBorderBrushDisabled");
+        Set(Secondary, "ButtonForegroundDisabled", "ToggleButtonForegroundDisabled", "AccentButtonForegroundDisabled",
+            "ComboBoxForegroundDisabled", "ComboBoxDropDownGlyphForegroundDisabled", "TextControlForegroundDisabled", "MenuItemForegroundDisabled");
         Set(Brushes.Transparent, "TextControlBorderBrush", "ButtonBorderBrush", "ComboBoxBorderBrush", "ComboBoxBackgroundBorderBrushUnfocused",
             "ToggleButtonBorderBrush", "ExpanderHeaderBorderBrush", "ExpanderContentBorderBrush");
         Set(Edge, "TextControlBorderBrushPointerOver", "ComboBoxBorderBrushPointerOver", "ButtonBorderBrushPointerOver",
@@ -215,6 +220,10 @@ public static class Palette
                 new Setter(TemplatedControl.PaddingProperty, new Thickness(6)), new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6))
             }
         });
+        styles.Add(new Style(x => x.Is<Button>().Class(":disabled").Descendant().OfType<Viewbox>())
+        {
+            Setters = { new Setter(Visual.OpacityProperty, 0.48) }
+        });
         styles.Add(new Style(x => x.OfType<Button>().Class("header-action"))
         {
             Setters =
@@ -251,14 +260,6 @@ public static class Palette
         {
             Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, ActiveTab) }
         });
-        styles.Add(new Style(x => x.OfType<Button>().Class("alignment").Class(":disabled").Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
-        {
-            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Brushes.Transparent) }
-        });
-        styles.Add(new Style(x => x.OfType<Button>().Class("alignment").Class(":disabled").Descendant().OfType<Viewbox>())
-        {
-            Setters = { new Setter(Visual.OpacityProperty, 0.48) }
-        });
         styles.Add(new Style(x => x.OfType<Button>().Class("alignment").Class(":disabled").Descendant().OfType<TextBlock>())
         {
             Setters = { new Setter(Visual.OpacityProperty, 0.48) }
@@ -289,14 +290,6 @@ public static class Palette
                 new Setter(Avalonia.Controls.Presenters.ContentPresenter.BorderThicknessProperty, new Thickness(0))
             }
         });
-        styles.Add(new Style(x => x.OfType<ToggleButton>().Class("tool").Class(":disabled").Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
-        {
-            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Brushes.Transparent) }
-        });
-        styles.Add(new Style(x => x.OfType<ToggleButton>().Class("tool").Class(":disabled").Descendant().OfType<Viewbox>())
-        {
-            Setters = { new Setter(Visual.OpacityProperty, 0.48) }
-        });
         styles.Add(new Style(x => x.OfType<ToggleButton>().Class("tool"))
         {
             Setters =
@@ -305,6 +298,16 @@ public static class Palette
                 new Setter(Layoutable.WidthProperty, 36.0), new Setter(Layoutable.HeightProperty, 33.0), new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
                 new Setter(TemplatedControl.CornerRadiusProperty, Capsule),
                 new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center), new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center)
+            }
+        });
+        styles.Add(new Style(x => x.Is<Button>().Not(s => s.Is<CheckBox>()).Class(":disabled")
+            .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Name("PART_ContentPresenter"))
+        {
+            Setters =
+            {
+                new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Brushes.Transparent),
+                new Setter(Avalonia.Controls.Presenters.ContentPresenter.BorderBrushProperty, Brushes.Transparent),
+                new Setter(Avalonia.Controls.Presenters.ContentPresenter.ForegroundProperty, Secondary)
             }
         });
         return styles;
