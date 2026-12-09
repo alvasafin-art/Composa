@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Media;
 using Composa.App.Controls;
 
 namespace Composa.App;
@@ -11,7 +10,7 @@ public sealed partial class MainWindow
 {
     private Control BuildPenModes()
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        var buttons = new List<Button>();
         (PenEditMode Mode, Icons.Icon Icon, string Label, string Tip)[] modes =
         [
             (PenEditMode.Draw, Icons.Pen, "Pen", "Draw or continue a vector path"),
@@ -23,25 +22,42 @@ public sealed partial class MainWindow
         ];
         foreach (var (mode, icon, label, hint) in modes)
         {
-            if (mode == PenEditMode.Move) row.Children.Add(Ui.Separator(true));
-            var image = Icons.Create(icon, 15, Palette.Foreground);
+            var image = Icons.Create(icon, 16);
+            image.VerticalAlignment = VerticalAlignment.Center;
             var text = Ui.Label(Locale.T(label));
-            var button = new Button { Name = "PenMode" + mode, Classes = { "flat" }, Padding = new Thickness(7, 0),
-                Content = Ui.Row(5, image, text), HorizontalContentAlignment = HorizontalAlignment.Center };
+            text.VerticalAlignment = VerticalAlignment.Center;
+            var content = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("16,Auto"), ColumnSpacing = 6,
+                VerticalAlignment = VerticalAlignment.Center, Children = { image, text }
+            };
+            Grid.SetColumn(text, 1);
+            var button = new Button { Name = "PenMode" + mode,
+                Content = content, HorizontalContentAlignment = HorizontalAlignment.Center };
             AutomationProperties.SetName(button, Locale.T(label));
-            var surface = new Border { CornerRadius = new CornerRadius(4), Child = button };
             Locale.Tip(button, hint);
             button.Click += (_, _) => canvas.SwitchPenMode(mode);
             void Refresh()
             {
                 var selected = canvas.PenMode == mode;
-                surface.Background = selected ? Palette.Active : Brushes.Transparent;
-                text.Foreground = selected ? Palette.OnActive : Palette.Foreground;
+                Ui.SelectSegment(button, selected);
+                text.Foreground = selected ? Palette.SegmentText : Palette.Foreground;
+                button.Resources["ComposaForeground"] = text.Foreground;
                 button.IsEnabled = mode is PenEditMode.Cut or PenEditMode.Erase ? canvas.CanCutPenOutline : mode == PenEditMode.Draw || canvas.HasPenOutline;
             }
             Refresh(); refreshOptions += Refresh;
-            row.Children.Add(surface);
+            buttons.Add(button);
         }
-        return new Border { Background = Palette.Window, CornerRadius = new CornerRadius(5), Padding = new Thickness(2), Child = row };
+        var group = Ui.Segments(buttons.ToArray());
+        for (var index = 0; index < buttons.Count; index++)
+        {
+            var button = buttons[index];
+            group.ColumnDefinitions[index].Width = GridLength.Auto;
+            button.ClipToBounds = true;
+            button.Height = 28;
+            var padding = button.Padding;
+            button.Padding = new Thickness(padding.Left + 5, padding.Top, padding.Right + 5, padding.Bottom);
+        }
+        return group;
     }
 }

@@ -39,7 +39,7 @@ public sealed partial class MainWindow
             catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException)
             { await Prompts.Alert(this, "RGB Profile", error.Message); }
         });
-        var flatten = new CheckBox { Content = Locale.T("Flatten image to preserve composite appearance"), IsChecked = true, IsVisible = !assign };
+        var flatten = new Controls.EditorSwitch { Content = Locale.T("Flatten image to preserve composite appearance"), IsChecked = true, IsVisible = !assign };
         var currentLabel = Ui.Label(Locale.T("Current profile:") + " " + current.Name, Palette.Secondary);
         currentLabel.MaxWidth = 390; currentLabel.TextTrimming = TextTrimming.CharacterEllipsis; Locale.Tip(currentLabel, current.Name);
         var rows = Ui.Column(12, currentLabel, Ui.Row(8, combo, load),

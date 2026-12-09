@@ -16,7 +16,7 @@ namespace Composa.App.Tests;
 public class ShapeParameterUiTests
 {
     [AvaloniaFact]
-    public void Brush_controls_wrap_and_keep_the_three_advanced_toggles_in_their_flyout()
+    public void Brush_toolbar_keeps_secondary_sliders_and_toggles_in_the_advanced_flyout()
     {
         var window = new MainWindow { Width = 1750, Height = 850 };
         window.Show();
@@ -33,12 +33,19 @@ public class ShapeParameterUiTests
                 var bar = window.GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Classes.Contains("options"));
                 Assert.Empty(bar.GetVisualDescendants().OfType<CheckBox>());
                 var fields = bar.GetVisualDescendants().OfType<SliderField>().ToArray();
-                Assert.Equal(new[] { "Size", "Hardness", "Flow", "Opacity", "Spacing", "Smoothing" }, fields.Select(f => f.Label));
+                Assert.Equal(new[] { "Size", "Hardness", "Flow", "Opacity" }, fields.Select(f => f.Label));
                 Assert.Equal("Непрозрачность", Avalonia.Automation.AutomationProperties.GetName(fields[3]));
                 var dynamics = bar.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "BrushDynamics");
                 var flyout = Assert.IsType<Avalonia.Controls.Flyout>(dynamics.Flyout);
                 flyout.ShowAt(dynamics);
-                var checks = Assert.IsType<StackPanel>(flyout.Content).Children.OfType<CheckBox>().ToArray();
+                var advanced = Assert.IsType<StackPanel>(flyout.Content);
+                var sliders = advanced.Children.OfType<SliderField>().ToArray();
+                Assert.Equal(new[] { "Spacing", "Smoothing" }, sliders.Select(field => field.Label));
+                sliders[0].Nudge(1);
+                sliders[1].Nudge(1);
+                Assert.Equal(sliders[0].Value / 100, session.Brush.Spacing, 4);
+                Assert.Equal(sliders[1].Value, session.Brush.Smoothing);
+                var checks = advanced.Children.OfType<CheckBox>().ToArray();
                 Assert.Equal(3, checks.Length);
                 Assert.Equal("Размер от нажима", checks[0].Content);
                 checks[0].IsChecked = !session.Brush.PressureSize;

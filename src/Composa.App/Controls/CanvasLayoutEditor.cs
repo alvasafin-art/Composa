@@ -336,7 +336,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
         var suffix = Ui.Label(Locale.T(unit), Palette.Secondary, 10);
         suffix.Margin = new Thickness(0, 0, 7, 0);
         Put(row, suffix, 1);
-        return new Border { Height = 30, CornerRadius = new CornerRadius(5), Background = Palette.Field, Child = row };
+        return new Border { Height = 30, CornerRadius = Palette.Capsule, Background = Palette.Field, Child = row };
     }
     internal static Grid Row(string columns, double gap = 7) => new() { ColumnDefinitions = new ColumnDefinitions(columns), ColumnSpacing = gap };
 

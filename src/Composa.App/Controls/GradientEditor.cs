@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia;
 using Composa.App.Dialogs;
@@ -22,7 +23,9 @@ public sealed class GradientEditor : StackPanel
     public GradientEditor(Window owner, GradientRamp ramp, Action<GradientRamp> changed, Window? profileOwner = null)
     {
         this.owner = owner; this.profileOwner = profileOwner ?? owner; this.ramp = ramp.Normalized(); this.changed = changed;
-        preview = new(Ui.WorkingProfile(profileOwner ?? owner), Ui.DisplayProfile(profileOwner ?? owner)); Spacing = 8;
+        preview = new(Ui.WorkingProfile(profileOwner ?? owner), Ui.DisplayProfile(profileOwner ?? owner)) { Width = double.NaN };
+        Width = 304;
+        Spacing = 7;
         preview.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(preview).Properties.IsLeftButtonPressed) return;
@@ -63,16 +66,45 @@ public sealed class GradientEditor : StackPanel
     private void Build()
     {
         Children.Clear();
-        var preset = GradientRamp.Presets.FirstOrDefault(p => p.Value == ramp).Key ?? "Custom";
-        Children.Add(Ui.Combo(new[] { "Custom" }.Concat(GradientRamp.Presets.Keys).ToArray(), preset, s => s, s => { if (s != "Custom") { Set(GradientRamp.Presets[s]); Build(); } }, 180));
+        const string custom = "Custom gradient";
+        var preset = GradientRamp.Presets.FirstOrDefault(p => p.Value == ramp).Key ?? custom;
+        var presets = Ui.Combo(new[] { custom }.Concat(GradientRamp.Presets.Keys).ToArray(), preset, Locale.T,
+            s => { if (s != custom) { Set(GradientRamp.Presets[s]); Build(); } }, double.NaN);
+        presets.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Children.Add(presets);
         preview.Ramp = ramp.Normalized(); Children.Add(preview);
-        Children.Add(Ui.Label(Locale.T("Color stops · positions in %"), Palette.Secondary));
+        Children.Add(PaintLayout.Caption(Locale.T("Color stops · positions in %")));
+        NumericUpDown Position(double value, Action<double> changed)
+        {
+            var field = Ui.Number(value * 100, 0, 100, v => changed(v / 100), width: double.NaN);
+            field.Padding = new Thickness(9, 0);
+            field.Height = 28;
+            field.VerticalContentAlignment = VerticalAlignment.Center;
+            Locale.Tip(field, "Position");
+            return field;
+        }
+        Button RemoveStop(bool enabled, Action remove)
+        {
+            var button = Ui.IconButton(Icons.Trash, "Remove gradient stop", remove, 14);
+            button.IsEnabled = enabled;
+            button.MinWidth = 0;
+            button.Height = 28;
+            button.Padding = default;
+            return button;
+        }
+        Button AddStop(string label, Action command)
+        {
+            var button = Ui.TextButton(label, command);
+            button.Padding = new Thickness(12, 0);
+            button.MinHeight = 28;
+            return button;
+        }
         for (var index = 0; index < ramp.Colors.Length; index++)
         {
             var at = index; var stop = ramp.Colors[at];
             var sample = new ColorSwatch { Width = 18, Height = 16, CornerRadius = new CornerRadius(3),
                 Background = new SolidColorBrush(new SKColor(stop.Color).ToDisplay(Ui.WorkingProfile(profileOwner), Ui.DisplayProfile(profileOwner))) };
-            var swatch = new Button { Content = Ui.Row(5, sample, Ui.Label(Locale.T("Color"))), MinWidth = 80 };
+            var swatch = new Button { Content = Ui.Row(6, sample, Ui.Label(Locale.T("Color"))), Padding = new Thickness(9, 0), MinHeight = 28 };
             swatch.Click += async (_, _) =>
             {
                 var original = new SKColor(ramp.Colors[at].Color);
@@ -87,19 +119,24 @@ public sealed class GradientEditor : StackPanel
                 var window = TopLevel.GetTopLevel(swatch) as Window ?? owner;
                 Preview(await Prompts.Color(window, "Gradient stop", original, Preview, Ui.WorkingProfile(profileOwner)) ?? original);
             };
-            var position = Ui.Number(stop.Position * 100, 0, 100, v => { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Position = v / 100 }; Set(ramp with { Colors = stops }); }, width: 70);
-            Children.Add(Ui.Row(8, swatch, position, Ui.TextButton("Remove", () => { if (ramp.Colors.Length > 2) { Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() }); Build(); } })));
+            var position = Position(stop.Position, v => { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Colors = stops }); });
+            Children.Add(PaintLayout.Columns("*,62,28", 8, swatch, position, RemoveStop(ramp.Colors.Length > 2,
+                () => { Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() }); Build(); })));
         }
-        Children.Add(Ui.TextButton("Add color stop", () => { if (ramp.Colors.Length < 64) { Set(ramp with { Colors = ramp.Colors.Append(new GradientColorStop(.5, (uint)ramp.Normalized().Sample(.5))).ToArray() }); Build(); } }));
-        Children.Add(Ui.Label(Locale.T("Opacity stops · positions in %"), Palette.Secondary));
+        Children.Add(AddStop("Add color stop", () => { if (ramp.Colors.Length < 64) { Set(ramp with { Colors = ramp.Colors.Append(new GradientColorStop(.5, (uint)ramp.Normalized().Sample(.5))).ToArray() }); Build(); } }));
+        Children.Add(PaintLayout.Caption(Locale.T("Opacity stops · positions in %")));
         for (var index = 0; index < ramp.Opacities.Length; index++)
         {
             var at = index; var stop = ramp.Opacities[at];
-            var value = Ui.SliderField("Opacity", stop.Opacity * 100, 0, 100, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Opacity = v / 100 }; Set(ramp with { Opacities = stops }); }, width: 120);
-            var position = Ui.Number(stop.Position * 100, 0, 100, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Position = v / 100 }; Set(ramp with { Opacities = stops }); }, width: 70);
-            Children.Add(Ui.Row(8, value, position, Ui.TextButton("Remove", () => { if (ramp.Opacities.Length > 2) { Set(ramp with { Opacities = ramp.Opacities.Where((_, i) => i != at).ToArray() }); Build(); } })));
+            var value = Ui.SliderField("Opacity", stop.Opacity * 100, 0, 100, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Opacity = v / 100 }; Set(ramp with { Opacities = stops }); }, width: double.NaN);
+            value.Height = 28;
+            value.AbsoluteTrack = true;
+            value.Unit = "%";
+            var position = Position(stop.Position, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Opacities = stops }); });
+            Children.Add(PaintLayout.Columns("*,62,28", 8, value, position, RemoveStop(ramp.Opacities.Length > 2,
+                () => { Set(ramp with { Opacities = ramp.Opacities.Where((_, i) => i != at).ToArray() }); Build(); })));
         }
-        Children.Add(Ui.TextButton("Add opacity stop", () => { if (ramp.Opacities.Length < 64) { Set(ramp with { Opacities = ramp.Opacities.Append(new GradientOpacityStop(.5, .5)).ToArray() }); Build(); } }));
+        Children.Add(AddStop("Add opacity stop", () => { if (ramp.Opacities.Length < 64) { Set(ramp with { Opacities = ramp.Opacities.Append(new GradientOpacityStop(.5, .5)).ToArray() }); Build(); } }));
     }
     internal sealed class RampPreview : Control
     {

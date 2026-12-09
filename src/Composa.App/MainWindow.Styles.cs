@@ -36,7 +36,8 @@ public sealed partial class MainWindow
         {
             Name = kind == LayerStyleKind.Text ? "SharedTextStylePicker" : "SharedAppearanceStylePicker",
             ItemTemplate = new FuncDataTemplate<StyleChoice>((item, _) => BuildStyleChoice(target, item), supportsRecycling: false),
-            MinWidth = 0
+            MinWidth = 0, Height = 30, Padding = new Thickness(12, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetName(picker, Locale.T(caption));
         var menu = new ContextMenu();
@@ -46,7 +47,7 @@ public sealed partial class MainWindow
         more.Classes.Remove("flat");
         more.Width = more.Height = 30;
         more.MinWidth = more.MinHeight = 0;
-        more.CornerRadius = new CornerRadius(5);
+        more.CornerRadius = Palette.Capsule;
         more.VerticalAlignment = VerticalAlignment.Bottom;
         more.Click += (_, _) =>
         {
@@ -157,6 +158,8 @@ public sealed partial class MainWindow
         var label = Ui.Label(item.Name);
         label.MaxLines = 1;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
+        if (item.Definition == null)
+            return Ui.Row(8, Ui.Label("—", Palette.Secondary), label);
         var sample = new Border
         {
             Width = 30, Height = 18, CornerRadius = new CornerRadius(3), ClipToBounds = true,
@@ -185,7 +188,6 @@ public sealed partial class MainWindow
             sample.BorderThickness = new Thickness(paint is { StrokeEnabled: true, Stroke: not null } ? Math.Clamp(paint.StrokeWidth, 1, 3) : 1);
             sample.Opacity = appearance.Opacity;
         }
-        else sample.Child = Ui.Label("—", Palette.Secondary);
         var row = CanvasLayoutEditor.Row("30,*", 7);
         CanvasLayoutEditor.Put(row, sample, 0);
         CanvasLayoutEditor.Put(row, label, 1);
@@ -362,8 +364,8 @@ public sealed partial class MainWindow
             }
             body.Children.Add(CanvasLayoutEditor.Pair(Brush(false), Brush(true)));
             body.Children.Add(CanvasLayoutEditor.Pair(
-                Ui.Check("Show fill", paint.FillEnabled, value => Paint(draft.Paint! with { FillEnabled = value })),
-                Ui.Check("Show stroke", paint.StrokeEnabled, value => Paint(draft.Paint! with
+                Ui.Switch("Show fill", paint.FillEnabled, value => Paint(draft.Paint! with { FillEnabled = value })),
+                Ui.Switch("Show stroke", paint.StrokeEnabled, value => Paint(draft.Paint! with
                 {
                     StrokeEnabled = value, Stroke = value ? draft.Paint!.Stroke ?? 0xff000000 : draft.Paint!.Stroke
                 }))));

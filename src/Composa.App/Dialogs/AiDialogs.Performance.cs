@@ -14,8 +14,12 @@ public static partial class AiDialogs
     {
         CheckBox[] options = [editorGpu, rasterGpu, selectionGpu];
         var supported = options.Where(option => option.IsEnabled).ToArray();
-        var master = new ToggleSwitch { Name = "UseHardwareAcceleration", IsEnabled = supported.Length > 0,
-            IsChecked = supported.Any(option => option.IsChecked == true) };
+        var master = new ToggleSwitch
+        {
+            Name = "UseHardwareAcceleration", IsEnabled = supported.Length > 0,
+            IsChecked = supported.Any(option => option.IsChecked == true),
+            OnContent = Locale.T("On"), OffContent = Locale.T("Off")
+        };
         Avalonia.Automation.AutomationProperties.SetName(master, Locale.T("Hardware acceleration"));
         var syncing = false;
         master.IsCheckedChanged += (_, _) =>

@@ -50,7 +50,9 @@ public sealed partial class CanvasView
         {
             4 => "Drag left or right to change the count",
             5 => "Drag to adjust the inner radius",
-            >= 0 when session?.ActiveLayer?.Shape?.IsRectangle() == true => "Drag to round corners · Alt changes one corner",
+            >= 0 when session?.ActiveLayer?.Shape is { } shape && shape.IsRectangle() && shape.AreCornersLinked()
+                => "Drag to round corners · Alt changes one corner",
+            >= 0 when session?.ActiveLayer?.Shape?.IsRectangle() == true => "Drag to round one corner",
             >= 0 => "Drag to round corners",
             _ => null
         };
@@ -65,7 +67,7 @@ public sealed partial class CanvasView
         originalShape = style;
         startLocal = inverse.MapPoint(pressDocument);
         shapeParameter = index;
-        separateCorner = alt || style.Corners != null;
+        separateCorner = alt || !style.AreCornersLinked();
         session.Begin("Shape Properties");
         drag = Drag.ShapeParameter;
         return true;
@@ -100,7 +102,9 @@ public sealed partial class CanvasView
                     inward = (horizontal + vertical) / 2;
                 }
                 double radius = Math.Clamp(original.RadiusAt(shapeParameter) + inward / .55, 0, Math.Min(pixels.Width, pixels.Height) / 2d);
-                next = original.IsRectangle() && separateCorner ? original.WithCorner(shapeParameter, radius) : original.WithRadius(radius);
+                next = original.IsRectangle() && separateCorner
+                    ? original.WithCorner(shapeParameter, radius) with { LinkCorners = original.AreCornersLinked() }
+                    : original.WithRadius(radius);
             }
         }
         if (next != layer.Shape) session.ChangeShapeStyle(layer, next, preview: true);

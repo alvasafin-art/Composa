@@ -50,6 +50,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     // Both inputs are borrowed immutable planes. The caller retains them until DisposeAsync has joined all work.
     public LiquifyDialog(SKBitmap source, SKBitmap? selection, RgbProfile displayProfile) : base("Liquify", new Border())
     {
+        SetValue(Palette.UpdatedControlsProperty, false);
         this.source = source; this.selection = selection; this.displayProfile = displayProfile;
         current = new(source.Width, source.Height); history = new(current);
         view = new(source.Width, source.Height) { Name = "LiquifyPreview", Focusable = true, MinHeight = 250, BrushSize = 150,

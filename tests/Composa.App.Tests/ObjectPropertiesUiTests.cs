@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -8,6 +9,7 @@ using Avalonia.VisualTree;
 using Composa.App.Controls;
 using Composa.App.Dialogs;
 using Composa.Editing;
+using Composa.IO;
 using Composa.Model;
 using SkiaSharp;
 
@@ -52,16 +54,15 @@ public class ObjectPropertiesUiTests
         var session = EditorSession.NewCanvas(600, 400, SKColors.White); window.AddSession(session);
         var layer = session.AddShape(new ShapeStyle(ShapeKind.RoundedRectangle, (uint)new SKColor(0xFF, 0x8A, 0x3D), 20), new SKRect(150, 100, 450, 300))!;
         window.SelectTool(Tool.Move); Dispatcher.UIThread.RunJobs();
-        SliderField Field(string label) => window.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label);
+        NumericUpDown Corner() => window.GetVisualDescendants().OfType<NumericUpDown>().Single(f => f.Name == "CornerTopLeft");
         Button Eye(string label) => window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == label+"Visibility");
         Assert.Empty(window.OwnedWindows);
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(20, Field("Corner radius").Value);
-        Assert.Equal(2, Field("Stroke width").Value);
-        Assert.True(Field("Corner radius").TranslatePoint(new Point(Field("Corner radius").Bounds.Width, 0), window)!.Value.X <= window.Bounds.Width);
-        Field("Corner radius").Focus();
-        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
-        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        Assert.Equal(20, Corner().Value);
+        Assert.Equal(2, window.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Stroke width").Value);
+        Assert.True(Corner().TranslatePoint(new Point(Corner().Bounds.Width, 0), window)!.Value.X <= window.Bounds.Width);
+        Corner().Value = 21;
+        Corner().Value = 22;
         Assert.Equal(22, session.ActiveLayer!.Shape!.CornerRadius);
         Click(window, Eye("Stroke")); Assert.NotNull(session.ActiveLayer.Shape.Stroke);
         Screenshots.Save(window, "shape-properties-inline-move");
@@ -70,15 +71,80 @@ public class ObjectPropertiesUiTests
         session.Undo();
         Assert.Equal("Rectangle", session.History.UndoName);
         Assert.Equal(20, session.ActiveLayer!.Shape!.CornerRadius); Assert.Null(session.ActiveLayer.Shape.Stroke);
-        Assert.Equal(20, Field("Corner radius").Value); Assert.Null(session.ActiveLayer.Shape.Stroke);
+        Assert.Equal(20, Corner().Value); Assert.Null(session.ActiveLayer.Shape.Stroke);
         session.Redo(); Assert.Equal(22, session.ActiveLayer!.Shape!.CornerRadius);
         window.SelectTool(Tool.Shape); Dispatcher.UIThread.RunJobs();
-        Assert.Equal(22, Field("Corner radius").Value);
+        Assert.Equal(22, Corner().Value);
         Click(window, Eye("Fill")); Assert.False(session.ActiveLayer.Shape.FillEnabled);
         Screenshots.Save(window, "shape-properties-inline-shape");
         session.SelectLayer(session.Document.Layers[0].Id); Dispatcher.UIThread.RunJobs();
         Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), c => c.Name == "StrokeVisibility");
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Rectangle_corner_link_is_per_layer_and_survives_project_save()
+    {
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        var session = EditorSession.NewCanvas(300, 240, SKColors.White);
+        window.Show();
+        window.AddSession(session);
+        try
+        {
+            var style = new ShapeStyle(ShapeKind.Rectangle, (uint)SKColors.Red, 0);
+            var first = session.AddShape(style, new SKRect(20, 20, 120, 120))!;
+            var second = session.AddShape(style, new SKRect(140, 20, 240, 120))!;
+            session.SelectLayer(first.Id);
+            window.SelectTool(Tool.Move);
+            Dispatcher.UIThread.RunJobs();
+
+            ToggleButton Link() => window.GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Name == "LinkRectangleCorners");
+            NumericUpDown Corner(string name) => window.GetVisualDescendants().OfType<NumericUpDown>().Single(f => f.Name == "Corner" + name);
+            double[] Radii() => Enumerable.Range(0, 4).Select(session.ActiveLayer!.Shape!.RadiusAt).ToArray();
+            void ToggleLink()
+            {
+                var section = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "RectangleCornerRadii");
+                section.BringIntoView();
+                Dispatcher.UIThread.RunJobs();
+                Click(window, Link());
+            }
+            Assert.True(Link().IsChecked);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<SliderField>(), f => f.Label == "Corner radius");
+            Corner("TopRight").Value = 24;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new double[] { 24, 24, 24, 24 }, Radii());
+            Assert.Equal(24, Corner("BottomLeft").Value);
+
+            ToggleLink();
+            Assert.False(Link().IsChecked);
+            Corner("BottomLeft").Value = 12;
+            Assert.Equal(new double[] { 24, 24, 24, 12 }, Radii());
+            session.SelectLayer(second.Id);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Link().IsChecked);
+            session.SelectLayer(first.Id);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(Link().IsChecked);
+
+            using var file = new MemoryStream();
+            ProjectFile.Write(session.Document, file);
+            file.Position = 0;
+            var restored = ProjectFile.Read(file);
+            Assert.False(restored.Find(first.Id)!.Shape!.AreCornersLinked());
+            Assert.True(restored.Find(second.Id)!.Shape!.AreCornersLinked());
+
+            ToggleLink();
+            Assert.True(Link().IsChecked);
+            Assert.Equal(new double[] { 24, 24, 24, 12 }, Radii());
+            Corner("BottomRight").Value = 18;
+            Assert.Equal(new double[] { 18, 18, 18, 18 }, Radii());
+            session.Undo();
+            Assert.True(Link().IsChecked);
+            Assert.Equal(new double[] { 24, 24, 24, 12 }, Radii());
+            session.Undo();
+            Assert.False(Link().IsChecked);
+        }
+        finally { session.MarkSaved("rectangle-link.cmps", session.History.CurrentId); window.Close(); }
     }
 
     [AvaloniaFact]
@@ -188,9 +254,9 @@ public class ObjectPropertiesUiTests
         var dialog = window.OwnedWindows.Last(); Assert.Equal("Gradient Overlay", dialog.Title);
         Assert.Equal(5, dialog.GetVisualDescendants().OfType<SliderField>().Count());
         Assert.Single(dialog.GetVisualDescendants().OfType<AngleDial>());
-        var styles = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Items.OfType<string>().Contains("Radial")); styles.SelectedIndex = 1;
+        Click(dialog, dialog.GetVisualDescendants().OfType<RadioButton>().Single(c => Equals(c.Content, "Radial")));
         Assert.True(layer.Effects!.GradientOverlay!.Radial);
-        Click(dialog, dialog.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Content as string == "Reverse"));
+        Click(dialog, dialog.GetVisualDescendants().OfType<EditorSwitch>().Single(c => c.Content as string == "Reverse"));
         Assert.True(layer.Effects.GradientOverlay.Reverse);
         Screenshots.Save(dialog, "gradient-overlay-dialog");
         dialog.Close(false); Dispatcher.UIThread.RunJobs(); session.Cancel();

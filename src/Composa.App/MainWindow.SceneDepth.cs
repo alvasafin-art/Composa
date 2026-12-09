@@ -571,7 +571,7 @@ public sealed partial class MainWindow
                 draft.SetDetail(detail);
                 _ = AnalyzeSceneDepth(workspace);
             }, "DepthQuality" + detail)).ToArray();
-            body.Children.AddRange([SceneSection("Depth quality"), ScenePair(quality[0], quality[1])]);
+            body.Children.AddRange([SceneSection("Depth quality"), Ui.Segments(quality)]);
             installDepth = SceneButton("Open model settings", async () =>
             {
                 await ShowAiSettings(6);

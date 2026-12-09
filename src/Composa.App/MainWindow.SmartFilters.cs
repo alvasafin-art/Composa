@@ -24,7 +24,9 @@ public sealed partial class MainWindow
         rows.Children.Add(Ui.SliderField("Opacity", filter.Opacity * 100, 0, 100, v => { edited = edited with { Opacity = v / 100 }; Preview(); }, 1, "0", 330, reset: 100));
         try
         {
-            if (await new DialogWindow("Smart Filter Blending", rows).Ask(this) && edited != filter) { Preview(); target.Commit(); }
+            var dialog = new DialogWindow("Smart Filter Blending", rows);
+            dialog.SetValue(Palette.UpdatedControlsProperty, false);
+            if (await dialog.Ask(this) && edited != filter) { Preview(); target.Commit(); }
             else target.Cancel();
         }
         catch { target.Cancel(); throw; }

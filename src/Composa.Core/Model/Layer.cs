@@ -32,6 +32,7 @@ public sealed partial record ShapeStyle(ShapeKind Kind, uint Fill, double Corner
         CornerRadius = double.IsFinite(CornerRadius) ? Math.Clamp(CornerRadius, 0, DocumentLimits.MaxSide) : 0,
         Points = Math.Clamp(Points, 3, 64), InnerRatio = double.IsFinite(InnerRatio) ? Math.Clamp(InnerRatio, .05, .95) : .5,
         Corners = IsRectangle() ? Corners?.Clamped() : null,
+        LinkCorners = IsRectangle() ? LinkCorners : null,
         StrokeWidth = double.IsFinite(StrokeWidth) ? Math.Clamp(StrokeWidth, 0, Kind == ShapeKind.Path ? 5000 : 500) : 2,
         LineWidth = double.IsFinite(LineWidth) ? Math.Clamp(LineWidth, Kind == ShapeKind.Line ? 1 : 0, 5000) : (Kind == ShapeKind.Line ? 1 : 0)
     };

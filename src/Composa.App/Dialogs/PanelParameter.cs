@@ -16,7 +16,7 @@ internal static class PanelParameter
     {
         var field = new SliderField(label, value, min, max, step, format)
         {
-            Width = width, Height = 23, ThinTrack = true, PanelParameter = true, Unit = unit,
+            Width = width, Height = 23, AbsoluteTrack = true, PanelParameter = true, Unit = unit,
             PanelLabelWidth = labelWidth, Track = track, Reset = reset, Logarithmic = logarithmic, TrackCeiling = trackCeiling
         };
         field.Changed += changed;

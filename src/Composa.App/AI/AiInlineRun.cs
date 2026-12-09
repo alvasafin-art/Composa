@@ -18,7 +18,7 @@ internal sealed class AiInlineRun
     private static readonly Icons.Icon Check = new("M5 12l4 4L19 6");
     private const double Width = 100;
     private const double Height = 28;
-    private const double Radius = 6;
+    private const double Radius = Height / 2;
     private const double VariantWidth = 24;
     private const double ColorPeriod = 420;
     private const double ColorTravelTime = 6600;
@@ -188,7 +188,7 @@ internal sealed class AiInlineRun
         face.Clip = more.IsVisible ? SplitFace : StandaloneFace;
         var variants = phase == Phase.Ready;
         more.Flyout = variants ? variantMenu : null;
-        more.Content = Icons.Create(Busy ? Icons.Close : Icons.ChevronDown, 11);
+        more.Content = Busy ? Icons.Create(Icons.Close, 11) : Ui.DropArrow();
         var hint = variants ? "Number of variants" : "Cancel";
         Locale.Tip(more, hint);
         AutomationProperties.SetName(more, Locale.T(hint));

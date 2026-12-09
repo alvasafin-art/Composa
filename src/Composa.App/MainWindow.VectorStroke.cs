@@ -25,16 +25,32 @@ public sealed partial class MainWindow
 
     private sealed class StrokeSample(Geometry shape, Geometry? detail = null, bool mirrored = false, bool guide = false) : Control
     {
+        public bool Selected { get; private set; }
+
+        public void Select(bool selected)
+        {
+            if (Selected == selected) return;
+            Selected = selected;
+            InvalidateVisual();
+        }
+
         public override void Render(DrawingContext context)
         {
             using var transform = context.PushTransform(mirrored ? new Matrix(-1, 0, 0, 1, Bounds.Width, 0) : Matrix.Identity);
-            context.DrawGeometry(Palette.Foreground, null, shape);
-            if (detail != null) context.DrawGeometry(guide ? Palette.Secondary : Palette.Foreground, null, detail);
+            var foreground = Selected ? Palette.SegmentText : Palette.Foreground;
+            context.DrawGeometry(foreground, null, shape);
+            if (detail != null) context.DrawGeometry(guide && !Selected ? Palette.Secondary : foreground, null, detail);
         }
     }
 
     private static Control MarkerPreview(StrokeMarker marker, bool start)
     {
+        var label = MarkerName(marker);
+        var title = Ui.Label(Locale.T(label));
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        Locale.Tip(title, label);
+        if (marker == StrokeMarker.None) return title;
+
         var (length, tip) = marker switch
         {
             StrokeMarker.Arrow => (21, "M16 4 17 3 23 7 17 11 16 10 21 7Z"),
@@ -52,8 +68,6 @@ public sealed partial class MainWindow
         var shaft = Geometry.Parse(FormattableString.Invariant($"M2 6.4H{length}V7.6H2Z"));
         var sample = new StrokeSample(shaft, tip.Length == 0 ? null : Geometry.Parse("F0 " + tip), mirrored: start)
             { Width = 26, Height = 14, VerticalAlignment = VerticalAlignment.Center };
-        var title = Ui.Label(Locale.T(MarkerName(marker)));
-        title.TextTrimming = TextTrimming.CharacterEllipsis;
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 4 };
         row.Children.Add(sample);
         AddAt(row, title, 1);
@@ -76,7 +90,7 @@ public sealed partial class MainWindow
             var box = Ui.Number(value, min, max, v => { if (!update) set(v); }, .5, "0.##", double.NaN);
             box.Height = 27;
             box.MinHeight = 0;
-            box.Padding = new Thickness(5, 0);
+            box.Padding = new Thickness(10, 0);
             box.VerticalContentAlignment = VerticalAlignment.Center;
             AutomationProperties.SetName(box, Locale.T(name));
             return box;
@@ -142,7 +156,7 @@ public sealed partial class MainWindow
 
         ComboBox MarkerControl(string name, bool start)
         {
-            var box = new ComboBox { MinWidth = 0, Height = 28, Padding = new Thickness(6, 0, 2, 0),
+            var box = new ComboBox { MinWidth = 0, Height = 28, Padding = new Thickness(12, 0, 4, 0),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 MaxDropDownHeight = 350, ItemsSource = Enum.GetValues<StrokeMarker>(),
                 ItemTemplate = new FuncDataTemplate<StrokeMarker>((item, _) => MarkerPreview(item, start)) };
@@ -172,7 +186,7 @@ public sealed partial class MainWindow
             ["Miter join", "Round join", "Bevel join"], ["M3 3h15v15h-3.6V6.6H3Z", "M3 3h7a8 8 0 0 1 8 8v7h-3.6v-7a4.4 4.4 0 0 0-4.4-4.4H3Z", "M3 3h9l6 6v9h-3.6v-7.5l-3.9-3.9H3Z"],
             (StrokeJoin join) => ChangeOptions(s => s with { Join = join }));
         var miter = Number("Miter angle", 29, 1, 180, v => ChangeOptions(s => s with { MiterAngle = v }, true));
-        var angle = Field("Miter angle", Ui.Row(4, miter, Ui.Label("°", Palette.Secondary)));
+        var angle = Field("Miter angle (°)", miter);
         if (!line) body.Children.Add(PropertyPair(Field("Stroke joins", joinPanel), angle));
 
         return () =>
@@ -215,12 +229,11 @@ public sealed partial class MainWindow
         bool showCapGuide = false) where T : struct, Enum
     {
         var values = Enum.GetValues<T>();
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 2 };
-        var surfaces = new Border[values.Length];
+        var choices = new Button[values.Length];
         for (int i = 0; i < values.Length; i++)
         {
             T value = values[i];
-            var button = new Button { Name = name + value, Classes = { "flat" }, MinHeight = 0, Padding = default,
+            var button = new Button { Name = name + value,
                 HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
                 Content = showCapGuide
                     ? new StrokeSample(Geometry.Parse(icons[i]), Geometry.Parse("M12.5 1H13.5V4H12.5Z M12.5 12H13.5V15H12.5Z"), guide: true)
@@ -229,11 +242,18 @@ public sealed partial class MainWindow
             AutomationProperties.SetName(button, Locale.T(labels[i]));
             Locale.Tip(button, labels[i]);
             button.Click += (_, _) => set(value);
-            var surface = new Border { CornerRadius = new CornerRadius(3), Child = button };
-            surfaces[i] = surface;
-            AddAt(row, surface, i);
+            choices[i] = button;
         }
-        return (new Border { Background = Palette.Field, CornerRadius = new CornerRadius(4), Padding = new Thickness(2), Height = 27, Child = row },
-            selected => { for (int i = 0; i < values.Length; i++) surfaces[i].Background = values[i].Equals(selected) ? Palette.Selected : Brushes.Transparent; });
+        return (new Border { Child = Ui.Segments(choices) }, selected =>
+        {
+            for (var index = 0; index < values.Length; index++)
+            {
+                var active = values[index].Equals(selected);
+                var choice = choices[index];
+                Ui.SelectSegment(choice, active);
+                if (choice.Content is PathIcon icon) icon.Foreground = active ? Palette.SegmentText : Palette.Foreground;
+                if (choice.Content is StrokeSample sample) sample.Select(active);
+            }
+        });
     }
 }

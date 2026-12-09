@@ -53,7 +53,7 @@ public static partial class AdjustmentDialogs
             ColorLookupAdjustment lookup => ColorLookupEditor(owner, lookup, Update),
             _ => Ui.Label(Locale.T("This adjustment has no settings."), Palette.Secondary)
         };
-        var previewBox = Ui.Check("Preview", true, v => { preview = v; timer.Stop(); timer.Start(); });
+        var previewBox = Ui.Switch("Preview", true, v => { preview = v; timer.Stop(); timer.Start(); });
         var dialog = new DialogWindow(initial.DisplayName, Ui.Column(12, body, previewBox));
         dialog.Opened += (_, _) => changed(current);
         var accepted = await dialog.Ask(owner);
@@ -89,7 +89,7 @@ public static partial class AdjustmentDialogs
     {
         var amount = Ui.SliderField("Amount", noise.Amount, AddNoiseAdjustment.MinAmount, 100, v => update(noise = noise with { Amount = v }), 0.1, "0.0", FieldWidth, reset: new AddNoiseAdjustment().Amount);
         var distribution = Ui.Combo(NoiseDistributions, noise.Gaussian ? "Gaussian" : "Uniform", d => d, d => update(noise = noise with { Gaussian = d == "Gaussian" }), 120);
-        var mono = Ui.Check("Monochromatic", noise.Monochromatic, v => update(noise = noise with { Monochromatic = v }));
+        var mono = Ui.Switch("Monochromatic", noise.Monochromatic, v => update(noise = noise with { Monochromatic = v }));
         return Ui.Column(10, amount, Ui.Row(10, Ui.Label(Locale.T("Distribution"), Palette.Secondary), distribution), mono);
     }
 
@@ -203,7 +203,7 @@ public static partial class AdjustmentDialogs
             }
         }
         var picker = Ui.Combo(Enum.GetValues<HueRange>(), HueRange.Master, r => r.ToString(), r => { range = r; Build(); });
-        var colorize = Ui.Check("Colorize", hue.Colorize, v =>
+        var colorize = Ui.Switch("Colorize", hue.Colorize, v =>
         {
             var master = hue.Shifts[0];
             hue = (hue with { Colorize = v }).WithShift(HueRange.Master, master with { Hue = v ? Math.Max(0, master.Hue) : Math.Min(180, master.Hue) });
@@ -241,7 +241,7 @@ public static partial class AdjustmentDialogs
         tintSaturation = Ui.SliderField("Saturation", bw.TintSaturation, 0, 100, v => update(bw = bw with { TintSaturation = v }), 1, "0", FieldWidth,
             Controls.SliderTracks.Saturation(bw.TintHue), reset: defaults.TintSaturation);
         tintRows.Children.Add(tintSaturation);
-        var tint = Ui.Check("Tint", bw.Tint, v => { tintRows.IsVisible = v; update(bw = bw with { Tint = v }); });
+        var tint = Ui.Switch("Tint", bw.Tint, v => { tintRows.IsVisible = v; update(bw = bw with { Tint = v }); });
         Locale.Tip(tint, "Color the result while keeping its tones, for a sepia or a cyanotype");
         var reset = Ui.TextButton("Reset", () =>
         {
@@ -269,7 +269,7 @@ public static partial class AdjustmentDialogs
                     v => update(balance = balance.WithShift(r, c, v)), 1, "0", FieldWidth, BalanceTracks[channel], reset: 0));
             }
         }
-        var preserve = Ui.Check("Preserve Luminosity", balance.PreserveLuminosity, v => update(balance = balance with { PreserveLuminosity = v }));
+        var preserve = Ui.Switch("Preserve Luminosity", balance.PreserveLuminosity, v => update(balance = balance with { PreserveLuminosity = v }));
         Locale.Tip(preserve, "Put each pixel's brightness back afterwards, so only the color moves");
         preserve.Margin = new Thickness(0, 6, 0, 0);
         panel.Children.Add(preserve);
@@ -314,7 +314,7 @@ public static partial class AdjustmentDialogs
             Paint();
             update(map);
         });
-        var reversed = Ui.Check("Reverse", map.Reversed, v => { map = map with { Reversed = v }; Paint(); update(map); });
+        var reversed = Ui.Switch("Reverse", map.Reversed, v => { map = map with { Reversed = v }; Paint(); update(map); });
         Paint();
         return Ui.Column(10, bar, Ui.Row(8, shadows, highlights, useColors), reversed);
     }
@@ -502,6 +502,7 @@ public static partial class AdjustmentDialogs
         {
             Content = panel, MaxHeight = Math.Max(180, owner.Bounds.Height - 140)
         });
+        dialog.SetValue(Palette.UpdatedControlsProperty, false);
         dialog.Opened += (_, _) => { if (useDraft) Update(current); else changed(current); };
         if (showFloating != null) dialog.UseToolPanel(380, 24);
         var accepted = await (showFloating == null ? dialog.Ask(owner) : showFloating(dialog));

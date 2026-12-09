@@ -33,6 +33,7 @@ public class DialogWindow : Window
         {
             var cancel = Ui.TextButton("Cancel", Reject);
             cancel.Classes.Add("flat");
+            cancel.Classes.Add("dialog-secondary");
             cancel.IsCancel = true;
             Buttons.Children.Add(cancel);
         }
@@ -63,8 +64,9 @@ public class DialogWindow : Window
 
     public async Task<bool> Ask(Window owner) => await ShowDialog<bool?>(owner) == true;
 
-    internal void UseToolPanel(double width, double inset)
+    internal void UseToolPanel(double width, double inset, bool modernControls = false, Control? headerAccessory = null)
     {
+        SetValue(Palette.UpdatedControlsProperty, modernControls);
         var existing = (StackPanel)Content!;
         var body = existing.Children[0];
         existing.Children.Clear();
@@ -72,23 +74,38 @@ public class DialogWindow : Window
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowDecorations = Avalonia.Controls.WindowDecorations.None;
-        var caption = new Border
+        var title = new TextBlock
         {
-            Background = Palette.Panel, Height = 29,
-            Child = new TextBlock
-            {
-                Text = Title, Foreground = Palette.Secondary, FontWeight = FontWeight.SemiBold,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-            }
+            Text = Title, Foreground = modernControls ? Palette.Foreground : Palette.Secondary, FontWeight = FontWeight.SemiBold,
+            HorizontalAlignment = modernControls ? HorizontalAlignment.Left : HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
         };
+        var caption = new Border { Background = Palette.Panel, Height = modernControls ? 36 : 29 };
+        if (modernControls)
+        {
+            var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8, Margin = new Thickness(inset, 0) };
+            heading.Children.Add(title);
+            if (headerAccessory != null)
+            {
+                Grid.SetColumn(headerAccessory, 1);
+                heading.Children.Add(headerAccessory);
+            }
+            caption.Child = heading;
+        }
+        else caption.Child = title;
         caption.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(caption).Properties.IsLeftButtonPressed) BeginMoveDrag(e);
+            if (e.GetCurrentPoint(caption).Properties.IsLeftButtonPressed &&
+                (headerAccessory == null || !new Rect(headerAccessory.Bounds.Size).Contains(e.GetPosition(headerAccessory)))) BeginMoveDrag(e);
         };
-        var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        var footer = new Grid { ColumnDefinitions = new ColumnDefinitions(modernControls ? "*,Auto,Auto" : "Auto,*,Auto"), ColumnSpacing = modernControls ? 8 : 0 };
         var cancel = Buttons.Children.OfType<Button>().FirstOrDefault(button => button.IsCancel);
         Buttons.Children.Clear();
-        if (cancel != null) footer.Children.Add(cancel);
+        if (cancel != null)
+        {
+            Grid.SetColumn(cancel, modernControls ? 1 : 0);
+            footer.Children.Add(cancel);
+        }
         Grid.SetColumn(ok, 2);
         footer.Children.Add(ok);
         var line = Ui.Separator(vertical: false);
@@ -250,7 +267,7 @@ public static partial class CanvasDialogs
         var relative = false;
         var widthBox = Ui.Number(width, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, v => width = (int)v, width: 120);
         var heightBox = Ui.Number(height, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, v => height = (int)v, width: 120);
-        var relativeBox = Ui.Check("Relative", false, v =>
+        var relativeBox = Ui.Switch("Relative", false, v =>
         {
             relative = v;
             widthBox.Value = v ? 0 : currentWidth;
@@ -302,7 +319,7 @@ public static partial class CanvasDialogs
         var body = Ui.Column(12,
             Ui.Label($"Current size: {currentWidth} × {currentHeight} px", Palette.Secondary),
             Form(("Width", Ui.Row(6, widthBox, Ui.Label("px", Palette.Secondary))), ("Height", Ui.Row(6, heightBox, Ui.Label("px", Palette.Secondary))),
-                ("", Ui.Check("Constrain proportions", true, v => constrain = v)), ("Resolution", Ui.Row(6, resolutionBox, Ui.Label("ppi", Palette.Secondary), printSize))));
+                ("", Ui.Switch("Constrain proportions", true, v => constrain = v)), ("Resolution", Ui.Row(6, resolutionBox, Ui.Label("ppi", Palette.Secondary), printSize))));
         if (!await new DialogWindow("Image Size", body).Ask(owner)) return null;
         return (width, height, resolution);
     }

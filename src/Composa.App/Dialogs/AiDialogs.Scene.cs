@@ -17,11 +17,11 @@ public static partial class AiDialogs
                 value => Update(scene with { MatchMode = value }), 300);
             var strength = Ui.SliderField("Strength", scene.Strength * 100, 0, 100, value => Update(scene with { Strength = value / 100 }), 1, "0", 300, reset: 100);
             var reach = Ui.SliderField("Canvas reach", scene.ShadowReach * 100, 10, 200, value => Update(scene with { ShadowReach = value / 100 }), 1, "0", 300, reset: 100);
-            var preserve = Ui.Check("Preserve source detail", scene.PreserveDetails, value => Update(scene with { PreserveDetails = value }));
-            var shadows = Ui.Check("Create a separate shadow layer", scene.AddShadows, value => Update(scene with { AddShadows = value }));
+            var preserve = Ui.Switch("Preserve source detail", scene.PreserveDetails, value => Update(scene with { PreserveDetails = value }));
+            var shadows = Ui.Switch("Create a separate shadow layer", scene.AddShadows, value => Update(scene with { AddShadows = value }));
             var angleValue = scene.LightAngle ?? 135;
             var angle = Ui.AngleField("Light from", angleValue, 0, 360, value => { angleValue = value; Update(scene with { LightAngle = value }); }, 300);
-            var autoAngle = Ui.Check("Automatic light direction", scene.LightAngle == null,
+            var autoAngle = Ui.Switch("Automatic light direction", scene.LightAngle == null,
                 value => Update(scene with { LightAngle = value ? null : angleValue }));
             autoAngle.IsCheckedChanged += (_, _) => angle.IsEnabled = autoAngle.IsChecked != true;
             angle.IsEnabled = scene.LightAngle != null;

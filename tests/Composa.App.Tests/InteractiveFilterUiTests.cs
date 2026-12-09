@@ -70,6 +70,13 @@ public sealed class InteractiveFilterUiTests
         {
             int steps = session.History.Count;
             var (operation, editor) = await OpenDialog(window, "NewEffect", [LayerEffectKind.ColorOverlay]);
+            var hex = editor.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "EffectColorHex");
+            hex.Focus();
+            hex.Text = "#abc";
+            editor.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Assert.Equal("AABBCC", hex.Text);
+            Assert.Equal(new SKColor(0xAA, 0xBB, 0xCC), session.Composite().GetPixel(20, 20));
+            Assert.Equal(steps, session.History.Count);
             var start = session.Composite().GetPixel(20, 20);
             var swatch = editor.GetVisualDescendants().OfType<ColorSwatch>().Single();
             async Task<DialogWindow> OpenColor()

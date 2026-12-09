@@ -23,15 +23,22 @@ public class ProfessionalToolsUiTests
         var p = At(window, canvas, x, y); window.MouseDown(p, MouseButton.Left); window.MouseUp(p, MouseButton.Left); Dispatcher.UIThread.RunJobs();
     }
     [AvaloniaFact]
-    public void Brush_flow_spacing_pressure_and_presets_use_existing_inline_controls()
+    public void Brush_flow_stays_inline_and_spacing_uses_the_advanced_flyout()
     {
         var window = new MainWindow { Width = 1280, Height = 800 }; window.Show(); var session = EditorSession.NewCanvas(300, 200, SKColors.White); window.AddSession(session);
         window.SelectTool(Tool.Brush); Dispatcher.UIThread.RunJobs();
         var fields = window.GetVisualDescendants().OfType<SliderField>().ToArray();
-        var flow = fields.Single(f => f.Label == "Flow"); var spacing = fields.Single(f => f.Label == "Spacing"); var size = fields.Single(f => f.Label == "Size");
+        var flow = fields.Single(f => f.Label == "Flow"); var size = fields.Single(f => f.Label == "Size");
         Assert.Equal(size.TranslatePoint(default, window)!.Value.Y, flow.TranslatePoint(default, window)!.Value.Y);
-        Assert.Equal(size.TranslatePoint(default, window)!.Value.Y, spacing.TranslatePoint(default, window)!.Value.Y);
+        Assert.DoesNotContain(fields, field => field.Label == "Spacing");
         flow.Focus(); window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None); Assert.Equal(.99, session.Brush.Flow, 2);
+        var advanced = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "BrushDynamics");
+        var flyout = Assert.IsType<Flyout>(advanced.Flyout);
+        flyout.ShowAt(advanced);
+        var spacing = Assert.IsType<StackPanel>(flyout.Content).Children.OfType<SliderField>().Single(field => field.Label == "Spacing");
+        spacing.Nudge(1);
+        Assert.Equal(spacing.Value / 100, session.Brush.Spacing, 4);
+        flyout.Hide();
         Screenshots.Save(window, "professional-brush-options"); window.Close();
     }
     [AvaloniaFact]

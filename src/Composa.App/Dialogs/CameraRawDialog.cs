@@ -620,6 +620,7 @@ public static class CameraRawDialog
         {
             Refresh();
             var dock = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Margin = new Thickness(24, 8, 24, 4) };
+            dock.SetValue(Palette.UpdatedControlsProperty, false);
             var scopes = Ui.Column(4, scopeGraph, readout);
             scopes.Margin = new Thickness(0, 0, 0, 4);
             dock.Children.Add(scopes);
@@ -654,6 +655,7 @@ public static class CameraRawDialog
             if (wide) Grid.SetColumn(controls, 2); else Grid.SetRow(controls, 2);
             body.Children.Add(controls);
             var dialog = new DialogWindow("Camera Raw Filter", body);
+            dialog.SetValue(Palette.UpdatedControlsProperty, false);
             dialog.Opened += (_, _) => Refresh();
             accepted = await dialog.Ask(owner);
         }
