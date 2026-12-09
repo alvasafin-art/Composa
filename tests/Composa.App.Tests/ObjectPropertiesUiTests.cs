@@ -252,8 +252,17 @@ public class ObjectPropertiesUiTests
         session.AddEffect(layer, LayerEffectKind.GradientOverlay, commit: false);
         _ = EffectsDialog.Edit(window, session, layer, LayerEffectKind.GradientOverlay); Dispatcher.UIThread.RunJobs();
         var dialog = window.OwnedWindows.Last(); Assert.Equal("Gradient Overlay", dialog.Title);
-        Assert.Equal(5, dialog.GetVisualDescendants().OfType<SliderField>().Count());
+        Assert.Equal(3, dialog.GetVisualDescendants().OfType<SliderField>().Count());
         Assert.Single(dialog.GetVisualDescendants().OfType<AngleDial>());
+        var stops = dialog.GetVisualDescendants().OfType<GradientEditor>().Single();
+        var hex = stops.GetVisualDescendants().OfType<PaintValueField>().First(field => field.Name == "GradientStopHex");
+        hex.Focus(); hex.Text = "862727";
+        dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        Assert.Equal(0xFF862727u, layer.Effects!.GradientOverlay!.Ramp!.Colors[0].Color);
+        var opacity = stops.GetVisualDescendants().OfType<NumericUpDown>()
+            .First(field => Avalonia.Automation.AutomationProperties.GetName(field) == "Opacity");
+        opacity.Value = 43;
+        Assert.Equal(.43, layer.Effects.GradientOverlay.Ramp.Opacities[0].Opacity, 3);
         Click(dialog, dialog.GetVisualDescendants().OfType<RadioButton>().Single(c => Equals(c.Content, "Radial")));
         Assert.True(layer.Effects!.GradientOverlay!.Radial);
         Click(dialog, dialog.GetVisualDescendants().OfType<EditorSwitch>().Single(c => c.Content as string == "Reverse"));

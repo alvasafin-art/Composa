@@ -1,9 +1,10 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia;
-using Composa.App.Dialogs;
 using Composa.Model;
 using Composa.ColorManagement;
 using Composa.Rendering;
@@ -14,7 +15,6 @@ namespace Composa.App.Controls;
 public sealed class GradientEditor : StackPanel
 {
     private GradientRamp ramp;
-    private readonly Window owner;
     private readonly Action<GradientRamp> changed;
     private readonly RampPreview preview;
     private readonly Window profileOwner;
@@ -22,10 +22,14 @@ public sealed class GradientEditor : StackPanel
     private bool moveOpacity;
     public GradientEditor(Window owner, GradientRamp ramp, Action<GradientRamp> changed, Window? profileOwner = null)
     {
-        this.owner = owner; this.profileOwner = profileOwner ?? owner; this.ramp = ramp.Normalized(); this.changed = changed;
+        this.profileOwner = profileOwner ?? owner; this.ramp = ramp.Normalized(); this.changed = changed;
         preview = new(Ui.WorkingProfile(profileOwner ?? owner), Ui.DisplayProfile(profileOwner ?? owner)) { Width = double.NaN };
         Width = 304;
         Spacing = 7;
+        Styles.Add(new Style(x => x.OfType<Button>().Class("gradient-stop-remove").Class(":disabled").Template().OfType<ContentPresenter>())
+        {
+            Setters = { new Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent), new Setter(OpacityProperty, .48) }
+        });
         preview.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(preview).Properties.IsLeftButtonPressed) return;
@@ -74,53 +78,60 @@ public sealed class GradientEditor : StackPanel
         Children.Add(presets);
         preview.Ramp = ramp.Normalized(); Children.Add(preview);
         Children.Add(PaintLayout.Caption(Locale.T("Color stops · positions in %")));
-        NumericUpDown Position(double value, Action<double> changed)
+        Control Percent(string label, double value, Action<double> changed)
         {
-            var field = Ui.Number(value * 100, 0, 100, v => changed(v / 100), width: double.NaN);
-            field.Padding = new Thickness(9, 0);
-            field.Height = 28;
+            var field = Ui.Number(value * 100, 0, 100, v => changed(v / 100), width: 31);
+            field.MinWidth = 0;
+            field.Padding = new Thickness(3, 0);
+            field.BorderThickness = default;
+            field.Background = Brushes.Transparent;
+            field.Height = 24;
             field.VerticalContentAlignment = VerticalAlignment.Center;
-            Locale.Tip(field, "Position");
-            return field;
+            field.TemplateApplied += (_, e) =>
+            {
+                if (e.NameScope.Find("PART_TextBox") is TextBox text) text.TextAlignment = Avalonia.Media.TextAlignment.Right;
+            };
+            Avalonia.Automation.AutomationProperties.SetName(field, Locale.T(label));
+            Locale.Tip(field, label);
+            return Ui.Row(1, field, PaintLayout.Caption("%"));
         }
         Button RemoveStop(bool enabled, Action remove)
         {
             var button = Ui.IconButton(Icons.Trash, "Remove gradient stop", remove, 14);
+            button.Classes.Add("gradient-stop-remove");
             button.IsEnabled = enabled;
+            button.Width = 26;
             button.MinWidth = 0;
             button.Height = 28;
             button.Padding = default;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.VerticalContentAlignment = VerticalAlignment.Center;
             return button;
         }
         Button AddStop(string label, Action command)
         {
             var button = Ui.TextButton(label, command);
+            var caption = Locale.T(label);
+            button.Content = Ui.Label(caption);
+            Avalonia.Automation.AutomationProperties.SetName(button, caption);
             button.Padding = new Thickness(12, 0);
-            button.MinHeight = 28;
+            button.Height = button.MinHeight = 28;
+            button.VerticalContentAlignment = VerticalAlignment.Center;
             return button;
         }
+        const string stopColumns = "*,90,50,26";
         for (var index = 0; index < ramp.Colors.Length; index++)
         {
             var at = index; var stop = ramp.Colors[at];
-            var sample = new ColorSwatch { Width = 18, Height = 16, CornerRadius = new CornerRadius(3),
-                Background = new SolidColorBrush(new SKColor(stop.Color).ToDisplay(Ui.WorkingProfile(profileOwner), Ui.DisplayProfile(profileOwner))) };
-            var swatch = new Button { Content = Ui.Row(6, sample, Ui.Label(Locale.T("Color"))), Padding = new Thickness(9, 0), MinHeight = 28 };
-            swatch.Click += async (_, _) =>
-            {
-                var original = new SKColor(ramp.Colors[at].Color);
-                void Preview(SKColor color)
+            var color = PaintLayout.InlineColor(profileOwner, Ui.WorkingProfile(profileOwner), "GradientStopHex", "Gradient stop", stop.Color,
+                value =>
                 {
-                    if (ramp.Colors[at].Color == (uint)color) return;
                     var stops = ramp.Colors.ToArray();
-                    stops[at] = stops[at] with { Color = (uint)color };
+                    stops[at] = stops[at] with { Color = value };
                     Set(ramp with { Colors = stops });
-                    sample.Background = new SolidColorBrush(color.ToDisplay(Ui.WorkingProfile(profileOwner), Ui.DisplayProfile(profileOwner)));
-                }
-                var window = TopLevel.GetTopLevel(swatch) as Window ?? owner;
-                Preview(await Prompts.Color(window, "Gradient stop", original, Preview, Ui.WorkingProfile(profileOwner)) ?? original);
-            };
-            var position = Position(stop.Position, v => { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Colors = stops }); });
-            Children.Add(PaintLayout.Columns("*,62,28", 8, swatch, position, RemoveStop(ramp.Colors.Length > 2,
+                });
+            var position = Percent("Position", stop.Position, v => { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Colors = stops }); });
+            Children.Add(PaintLayout.Columns(stopColumns, 8, PaintLayout.Caption(Locale.T("Color")), color, position, RemoveStop(ramp.Colors.Length > 2,
                 () => { Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() }); Build(); })));
         }
         Children.Add(AddStop("Add color stop", () => { if (ramp.Colors.Length < 64) { Set(ramp with { Colors = ramp.Colors.Append(new GradientColorStop(.5, (uint)ramp.Normalized().Sample(.5))).ToArray() }); Build(); } }));
@@ -128,12 +139,9 @@ public sealed class GradientEditor : StackPanel
         for (var index = 0; index < ramp.Opacities.Length; index++)
         {
             var at = index; var stop = ramp.Opacities[at];
-            var value = Ui.SliderField("Opacity", stop.Opacity * 100, 0, 100, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Opacity = v / 100 }; Set(ramp with { Opacities = stops }); }, width: double.NaN);
-            value.Height = 28;
-            value.AbsoluteTrack = true;
-            value.Unit = "%";
-            var position = Position(stop.Position, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Opacities = stops }); });
-            Children.Add(PaintLayout.Columns("*,62,28", 8, value, position, RemoveStop(ramp.Opacities.Length > 2,
+            var value = Percent("Opacity", stop.Opacity, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Opacity = v }; Set(ramp with { Opacities = stops }); });
+            var position = Percent("Position", stop.Position, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Opacities = stops }); });
+            Children.Add(PaintLayout.Columns(stopColumns, 8, PaintLayout.Caption(Locale.T("Opacity")), value, position, RemoveStop(ramp.Opacities.Length > 2,
                 () => { Set(ramp with { Opacities = ramp.Opacities.Where((_, i) => i != at).ToArray() }); Build(); })));
         }
         Children.Add(AddStop("Add opacity stop", () => { if (ramp.Opacities.Length < 64) { Set(ramp with { Opacities = ramp.Opacities.Append(new GradientOpacityStop(.5, .5)).ToArray() }); Build(); } }));

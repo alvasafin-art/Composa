@@ -64,7 +64,7 @@ public class DialogWindow : Window
 
     public async Task<bool> Ask(Window owner) => await ShowDialog<bool?>(owner) == true;
 
-    internal void UseToolPanel(double width, double inset, bool modernControls = false, Control? headerAccessory = null)
+    internal void UseToolPanel(double width, double inset, bool modernControls = false)
     {
         SetValue(Palette.UpdatedControlsProperty, modernControls);
         var existing = (StackPanel)Content!;
@@ -78,25 +78,12 @@ public class DialogWindow : Window
         {
             Text = Title, Foreground = modernControls ? Palette.Foreground : Palette.Secondary, FontWeight = FontWeight.SemiBold,
             HorizontalAlignment = modernControls ? HorizontalAlignment.Left : HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center, Margin = modernControls ? new Thickness(inset, 0) : default
         };
-        var caption = new Border { Background = Palette.Panel, Height = modernControls ? 36 : 29 };
-        if (modernControls)
-        {
-            var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8, Margin = new Thickness(inset, 0) };
-            heading.Children.Add(title);
-            if (headerAccessory != null)
-            {
-                Grid.SetColumn(headerAccessory, 1);
-                heading.Children.Add(headerAccessory);
-            }
-            caption.Child = heading;
-        }
-        else caption.Child = title;
+        var caption = new Border { Background = Palette.Panel, Height = modernControls ? 36 : 29, Child = title };
         caption.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(caption).Properties.IsLeftButtonPressed &&
-                (headerAccessory == null || !new Rect(headerAccessory.Bounds.Size).Contains(e.GetPosition(headerAccessory)))) BeginMoveDrag(e);
+            if (e.GetCurrentPoint(caption).Properties.IsLeftButtonPressed) BeginMoveDrag(e);
         };
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions(modernControls ? "*,Auto,Auto" : "Auto,*,Auto"), ColumnSpacing = modernControls ? 8 : 0 };
         var cancel = Buttons.Children.OfType<Button>().FirstOrDefault(button => button.IsCancel);

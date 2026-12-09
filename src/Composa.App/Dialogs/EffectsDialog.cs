@@ -2,14 +2,10 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Composa.App.Controls;
 using Composa.ColorManagement;
 using Composa.Editing;
 using Composa.Model;
-using SkiaSharp;
 
 namespace Composa.App.Dialogs;
 
@@ -31,7 +27,6 @@ public static class EffectsDialog
         void Set(LayerEffects next) { effects = next; preview?.Invoke(next); }
         var rows = new StackPanel { Spacing = 8 };
         const double fieldWidth = 304, labelWidth = 114, inset = 20;
-        Control? headerColor = null;
         SliderField Slider(string label, double value, double min, double max, Action<double> changed, double? trackCeiling = null)
         {
             var field = new SliderField(label, value, min, max)
@@ -69,42 +64,9 @@ public static class EffectsDialog
 
         if (kind != LayerEffectKind.GradientOverlay && effects.ColorOf(kind) is { } initialColor)
         {
-            var swatch = new ColorSwatch
-            {
-                Width = 18, Height = 18, CornerRadius = new CornerRadius(3), Cursor = new Cursor(StandardCursorType.Hand)
-            };
-            PaintValueField? hex = null;
-            hex = new PaintValueField("EffectColorHex", 53, value =>
-            {
-                if (PaintValueField.TryRgb(value, out var rgb)) ApplyColor(new SKColor(rgb | 0xFF000000));
-            });
-            void Paint(uint color)
-            {
-                swatch.Background = new SolidColorBrush(new SKColor(color).ToDisplay(profile, Ui.DisplayProfile(owner)));
-                hex?.Show($"{color & 0xFFFFFF:X6}");
-            }
-            void ApplyColor(SKColor color)
-            {
-                var opaque = (uint)color | 0xFF000000;
-                if (effects.ColorOf(kind) == opaque) return;
-                Set(effects.WithColor(kind, opaque));
-                Paint(opaque);
-            }
-            Paint(initialColor);
-            AutomationProperties.SetName(hex, $"{Locale.T("Color")} (HEX)");
-            Locale.Tip(swatch, "Color");
-            swatch.PointerPressed += async (_, e) =>
-            {
-                if (!e.GetCurrentPoint(swatch).Properties.IsLeftButtonPressed || TopLevel.GetTopLevel(swatch) is not Window window) return;
-                e.Handled = true;
-                var original = new SKColor(effects.ColorOf(kind) ?? initialColor);
-                ApplyColor(await Prompts.Color(window, "Color", original, ApplyColor, profile) ?? original);
-            };
-            var prefix = PaintLayout.Caption("#");
-            prefix.Margin = new Thickness(3, 0, 0, 0);
-            var color = Ui.Row(1, swatch, prefix, hex);
-            if (showFloating != null) headerColor = color;
-            else rows.Children.Add(Labeled("Color", color, "*,Auto"));
+            var color = PaintLayout.InlineColor(owner, profile, "EffectColorHex", "Color", initialColor,
+                value => Set(effects.WithColor(kind, value)));
+            rows.Children.Add(Labeled("Color", color, "*,Auto"));
         }
 
         switch (kind)
@@ -157,7 +119,7 @@ public static class EffectsDialog
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = rows
         };
         var dialog = new DialogWindow(LayerEffects.DisplayName(kind), panel);
-        if (showFloating != null) dialog.UseToolPanel(fieldWidth + 2 * inset, inset, modernControls: true, headerAccessory: headerColor);
+        if (showFloating != null) dialog.UseToolPanel(fieldWidth + 2 * inset, inset, modernControls: true);
         return await (showFloating == null ? dialog.Ask(owner) : showFloating(dialog)) ? effects : null;
     }
 }
