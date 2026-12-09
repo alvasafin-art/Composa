@@ -2883,3 +2883,40 @@ Miter angle (°)	Предел угла (°)
 Drag to change the rotation angle (Alt: finer)	Потяните, чтобы изменить угол поворота (Alt для точности)
 Left	Слева
 Right	Справа
+Aspect	Пропорции
+Blue Primary	Основной синий
+Clarity	Чёткость
+Darks	Тёмные тона
+Defringe	Цветная кайма
+Dehaze	Удаление дымки
+Distortion	Искажение
+Grain	Зерно
+Green Amount	Зелёная кайма
+Green Hue High	Зелёный до
+Green Hue Low	Зелёный от
+Green Primary	Основной зелёный
+Horizontal	По горизонтали
+Lights	Светлые тона
+Noise Reduction	Шумоподавление
+Parametric	Параметрическая
+Point	Точка
+Process	Обработка
+Purple Amount	Пурпурная кайма
+Purple Hue High	Пурпурный до
+Purple Hue Low	Пурпурный от
+Red Primary	Основной красный
+Roughness	Неровность
+Shadow Tint	Оттенок теней
+Sharpening	Резкость
+Spread	Рассеивание
+Texture	Текстура
+Vertical	По вертикали
+Vignetting	Виньетирование
+Warmth	Теплота
+Earliest response. Hue, saturation and shadow tint move about half as far as Version 6.	Самая ранняя версия. Цветовой тон, насыщенность и оттенок теней меняются примерно вдвое слабее, чем в версии 6.
+A little stronger than Version 1. The sliders below still fall well short of the current look.	Коррекция немного сильнее, чем в версии 1, но всё ещё мягче, чем в текущей.
+Firmer color than Version 2. Primary shifts stay gentler than the current process.	Коррекция цвета сильнее, чем в версии 2. Основные цвета меняются мягче, чем в текущей версии.
+The 2012 response. Calibration reaches most of the strength used by Version 6.	Версия 2012 года. Сила калибровки близка к версии 6.
+Close to the current process, with slightly softer primary and shadow shifts.	Близка к текущей версии. Основные цвета и оттенок теней меняются немного мягче.
+Current default. The calibration sliders below apply at full strength.	Текущая версия. Калибровка применяется в полную силу.
+Version {0}	Версия {0}

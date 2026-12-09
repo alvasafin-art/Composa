@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Automation;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -12,6 +13,25 @@ internal static class PanelParameter
     internal const double Width = 332;
     internal const double LabelWidth = 108;
     internal const double ControlHeight = 28;
+
+    internal static ToggleButton OriginalComparison(string name)
+    {
+        var button = new ToggleButton
+        {
+            Name = name, Classes = { "layout-toggle" }, Content = Icons.Create(Icons.LayoutColumns, 16),
+            Width = ControlHeight, Height = ControlHeight, MinWidth = 0, MinHeight = 0, Padding = default,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        void Sync()
+        {
+            var title = button.IsChecked == true ? "Show result" : "Show original";
+            AutomationProperties.SetName(button, Locale.T(title));
+            Locale.Tip(button, title);
+        }
+        Sync();
+        button.IsCheckedChanged += (_, _) => Sync();
+        return button;
+    }
 
     internal static SliderField Create(string label, double value, double min, double max, Action<double> changed,
         double width = double.NaN, double labelWidth = LabelWidth, double step = 1, string format = "0", string unit = "",
@@ -51,6 +71,7 @@ internal static class PanelParameter
         caption.Margin = new Thickness(2, 0, 0, 0);
         if (control is ComboBox combo)
         {
+            combo.Width = double.NaN;
             combo.MinWidth = 0;
             combo.MinHeight = 0;
             combo.Height = ControlHeight;

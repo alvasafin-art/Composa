@@ -198,9 +198,7 @@ public class InteractiveFilterBench
                         var task = (Task)typeof(MainWindow).GetMethod(smart ? "SmartFilter" : "Filter", BindingFlags.Instance | BindingFlags.NonPublic)!
                             .Invoke(window, smart ? [kind, null, null] : [kind])!;
                         Pump();
-                        var modal = smart ? window.OwnedWindows.OfType<DialogWindow>().Single() : null;
-                        Control dialog = modal ?? (Control)window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
-                        Window inputWindow = modal ?? (Window)window;
+                        var dialog = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
                         if (smart)
                         {
                             var detail = dialog.GetVisualDescendants().OfType<Expander>().Single(e => Equals(e.Tag, CameraRawGroup.Detail));
@@ -212,21 +210,20 @@ public class InteractiveFilterBench
                         }
                         var slider = dialog.GetVisualDescendants().OfType<SliderField>().First(f => f.Label == label);
                         await Wait(450);
-                        var image = dialog.GetVisualDescendants().OfType<Image>().FirstOrDefault(i => i.Name is "CameraRawPreview" or "FilterLayerPreview" || i.Source is Bitmap);
-                        object? Snapshot() => image == null ? session.ActiveLayer!.Pixels : image.Source;
+                        object? Snapshot() => session.ActiveLayer!.Pixels;
                         var snapshots = new List<double>();
                         var offsets = new List<double>();
                         var input = new List<double>();
                         var last = Snapshot();
-                        var start = slider.TranslatePoint(new Point(44, slider.Bounds.Height / 2), inputWindow)!.Value;
-                        inputWindow.MouseDown(start, MouseButton.Left);
+                        var start = slider.TranslatePoint(new Point(118, slider.Bounds.Height / 2), window)!.Value;
+                        window.MouseDown(start, MouseButton.Left);
                         var watch = Stopwatch.StartNew();
                         var pointer = start;
                         for (var i = 0; i < 38; i++)
                         {
                             pointer = start + new Point(i * (kind == FilterKind.MotionBlur ? .55 : kind == FilterKind.GaussianBlur ? 1.25 : 4), 0);
                             var then = Stopwatch.GetTimestamp();
-                            inputWindow.MouseMove(pointer, RawInputModifiers.LeftMouseButton);
+                            window.MouseMove(pointer, RawInputModifiers.LeftMouseButton);
                             Pump();
                             input.Add(Stopwatch.GetElapsedTime(then).TotalMilliseconds);
                             await Wait(9);
@@ -238,7 +235,7 @@ public class InteractiveFilterBench
                                 offsets.Add(slider.Value);
                             }
                         }
-                        inputWindow.MouseUp(pointer, MouseButton.Left);
+                        window.MouseUp(pointer, MouseButton.Left);
                         var apply = Stopwatch.StartNew();
                         Accept(dialog);
                         await Finish(task);

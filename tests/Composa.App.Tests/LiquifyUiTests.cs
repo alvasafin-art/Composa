@@ -36,7 +36,9 @@ public class LiquifyUiTests
             var task = Invoke(window); var dialog = OpenDock(window); await Preview(dialog); Size(dialog, 650);
             Drag(dialog, new(image.Width * .5f, image.Height * .55f), new(image.Width * .54f, image.Height * .55f));
             var full = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "100%"); full.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Preview(dialog);
-            Assert.StartsWith($"{image.Width}×{image.Height}", dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LiquifyStatus").Text);
+            Assert.Equal(image.Width, session.ActiveLayer!.Pixels!.Width);
+            Assert.Equal(image.Height, session.ActiveLayer.Pixels.Height);
+            Assert.False(dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LiquifyStatus").IsVisible);
             Tool(dialog, LiquifyTool.Freeze); Size(dialog, 200); Drag(dialog, new(image.Width * .5f, image.Height * .5f), new(image.Width * .5f, image.Height * .5f));
             await Preview(dialog); Assert.True(Screenshots.Save(window, "liquify-real-net-rgb16")); Accept(dialog); await Finish(task);
             Assert.Equal(before, image.Bytes); Assert.NotSame(image, session.ActiveLayer!.Pixels); Assert.Equal(SKColorType.RgbaF32, session.ActiveLayer.Pixels!.ColorType);
@@ -186,7 +188,9 @@ public class LiquifyUiTests
     private static async Task Preview(Dock dialog)
     {
         for (var i = 0; i < 300 && dialog.State.IsRendering; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
-        Assert.False(dialog.State.IsRendering); Assert.DoesNotContain("failed", dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LiquifyStatus").Text);
+        Assert.False(dialog.State.IsRendering);
+        var status = dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LiquifyStatus");
+        Assert.False(status.IsVisible, status.Text);
     }
     private static async Task Finish(Task task)
     {

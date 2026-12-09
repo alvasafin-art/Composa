@@ -14,20 +14,21 @@ internal sealed class CameraRawGradeControls : StackPanel
 {
     private readonly CameraRawWheel[] values;
 
-    internal CameraRawGradeControls(CameraRawGrading initial, Action<int, CameraRawWheel> changed, double width)
+    internal CameraRawGradeControls(CameraRawGrading initial, Action<int, CameraRawWheel> changed)
     {
         values = initial.Wheels;
         Spacing = 4;
-        var row = new UniformGrid { Columns = 3, MaxWidth = width * 3, HorizontalAlignment = HorizontalAlignment.Left };
+        var row = new UniformGrid { Columns = 3 };
         string[] choices = ["Three-Way", ..CameraRawGrading.Names];
-        var pages = Ui.Combo(choices, choices[0], Locale.T, choice => ShowPage(Array.IndexOf(choices, choice)), 146);
-        pages.Height = 28;
+        var pages = Ui.Combo(choices, choices[0], Locale.T, choice => ShowPage(Array.IndexOf(choices, choice)), double.NaN);
+        pages.Height = PanelParameter.ControlHeight;
         Children.AddRange([pages, row]);
         ShowPage(0);
 
         void ShowPage(int page)
         {
             row.Children.Clear();
+            row.Columns = page == 0 ? 3 : 1;
             if (page == 0)
             {
                 for (var index = 0; index < 3; index++) row.Children.Add(BuildWheel(index));
@@ -41,19 +42,21 @@ internal sealed class CameraRawGradeControls : StackPanel
             var title = Ui.Label(name, Palette.Secondary, 11);
             var readout = Ui.Label(string.Empty, Palette.Secondary, 10);
             title.HorizontalAlignment = readout.HorizontalAlignment = HorizontalAlignment.Center;
-            double side = Math.Min(86, width - 6);
+            double side = row.Columns == 3 ? 72 : 108;
             var disk = new CameraRawGradeWheel(values[index]) { Width = side, Height = side };
             AutomationProperties.SetName(disk, name);
             Locale.Tip(disk, "Drag to set hue and saturation. Double-click to reset this wheel.");
             var luminance = PanelParameter.Create("", values[index].Luminance, -100, 100,
-                value => Set(values[index] with { Luminance = value }), width - 4, labelWidth: 0, reset: 0, legacy: true);
-            luminance.HorizontalAlignment = HorizontalAlignment.Center;
+                value => Set(values[index] with { Luminance = value }), labelWidth: 0, reset: 0);
+            luminance.MaxWidth = 108;
+            luminance.Margin = new Thickness(4, 0);
             var luminanceName = Locale.T("Brightness added by this wheel.");
             AutomationProperties.SetName(luminance, luminanceName);
             Locale.Tip(luminance, luminanceName);
             disk.Changed += (hue, saturation) => Set(values[index] with { Hue = hue, Saturation = saturation });
             UpdateReadout();
-            return Ui.Column(3, title, disk, readout, luminance);
+            return Ui.Column(3, title, new Viewbox { Child = disk, MaxWidth = side, MaxHeight = side, StretchDirection = StretchDirection.DownOnly },
+                readout, luminance);
 
             void UpdateReadout() => readout.Text = string.Create(CultureInfo.CurrentCulture,
                 $"{values[index].Hue:0}°  {values[index].Saturation:0}");

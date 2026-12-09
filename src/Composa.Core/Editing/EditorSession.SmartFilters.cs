@@ -134,13 +134,16 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Renders the preceding filters onto a reduced thumbnail, adopting the supplied bitmap.</summary>
-    public static SKBitmap RenderSmartFilterDraftInput(SKBitmap thumbnail, IEnumerable<SmartFilter> preceding, double scale, bool coversCanvas)
+    public static SKBitmap RenderSmartFilterDraftInput(SKBitmap thumbnail, IEnumerable<SmartFilter> preceding, double scale, bool coversCanvas,
+        out SKPointI margin)
     {
+        margin = default;
         try
         {
             foreach (var filter in preceding.Where(f => f.Enabled && !f.Settings.IsIdentity))
             {
                 var next = RunSmartFilter(thumbnail, filter, coversCanvas, scale);
+                margin = new SKPointI(margin.X + next.GrowX, margin.Y + next.GrowY);
                 thumbnail.Dispose();
                 thumbnail = next.Result;
             }

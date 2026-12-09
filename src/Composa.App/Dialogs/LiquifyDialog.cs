@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -25,7 +24,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     private LiquifyField? renderedField;
     private SKBitmap? draftPixels;
     private readonly MaskRefineView view;
-    private readonly TextBlock status = new() { Name = "LiquifyStatus", Text = Locale.T("Preparing preview…"),
+    private readonly TextBlock status = new() { Name = "LiquifyStatus", IsVisible = false,
         Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(45) };
     private readonly CancellationTokenSource lifetime = new();
@@ -73,14 +72,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         undo = ActionButton(Icons.Undo, "Undo stroke", "LiquifyUndo", () => { if (BusyStroke) return; history.Undo(); current = history.Current; Changed(); });
         redo = ActionButton(Icons.Redo, "Redo stroke", "LiquifyRedo", () => { if (BusyStroke) return; history.Redo(); current = history.Current; Changed(); });
         reset = ActionButton(Icons.Packed("rotate-left"), "Restore all distortions", "LiquifyReset", () => Change(current.RestoreAll()));
-        var original = new ToggleButton
-        {
-            Name = "LiquifyOriginal", Classes = { "layout-toggle" }, Content = Icons.Create(Icons.Eye, 16),
-            Width = PanelParameter.ControlHeight, Height = PanelParameter.ControlHeight, MinWidth = 0, MinHeight = 0, Padding = default,
-            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
-        };
-        AutomationProperties.SetName(original, Locale.T("Show original"));
-        Locale.Tip(original, "Show original");
+        var original = PanelParameter.OriginalComparison("LiquifyOriginal");
         original.IsCheckedChanged += (_, _) => { showOriginal = original.IsChecked == true; RequestPreview(); };
         HeaderActions = Ui.Row(3, undo, redo, reset, original);
         var toolMenu = Ui.Combo(Enum.GetValues<LiquifyTool>(), tool, t => t == LiquifyTool.Push ? "Forward Warp" : t.ToString(), t => tool = t, double.NaN); toolMenu.Name = "LiquifyTool";
@@ -139,7 +131,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         if (closed || finalizing || showOriginal) return;
         var mode = alt ? tool is LiquifyTool.Freeze or LiquifyTool.Thaw ? LiquifyTool.Thaw : LiquifyTool.Reconstruct : tool;
         try { current = current.Stroke(from, to, mode, view.BrushSize, strength, hardness, selection); RequestPreview(); }
-        catch (Exception error) { status.Text = Locale.Message(error.Message); }
+        catch (Exception error) { ShowStatus(error.Message); }
     }
 
     internal async Task<bool> ShowOnCanvas(CanvasView canvas, SKMatrix mapping, Func<Control, Task<bool>> show,
@@ -265,7 +257,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
                         (version == generation || dockPainting && original == showOriginal && marks == showFreeze))
                         publish(pixels);
                 }
-                status.Text = $"{source.Width}×{source.Height} · {Locale.T("Full-resolution preview")}";
+                status.IsVisible = false;
                 return;
             }
             Avalonia.Media.Imaging.Bitmap preview;
@@ -278,11 +270,11 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
             // A continuously moving pointer must still get frames while a newer one is pending.
             if (!closed && !finalizing && (version == generation
                 || view.IsPainting && original == showOriginal && marks == showFreeze && !native && !cancellation.IsCancellationRequested))
-            { view.SetBitmap(preview); status.Text = Locale.Message($"{preview.PixelSize.Width}×{preview.PixelSize.Height} · {field.AllocatedBytes / (1024.0 * 1024):0.0} MB deformation · {(native ? "Full-resolution preview" : "Draft preview")}"); }
+            { view.SetBitmap(preview); status.IsVisible = false; }
             else preview.Dispose();
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { if (!closed) status.Text = Locale.Message("Preview failed: " + error.Message); }
+        catch (Exception error) { if (!closed) ShowStatus("Preview failed: " + error.Message); }
         finally
         {
             previewCancellation = null;
@@ -290,6 +282,12 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
             if (!closed && !finalizing && previewPending) timer.Start();
         }
     }
+    private void ShowStatus(string message)
+    {
+        status.Text = Locale.Message(message);
+        status.IsVisible = true;
+    }
+
     private SKBitmap DrawPreview(LiquifyField appearance, LiquifyField field, bool marks, int maxSide, CancellationToken token)
     {
         using var native = maxSide == 0 ? appearance.Render(source, token: token) : null;
@@ -349,7 +347,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
     }
     private async Task FinalizeResult()
     {
-        status.Text = Locale.Message("Rendering full resolution…");
+        ShowStatus("Rendering full resolution…");
         try
         {
 #if CANVAS_PERFORMANCE
@@ -380,7 +378,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { if (!closed) { status.Text = Locale.Message("Liquify failed: " + error.Message); finalizing = false; CanAccept = true; body.IsEnabled = true; } }
+        catch (Exception error) { if (!closed) { ShowStatus("Liquify failed: " + error.Message); finalizing = false; CanAccept = true; body.IsEnabled = true; } }
     }
     private SKBitmap RenderFinal()
     {

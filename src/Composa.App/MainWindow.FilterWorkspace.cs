@@ -18,7 +18,8 @@ public sealed partial class MainWindow
     private Action<bool>? finishFilterWorkspace;
     private bool editingFilterProperties;
 
-    private async Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null, bool scrollContent = true)
+    private async Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null, bool scrollContent = true,
+        bool keepLayerList = true)
     {
         if (finishFilterWorkspace != null) return false;
         var wasCanvasOnly = settings.CanvasOnly;
@@ -40,7 +41,7 @@ public sealed partial class MainWindow
         if (areaHeight <= 0) areaHeight = ClientSize.Height - 150;
         bool sharesColumnWithLayers = layersPanel.State.Left == section.State.Left &&
             layersPanel.State.Column == section.State.Column && layersPanel.State.Visible && !dock.ShareTabs(layersPanel, section);
-        bool keepLayers = sharesColumnWithLayers && areaHeight >= 540;
+        bool keepLayers = keepLayerList && sharesColumnWithLayers && areaHeight >= 540;
         var info = dock.Section("Document Info");
         foreach (var sibling in dock.Ordered(section.State.Left).Where(item => item != section && item.State.Column == section.State.Column))
         {
@@ -75,10 +76,9 @@ public sealed partial class MainWindow
         cancel.Height = accept.Height = PanelParameter.ControlHeight;
         var buttons = Ui.Row(8, cancel, accept);
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var footer = Ui.Column(9, Ui.Separator(vertical: false), buttons);
-        footer.Margin = new Thickness(12, 8, 12, 12);
+        buttons.Margin = new Thickness(12, 10, 12, 12);
         var inspector = new Grid { Name = "FilterWorkspace", RowDefinitions = new RowDefinitions("*,Auto"), Children = { body } };
-        Grid.SetRow(footer, 1); inspector.Children.Add(footer);
+        Grid.SetRow(buttons, 1); inspector.Children.Add(buttons);
         propertiesView.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         propertiesView.Content = inspector;
         propertiesView.Offset = default;
@@ -249,83 +249,6 @@ public sealed partial class MainWindow
         return accepted ? settings with { RgbSplit = split } : null;
     }
 
-    private async Task<bool> ShowFilterWorkspace(string title, Control content, bool cameraRaw = false)
-    {
-        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Finish(bool accept)
-        {
-            if (accept && canvas.IsDragging) return;
-            if (canvas.IsDragging) canvas.CancelInteraction();
-            completion.TrySetResult(accept);
-        }
-        finishFilterWorkspace = Finish;
-        var width = cameraRaw ? Math.Min(440, Bounds.Width * 0.65) : 356;
-        var panel = new Grid
-        {
-            Name = "FilterWorkspace", Background = Palette.Panel, Width = width,
-            RowDefinitions = new RowDefinitions("Auto,*,Auto"), Margin = cameraRaw ? default : new Thickness(4, 0, 0, 0)
-        };
-        var heading = Ui.Label(Locale.T(title), weight: FontWeight.SemiBold);
-        heading.Margin = new Thickness(10);
-        if (cameraRaw)
-        {
-            heading.Foreground = Palette.Secondary;
-            heading.HorizontalAlignment = HorizontalAlignment.Center;
-            heading.Margin = new Thickness(0, 6);
-        }
-        panel.Children.Add(heading);
-        Grid.SetRow(content, 1);
-        panel.Children.Add(content);
-        var cancel = Ui.TextButton("Cancel", () => Finish(false));
-        var accept = Ui.TextButton(cameraRaw ? "OK" : "Apply", () => Finish(true), accent: true);
-        Control footer;
-        if (cameraRaw)
-        {
-            var buttons = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
-            buttons.Children.Add(cancel);
-            AddAt(buttons, accept, 2);
-            footer = Ui.Column(9, Ui.Separator(vertical: false), buttons);
-            footer.Margin = new Thickness(24, 0, 24, 15);
-        }
-        else
-        {
-            cancel.Classes.Add("dialog-secondary");
-            var buttons = Ui.Row(8, cancel, accept);
-            buttons.HorizontalAlignment = HorizontalAlignment.Right;
-            footer = Ui.Column(10, Ui.Separator(vertical: false), buttons);
-            footer.Margin = new Thickness(16, 0, 16, 14);
-        }
-        Grid.SetRow(footer, 2);
-        panel.Children.Add(footer);
-        var disabled = new Control[] { toolChrome, dock.LeftHost, optionsHost, dock }.Where(c => c.IsEnabled).ToArray();
-        foreach (var control in disabled) control.IsEnabled = false;
-        var dockVisible = dock.IsVisible;
-        dock.IsVisible = false;
-        var host = workspaceGrid;
-        Control? spacer = null;
-        if (cameraRaw && Content is Grid root)
-        {
-            spacer = new Border { Width = width };
-            AddAt(workspaceGrid, spacer, 5);
-            host = root;
-            Grid.SetRow(panel, 1);
-            Grid.SetRowSpan(panel, 4);
-            panel.HorizontalAlignment = HorizontalAlignment.Right;
-            host.Children.Add(panel);
-        }
-        else AddAt(host, panel, 5);
-        canvas.FilterWorkspaceActive = true;
-        canvas.Focus();
-        try { return await completion.Task; }
-        finally
-        {
-            finishFilterWorkspace = null;
-            canvas.FilterWorkspaceActive = false;
-            host.Children.Remove(panel);
-            if (spacer != null) workspaceGrid.Children.Remove(spacer);
-            dock.IsVisible = dockVisible;
-            foreach (var control in disabled) control.IsEnabled = true;
-            canvas.Focus();
-        }
-    }
+    private Task<bool> ShowCameraRawProperties(Control content, Control compare) =>
+        ShowPropertiesEditor("Camera Raw", content, compare, scrollContent: false, keepLayerList: false);
 }

@@ -1389,10 +1389,11 @@ public sealed partial class MainWindow
             else if (kind == FilterKind.CameraRaw)
             {
                 FilterSettings Grade(CameraRawSettings value) => new() { Kind = kind, CameraRaw = value, Seed = seed };
-                var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!, _ => { },
-                    value => Preview(Grade(value)), queue.Invalidate, value => target.FilterForPreview(Grade(value)),
-                    target.PreviewSelectionInPixels, content => ShowFilterWorkspace("Camera Raw Filter", content, cameraRaw: true), canvas,
+                var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!,
+                    value => Preview(Grade(value), publishInFlight: true), queue.Invalidate, value => target.FilterForPreview(Grade(value)),
+                    ShowCameraRawProperties, canvas,
                     target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity,
+                    target.PreviewSelectionInPixels,
                     (shadows, highlights) =>
                     {
                         if (clipping == (shadows, highlights)) return;

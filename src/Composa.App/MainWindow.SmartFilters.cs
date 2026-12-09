@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Composa.Editing;
 using Composa.Filters;
 using Composa.Model;
+using SkiaSharp;
 
 namespace Composa.App;
 
@@ -62,15 +63,30 @@ public sealed partial class MainWindow
                 var source = existing == null ? layer.Pixels : layer.FilterSource ?? layer.Pixels;
                 var preceding = existing == null ? [] : old.TakeWhile(f => f.Id != id).Where(f => f.Enabled && !f.Settings.IsIdentity).ToArray();
                 var draftScale = preceding.Length == 0 ? 1 : FilterDraftPreview.ScaleToSide(source, 570);
-                var coversCanvas = target.SmartFilterSourceCoversCanvas(layer);
-                using var prefix = preceding.Length == 0 ? null : await Task.Run(() => EditorSession.RenderSmartFilterDraftInput(
-                    FilterDraftPreview.Resize(source, source, 570), preceding, draftScale, coversCanvas));
-                if (prefix != null && (!IsVisible || !ReferenceEquals(session, target) || target.Revision != revision
-                    || target.IsInteracting || target.Document.Find(layer.Id) != layer)) return;
+                var mapping = target.TargetMatrix(layer);
+                if (existing != null && layer.FilterSource != null)
+                    mapping = SKMatrix.CreateTranslation(layer.FilterPaddingX, layer.FilterPaddingY).PostConcat(mapping);
+                (SKBitmap? Pixels, SKMatrix DraftToSource) draft = (null, SKMatrix.Identity);
+                if (preceding.Length != 0)
+                {
+                    var coversCanvas = target.SmartFilterSourceCoversCanvas(layer);
+                    draft = await Task.Run(() =>
+                    {
+                        var reduced = FilterDraftPreview.Resize(source, source, 570);
+                        float sx = (float)source.Width / reduced.Width, sy = (float)source.Height / reduced.Height;
+                        var pixels = EditorSession.RenderSmartFilterDraftInput(reduced, preceding, draftScale, coversCanvas, out var margin);
+                        var toSource = SKMatrix.CreateTranslation(-margin.X, -margin.Y).PostConcat(SKMatrix.CreateScale(sx, sy));
+                        return (pixels, toSource);
+                    });
+                }
+                using var prefix = draft.Pixels;
+                if (!IsVisible || !ReferenceEquals(session, target) || target.Revision != revision ||
+                    target.IsInteracting || target.Document.Find(layer.Id) != layer) return;
                 BeginEdit();
                 var grade = await CameraRawDialog.Show(this, initial.CameraRaw, prefix ?? source,
-                    _ => { }, g => Preview(initial with { CameraRaw = g }), queue.Invalidate,
-                    g => initial with { CameraRaw = g, CameraRawScale = initial.CameraRawScale * draftScale });
+                    g => Preview(initial with { CameraRaw = g }, publishInFlight: true), queue.Invalidate,
+                    g => initial with { CameraRaw = g, CameraRawScale = initial.CameraRawScale * draftScale },
+                    ShowCameraRawProperties, canvas, draft.DraftToSource.PostConcat(mapping));
                 result = grade == null ? null : initial with { CameraRaw = grade };
             }
             else

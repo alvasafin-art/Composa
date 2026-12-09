@@ -1,6 +1,7 @@
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -30,9 +31,12 @@ public sealed class InteractiveFilterUiTests
         {
             var source = session.ActiveLayer!.Pixels!;
             var (camera, cameraEditor) = await OpenFilter(window, FilterKind.CameraRaw, smart: false);
+            await Await(() => cameraEditor.GetVisualDescendants().OfType<HistogramView>().Single().Histogram != null);
             Assert.True(Screenshots.Save(window, "filter-panels-camera-raw-default"));
             var cameraControls = cameraEditor.GetVisualDescendants();
             var wheel = cameraControls.OfType<CameraRawGradeWheel>().First(w => w.IsEffectivelyVisible);
+            wheel.BringIntoView();
+            Pump();
             var center = new Avalonia.Point(wheel.Bounds.Width / 2, wheel.Bounds.Height / 2);
             var pick = wheel.TranslatePoint(center + new Avalonia.Vector(21, -13), window)!.Value;
             window.MouseDown(pick, MouseButton.Left);
@@ -176,8 +180,9 @@ public sealed class InteractiveFilterUiTests
                 expander.IsExpanded = false;
             Pump();
             Assert.True(Screenshots.Save(window, "filter-parity-camera-raw-grid"));
-            var compare = panel.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "CameraRawPreviewToggle");
-            compare.IsChecked = false;
+            var compare = panel.GetVisualAncestors().OfType<DockGroup>().First().GetVisualDescendants()
+                .OfType<ToggleButton>().Single(c => c.Name == "CameraRawBefore");
+            compare.IsChecked = true;
             await Await(() => source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
             var steps = session.History.Count;
             Accept(panel);
@@ -259,7 +264,7 @@ public sealed class InteractiveFilterUiTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task Camera_Raw_thumbnail_matches_selection_and_preceding_smart_filters(bool smart, bool editExisting)
+    public async Task Camera_Raw_canvas_preview_includes_selection_and_preceding_smart_filters(bool smart, bool editExisting)
     {
         var session = EditorSession.NewCanvas(144, 90, new SKColor(100, 100, 100));
         var layer = session.ActiveLayer!;
@@ -278,23 +283,13 @@ public sealed class InteractiveFilterUiTests
         try
         {
             var (operation, editor) = await OpenFilter(window, FilterKind.CameraRaw, smart, layer, existing);
-            var image = editor.GetVisualDescendants().OfType<Image>().SingleOrDefault(i => i.Name == "CameraRawPreview");
             SetField(editor, "Exposure", 1);
             var expected = (Left: smart ? 189 : 138, Right: smart ? 189 : 100);
-            await Await(() => (smart ? Thumbnail() : Shades(session.Composite())) == expected);
+            await Await(() => Shades(session.Composite()) == expected);
             Accept(editor);
             await operation.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
             Assert.Equal(expected, Shades(session.Composite()));
 
-            (int, int) Thumbnail()
-            {
-                if (image?.Source is not Bitmap bitmap) return (-1, -1);
-                using var stream = new MemoryStream();
-                bitmap.Save(stream);
-                stream.Position = 0;
-                using var rendered = SKBitmap.Decode(stream);
-                return Shades(rendered);
-            }
         }
         finally { Close(window, session); }
 
@@ -309,7 +304,7 @@ public sealed class InteractiveFilterUiTests
         var window = Open(session);
         try
         {
-            var (operation, dialog) = await OpenDialog(window, "SmartFilter", [FilterKind.CameraRaw, null, null]);
+            var (operation, dialog) = await OpenFilter(window, FilterKind.CameraRaw, smart: true);
             var balance = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Items.Cast<object>().Contains("Custom") && box.Items.Cast<object>().Contains("Auto"));
             balance.SelectedIndex = 1;
             SetField(dialog, "Temperature", 22);
@@ -515,15 +510,8 @@ public sealed class InteractiveFilterUiTests
     }
 
     private static async Task<(Task Task, Control Editor)> OpenFilter(MainWindow window, FilterKind kind, bool smart,
-        Layer? layer = null, SmartFilter? existing = null)
-    {
-        if (smart && kind == FilterKind.CameraRaw)
-        {
-            var (task, dialog) = await OpenDialog(window, "SmartFilter", [kind, layer, existing]);
-            return (task, dialog);
-        }
-        return await OpenProperties(window, smart ? "SmartFilter" : "Filter", smart ? [kind, layer, existing] : [kind]);
-    }
+        Layer? layer = null, SmartFilter? existing = null) =>
+        await OpenProperties(window, smart ? "SmartFilter" : "Filter", smart ? [kind, layer, existing] : [kind]);
 
     private static void Cancel(Control panel) => panel.GetVisualDescendants().OfType<Button>()
         .Single(button => Equals(button.Content, "Cancel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
