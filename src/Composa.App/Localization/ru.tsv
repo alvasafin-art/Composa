@@ -289,6 +289,7 @@ Color Lookup requires its bitmap's working RGB profile.	Для коррекци�
 Color Lookup…	Поиск цвета…
 Color Range…	Цветовой диапазон…
 Color mode	Цветовой режим
+Color stops	Точки цвета
 Color stops · positions in %	Точки цвета · позиции в %
 Color the result while keeping its tones, for a sepia or a cyanotype	Окрасить изображение с сохранением тонов, например для сепии или цианотипии
 Colorize	Тонирование
@@ -600,6 +601,7 @@ Gradient	Градиент
 Gradient (G)	Градиент (G)
 Gradient Map…	Карта градиента…
 Gradient stops	Точки градиента
+Gradient stop	Точка градиента
 Grain…	Зерно…
 Gray sets partial intensity	Серый задаёт промежуточную интенсивность
 Green	Зелёный
@@ -857,6 +859,8 @@ Only the optional export permission is supported.	Поддерживается �
 Opacity	Непрозрачность
 Opacity %	Непрозрачность, %
 Opacity (percent)	Непрозрачность в процентах
+Opacity at this stop	Непрозрачность в этой точке
+Opacity stops	Точки непрозрачности
 Opacity stops · positions in %	Точки непрозрачности · позиции в %
 Open	Открыть
 Open Recent	Недавние документы
@@ -923,7 +927,165 @@ Polygon	Многоугольник
 Polygonal Lasso	Прямолинейное лассо
 Portable installation file changed: {0}. Restore it from the original ZIP and retry.	Файл переносимой установки изменился: {0}. Восстановите его из исходного ZIP и повторите.
 Position	Положение
-Negative straightens lines that bow outward (barrel); positive, lines that bow inward (pincushion).	Отрицательные значения исправляют бочкообразное искажение, положительные — подушкообразное.
+Positive values correct barrel distortion. Negative values correct pincushion distortion.	Положительные значения исправляют бочкообразное искажение. Отрицательные исправляют подушкообразное.
+Negative values correct barrel distortion. Positive values correct pincushion distortion.	Отрицательные значения исправляют бочкообразное искажение. Положительные исправляют подушкообразное.
+Preserve Transparency	Сохранить прозрачность
+Last Filter	Повторить последний фильтр
+Reduce Noise	Уменьшение шума
+Preserve Details	Сохранение деталей
+Color Noise	Цветовой шум
+Progressive Blur	Градиентное размытие
+Dither	Дизеринг
+Scanlines	Строки развёртки
+RGB Split	Разделение RGB
+Split to Layers	Разложить по слоям
+Split Channels	Разложение каналов
+The channel layers exceed the document raster memory budget.	Слои каналов превышают лимит растровой памяти документа.
+Lens Effects	Эффекты объектива
+Gaussian Blur	Размытие по Гауссу
+Motion Blur	Размытие в движении
+Sharpen	Повышение резкости
+Add Noise	Добавление шума
+Bloom / Glow	Свечение
+Tonal Contrast	Тональный контраст
+Lens Correction	Коррекция объектива
+Remove Background	Удаление фона
+Painterly	Живопись
+High Pass	Высокие частоты
+Radius	Радиус
+Uniform	Равномерное
+Gaussian	Гауссово
+Midpoint	Середина
+Colors	Цвета
+Pixel Size	Размер пикселя
+Threshold	Порог
+Smoothness	Плавность
+Glow	Свечение
+Length	Длина
+From	От
+To	До
+Offset	Смещение
+Brightness	Яркость
+Remove Distortion	Искажения
+Brush Size	Размер кисти
+Passes	Проходы
+Black & White	Чёрно-белое
+Dark	Тёмный
+Light Color	Светлый
+Impressionist	Импрессионизм
+Expressionist	Экспрессионизм
+Colorist Wash	Цветовая заливка
+Pointillist	Пуантилизм
+Forward Warp	Деформация
+Freeze	Заморозка
+Thaw	Разморозка
+Reconstruct	Восстановление
+Freeze protects the current shape.	Заморозка защищает форму от деформации.
+The selection protects unselected pixels.	Деформация действует в пределах выделения.
+Anamorphic Flare	Анаморфный блик
+Starburst	Звёздный блик
+Mist	Дымка
+Prism	Призма
+Bokeh	Боке
+Hexagon	Шестиугольник
+Oval	Овал
+Cat's Eye	Кошачий глаз
+Copies	Копии
+Both Ways	В обе стороны
+Fringe	Цветная кайма
+Ring	Кольцо
+Atkinson (Classic Mac)	Аткинсон (Mac)
+Floyd–Steinberg	Флойд — Стейнберг
+Bayer 2 × 2	Байер 2 × 2
+Bayer 4 × 4	Байер 4 × 4
+Bayer 8 × 8	Байер 8 × 8
+Halftone Dots	Полутоновые точки
+Halftone Lines	Полутоновые линии
+Halftone Diamonds	Полутоновые ромбы
+Mac Patterns	Узоры Mac
+Dot Pixels	Круглые пиксели
+Pixel Shape	Форма пикселя
+Dot	Круглая
+Click and drag two points on canvas	Перетащите две точки на холсте
+Click or drag on the canvas to move the center	Щёлкните или перетащите указатель на холсте, чтобы переместить центр
+Cell Size	Размер ячейки
+Text Size	Размер текста
+ASCII Characters	Символы ASCII
+Tones	Тоны
+Diffusion	Диффузия
+Light on Dark	Светлое на тёмном
+Line Spacing	Шаг строк
+Thickness	Толщина
+Dots	Точки
+Displace	Смещение строк
+Wobble	Колебание
+Color Split	Разделение цветов
+Black Level	Уровень чёрного
+Two Colors	Два цвета
+Vectorscope	Вектороскоп
+Histogram	Гистограмма
+Three-Way	Три диапазона
+Brightness added by this wheel.	Изменение яркости этим кругом.
+Drag to set hue and saturation. Double-click to reset this wheel.	Перетащите указатель, чтобы задать тон и насыщенность. Двойной щелчок сбрасывает круг.
+Right-click the scope to switch between Histogram and Vectorscope.	Щёлкните правой кнопкой, чтобы переключиться между гистограммой и вектороскопом.
+Show clipped shadows in blue on the preview.	Отметить отсечение теней синим на предпросмотре.
+Show clipped highlights in red on the preview.	Отметить отсечение светов красным на предпросмотре.
+Auto balances the average color; Custom follows Temperature and Tint.	Автоматический режим использует средний цвет. Ручной режим использует настройки температуры и оттенка.
+Light	Свет
+Manual	Вручную
+Color Grading	Тонирование
+Effects	Эффекты
+Curve	Кривая
+Color Mixer	Микшер цветов
+Detail	Детализация
+Optics	Оптика
+Calibration	Калибровка
+Exposure	Экспозиция
+Shadows	Тени
+Whites	Белые
+Blacks	Чёрные
+Vibrance	Красочность
+Blending	Смешивание
+Balance	Баланс
+Global	Всё изображение
+Perspective	Перспектива
+Refine Saturation	Учёт насыщ.
+Luminance	Яркость
+Linear	Линейная
+Radial	Радиальная
+Inner Glow	Внутреннее свечение
+Outer Glow	Внешнее свечение
+Drop Shadow	Внешняя тень
+Inner Shadow	Внутренняя тень
+Color Overlay	Наложение цвета
+Gradient Overlay	Наложение градиента
+Custom gradient	Свой градиент
+Black to white	От чёрного к белому
+Transparent fade	Переход в прозрачность
+Sunset	Закат
+Spectrum	Спектр
+Intensity	Интенсивность
+Blur	Размытие
+Angle	Угол
+Vignette	Виньетка
+White Balance Eyedropper	Пипетка баланса белого
+Point Color	Цвет по образцу
+Sample Point Color	Взять образец цвета
+Hue Shift	Сдвиг оттенка
+Saturation Shift	Сдвиг насыщенности
+Luminance Shift	Сдвиг яркости
+Hue Range	Диапазон оттенков
+Saturation Range	Диапазон насыщенности
+Luminance Range	Диапазон яркости
+Geometry	Геометрия
+Upright	Выравнивание
+Guided	По направляющим
+Draw Guides	Нарисовать направляющие
+Projection	Проекция
+Rectilinear	Прямолинейная
+Offset X	Смещение X
+Offset Y	Смещение Y
+Constrain Crop	Обрезать пустые края
 Positive values tighten the detected outline inward; negative values loosen it outward	Положительные значения сдвигают контур внутрь, отрицательные — наружу
 Precise edges requires the bundled AI Matting model. Reinstall the complete Composa package.	Для точных краёв нужна модель AI Matting из комплекта Composa. Переустановите полный пакет.
 Preferences could not be read. Using defaults.	Не удалось прочитать настройки. Использованы значения по умолчанию.
@@ -1027,6 +1189,7 @@ Restore all distortions	Сбросить все искажения
 Restore default	Восстановить по умолчанию
 Reveal All	Показать всё
 Reverse	Обратить
+Reverse gradient	Инвертировать градиент
 Rotate	Поворот
 Rotate Canvas 90° Clockwise	Повернуть холст на 90° по часовой
 Rotate Canvas 90° Counterclockwise	Повернуть холст на 90° против часовой
@@ -2720,3 +2883,86 @@ Miter angle (°)	Предел угла (°)
 Drag to change the rotation angle (Alt: finer)	Потяните, чтобы изменить угол поворота (Alt для точности)
 Left	Слева
 Right	Справа
+Aspect	Пропорции
+Blue Primary	Основной синий
+Clarity	Чёткость
+Darks	Тёмные тона
+Defringe	Цветная кайма
+Dehaze	Удаление дымки
+Distortion	Искажение
+Grain	Зерно
+Green Amount	Зелёная кайма
+Green Hue High	Зелёный до
+Green Hue Low	Зелёный от
+Green Primary	Основной зелёный
+Horizontal	По горизонтали
+Lights	Светлые тона
+Noise Reduction	Шумоподавление
+Parametric	Параметрическая
+Point	Точка
+Process	Обработка
+Purple Amount	Пурпурная кайма
+Purple Hue High	Пурпурный до
+Purple Hue Low	Пурпурный от
+Red Primary	Основной красный
+Roughness	Неровность
+Shadow Tint	Оттенок теней
+Sharpening	Резкость
+Spread	Рассеивание
+Texture	Текстура
+Vertical	По вертикали
+Vignetting	Виньетирование
+Warmth	Теплота
+Earliest response. Hue, saturation and shadow tint move about half as far as Version 6.	Самая ранняя версия. Цветовой тон, насыщенность и оттенок теней меняются примерно вдвое слабее, чем в версии 6.
+A little stronger than Version 1. The sliders below still fall well short of the current look.	Коррекция немного сильнее, чем в версии 1, но всё ещё мягче, чем в текущей.
+Firmer color than Version 2. Primary shifts stay gentler than the current process.	Коррекция цвета сильнее, чем в версии 2. Основные цвета меняются мягче, чем в текущей версии.
+The 2012 response. Calibration reaches most of the strength used by Version 6.	Версия 2012 года. Сила калибровки близка к версии 6.
+Close to the current process, with slightly softer primary and shadow shifts.	Близка к текущей версии. Основные цвета и оттенок теней меняются немного мягче.
+Current default. The calibration sliders below apply at full strength.	Текущая версия. Калибровка применяется в полную силу.
+Version {0}	Версия {0}
+Reds	Красные
+Oranges	Оранжевые
+Yellows	Жёлтые
+Greens	Зелёные
+Aquas	Бирюзовые
+Blues	Синие
+Purples	Фиолетовые
+Magentas	Пурпурные
+Highlight Priority	Приоритет светов
+Color Priority	Приоритет цвета
+Paint Overlay	Наложение цвета
+Shift	Сдвиг
+Point Curve	Точечная кривая
+Remove Color Point	Удалить точку цвета
+Luminance Noise	Яркостный шум
+Hold Alt while dragging for the diagnostic preview.	Удерживайте Alt при перетаскивании для временного предпросмотра.
+Defringe Eyedropper	Пипетка цветной каймы
+Click a purple or green fringe to set its hue range.	Щёлкните по пурпурной или зелёной кайме, чтобы задать диапазон оттенков.
+Visualize Range	Подсветить диапазон
+Expand effect settings	Развернуть настройки эффекта
+Collapse effect settings	Свернуть настройки эффекта
+Add Effect…	Добавить эффект…
+Click the canvas to sample	Щёлкните по холсту, чтобы взять пробу
+New color	Новый цвет
+Original color	Исходный цвет
+Color + neutral midtones	Цвет и нейтральные средние тона
+Gamma	Гамма
+Gray	Серая
+Sample	Проба цвета
+Input levels	Входные уровни
+Output levels	Выходные уровни
+Add sampled hue	Расширить диапазон по образцу
+Remove sampled hue	Сузить диапазон по образцу
+Targeted adjustment	Коррекция по области на холсте
+Sample hue	Взять образец тона
+Drag to change saturation · Alt for hue	Перетащите для насыщенности, с Alt — для тона
+Hue range boundaries	Границы диапазона
+Apply outside this range	Применять вне диапазона
+Master	Все цвета
+Levels	Уровни
+Hue/Saturation	Цветовой тон и насыщенность
+Foreground Color	Основной цвет
+Background Color	Фоновый цвет
+Black point	Чёрная
+Gray point	Серая
+White point	Белая

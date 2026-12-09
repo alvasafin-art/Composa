@@ -1,6 +1,12 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Media;
+using Composa.App.Dialogs;
+using Composa.ColorManagement;
+using SkiaSharp;
 
 namespace Composa.App.Controls;
 
@@ -28,4 +34,45 @@ internal static class PaintLayout
     {
         Text = text, FontSize = 11, Foreground = Palette.Secondary, VerticalAlignment = VerticalAlignment.Center
     };
+
+    internal static Control InlineColor(Window owner, RgbProfile profile, string fieldName, string pickerTitle,
+        uint initial, Action<uint> changed)
+    {
+        var swatch = new ColorSwatch
+        {
+            Width = 18, Height = 18, CornerRadius = new CornerRadius(3), Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        uint color = initial;
+        PaintValueField? hex = null;
+        hex = new PaintValueField(fieldName, 53, value =>
+        {
+            if (PaintValueField.TryRgb(value, out var rgb)) Apply(new SKColor(rgb | 0xFF000000));
+        });
+        AutomationProperties.SetName(hex, $"{Locale.T(pickerTitle)} (HEX)");
+        Locale.Tip(swatch, pickerTitle);
+        void Paint()
+        {
+            swatch.Background = new SolidColorBrush(new SKColor(color).ToDisplay(profile, Ui.DisplayProfile(owner)));
+            hex?.Show($"{color & 0xFFFFFF:X6}");
+        }
+        void Apply(SKColor value)
+        {
+            var next = ((uint)value & 0x00FFFFFF) | (initial & 0xFF000000);
+            if (next == color) return;
+            color = next;
+            changed(color);
+            Paint();
+        }
+        swatch.PointerPressed += async (_, e) =>
+        {
+            if (!e.GetCurrentPoint(swatch).Properties.IsLeftButtonPressed || TopLevel.GetTopLevel(swatch) is not Window window) return;
+            e.Handled = true;
+            var original = new SKColor(color);
+            Apply(await Prompts.Color(window, pickerTitle, original, Apply, profile) ?? original);
+        };
+        Paint();
+        var prefix = Caption("#");
+        prefix.Margin = new Thickness(3, 0, 0, 0);
+        return Ui.Row(1, swatch, prefix, hex);
+    }
 }

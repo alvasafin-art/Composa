@@ -497,7 +497,8 @@ public static partial class DocumentRenderer
             return;
         }
         // Effects are drawn from an image that already has the mask applied, so the mask is not applied again.
-        var effects = EffectsOf(layer, options);
+        var effects = EffectsOf(layer, options, tile, out var localEffects);
+        using var disposeLocal = localEffects;
         var hasMask = layer.RenderMask() != null && effects == null;
         if (layer.IsGroup && !hasMask && layer.Opacity >= 1 && layer.BlendIf.IsIdentity && layer.Blend == BlendMode.PassThrough && clipped.Count == 0)
         {
@@ -541,7 +542,8 @@ public static partial class DocumentRenderer
             {
                 if (top.IsAdjustment) { ApplyAdjustment(top, content); continue; }
                 using var over = tile.Sibling();
-                var topEffects = EffectsOf(top, options);
+                var topEffects = EffectsOf(top, options, over, out var localTopEffects);
+                using var disposeLocalTop = localTopEffects;
                 if (top.IsGroup) RenderNodes(top.Children, over, options);
                 else DrawPixels(top, over.Canvas, 1, BlendMode.Normal, topEffects, over.Depth == ColorDepth.Sixteen);
                 if (top.RenderMask() != null && topEffects == null) MultiplyByMask(top, over);
@@ -691,13 +693,20 @@ public static partial class DocumentRenderer
     /// <summary>The layer's pixels with its effects drawn around them, or null when it has none (or they cannot be drawn).</summary>
     private readonly record struct EffectImage(SKBitmap Image, int Inset, LayerEffectsRenderer.Patch? Patch = null);
 
-    private static EffectImage? EffectsOf(Layer layer, RenderOptions? options)
+    private static EffectImage? EffectsOf(Layer layer, RenderOptions? options, Tile tile, out LayerEffectsRenderer.Patch? local)
     {
+        local = null;
         if (options?.EffectPatch is { } patch && patch.LayerId == layer.Id)
             return new EffectImage(patch.Image, patch.Inset, patch);
         if (layer.Pixels == null || layer.Effects == null && layer.FillOpacity >= 1) return null;
-        return LayerEffectsRenderer.Cached(layer.RenderFilterPixels()!, layer.RenderMask(), layer.Effects, layer.FillOpacity) is { } full
-            ? new EffectImage(full.Image, full.Inset) : null;
+        var pixels = layer.RenderFilterPixels()!;
+        var mask = layer.RenderMask();
+        if (LayerEffectsRenderer.Cached(pixels, mask, layer.Effects, layer.FillOpacity) is { } full)
+            return new EffectImage(full.Image, full.Inset);
+        var visible = layer.Effects?.Visible();
+        if (visible is { IsEmpty: false })
+            local = LayerEffectsRenderer.RenderVisible(layer, pixels, mask, visible, tile.DocumentBounds);
+        return local is { } part ? new EffectImage(part.Image, part.Inset, part) : null;
     }
 
     private static void DrawPixels(Layer layer, SKCanvas canvas, double opacity, BlendMode blend, EffectImage? effects, bool highPrecision)

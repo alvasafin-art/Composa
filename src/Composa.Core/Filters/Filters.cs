@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace Composa.Filters;
 
-public enum FilterKind { GaussianBlur, MotionBlur, AddNoise, Sharpen, Vignette, BloomGlow, TonalContrast, LensCorrection, CameraRaw, RemoveBackground, Painterly, HighPass }
+public enum FilterKind { GaussianBlur, MotionBlur, AddNoise, Sharpen, Vignette, BloomGlow, TonalContrast, LensCorrection, CameraRaw, RemoveBackground, Painterly, HighPass, ReduceNoise, ProgressiveBlur, Dither, Scanlines, RgbSplit, LensEffects }
 
 /// <summary>Settings for the destructive Filter menu commands. Unused values are ignored by each kind.</summary>
 public sealed record FilterSettings
@@ -14,13 +14,21 @@ public sealed record FilterSettings
     public double Radius { get; init; } = 8;
     /// <summary>Motion blur direction in degrees.</summary>
     public double Angle { get; init; }
-    /// <summary>Noise amount, sharpen strength, or background tolerance: 0…100.</summary>
+    /// <summary>Noise amount, sharpen strength, or background tolerance, in percent.</summary>
     public double Amount { get; init; } = 20;
     public bool Monochrome { get; init; } = true;
     /// <summary>Add Noise: a bell-shaped spread instead of an even one.</summary>
     public bool Gaussian { get; init; }
-    /// <summary>Lens correction from -100 (barrel correction) to 100 (pincushion correction).</summary>
+    public bool PreserveTransparency { get; init; }
+    public ProgressiveBlurSettings ProgressiveBlur { get; init; } = new();
+    public DitherSettings Dither { get; init; } = new();
+    public ScanlinesSettings Scanlines { get; init; } = new();
+    public RgbSplitSettings RgbSplit { get; init; } = new();
+    public LensEffectSettings Lens { get; init; } = new();
+    /// <summary>Lens correction from -100 (pincushion correction) to 100 (barrel correction).</summary>
     public double Distortion { get; init; }
+    /// <summary>Project compatibility for Lens Correction and Sharpen settings saved before the revised kernels.</summary>
+    public bool? LegacyKernel { get; init; }
     /// <summary>Vignette: how far the edges take on the color, 0…100.</summary>
     public double VignetteAmount { get; init; } = 35;
     public uint VignetteColor { get; init; } = 0xFF000000;
@@ -51,6 +59,7 @@ public sealed record FilterSettings
     /// <summary>The Camera Raw Filter's whole grade, and the layer's pixels per document pixel so its radii match the picture.</summary>
     public CameraRawSettings CameraRaw { get; init; } = new();
     public double CameraRawScale { get; init; } = 1;
+    public CameraRawDetail ReduceNoise { get; init; } = new() { NoiseLuminance = 50, NoiseColor = 50 };
     /// <summary>Painterly: the style and brushes; the strokes themselves come from the seed.</summary>
     public PainterlySettings Painterly { get; init; } = new();
     public uint Seed { get; init; } = 1;
@@ -65,12 +74,35 @@ public sealed record FilterSettings
         FilterKind.TonalContrast => TonalAmount <= 0 || (TonalShadows == 0 && TonalMidtones == 0 && TonalHighlights == 0),
         FilterKind.LensCorrection => Distortion == 0,
         FilterKind.CameraRaw => CameraRaw.IsIdentity,
+        FilterKind.ReduceNoise => !ReduceNoise.Adjusts,
+        FilterKind.ProgressiveBlur => ProgressiveBlur.From <= 0 && ProgressiveBlur.To <= 0,
+        FilterKind.RgbSplit => RgbSplit.Distance <= 0 && RgbSplit.Blur <= 0,
+        FilterKind.LensEffects => Lens.IsIdentity,
         FilterKind.Sharpen or FilterKind.AddNoise => Amount <= 0,
         _ => false
     };
 
     /// <summary>The filters that push pixels past a layer's edges, so the layer grows to hold them.</summary>
-    public bool Spreads => Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur or FilterKind.BloomGlow;
+    public bool Spreads => Kind switch
+    {
+        FilterKind.GaussianBlur => !PreserveTransparency,
+        FilterKind.MotionBlur or FilterKind.BloomGlow or FilterKind.ProgressiveBlur or FilterKind.RgbSplit => true,
+        _ => false
+    };
+
+    public static FilterSettings Defaults(FilterKind kind, uint seed)
+    {
+        var settings = new FilterSettings { Kind = kind, Seed = seed };
+        return kind switch
+        {
+            FilterKind.GaussianBlur => settings with { Radius = 5 },
+            FilterKind.MotionBlur => settings with { Radius = 10 },
+            FilterKind.AddNoise => settings with { Amount = 10, Monochrome = false },
+            FilterKind.Sharpen => settings with { Amount = 100, Radius = 1 },
+            FilterKind.HighPass => settings with { Radius = 2 },
+            _ => settings
+        };
+    }
 
     public static string DisplayName(FilterKind kind) => kind switch
     {
@@ -78,6 +110,10 @@ public sealed record FilterSettings
         FilterKind.GaussianBlur => "Gaussian Blur",
         FilterKind.MotionBlur => "Motion Blur",
         FilterKind.AddNoise => "Add Noise",
+        FilterKind.ReduceNoise => "Reduce Noise",
+        FilterKind.ProgressiveBlur => "Progressive Blur",
+        FilterKind.RgbSplit => "RGB Split",
+        FilterKind.LensEffects => "Lens Effects",
         FilterKind.BloomGlow => "Bloom / Glow",
         FilterKind.TonalContrast => "Tonal Contrast",
         FilterKind.LensCorrection => "Lens Correction",
@@ -90,12 +126,25 @@ public sealed record FilterSettings
 
 public static unsafe partial class ImageFilters
 {
+    // Standalone Lens Correction uses Compositor's normalized half-diagonal mapping.
+    private const double StandaloneDistortionFactor = -0.35 / 0.5 / 100;
+
     /// <summary>
     /// Runs a filter over RGBA premultiplied pixels and returns the new bitmap with how far it grew on the left and
     /// top: blurs spread past the layer's edges, so their result is larger than the source.
     /// </summary>
     public static (SKBitmap Result, int GrowX, int GrowY) Run(SKBitmap source, FilterSettings settings)
     {
+        if (settings.Kind == FilterKind.GaussianBlur && settings.PreserveTransparency)
+            return (GaussianWithOriginalAlpha(source, settings.Radius), 0, 0);
+        if (settings.Kind == FilterKind.ReduceNoise)
+            return (CameraRawPixels.Apply(source, new() { Detail = settings.ReduceNoise }, settings.CameraRawScale, settings.Seed), 0, 0);
+        if (settings.Kind == FilterKind.ProgressiveBlur) return ProgressiveBlur(source, settings);
+        if (settings.Kind == FilterKind.Dither) return (Dither(source, settings.Dither), 0, 0);
+        if (settings.Kind == FilterKind.Scanlines) return (Scanlines(source, settings.Scanlines), 0, 0);
+        if (settings.Kind == FilterKind.RgbSplit) return SplitRgb(source, settings);
+        if (settings.Kind == FilterKind.LensEffects) return (LensEffects(source, settings.Lens), 0, 0);
+
         if (source.ColorType == SKColorType.RgbaF32 && settings.Kind == FilterKind.GaussianBlur)
         {
             var sigma = Math.Max(.1, settings.Radius);
@@ -141,13 +190,13 @@ public static unsafe partial class ImageFilters
             case FilterKind.MotionBlur:
                 return MotionBlur(source, settings.Radius, settings.Angle, settings.ClampEdges && HasOpaqueBorder(source));
             case FilterKind.Sharpen:
-                return (Sharpen(source, settings.Radius, settings.Amount / 100 * 2), 0, 0);
+                return (Sharpen(source, SharpenSigma(settings), SharpenStrength(settings)), 0, 0);
             case FilterKind.HighPass:
                 return (HighPass(source, settings.Radius), 0, 0);
             case FilterKind.AddNoise:
                 return (AddNoise(source, settings.Amount, settings.Gaussian, settings.Monochrome, settings.Seed), 0, 0);
             case FilterKind.LensCorrection:
-                return (LensCorrection(source, settings.Distortion / 100), 0, 0);
+                return (LensCorrection(source, StandaloneDistortion(settings)), 0, 0);
             case FilterKind.Vignette:
                 return (Vignette(source, settings), 0, 0);
             case FilterKind.BloomGlow:
@@ -163,6 +212,38 @@ public static unsafe partial class ImageFilters
             default:
                 return (Pixels.Clone(source), 0, 0);
         }
+    }
+
+    private static SKBitmap GaussianWithOriginalAlpha(SKBitmap source, double radius)
+    {
+        var sigma = Math.Max(.1, radius);
+        var result = Pixels.NewLike(source);
+        if (source.ColorType == SKColorType.RgbaF32)
+        {
+            using (var canvas = new SKCanvas(result)) canvas.DrawBitmap(source, 0, 0);
+            FloatGaussian.ApplyInPlace(result, sigma, clamp: false);
+        }
+        else
+        {
+            using var blur = SKImageFilter.CreateBlur((float)sigma, (float)sigma, SKShaderTileMode.Decal);
+            using var canvas = new SKCanvas(result);
+            using var paint = new SKPaint { ImageFilter = blur, BlendMode = SKBlendMode.Src };
+            canvas.DrawBitmap(source, 0, 0, paint);
+        }
+        var input = new PixelBuffer(source);
+        var output = new PixelBuffer(result);
+        Parallel.For(0, source.Height, y =>
+        {
+            for (var x = 0; x < source.Width; x++)
+            {
+                var original = input.Read(x, y);
+                var softened = output.Read(x, y);
+                var color = softened.A > 0 ? softened.Straight : original.Straight;
+                output.Write(x, y, (color with { A = original.A }).Premultiplied);
+            }
+        });
+        Pixels.Invalidate(result);
+        return result;
     }
 
     private static SKBitmap Draw(SKBitmap source, int padX, int padY, SKImageFilter filter)
@@ -226,10 +307,18 @@ public static unsafe partial class ImageFilters
         return Math.Clamp(sum / 3 * 1.7f, -1, 1);
     }
 
-    private static SKBitmap Sharpen(SKBitmap source, double radius, double strength)
+    private static double StandaloneDistortion(FilterSettings settings) =>
+        settings.Distortion * (settings.LegacyKernel == true ? .01 : StandaloneDistortionFactor);
+
+    private static double SharpenSigma(FilterSettings settings) =>
+        settings.LegacyKernel == true ? Math.Max(.3, settings.Radius / 2) : Math.Max(.1, settings.Radius);
+
+    private static double SharpenStrength(FilterSettings settings) =>
+        settings.Amount / (settings.LegacyKernel == true ? 50 : 100);
+
+    private static SKBitmap Sharpen(SKBitmap source, double sigma, double strength)
     {
-        var sigma = (float)Math.Max(0.3, radius / 2);
-        using var filter = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
+        using var filter = SKImageFilter.CreateBlur((float)sigma, (float)sigma, SKShaderTileMode.Clamp);
         using var blurred = new SKBitmap(source.Info);
         using (var canvas = new SKCanvas(blurred))
         using (var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src })

@@ -496,15 +496,16 @@ public sealed partial class LayersPanel : UserControl
         var eye = new Button { Classes = { "flat" }, Width = 24, Height = 22, Padding = new Thickness(0), Content = Icons.Create(enabled ? Icons.Eye : Icons.EyeOff, 12, enabled ? Palette.Secondary : new SolidColorBrush(Color.Parse("#555555"))) };
         Locale.Tip(eye, enabled ? "Hide " + LayerEffects.DisplayName(kind).ToLowerInvariant() : "Show " + LayerEffects.DisplayName(kind).ToLowerInvariant());
         eye.Click += (_, _) => current.ToggleEffect(layer, kind);
-        var name = Ui.Label(LayerEffects.DisplayName(kind), enabled ? Palette.Foreground : Palette.Secondary);
-        name.FontSize = 11.5;
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(depth * 14 + 46, 0, 0, 0), Opacity = parentVisible ? 1 : 0.45, Children = { eye, name } };
+        var name = Ui.Label(Locale.T(LayerEffects.DisplayName(kind)), enabled ? Palette.Foreground : Palette.Secondary, 11.5);
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        var content = PaintLayout.Columns("24,*", 6, eye, name);
+        content.Margin = new Thickness(depth * 14 + 46, 0, 0, 0);
+        content.Opacity = parentVisible ? 1 : 0.45;
         var row = new Border
         {
             Child = content, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(4, 1), Height = 24,
             CornerRadius = new CornerRadius(4), Margin = new Thickness(4, 0), Tag = (layer, kind)
         };
-        row.SetValue(Palette.UpdatedControlsProperty, false);
         Locale.Tip(row, "Click to select, double-click to edit, Alt-drag onto another layer to copy the " + LayerEffects.DisplayName(kind).ToLowerInvariant());
         row.PointerPressed += (_, e) =>
         {
@@ -540,15 +541,22 @@ public sealed partial class LayersPanel : UserControl
     private Control BuildSmartFilterRow(Layer layer, SmartFilter filter, int depth)
     {
         var current = session!;
-        var toggle = Ui.Check("", filter.Enabled, enabled => current.ChangeSmartFilter(layer, filter.Id, enabled: enabled));
-        var edit = Ui.TextButton(FilterSettings.DisplayName(filter.Settings.Kind) + "…", () => EditSmartFilterRequested?.Invoke(layer, filter));
-        edit.MaxWidth = 130;
+        var toggle = Ui.Switch("", filter.Enabled, enabled => current.ChangeSmartFilter(layer, filter.Id, enabled: enabled));
+        Locale.Tip(toggle, "Smart Filters");
+        var title = FilterSettings.DisplayName(filter.Settings.Kind) + "…";
+        var edit = Ui.TextButton(title, () => EditSmartFilterRequested?.Invoke(layer, filter));
+        edit.MinWidth = 0;
+        edit.Padding = new Thickness(8, 0);
+        var caption = Ui.Label(Locale.T(title));
+        caption.TextTrimming = TextTrimming.CharacterEllipsis;
+        edit.Content = caption;
         Locale.Tip(edit, FilterSettings.DisplayName(filter.Settings.Kind));
         var blending = Ui.TextButton($"{filter.Opacity:P0}", () => EditSmartFilterBlendingRequested?.Invoke(layer, filter));
+        blending.MinWidth = 0;
+        blending.Padding = new Thickness(8, 0);
         Locale.Tip(blending, $"Smart filter blending: {filter.Blend.DisplayName()}, {filter.Opacity:P0}");
         var delete = Ui.IconButton(Icons.Trash, "Delete smart filter", () => current.ChangeSmartFilter(layer, filter.Id, remove: true));
-        var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = Ui.Row(5, toggle, edit, blending, delete) };
-        row.SetValue(Palette.UpdatedControlsProperty, false);
+        var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = PaintLayout.Columns("Auto,*,Auto,Auto", 5, toggle, edit, blending, delete) };
         var menu = new ContextMenu();
         void Add(string name, Action action, bool enabled = true)
         {

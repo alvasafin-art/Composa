@@ -77,13 +77,14 @@ public static partial class DocumentRenderer
                     || !Whole(matrix.TransX) || !Whole(matrix.TransY)) return false;
                 var x = (int)matrix.TransX;
                 var y = (int)matrix.TransY;
-                if (EffectsOf(layer, options) is { } effect)
+                if (LayerEffectsRenderer.Cached(layer.RenderFilterPixels()!, layer.RenderMask(), layer.Effects, layer.FillOpacity) is { } effect)
                 {
                     pixels = effect.Image;
                     x -= effect.Inset;
                     y -= effect.Inset;
                 }
-                else if (layer.Mask != null || layer.VectorMask != null || layer.FillOpacity != 1) return false;
+                else if (layer.Mask != null || layer.VectorMask != null || layer.FillOpacity != 1 ||
+                    layer.Effects?.Visible() is { IsEmpty: false }) return false;
                 if (pixels.ColorType != colorType || pixels.AlphaType != SKAlphaType.Premul
                     || !RgbProfile.SameSpace(pixels.ColorSpace, document.Profile.Space)) return false;
                 var left = x * view.Scale + offset.X;

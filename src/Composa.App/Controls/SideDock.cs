@@ -16,6 +16,9 @@ public sealed class DockSection(string title, Control content, DockPanelState st
     public DockPanelState State { get; set; } = state;
     internal double ExtraHeight { get; set; }
     internal bool TemporarilyCollapsed { get; set; }
+    internal bool IsEditing { get; set; }
+    internal string? ContextTitle { get; set; }
+    internal Control? ContextActions { get; set; }
     internal Control? Frame { get; set; }
 }
 
@@ -44,6 +47,10 @@ public sealed class SideDock : UserControl
     public IEnumerable<DockSection> Ordered(bool onLeft) => sections.Where(section => section.State.Left == onLeft).OrderBy(section => section.State.Order);
     internal IEnumerable<(int Index, DockColumn View)> Columns(bool onLeft) =>
         columns.Where(pair => pair.Key.Left == onLeft).Select(pair => (pair.Key.Column, pair.Value));
+
+    internal bool ShareTabs(DockSection first, DockSection second) =>
+        first.State.Left == second.State.Left && first.State.Column == second.State.Column &&
+        GroupKey(first) == GroupKey(second);
 
     public bool Presents(DockSection section) => groups.TryGetValue(section, out var group) && group.Active == section && !section.State.Collapsed;
 

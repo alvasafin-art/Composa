@@ -557,10 +557,11 @@ public sealed partial class MainWindow
             workspace.Before = false;
             RepaintDepth(workspace);
         }
-        var undoLight = SceneIcon(new Icons.Icon("M9 8H4v-5 M4 8a8 8 0 1 1-1 8"), "Undo", "SceneLightUndo", () => MoveLightHistory(-1));
-        var redoLight = SceneIcon(new Icons.Icon("M15 8h5v-5 M20 8a8 8 0 1 0 1 8"), "Redo", "SceneLightRedo", () => MoveLightHistory(1));
-        body.Children.AddRange([directional ? SceneHeading(DepthName(kind), before, undoLight, redoLight, analysis)
-            : SceneHeading(DepthName(kind), before, resetEffect, analysis), status, progress]);
+        var undoLight = SceneIcon(Icons.Undo, "Undo", "SceneLightUndo", () => MoveLightHistory(-1));
+        var redoLight = SceneIcon(Icons.Redo, "Redo", "SceneLightRedo", () => MoveLightHistory(1));
+        SetPropertiesHeading(DepthName(kind), directional ? Ui.Row(4, before, undoLight, redoLight, analysis)
+            : Ui.Row(4, before, resetEffect, analysis));
+        body.Children.AddRange([status, progress]);
         Button[] quality = [];
         Button? installDepth = null;
         if (draft.UsesRelativeDepth)
@@ -639,12 +640,14 @@ public sealed partial class MainWindow
             var hex = Ui.Label("", size: 11);
             var button = SceneButton(label, async () =>
             {
-                var color = await Prompts.Color(this, label, new SKColor(current()), profile: Composa.ColorManagement.RgbProfile.Srgb);
-                if (color is { } chosen && VisibleDepthEdit == workspace)
+                var original = new SKColor(current());
+                void Preview(SKColor color)
                 {
-                    write((uint)chosen);
+                    if (VisibleDepthEdit != workspace || current() == (uint)color) return;
+                    write((uint)color);
                     RepaintDepth(workspace);
                 }
+                Preview(await Prompts.Color(this, label, original, Preview, Composa.ColorManagement.RgbProfile.Srgb) ?? original);
             }, id);
             button.Content = Ui.Row(6, chip, hex);
             Locale.Tip(button, label);

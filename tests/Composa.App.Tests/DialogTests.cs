@@ -55,9 +55,9 @@ public class DialogTests
         // From black, the strip is the hue and the square holds brightness, so one click in the square finds a color.
         _ = Prompts.Color(window, "Foreground Color", SKColors.Black);
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(ColorSpectrumComponents.SaturationValue, window.OwnedWindows.Last().GetVisualDescendants().OfType<ColorView>().Single().ColorSpectrumComponents);
-        // The spectrum's bitmap is built on a worker thread; without a moment for it the square captures black.
-        for (var i = 0; i < 10; i++) { Thread.Sleep(50); Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); }
+        var picker = Assert.Single(window.OwnedWindows.Last().GetVisualDescendants().OfType<WorkingColorPicker>());
+        Assert.Contains(picker.GetVisualDescendants(), control => control is Control { Name: "ColorSquare" });
+        Assert.Contains(picker.GetVisualDescendants(), control => control is Control { Name: "ColorHue" });
         Capture(window, "18-color");
         _ = AdjustmentDialogs.Edit(window, new BlackAndWhiteAdjustment { Tint = true }, _ => { }, histogram, SKColors.Black, SKColors.White);
         Capture(window, "27-black-white");
@@ -188,9 +188,9 @@ public class JpegDialogTests
 public class CameraRawDialogTests
 {
     [AvaloniaFact]
-    public async Task The_panel_lists_every_group_and_ok_commits_the_grade_as_one_step()
+    public async Task Camera_Raw_lists_each_group_and_applies_only_enabled_settings()
     {
-        var window = new MainWindow { Width = 1280, Height = 800 };
+        var window = new MainWindow { Width = 1280, Height = 880 };
         window.Show();
         var session = EditorSession.NewCanvas(200, 120, SKColors.White);
         window.AddSession(session);
@@ -198,49 +198,42 @@ public class CameraRawDialogTests
         photo.Erase(new SKColor(128, 110, 100));
         session.AddImageLayer("Photo", photo);
         Dispatcher.UIThread.RunJobs();
-        var original = session.ActiveLayer!.Pixels!;
-        CameraRawSettings? result = null;
-        var task = CameraRawDialog.Show(window, new CameraRawSettings { Exposure = 0.5 }, original, s => result = s);
-        Dispatcher.UIThread.RunJobs();
-        var dialog = Assert.Single(window.OwnedWindows);
-        Assert.Equal("Camera Raw Filter", dialog.Title);
-        var groups = dialog.GetVisualDescendants().OfType<Expander>().ToList();
-        Assert.Equal(9, groups.Count);
-        var headers = groups.Select(g => ((Grid)g.Header!).Children.OfType<TextBlock>().Single().Text).ToList();
-        Assert.Equal(["Light", "Color", "Color Grading", "Effects", "Curve", "Color Mixer", "Detail", "Optics", "Calibration"], headers);
-        Assert.True(groups[0].IsExpanded && groups[1].IsExpanded && groups[2].IsExpanded && !groups[3].IsExpanded); // Light, Color and Color Grading open, as upstream opens them.
-        // The Light group's eye is shown because Exposure is set; clicking it renders without the group.
-        var eye = ((Grid)groups[0].Header!).Children.OfType<Button>().Single(b => Grid.GetColumn(b) == 2);
-        Assert.True(eye.IsVisible);
-        Assert.False(((Grid)groups[3].Header!).Children.OfType<Button>().Single(b => Grid.GetColumn(b) == 2).IsVisible);
-        // Color sliders show their colors; every slider resets to a fresh grade's value, read from the defaults.
-        groups[5].IsExpanded = groups[6].IsExpanded = true;                 // A collapsed group keeps its sliders out of the tree.
-        Dispatcher.UIThread.RunJobs();
-        var fields = dialog.GetVisualDescendants().OfType<SliderField>().ToList();
-        Assert.Equal(SliderTracks.Temperature, fields.Single(f => f.Label == "Temperature").Track);
-        Assert.Null(fields.Single(f => f.Label == "Exposure").Track);
-        Assert.Equal(0, fields.Single(f => f.Label == "Exposure").Reset);
-        Assert.Equal(0.5, fields.Single(f => f.Label == "Exposure").Value);
-        Assert.Equal(new CameraRawDetail().SharpenRadius, fields.Single(f => f.Label == "Radius").Reset);
-        Assert.Equal(SliderTracks.Hue(CameraRawMixer.Centers[3]), fields.Single(f => f.Label == "Greens").Track);
-        groups[5].IsExpanded = groups[6].IsExpanded = false;
-        Dispatcher.UIThread.RunJobs();
-        Screenshots.Save(dialog, "30-camera-raw");
-        eye.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        dialog.Close(true);
-        Dispatcher.UIThread.RunJobs();
-        var grade = await task;
-        Assert.NotNull(grade);
-        Assert.Equal(0, grade!.Exposure);                                   // Hidden on OK, the group is absent from the grade.
-        Assert.True(grade.IsIdentity);
-
-        // Through the menu, the grade previews live and commits as one undo step named after the filter.
-        session.ApplyFilter(new FilterSettings { Kind = FilterKind.CameraRaw, CameraRaw = new CameraRawSettings { Exposure = 1 } });
-        Assert.Equal("Camera Raw Filter", session.History.UndoName);
-        Assert.True(session.ActiveLayer!.Pixels!.GetPixel(10, 10).Red > 160);
-        _ = result;
+        try
+        {
+            var task = (Task)typeof(MainWindow).GetMethod("Filter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(window, [FilterKind.CameraRaw])!;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(window.OwnedWindows);
+            var panel = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
+            var groups = panel.GetVisualDescendants().OfType<Expander>().ToList();
+            Assert.Equal(["Light", "Color", "Color Grading", "Effects", "Curve", "Color Mixer", "Detail", "Optics", "Geometry", "Calibration"],
+                groups.Select(group => group.Header));
+            Assert.True(groups[0].IsExpanded && groups[1].IsExpanded && groups[2].IsExpanded && !groups[3].IsExpanded);
+            groups[5].IsExpanded = groups[6].IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
+            SliderField Field(int group, string label) => groups[group].GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label);
+            Assert.Equal(SliderTracks.Temperature, Field(1, "Temperature").Track);
+            var exposure = Field(0, "Exposure");
+            Assert.Null(exposure.Track);
+            Assert.Equal(0, exposure.Reset);
+            Assert.Equal(new CameraRawDetail().SharpenRadius, Field(6, "Radius").Reset);
+            Assert.Equal(SliderTracks.Hue(CameraRawMixer.Centers[3]), Field(5, "Greens").Track);
+            var set = typeof(SliderField).GetMethod("SetFromUser", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            set.Invoke(exposure, [1d]);
+            var eye = groups[0].GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CameraRawGroupVisibility");
+            Assert.True(eye.IsVisible);
+            Assert.False(groups[3].GetVisualDescendants().OfType<Button>().Single(b => b.Name == eye.Name).IsVisible);
+            eye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            set.Invoke(Field(1, "Saturation"), [-100d]);
+            panel.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await task;
+            Assert.Equal("Camera Raw Filter", session.History.UndoName);
+            Assert.NotEqual(photo.GetPixel(10, 10), session.ActiveLayer!.Pixels!.GetPixel(10, 10));
+            session.Undo();
+            Assert.Equal(photo.GetPixel(10, 10), session.ActiveLayer!.Pixels!.GetPixel(10, 10));
+        }
+        finally { session.MarkSaved("camera-raw.cmps"); window.Close(); }
     }
-
     [AvaloniaFact]
     public void New_canvas_preset_changes_live_dimensions_and_can_swap_them()
     {

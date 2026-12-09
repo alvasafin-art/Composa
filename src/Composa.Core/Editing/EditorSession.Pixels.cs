@@ -382,7 +382,13 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Computes against the immutable preview input. Only the current request may publish its result.</summary>
-    public async Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current)
+    public Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current) =>
+        PreviewFilterAsync(settings, current, default(CameraRawPreview));
+
+    public Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current, (bool Shadows, bool Highlights) clipping) =>
+        PreviewFilterAsync(settings, current, new CameraRawPreview(CameraRawPreviewMode.Grade, ShadowWarning: clipping.Shadows, HighlightWarning: clipping.Highlights));
+
+    public async Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current, CameraRawPreview preview)
     {
         if (previewLayer is not { } layer || previewOriginal is not { } original || !current()) return false;
         var adjusted = FilterForPreview(settings);
@@ -391,7 +397,7 @@ public sealed partial class EditorSession
         var (result, growX, growY) = await Task.Run(() =>
         {
             using var component = extract ? Pixels.ExtractChannel(original, channels) : null;
-            return FilterPixels(component ?? original, adjusted);
+            return FilterPixels(component ?? original, adjusted, preview);
         });
         if (!current() || previewOriginal != original || previewLayer != layer) { result.Dispose(); return false; }
         ApplyPreviewResult(layer, original, AffectedArea(layer), result, growX, growY, true);
@@ -404,12 +410,35 @@ public sealed partial class EditorSession
         // Radii and distances are given in document pixels; a scaled-down photo has several source pixels to each.
         if (previewLayer is { } target)
         {
-            var matrix = TargetMatrix(target);
+            var matrix = !IsEditingMask && previewTransform != null && previewOriginal != null
+                ? previewTransform.Matrix(previewOriginal.Width, previewOriginal.Height) : TargetMatrix(target);
             var scale = Math.Sqrt(Math.Abs(matrix.ScaleX * matrix.ScaleY - matrix.SkewX * matrix.SkewY));
             if (scale > 1e-6 && Math.Abs(scale - 1) > 1e-3)
                 settings = settings with { Radius = settings.Radius / scale, BloomRadius = settings.BloomRadius / scale, TonalRadius = settings.TonalRadius / scale, CameraRawScale = 1 / scale, Painterly = settings.Painterly with { BrushSize = settings.Painterly.BrushSize / scale } };
+            if (settings.Kind == FilterKind.ProgressiveBlur && matrix.TryInvert(out var sourceMatrix))
+            {
+                var blur = settings.ProgressiveBlur;
+                settings = settings with { ProgressiveBlur = blur with
+                {
+                    From = blur.From * settings.CameraRawScale, To = blur.To * settings.CameraRawScale,
+                    Start = blur.Start is { } start ? sourceMatrix.MapPoint(start) : null,
+                    End = blur.End is { } end ? sourceMatrix.MapPoint(end) : null
+                } };
+            }
+            if (settings.Kind == FilterKind.RgbSplit && matrix.TryInvert(out var rgbSource))
+            {
+                var split = settings.RgbSplit;
+                settings = settings with { RgbSplit = split with
+                {
+                    Distance = split.Distance * settings.CameraRawScale, Blur = split.Blur * settings.CameraRawScale,
+                    Center = split.Center is { } center ? rgbSource.MapPoint(center) : null,
+                    Reach = split.Reach * settings.CameraRawScale
+                } };
+            }
             // A floating layer's blur spreads past its edges; one that fills the canvas has nothing to spread into.
-            var bounds = target.Pixels != null ? target.Bounds : new SKRect(0, 0, document.Width, document.Height);
+            var bounds = previewOriginal != null
+                ? matrix.MapRect(SKRect.Create(previewOriginal.Width, previewOriginal.Height))
+                : new SKRect(0, 0, document.Width, document.Height);
             settings = settings with { ClampEdges = bounds.Left <= 0.5f && bounds.Top <= 0.5f && bounds.Right >= document.Width - 0.5f && bounds.Bottom >= document.Height - 0.5f };
             if (settings.Kind == FilterKind.Vignette)
             {
@@ -422,11 +451,15 @@ public sealed partial class EditorSession
         return settings;
     }
 
-    private static (SKBitmap Result, int GrowX, int GrowY) FilterPixels(SKBitmap source, FilterSettings settings)
+    private static (SKBitmap Result, int GrowX, int GrowY) FilterPixels(SKBitmap source, FilterSettings settings, CameraRawPreview preview = default)
     {
-        if (source.ColorType != SKColorType.Alpha8) return ImageFilters.Run(source, settings);
+        (SKBitmap Result, int GrowX, int GrowY) Run(SKBitmap pixels) =>
+            preview != default && settings.Kind == FilterKind.CameraRaw
+                ? (CameraRawPixels.Apply(pixels, settings.CameraRaw, settings.CameraRawScale, settings.Seed, preview), 0, 0)
+                : ImageFilters.Run(pixels, settings);
+        if (source.ColorType != SKColorType.Alpha8) return Run(source);
         using var color = MaskToColor(source);
-        var (result, growX, growY) = ImageFilters.Run(color, settings);
+        var (result, growX, growY) = Run(color);
         using (result) return (ColorToMask(result), growX, growY);
     }
 
@@ -437,6 +470,8 @@ public sealed partial class EditorSession
     }, mix: false);
 
     public void PreviewComputedFill(SKBitmap bitmap) => Preview(_ => (Pixels.Clone(bitmap), 0, 0), mix: false);
+
+    public void RestorePreviewSource() => Preview(source => (Pixels.Clone(source), 0, 0), mix: false);
 
     private void Preview(Func<SKBitmap, (SKBitmap Result, int GrowX, int GrowY)> run, bool mix = true)
     {

@@ -63,7 +63,11 @@ public class DialogWindow : Window
     public async Task<bool> Ask(Window owner) => await ShowDialog<bool?>(owner) == true;
 
     /// <summary>OK and Enter. A panel shown without <see cref="Ask"/> overrides these to act instead of closing with a result.</summary>
-    protected virtual void Accept() { if (ValidateAccept?.Invoke() != false) Close(true); }
+    protected virtual void Accept()
+    {
+        if (ValidateAccept?.Invoke() == false) return;
+        Close(true);
+    }
     /// <summary>Cancel and Escape.</summary>
     protected virtual void Reject() => Close(false);
 
@@ -108,63 +112,18 @@ public static class Prompts
     {
         profile ??= Ui.WorkingProfile(owner);
         var display = Ui.DisplayProfile(owner);
-        if (!profile.Equals(Composa.ColorManagement.RgbProfile.Srgb) || !display.Equals(Composa.ColorManagement.RgbProfile.Srgb))
+        var model = CanvasColorMode.RGB;
+        for (Window? current = owner; current != null; current = current.Owner as Window)
         {
-            var picker = new Controls.WorkingColorPicker(initial, profile, display);
-            var after = new Controls.ColorSwatch { Width = 60, Height = 28, Background = new SolidColorBrush(initial.ToDisplay(profile, display)) };
-            picker.Changed += color => { after.Background = new SolidColorBrush(color.ToDisplay(profile, display)); preview?.Invoke(color); };
-            var rows = Ui.Column(10, picker, Ui.Row(10, Ui.Label(Locale.T("Before / After"), Palette.Secondary),
-                new Controls.ColorSwatch { Width = 60, Height = 28, Background = new SolidColorBrush(initial.ToDisplay(profile, display)) }, after));
-            return await new DialogWindow(title, rows).Ask(owner) ? picker.Color : null;
+            if (current is not MainWindow { Session: { } session }) continue;
+            model = session.Document.ColorMode;
+            break;
         }
-        // Saturation across and brightness up in the square, hue on the strip, as Photoshop lays it out. The control's
-        // default puts brightness on the strip, where a black starting color leaves it at zero and every click in the
-        // square stays black.
-        var view = new ColorView
-        {
-            Color = initial.ToAvalonia(), IsAlphaEnabled = false, IsAlphaVisible = false, IsColorPaletteVisible = true,
-            IsColorModelVisible = true, IsHexInputVisible = true, Width = 360, ColorSpectrumComponents = ColorSpectrumComponents.SaturationValue
-        };
-        view.TemplateApplied += (_, e) =>
-        {
-            var tabs = e.NameScope.Find("PART_TabControl") as TabControl;
-            var palette = tabs?.Items.OfType<TabItem>().Select(tab => tab.Content).OfType<ListBox>().FirstOrDefault();
-            if (palette == null) return;
-            palette.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Color>((color, _) =>
-            {
-                var sample = new Controls.ColorSwatch { Background = new SolidColorBrush(color) };
-                Avalonia.Automation.AutomationProperties.SetName(sample, color.ToString());
-                ToolTip.SetTip(sample, color.ToString());
-                return sample;
-            });
-        };
-        view.Loaded += (_, _) =>
-        {
-            foreach (var sample in view.GetVisualDescendants().OfType<ColorPreviewer>().SelectMany(previewer => previewer.GetVisualDescendants()).OfType<Border>()
-                .Where(border => border.Name is "PART_AccentDecrement1Border" or "PART_AccentDecrement2Border" or "PART_AccentIncrement1Border" or "PART_AccentIncrement2Border"))
-                Controls.ColorSwatch.OutlineNativeSample(sample);
-        };
-        if (preview != null) view.ColorChanged += (_, e) => preview(e.NewColor.ToSkia().WithAlpha(255));
-        var swatches = Ui.Row(0,
-            new Controls.ColorSwatch { Width = 60, Height = 28, Background = new SolidColorBrush(initial.ToAvalonia()) },
-            new Controls.ColorSwatch { Width = 60, Height = 28, [!Controls.ColorSwatch.BackgroundProperty] = view.GetObservable(ColorView.ColorProperty).Select(c => (IBrush)new SolidColorBrush(c)).ToBinding() });
-        var body = Ui.Column(10, view, Ui.Row(10, Ui.Label(Locale.T("Before / After"), Palette.Secondary), swatches));
-        return await new DialogWindow(title, body).Ask(owner) ? view.Color.ToSkia().WithAlpha(255) : null;
+        var picker = new Controls.WorkingColorPicker(initial, profile, display, colorMode: model);
+        if (preview != null) picker.Changed += preview;
+        return await new DialogWindow(title, picker).Ask(owner) ? picker.Color : null;
     }
 
-    private static IObservable<TResult> Select<T, TResult>(this IObservable<T> source, Func<T, TResult> map) => new MapObservable<T, TResult>(source, map);
-
-    private sealed class MapObservable<T, TResult>(IObservable<T> source, Func<T, TResult> map) : IObservable<TResult>
-    {
-        public IDisposable Subscribe(IObserver<TResult> observer) => source.Subscribe(new Observer(observer, map));
-
-        private sealed class Observer(IObserver<TResult> inner, Func<T, TResult> map) : IObserver<T>
-        {
-            public void OnCompleted() => inner.OnCompleted();
-            public void OnError(Exception error) => inner.OnError(error);
-            public void OnNext(T value) => inner.OnNext(map(value));
-        }
-    }
 }
 
 public static partial class CanvasDialogs

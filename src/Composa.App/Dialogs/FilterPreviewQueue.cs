@@ -20,9 +20,16 @@ internal sealed class FilterPreviewQueue(Func<Filters.FilterSettings, Func<bool>
         pending = null;
     }
 
-    public Task<bool> Render(Filters.FilterSettings value)
+    public void Reset()
     {
         Invalidate();
+        applied = null;
+    }
+
+    public Task<bool> Render(Filters.FilterSettings value, bool publishInFlight = false)
+    {
+        if (publishInFlight) pending?.Completion.TrySetResult(false);
+        else Invalidate();
         var request = new Request(value, revision);
         pending = request;
         if (!active) _ = Drain();

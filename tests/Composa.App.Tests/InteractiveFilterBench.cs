@@ -73,12 +73,11 @@ public class InteractiveFilterBench
             {
                 var task = (Task)applyFilter.Invoke(window, [FilterKind.MotionBlur])!;
                 Pump();
-                var dialog = window.OwnedWindows.OfType<DialogWindow>().Single();
+                var dialog = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
                 var fields = dialog.GetVisualDescendants().OfType<SliderField>().ToArray();
-                var sample = dialog.GetVisualDescendants().OfType<Image>().Single(image => image.Name == "FilterLayerPreview");
                 setSlider.Invoke(fields.Single(f => f.Label == "Angle"), [37d]);
                 var distance = fields.Single(f => f.Label == "Distance");
-                var previous = sample.Source;
+                var previous = session.ActiveLayer!.Pixels;
                 var frames = new List<double>();
                 var motion = Stopwatch.StartNew();
                 for (var step = 1; step <= 38; step++)
@@ -86,8 +85,9 @@ public class InteractiveFilterBench
                     setSlider.Invoke(distance, [23d + step]);
                     await Task.Delay(9, token);
                     Pump();
-                    if (sample.Source != null && !ReferenceEquals(previous, sample.Source))
-                    { previous = sample.Source; frames.Add(motion.Elapsed.TotalMilliseconds); }
+                    var current = session.ActiveLayer!.Pixels;
+                    if (current != null && !ReferenceEquals(previous, current))
+                    { previous = current; frames.Add(motion.Elapsed.TotalMilliseconds); }
                 }
                 var apply = Stopwatch.StartNew();
                 Accept(dialog);
@@ -198,7 +198,7 @@ public class InteractiveFilterBench
                         var task = (Task)typeof(MainWindow).GetMethod(smart ? "SmartFilter" : "Filter", BindingFlags.Instance | BindingFlags.NonPublic)!
                             .Invoke(window, smart ? [kind, null, null] : [kind])!;
                         Pump();
-                        var dialog = window.OwnedWindows.OfType<DialogWindow>().Single();
+                        var dialog = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
                         if (smart)
                         {
                             var detail = dialog.GetVisualDescendants().OfType<Expander>().Single(e => Equals(e.Tag, CameraRawGroup.Detail));
@@ -210,21 +210,20 @@ public class InteractiveFilterBench
                         }
                         var slider = dialog.GetVisualDescendants().OfType<SliderField>().First(f => f.Label == label);
                         await Wait(450);
-                        var image = dialog.GetVisualDescendants().OfType<Image>().FirstOrDefault(i => i.Name is "CameraRawPreview" or "FilterLayerPreview" || i.Source is Bitmap);
-                        object? Snapshot() => image == null ? session.ActiveLayer!.Pixels : image.Source;
+                        object? Snapshot() => session.ActiveLayer!.Pixels;
                         var snapshots = new List<double>();
                         var offsets = new List<double>();
                         var input = new List<double>();
                         var last = Snapshot();
-                        var start = slider.TranslatePoint(new Point(44, slider.Bounds.Height / 2), dialog)!.Value;
-                        dialog.MouseDown(start, MouseButton.Left);
+                        var start = slider.TranslatePoint(new Point(118, slider.Bounds.Height / 2), window)!.Value;
+                        window.MouseDown(start, MouseButton.Left);
                         var watch = Stopwatch.StartNew();
                         var pointer = start;
                         for (var i = 0; i < 38; i++)
                         {
                             pointer = start + new Point(i * (kind == FilterKind.MotionBlur ? .55 : kind == FilterKind.GaussianBlur ? 1.25 : 4), 0);
                             var then = Stopwatch.GetTimestamp();
-                            dialog.MouseMove(pointer, RawInputModifiers.LeftMouseButton);
+                            window.MouseMove(pointer, RawInputModifiers.LeftMouseButton);
                             Pump();
                             input.Add(Stopwatch.GetElapsedTime(then).TotalMilliseconds);
                             await Wait(9);
@@ -236,7 +235,7 @@ public class InteractiveFilterBench
                                 offsets.Add(slider.Value);
                             }
                         }
-                        dialog.MouseUp(pointer, MouseButton.Left);
+                        window.MouseUp(pointer, MouseButton.Left);
                         var apply = Stopwatch.StartNew();
                         Accept(dialog);
                         await Finish(task);
@@ -255,37 +254,37 @@ public class InteractiveFilterBench
                     try
                     {
                         var task = (Task)typeof(MainWindow).GetMethod("Liquify", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
-                        var dialog = window.OwnedWindows.OfType<LiquifyDialog>().Single();
-                        await Until(() => !dialog.IsRendering);
+                        var dialog = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
+                        var liquify = window.ActiveLiquify!;
+                        await Until(() => !liquify.IsRendering);
                         if (native)
                         {
                             dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "100%")
                                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            await Until(() => !dialog.IsRendering);
+                            await Until(() => !liquify.IsRendering);
                         }
                         var slider = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Size");
                         typeof(SliderField).GetMethod("SetFromUser", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(slider, [650d]);
-                        var bitmap = typeof(MaskRefineView).GetField("bitmap", BindingFlags.Instance | BindingFlags.NonPublic)!;
                         var start = new SKPoint(photo.Width / 2, photo.Height / 2);
-                        Point At(SKPoint point) => dialog.View.TranslatePoint(dialog.View.ToView(point), dialog)!.Value;
-                        dialog.MouseDown(At(start), MouseButton.Left);
-                        var last = bitmap.GetValue(dialog.View);
+                        Point At(SKPoint point) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(session.ActiveLayer!.Matrix.MapPoint(point)), window)!.Value;
+                        window.MouseDown(At(start), MouseButton.Left);
+                        var last = session.ActiveLayer!.Pixels;
                         var frames = new List<double>(); var input = new List<double>();
                         var watch = Stopwatch.StartNew();
                         for (var i = 1; i <= 18; i++)
                         {
                             var then = Stopwatch.GetTimestamp();
-                            dialog.MouseMove(At(start + new SKPoint(i * 5, i * 2)), RawInputModifiers.LeftMouseButton);
+                            window.MouseMove(At(start + new SKPoint(i * 5, i * 2)), RawInputModifiers.LeftMouseButton);
                             Pump();
                             input.Add(Stopwatch.GetElapsedTime(then).TotalMilliseconds);
                             await Wait(9);
-                            var next = bitmap.GetValue(dialog.View);
+                            var next = session.ActiveLayer!.Pixels;
                             if (next != null && !ReferenceEquals(last, next)) { last = next; frames.Add(watch.Elapsed.TotalMilliseconds); }
                         }
-                        dialog.MouseUp(At(start + new SKPoint(90, 36)), MouseButton.Left);
+                        window.MouseUp(At(start + new SKPoint(90, 36)), MouseButton.Left);
                         var release = Stopwatch.StartNew();
                         var immediate = (acceptance || liquifyOnly) && repeat % 4 >= 2;
-                        if (!immediate) await Until(() => !dialog.IsRendering);
+                        if (!immediate) await Until(() => !liquify.IsRendering);
                         double? releaseMs = immediate ? null : release.Elapsed.TotalMilliseconds;
 #if CANVAS_PERFORMANCE
                         CanvasPerformanceTrace.Reset();
@@ -383,7 +382,8 @@ public class InteractiveFilterBench
         window.Close(); Pump();
     }
 
-    private static void Accept(DialogWindow dialog) => dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
+    private static void Accept(Control dialog) => dialog.GetVisualDescendants().OfType<Button>()
+        .Single(b => dialog is DialogWindow ? b.IsDefault : b.Content is "Apply" or "OK")
         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static string Hash(SKBitmap bitmap) => Convert.ToHexString(SHA256.HashData(bitmap.GetPixelSpan()));

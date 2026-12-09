@@ -33,12 +33,14 @@ public class LiquifyUiTests
         var session = new EditorSession(document); var window = new MainWindow { Width = 1280, Height = 860 }; window.Show(); window.AddSession(session);
         try
         {
-            var task = Invoke(window); var dialog = window.OwnedWindows.OfType<LiquifyDialog>().Single(); await Preview(dialog); Size(dialog, 650);
+            var task = Invoke(window); var dialog = OpenDock(window); await Preview(dialog); Size(dialog, 650);
             Drag(dialog, new(image.Width * .5f, image.Height * .55f), new(image.Width * .54f, image.Height * .55f));
             var full = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "100%"); full.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Preview(dialog);
-            Assert.StartsWith($"{image.Width}×{image.Height}", dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LiquifyStatus").Text);
+            Assert.Equal(image.Width, session.ActiveLayer!.Pixels!.Width);
+            Assert.Equal(image.Height, session.ActiveLayer.Pixels.Height);
+            Assert.False(dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LiquifyStatus").IsVisible);
             Tool(dialog, LiquifyTool.Freeze); Size(dialog, 200); Drag(dialog, new(image.Width * .5f, image.Height * .5f), new(image.Width * .5f, image.Height * .5f));
-            await Preview(dialog); Assert.True(Screenshots.Save(dialog, "liquify-real-net-rgb16")); Accept(dialog); await Finish(task);
+            await Preview(dialog); Assert.True(Screenshots.Save(window, "liquify-real-net-rgb16")); Accept(dialog); await Finish(task);
             Assert.Equal(before, image.Bytes); Assert.NotSame(image, session.ActiveLayer!.Pixels); Assert.Equal(SKColorType.RgbaF32, session.ActiveLayer.Pixels!.ColorType);
             using var stream = new MemoryStream(); ProjectFile.Write(session.Document, stream); stream.Position = 0; var loaded = ProjectFile.Read(stream);
             Assert.Equal(RgbProfile.DisplayP3, loaded.Profile); Assert.Equal(SKColorType.RgbaF32, loaded.ActiveLayer!.Pixels!.ColorType);
@@ -64,16 +66,16 @@ public class LiquifyUiTests
         {
             session.SmearMode = SmearMode.Liquify; window.SelectTool(Composa.Editing.Tool.Smear); Dispatcher.UIThread.RunJobs();
             Assert.True(window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "LiquifyWorkspace").IsEnabled);
-            var task = Invoke(window); var dialog = window.OwnedWindows.OfType<LiquifyDialog>().Single(); await Preview(dialog);
+            var task = Invoke(window); var dialog = OpenDock(window); await Preview(dialog);
             FullBrush(dialog); Size(dialog, 90);
             Drag(dialog, new(160.5f, 150.5f), new(190.5f, 150.5f)); var displaced = dialog.Field.DisplacementAt(190, 150); Assert.True(displaced.X < -25);
-            Assert.Equal(state, session.History.CurrentId); Assert.Same(source, session.ActiveLayer.Pixels);
+            Assert.Equal(state, session.History.CurrentId); Assert.Equal(original, source.Bytes);
             Tool(dialog, LiquifyTool.Freeze); Size(dialog, 50); Drag(dialog, new(190.5f, 150.5f), new(190.5f, 150.5f)); Assert.Equal(255, dialog.Field.FrozenAt(190, 150));
             Tool(dialog, LiquifyTool.Reconstruct); Drag(dialog, new(190.5f, 150.5f), new(190.5f, 150.5f)); Assert.Equal(displaced, dialog.Field.DisplacementAt(190, 150));
-            await Preview(dialog); Assert.True(Screenshots.Save(dialog, "liquify-freeze-rgb16"));
+            await Preview(dialog); Assert.True(Screenshots.Save(window, "liquify-freeze-rgb16"));
             Tool(dialog, LiquifyTool.Freeze); Drag(dialog, new(190.5f, 150.5f), new(190.5f, 150.5f), RawInputModifiers.Alt); Assert.Equal(0, dialog.Field.FrozenAt(190, 150));
             Tool(dialog, LiquifyTool.Reconstruct); Drag(dialog, new(190.5f, 150.5f), new(190.5f, 150.5f)); Assert.Equal(default, dialog.Field.DisplacementAt(190, 150));
-            dialog.View.Focus(); dialog.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control); Assert.Equal(displaced, dialog.Field.DisplacementAt(190, 150));
+            dialog.Canvas.Focus(); dialog.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control); Assert.Equal(displaced, dialog.Field.DisplacementAt(190, 150));
             dialog.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control | RawInputModifiers.Shift); Assert.Equal(default, dialog.Field.DisplacementAt(190, 150));
             Assert.Equal(original, source.Bytes); Accept(dialog); await Finish(task);
             Assert.NotSame(source, session.ActiveLayer.Pixels); Assert.Equal("Liquify", session.History.UndoName); Assert.Equal(ColorDepth.Sixteen, Pixels.DepthOf(session.ActiveLayer.Pixels!));
@@ -89,11 +91,12 @@ public class LiquifyUiTests
         var source = session.ActiveLayer!.Pixels!; var state = session.History.CurrentId; var before = source.Bytes;
         try
         {
-            var task = Invoke(window); var dialog = window.OwnedWindows.OfType<LiquifyDialog>().Single(); await Preview(dialog);
-            var original = dialog.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Content as string == "Show original"); original.IsChecked = true;
+            var task = Invoke(window); var dialog = OpenDock(window); await Preview(dialog);
+            Assert.Equal(["LiquifyReset", "LiquifyOriginal"], Assert.IsType<StackPanel>(dialog.State.HeaderActions).Children.Select(button => button.Name));
+            var original = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(c => c.Name == "LiquifyOriginal"); original.IsChecked = true;
             Drag(dialog, new(160, 150), new(190, 150)); Assert.False(dialog.Field.HasDeformation); original.IsChecked = false;
             for (var i = 0; i < 5; i++) Drag(dialog, new(160 + i * 4, 150), new(180 + i * 4, 150));
-            Assert.True(dialog.Field.HasDeformation); dialog.Close(false); await Finish(task);
+            Assert.True(dialog.Field.HasDeformation); dialog.Button("Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Finish(task);
             Assert.Equal(state, session.History.CurrentId); Assert.Same(source, session.ActiveLayer.Pixels); Assert.Equal(before, source.Bytes); Assert.Empty(window.OwnedWindows);
         }
         finally { window.Close(); }
@@ -105,7 +108,7 @@ public class LiquifyUiTests
         var window = new MainWindow { Width = 1280, Height = 860 }; window.Show(); var session = Scene(); window.AddSession(session); session.SelectRect(new(170, 100, 300, 230));
         try
         {
-            var task = Invoke(window); var dialog = window.OwnedWindows.OfType<LiquifyDialog>().Single(); await Preview(dialog); FullBrush(dialog);
+            var task = Invoke(window); var dialog = OpenDock(window); await Preview(dialog); FullBrush(dialog);
             Drag(dialog, new(160, 150), new(190, 150)); Assert.Equal(default, dialog.Field.DisplacementAt(160, 150)); Assert.True(dialog.Field.DisplacementAt(190, 150).X < -20);
             session.Fill(SKColors.Orange); var source = session.ActiveLayer!.Pixels; var state = session.History.CurrentId;
             Accept(dialog); await Finish(task); Assert.Equal(state, session.History.CurrentId); Assert.Same(source, session.ActiveLayer.Pixels);
@@ -132,7 +135,7 @@ public class LiquifyUiTests
         try
         {
             var operation = Invoke(window);
-            var dialog = window.OwnedWindows.OfType<LiquifyDialog>().Single();
+            var dialog = OpenDock(window);
             await Preview(dialog);
             dialog.MouseDown(At(dialog, new(150.5f, 140.5f)), MouseButton.Left);
             dialog.MouseUp(At(dialog, new(175.5f, 140.5f)), MouseButton.Left);
@@ -144,29 +147,51 @@ public class LiquifyUiTests
         finally { editor.MarkSaved("liquify-release.cmps", editor.History.CurrentId); window.Close(); }
     }
 
-    private static void FullBrush(LiquifyDialog dialog)
+    private sealed record Dock(MainWindow Window, Control Panel, LiquifyDialog State, CanvasView Canvas)
+    {
+        public LiquifyField Field => State.Field;
+        public IEnumerable<Visual> GetVisualDescendants() => Panel.GetVisualDescendants();
+        public Button Button(string label) => Panel.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label));
+        public void KeyPressQwerty(PhysicalKey key, RawInputModifiers modifiers) => Window.KeyPressQwerty(key, modifiers);
+        public void MouseDown(Point at, MouseButton button, RawInputModifiers modifiers = RawInputModifiers.None) => Window.MouseDown(at, button, modifiers);
+        public void MouseMove(Point at, RawInputModifiers modifiers) => Window.MouseMove(at, modifiers);
+        public void MouseUp(Point at, MouseButton button, RawInputModifiers modifiers = RawInputModifiers.None) => Window.MouseUp(at, button, modifiers);
+    }
+
+    private static Dock OpenDock(MainWindow window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        var panel = window.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "FilterWorkspace");
+        return new(window, panel.GetVisualAncestors().OfType<DockGroup>().First(), Assert.IsType<LiquifyDialog>(window.ActiveLiquify),
+            window.GetVisualDescendants().OfType<CanvasView>().Single());
+    }
+
+    private static void FullBrush(Dock dialog)
     {
         foreach (var label in new[] { "Strength", "Hardness" })
         { var field = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label); field.Focus(); dialog.KeyPressQwerty(PhysicalKey.End, RawInputModifiers.None); }
     }
-    private static void Tool(LiquifyDialog dialog, LiquifyTool tool) => dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LiquifyTool").SelectedIndex = (int)tool;
-    private static void Size(LiquifyDialog dialog, int size)
+    private static void Tool(Dock dialog, LiquifyTool tool) => dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LiquifyTool").SelectedIndex = (int)tool;
+    private static void Size(Dock dialog, int size)
     {
         var field = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Size"); field.BeginEdit(); Dispatcher.UIThread.RunJobs();
         field.GetVisualDescendants().OfType<TextBox>().Single().Text = size.ToString(); dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
     }
-    private static Point At(LiquifyDialog dialog, SKPoint point) => dialog.View.TranslatePoint(dialog.View.ToView(point), dialog)!.Value;
-    private static void Drag(LiquifyDialog dialog, SKPoint from, SKPoint to, RawInputModifiers modifiers = RawInputModifiers.None)
+    private static Point At(Dock dialog, SKPoint point) => dialog.Canvas.TranslatePoint(dialog.Canvas.ToScreen(point), dialog.Window)!.Value;
+    private static void Drag(Dock dialog, SKPoint from, SKPoint to, RawInputModifiers modifiers = RawInputModifiers.None)
     {
         dialog.MouseDown(At(dialog, from), MouseButton.Left, modifiers); dialog.MouseMove(At(dialog, to), RawInputModifiers.LeftMouseButton | modifiers);
         dialog.MouseUp(At(dialog, to), MouseButton.Left, modifiers); Dispatcher.UIThread.RunJobs();
     }
     private static Task Invoke(MainWindow window) => (Task)typeof(MainWindow).GetMethod("Liquify", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
-    private static void Accept(LiquifyDialog dialog) => dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    private static async Task Preview(LiquifyDialog dialog)
+    private static void Accept(Dock dialog) => dialog.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static async Task Preview(Dock dialog)
     {
-        for (var i = 0; i < 300 && dialog.IsRendering; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
-        Assert.False(dialog.IsRendering); Assert.DoesNotContain("failed", dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LiquifyStatus").Text);
+        for (var i = 0; i < 300 && dialog.State.IsRendering; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
+        Assert.False(dialog.State.IsRendering);
+        var status = dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LiquifyStatus");
+        Assert.False(status.IsVisible, status.Text);
     }
     private static async Task Finish(Task task)
     {

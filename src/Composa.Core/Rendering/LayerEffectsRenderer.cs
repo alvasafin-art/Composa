@@ -470,6 +470,23 @@ public static class LayerEffectsRenderer
             pixels.Width + inset, pixels.Height + inset)), inset);
     }
 
+    internal static Patch? RenderVisible(Layer layer, SKBitmap pixels, SKBitmap? mask, LayerEffects effects, SKRect documentBounds)
+    {
+        if (!layer.Matrix.TryInvert(out var inverse)) return null;
+        var halo = PatchHalo(effects with
+        {
+            Shadow = effects.Shadow is { } shadow ? shadow with { Distance = 0 } : null,
+            InnerShadow = effects.InnerShadow is { } inner ? inner with { Distance = 0 } : null
+        });
+        var region = Geometry.RoundOut(inverse.MapRect(documentBounds));
+        region.Inflate(halo, halo);
+        var inset = effects.Margin();
+        region = SKRectI.Intersect(region, new SKRectI(-inset, -inset, pixels.Width + inset, pixels.Height + inset));
+        if (region.IsEmpty || (long)region.Width * region.Height * pixels.BytesPerPixel > DocumentLimits.MaxSurfaceBytes) return null;
+        return new(layer.Id, RenderArea(pixels, mask, effects, layer.FillOpacity, region, sampleShiftedSource: true), 0,
+            new SKPointI(region.Left, region.Top), new SKSize(1, 1));
+    }
+
     internal static SKBitmap RenderBrushArea(SKBitmap pixels, SKBitmap? mask, LayerEffects effects, double fillOpacity, SKRectI area)
     {
         // Outside effects are entirely behind opaque paint. Once the whole padded patch
@@ -525,7 +542,8 @@ public static class LayerEffectsRenderer
         return true;
     }
 
-    private static SKBitmap RenderArea(SKBitmap pixels, SKBitmap? mask, LayerEffects visible, double fillOpacity, SKRectI area)
+    private static SKBitmap RenderArea(SKBitmap pixels, SKBitmap? mask, LayerEffects visible, double fillOpacity, SKRectI area,
+        bool sampleShiftedSource = false)
     {
         var width = area.Width;
         var height = area.Height;
@@ -566,7 +584,7 @@ public static class LayerEffectsRenderer
             var (dx, dy) = shadow.Offset;
             using var movedLease = ScratchBitmaps.Mask(width, height);
             var moved = movedLease.Bitmap;
-            Shifted(coverage, moved, (float)dx, (float)dy, (float)(shadow.Blur / 2));
+            RenderShift(moved, (float)dx, (float)dy, (float)(shadow.Blur / 2));
             Tint(canvas, moved, shadow.Color, shadow.Opacity, pixels.ColorSpace);
         }
         if (visible.OuterGlow is { Opacity: > 0, Size: > 0 } glow)
@@ -634,7 +652,7 @@ public static class LayerEffectsRenderer
             var (dx, dy) = inner.Offset;
             using var movedLease = ScratchBitmaps.Mask(width, height);
             var moved = movedLease.Bitmap;
-            Shifted(coverage, moved, (float)dx, (float)dy, (float)(inner.Blur / 2));
+            RenderShift(moved, (float)dx, (float)dy, (float)(inner.Blur / 2));
             using var insideLease = ScratchBitmaps.Mask(width, height);
             var inside = insideLease.Bitmap;
             using (var insideCanvas = new SKCanvas(inside))
@@ -654,6 +672,28 @@ public static class LayerEffectsRenderer
         }
         canvas.Flush();
         return result;
+
+        void RenderShift(SKBitmap target, float dx, float dy, float sigma)
+        {
+            if (!sampleShiftedSource)
+            {
+                Shifted(coverage, target, dx, dy, sigma);
+                return;
+            }
+            using var shifted = ScratchBitmaps.Mask(width, height);
+            using (var shiftedCanvas = new SKCanvas(shifted.Bitmap))
+            {
+                var rect = SKRect.Create(x + dx, y + dy, pixels.Width, pixels.Height);
+                var sampling = new SKSamplingOptions(SKFilterMode.Linear);
+                shiftedCanvas.DrawImage(Pixels.ImageOf(pixels), rect, sampling);
+                if (mask != null)
+                {
+                    using var keep = new SKPaint { BlendMode = SKBlendMode.DstIn };
+                    shiftedCanvas.DrawImage(Pixels.ImageOf(mask), rect, sampling, keep);
+                }
+            }
+            Shifted(shifted.Bitmap, target, 0, 0, sigma);
+        }
     }
 
     private static void DrawBorrowed(SKCanvas canvas, SKBitmap bitmap, SKPaint? paint = null)

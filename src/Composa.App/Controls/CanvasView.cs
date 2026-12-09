@@ -307,6 +307,15 @@ public sealed partial class CanvasView : Decorator
     }
 
     public Point ToScreen(SKPoint p) => DisplayOrigin + new Vector(p.X * UnitsPerPixel, p.Y * UnitsPerPixel);
+
+    internal bool FilterWorkspaceActive { get; set; }
+    internal Action<DrawingContext>? DrawFilterHandles { get; set; }
+    internal Func<SKPoint, bool>? StartFilterPointer { get; set; }
+    internal Action<SKPoint>? MoveFilterPointer { get; set; }
+    internal Action<SKPoint?>? HoverFilterPointer { get; set; }
+    internal Action<bool>? EndFilterPointer { get; set; }
+    internal SKPoint? FilterPointerPosition => cursorInside ? ToDocument(cursorScreen) : null;
+    internal bool FilterPointerAlt { get; private set; }
     public SKPoint ToDocument(Point p)
     {
         var offset = p - DisplayOrigin;
@@ -542,7 +551,7 @@ public sealed partial class CanvasView : Decorator
         var presentation = gestureImage ?? (cache == null ? null : viewportImage ??= new ViewportImage(cache));
         presentation?.Retain();
         pinnedImage?.Retain();
-        var overlay = CaptureOverlay(view);
+        var overlay = FilterWorkspaceActive ? null : CaptureOverlay(view);
         var rulers = CaptureRulers((float)Scaling);
         var grid = ShowPixelGrid && zoom >= 8;
         var nearest = gestureImage == null && zoom >= 1;
@@ -611,6 +620,7 @@ public sealed partial class CanvasView : Decorator
             CanvasPerformanceTrace.FrameCompleted();
 #endif
         }, presentation == null ? null : () => { presentation.Release(); pinnedImage?.Release(); }));
+        DrawFilterHandles?.Invoke(context);
     }
 
     /// <summary>What the ants stroke: the selection's outline, or when zoomed out on a complex one, the outline traced at screen resolution.</summary>

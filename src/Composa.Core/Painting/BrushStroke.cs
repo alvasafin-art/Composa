@@ -9,7 +9,7 @@ public enum BrushMode { Paint, Erase, Clone, Heal, Blur, Smudge, Dodge, Burn, Li
 
 public sealed record BrushSettings
 {
-    public const int MaxEditorDiameter = 1000;
+    public const int MaxEditorDiameter = 3000;
     public BrushSettings ForEditor() => Size is >= 1 and <= MaxEditorDiameter ? this :
         this with { Size = double.IsFinite(Size) ? Math.Clamp(Size, 1, MaxEditorDiameter) : 40 };
 

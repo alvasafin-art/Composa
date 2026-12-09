@@ -10,13 +10,13 @@ public static unsafe partial class ImageFilters
         switch (settings.Kind)
         {
             case FilterKind.MotionBlur: return MotionBlur(source, settings.Radius, settings.Angle, settings.ClampEdges && HasOpaqueBorder(source));
-            case FilterKind.Sharpen: return (HighSharpen(source, settings.Radius, settings.Amount / 50), 0, 0);
+            case FilterKind.Sharpen: return (HighSharpen(source, SharpenSigma(settings), SharpenStrength(settings)), 0, 0);
             case FilterKind.HighPass: return (HighPass(source, settings.Radius), 0, 0);
             case FilterKind.AddNoise:
                 var noisy = Pixels.Clone(source);
                 new AddNoiseAdjustment { Amount = settings.Amount, Gaussian = settings.Gaussian, Monochromatic = settings.Monochrome, Seed = settings.Seed }.Apply(noisy);
                 return (noisy, 0, 0);
-            case FilterKind.LensCorrection: return (HighLensCorrection(source, settings.Distortion / 100), 0, 0);
+            case FilterKind.LensCorrection: return (HighLensCorrection(source, StandaloneDistortion(settings)), 0, 0);
             case FilterKind.Vignette: return (HighVignette(source, settings), 0, 0);
             case FilterKind.BloomGlow: return HighBloom(source, settings.BloomAmount / 50, settings.BloomRadius, settings.ClampEdges && HasOpaqueBorder(source));
             case FilterKind.TonalContrast: return (HighTonalContrast(source, settings), 0, 0);
@@ -27,10 +27,10 @@ public static unsafe partial class ImageFilters
         }
     }
 
-    private static SKBitmap HighSharpen(SKBitmap source, double radius, double strength)
+    private static SKBitmap HighSharpen(SKBitmap source, double sigma, double strength)
     {
         using var blurred = Pixels.Clone(source);
-        FloatGaussian.ApplyInPlace(blurred, Math.Max(.3, radius / 2));
+        FloatGaussian.ApplyInPlace(blurred, sigma);
         var result = Pixels.Clone(source);
         var output = new PixelBuffer(result); var soft = new PixelBuffer(blurred);
         Parallel.For(0, source.Height, y =>

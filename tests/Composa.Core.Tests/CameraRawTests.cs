@@ -25,6 +25,33 @@ public class CameraRawTests
         return s;
     }
 
+    [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public void Diagnostic_renders_preserve_alpha_profile_and_the_source(ColorDepth depth)
+    {
+        using var source = Pixels.NewWorkingColor(24, 12, depth, RgbProfile.DisplayP3);
+        source.Erase(new SKColor(250, 20, 2, 128));
+        using (var canvas = new SKCanvas(source))
+        using (var paint = new SKPaint { Color = new SKColor(32, 180, 230, 128), BlendMode = SKBlendMode.Src })
+            canvas.DrawRect(SKRect.Create(12, 0, 12, 12), paint);
+        var before = source.Bytes;
+        var point = CameraRawPixels.ColorPointAt(source, 2, 5)!;
+        var settings = new CameraRawSettings { Mixer = new CameraRawMixer { Points = [point] } };
+        using var range = CameraRawPixels.Apply(source, settings, 1, 0, new(CameraRawPreviewMode.PointRange));
+        using var mask = CameraRawPixels.Apply(source, settings, 1, 0, new(CameraRawPreviewMode.SharpenMask));
+        foreach (var preview in new[] { range, mask })
+        {
+            Assert.Equal(source.ColorType, preview.ColorType);
+            Assert.Equal(Pixels.ProfileOf(source), Pixels.ProfileOf(preview));
+            Assert.Equal(source.GetPixel(19, 5).Alpha, preview.GetPixel(19, 5).Alpha);
+        }
+        AssertColor(source.GetPixel(2, 5), range.GetPixel(2, 5));
+        Assert.True(range.GetPixel(19, 5).Blue < source.GetPixel(19, 5).Blue / 2);
+        Assert.True(mask.GetPixel(12, 5).Red > mask.GetPixel(2, 5).Red);
+        Assert.Equal(before, source.Bytes);
+    }
+
     [Fact]
     public void The_defaults_change_nothing_and_a_group_can_be_switched_off()
     {

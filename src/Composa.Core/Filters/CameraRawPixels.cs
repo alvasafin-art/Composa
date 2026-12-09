@@ -5,6 +5,12 @@ using SkiaSharp;
 
 namespace Composa.Filters;
 
+public enum CameraRawPreviewMode { Grade, HighlightClipping, ShadowClipping, SharpenMask, PointRange }
+
+/// <summary>Inspector-only overlays. Kept outside the filter settings and saved document.</summary>
+public readonly record struct CameraRawPreview(CameraRawPreviewMode Mode, int PointIndex = 0,
+    bool ShadowWarning = false, bool HighlightWarning = false);
+
 /// <summary>
 /// The Camera Raw Filter's pixel pipeline on premultiplied RGBA, in this order: calibration, white balance and the
 /// Light and Color sliders, the curve, the color mixer and grading, the Effects (texture, clarity, dehaze, glow,
@@ -15,25 +21,81 @@ namespace Composa.Filters;
 public static unsafe class CameraRawPixels
 {
     /// <summary>A new bitmap with the grade applied; the source is left as it is.</summary>
-    public static SKBitmap Apply(SKBitmap source, CameraRawSettings settings, double scale = 1, uint seed = 0)
+    public static SKBitmap Apply(SKBitmap source, CameraRawSettings settings, double scale = 1, uint seed = 0) =>
+        Apply(source, settings, scale, seed, default);
+
+    internal static SKBitmap Apply(SKBitmap source, CameraRawSettings settings, double scale, uint seed, CameraRawPreview preview)
     {
-        var result = Pixels.Clone(source);
         var s = settings.Normalized();
-        if (s.IsIdentity) return result;
+        bool clipping = preview.Mode is CameraRawPreviewMode.HighlightClipping or CameraRawPreviewMode.ShadowClipping;
+        if (clipping)
+        {
+            foreach (var group in new[] { CameraRawGroup.Calibration, CameraRawGroup.Curve, CameraRawGroup.Mixer,
+                CameraRawGroup.Grading, CameraRawGroup.Effects, CameraRawGroup.Optics, CameraRawGroup.Detail, CameraRawGroup.Geometry })
+                s = s.Without(group);
+        }
+        CameraRawPointColor? point = preview.Mode == CameraRawPreviewMode.PointRange && (uint)preview.PointIndex < (uint)s.Mixer.Points.Length
+            ? s.Mixer.Points[preview.PointIndex] : null;
+        bool sharpenMask = preview.Mode == CameraRawPreviewMode.SharpenMask;
+        var result = s.Geometry.Adjusts ? s.Geometry.Apply(source) : Pixels.Clone(source);
+        if (s.IsIdentity && preview == default) return result;
         var floating = result.ColorType == SKColorType.RgbaF32;
         if (scale <= 0) scale = 1;
         try
         {
-            ApplyLocal(result, s, scale, seed);
+            ApplyLocal(result, s, scale, seed, point);
             if (s.Optics.Adjusts) Optics(result, s.Optics, scale);
-            if (s.Detail.Adjusts) Detail((byte*)result.GetPixels(), result.Width, result.Height, result.RowBytes, s.Detail, scale, floating);
+            if (s.Detail.Adjusts || sharpenMask)
+                Detail((byte*)result.GetPixels(), result.Width, result.Height, result.RowBytes, s.Detail, scale, floating, sharpenMask);
+            if (clipping) ShowClippedChannels(result, preview.Mode == CameraRawPreviewMode.ShadowClipping);
+            else if (preview.Mode == CameraRawPreviewMode.Grade) PaintClipping(result, preview.ShadowWarning, preview.HighlightWarning);
             Pixels.Invalidate(result);
             return result;
         }
         catch { result.Dispose(); throw; }
     }
 
-    private static void ApplyLocal(SKBitmap result, CameraRawSettings s, double scale, uint seed)
+    private static void ShowClippedChannels(SKBitmap bitmap, bool shadows)
+    {
+        var floating = bitmap.ColorType == SKColorType.RgbaF32;
+        var pixels = (byte*)bitmap.GetPixels();
+        ForRows(bitmap.Height, y =>
+        {
+            var row = pixels + (long)y * bitmap.RowBytes;
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                var p = row + x * bitmap.BytesPerPixel;
+                if (Alpha(p, floating) == 0) continue;
+                Read(p, floating, out var r, out var g, out var b);
+                Write(p, Channel(r), Channel(g), Channel(b), floating);
+            }
+        });
+        int Channel(double value) => shadows ? (value <= 0.5 / 255 ? 0 : 1) : (value >= 254.5 / 255 ? 1 : 0);
+    }
+
+    private static void PaintClipping(SKBitmap result, bool shadows, bool highlights)
+    {
+        if (!shadows && !highlights || result.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32)) return;
+        var floating = result.ColorType == SKColorType.RgbaF32;
+        var pixels = (byte*)result.GetPixels();
+        ForRows(result.Height, y =>
+        {
+            var row = pixels + (long)y * result.RowBytes;
+            for (var x = 0; x < result.Width; x++)
+            {
+                var p = row + x * result.BytesPerPixel;
+                if (Alpha(p, floating) == 0) continue;
+                Read(p, floating, out var r, out var g, out var b);
+                var shadow = shadows && Math.Min(r, Math.Min(g, b)) <= 0.5 / 255;
+                if (shadow) (r, g, b) = (r * 0.35, g * 0.35, b * 0.35 + 0.65);
+                var highlight = highlights && Math.Max(r, Math.Max(g, b)) >= 254.5 / 255;
+                if (highlight) (r, g, b) = (r * 0.35 + 0.65, g * 0.35, b * 0.35);
+                if (shadow || highlight) Write(p, r, g, b, floating);
+            }
+        });
+    }
+
+    private static void ApplyLocal(SKBitmap result, CameraRawSettings s, double scale, uint seed, CameraRawPointColor? point)
     {
         int width = result.Width, height = result.Height, stride = result.RowBytes;
         var floating = result.ColorType == SKColorType.RgbaF32;
@@ -42,7 +104,8 @@ public static unsafe class CameraRawPixels
         FloatPixelOp? calibration = s.Calibration.Adjusts ? Calibration(s.Calibration) : null;
         FloatPixelOp? basic = s.AdjustsLight || s.AdjustsColor ? Basic(gains.Red, gains.Green, gains.Blue, s.Exposure,
             s.Contrast, s.Highlights, s.Shadows, s.Whites, s.Blacks, s.Vibrance, s.Saturation, Pixels.ProfileOf(result).Transfer) : null;
-        FloatPixelOp? curve = s.Curve.Adjusts || s.Mixer.Adjusts || s.Grading.Adjusts ? CurveColor(s.Curve, s.Mixer, s.Grading) : null;
+        FloatPixelOp? curve = s.Curve.Adjusts || s.Mixer.Adjusts || s.Grading.Adjusts || point != null
+            ? CurveColor(s.Curve, s.Mixer, s.Grading, point) : null;
         // Local contrast and glow sample the graded image. Materialize that dependency only when needed.
         var spatial = s.Texture != 0 || s.Clarity != 0 || s.Glow > 0;
         if (spatial && (calibration != null || basic != null || curve != null))
@@ -447,12 +510,20 @@ public static unsafe class CameraRawPixels
 
     private static readonly double[] MixerCenters = CameraRawMixer.Centers.Select(c => c / 360).ToArray();
 
-    private static FloatPixelOp CurveColor(CameraRawCurve curve, CameraRawMixer mixer, CameraRawGrading grading)
+    public static CameraRawPointColor? ColorPointAt(SKBitmap source, int x, int y)
+    {
+        if (StraightColor(source, x, y) is not { } color) return null;
+        RgbToHsl(color.Red, color.Green, color.Blue, out var h, out var s, out var l);
+        return new(h * 360, s, l);
+    }
+
+    private static FloatPixelOp CurveColor(CameraRawCurve curve, CameraRawMixer mixer, CameraRawGrading grading, CameraRawPointColor? visualize)
     {
         var luma = curve.LumaTable();
         float[] redLut = curve.ChannelTable(curve.Red), greenLut = curve.ChannelTable(curve.Green), blueLut = curve.ChannelTable(curve.Blue);
         var refine = curve.RefineSaturation / 100;
         var mix = mixer.Floats();
+        var pointColors = mixer.Points.Where(p => p.Adjusts).ToArray();
         var grade = grading.Floats();
         double blending = grading.Blending / 100, balance = grading.Balance / 100;
         return [MethodImpl(MethodImplOptions.AggressiveOptimization)] (ref double r, ref double g, ref double b, int x, int y) =>
@@ -468,6 +539,7 @@ public static unsafe class CameraRawPixels
             }
             r = LutAt(redLut, r); g = LutAt(greenLut, g); b = LutAt(blueLut, b);
             RgbToHsl(r, g, b, out var h, out var s, out var l);
+            bool outsidePoint = visualize != null && PointWeight(visualize, h, s, l) <= .05;
             double hueDelta = 0, satDelta = 0, lumDelta = 0, weightSum = 0;
             for (var i = 0; i < 8; i++)
             {
@@ -479,9 +551,15 @@ public static unsafe class CameraRawPixels
                 weightSum += w;
             }
             if (weightSum > 1) { hueDelta /= weightSum; satDelta /= weightSum; lumDelta /= weightSum; }
+            foreach (var point in pointColors)
+            {
+                double w = PointWeight(point, h, s, l);
+                hueDelta += point.HueShift * w / 1200;
+                satDelta += point.SaturationShift * w / 100;
+                lumDelta += point.LuminanceShift * w / 400;
+            }
             h += hueDelta;
-            if (h < 0) h += 1;
-            if (h >= 1) h -= 1;
+            h -= Math.Floor(h);
             s = Clamp01(s * (1 + satDelta));
             l = Clamp01(l + lumDelta);
             HslToRgb(h, s, l, out r, out g, out b);
@@ -504,7 +582,20 @@ public static unsafe class CameraRawPixels
                 r = Clamp01(r + (cr - 0.5) * ws * w * 0.85); g = Clamp01(g + (cg - 0.5) * ws * w * 0.85); b = Clamp01(b + (cb - 0.5) * ws * w * 0.85);
                 if (wl != 0) ScaleLuminance(ref r, ref g, ref b, Clamp01(Rec709(r, g, b) + wl * 0.25 * w));
             }
+            if (outsidePoint) { r *= .35; g *= .35; b *= .35; }
         };
+    }
+
+    private static double PointWeight(CameraRawPointColor point, double h, double s, double l)
+    {
+        return Weight(CircularDistance(h, point.Hue / 360), point.HueRange / 360)
+            * Weight(Math.Abs(s - point.Saturation), point.SaturationRange)
+            * Weight(Math.Abs(l - point.Luminance), point.LuminanceRange);
+        static double Weight(double distance, double range)
+        {
+            double t = Clamp01(1 - distance / range);
+            return t * t * (3 - 2 * t);
+        }
     }
 
     // ---- Effects ------------------------------------------------------------------------------------------------
@@ -598,6 +689,18 @@ public static unsafe class CameraRawPixels
     }
 
     // ---- Optics -------------------------------------------------------------------------------------------------
+
+    public static CameraRawOptics? DefringeAt(SKBitmap source, int x, int y, CameraRawOptics optics)
+    {
+        if (StraightColor(source, x, y) is not { } color) return null;
+        var chroma = Math.Max(color.Red, Math.Max(color.Green, color.Blue)) - Math.Min(color.Red, Math.Min(color.Green, color.Blue));
+        if (chroma < 1e-6) return null;
+        var hue = HueDegrees(color.Red, color.Green, color.Blue);
+        double low = Math.Max(0, hue - 25), high = Math.Min(360, hue + 25);
+        return Math.Abs(hue - 290) < Math.Abs(hue - 90)
+            ? optics with { PurpleHueLow = low, PurpleHueHigh = high, PurpleAmount = optics.PurpleAmount == 0 ? 50 : optics.PurpleAmount }
+            : optics with { GreenHueLow = low, GreenHueHigh = high, GreenAmount = optics.GreenAmount == 0 ? 50 : optics.GreenAmount };
+    }
 
     private static bool HueInRange(double hue, double low, double high) => low <= high ? hue >= low && hue <= high : hue >= low || hue <= high;
 
@@ -706,7 +809,8 @@ public static unsafe class CameraRawPixels
         return count == 0 ? 0 : sum / count;
     }
 
-    internal static void Detail(byte* pixels, int width, int height, int stride, CameraRawDetail detail, double scale, bool floating = false)
+    internal static void Detail(byte* pixels, int width, int height, int stride, CameraRawDetail detail, double scale,
+        bool floating = false, bool sharpenMask = false)
     {
         using var pool = new PlanePool();
         var luma = LumaPlane(pool, pixels, width, height, stride, floating);
@@ -772,11 +876,11 @@ public static unsafe class CameraRawPixels
                 }
             });
         }
-        if (detail.SharpenAmount > 0)
+        if (detail.SharpenAmount > 0 || sharpenMask)
         {
             luma = LumaPlane(pool, pixels, width, height, stride, floating);
             var radius = EffectsRadius(DetailRadius(detail.SharpenRadius, scale), 1);
-            BoxBlur(luma, work, width, height, radius);
+            if (!sharpenMask) BoxBlur(luma, work, width, height, radius);
             double amount = detail.SharpenAmount / 100, detailMix = detail.SharpenDetail / 100, threshold = detail.SharpenMasking / 100 * 0.35;
             ForRows(height, y =>
             {
@@ -788,6 +892,7 @@ public static unsafe class CameraRawPixels
                     var index = y * width + x;
                     var edge = EdgeAt(luma, width, height, x, y, radius);
                     var mask = Clamp01((edge * (0.5 + detailMix) - threshold) / Math.Max(0.04, 0.35 - threshold * 0.5));
+                    if (sharpenMask) { Write(p, mask, mask, mask, floating); continue; }
                     var sharpened = Clamp01(luma[index] + (luma[index] - work[index]) * amount * mask * (0.5 + detailMix));
                     Read(p, floating, out var r, out var g, out var b);
                     ScaleLuminance(ref r, ref g, ref b, sharpened);

@@ -40,6 +40,7 @@ public sealed partial class MainWindow
     /// <summary>Rebuilds the bar under the tabs with the current tool's settings.</summary>
     private void RebuildOptions(bool updateLayout = true)
     {
+        if (editingFilterProperties) return;
         syncMockupProperties = null;
         syncDepthProperties = null;
         syncHarmonize = null;
@@ -79,7 +80,7 @@ public sealed partial class MainWindow
             _ => 0
         };
         dock.SetExtraHeight(propertiesPanel, Math.Max(0, inspectorHeight - propertiesPanel.State.Height));
-        if (session == null) { toolOptionsHost.Child = null; return; }
+        if (session == null) { toolOptionsHost.Child = null; SetPropertiesHeading("Canvas"); return; }
         var s = session;
         StackPanel? inspector = null;
         StackPanel? appearance = null;
@@ -417,7 +418,8 @@ public sealed partial class MainWindow
     }
 
     /// <summary>The selected live shape's properties, alongside the tool's controls.</summary>
-    private void BuildShapeFields(StackPanel row, StackPanel? quick = null, ShapeStyle? initial = null, Action<ShapeStyle>? draftChanged = null, Func<Window>? owner = null, bool includeStrokeControls = false)
+    private void BuildShapeFields(StackPanel row, StackPanel? quick = null, ShapeStyle? initial = null, Action<ShapeStyle>? draftChanged = null,
+        Func<Window>? owner = null, bool includeStrokeControls = false, bool paintOnly = false)
     {
         var s = session!;
         var id = s.ActiveLayer?.Id;
@@ -425,7 +427,7 @@ public sealed partial class MainWindow
         var draft = initial;
         Action? refresh = null;
         var updating = false;
-        var inProperties = includeStrokeControls && row.Orientation == Orientation.Vertical;
+        var inProperties = (includeStrokeControls || paintOnly) && row.Orientation == Orientation.Vertical;
         Layer? Current() => draft == null && id is { } selected ? s.Document.Find(selected) : null;
         ShapeStyle? ReadStyle() => draft ?? Current()?.Shape;
         void Change(Func<ShapeStyle, ShapeStyle> change, bool merge = true)
@@ -612,14 +614,17 @@ public sealed partial class MainWindow
         }
         else
         {
-            var width = Ui.SliderField("Stroke width", style.StrokeWidth, 0, 500, v => Change(st => st with { StrokeWidth = v }), width: 115);
+            void ChangeWidth(double value) => Change(st => st with { StrokeWidth = value });
+            var width = paintOnly
+                ? Dialogs.PanelParameter.Create("Stroke width", style.StrokeWidth, 0, 500, ChangeWidth, step: .01, format: "0.##", unit: " px", trackCeiling: 20)
+                : Ui.SliderField("Stroke width", style.StrokeWidth, 0, 500, ChangeWidth, width: 115);
             row.Children.Add(width);
             refresh += () =>
             {
                 if (ReadStyle() is not { } live) return;
                 width.Value = live.StrokeWidth;
             };
-            if (style.IsRectangle())
+            if (!paintOnly && style.IsRectangle())
             {
                 var corners = RectangleCorners();
                 if (row.Orientation == Orientation.Vertical)
@@ -634,7 +639,7 @@ public sealed partial class MainWindow
                     });
                 }
             }
-            if (style.IsRadial())
+            if (!paintOnly && style.IsRadial())
             {
                 var radius = Ui.SliderField("Corner radius", style.RadiusAt(0), 0, DocumentLimits.MaxSide, v => Change(st => st.WithRadius(v)), width: 140);
                 if (inProperties) radius.TrackStartsAtZero = true;
@@ -646,7 +651,7 @@ public sealed partial class MainWindow
                 if (style.Kind == ShapeKind.Star) { var ratio=Ui.SliderField("Inner radius %",style.InnerRatio*100,5,95,v=>Change(st=>st with {InnerRatio=v/100})); row.Children.Add(ratio); refresh += () => { if(ReadStyle() is {} live) ratio.Value=live.InnerRatio*100; }; }
             }
         }
-        if (row.Orientation == Orientation.Vertical)
+        if (!paintOnly && row.Orientation == Orientation.Vertical)
             foreach (var field in row.Children.OfType<Controls.SliderField>())
             {
                 if (inProperties) UseSceneSlider(field);

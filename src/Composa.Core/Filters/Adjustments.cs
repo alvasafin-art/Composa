@@ -203,25 +203,39 @@ public sealed record LevelsAdjustment : Adjustment
         return Lut.Op(tables[0], tables[1], tables[2]);
     }
 
-    /// <summary>Stretches each channel to its own 0.1% clipped extremes, like Photoshop's Auto.</summary>
-    public static LevelsAdjustment Auto(Histogram histogram)
+    /// <summary>Stretches the clipped endpoints, optionally neutralizing the channel midtones.</summary>
+    public static LevelsAdjustment Auto(Histogram histogram, LevelsAuto mode = LevelsAuto.Color)
     {
         var result = new LevelsAdjustment();
+        var min = 255;
+        var max = 0;
         for (var c = 0; c < 3; c++)
         {
             var bins = histogram.Channel(c);
-            long total = bins.Sum(v => (long)v);
+            var total = bins.Sum(v => (long)v);
             if (total == 0) continue;
             var clip = Math.Max(1, total / 1000);
             int low = 0, high = 255;
             for (long sum = 0; low < 255; low++) { sum += bins[low]; if (sum > clip) break; }
             for (long sum = 0; high > 0; high--) { sum += bins[high]; if (sum > clip) break; }
             if (high - low < 2) continue;
-            result = result.WithRange(c + 1, new LevelsRange { InputBlack = low, InputWhite = high });
+            min = Math.Min(min, low);
+            max = Math.Max(max, high);
+            if (mode == LevelsAuto.Contrast) continue;
+            var range = new LevelsRange { InputBlack = low, InputWhite = high };
+            if (mode == LevelsAuto.Neutral)
+            {
+                var mean = bins.Select((count, i) => range.Map(i) * count).Sum() / (255 * total);
+                if (mean is > 0 and < 1) range = range with { Gamma = Math.Clamp(Math.Log(mean) / Math.Log(.5), .1, 9.99) };
+            }
+            result = result.WithRange(c + 1, range);
         }
-        return result;
+        return mode == LevelsAuto.Contrast && max > min
+            ? result.WithRange(0, new LevelsRange { InputBlack = min, InputWhite = max }) : result;
     }
 }
+
+public enum LevelsAuto { Contrast, Color, Neutral }
 
 public readonly record struct CurvePoint(double X, double Y);
 
@@ -646,6 +660,8 @@ public sealed partial record HueSaturationAdjustment : Adjustment
     /// <summary>Six optional custom bands, Reds through Magentas. Null keeps legacy default hue boundaries.</summary>
     public HueBand[]? Bands { get; init; }
     public bool Colorize { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int InvertedHueRanges { get; init; }
     public override AdjustmentKind Kind => AdjustmentKind.HueSaturation;
     public override string DisplayName => "Hue/Saturation";
     public override bool IsIdentity => !Colorize && (Shifts == null || Shifts.All(s => s.IsZero));

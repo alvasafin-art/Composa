@@ -1,10 +1,11 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Media;
+using Avalonia.Controls.Primitives;
+using Composa.App.Controls;
 using Composa.ColorManagement;
 using Composa.Editing;
 using Composa.Model;
-using SkiaSharp;
 
 namespace Composa.App.Dialogs;
 
@@ -15,95 +16,134 @@ public static class EffectsDialog
     /// Edits one effect of a layer. Every change is written to the layer at once so the canvas follows; the caller
     /// wraps the call in Begin/Commit (or Cancel), so the whole dialog undoes as one step.
     /// </summary>
-    public static async Task<bool> Edit(Window owner, EditorSession session, Layer layer, LayerEffectKind kind) =>
-        await EditSettings(owner, session.Document.Profile, layer.Effects ?? LayerEffects.Empty, kind, next => session.SetEffects(layer, next)) != null;
-
-    internal static async Task<LayerEffects?> EditSettings(Window owner, RgbProfile profile, LayerEffects effects, LayerEffectKind kind,
-        Action<LayerEffects>? preview = null)
+    public static async Task<bool> Edit(Window owner, EditorSession session, Layer layer, LayerEffectKind kind,
+        Func<string, Control, Task<bool>>? showProperties = null)
     {
-        if (!effects.Contains(kind)) return null;
-        void Set(LayerEffects next) { effects = next; preview?.Invoke(next); }
-        var rows = new StackPanel { Spacing = 10 };
-        const double fieldWidth = 330;
-        Control Slider(string label, double value, double min, double max, Action<double> changed, double step = 1, string format = "0") =>
-            Ui.SliderField(label, value, min, max, changed, step, format, fieldWidth);
-        // Photoshop's dial for the light's direction, with the field beside it for an exact number; each follows the other.
-        Control Angle(double value, Action<double> changed) => Ui.AngleField("Angle", value, -180, 180, changed, fieldWidth);
-        Control Swatch(string label = "Color", Func<uint>? get = null, Action<uint>? set = null)
+        var effects = layer.Effects ?? LayerEffects.Empty;
+        if (!effects.Contains(kind)) return false;
+        var rows = BuildSettings(owner, session.Document.Profile, kind, () => effects, next =>
         {
-            get ??= () => effects.ColorOf(kind) ?? 0xFF000000;
-            set ??= color => Set(effects.WithColor(kind, color));
-            var swatch = new Controls.ColorSwatch { Width = 44, Height = 24, CornerRadius = new CornerRadius(3), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
-            void Paint() => swatch.Background = new SolidColorBrush(new SKColor(get()).ToDisplay(profile, Ui.DisplayProfile(owner)));
-            Paint();
-            Locale.Tip(swatch, LayerEffects.DisplayName(kind) + " " + label.ToLowerInvariant());
-            swatch.PointerPressed += async (_, _) =>
+            effects = next;
+            session.SetEffects(layer, next);
+        }, showProperties != null);
+        var title = LayerEffects.DisplayName(kind);
+        if (showProperties != null) return await showProperties(title, rows);
+        var panel = new ScrollViewer
+        {
+            Width = DialogWidth, MaxHeight = Math.Max(180, owner.Bounds.Height - 140),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = rows
+        };
+        var dialog = new DialogWindow(title, panel);
+        return await dialog.Ask(owner);
+    }
+
+    private const double DialogWidth = 304;
+
+    internal static Control BuildSettings(Window owner, RgbProfile profile, LayerEffectKind kind, Func<LayerEffects> read,
+        Action<LayerEffects> set, bool inProperties = true)
+    {
+        var effects = read();
+        void Update(Func<LayerEffects, LayerEffects> change) => set(change(read()));
+        var rows = new StackPanel { Spacing = 8 };
+        const double labelWidth = PanelParameter.LabelWidth;
+        SliderField Slider(string label, double value, double min, double max, Action<double> changed, double? trackCeiling = null)
+        {
+            var field = new SliderField(label, value, min, max)
             {
-                if (TopLevel.GetTopLevel(swatch) is not Window window || await Prompts.Color(window, LayerEffects.DisplayName(kind) + " " + label, new SKColor(get()), profile: profile) is not { } picked) return;
-                set((uint)picked | 0xFF000000);
-                Paint();
+                Width = double.NaN, Height = 28, AbsoluteTrack = true, PanelLabelWidth = labelWidth,
+                TrackCeiling = trackCeiling, Unit = label is "Opacity" or "Scale" ? "%" : label == "Angle" ? "°" : " px"
             };
-            return Ui.Row(10, Ui.Label(label, Palette.Secondary, weight: FontWeight.Normal) is var l ? Width(l, 70) : l, swatch);
+            AutomationProperties.SetName(field, Locale.T(label));
+            field.Changed += changed;
+            return field;
+        }
+        Control Angle(double value, Action<double> changed)
+        {
+            if (inProperties) return Slider("Angle", value, -180, 180, changed);
+            var row = Ui.AngleField("Angle", value, -180, 180, changed, DialogWidth);
+            var number = ((StackPanel)row).Children.OfType<SliderField>().Single();
+            number.Width = DialogWidth - AngleDial.DefaultSize - 10;
+            number.PanelLabelWidth = labelWidth - AngleDial.DefaultSize - 10;
+            number.Unit = "°";
+            number.AbsoluteTrack = true;
+            return row;
+        }
+        Control Labeled(string label, Control control)
+        {
+            var caption = PaintLayout.Caption(Locale.T(label));
+            caption.Margin = new Thickness(2, 0, 0, 0);
+            return PaintLayout.Columns($"{labelWidth - 8},*", 8, caption, control);
+        }
+
+        Control Choice(string label, string first, string second, bool secondSelected, Action<bool> changed)
+        {
+            var group = Guid.NewGuid().ToString();
+            var left = new RadioButton { GroupName = group, Content = Locale.T(first), IsChecked = !secondSelected };
+            var right = new RadioButton { GroupName = group, Content = Locale.T(second), IsChecked = secondSelected };
+            left.IsCheckedChanged += (_, _) => { if (left.IsChecked == true) changed(false); };
+            right.IsCheckedChanged += (_, _) => { if (right.IsChecked == true) changed(true); };
+            return Labeled(label, PanelParameter.Segments(left, right));
+        }
+
+        if (kind != LayerEffectKind.GradientOverlay && effects.ColorOf(kind) is { } initialColor)
+        {
+            var color = PaintLayout.InlineColor(owner, profile, "EffectColorHex", "Color", initialColor,
+                value => Update(current => current.WithColor(kind, value)));
+            rows.Children.Add(Labeled("Color", color));
         }
 
         switch (kind)
         {
             case LayerEffectKind.Stroke:
                 var stroke = effects.Stroke!;
-                rows.Children.Add(Ui.Row(10, Width(Ui.Label(Locale.T("Position"), Palette.Secondary), 70),
-                    Ui.Combo(new[] { "Outside", "Inside" }, stroke.Inside ? "Inside" : "Outside", Locale.T, v => Set(effects with { Stroke = effects.Stroke! with { Inside = v == "Inside" } }), 120)));
-                rows.Children.Add(Swatch());
-                rows.Children.Add(Slider("Size", stroke.Size, 0, 100, v => Set(effects with { Stroke = effects.Stroke! with { Size = v } })));
-                rows.Children.Add(Slider("Opacity", stroke.Opacity * 100, 0, 100, v => Set(effects with { Stroke = effects.Stroke! with { Opacity = v / 100 } })));
+                rows.Children.Add(Slider("Size", stroke.Size, 0, StrokeEffect.MaxSize, v => Update(current => current with { Stroke = current.Stroke! with { Size = v } }), trackCeiling: 20));
+                rows.Children.Add(Slider("Opacity", stroke.Opacity * 100, 0, 100, v => Update(current => current with { Stroke = current.Stroke! with { Opacity = v / 100 } })));
+                rows.Children.Add(Choice("Position", "Outside", "Inside", stroke.Inside,
+                    inside => Update(current => current with { Stroke = current.Stroke! with { Inside = inside } })));
                 break;
             case LayerEffectKind.DropShadow:
             case LayerEffectKind.InnerShadow:
                 var inner = kind == LayerEffectKind.InnerShadow;
                 var shadow = inner ? effects.InnerShadow! : effects.Shadow!;
-                void SetShadow(Func<ShadowEffect, ShadowEffect> change) => Set(inner ? effects with { InnerShadow = change(effects.InnerShadow!) } : effects with { Shadow = change(effects.Shadow!) });
-                rows.Children.Add(Swatch());
+                void SetShadow(Func<ShadowEffect, ShadowEffect> change)
+                {
+                    var current = read();
+                    set(inner ? current with { InnerShadow = change(current.InnerShadow!) } : current with { Shadow = change(current.Shadow!) });
+                }
                 rows.Children.Add(Slider("Opacity", shadow.Opacity * 100, 0, 100, v => SetShadow(s => s with { Opacity = v / 100 })));
                 rows.Children.Add(Angle(shadow.Angle, v => SetShadow(s => s with { Angle = v })));
-                rows.Children.Add(Slider("Distance", shadow.Distance, 0, inner ? 100 : 250, v => SetShadow(s => s with { Distance = v })));
-                rows.Children.Add(Slider("Blur", shadow.Blur, 0, 250, v => SetShadow(s => s with { Blur = v })));
+                rows.Children.Add(Slider("Distance", shadow.Distance, 0, ShadowEffect.MaxDistance, v => SetShadow(s => s with { Distance = v }), trackCeiling: inner ? 50 : 100));
+                rows.Children.Add(Slider("Blur", shadow.Blur, 0, ShadowEffect.MaxBlur, v => SetShadow(s => s with { Blur = v }), trackCeiling: 100));
                 break;
             case LayerEffectKind.ColorOverlay:
-                rows.Children.Add(Swatch());
-                rows.Children.Add(Slider("Opacity", effects.ColorOverlay!.Opacity * 100, 0, 100, v => Set(effects with { ColorOverlay = effects.ColorOverlay! with { Opacity = v / 100 } })));
+                rows.Children.Add(Slider("Opacity", effects.ColorOverlay!.Opacity * 100, 0, 100, v => Update(current => current with { ColorOverlay = current.ColorOverlay! with { Opacity = v / 100 } })));
                 break;
             case LayerEffectKind.GradientOverlay:
                 var gradient = effects.GradientOverlay!;
                 rows.Children.Add(new Controls.GradientEditor(owner, gradient.Ramp ?? GradientRamp.Between(gradient.StartColor, gradient.EndColor),
-                    ramp => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Ramp = ramp } })));
-                rows.Children.Add(Ui.Row(10, Width(Ui.Label(Locale.T("Style"), Palette.Secondary), 70),
-                    Ui.Combo(new[] { "Linear", "Radial" }, gradient.Radial ? "Radial" : "Linear", Locale.T,
-                        v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Radial = v == "Radial" } }), 120)));
-                rows.Children.Add(Slider("Opacity", gradient.Opacity * 100, 0, 100, v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Opacity = v / 100 } })));
-                rows.Children.Add(Angle(gradient.Angle, v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Angle = v } })));
-                rows.Children.Add(Slider("Scale", gradient.Scale, 1, 1000, v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Scale = v } })));
-                rows.Children.Add(Ui.Check("Reverse", gradient.Reverse, v => Set(effects with { GradientOverlay = effects.GradientOverlay! with { Reverse = v } })));
+                    ramp => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Ramp = ramp } }),
+                    reverse: gradient.Reverse, reverseChanged: v => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Reverse = v } }))
+                {
+                    Width = inProperties ? double.NaN : DialogWidth,
+                    Margin = new Thickness(0, 0, 0, 12)
+                });
+                rows.Children.Add(Choice("Style", "Linear", "Radial", gradient.Radial,
+                    radial => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Radial = radial } })));
+                rows.Children.Add(Slider("Opacity", gradient.Opacity * 100, 0, 100, v => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Opacity = v / 100 } })));
+                rows.Children.Add(Angle(gradient.Angle, v => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Angle = v } })));
+                rows.Children.Add(Slider("Scale", gradient.Scale, 1, 1000, v => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Scale = v } })));
                 break;
             case LayerEffectKind.OuterGlow:
                 var glow = effects.OuterGlow!;
-                rows.Children.Add(Swatch());
-                rows.Children.Add(Slider("Opacity", glow.Opacity * 100, 0, 100, v => Set(effects with { OuterGlow = effects.OuterGlow! with { Opacity = v / 100 } })));
-                rows.Children.Add(Slider("Size", glow.Size, 0, 250, v => Set(effects with { OuterGlow = effects.OuterGlow! with { Size = v } })));
+                rows.Children.Add(Slider("Size", glow.Size, 0, OuterGlowEffect.MaxSize, v => Update(current => current with { OuterGlow = current.OuterGlow! with { Size = v } }), trackCeiling: 100));
+                rows.Children.Add(Slider("Opacity", glow.Opacity * 100, 0, 100, v => Update(current => current with { OuterGlow = current.OuterGlow! with { Opacity = v / 100 } })));
                 break;
             case LayerEffectKind.InnerGlow:
                 var innerGlow = effects.InnerGlow!;
-                rows.Children.Add(Swatch());
-                rows.Children.Add(Slider("Opacity", innerGlow.Opacity * 100, 0, 100, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Opacity = v / 100 } })));
-                rows.Children.Add(Slider("Size", innerGlow.Size, 0, 100, v => Set(effects with { InnerGlow = effects.InnerGlow! with { Size = v } })));
+                rows.Children.Add(Slider("Size", innerGlow.Size, 0, InnerGlowEffect.MaxSize, v => Update(current => current with { InnerGlow = current.InnerGlow! with { Size = v } }), trackCeiling: 100));
+                rows.Children.Add(Slider("Opacity", innerGlow.Opacity * 100, 0, 100, v => Update(current => current with { InnerGlow = current.InnerGlow! with { Opacity = v / 100 } })));
                 break;
         }
-        var dialog = new DialogWindow(LayerEffects.DisplayName(kind), rows);
-        dialog.SetValue(Palette.UpdatedControlsProperty, false);
-        return await dialog.Ask(owner) ? effects : null;
-    }
-
-    private static Control Width(TextBlock label, double width)
-    {
-        label.Width = width;
-        return label;
+        return rows;
     }
 }

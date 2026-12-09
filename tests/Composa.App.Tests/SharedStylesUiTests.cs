@@ -5,6 +5,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Composa.App.Controls;
 using Composa.Editing;
 using Composa.Model;
 using SkiaSharp;
@@ -87,7 +88,7 @@ public sealed class SharedStylesUiTests
     }
 
     [AvaloniaFact]
-    public void Shape_appearance_dialog_exposes_shared_stroke_and_indicates_local_appearance()
+    public void Shape_appearance_properties_expose_shared_stroke_and_indicate_local_appearance()
     {
         var app = Assert.IsType<App>(Application.Current);
         Locale.Language = "ru";
@@ -110,11 +111,21 @@ public sealed class SharedStylesUiTests
             Assert.True(Screenshots.Save(window, "shared-appearance-style-1280"));
             var actions = Find<Button>(window, "SharedAppearanceStyleActions");
             Menu(actions, "Edit Style…");
-            var editor = Assert.Single(window.OwnedWindows);
+            Assert.Empty(window.OwnedWindows);
+            var editor = Find<Grid>(window, "FilterWorkspace");
             Assert.Contains("2", Find<TextBlock>(editor, "SharedStyleLinkedCount").Text);
-            Find<NumericUpDown>(editor, "SharedStyleStrokeWidth").Value = 12;
-            Accept(editor);
-            Assert.Equal(12, first.Shape!.StrokeWidth);
+            var hex = Find<TextBox>(editor, "FillHex");
+            Assert.Equal("B99770", hex.Text);
+            Assert.Equal("674B36", Find<TextBox>(editor, "StrokeHex").Text);
+            Assert.True(hex.Focus());
+            hex.Text = "457090";
+            Assert.True(Find<Button>(editor, "FillVisibility").Focus());
+            Pump();
+            Assert.Equal(0xff457090u, first.Shape!.Fill);
+            Assert.Equal(0xff457090u, second.Shape!.Fill);
+            Assert.Single(editor.GetVisualDescendants().OfType<SliderField>(), field => field.Label == "Stroke width").Nudge(1000);
+            ApplyProperties(editor);
+            Assert.Equal(12, first.Shape.StrokeWidth);
             Assert.Equal(12, second.Shape!.StrokeWidth);
             Assert.Equal(0xff205d46u, second.Shape.Stroke);
         }
@@ -123,6 +134,92 @@ public sealed class SharedStylesUiTests
             Locale.Language = "en";
             app.ApplyTheme(EditorTheme.Classic);
             s.MarkSaved("shared-appearance-style.cmps", s.History.CurrentId);
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Style_effects_preview_through_properties_and_commit_once_without_overwriting_local_effects()
+    {
+        var language = Locale.Language;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1190, Height = 970 };
+        var session = EditorSession.NewCanvas(720, 470, new SKColor(232, 232, 230));
+        try
+        {
+            window.Show();
+            window.AddSession(session);
+            var first = session.AddShape(new ShapeStyle(ShapeKind.Rectangle, 0xff467ca0, 14), SKRect.Create(70, 125, 150, 145))!;
+            var second = session.AddShape(new ShapeStyle(ShapeKind.Rectangle, 0xff467ca0, 14), SKRect.Create(285, 125, 150, 145))!;
+            var third = session.AddShape(new ShapeStyle(ShapeKind.Rectangle, 0xff467ca0, 14), SKRect.Create(500, 125, 150, 145))!;
+            session.SetEffects(first, new LayerEffects { Shadow = new ShadowEffect { Distance = 12 } });
+            var style = session.CreateLayerStyle(first, LayerStyleKind.Appearance, "Контур и тень")!;
+            Assert.True(session.ApplyLayerStyle(second, style.Id));
+            Assert.True(session.ApplyLayerStyle(third, style.Id));
+            session.SetEffects(third, third.Effects! with { Shadow = third.Effects.Shadow! with { Distance = 2 } });
+            session.SelectLayer(first.Id);
+            window.SelectTool(Tool.Move);
+            Pump();
+            var steps = session.History.Count;
+            Menu(Find<Button>(window, "SharedAppearanceStyleActions"), "Edit Style…");
+            var editor = Find<Grid>(window, "FilterWorkspace");
+            Assert.Contains("3", Find<TextBlock>(editor, "SharedStyleLinkedCount").Text);
+            Assert.True(Screenshots.Save(window, "shared-appearance-style-properties"));
+
+            Assert.Single(editor.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == Locale.T("Drop Shadow"));
+            Menu(Find<Button>(editor, "SharedStyleAddEffect"), LayerEffects.DisplayName(LayerEffectKind.ColorOverlay));
+            Assert.NotNull(first.Effects?.ColorOverlay);
+            Assert.NotNull(second.Effects?.ColorOverlay);
+            Click(Find<Button>(editor, "SharedStyleVisibilityColorOverlay"));
+            Click(Find<Button>(editor, "SharedStyleExpandDropShadow"));
+            Pump();
+            Assert.Empty(window.OwnedWindows);
+            var distance = Assert.Single(editor.GetVisualDescendants().OfType<SliderField>(), field => field.Label == "Distance");
+            distance.Nudge(-10);
+            Assert.Equal(2, first.Effects!.Shadow!.Distance);
+            distance.Nudge(32);
+            Assert.Equal(34, first.Effects!.Shadow!.Distance);
+            Assert.Equal(34, second.Effects!.Shadow!.Distance);
+            Assert.Equal(2, third.Effects!.Shadow!.Distance);
+            Assert.False(first.Effects.IsEnabled(LayerEffectKind.ColorOverlay));
+            Assert.NotNull(first.Effects.ColorOverlay);
+            Assert.Equal(steps, session.History.Count);
+            Click(Find<Button>(editor, "SharedStyleRemoveColorOverlay"));
+            Assert.Null(first.Effects.ColorOverlay);
+            Assert.Null(second.Effects.ColorOverlay);
+            Pump();
+            Assert.True(Screenshots.Save(window, "shared-appearance-style-effect-properties"));
+            var toggle = Find<Button>(editor, "SharedStyleExpandDropShadow");
+            Click(toggle);
+            Assert.False(distance.IsEffectivelyVisible);
+            Click(toggle);
+            Assert.True(distance.IsEffectivelyVisible);
+            ApplyProperties(editor);
+            Assert.Equal(steps + 1, session.History.Count);
+            Assert.Equal(34, session.Document.Styles[style.Id].Appearance!.Effects!.Shadow!.Distance);
+            session.Undo();
+            Assert.Equal(12, session.Document.Find(first.Id)!.Effects!.Shadow!.Distance);
+            Assert.Equal(12, session.Document.Find(second.Id)!.Effects!.Shadow!.Distance);
+            Assert.Equal(2, session.Document.Find(third.Id)!.Effects!.Shadow!.Distance);
+
+            Pump();
+            Menu(Find<Button>(window, "SharedAppearanceStyleActions"), "Edit Style…");
+            editor = Find<Grid>(window, "FilterWorkspace");
+            Click(Find<Button>(editor, "SharedStyleExpandDropShadow"));
+            Pump();
+            Assert.Single(editor.GetVisualDescendants().OfType<SliderField>(), field => field.Label == "Distance").Nudge(5);
+            Assert.Equal(17, session.Document.Find(first.Id)!.Effects!.Shadow!.Distance);
+            Click(Assert.Single(editor.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Cancel"))));
+            Pump();
+            Assert.Equal(12, session.Document.Find(first.Id)!.Effects!.Shadow!.Distance);
+            Assert.Equal(12, session.Document.Find(second.Id)!.Effects!.Shadow!.Distance);
+            Assert.Equal(2, session.Document.Find(third.Id)!.Effects!.Shadow!.Distance);
+            Assert.Equal(12, session.Document.Styles[style.Id].Appearance!.Effects!.Shadow!.Distance);
+        }
+        finally
+        {
+            Locale.Language = language;
+            session.MarkSaved("shared-effects-review.cmps");
             window.Close();
         }
     }
@@ -185,6 +282,12 @@ public sealed class SharedStylesUiTests
         return Assert.IsType<ContextMenu>(actions.ContextMenu);
     }
 
+    private static void ApplyProperties(Control editor)
+    {
+        Click(Assert.Single(editor.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Apply"))));
+        Pump();
+    }
+
     private static void Menu(Button actions, string command)
     {
         var menu = Open(actions);
@@ -196,7 +299,7 @@ public sealed class SharedStylesUiTests
     private static MenuItem FindMenuItem(IEnumerable<object> items, string label) =>
         Assert.Single(items.OfType<MenuItem>(), item => Equals(item.Header, Locale.T(label)));
 
-    private static T Find<T>(Window window, string name) where T : Control =>
+    private static T Find<T>(Control window, string name) where T : Control =>
         Assert.Single(window.GetVisualDescendants().OfType<T>(), item => item.Name == name);
 
     private static void Accept(Window dialog)

@@ -15,7 +15,6 @@ public sealed partial class MainWindow
 
     private void BuildUpscaleProperties(StackPanel body, TaskCompletionSource<int> choice)
     {
-        body.Children.Add(SceneSection("Upscale"));
         body.Children.Add(ScenePair(SceneButton("×2", () => choice.TrySetResult(2), "Upscale2"),
             SceneButton("×4", () => choice.TrySetResult(4), "Upscale4")));
         var cancel = SceneButton("Cancel", () => choice.TrySetResult(0), "UpscaleCancel");

@@ -329,8 +329,15 @@ public sealed partial class MainWindow
             var color = Ui.TextButton("Shadow color…", async () =>
             {
                 var value = state.Draft.Settings;
-                if (await Prompts.Color(this, "Shadow color…", new SKColor(Read(value).Color)) is { } chosen && VisibleHarmonize == state)
-                    ChangeHarmonize(Set(value, Read(value) with { Color = (uint)chosen }));
+                var original = new SKColor(Read(value).Color);
+                void Preview(SKColor color)
+                {
+                    var current = state.Draft.Settings;
+                    var look = Read(current);
+                    if (VisibleHarmonize == state && look.Color != (uint)color)
+                        ChangeHarmonize(Set(current, look with { Color = (uint)color }));
+                }
+                Preview(await Prompts.Color(this, "Shadow color…", original, Preview) ?? original);
             });
             color.HorizontalAlignment = HorizontalAlignment.Stretch;
             body.Children.Add(color);

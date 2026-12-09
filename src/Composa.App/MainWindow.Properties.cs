@@ -13,6 +13,14 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    private void SetPropertiesHeading(string title, Control? actions = null)
+    {
+        var section = dock.Section("Properties");
+        section.ContextTitle = Locale.T(title);
+        section.ContextActions = actions;
+        if (section.Frame is DockGroup group && group.Active == section) group.UpdateHeading();
+    }
+
     private static Grid PropertyPair(Control first, Control second, double minPairedWidth = 215)
     {
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 8 };
@@ -79,18 +87,21 @@ public sealed partial class MainWindow
 
     private void BuildObjectProperties()
     {
-        if (session is not { } s || !dock.Section("Properties").State.Visible) return;
+        if (editingFilterProperties) return;
+        if (session is not { } s) { SetPropertiesHeading("Canvas"); return; }
+        if (!dock.Section("Properties").State.Visible) return;
         var body = new StackPanel { Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
         propertiesView.Content = body;
-        if (upscaleChoice is { } choice) { BuildUpscaleProperties(body, choice); return; }
-        if (VisibleSceneModel is { } model) { ModelProperties(body, model); return; }
-        if (VisibleHarmonize is { } shadow) { BuildHarmonizeProperties(body, shadow); return; }
+        if (upscaleChoice is { } choice) { SetPropertiesHeading("Upscale"); BuildUpscaleProperties(body, choice); return; }
+        if (VisibleSceneModel is { } model) { SetPropertiesHeading("3D Model"); ModelProperties(body, model); return; }
+        if (VisibleHarmonize is { } shadow) { SetPropertiesHeading("Geometric Harmonize"); BuildHarmonizeProperties(body, shadow); return; }
         if (VisibleCamera is { } camera) { body.Spacing = 3; BuildCameraProperties(body, camera); return; }
         if (VisibleDepthEdit is { } depth) { body.Spacing = 3; BuildDepthProperties(body, depth); return; }
         if (VisibleMockup is { } mockup) { body.Spacing = 3; BuildSmartMockupProperties(body, mockup); return; }
         var layer = s.ActiveLayer;
         if (optionsLayoutInspector is LayoutInspector.Offer or LayoutInspector.Preview)
         {
+            SetPropertiesHeading(optionsLayoutInspector == LayoutInspector.Preview ? "Auto Layout Preview" : "Auto Layout");
             AddLayoutOffer(body, s);
             return;
         }
@@ -98,12 +109,12 @@ public sealed partial class MainWindow
         {
             if (s.IsEditingAlphaChannel)
             {
-                body.Children.Add(Ui.Label(Locale.T("Channel"), Palette.Secondary));
+                SetPropertiesHeading("Channel");
                 return;
             }
+            SetPropertiesHeading("Canvas");
             body.Margin = new Thickness(15, 10, Ui.OverlayScrollBarGutter, 14);
             body.Spacing = 13;
-            body.Children.Add(CanvasLayoutEditor.Heading("Canvas"));
             NumericUpDown Dimension(string name, double value, double max)
             {
                 var field = Ui.Number(value, 1, max, _ => { }, format: "0.##", scrub: false);
@@ -173,6 +184,7 @@ public sealed partial class MainWindow
             };
             return;
         }
+        SetPropertiesHeading(s.WarpEdit != null ? "Warp" : RailButton(s.Tool).Current?.Name ?? s.Tool.ToString());
         body.Children.Add(Ui.Label(layer.Name, weight: Avalonia.Media.FontWeight.SemiBold));
         if (layer.IsAdjustment)
         {

@@ -104,6 +104,8 @@ public static partial class Icons
     public static readonly Icon Document = Packed("document");
     public static readonly Icon Disk = Packed("disk");
     public static readonly Icon Swap = Packed("swap");
+    public static readonly Icon Undo = new("M9 8H4v-5 M4 8a8 8 0 1 1-1 8");
+    public static readonly Icon Redo = new("M15 8h5v-5 M20 8a8 8 0 1 0 1 8");
 
     public static readonly Icon Patch = Packed("patch");
 

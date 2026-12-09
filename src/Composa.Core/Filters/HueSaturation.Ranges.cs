@@ -15,6 +15,16 @@ public sealed partial record HueSaturationAdjustment
         bands[(int)range - 1] = band.Normalized(); return this with { Bands = bands };
     }
 
+    public bool IsRangeInverted(HueRange range) => range is >= HueRange.Reds and <= HueRange.Magentas
+        && (InvertedHueRanges & (1 << (int)range)) != 0;
+
+    public HueSaturationAdjustment WithRangeInverted(HueRange range, bool inverted)
+    {
+        if (range is < HueRange.Reds or > HueRange.Magentas) throw new ArgumentOutOfRangeException(nameof(range));
+        var bit = 1 << (int)range;
+        return this with { InvertedHueRanges = inverted ? InvertedHueRanges | bit : InvertedHueRanges & ~bit };
+    }
+
     internal FloatPixelOp CreateColorOp()
     {
         static double Safe(double value, double min, double max) => double.IsFinite(value) ? Math.Clamp(value, min, max) : 0;
@@ -26,6 +36,7 @@ public sealed partial record HueSaturationAdjustment
         }
         var bands = Enumerable.Range(1, 6).Select(i => BandFor((HueRange)i)).ToArray();
         var active = Enumerable.Range(1, 6).Where(i => !shifts[i].IsZero).ToArray();
+        var inverted = InvertedHueRanges;
         var colorize = Colorize; var master = shifts[0];
         return (ref double r, ref double g, ref double b, int _, int _) =>
         {
@@ -43,7 +54,9 @@ public sealed partial record HueSaturationAdjustment
                 var chroma = Math.Min(1, s * 4);
                 foreach (var i in active)
                 {
-                    var weight = bands[i - 1].Weight(h) * chroma; var shift = shifts[i];
+                    var bandWeight = bands[i - 1].Weight(h);
+                    var weight = (((inverted & (1 << i)) != 0) ? 1 - bandWeight : bandWeight) * chroma;
+                    var shift = shifts[i];
                     hueShift += shift.Hue * weight; saturationShift += shift.Saturation * weight; lightnessShift += shift.Lightness * weight;
                 }
                 h = HueBand.Wrap(h + hueShift + master.Hue);

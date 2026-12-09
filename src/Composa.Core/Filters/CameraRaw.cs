@@ -11,7 +11,7 @@ public enum CameraRawGlowStyle { Diffusion, Bloom, Halation }
 public enum CameraRawVignetteStyle { HighlightPriority, ColorPriority, PaintOverlay }
 
 /// <summary>The panel's groups, each of which can be switched off without clearing its sliders.</summary>
-public enum CameraRawGroup { Light, Color, Effects, Curve, Mixer, Grading, Detail, Optics, Calibration }
+public enum CameraRawGroup { Light, Color, Effects, Curve, Mixer, Grading, Detail, Optics, Calibration, Geometry }
 
 /// <summary>Parametric regions and point curves. Amounts are -100…100; curve points use 0…1 on both axes.</summary>
 public sealed record CameraRawCurve
@@ -89,7 +89,30 @@ public sealed record CameraRawCurve
     }
 }
 
-/// <summary>Eight color families, each with hue, saturation and luminance shifts of -100…100.</summary>
+public sealed record CameraRawPointColor(double Hue, double Saturation, double Luminance)
+{
+    public double HueShift { get; init; }
+    public double SaturationShift { get; init; }
+    public double LuminanceShift { get; init; }
+    public double HueRange { get; init; } = 30;
+    public double SaturationRange { get; init; } = .4;
+    public double LuminanceRange { get; init; } = .4;
+    [JsonIgnore] public bool Adjusts => HueShift != 0 || SaturationShift != 0 || LuminanceShift != 0;
+
+    internal CameraRawPointColor Normalized() => this with
+    {
+        Hue = CameraRawSettings.Clamp(Hue, 0, 360, 0), Saturation = CameraRawSettings.Clamp(Saturation, 0, 1, 0),
+        Luminance = CameraRawSettings.Clamp(Luminance, 0, 1, 0),
+        HueShift = CameraRawSettings.Clamp(HueShift, -100, 100, 0),
+        SaturationShift = CameraRawSettings.Clamp(SaturationShift, -100, 100, 0),
+        LuminanceShift = CameraRawSettings.Clamp(LuminanceShift, -100, 100, 0),
+        HueRange = CameraRawSettings.Clamp(HueRange, 5, 180, 30),
+        SaturationRange = CameraRawSettings.Clamp(SaturationRange, .05, 1, .4),
+        LuminanceRange = CameraRawSettings.Clamp(LuminanceRange, .05, 1, .4)
+    };
+}
+
+/// <summary>Eight color families and up to eight sampled colors, with hue, saturation and luminance shifts.</summary>
 public sealed record CameraRawMixer
 {
     public static readonly string[] Names = ["Reds", "Oranges", "Yellows", "Greens", "Aquas", "Blues", "Purples", "Magentas"];
@@ -97,8 +120,10 @@ public sealed record CameraRawMixer
     public double[] Hue { get; init; } = new double[8];
     public double[] Saturation { get; init; } = new double[8];
     public double[] Luminance { get; init; } = new double[8];
+    public CameraRawPointColor[] Points { get; init; } = [];
 
-    [JsonIgnore] public bool Adjusts => Hue.Any(v => v != 0) || Saturation.Any(v => v != 0) || Luminance.Any(v => v != 0);
+    [JsonIgnore] public bool Adjusts => Hue.Any(v => v != 0) || Saturation.Any(v => v != 0)
+        || Luminance.Any(v => v != 0) || Points.Any(p => p.Adjusts);
 
     public CameraRawMixer With(int tab, int family, double value)
     {
@@ -114,7 +139,8 @@ public sealed record CameraRawMixer
 
     public CameraRawMixer Normalized() => this with
     {
-        Hue = Fix(Hue), Saturation = Fix(Saturation), Luminance = Fix(Luminance)
+        Hue = Fix(Hue), Saturation = Fix(Saturation), Luminance = Fix(Luminance),
+        Points = Points.Take(8).Select(p => p.Normalized()).ToArray()
     };
 
     private static double[] Fix(double[] values)
@@ -329,6 +355,7 @@ public sealed record CameraRawSettings
     public CameraRawGrading Grading { get; init; } = new();
     public CameraRawDetail Detail { get; init; } = new();
     public CameraRawOptics Optics { get; init; } = new();
+    public CameraRawGeometry Geometry { get; init; } = new();
     public CameraRawCalibration Calibration { get; init; } = new();
 
     [JsonIgnore] public bool AdjustsLight => Exposure != 0 || Contrast != 0 || Highlights != 0 || Shadows != 0 || Whites != 0 || Blacks != 0;
@@ -345,6 +372,7 @@ public sealed record CameraRawSettings
         CameraRawGroup.Grading => Grading.Adjusts,
         CameraRawGroup.Detail => Detail.Adjusts,
         CameraRawGroup.Optics => Optics.Adjusts,
+        CameraRawGroup.Geometry => Geometry.Adjusts,
         _ => Calibration.Adjusts
     };
 
@@ -361,6 +389,7 @@ public sealed record CameraRawSettings
         CameraRawGroup.Grading => this with { Grading = new CameraRawGrading() },
         CameraRawGroup.Detail => this with { Detail = new CameraRawDetail() },
         CameraRawGroup.Optics => this with { Optics = new CameraRawOptics() },
+        CameraRawGroup.Geometry => this with { Geometry = new CameraRawGeometry() },
         _ => this with { Calibration = new CameraRawCalibration() }
     };
 
@@ -390,7 +419,7 @@ public sealed record CameraRawSettings
         VignetteHighlights = Clamp(VignetteHighlights, 0, 100, 0), GrainAmount = Clamp(GrainAmount, 0, 100, 0),
         GrainSize = Clamp(GrainSize, 0, 100, 25), GrainRoughness = Clamp(GrainRoughness, 0, 100, 50),
         Curve = Curve.Normalized(), Mixer = Mixer.Normalized(), Grading = Grading.Normalized(), Detail = Detail.Normalized(),
-        Optics = Optics.Normalized(), Calibration = Calibration.Normalized()
+        Optics = Optics.Normalized(), Calibration = Calibration.Normalized(), Geometry = Geometry.Normalized()
     };
 
     internal static double Clamp(double value, double min, double max, double fallback) => double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
