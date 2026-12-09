@@ -289,6 +289,7 @@ Color Lookup requires its bitmap's working RGB profile.	Для коррекци�
 Color Lookup…	Поиск цвета…
 Color Range…	Цветовой диапазон…
 Color mode	Цветовой режим
+Color stops	Точки цвета
 Color stops · positions in %	Точки цвета · позиции в %
 Color the result while keeping its tones, for a sepia or a cyanotype	Окрасить изображение с сохранением тонов, например для сепии или цианотипии
 Colorize	Тонирование
@@ -858,6 +859,8 @@ Only the optional export permission is supported.	Поддерживается �
 Opacity	Непрозрачность
 Opacity %	Непрозрачность, %
 Opacity (percent)	Непрозрачность в процентах
+Opacity at this stop	Непрозрачность в этой точке
+Opacity stops	Точки непрозрачности
 Opacity stops · positions in %	Точки непрозрачности · позиции в %
 Open	Открыть
 Open Recent	Недавние документы

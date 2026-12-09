@@ -263,9 +263,31 @@ public class ObjectPropertiesUiTests
             .First(field => Avalonia.Automation.AutomationProperties.GetName(field) == "Opacity");
         opacity.Value = 43;
         Assert.Equal(.43, layer.Effects.GradientOverlay.Ramp.Opacities[0].Opacity, 3);
-        Click(dialog, dialog.GetVisualDescendants().OfType<RadioButton>().Single(c => Equals(c.Content, "Radial")));
+        NumericUpDown[] ColorOpacities() => stops.GetVisualDescendants().OfType<NumericUpDown>()
+            .Where(field => Avalonia.Automation.AutomationProperties.GetName(field) == "Opacity at this stop").ToArray();
+        Assert.Equal(43, ColorOpacities()[0].Value);
+        var addColor = stops.GetVisualDescendants().OfType<Button>()
+            .Single(button => Avalonia.Automation.AutomationProperties.GetName(button) == "Add color stop");
+        Click(dialog, addColor);
+        Assert.Equal(3, layer.Effects.GradientOverlay.Ramp!.Colors.Length);
+        var midpoint = ColorOpacities()[^1];
+        midpoint.Value = 25;
+        var ramp = layer.Effects.GradientOverlay.Ramp!;
+        Assert.Equal(.25, ramp.OpacityAt(.5));
+        Assert.Equal(.43, ramp.OpacityAt(0), 3);
+        Assert.Equal(1, ramp.OpacityAt(1));
+        Assert.Contains(stops.GetVisualDescendants().OfType<NumericUpDown>(), field =>
+            Avalonia.Automation.AutomationProperties.GetName(field) == "Opacity" && field.Value == 25);
+        Dispatcher.UIThread.RunJobs();
+        var radial = dialog.GetVisualDescendants().OfType<RadioButton>().Single(c => Equals(c.Content, "Radial"));
+        radial.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        Click(dialog, radial);
         Assert.True(layer.Effects!.GradientOverlay!.Radial);
-        Click(dialog, dialog.GetVisualDescendants().OfType<EditorSwitch>().Single(c => c.Content as string == "Reverse"));
+        var reverse = dialog.GetVisualDescendants().OfType<EditorSwitch>().Single(c => c.Content as string == "Reverse");
+        reverse.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        Click(dialog, reverse);
         Assert.True(layer.Effects.GradientOverlay.Reverse);
         Screenshots.Save(dialog, "gradient-overlay-dialog");
         dialog.Close(false); Dispatcher.UIThread.RunJobs(); session.Cancel();

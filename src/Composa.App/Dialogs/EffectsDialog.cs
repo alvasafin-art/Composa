@@ -49,8 +49,12 @@ public static class EffectsDialog
             number.AbsoluteTrack = true;
             return row;
         }
-        Control Labeled(string label, Control control, string columns) =>
-            PaintLayout.Columns(columns, 8, Ui.Label(Locale.T(label), Palette.Secondary, 11), control);
+        Control Labeled(string label, Control control)
+        {
+            var caption = PaintLayout.Caption(Locale.T(label));
+            caption.Margin = new Thickness(2, 0, 0, 0);
+            return PaintLayout.Columns("106,*", 8, caption, control);
+        }
 
         Control Choice(string label, string first, string second, bool secondSelected, Action<bool> changed)
         {
@@ -59,14 +63,14 @@ public static class EffectsDialog
             var right = new RadioButton { GroupName = group, Content = Locale.T(second), IsChecked = secondSelected };
             left.IsCheckedChanged += (_, _) => { if (left.IsChecked == true) changed(false); };
             right.IsCheckedChanged += (_, _) => { if (right.IsChecked == true) changed(true); };
-            return Labeled(label, Ui.Segments(left, right), "106,*");
+            return Labeled(label, Ui.Segments(left, right));
         }
 
         if (kind != LayerEffectKind.GradientOverlay && effects.ColorOf(kind) is { } initialColor)
         {
             var color = PaintLayout.InlineColor(owner, profile, "EffectColorHex", "Color", initialColor,
                 value => Set(effects.WithColor(kind, value)));
-            rows.Children.Add(Labeled("Color", color, "*,Auto"));
+            rows.Children.Add(Labeled("Color", color));
         }
 
         switch (kind)

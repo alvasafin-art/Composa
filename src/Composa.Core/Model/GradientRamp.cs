@@ -30,7 +30,7 @@ public sealed record GradientRamp
         return new(Mix(a.Red, b.Red), Mix(a.Green, b.Green), Mix(a.Blue, b.Blue), (byte)Math.Round(OpacityAt(position) * 255));
     }
 
-    internal double OpacityAt(double position)
+    public double OpacityAt(double position)
     {
         var left = Opacities.LastOrDefault(o => o.Position <= position) ?? Opacities[0];
         var right = Opacities.FirstOrDefault(o => o.Position > position) ?? Opacities[^1];

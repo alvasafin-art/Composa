@@ -18,15 +18,20 @@ public sealed class GradientEditor : StackPanel
     private readonly Action<GradientRamp> changed;
     private readonly RampPreview preview;
     private readonly Window profileOwner;
+    private readonly StackPanel opacityStops = Ui.Column(7);
+    private readonly List<NumericUpDown> colorOpacities = [];
+    private readonly List<NumericUpDown> opacityValues = [];
+    private const int StopLimit = 64;
+    private const string ColorColumns = "68,90,*,26", OpacityColumns = "68,*,26";
     private int movingStop = -1;
-    private bool moveOpacity;
+    private bool moveOpacity, syncingOpacity;
     public GradientEditor(Window owner, GradientRamp ramp, Action<GradientRamp> changed, Window? profileOwner = null)
     {
         this.profileOwner = profileOwner ?? owner; this.ramp = ramp.Normalized(); this.changed = changed;
         preview = new(Ui.WorkingProfile(profileOwner ?? owner), Ui.DisplayProfile(profileOwner ?? owner)) { Width = double.NaN };
         Width = 304;
         Spacing = 7;
-        Styles.Add(new Style(x => x.OfType<Button>().Class("gradient-stop-remove").Class(":disabled").Template().OfType<ContentPresenter>())
+        Styles.Add(new Style(x => x.OfType<Button>().Class("gradient-stop-action").Class(":disabled").Template().OfType<ContentPresenter>())
         {
             Setters = { new Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent), new Setter(OpacityProperty, .48) }
         });
@@ -41,7 +46,7 @@ public sealed class GradientEditor : StackPanel
                 .Where(s=>s.Distance<=7).OrderBy(s=>s.Distance).Select(s=>s.Index).DefaultIfEmpty(-1).First();
             if(movingStop<0)
             {
-                if (positions.Count()>=64) return;
+                if (positions.Count()>=StopLimit) return;
                 var sampled=ramp.Normalized().Sample(position);
                 if(moveOpacity) { movingStop=ramp.Opacities.Length; Set(ramp with { Opacities=[..ramp.Opacities,new(position,sampled.Alpha/255.0)] }); }
                 else { movingStop=ramp.Colors.Length; Set(ramp with { Colors=[..ramp.Colors,new(position,(uint)sampled | 0xff000000)] }); }
@@ -66,60 +71,79 @@ public sealed class GradientEditor : StackPanel
         Locale.Tip(preview,"Click to add a stop or drag to move it. Color above, opacity below.");
         Build();
     }
-    private void Set(GradientRamp next) { ramp = next; preview.Ramp = next.Normalized(); preview.InvalidateVisual(); changed(next.Normalized()); }
+    private void Set(GradientRamp next)
+    {
+        ramp = next;
+        var normalized = next.Normalized();
+        preview.Ramp = normalized;
+        preview.InvalidateVisual();
+        SyncOpacityFields(normalized);
+        changed(normalized);
+    }
+
+    private void SyncOpacityFields(GradientRamp normalized)
+    {
+        syncingOpacity = true;
+        try
+        {
+            if (colorOpacities.Count == ramp.Colors.Length)
+                for (int i = 0; i < colorOpacities.Count; i++)
+                {
+                    var position = ramp.Colors[i].Position;
+                    colorOpacities[i].Value = (decimal)(normalized.OpacityAt(position) * 100);
+                    colorOpacities[i].IsEnabled = ramp.Opacities.Length < StopLimit || ramp.Opacities.Any(stop => stop.Position == position);
+                }
+            if (opacityValues.Count == ramp.Opacities.Length)
+                for (int i = 0; i < opacityValues.Count; i++)
+                    opacityValues[i].Value = (decimal)(ramp.Opacities[i].Opacity * 100);
+        }
+        finally { syncingOpacity = false; }
+    }
+
+    private void UpdateOpacityAtColor(int index, double opacity)
+    {
+        if (syncingOpacity) return;
+        var position = ramp.Colors[index].Position;
+        // The lower table keeps independent opacity stops. The upper table edits the value at the color's position.
+        int match = Array.FindLastIndex(ramp.Opacities, stop => stop.Position == position);
+        if (match >= 0)
+        {
+            SetOpacity(match, opacity);
+            return;
+        }
+        if (ramp.Opacities.Length >= StopLimit) return;
+        Set(ramp with { Opacities = [..ramp.Opacities, new(position, opacity)] });
+        BuildOpacityStops();
+    }
+
+    private void SetOpacity(int index, double value)
+    {
+        if (syncingOpacity) return;
+        var stops = ramp.Opacities.ToArray();
+        stops[index] = stops[index] with { Opacity = value };
+        Set(ramp with { Opacities = stops });
+    }
+
     private void Build()
     {
         Children.Clear();
+        colorOpacities.Clear();
+        var normalized = ramp.Normalized();
         const string custom = "Custom gradient";
         var preset = GradientRamp.Presets.FirstOrDefault(p => p.Value == ramp).Key ?? custom;
         var presets = Ui.Combo(new[] { custom }.Concat(GradientRamp.Presets.Keys).ToArray(), preset, Locale.T,
             s => { if (s != custom) { Set(GradientRamp.Presets[s]); Build(); } }, double.NaN);
         presets.HorizontalAlignment = HorizontalAlignment.Stretch;
         Children.Add(presets);
-        preview.Ramp = ramp.Normalized(); Children.Add(preview);
-        Children.Add(PaintLayout.Caption(Locale.T("Color stops · positions in %")));
-        Control Percent(string label, double value, Action<double> changed)
+        preview.Ramp = normalized;
+        Children.Add(preview);
+        Children.Add(Heading("Color stops", "Add color stop", ramp.Colors.Length < StopLimit, () =>
         {
-            var field = Ui.Number(value * 100, 0, 100, v => changed(v / 100), width: 31);
-            field.MinWidth = 0;
-            field.Padding = new Thickness(3, 0);
-            field.BorderThickness = default;
-            field.Background = Brushes.Transparent;
-            field.Height = 24;
-            field.VerticalContentAlignment = VerticalAlignment.Center;
-            field.TemplateApplied += (_, e) =>
-            {
-                if (e.NameScope.Find("PART_TextBox") is TextBox text) text.TextAlignment = Avalonia.Media.TextAlignment.Right;
-            };
-            Avalonia.Automation.AutomationProperties.SetName(field, Locale.T(label));
-            Locale.Tip(field, label);
-            return Ui.Row(1, field, PaintLayout.Caption("%"));
-        }
-        Button RemoveStop(bool enabled, Action remove)
-        {
-            var button = Ui.IconButton(Icons.Trash, "Remove gradient stop", remove, 14);
-            button.Classes.Add("gradient-stop-remove");
-            button.IsEnabled = enabled;
-            button.Width = 26;
-            button.MinWidth = 0;
-            button.Height = 28;
-            button.Padding = default;
-            button.HorizontalContentAlignment = HorizontalAlignment.Center;
-            button.VerticalContentAlignment = VerticalAlignment.Center;
-            return button;
-        }
-        Button AddStop(string label, Action command)
-        {
-            var button = Ui.TextButton(label, command);
-            var caption = Locale.T(label);
-            button.Content = Ui.Label(caption);
-            Avalonia.Automation.AutomationProperties.SetName(button, caption);
-            button.Padding = new Thickness(12, 0);
-            button.Height = button.MinHeight = 28;
-            button.VerticalContentAlignment = VerticalAlignment.Center;
-            return button;
-        }
-        const string stopColumns = "*,90,50,26";
+            var color = (uint)ramp.Normalized().Sample(.5) | 0xFF000000;
+            Set(ramp with { Colors = [..ramp.Colors, new(.5, color)] });
+            Build();
+        }));
+        Children.Add(PaintLayout.Columns(ColorColumns, 8, Caption("Position"), Caption("Color"), Caption("Opacity")));
         for (var index = 0; index < ramp.Colors.Length; index++)
         {
             var at = index; var stop = ramp.Colors[at];
@@ -130,21 +154,75 @@ public sealed class GradientEditor : StackPanel
                     stops[at] = stops[at] with { Color = value };
                     Set(ramp with { Colors = stops });
                 });
-            var position = Percent("Position", stop.Position, v => { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Colors = stops }); });
-            Children.Add(PaintLayout.Columns(stopColumns, 8, PaintLayout.Caption(Locale.T("Color")), color, position, RemoveStop(ramp.Colors.Length > 2,
+            var position = Percent("Position", stop.Position, v => { var stops = ramp.Colors.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Colors = stops }); }, out _);
+            var opacity = Percent("Opacity at this stop", normalized.OpacityAt(stop.Position), v => UpdateOpacityAtColor(at, v), out var opacityField);
+            colorOpacities.Add(opacityField);
+            Children.Add(PaintLayout.Columns(ColorColumns, 8, position, color, opacity, RemoveStop(ramp.Colors.Length > 2,
                 () => { Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() }); Build(); })));
         }
-        Children.Add(AddStop("Add color stop", () => { if (ramp.Colors.Length < 64) { Set(ramp with { Colors = ramp.Colors.Append(new GradientColorStop(.5, (uint)ramp.Normalized().Sample(.5))).ToArray() }); Build(); } }));
-        Children.Add(PaintLayout.Caption(Locale.T("Opacity stops · positions in %")));
+        BuildOpacityStops();
+        Children.Add(opacityStops);
+        SyncOpacityFields(normalized);
+    }
+
+    private void BuildOpacityStops()
+    {
+        opacityStops.Children.Clear();
+        opacityValues.Clear();
+        opacityStops.Children.Add(Heading("Opacity stops", "Add opacity stop", ramp.Opacities.Length < StopLimit, () =>
+        {
+            Set(ramp with { Opacities = [..ramp.Opacities, new(.5, .5)] });
+            BuildOpacityStops();
+        }));
+        opacityStops.Children.Add(PaintLayout.Columns(OpacityColumns, 8, Caption("Position"), Caption("Opacity")));
         for (var index = 0; index < ramp.Opacities.Length; index++)
         {
             var at = index; var stop = ramp.Opacities[at];
-            var value = Percent("Opacity", stop.Opacity, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Opacity = v }; Set(ramp with { Opacities = stops }); });
-            var position = Percent("Position", stop.Position, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Opacities = stops }); });
-            Children.Add(PaintLayout.Columns(stopColumns, 8, PaintLayout.Caption(Locale.T("Opacity")), value, position, RemoveStop(ramp.Opacities.Length > 2,
-                () => { Set(ramp with { Opacities = ramp.Opacities.Where((_, i) => i != at).ToArray() }); Build(); })));
+            var value = Percent("Opacity", stop.Opacity, v => SetOpacity(at, v), out var opacityField);
+            opacityValues.Add(opacityField);
+            var position = Percent("Position", stop.Position, v => { var stops = ramp.Opacities.ToArray(); stops[at] = stops[at] with { Position = v }; Set(ramp with { Opacities = stops }); }, out _);
+            opacityStops.Children.Add(PaintLayout.Columns(OpacityColumns, 8, position, value, RemoveStop(ramp.Opacities.Length > 2,
+                () => { Set(ramp with { Opacities = ramp.Opacities.Where((_, i) => i != at).ToArray() }); BuildOpacityStops(); })));
         }
-        Children.Add(AddStop("Add opacity stop", () => { if (ramp.Opacities.Length < 64) { Set(ramp with { Opacities = ramp.Opacities.Append(new GradientOpacityStop(.5, .5)).ToArray() }); Build(); } }));
+    }
+
+    private static TextBlock Caption(string label) => PaintLayout.Caption(Locale.T(label));
+
+    private static Control Percent(string label, double value, Action<double> changed, out NumericUpDown field)
+    {
+        field = Ui.Number(value * 100, 0, 100, v => changed(v / 100), width: 43, format: "0.##");
+        field.MinWidth = 0;
+        field.Padding = new Thickness(3, 0);
+        field.BorderThickness = default;
+        field.Background = Brushes.Transparent;
+        field.Height = 24;
+        field.VerticalContentAlignment = VerticalAlignment.Center;
+        field.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find("PART_TextBox") is TextBox text) text.TextAlignment = Avalonia.Media.TextAlignment.Right;
+        };
+        Avalonia.Automation.AutomationProperties.SetName(field, Locale.T(label));
+        Locale.Tip(field, label);
+        return Ui.Row(1, field, PaintLayout.Caption("%"));
+    }
+
+    private static Control Heading(string title, string addLabel, bool enabled, Action add) =>
+        PaintLayout.Columns("*,26", 8, Ui.Label(Locale.T(title), weight: FontWeight.SemiBold), StopAction(Icons.Plus, addLabel, enabled, add));
+
+    private static Button RemoveStop(bool enabled, Action remove) => StopAction(Icons.Trash, "Remove gradient stop", enabled, remove);
+
+    private static Button StopAction(Icons.Icon icon, string label, bool enabled, Action action)
+    {
+        var button = Ui.IconButton(icon, label, action, 14);
+        button.Classes.Add("gradient-stop-action");
+        button.IsEnabled = enabled;
+        button.Width = 26;
+        button.MinWidth = 0;
+        button.Height = 26;
+        button.Padding = default;
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        return button;
     }
     internal sealed class RampPreview : Control
     {
