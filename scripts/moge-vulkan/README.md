@@ -5,7 +5,7 @@ This helper runs MoGe 3 FP16 through Spirula Studio's native geometry API. It re
 Build on Windows in a Visual Studio developer shell using the prerequisites in [Spirula Studio's build guide](https://github.com/harry7557558/spirula-studio/blob/v2026.11.27/docs/build.md). Clone that exact tag into a separate directory. Run these commands from the Composa checkout.
 
     git -C C:/src/spirula-studio apply /absolute/path/to/Composa/scripts/moge-vulkan/exact-tokens.patch
-    cmake -S scripts/moge-vulkan -B vulkan-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPIRULA_SOURCE=C:/src/spirula-studio
+    cmake -S scripts/moge-vulkan -B vulkan-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release -DSPIRULA_SOURCE=C:/src/spirula-studio
     cmake --build vulkan-build --target composa-moge-vulkan
     vulkan-build/composa-moge-vulkan.exe --probe
 

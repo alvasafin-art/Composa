@@ -33,4 +33,8 @@ def prepare_weights(source, cache, load_checkpoint):
 
 def infer_vulkan(args, load_checkpoint):
     weights = prepare_weights(args.weights, Path(args.vulkan_cache), load_checkpoint)
-    subprocess.run([args.vulkan_runner, str(weights), args.source, args.destination], check=True)
+    # The native checkpoint reader accepts a narrow path. Its ASCII cache key
+    # is relative to the Unicode working directory selected by Python.
+    subprocess.run([str(Path(args.vulkan_runner).resolve()), weights.name,
+                    str(Path(args.source).resolve()), str(Path(args.destination).resolve())],
+                   cwd=weights.parent, check=True)
