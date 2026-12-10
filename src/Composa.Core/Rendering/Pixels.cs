@@ -326,7 +326,7 @@ public static partial class Pixels
     }
 
     /// <summary>Builds the pyramids a reduced render will read, once, before the render fans out over threads.</summary>
-    internal static void PrepareLevels(IReadOnlyList<Layer> layers, float scale)
+    internal static void PrepareLevels(IReadOnlyList<Layer> layers, float scale, Func<Layer, bool>? skip = null)
     {
         if (scale >= 0.5f) return;
         Visit(layers);
@@ -335,7 +335,7 @@ public static partial class Pixels
         {
             foreach (var layer in layers)
             {
-                if (!layer.Visible) continue;
+                if (!layer.Visible || skip?.Invoke(layer) == true) continue;
                 Visit(layer.Children);
                 // Warp builds its own reduced material.
                 if (layer.HasWarp || layer.Pixels == null && layer.Mask == null) continue;

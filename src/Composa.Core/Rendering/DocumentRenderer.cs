@@ -88,8 +88,7 @@ internal sealed class Tile : IDisposable
         View = view;
         Depth = depth;
         // Keep a sampling fringe and account for float rounding at band edges.
-        DocumentBounds = new(view.Origin.X + (area.Left - SamplingFringe) / view.Scale, view.Origin.Y + (area.Top - SamplingFringe) / view.Scale,
-            view.Origin.X + (area.Right + SamplingFringe) / view.Scale, view.Origin.Y + (area.Bottom + SamplingFringe) / view.Scale);
+        DocumentBounds = SamplingBounds(area, view);
         this.profile = profile ?? RgbProfile.Srgb;
 #if CANVAS_PERFORMANCE
         var allocationStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -105,6 +104,10 @@ internal sealed class Tile : IDisposable
         Canvas.Scale(view.Scale);
         if (view.OutputOffset == null) Canvas.Translate(-view.Origin.X, -view.Origin.Y);
     }
+
+    internal static SKRect SamplingBounds(SKRectI area, RenderView view) => new(
+        view.Origin.X + (area.Left - SamplingFringe) / view.Scale, view.Origin.Y + (area.Top - SamplingFringe) / view.Scale,
+        view.Origin.X + (area.Right + SamplingFringe) / view.Scale, view.Origin.Y + (area.Bottom + SamplingFringe) / view.Scale);
 
     /// <summary>A sibling buffer over the same area.</summary>
     public Tile Sibling(bool mask = false) => new(Area, View, mask, Depth, profile);
@@ -259,7 +262,9 @@ public static partial class DocumentRenderer
     {
         if (patches.Count > 1)
         {
-            Pixels.PrepareLevels(document.Layers, view.Scale);
+            var sampled = patches[0];
+            foreach (var patch in patches.Skip(1)) sampled = Geometry.Union(sampled, patch);
+            PrepareViewportLevels(document.Layers, view, sampled, null);
             Parallel.ForEach(patches, RenderPatch);
         }
         else if (patches.Count == 1) RenderPatch(patches[0]);
@@ -292,7 +297,6 @@ public static partial class DocumentRenderer
         // A tall exposed strip can be cheap in pixels but still composite many layers.
         var work = (long)area.Width * area.Height * (parallelizeLayerStrips ? Math.Clamp(layers.Count, 1, 4) : 1);
         var bands = work < 300_000 ? 1 : Math.Clamp(area.Height / 48, 1, Environment.ProcessorCount);
-        if (bands > 1) Pixels.PrepareLevels(layers, view.Scale);
         var bandHeight = (area.Height + bands - 1) / bands;
         var margin = (int)Math.Ceiling(samplingMargin * view.Scale);
         var canvas = Geometry.RoundOut(new SKRect(-view.Origin.X * view.Scale, -view.Origin.Y * view.Scale,
@@ -304,6 +308,20 @@ public static partial class DocumentRenderer
         var copyRight = clipBandWidth ? changed.Right : right;
         var firstBand = (changed.Top - area.Top) / bandHeight;
         var lastBand = (changed.Bottom - 1 - area.Top) / bandHeight;
+        if (bands > 1)
+        {
+            // Prepare only what the selected bands can sample, including their adjustment halo.
+            // Use their full raster width even when output is clipped to a narrow damage strip.
+            var sampled = new SKRectI(left, area.Top + firstBand * bandHeight, right,
+                Math.Min(area.Bottom, area.Top + (lastBand + 1) * bandHeight));
+            if (margin > 0)
+            {
+                var padded = sampled;
+                padded.Inflate(margin, margin);
+                sampled = Geometry.Union(sampled, Geometry.Intersect(padded, canvas));
+            }
+            PrepareViewportLevels(layers, view, sampled, options);
+        }
         if (firstBand == lastBand) RenderBand(firstBand);
         else Parallel.For(firstBand, lastBand + 1, RenderBand);
 
@@ -353,6 +371,21 @@ public static partial class DocumentRenderer
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("CPU composition bands", cpuStart);
 #endif
+    }
+
+    private static void PrepareViewportLevels(IReadOnlyList<Layer> layers, RenderView view, SKRectI area, RenderOptions? options)
+    {
+        // Reuse the raster renderer's conservative bounds. Unsupported geometry, overrides
+        // and output-offset views keep the original preparation path. Drawing stays unchanged
+        // and can still create any level it needs lazily.
+        if (view.OutputOffset != null || options?.Overrides != null || !(view.Scale > 0) || !float.IsFinite(view.Scale))
+        {
+            Pixels.PrepareLevels(layers, view.Scale);
+            return;
+        }
+        var sampled = Tile.SamplingBounds(area, view);
+        Pixels.PrepareLevels(layers, view.Scale, layer => options?.EffectPatch?.LayerId != layer.Id &&
+            TryRasterBounds(layer, out var bounds) && !sampled.IntersectsWith(bounds));
     }
 
     /// <summary>The widest halo any visible adjustment layer needs around an area rendered on its own, in document pixels.</summary>
