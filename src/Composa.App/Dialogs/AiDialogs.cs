@@ -134,7 +134,7 @@ public static partial class AiDialogs
     public static async Task<bool> SettingsDialog(Window owner, Settings settings, AiTaskService service, int page = 0,
         string? focusField = null, AiTaskKind? initialOperation = null, bool firstRun = false, Action? firstRunBack = null)
     {
-        const string contextPaddingLabel = "Selection context padding (%)";
+        const string contextPaddingLabel = "Selection context padding";
         var live = service;
         service = live.SettingsPreview();
         using var lifetime = new CancellationTokenSource();
@@ -145,8 +145,18 @@ public static partial class AiDialogs
         contextPercent.Name = "AiSelectionContextPercent";
         contextPercent.VerticalAlignment = VerticalAlignment.Center;
         Avalonia.Automation.AutomationProperties.SetName(contextPercent, Locale.T(contextPaddingLabel));
-        var resetContext = Ui.TextButton("Reset to factory default", () => contextPercent.Value = AutomaticAiMask.DefaultContextPercent);
+        var resetContext = Ui.TextButton("Reset padding", () => contextPercent.Value = AutomaticAiMask.DefaultContextPercent);
         resetContext.VerticalAlignment = VerticalAlignment.Center;
+        var referenceSize = settings.AiReferenceMegapixels;
+        var execution = settings.AiVariantMode;
+        var referencePicker = Ui.Combo(GenerationSizes, referenceSize is { } size ? ClosestMegapixels(size) : null,
+            GenerationSizeLabel, value => referenceSize = value, 280);
+        referencePicker.Name = "AiReferenceResolution";
+        referencePicker.HorizontalAlignment = HorizontalAlignment.Left;
+        var executionPicker = Ui.Combo(Enum.GetValues<AiVariantMode>(), execution,
+            value => value == AiVariantMode.Batch ? "Batch · grouped" : "List · one variant at a time", value => execution = value, 280);
+        executionPicker.Name = "AiExecutionMode";
+        executionPicker.HorizontalAlignment = HorizontalAlignment.Left;
         var taskDrafts = new Dictionary<string, string>(settings.AiTaskEngineIds);
         var cameraRepairModelKey = settings.SceneCameraRepairModelKey;
         var url = new TextBox { Text = settings.ComfyServerUrl };
@@ -820,11 +830,15 @@ public static partial class AiDialogs
             Card(Columns("*,*,*", Field("Language", languagePicker), Field("Interface theme", themePicker), Field("Icon style", iconPicker))),
             Card(Columns("*,*,*", Field("Workspace layout", layoutPicker), Field("AI panel placement", aiPanelPicker))),
             Card(Ui.Column(5, rememberPrompts, showContext, groupedPanels, linkedSources, updates)));
-        var contextNote = Caption("100% uses the automatic margin around the selection.");
-        contextNote.VerticalAlignment = VerticalAlignment.Center;
-        var contextRow = Columns("Auto,*,Auto", contextPercent, contextNote, resetContext);
-        contextRow.ColumnSpacing = 12;
-        var generationsPage = Page("Generations", Card(Ui.Column(4, Caption(contextPaddingLabel), contextRow)));
+        var generationsPage = Page("Generations",
+            Card(Ui.Column(10, Columns("*,Auto", Heading("Selection context", 15), resetContext),
+                GenerationForm([(contextPaddingLabel, Ui.Column(6, Ui.Row(8, contextPercent, Ui.Label("%")),
+                    GenerationHelp("100% uses the automatic margin around the selection.")))]))),
+            Card(Ui.Column(10, Heading("References and variants", 15), GenerationForm([
+                ("Reference resolution", Ui.Column(6, referencePicker, GenerationHelp("Limits the size of additional images before sending them."))),
+                ("Execution mode", Ui.Column(6, executionPicker, GenerationHelp("Models without batch support run variants one at a time.")))]))));
+        StyleGenerationPicker(referencePicker, "Reference resolution");
+        StyleGenerationPicker(executionPicker, "Execution mode");
         var performancePage = Page("Performance", PerformanceSections(owner, settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices, lifetime.Token,
             out var applyGeometry));
         var modelMaster = Ui.Column(2);
@@ -1655,13 +1669,6 @@ public static partial class AiDialogs
             var selectedModel = service.Engines.ModelFor(route, operation, modelFiles);
             var oldModel = service.Engines.ModelFor(route, operation, settings.ComfyModelsFor(settings.ComfyServerUrl));
             var filesChanged = oldModel.ModelKey != selectedModel.ModelKey;
-            var oldScope = $"{route.Id}/{operation}";
-            if (settings.GenerationPresets.Remove(oldScope, out var legacy))
-            {
-                var modelScope = $"{oldModel.ModelKey}/{operation}";
-                if (!settings.GenerationPresets.TryGetValue(modelScope, out var saved)) settings.GenerationPresets[modelScope] = saved = [];
-                foreach (var preset in legacy) saved.TryAdd(preset.Key, preset.Value);
-            }
             if (!settings.AiTaskModelKeys.ContainsKey(key) || filesChanged || changedAssignments.Contains(key))
                 settings.AiTaskModelKeys[key] = selectedModel.ModelKey;
         }
@@ -1683,6 +1690,8 @@ public static partial class AiDialogs
         settings.CheckForUpdates = updates.IsChecked == true;
         settings.AiShowContextBounds = showContext.IsChecked == true;
         settings.AiSelectionContextPercent = (int)(contextPercent.Value ?? AutomaticAiMask.DefaultContextPercent);
+        settings.AiReferenceMegapixels = referenceSize;
+        settings.AiVariantMode = execution;
         settings.RememberAiPrompts = rememberPrompts.IsChecked == true;
         SavePromptDraft();
         ReadEnhancer(settings);
@@ -1696,179 +1705,6 @@ public static partial class AiDialogs
                 chosenAiPanel != initialSetup.AiPanel ? chosenAiPanel : null);
         settings.SaveWithWorkflows(workflowDraft);
         return true;
-    }
-
-    public static async Task<bool> Advanced(Window owner, Settings settings, AiTaskService? service = null, AiTaskKind task = AiTaskKind.GenerativeFill,
-        AiOperationSettings? initialProfile = null, Action<AiOperationSettings>? acceptDraft = null, bool deferSave = false,
-        bool? useAssigned = null, bool showImageSize = true)
-    {
-        var paid = service?.SelectedEngine?.PaidApi == true;
-        var profile = initialProfile ?? settings.OperationFor(service?.SelectedEngine?.Id, task, paid);
-        var legacyScope = $"{service?.SelectedEngine?.Id}/{task}";
-        var scope = service?.SelectedEngine is { } route
-            ? $"{service.Engines.ModelFor(route, task, settings.ComfyModelsFor(settings.ComfyServerUrl)).ModelKey}/{task}" : legacyScope;
-        var presets = new Dictionary<string, AiOperationSettings>(settings.GenerationPresets.GetValueOrDefault(scope)
-            ?? settings.GenerationPresets.GetValueOrDefault(legacyScope) ?? [], StringComparer.OrdinalIgnoreCase);
-        profile = profile with { AlignPixels = initialProfile?.AlignPixels ?? settings.AiAlignMaskedEdits };
-
-        var modified = false;
-        var editor = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        Func<AiOperationSettings> read;
-        editor.Content = GenerationFields(profile, service, task, paid, useAssigned, showImageSize, out read);
-        var list = new ComboBox { MinWidth = 165, PlaceholderText = Locale.T("Choose preset") };
-        AiGenerationControls.StyleModelField(list, "Generation preset");
-        var name = new TextBox { Width = 165, MaxLength = 70, PlaceholderText = Locale.T("Preset name") };
-        var save = Ui.TextButton("Save preset", () =>
-        {
-            var key = name.Text?.Trim();
-            if (string.IsNullOrEmpty(key)) return;
-            presets[key] = read();
-            modified = true;
-            list.ItemsSource = presets.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray();
-            list.SelectedItem = key;
-        });
-        var delete = Ui.TextButton("Delete", () =>
-        {
-            if (list.SelectedItem is not string key) return;
-            presets.Remove(key);
-            modified = true;
-            list.ItemsSource = presets.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray();
-            list.SelectedIndex = -1;
-            name.Text = "";
-        });
-        list.ItemsSource = presets.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        list.SelectionChanged += (_, _) =>
-        {
-            delete.IsEnabled = list.SelectedItem is string;
-            if (list.SelectedItem is not string key || !presets.TryGetValue(key, out var saved)) return;
-            name.Text = key;
-            editor.Content = GenerationFields(saved with { AlignPixels = saved.AlignPixels ?? read().AlignPixels }, service, task, paid, useAssigned, showImageSize, out read);
-        };
-        delete.IsEnabled = save.IsEnabled = false;
-        name.TextChanged += (_, _) => save.IsEnabled = !string.IsNullOrWhiteSpace(name.Text);
-        var library = new Expander { Header = Locale.T("Presets"), HorizontalAlignment = HorizontalAlignment.Stretch,
-            Content = Ui.Column(6, Ui.Row(8, list, delete), Ui.Row(8, name, save)) };
-        var body = new ScrollViewer { Content = Ui.Column(12, editor, library), MaxHeight = Math.Clamp((owner.Owner?.Bounds.Height ?? owner.Bounds.Height) - 160, 300, 650),
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        if (!await new DialogWindow($"{task.DisplayName()} · Generation settings", body).Ask(owner)) return false;
-        var updated = read();
-        if (modified || scope != legacyScope && settings.GenerationPresets.ContainsKey(legacyScope))
-        {
-            if (scope != legacyScope) settings.GenerationPresets.Remove(legacyScope);
-            modified = true;
-            if (presets.Count == 0) settings.GenerationPresets.Remove(scope);
-            else settings.GenerationPresets[scope] = presets;
-        }
-        if (acceptDraft != null) acceptDraft(updated);
-        else
-        {
-            settings.SetOperation(service?.SelectedEngine?.Id, task, updated);
-            if (updated.AlignPixels is { } align) settings.AiAlignMaskedEdits = align;
-        }
-        if (!deferSave && (modified || acceptDraft == null)) settings.Save();
-        return true;
-    }
-
-    private static Control GenerationFields(AiOperationSettings profile, AiTaskService? service, AiTaskKind task, bool paid, bool? useAssigned, bool showImageSize,
-        out Func<AiOperationSettings> read)
-    {
-        if (service?.ActiveWorkflow(task, service.SelectedEngine, useAssigned) is { } workflow)
-            return BoundGenerationFields(profile, workflow, out read);
-        var mp = ClosestMegapixels(profile.Megapixels); var originalSize = profile.OriginalSize;
-        var reference = profile.ReferenceMegapixels;
-        var fluxMemory = profile.FluxMemory is "reduced" or "standard" ? profile.FluxMemory : "auto";
-        var seed = profile.Seed; var mode = profile.VariantMode;
-        var quality = profile.ApiQuality;
-        var model = service?.SelectedEngine?.ApiModel ?? "gpt-image-2.5-sunburst";
-        var nano=NanoBanana.IsModel(model);
-        var qwen=service?.SelectedEngine?.Id==QwenImageWorkflow.EngineId;
-        var sequential=nano || model == PartnerNodes.Seedream || service?.SelectedEngine?.Id == Flux3Workflow.EngineId || qwen || task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground;
-        if(sequential) mode=AiVariantMode.List;
-        var qualities = PartnerPricing.Choices(service?.ServerCapabilities, model, nano ? "resolution" : "quality");
-        if (qualities.Count == 0) qualities = nano ? NanoBanana.Resolutions(model) : ["low", "medium", "high", "xhigh", "max"];
-        if (!qualities.Contains(quality)) quality = qualities[0];
-        var thinkingLevel = profile.NanoBananaThinkingLevel;
-        var maskMode = profile.NanoBananaMaskMode;
-        var sizes = new[] { "Original size" }.Concat(AiDimensions.MegapixelOptions.Select(AiDimensions.Label)).ToArray();
-        (string, Control)[] fields = [
-            ("Image size", Ui.Combo(sizes, originalSize ? sizes[0] : AiDimensions.Label(mp), value => value,
-                value => { originalSize = value == sizes[0]; if (!originalSize) mp = AiDimensions.MegapixelOptions.First(option => AiDimensions.Label(option) == value); }, 150)),
-            ("Reference images", Ui.Combo(sizes, reference is { } r ? AiDimensions.Label(ClosestMegapixels(r)) : sizes[0], value => value,
-                value => reference = value == sizes[0] ? null : AiDimensions.MegapixelOptions.First(option => AiDimensions.Label(option) == value), 150)),
-            ("Execution", Ui.Combo(sequential ? new[] { AiVariantMode.List } : new[] { AiVariantMode.List, AiVariantMode.Batch }, sequential ? AiVariantMode.List : mode,
-                value => paid ? value == AiVariantMode.List ? "List · separate API requests" : "Batch · one API request"
-                    : value == AiVariantMode.List ? "List · lower VRAM" : "Batch · faster, more VRAM", value => mode = value, 250)),
-            ("Memory use", Ui.Combo(new[] { "auto", "reduced", "standard" }, fluxMemory,
-                value => value == "auto" ? "Auto" : value == "reduced" ? "Lower VRAM" : "Standard", value => fluxMemory = value, 150)),
-            ("Seed", Ui.Row(6, Ui.Number(seed, -1, long.MaxValue, value => seed = (long)value, 1, "0", 150), Ui.Label(Locale.T("-1 = random"))))];
-        var form = CanvasDialogs.Form(fields.Where(field => field.Item1 != "Image size" || showImageSize && !nano)
-            .Where(field => field.Item1 != "Memory use" || service?.SelectedEngine?.Id == "flux2-klein-intel-xpu")
-            .Where(field => !paid || field.Item1 != "Seed").ToArray());
-        var note = Ui.Label(task == AiTaskKind.GenerateImage
-            ? "Generate a new image using the prompt and optional references. Image size preserves proportions. List runs variants separately; Batch groups them. Paid variants are billed individually."
-            : paid
-            ? "Context, edge matching and the insertion mask are automatic. Selection softness and saved edge settings do not control generation. The image model receives a crop and references; Composa restores placement and applies its own mask once. Each variant is billed; Undo does not refund charges."
-            : "Context, conditioning overlap and the insertion edge are automatic. Selection softness and saved edge settings do not control generation. Local color matching uses unchanged surroundings and fades inside the edit. List runs variants separately; Batch needs more memory. Undo restores the original.", Palette.Secondary);
-        note.MaxWidth = 470; note.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        if (service?.SelectedEngine?.Id == "flux2-klein-intel-xpu")
-            note.Text += " Auto uses Lower VRAM on Intel: the text encoder runs on CPU and VAE works in tiles. This may take longer; Standard keeps normal server placement.";
-        var extra = new StackPanel { Spacing = 9 };
-        var scene = profile.Scene.Normalized();
-        if (task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight || task == AiTaskKind.ChangeBackground && !paid)
-            extra.Children.Add(SceneAdvanced(task, scene, paid, value => scene = value, qwen));
-        var lorasEnabled = profile.LorasEnabled;
-        var loras = profile.Loras.Take(3).ToList(); while (loras.Count < 3) loras.Add(new());
-        if (paid && model != PartnerNodes.Seedream)
-            extra.Children.Add(CanvasDialogs.Form((nano ? "Resolution" : "GPT quality", Ui.Combo(qualities, quality, value => value, value => quality = value, 150))));
-        else if (service?.SelectedEngine?.Lora.Supported == true)
-        {
-            var rows = new StackPanel { Spacing = 9, IsEnabled = lorasEnabled };
-            extra.Children.Add(Ui.Switch("Enable LoRAs", lorasEnabled, value => { lorasEnabled = value; rows.IsEnabled = value; }));
-            var names = service.ServerCapabilities?.ModelChoices.GetValueOrDefault("LoraLoaderModelOnly.lora_name") ?? [];
-            for (var i = 0; i < 3; i++)
-            {
-                var index = i; var draft = loras[index];
-                var options = new[] { "None" }.Concat(names.Order(StringComparer.OrdinalIgnoreCase)).Concat(string.IsNullOrWhiteSpace(draft.Name) || names.Contains(draft.Name) ? [] : new[] { draft.Name }).ToArray();
-                var combo = Ui.Combo(options, string.IsNullOrWhiteSpace(draft.Name) ? "None" : draft.Name, value => value,
-                    value => loras[index] = loras[index] with { Name = value == "None" ? "" : value }, 255);
-                combo.IsEnabled = service.ConnectionState == ComfyConnectionState.Connected && names.Count > 0;
-                var toggle = Ui.Switch("", draft.Enabled, value => loras[index] = loras[index] with { Enabled = value }); Locale.Tip(toggle, "Enable this LoRA");
-                var strength = Ui.SliderField("", Math.Clamp(draft.Strength, 0, 3), 0, 3, value => loras[index] = loras[index] with { Strength = value }, 0.01, "0.00", 100, reset: 1);
-                loras[index] = loras[index] with { Strength = Math.Clamp(draft.Strength, 0, 3) };
-                rows.Children.Add(Ui.Column(3, Ui.Label($"LoRA {i + 1}", Palette.Secondary), Ui.Row(7, toggle, combo, strength)));
-            }
-            extra.Children.Add(rows);
-            if (names.Count == 0) extra.Children.Add(Ui.Label(Locale.T("Connect / refresh models to read the server's LoRA list."), Palette.Secondary));
-        }
-        if (task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight)
-            note.Text = "Lighting preserves the source silhouette. A separate shadow layer uses darkening generated near the subject's support. Undo restores the original.";
-        else if (task == AiTaskKind.ChangeBackground)
-            note.Text = "Two passes create the scene and remove the temporary generated subject. Your original subject stays on a separate layer. Paid models bill both passes.";
-        if (paid && model == NanoBanana.Model3)
-        {
-            var levels = PartnerPricing.Choices(service?.ServerCapabilities, model, "thinking_level");
-            if (levels.Count == 0) levels = NanoBanana.ThinkingLevels;
-            if (!levels.Contains(thinkingLevel)) thinkingLevel = levels[0];
-            extra.Children.Add(CanvasDialogs.Form(("Thinking level", Ui.Combo(levels, thinkingLevel, value => value, value => thinkingLevel = value, 150))));
-            if (task == AiTaskKind.GenerativeFill)
-            {
-                extra.Children.Add(CanvasDialogs.Form(("Mask input", Ui.Combo(new[] { NanoBanana.ContextCrop, NanoBanana.FullImage },
-                    maskMode == NanoBanana.FullImage ? NanoBanana.FullImage : NanoBanana.ContextCrop,
-                    value => Locale.T(value == NanoBanana.FullImage ? "Full image + mask" : "Context crop + mask"), value => maskMode = value, 210))));
-                note.Text = Locale.T("The resolution applies to the chosen frame. A context crop gives the selection more detail. The full image gives the model more scene context. Composa places the edit on a masked layer.");
-            }
-        }
-        if(qwen) note.Text += " Qwen 2.1 Turbo uses its fixed 8-step schedule at full denoise, automatic KV cache and sequential variants. Technical padding to multiples of 32 is removed on insertion.";
-        read = () => profile with
-        {
-            Scene = scene.Normalized(),
-            Megapixels = mp, OriginalSize = originalSize, ReferenceMegapixels = reference, FluxMemory = fluxMemory,
-            Seed = seed, VariantMode = mode, ApiQuality = quality,
-            NanoBananaThinkingLevel = thinkingLevel, NanoBananaMaskMode = maskMode,
-            LorasEnabled = lorasEnabled, Loras = !paid && service?.SelectedEngine?.Lora.Supported == true
-                ? loras.Where(lora => lora.Name.Length > 0).ToList() : profile.Loras
-        };
-        return Ui.Column(12, form, extra, note);
     }
 
     public static async Task<string?> ApiKey(Window owner, CancellationToken cancellationToken, string? serverUrl = null)

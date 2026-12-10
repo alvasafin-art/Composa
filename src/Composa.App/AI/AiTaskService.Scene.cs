@@ -171,7 +171,7 @@ public sealed partial class AiTaskService
                     {
                         stageNative.Bind(graph,files["sourceImage"],files["sceneMask"],request,variant,cleanup);
                         SceneEditingWorkflow.References(graph,files);
-                        WorkflowMemory.Apply(graph,request.Settings.Values.GetValueOrDefault("fluxMemory")?.ToString()??"auto",ServerInfo,capabilities);
+                        WorkflowMemory.Apply(graph, ServerInfo, capabilities);
                     }
                     WorkflowExecution.Loras(graph,engine,request.Settings.Loras,capabilities);
                     if(qwen) QwenImageWorkflow.Configure(graph,ServerInfo,request.AlignMaskedEdits && (request.Task!=AiTaskKind.ChangeBackground || cleanup));

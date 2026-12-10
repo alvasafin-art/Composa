@@ -353,7 +353,14 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var variantSeed = (seed + index) & long.MaxValue;
                 var boundGraph = saved != null ? EditableWorkflows.Bind(saved, binding, inputs, request, files, variantSeed)
                     : BuildExecutionGraph(graph, engine, binding, inputs, request, files, variantSeed,
-                        capabilities, initialBounds, editable, qwenInputs, apiInputs, variants);
+                        capabilities, initialBounds, editable, qwenInputs, apiInputs);
+                if (saved != null && engine.Lora.Supported && WorkflowExecution.LoraTarget(boundGraph) != null)
+                    WorkflowExecution.Loras(boundGraph, engine, request.Settings.Loras, capabilities);
+                if (variants > 1 && request.Settings.VariantMode == AiVariantMode.Batch)
+                {
+                    if (WorkflowExecution.SupportsBatch(boundGraph, capabilities)) WorkflowExecution.Batch(boundGraph, variants);
+                    else request = request with { Settings = request.Settings with { VariantMode = AiVariantMode.List } };
+                }
                 var compatibility = EngineCompatibility.CheckWorkflow(boundGraph, capabilities);
                 if (!compatibility.IsCompatible) throw new InvalidOperationException(saved != null
                     ? $"Workflow \"{saved.Name}\" needs {string.Join(", ", compatibility.Missing)}. Install these on the server or edit the graph in Settings → Workflows."
@@ -613,7 +620,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 
     private JsonObject BuildExecutionGraph(JsonObject graph, EngineProfile engine, EngineTaskBinding binding, AiTaskInputs inputs,
         AiTaskRequest request, IReadOnlyDictionary<string, string> files, long seed, ComfyServerCapabilities capabilities, SKRectI documentBounds,
-        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs, int variants)
+        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs)
     {
         var qwen = engine.Id == QwenImageWorkflow.EngineId;
         var values = inputs.Values(files);
@@ -661,9 +668,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (engine.Id == "flux2-klein-intel-xpu")
         {
             WorkflowExecution.NativeFluxSchedule(boundGraph);
-            WorkflowMemory.Apply(boundGraph, request.Settings.Values.GetValueOrDefault("fluxMemory")?.ToString() ?? "auto", ServerInfo, capabilities);
+            WorkflowMemory.Apply(boundGraph, ServerInfo, capabilities);
         }
-        if (request.Settings.VariantMode == AiVariantMode.Batch) WorkflowExecution.Batch(boundGraph, variants);
         if (request.Task == AiTaskKind.Upscale)
             WorkflowExecution.Upscale(boundGraph, request.Settings.UpscaleFactor, inputs.SourceImage.Width, inputs.SourceImage.Height);
         if (engine.Id.StartsWith("seedvr2", StringComparison.Ordinal))
@@ -687,6 +693,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 engine = preferences.AssignedEngine(Engines, operation, engine) ?? engine;
             var assignedGraph = (JsonObject)saved.Graph.DeepClone();
             WorkflowModels.ApplyChoices(assignedGraph, engine.Id, choices, savedGraph: true);
+            if (engine.Lora.Supported && WorkflowExecution.LoraTarget(assignedGraph) != null)
+                WorkflowExecution.Loras(assignedGraph, engine, profile.ActiveLoras(engine), capabilities);
             WorkflowModels.ResolvePaths(assignedGraph, capabilities);
             return EngineCompatibility.CheckWorkflow(assignedGraph, capabilities);
         }
@@ -725,7 +733,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 QwenImageWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1);
                 QwenImageWorkflow.Configure(graph, ServerInfo, align: profile.AlignPixels ?? true);
             }
-            else WorkflowMemory.Apply(graph, profile.FluxMemory, ServerInfo, capabilities);
+            else WorkflowMemory.Apply(graph, ServerInfo, capabilities);
             WorkflowExecution.Loras(graph, engine, loras, capabilities);
         }
         else
@@ -740,7 +748,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             var request = new AiTaskRequest { Task = task, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
                 UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
                   VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId ? AiVariantMode.List : profile.VariantMode,
-                  Values = new() { ["apiQuality"] = profile.ApiQuality, ["fluxMemory"] = profile.FluxMemory,
+                  Values = new() { ["apiQuality"] = profile.ApiQuality,
                       [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode } } };
             using var api = engine.PaidApi ? new PartnerImageInputs(inputs, request, engine.ApiModel) : null;
             using var qwen = engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId ? new QwenImageInputs(inputs, request) : null;
@@ -748,7 +756,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 ? new EditableMaskedWorkflow(inputs, request) : null;
             var files = (qwen?.Images.Keys.AsEnumerable() ?? api?.Images.Keys.AsEnumerable() ?? inputs.Images().Keys)
                 .ToDictionary(k => k, k => "preview.png", StringComparer.OrdinalIgnoreCase);
-            graph = BuildExecutionGraph(graph, engine, binding, inputs, request, files, 1, capabilities, source.Info.Rect, editable, qwen, api, request.Settings.Variants);
+            graph = BuildExecutionGraph(graph, engine, binding, inputs, request, files, 1, capabilities, source.Info.Rect, editable, qwen, api);
         }
         WorkflowModels.ResolvePaths(graph, capabilities);
         missing.AddRange(EngineCompatibility.CheckWorkflow(graph, capabilities).Missing);

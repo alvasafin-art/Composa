@@ -223,7 +223,7 @@ public sealed partial class MainWindow
             var values = new Dictionary<string, object?>
             {
                 ["imageOriginalSize"] = !panorama, ["apiSize"] = "Custom",
-                ["apiQuality"] = profile.ApiQuality, ["fluxMemory"] = profile.FluxMemory
+                ["apiQuality"] = profile.ApiQuality
             };
             if (profile.WorkflowSteps is { } steps) values["steps"] = steps;
             if (profile.WorkflowSampler is { } sampler) values["sampler"] = sampler;
@@ -235,7 +235,7 @@ public sealed partial class MainWindow
                 ModelFileOverrides = choice.FileSlot is { } slot ? new Dictionary<string, string> { [slot.Key] = choice.Identifier } : null,
                 Prompt = panorama ? PanoramaExperiment.Prompt : RepairPrompt(effect.Settings, reference != null),
                 UseDefaultAdditionalPrompt = !panorama,
-                ReferenceMegapixels = panorama ? null : 1,
+                ReferenceMegapixels = panorama ? null : settings.AiReferenceMegapixels,
                 ReferenceImages = panoramaShot != null ? [panoramaShot] : reference == null ? [] : [reference],
                 Settings = new AiGenerationSettings
                 {

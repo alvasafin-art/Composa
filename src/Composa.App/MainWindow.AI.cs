@@ -1158,7 +1158,7 @@ public sealed partial class MainWindow
         {
             var values = new Dictionary<string, object?>
             {
-                ["fluxMemory"] = profile.FluxMemory, ["apiQuality"] = profile.ApiQuality,
+                ["apiQuality"] = profile.ApiQuality,
                 ["apiSize"] = "Custom", ["imageOriginalSize"] = profile.OriginalSize,
                 [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode
             };
@@ -1188,13 +1188,13 @@ public sealed partial class MainWindow
                 ExpansionMode = profile.ExpansionMode,
                 ExpansionMinimumSide = profile.ExpansionMode == AiExpansionMode.WholeImage ? profile.WholeExpansionMinimumSide : profile.ExpansionMinimumSide,
                 ReferenceImages = referenceImages,
-                ReferenceMegapixels = profile.ReferenceMegapixels,
+                ReferenceMegapixels = settings.AiReferenceMegapixels,
                 ExpansionBounds = task == AiTaskKind.GenerativeExpand && cropAtStart is { } crop
                     ? new SKRectI((int)Math.Floor(crop.Left), (int)Math.Floor(crop.Top), (int)Math.Ceiling(crop.Right), (int)Math.Ceiling(crop.Bottom)) : null,
                 Settings = new AiGenerationSettings
                 {
                     Width = options.Width, Height = options.Height, Seed = seed,
-                    Variants = Math.Clamp(options.Variants, 1, 3), VariantMode = profile.VariantMode,
+                    Variants = Math.Clamp(options.Variants, 1, 3), VariantMode = settings.AiVariantMode,
                     Loras = profile.ActiveLoras(engine),
                     UpscaleFactor = profile.UpscaleFactor == 4 ? 4 : 2,
                     Values = values

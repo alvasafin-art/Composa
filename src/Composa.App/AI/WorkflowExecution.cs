@@ -7,6 +7,10 @@ namespace Composa.App.AI;
 /// <summary>Execution-only graph changes; the engine's output ids remain stable.</summary>
 internal static class WorkflowExecution
 {
+    private const string GptImageBatchNode = "OpenAIGPTImageNodeV2";
+
+    private static bool IsBatchLatent(string? type) => type is "EmptyFlux2LatentImage" or "EmptyLatentImage" or "EmptySD3LatentImage";
+
     internal static void NativeFluxSchedule(JsonObject graph)
     {
         if (graph["sampler"]?["class_type"]?.GetValue<string>() != "KSampler") return;
@@ -56,17 +60,25 @@ internal static class WorkflowExecution
         graph.Remove("sampling");
     }
 
+    internal static bool SupportsBatch(JsonObject graph, ComfyServerCapabilities server)
+    {
+        var types = graph.Select(pair => pair.Value?["class_type"]?.GetValue<string>()).ToArray();
+        if (types.Count(type => type == GptImageBatchNode) == 1) return true;
+        var latents = types.Count(IsBatchLatent);
+        return (latents == 1 || latents == 0 && types.Count(type => type == "RepeatLatentBatch") == 1)
+            && (!types.Contains("InpaintStitchImproved") || server.NodeTypes.Contains("ImageFromBatch") && server.NodeTypes.Contains("ImageBatch"));
+    }
+
     public static void Batch(JsonObject graph, int count)
     {
         if (count == 1) return;
-        var api = graph.Where(pair => pair.Value?["class_type"]?.GetValue<string>() == "OpenAIGPTImageNodeV2").ToArray();
+        var api = graph.Where(pair => pair.Value?["class_type"]?.GetValue<string>() == GptImageBatchNode).ToArray();
         if (api.Length == 1) { api[0].Value!["inputs"]!["n"] = count; return; }
-        var latents = graph.Where(pair => pair.Value?["class_type"]?.GetValue<string>() is
-            "EmptyFlux2LatentImage" or "EmptyLatentImage" or "EmptySD3LatentImage").ToArray();
+        var latents = graph.Where(pair => IsBatchLatent(pair.Value?["class_type"]?.GetValue<string>())).ToArray();
         var repeats = graph.Where(pair => pair.Value?["class_type"]?.GetValue<string>() == "RepeatLatentBatch").ToArray();
         if (latents.Length == 0 && repeats.Length == 1) repeats[0].Value!["inputs"]!["amount"] = count;
         else if (latents.Length != 1)
-            throw new InvalidOperationException("This workflow does not support a native batch. Choose List in Advanced to generate variants sequentially.");
+            throw new InvalidOperationException("This workflow does not support a native batch. Choose List in Settings → Generations to run variants one at a time.");
         else latents[0].Value!["inputs"]!["batch_size"] = count;
         // Crop/stitch metadata describes one source. Split the decoded batch before stitching,
         // reuse that metadata for each variant, and join only the final images for SaveImage.
@@ -102,6 +114,9 @@ internal static class WorkflowExecution
         }
     }
 
+    internal static string? LoraTarget(JsonObject graph) =>
+        graph.Where(pair => pair.Value?["class_type"]?.GetValue<string>() == "UNETLoader").ToArray() is [{ Key: var loader }] ? loader : null;
+
     public static void Loras(JsonObject graph, EngineProfile engine, IReadOnlyList<AiLora> settings, ComfyServerCapabilities server)
     {
         if (settings.Count > 3) throw new ArgumentException("At most three LoRAs can be configured.");
@@ -109,8 +124,7 @@ internal static class WorkflowExecution
         if (enabled.Length == 0) return;
         if (!engine.Lora.Supported || enabled.Length > engine.Lora.Maximum)
             throw new InvalidOperationException($"{engine.DisplayName} does not support these LoRAs.");
-        if (graph.Where(pair => pair.Value?["class_type"]?.GetValue<string>() == "UNETLoader").ToArray() is not [{ Key: var loader }])
-            throw new InvalidOperationException("This pack has no unambiguous diffusion-model LoRA target.");
+        var loader = LoraTarget(graph) ?? throw new InvalidOperationException("This pack has no unambiguous diffusion-model LoRA target.");
         const string type = "LoraLoaderModelOnly";
         if (!server.NodeTypes.Contains(type) || !server.ModelChoices.TryGetValue(type + ".lora_name", out var names))
             throw new InvalidOperationException("Refresh ComfyUI models; LoraLoaderModelOnly and its model list are required for LoRAs.");

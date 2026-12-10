@@ -200,16 +200,24 @@ public class AiEditableOutputTests
                     .Single(field => field.Name == "AiSelectionContextPercent");
                 Assert.Equal((decimal)w.Settings.AiSelectionContextPercent, context.Value);
                 context.Value = percent;
+                var previousReferenceSize = w.Settings.AiReferenceMegapixels;
+                var previousExecution = w.Settings.AiVariantMode;
+                var reference = settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(field => field.Name == "AiReferenceResolution");
+                var execution = settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(field => field.Name == "AiExecutionMode");
+                reference.SelectedItem = AiDimensions.Label(2);
+                execution.SelectedIndex = (int)AiVariantMode.Batch;
                 if (reset)
                 {
                     var button = settingsDialog.GetVisualDescendants().OfType<Button>()
-                        .Single(button => button.Content as string == "Reset to factory default");
+                        .Single(button => button.Content as string == "Reset padding");
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Assert.Equal(100m, context.Value);
                 }
                 Assert.True(Screenshots.Save(settingsDialog, "settings-generations"));
                 settingsDialog.Close(save);
                 await settings;
+                Assert.Equal(save ? 2 : previousReferenceSize, w.Settings.AiReferenceMegapixels);
+                Assert.Equal(save ? AiVariantMode.Batch : previousExecution, w.Settings.AiVariantMode);
             }
             var defaultBounds = w.Canvas.AiContextBounds!.Value;
             await SetContext(50, save: false);
