@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><AssemblyName>Composa.Core.Tests</AssemblyName></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../../src/Composa.Core/Composa.Core.csproj" /></ItemGroup>
+</Project>

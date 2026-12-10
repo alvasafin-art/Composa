@@ -375,6 +375,7 @@ public static partial class DocumentRenderer
 
     private static void PrepareViewportLevels(IReadOnlyList<Layer> layers, RenderView view, SKRectI area, RenderOptions? options)
     {
+        if (view.Scale >= .5f) return;
         // Reuse the raster renderer's conservative bounds. Unsupported geometry, overrides
         // and output-offset views keep the original preparation path. Drawing stays unchanged
         // and can still create any level it needs lazily.

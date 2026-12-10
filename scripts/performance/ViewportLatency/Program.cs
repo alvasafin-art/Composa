@@ -67,5 +67,3 @@ foreach(var variant in new[]{"plain","mask","affine","effect","clipping","blur",
     Pixels.Invalidate(pixels); Pixels.Invalidate(mask);
 }
 File.WriteAllText(args[0],JsonSerializer.Serialize(rows,new JsonSerializerOptions{WriteIndented=true}));
-
-
