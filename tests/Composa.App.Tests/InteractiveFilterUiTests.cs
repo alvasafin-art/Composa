@@ -82,20 +82,20 @@ public sealed class InteractiveFilterUiTests
             Assert.Equal(steps, session.History.Count);
             var start = session.Composite().GetPixel(20, 20);
             var swatch = editor.GetVisualDescendants().OfType<ColorSwatch>().Single();
-            async Task<DialogWindow> OpenColor()
+            async Task<Grid> OpenColor()
             {
                 var at = swatch.TranslatePoint(new Point(swatch.Bounds.Width / 2, swatch.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(at, MouseButton.Left);
                 window.MouseUp(at, MouseButton.Left);
-                await Await(() => window.OwnedWindows.OfType<DialogWindow>().Any());
-                return window.OwnedWindows.OfType<DialogWindow>().Single();
+                await Await(() => PropertiesTest.Find(window) is { } panel && panel != editor);
+                return PropertiesTest.Open(window);
             }
             var canceled = await OpenColor();
             var picker = canceled.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
             picker.Set(SKColors.Red);
             Assert.Equal(SKColors.Red, session.Composite().GetPixel(20, 20));
             Assert.Equal(steps, session.History.Count);
-            canceled.Close(false);
+            Cancel(canceled);
             await Await(() => session.Composite().GetPixel(20, 20) == start);
             var accepted = await OpenColor();
             picker = accepted.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
@@ -492,8 +492,7 @@ public sealed class InteractiveFilterUiTests
         try
         {
             var history = session.History.Count;
-            (Task operation, Control dialog) = kind is AdjustmentKind.HueSaturation or AdjustmentKind.Levels
-                ? await OpenProperties(window, "Adjust", [kind]) : await OpenDialog(window, "Adjust", [kind]);
+            var (operation, dialog) = await OpenProperties(window, "Adjust", [kind]);
             var start = kind == AdjustmentKind.Levels ? (double)LevelField(dialog, label).Value!.Value
                 : dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label).Value;
             var last = session.ActiveLayer!.Pixels;
@@ -633,14 +632,6 @@ public sealed class InteractiveFilterUiTests
         var task = (Task)typeof(MainWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args)!;
         await Await(() => window.GetVisualDescendants().OfType<Grid>().Any(grid => grid.Name == "FilterWorkspace"));
         return (task, FindDock(window));
-    }
-
-    private static async Task<(Task Task, DialogWindow Dialog)> OpenDialog(MainWindow window, string method, object?[] args)
-    {
-        var task = (Task)typeof(MainWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args)!;
-        await Await(() => window.OwnedWindows.OfType<DialogWindow>().Any());
-        Pump();
-        return (task, window.OwnedWindows.OfType<DialogWindow>().Single());
     }
 
     private static async Task<(Task Task, Control Editor)> OpenFilter(MainWindow window, FilterKind kind, bool smart,

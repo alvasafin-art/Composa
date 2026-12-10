@@ -79,12 +79,31 @@ public sealed partial class MainWindow
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         header.Children.Add(dockOperation);
         AddAt(header, Ui.Row(0, DockSlot(aiHeaderReference!), DockSlot(aiEnhance), DockSlot(aiPixelAlignment), DockSlot(aiAdvanced)), 1);
-        var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,4,Auto") };
-        actions.Children.Add(DockSlot(aiEngineCombo!));
-        AddAt(actions, DockSlot(aiPriceBadge), 1);
-        AddAt(actions, DockSlot(aiFloatingActions!), 3);
+        var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 4 };
+        var model = DockSlot(aiEngineCombo!);
+        var price = DockSlot(aiPriceBadge);
+        var run = DockSlot(aiFloatingActions!);
+        actions.Children.Add(model);
+        AddAt(actions, price, 1);
+        AddAt(actions, run, 2);
+        void ArrangePrice()
+        {
+            const double minimumModelWidth = 100;
+            var required = minimumModelWidth + price.DesiredSize.Width + aiFloatingActions!.DesiredSize.Width + 2 * actions.ColumnSpacing;
+            var below = aiPriceBadge.IsVisible && actions.Bounds.Width > 0 && actions.Bounds.Width < required;
+            Grid.SetRow(price, below ? 1 : 0);
+            Grid.SetColumn(price, below ? 0 : 1);
+            Grid.SetColumnSpan(price, below ? 3 : 1);
+            Grid.SetColumnSpan(model, below ? 2 : 1);
+            price.HorizontalAlignment = below ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+            price.Margin = below ? new Thickness(0, 4, 0, 0) : default;
+        }
+        actions.SizeChanged += (_, _) => ArrangePrice();
+        aiApiCost.SizeChanged += (_, _) => ArrangePrice();
+        aiFloatingActions!.SizeChanged += (_, _) => ArrangePrice();
+        aiPriceBadge.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) ArrangePrice(); };
         var connect = DockSlot(aiConnectModels);
-        Grid.SetColumnSpan(connect, 4);
+        Grid.SetColumnSpan(connect, 3);
         actions.Children.Add(connect);
         var body = Ui.Column(AiGenerationControls.EditorSpacing, header, DockSlot(aiFloatingPrompt), DockSlot(promptRegionList), actions, DockSlot(aiWorkflowLink),
             DockSlot(aiReferenceHost), DockSlot(aiFloatingVariants));

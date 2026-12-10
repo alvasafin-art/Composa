@@ -24,13 +24,14 @@ internal sealed class DockGroup : UserControl
     private readonly DockSection[] visible;
     public IReadOnlyList<DockSection> Members { get; }
     public DockSection Active { get; private set; }
-    public Grid Header { get; } = new() { Name = "DockTabStrip", ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+    public Grid Header { get; } = new() { Name = "DockTabStrip", ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
         Height = 40, Margin = new Thickness(8, 0), Background = Brushes.Transparent };
     public bool IsCompact => visible.Length == 1 && Active.CompactHeight.HasValue;
     public bool Collapsed => !IsCompact && (Active.State.Collapsed || Active.TemporarilyCollapsed);
     public bool ContainsLayers => visible.Any(section => section.Title == "Layers");
     public double PreferredHeight => IsCompact ? MinimumHeight : Math.Max(MinimumHeight, visible.Max(section => section.State.Height) + Active.ExtraHeight);
-    public double MinimumHeight => IsCompact ? Active.CompactHeight!.Value : ContainsLayers ? 252 : DockSection.MinHeight;
+    public double MinimumHeight => IsCompact ? Active.CompactHeight!.Value
+        : Math.Max(Active.MinimumExpandedHeight, ContainsLayers ? 252 : DockSection.MinHeight);
 
     public DockGroup(SideDock dock, DockSection[] members, Action<Control, string> dragHeader)
     {
@@ -98,7 +99,7 @@ internal sealed class DockGroup : UserControl
         more.HorizontalContentAlignment = HorizontalAlignment.Center;
         more.VerticalContentAlignment = VerticalAlignment.Center;
         more.Click += (_, _) => OpenMenu(more);
-        Grid.SetColumn(more, 1);
+        Grid.SetColumn(more, 2);
         Header.Children.Add(more);
         contextLabel.Name = "DockContextHeading";
         contextLabel.VerticalAlignment = VerticalAlignment.Center;

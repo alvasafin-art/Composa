@@ -135,7 +135,7 @@ public static class PanoramaExperiment
         if (runtime.ComputeDevice == "vulkan")
         {
             if (wide || !File.Exists(runtime.VulkanRunner) || runtime.VulkanCache == null)
-                throw new PanoramaRuntimeException("Choose a compatible Vulkan runner in Settings → Performance.",
+                throw new PanoramaRuntimeException("Install Vulkan in Settings → Performance.",
                     "Vulkan runner unavailable for the requested MoGe-3 model.");
             arguments.AddRange(["--vulkan-runner", runtime.VulkanRunner!, "--vulkan-cache", runtime.VulkanCache]);
         }

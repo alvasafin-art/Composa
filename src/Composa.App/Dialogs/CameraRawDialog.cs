@@ -22,7 +22,7 @@ internal static class CameraRawDialog
     /// <param name="original">The layer's pixels before the filter, for the eyedropper and Auto.</param>
     internal static async Task<CameraRawSettings?> Show(Window owner, CameraRawSettings initial, SKBitmap original,
         Func<CameraRawSettings, CameraRawPreview, Task<bool>> render, Action resetPreview, Func<CameraRawSettings, FilterSettings> draftSettings,
-        Func<Control, Control, Task<bool>> show, Controls.CanvasView canvas, SKMatrix sourceToDocument,
+        Func<Control, Control, Control, Task<bool>> show, Controls.CanvasView canvas, SKMatrix sourceToDocument,
         SKBitmap? selection = null)
     {
         var current = initial;
@@ -719,18 +719,6 @@ internal static class CameraRawDialog
 
         }
         var scopes = Ui.Column(6, scopeTabs, new Border { Child = scopeGraph, CornerRadius = new CornerRadius(8), ClipToBounds = true }, readout);
-        scopes.Margin = new Thickness(0, 0, 0, 8);
-        var controls = new ScrollViewer
-        {
-            Content = groups, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Name = "CameraRawParameters"
-        };
-        var inspector = new Grid
-        {
-            RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(12, 4, 12, 0),
-            Children = { scopes, controls }
-        };
-        Grid.SetRow(controls, 1);
         try
         {
             BuildGroups();
@@ -738,7 +726,7 @@ internal static class CameraRawDialog
             owner.AddHandler(InputElement.KeyUpEvent, AltUp, RoutingStrategies.Tunnel, handledEventsToo: true);
             owner.Deactivated += WindowDeactivated;
             Refresh();
-            return await show(inspector, compare) ? Rendered() : null;
+            return await show(groups, compare, scopes) ? Rendered() : null;
         }
         finally
         {

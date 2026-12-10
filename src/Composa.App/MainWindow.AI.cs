@@ -469,6 +469,7 @@ public sealed partial class MainWindow
         aiConnectModels.Height = 28;
         aiConnectModels.IsVisible = false;
         aiEngineCombo = new ComboBox { Width = AiGenerationControls.ModelPickerWidth };
+        aiEngineCombo.Name = "AiModelPicker";
         aiEngineCombo.Classes.Add("ai-panel-control");
         aiEngineCombo.Resources["ComboBoxBackgroundDisabled"] = Brushes.Transparent;
         aiEngineCombo.Resources["ComboBoxBorderBrushDisabled"] = Brushes.Transparent;
@@ -494,6 +495,8 @@ public sealed partial class MainWindow
         RefreshAiReferenceUi();
         aiFloatingTools = new WrapPanel { Orientation = Orientation.Horizontal };
         aiPriceBadge = Ui.Row(2, Icons.Create(Icons.Coin, 14, CreditColor), aiApiCost);
+        aiApiCost.MaxWidth = 78;
+        aiApiCost.TextTrimming = TextTrimming.CharacterEllipsis;
         aiPriceBadge.Name = "AiCreditEstimate";
         aiPriceBadge.Margin = new Thickness(3, 0);
         aiPriceBadge.VerticalAlignment = VerticalAlignment.Center;
@@ -529,7 +532,7 @@ public sealed partial class MainWindow
         refreshingAiEngine = true;
         try
         {
-            AiGenerationControls.PresentImageModels(aiEngineCombo, choices);
+            AiGenerationControls.PresentImageModels(aiEngineCombo, choices, compactSelection: editorInDock);
             aiEngineCombo.SelectedItem = choice;
         }
         finally { refreshingAiEngine = false; }
@@ -699,11 +702,13 @@ public sealed partial class MainWindow
             var charge = previous is { } last && last.Generator.Task == direct!.Task &&
                 last.Generator.ApiAddress == direct.ApiAddress && last.Generator.Model == direct.Model ? last.Rate : null;
             var catalogRate = ImageOperationModels.ApiRate(settings, direct!);
-            aiApiCost.Text = charge?.Label ?? (catalogRate == null ? "—" : "≈" + catalogRate.Label);
+            var rate = charge ?? catalogRate;
+            aiApiCost.Text = rate == null ? "—" : (charge == null ? "≈" : "") + rate.RoundedMaximum;
             var tip = charge != null ? "Last API request" : catalogRate != null ? "API catalog price per image or request" :
                 "The image API has not provided a price.";
-            Locale.Tip(aiPriceBadge, tip);
-            Avalonia.Automation.AutomationProperties.SetName(aiPriceBadge, Locale.T(tip));
+            var detail = rate == null ? Locale.T(tip) : $"{Locale.T(tip)}\n{rate.Label}";
+            ToolTip.SetTip(aiPriceBadge, detail);
+            Avalonia.Automation.AutomationProperties.SetName(aiPriceBadge, detail);
         }
         else if (aiPriceBadge.IsVisible)
         {

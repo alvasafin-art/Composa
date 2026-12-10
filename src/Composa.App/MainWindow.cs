@@ -139,7 +139,10 @@ public sealed partial class MainWindow : Window
         // The column has the Layers panel's width, so a long step name is cut off rather than widening it.
         navigator = new NavigatorPanel(canvas);
         var navigatorSection = new DockSection("Navigator", navigator, new(Visible: false, Height: 220));
-        generationSection = new DockSection("AI Generation", BuildGenerationDock(), new(Visible: false, Height: 164));
+        generationSection = new DockSection("AI Generation", BuildGenerationDock(), new(Visible: false, Height: 204))
+        {
+            MinimumExpandedHeight = 204
+        };
         var properties = new DockSection("Properties", propertiesView, new(Height: 232));
         var documentInfoPanel = new Border
         {

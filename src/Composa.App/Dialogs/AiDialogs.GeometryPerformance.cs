@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Platform.Storage;
 using Composa.Vision;
 using static Composa.App.Dialogs.StudioSettingsLayout;
 
@@ -7,7 +6,7 @@ namespace Composa.App.Dialogs;
 
 public static partial class AiDialogs
 {
-    private static Control GeometryPerformance(Window owner, Settings settings, CheckBox selectionGpu, CancellationToken lifetime,
+    private static Control GeometryPerformance(Settings settings, CheckBox selectionGpu, CancellationToken lifetime,
         out Action refresh, out Action apply)
     {
         var draft = new Settings
@@ -42,28 +41,38 @@ public static partial class AiDialogs
             backend => MarigoldNormals.IsInstalled(AppPaths.Cache, false, backend),
             (backend, cancel) => MarigoldNormals.InstallAsync(AppPaths.Cache, false, cancel, backend));
 
-        var vulkan = Ui.TextButton("Use Vulkan runner…", () => { });
-        vulkan.Name = "ChooseMoGeVulkanRunner";
-        vulkan.IsVisible = OperatingSystem.IsWindows() && LocalGeometryRuntime.IsSupported;
+        var vulkan = Ui.TextButton("Install Vulkan", () => { });
+        vulkan.Name = "InstallMoGeVulkan";
+        vulkan.IsVisible = MoGeVulkanInstallation.IsSupported;
         vulkan.Click += async (_, _) =>
         {
+            if (busy) return;
+            busy = true;
+            update();
+            status.Text = Locale.T("Installing MoGe 3 Vulkan…");
             try
             {
-                var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                var executable = await MoGeVulkanInstallation.Install(AppPaths.Cache, lifetime);
+                if (LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) == null)
                 {
-                    Title = Locale.T("Use Vulkan runner…"),
-                    FileTypeFilter = [new FilePickerFileType("Windows executable") { Patterns = ["*.exe"] }]
-                });
-                if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path || lifetime.IsCancellationRequested) return;
-                await VulkanGeometry.ValidateRunner(path, lifetime);
-                draft.MoGe3VulkanRunner = path;
+                    status.Text = Locale.T("Installing local geometry runtime…");
+                    await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, GeometryBackend.Cpu, lifetime);
+                }
+                lifetime.ThrowIfCancellationRequested();
+                draft.MoGe3VulkanRunner = executable;
+                draft.MoGe3Backend = GeometryBackend.Vulkan;
                 status.Text = "";
-                update();
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException or
+                OperationCanceledException or System.ComponentModel.Win32Exception)
             {
-                status.Text = Locale.T("Could not use the Vulkan runner.") + " " + error.Message;
+                status.Text = Locale.T("Could not install MoGe 3 Vulkan.") + " " + error.Message;
+            }
+            finally
+            {
+                busy = false;
+                update();
             }
         };
 
@@ -76,7 +85,9 @@ public static partial class AiDialogs
             depth.Update();
             light.Update();
             runner.IsVisible = PanoramaSetup.HasVulkan(draft);
-            runner.Text = runner.IsVisible ? draft.MoGe3VulkanRunner : "";
+            runner.Text = runner.IsVisible ? Locale.T("MoGe 3 Vulkan installed") : "";
+            ToolTip.SetTip(runner, draft.MoGe3VulkanRunner);
+            vulkan.Content = Locale.T(runner.IsVisible ? "Reinstall Vulkan" : "Install Vulkan");
             vulkan.IsEnabled = !busy && draft.UseSelectionGpu;
         }
         refresh = update = Refresh;

@@ -1111,7 +1111,8 @@ public class GenerationDockTests
             picker.SelectedItem = models.Single(m => m.Engine.Id == "chatgpt-image-2.5");
             section.Content.GetVisualDescendants().OfType<TextBox>().Single(b => b.AcceptsReturn).Text = "Add a small ceramic vase beside the plant.";
             Pump();
-            Assert.Contains(picker.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.EndsWith(" · Comfy credits", StringComparison.Ordinal) == true);
+            Assert.Contains(picker.GetVisualDescendants().OfType<TextBlock>(), t =>
+                (ToolTip.GetTip(t) as string)?.StartsWith("Comfy credits", StringComparison.Ordinal) == true);
             Assert.True(badge.IsEffectivelyVisible);
             Assert.Equal("≈10", badge.Children.OfType<TextBlock>().Single().Text);
             var row = badge.TranslatePoint(new Rect(badge.Bounds.Size).Center, window)!.Value;

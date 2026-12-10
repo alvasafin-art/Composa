@@ -83,18 +83,18 @@ public class ColorProfileUiTests
     }
 
     [AvaloniaFact]
-    public void Wide_gamut_picker_keeps_document_numbers_and_corrects_spectrum_and_swatches_for_display()
+    public async Task Wide_gamut_picker_keeps_document_numbers_and_corrects_spectrum_and_swatches_for_display()
     {
         var window = new MainWindow { Width = 1100, Height = 760 }; window.Show();
         var session = EditorSession.NewCanvas(320, 200, null, ColorDepth.Sixteen); window.AddSession(session);
         session.AssignColorProfile(RgbProfile.Rgb1998);
         var initial = new SKColor(100, 150, 200);
         var pick = Prompts.Color(window, "Working RGB color", initial); Dispatcher.UIThread.RunJobs();
-        var dialog = window.OwnedWindows.Single();
-        var picker = dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
+        var panel = PropertiesTest.Open(window);
+        var picker = panel.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
         Assert.Equal(initial, picker.Color);
-        Assert.True(Screenshots.Save(dialog, "working-rgb-color-picker"));
-        dialog.Close(true); Dispatcher.UIThread.RunJobs(); Assert.Equal(initial, pick.Result);
+        Assert.True(Screenshots.Save(window, "working-rgb-color-picker"));
+        PropertiesTest.Press(panel, "Apply"); Assert.Equal(initial, await pick);
         // The eyedropper must read working RGB directly; an sRGB preview can clip saturated colors.
         var layer = session.ActiveLayer!;
         session.Fill(SKColors.Lime);

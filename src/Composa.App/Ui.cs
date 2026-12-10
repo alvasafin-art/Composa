@@ -244,7 +244,7 @@ public static class Ui
             field.Value = angle;
             changed(angle);
         };
-        return Row(10, dial, field);
+        return double.IsNaN(width) ? Controls.PaintLayout.Columns("Auto,*", 10, dial, field) : Row(10, dial, field);
     }
 
     public static Border Separator(bool vertical = true) => vertical

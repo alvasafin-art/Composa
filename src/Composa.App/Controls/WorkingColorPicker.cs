@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -28,7 +29,7 @@ public sealed class WorkingColorPicker : StackPanel
     public event Action<SKColor>? Changed;
 
     public WorkingColorPicker(SKColor initial, RgbProfile profile, RgbProfile? displayProfile = null,
-        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB)
+        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB, bool showSampleHint = true)
     {
         this.profile = profile;
         display = displayProfile ?? RgbProfile.Srgb;
@@ -69,14 +70,48 @@ public sealed class WorkingColorPicker : StackPanel
             ItemSpacing = 9, LineSpacing = 8, Orientation = Orientation.Horizontal,
             Children = { Ui.Row(9, square, hueStrip), info }
         });
-        if (compact)
+        if (compact && showSampleHint)
         {
             var hint = PaintLayout.Caption(Locale.T("Click the canvas to sample"));
             hint.Margin = new Thickness(0, 8, 0, 0);
             hint.TextWrapping = TextWrapping.Wrap;
             Children.Add(hint);
         }
+        Children.Add(BuildPalette());
         Refresh();
+    }
+
+    private Expander BuildPalette()
+    {
+        var preset = new FluentColorPalette();
+        var grid = new UniformGrid { Columns = preset.ColorCount, Name = "ColorPaletteSwatches" };
+        for (var shade = 0; shade < preset.ShadeCount; shade++)
+        for (var index = 0; index < preset.ColorCount; index++)
+        {
+            var srgb = preset.GetColor(index, shade);
+            var label = $"#{srgb.R:X2}{srgb.G:X2}{srgb.B:X2}";
+            var chip = new ColorSwatch
+            {
+                Background = new SolidColorBrush(RgbProfile.Srgb.ConvertColor(srgb.ToSkia(), display).ToAvalonia()),
+                CornerRadius = new CornerRadius(3)
+            };
+            var button = new Button
+            {
+                Classes = { "flat" }, Name = "ColorPaletteSwatch", Content = chip, Margin = new Thickness(1),
+                MinWidth = 0, MinHeight = 0, Height = 21, Padding = default,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch
+            };
+            Avalonia.Automation.AutomationProperties.SetName(button, label);
+            ToolTip.SetTip(button, label);
+            button.Click += (_, _) => Set(RgbProfile.Srgb.ConvertColor(srgb.ToSkia(), profile));
+            grid.Children.Add(button);
+        }
+        return new Expander
+        {
+            Header = Locale.T("Palette"), Name = "ColorPalette", Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
     }
 
     private void SetChannel(int index, double number)

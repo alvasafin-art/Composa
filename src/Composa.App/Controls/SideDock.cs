@@ -13,6 +13,7 @@ public sealed class DockSection(string title, Control content, DockPanelState st
     public string Title { get; } = title;
     public Control Content { get; } = content;
     internal double? CompactHeight { get; } = compactHeight;
+    internal double MinimumExpandedHeight { get; init; } = MinHeight;
     public DockPanelState State { get; set; } = state;
     internal double ExtraHeight { get; set; }
     internal bool TemporarilyCollapsed { get; set; }

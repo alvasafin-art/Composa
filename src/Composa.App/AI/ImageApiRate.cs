@@ -9,6 +9,8 @@ public sealed record ImageApiRate(decimal Minimum, decimal Maximum, string Curre
         ? $"{Format(Minimum)} {Currency}"
         : $"{Format(Minimum)}–{Format(Maximum)} {Currency}";
 
+    internal string RoundedMaximum => $"{decimal.Ceiling(Maximum):0} {Currency}";
+
     private static string Format(decimal amount) => amount.ToString("0.########", CultureInfo.CurrentCulture);
 
     internal static ImageApiRate? FromCatalog(JsonElement model)

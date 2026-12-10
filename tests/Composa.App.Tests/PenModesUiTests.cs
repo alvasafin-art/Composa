@@ -226,14 +226,9 @@ public class PenModesUiTests
             var dialog = window.OwnedWindows.Single();
             dialog.GetVisualDescendants().OfType<Expander>().Single().IsExpanded = true;
             Dispatcher.UIThread.RunJobs();
-            var view = dialog.GetVisualDescendants().OfType<ColorView>().Single();
-            view.SelectedIndex = (int)ColorViewTab.Palette;
-            Dispatcher.UIThread.RunJobs();
-            var palette = view.GetVisualDescendants().OfType<ListBox>().Single();
-            Assert.NotEmpty(palette.GetVisualDescendants().OfType<ColorSwatch>());
-            var selected = view.PaletteColors.First(c => c != view.Color);
-            palette.SelectedItem = selected;
-            Assert.Equal(selected, view.Color);
+            var swatch = dialog.GetVisualDescendants().OfType<Button>().First(button => button.Name == "ColorPaletteSwatch");
+            var selected = ((Avalonia.Media.SolidColorBrush)Assert.IsType<ColorSwatch>(swatch.Content).Background!).Color;
+            swatch.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(selected.ToSkia(), dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Color);
             dialog.Close(false);
             Dispatcher.UIThread.RunJobs();
