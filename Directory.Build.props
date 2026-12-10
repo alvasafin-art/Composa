@@ -14,9 +14,8 @@
 
   <PropertyGroup>
     <Product>Composa</Product>
-    <Authors>Dennis van der Stelt</Authors>
-    <Company>Dennis van der Stelt</Company>
-    <Copyright>Copyright (c) 2026 Dennis van der Stelt</Copyright>
+    <Authors>Composa Studio</Authors>
+    <Company>Composa Studio</Company>
     <RepositoryUrl>https://github.com/alvasafin-art/Composa</RepositoryUrl>
   </PropertyGroup>
 

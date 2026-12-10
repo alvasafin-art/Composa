@@ -50,7 +50,7 @@ public class SceneLightingMatrixLiveTests
             var graph=catalog.ReadWorkflow(engine,engine.Workflow("sceneEdit"));native.Bind(graph,files["sourceImage"],files["sceneMask"],request);SceneEditingWorkflow.References(graph,files);
             graph["model"]!["inputs"]!["unet_name"]=Environment.GetEnvironmentVariable("COMPOSA_LIGHT_MATRIX_MODEL")??"flux-2-klein-9b-int8-convrot.safetensors";
             graph["clip"]!["inputs"]!["clip_name"]="qwen_3_8b_fp8mixed.safetensors";
-            WorkflowMemory.Apply(graph,"reduced",server,caps);
+            WorkflowMemory.Apply(graph, server, caps);
             File.WriteAllText(Path.Combine(folder,"workflow.json"),graph.ToJsonString(new() {WriteIndented=true}));
             var replay=Environment.GetEnvironmentVariable("COMPOSA_LIGHT_MATRIX_REPLAY");
             var clock=System.Diagnostics.Stopwatch.StartNew();var execution=string.IsNullOrEmpty(replay)?await client.ExecuteAsync(graph,cancellationToken:token):null;

@@ -265,9 +265,10 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var graph = saved != null ? (JsonObject)saved.Graph.DeepClone() : Engines.ReadWorkflow(engine, workflow);
         var qwen = saved == null && engine.Id == QwenImageWorkflow.EngineId;
         var paid = saved == null && engine.PaidApi;
-        if (paid && NanoBanana.IsModel(engine.ApiModel) && request.ReferenceImages.Count + (request.Task == AiTaskKind.GenerateImage ? 0 : 1) > 14)
-            throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source.");
-        int referenceLimit = engine.ApiModel switch { PartnerNodes.Seedream => 10, NanoBanana.Model => 14, _ => 6 };
+        var referenceCount = request.ReferenceImages.Count > 0 ? request.ReferenceImages.Count : request.ReferenceImage == null ? 0 : 1;
+        if (paid && NanoBanana.IsModel(engine.ApiModel) && referenceCount + NanoBanana.ImageSlots(engine.ApiModel, request.Task) > 14)
+            throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source and any mask.");
+        var referenceLimit = NanoBanana.IsModel(engine.ApiModel) ? 14 : engine.ApiModel == PartnerNodes.Seedream ? 10 : 6;
         if (paid && engine.ApiModel == PartnerNodes.Seedream && request.ReferenceImages.Count + (request.Task == AiTaskKind.GenerateImage ? 0 : 1) > referenceLimit)
             throw new InvalidOperationException("Seedream accepts up to ten input images, including the source.");
         if((NanoBanana.IsModel(engine.ApiModel) || engine.ApiModel == PartnerNodes.Seedream || engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId || qwen) && request.Settings.VariantMode==AiVariantMode.Batch)
@@ -325,9 +326,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 if (paid && !NanoBanana.IsModel(engine.ApiModel) && !PartnerPricing.Choices(capabilities, engine.ApiModel!, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
                     throw new InvalidOperationException("Update ComfyUI: this model needs Custom dimensions to preserve image/mask proportions.");
                 var quality=request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString() ?? "low";
-                if(NanoBanana.IsModel(engine.ApiModel)) quality=NanoBanana.Resolution(quality);
+                if (NanoBanana.IsModel(engine.ApiModel)) quality = NanoBanana.Resolution(quality, engine.ApiModel);
                 if (paid && engine.ApiModel != PartnerNodes.Seedream && !PartnerPricing.Choices(capabilities, engine.ApiModel!, NanoBanana.IsModel(engine.ApiModel) ? "resolution" : "quality").Contains(quality))
                     throw new InvalidOperationException("The connected server does not support this image quality or resolution. Choose an available value in Advanced.");
+                if (paid && engine.ApiModel == NanoBanana.Model3 && !PartnerPricing.Choices(capabilities, NanoBanana.Model3, "thinking_level")
+                    .Contains(NanoBanana.ThinkingLevel(request.Settings.Values.GetValueOrDefault(NanoBanana.ThinkingSetting)?.ToString())))
+                    throw new InvalidOperationException("The connected server does not support this thinking level. Choose an available value in Advanced.");
             }
             using var apiInputs = paid ? await Task.Run(() => new PartnerImageInputs(inputs, preparedRequest, engine.ApiModel), linked.Token) : null;
             using var localOutputMask = apiInputs?.OutputMask() ?? (qwenInputs?.Mask is { } qwenMask ? Pixels.Clone(qwenMask) : editable == null ? null : Pixels.Clone(editable.Mask));
@@ -349,7 +353,14 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var variantSeed = (seed + index) & long.MaxValue;
                 var boundGraph = saved != null ? EditableWorkflows.Bind(saved, binding, inputs, request, files, variantSeed)
                     : BuildExecutionGraph(graph, engine, binding, inputs, request, files, variantSeed,
-                        capabilities, initialBounds, editable, qwenInputs, apiInputs, variants);
+                        capabilities, initialBounds, editable, qwenInputs, apiInputs);
+                if (saved != null && engine.Lora.Supported && WorkflowExecution.LoraTarget(boundGraph) != null)
+                    WorkflowExecution.Loras(boundGraph, engine, request.Settings.Loras, capabilities);
+                if (variants > 1 && request.Settings.VariantMode == AiVariantMode.Batch)
+                {
+                    if (WorkflowExecution.SupportsBatch(boundGraph, capabilities)) WorkflowExecution.Batch(boundGraph, variants);
+                    else request = request with { Settings = request.Settings with { VariantMode = AiVariantMode.List } };
+                }
                 var compatibility = EngineCompatibility.CheckWorkflow(boundGraph, capabilities);
                 if (!compatibility.IsCompatible) throw new InvalidOperationException(saved != null
                     ? $"Workflow \"{saved.Name}\" needs {string.Join(", ", compatibility.Missing)}. Install these on the server or edit the graph in Settings → Workflows."
@@ -609,7 +620,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 
     private JsonObject BuildExecutionGraph(JsonObject graph, EngineProfile engine, EngineTaskBinding binding, AiTaskInputs inputs,
         AiTaskRequest request, IReadOnlyDictionary<string, string> files, long seed, ComfyServerCapabilities capabilities, SKRectI documentBounds,
-        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs, int variants)
+        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs)
     {
         var qwen = engine.Id == QwenImageWorkflow.EngineId;
         var values = inputs.Values(files);
@@ -657,9 +668,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (engine.Id == "flux2-klein-intel-xpu")
         {
             WorkflowExecution.NativeFluxSchedule(boundGraph);
-            WorkflowMemory.Apply(boundGraph, request.Settings.Values.GetValueOrDefault("fluxMemory")?.ToString() ?? "auto", ServerInfo, capabilities);
+            WorkflowMemory.Apply(boundGraph, ServerInfo, capabilities);
         }
-        if (request.Settings.VariantMode == AiVariantMode.Batch) WorkflowExecution.Batch(boundGraph, variants);
         if (request.Task == AiTaskKind.Upscale)
             WorkflowExecution.Upscale(boundGraph, request.Settings.UpscaleFactor, inputs.SourceImage.Width, inputs.SourceImage.Height);
         if (engine.Id.StartsWith("seedvr2", StringComparison.Ordinal))
@@ -683,6 +693,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 engine = preferences.AssignedEngine(Engines, operation, engine) ?? engine;
             var assignedGraph = (JsonObject)saved.Graph.DeepClone();
             WorkflowModels.ApplyChoices(assignedGraph, engine.Id, choices, savedGraph: true);
+            if (engine.Lora.Supported && WorkflowExecution.LoraTarget(assignedGraph) != null)
+                WorkflowExecution.Loras(assignedGraph, engine, profile.ActiveLoras(engine), capabilities);
             WorkflowModels.ResolvePaths(assignedGraph, capabilities);
             return EngineCompatibility.CheckWorkflow(assignedGraph, capabilities);
         }
@@ -704,9 +716,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
             {
                 if (!nano && !PartnerPricing.Choices(capabilities, engine.ApiModel, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
                     missing.Add("Server support for custom dimensions");
-                var quality = nano ? NanoBanana.Resolution(profile.ApiQuality) : profile.ApiQuality;
+                var quality = nano ? NanoBanana.Resolution(profile.ApiQuality, engine.ApiModel) : profile.ApiQuality;
                 if (engine.ApiModel != PartnerNodes.Seedream && !PartnerPricing.Choices(capabilities, engine.ApiModel, nano ? "resolution" : "quality").Contains(quality))
                     missing.Add("Server support for quality " + quality);
+                if (engine.ApiModel == NanoBanana.Model3 && !PartnerPricing.Choices(capabilities, NanoBanana.Model3, "thinking_level").Contains(profile.NanoBananaThinkingLevel))
+                    missing.Add("Server support for thinking level " + profile.NanoBananaThinkingLevel);
             }
         }
         var loras = profile.ActiveLoras(engine);
@@ -721,7 +735,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 QwenImageWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1);
                 QwenImageWorkflow.Configure(graph, ServerInfo, align: profile.AlignPixels ?? true);
             }
-            else WorkflowMemory.Apply(graph, profile.FluxMemory, ServerInfo, capabilities);
+            else WorkflowMemory.Apply(graph, ServerInfo, capabilities);
             WorkflowExecution.Loras(graph, engine, loras, capabilities);
         }
         else
@@ -734,16 +748,18 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 SelectionMask = masked ? mask : null, PreprocessedMask = mask, PreprocessedImage = source, BackgroundMask = mask, AlphaMask = mask,
                 TargetBounds = masked ? new(30, 25, 70, 65) : source.Info.Rect, ExpansionBounds = source.Info.Rect };
             var request = new AiTaskRequest { EngineId = engine.Id, Task = task, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
-                UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
+                 UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
+                 IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
                   VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? AiVariantMode.List : profile.VariantMode,
-                  Values = new() { ["apiQuality"] = profile.ApiQuality, ["fluxMemory"] = profile.FluxMemory } } };
+                  Values = new() { ["apiQuality"] = profile.ApiQuality,
+                      [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode } } };
             using var api = engine.PaidApi ? new PartnerImageInputs(inputs, request, engine.ApiModel) : null;
             using var qwen = engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? new QwenImageInputs(inputs, request) : null;
             using var editable = masked && engine.Id == "flux2-klein-intel-xpu" && graph["crop"]?["class_type"]?.GetValue<string>() == "InpaintCropImproved"
                 ? new EditableMaskedWorkflow(inputs, request) : null;
             var files = (qwen?.Images.Keys.AsEnumerable() ?? api?.Images.Keys.AsEnumerable() ?? inputs.Images().Keys)
                 .ToDictionary(k => k, k => "preview.png", StringComparer.OrdinalIgnoreCase);
-            graph = BuildExecutionGraph(graph, engine, binding, inputs, request, files, 1, capabilities, source.Info.Rect, editable, qwen, api, request.Settings.Variants);
+            graph = BuildExecutionGraph(graph, engine, binding, inputs, request, files, 1, capabilities, source.Info.Rect, editable, qwen, api);
         }
         WorkflowModels.ResolvePaths(graph, capabilities);
         missing.AddRange(EngineCompatibility.CheckWorkflow(graph, capabilities).Missing);

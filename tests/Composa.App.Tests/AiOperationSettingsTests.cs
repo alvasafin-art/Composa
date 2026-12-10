@@ -126,9 +126,10 @@ public class AiOperationSettingsTests
         finally { window.Close(); }
     }
     [AvaloniaTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Named_preset_is_scoped_to_the_model_and_operation_and_committed_on_accept(bool accept)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Advanced_uses_operation_settings_without_showing_legacy_presets(bool accept, bool assigned)
     {
         var owner = new MainWindow();
         owner.Show();
@@ -136,29 +137,61 @@ public class AiOperationSettingsTests
         {
             var pack = owner.AiTasks.Engines.Find(Flux)!;
             owner.AiTasks.SelectedEngine = pack;
+            owner.AiTasks.SetConnectedForTests(new() { ModelChoices = new() { ["LoraLoaderModelOnly.lora_name"] = ["style.safetensors"] } });
             var settings = new Settings();
-            var operation = AiTaskKind.GenerativeFill;
-            var pending = AiDialogs.Advanced(owner, settings, owner.AiTasks, operation, new AiOperationSettings { Seed = 41, AlignPixels = false });
+            var operation = assigned ? AiTaskKind.GenerateImage : AiTaskKind.GenerativeFill;
+            if (assigned)
+            {
+                var workflow = EditableWorkflows.Factory(owner.AiTasks.Engines, pack, operation) with { Name = "FLUX.2 · ComfyUI workflow" };
+                workflow.Bindings["width"] = new() { NodeId = "latent", Input = "width" };
+                workflow.Bindings["height"] = new() { NodeId = "latent", Input = "height" };
+                owner.AiTasks.WorkflowSettings = () => new WorkflowPreferences
+                {
+                    Assignments = new() { [operation] = "flux" }, Workflows = new() { ["flux"] = workflow }
+                };
+            }
+            var legacy = new AiOperationSettings { Seed = 41, AlignPixels = false, Loras = [new("style.safetensors")] };
+            settings.GenerationPresets[$"{pack.Id}/{operation}"] = new() { ["Proof"] = legacy };
+            var pending = AiDialogs.Advanced(owner, settings, owner.AiTasks, operation, legacy);
             var dialog = Assert.Single(owner.OwnedWindows);
-            dialog.GetVisualDescendants().OfType<Expander>().Single(e => Equals(e.Header, "Presets")).IsExpanded = true;
             Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Expander>(), item => Equals(item.Header, "Presets"));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<CheckBox>(), b => Equals(b.Content, "Align pixels"));
-            dialog.GetVisualDescendants().OfType<TextBox>().Single(b => b.PlaceholderText == "Preset name").Text = "Proof";
-            dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Save preset"))
-                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            Assert.Empty(settings.GenerationPresets);
+            Assert.All(dialog.GetVisualDescendants().OfType<ComboBox>(), item =>
+            {
+                Assert.Equal(Palette.Capsule, item.CornerRadius);
+                Assert.Equal(new Avalonia.Thickness(12, 0), item.Padding);
+            });
+            var loraSwitch = Assert.Single(dialog.GetVisualDescendants().OfType<ToggleSwitch>(),
+                item => Avalonia.Automation.AutomationProperties.GetName(item) == Locale.T("Enable LoRAs"));
+            var weight = Assert.Single(dialog.GetVisualDescendants().OfType<NumericUpDown>(), item => item.Name == "LoraWeight1");
+            Assert.False(weight.IsEffectivelyEnabled);
+            Assert.False(weight.ShowButtonSpinner);
+            Assert.Equal(Palette.Capsule, weight.CornerRadius);
+            Assert.Equal(new Avalonia.Thickness(12, 0), weight.Padding);
+            loraSwitch.IsChecked = true;
+            Assert.True(weight.IsEffectivelyEnabled);
+            weight.Text = 0.65m.ToString("0.00", weight.NumberFormat);
+            Assert.Equal(0.65m, weight.Value);
+            if (accept)
+            {
+                await Task.Delay(200, TestContext.Current.CancellationToken);
+                Assert.True(Screenshots.Save(dialog, assigned ? "assigned-comfyui-lora-settings" : "flux-lora-settings"));
+            }
             dialog.Close(accept);
             Assert.Equal(accept, await pending);
             if (accept)
             {
-                var key = owner.AiTasks.Engines.ModelFor(pack, operation, settings.ComfyModelsFor(settings.ComfyServerUrl)).ModelKey;
-                var saved = settings.GenerationPresets[$"{key}/{operation}"]["Proof"];
+                var saved = settings.OperationFor(pack.Id, operation);
                 Assert.Equal(41, saved.Seed);
                 Assert.False(saved.AlignPixels);
                 Assert.Equal(1, saved.Variants);
                 Assert.False(settings.AiAlignMaskedEdits);
+                Assert.True(saved.LorasEnabled);
+                Assert.Equal(0.65, Assert.Single(saved.Loras).Strength);
             }
-            else Assert.Empty(settings.GenerationPresets);
+            else Assert.Empty(settings.AiOperations);
+            Assert.Same(legacy, settings.GenerationPresets[$"{pack.Id}/{operation}"]["Proof"]);
         }
         finally { owner.Close(); }
     }
@@ -238,7 +271,10 @@ public class AiOperationSettingsTests
         Assert.Equal(JsonSerializer.Serialize(fill),JsonSerializer.Serialize(settings.OperationFor(Flux,AiTaskKind.GenerativeFill)));
         Assert.Equal(JsonSerializer.Serialize(remove),JsonSerializer.Serialize(settings.OperationFor(Flux,AiTaskKind.RemoveObject)));
         Assert.Equal(JsonSerializer.Serialize(gpt),JsonSerializer.Serialize(settings.OperationFor(Gpt,AiTaskKind.GenerativeExpand,true)));
-        var loaded = Settings.FromJson(JsonSerializer.Serialize(settings));
+        var saved = JsonSerializer.SerializeToNode(settings)!;
+        saved[nameof(Settings.AiOperations)]![$"{Flux}/{AiTaskKind.GenerativeExpand}"]!["FluxMemory"] = "reduced";
+        var loaded = Settings.FromJson(saved.ToJsonString());
+        Assert.DoesNotContain("FluxMemory", JsonSerializer.Serialize(loaded));
         Assert.Equal((32,"strong",42L,2,(double?)0.5),(loaded.OperationFor(Flux,AiTaskKind.GenerativeExpand).MaskBlend,
             loaded.OperationFor(Flux,AiTaskKind.GenerativeExpand).ColorMatch,loaded.OperationFor(Flux,AiTaskKind.GenerativeExpand).Seed,
             loaded.OperationFor(Flux,AiTaskKind.GenerativeExpand).Variants,loaded.OperationFor(Flux,AiTaskKind.GenerativeExpand).ReferenceMegapixels));
@@ -256,14 +292,12 @@ public class AiOperationSettingsTests
             var pending=AiDialogs.Advanced(window,window.Settings,window.AiTasks,AiTaskKind.GenerativeExpand); Dispatcher.UIThread.RunJobs();
             var dialog=Assert.Single(window.OwnedWindows);
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(),text=>text.Text?.StartsWith("Mask ")==true || text.Text=="Color match");
-            var memory=Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(),c=>c.Items.OfType<string>().Contains("Lower VRAM"));
-            Assert.Equal("Auto",memory.SelectedItem); memory.SelectedItem="Lower VRAM";
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<ComboBox>(), c => c.Items.OfType<string>().Contains("Lower VRAM"));
             Assert.Contains(dialog.GetVisualDescendants().OfType<ComboBox>(),c=>c.SelectedItem as string=="Original size");
-            Assert.Contains(dialog.GetVisualDescendants().OfType<ComboBox>(),c=>c.SelectedItem as string=="List · lower VRAM");
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<ComboBox>(), c => c.Items.OfType<string>().Any(item => item.StartsWith("List ·")));
             Assert.True(Screenshots.Save(dialog,"flux-expand-independent-advanced"));
             dialog.Close(true); Assert.True(await pending);
             Assert.Equal("subtle",window.Settings.OperationFor(Flux,AiTaskKind.GenerativeExpand).ColorMatch); // retained only for older versions
-            Assert.Equal("reduced",Settings.FromJson(JsonSerializer.Serialize(window.Settings)).OperationFor(Flux,AiTaskKind.GenerativeExpand).FluxMemory);
             Assert.Equal(fillBefore,JsonSerializer.Serialize(window.Settings.OperationFor(Flux,AiTaskKind.GenerativeFill)));
             Assert.Equal("off",window.Settings.AiColorMatch);
         }

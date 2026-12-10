@@ -756,7 +756,6 @@ Lock	Блокировка
 Lock Guides	Закрепить направляющие
 Lock proportions	Сохранять пропорции
 Locked: {0}	Заблокировано: {0}
-Lower VRAM requires the stock ComfyUI node {0}. Choose Standard memory use or update ComfyUI.	Для экономии видеопамяти нужен стандартный узел ComfyUI {0}. Выберите обычный расход памяти или обновите ComfyUI.
 Lowercase	Строчные
 Luminosity	Яркость
 Make a selection before saving it as a channel.	Создайте выделение, чтобы сохранить его как канал.
@@ -773,7 +772,6 @@ Matting requires a working RGB image.	Для выделения по прозр�
 Matting requires matching image and Alpha8 grids.	Для выделения по прозрачности нужны совпадающие сетки изображения и Alpha8.
 Matting requires matching image and mask grids.	Для выделения по прозрачности нужны совпадающие сетки изображения и маски.
 Measuring…	Измерение…
-Memory use must be auto, reduced or standard.	Режим памяти должен быть auto, reduced или standard.
 Merge Down	Объединить с нижним
 Merge Visible	Объединить видимые
 Message Assistant… (Enter to send, Shift+Enter for a new line)	Сообщение ассистенту… (Enter — отправить, Shift+Enter — новая строка)
@@ -2258,7 +2256,7 @@ Workflow	Workflow
 Refresh models	Обновить модели
 Exceptions	Исключения
 Check	Проверить
-Reference resolution	Размер референсов
+Reference resolution	Разрешение референсов
 Connection details	Параметры подключения
 Check and continue	Проверить и продолжить
 Uses the CLI and its signed-in account on the ComfyUI server.	Используется CLI и его учётная запись на сервере ComfyUI.
@@ -3001,6 +2999,26 @@ Local model engines	Движки локальных моделей
 Install runtime	Установить движок
 Install Vulkan in Settings → Performance.	Установите Vulkan в разделе Настройки → Производительность.
 Palette	Палитра
+Thinking level	Уровень размышлений
+Mask input	Подача маски
+Context crop	Фрагмент с контекстом
+Full image	Всё изображение
+More detail in the selection. Resolution applies to the crop.	Больше деталей в выделении. Разрешение применяется к фрагменту.
+Uses the full scene. Resolution applies to the whole image.	Модель видит всю сцену. Разрешение применяется ко всему кадру.
+Selection context	Контекст выделения
+Selection context padding	Отступ вокруг выделения
+Reset padding	Сбросить отступ
+References and variants	Референсы и варианты
+Execution mode	Режим выполнения
+Batch · grouped	Пакет · группой
+List · one variant at a time	Список · по одному варианту
+Limits the size of additional images before sending them.	Ограничивает размер дополнительных изображений перед отправкой.
+Models without batch support run variants one at a time.	Модели без поддержки пакета выполняют варианты по одному.
+This model has no additional generation settings.	У этой модели нет дополнительных настроек генерации.
+Weight	Вес
+Magic Prompt	Улучшение промпта (Magic Prompt)
+Rewrite the prompt locally in ComfyUI. Layout captions with region coordinates are used directly.	Переписывает промпт локально в ComfyUI. Описания композиции с координатами областей передаются напрямую.
+Qwen 2.1 Turbo uses a fixed 8-step schedule at full denoise.	Qwen 2.1 Turbo всегда использует 8 шагов с полной силой шумоподавления.
 Cyans	Голубые
 Identity	Без изменений
 Swap Red / Blue	Поменять красный и синий

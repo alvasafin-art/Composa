@@ -40,7 +40,7 @@ public class ScenePromptLiveTests
             {
                 graph["sourceEncode"]!["class_type"]="VAEEncode";graph["sourceEncode"]!["inputs"]!.AsObject().Remove("mask");graph["sourceEncode"]!["inputs"]!.AsObject().Remove("grow_mask_by");
             }
-            WorkflowMemory.Apply(graph,"auto",server,caps);File.WriteAllText(Path.Combine(folder,name+"-workflow.json"),graph.ToJsonString(new() {WriteIndented=true}));
+            WorkflowMemory.Apply(graph, server, caps);File.WriteAllText(Path.Combine(folder,name+"-workflow.json"),graph.ToJsonString(new() {WriteIndented=true}));
             var execution=await client.ExecuteAsync(graph,cancellationToken:token);
             using(execution.History)using(var clean=native.Finish(await client.DownloadAsync(execution.Images.Single(image=>image.NodeId=="save"),token)))
                 ImageFiles.Save(clean,Path.Combine(folder,name+"-background.png"),ExportFormat.Png);
@@ -96,7 +96,7 @@ public class ScenePromptLiveTests
                 using(var draw=new SKCanvas(free))using(var paint=new SKPaint {Color=SKColors.White})draw.DrawRect(SKRect.Create(native.ContentSize.Width,native.ContentSize.Height),paint);
                 Pixels.Invalidate(free);graph["maskImage"]!["inputs"]!["image"]=await client.UploadPngAsync("free-contour",free,token);
             }
-            WorkflowMemory.Apply(graph,"auto",server,capabilities);
+            WorkflowMemory.Apply(graph, server, capabilities);
             File.WriteAllText(Path.Combine(folder,name+"-workflow.json"),graph.ToJsonString(new() {WriteIndented=true}));
             var replay=Environment.GetEnvironmentVariable("COMPOSA_SCENE_AB_REPLAY");
             var execution=string.IsNullOrWhiteSpace(replay)?await client.ExecuteAsync(graph,cancellationToken:token):null;

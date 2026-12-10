@@ -1,0 +1,4 @@
+{
+  "gpt":{"class_type":"GeminiNanoBanana3","inputs":{"prompt":"","resolution":"1K","resolution.aspect_ratio":"1:1","thinking_level":"MINIMAL","background":"auto","seed":0,"response_modalities":"IMAGE","system_prompt":"Produce the requested image and preserve all explicitly requested image details."}},
+  "save":{"class_type":"SaveImage","inputs":{"images":["gpt",0],"filename_prefix":"Composa/nano-banana-3"}}
+}

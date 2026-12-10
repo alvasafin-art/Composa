@@ -467,7 +467,6 @@ public sealed record AiOperationSettings
     public bool OriginalSize { get; init; } = true;
     public double Megapixels { get; init; } = 1;
     public double? ReferenceMegapixels { get; init; } = 1;
-    public string FluxMemory { get; init; } = "auto";
     public int MaskGrow { get; init; } = 16;
     public int MaskBlend { get; init; } = 48;
     public int MaskBlur { get; init; } = 16;
@@ -483,8 +482,11 @@ public sealed record AiOperationSettings
         engine?.Lora.Supported == true && LorasEnabled
             ? Loras.Take(3).Select(lora => new Composa.AI.AiLora(lora.Name, lora.Strength, lora.Enabled)).ToArray() : [];
     public bool LorasEnabled { get; init; }
+    public bool IdeogramMagicPrompt { get; init; }
     public List<AiLoraSetting> Loras { get; init; } = [];
     public string ApiQuality { get; init; } = "low";
+    public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
+    public string NanoBananaMaskMode { get; init; } = "contextCrop";
     public int UpscaleFactor { get; init; } = 2;
     public Composa.AI.AiExpansionMode ExpansionMode { get; init; } = Composa.AI.AiExpansionMode.MaskedRegion;
     public int ExpansionMinimumSide { get; init; } = 1024;

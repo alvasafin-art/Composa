@@ -192,6 +192,8 @@ public class AiEditableOutputTests
                 var settings = w.ShowAiSettings(page: 3);
                 Dispatcher.UIThread.RunJobs();
                 var settingsDialog = Assert.Single(w.OwnedWindows);
+                settingsDialog.Width = 980;
+                settingsDialog.Height = 512;
                 var generations = settingsDialog.GetVisualDescendants().OfType<Button>().Single(button =>
                     button.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Generations"));
                 generations.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -200,16 +202,30 @@ public class AiEditableOutputTests
                     .Single(field => field.Name == "AiSelectionContextPercent");
                 Assert.Equal((decimal)w.Settings.AiSelectionContextPercent, context.Value);
                 context.Value = percent;
+                var previousReferenceSize = w.Settings.AiReferenceMegapixels;
+                var previousExecution = w.Settings.AiVariantMode;
+                var reference = settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(field => field.Name == "AiReferenceResolution");
+                var execution = settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(field => field.Name == "AiExecutionMode");
+                Assert.Equal(Palette.Capsule, context.CornerRadius);
+                Assert.Equal(Palette.Capsule, reference.CornerRadius);
+                Assert.Equal(Palette.Capsule, execution.CornerRadius);
+                Assert.Equal(new Avalonia.Thickness(12, 0), context.Padding);
+                Assert.Equal(new Avalonia.Thickness(12, 0), reference.Padding);
+                Assert.Equal(new Avalonia.Thickness(12, 0), execution.Padding);
+                reference.SelectedItem = AiDimensions.Label(2);
+                execution.SelectedIndex = (int)AiVariantMode.Batch;
                 if (reset)
                 {
                     var button = settingsDialog.GetVisualDescendants().OfType<Button>()
-                        .Single(button => button.Content as string == "Reset to factory default");
+                        .Single(button => button.Content as string == "Reset padding");
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Assert.Equal(100m, context.Value);
                 }
                 Assert.True(Screenshots.Save(settingsDialog, "settings-generations"));
                 settingsDialog.Close(save);
                 await settings;
+                Assert.Equal(save ? 2 : previousReferenceSize, w.Settings.AiReferenceMegapixels);
+                Assert.Equal(save ? AiVariantMode.Batch : previousExecution, w.Settings.AiVariantMode);
             }
             var defaultBounds = w.Canvas.AiContextBounds!.Value;
             await SetContext(50, save: false);

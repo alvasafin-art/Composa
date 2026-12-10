@@ -3,8 +3,8 @@
 APP=composa
 APP_NAME=Composa
 APP_ID=org.composa.Composa
-MAINTAINER="Dennis van der Stelt <dennis.vanderstelt@gmail.com>"
-HOMEPAGE="https://github.com/dvdstelt/Composa"
+MAINTAINER="Composa Studio <272899419+alvasafin-art@users.noreply.github.com>"
+HOMEPAGE="https://github.com/alvasafin-art/Composa"
 SUMMARY="Layer-based image editor for compositing and retouching"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

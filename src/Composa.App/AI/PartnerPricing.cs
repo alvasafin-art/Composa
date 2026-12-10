@@ -17,17 +17,17 @@ internal static class PartnerPricing
     // Official Comfy rate, verified 2026-10-01: https://support.comfy.org/articles/1982697177-partner-nodes-pricing
     public const double CreditsPerDollar = 211;
     public static string Reported(double credits) => $"{credits.ToString("0.##", CultureInfo.InvariantCulture)} cr / ${(credits / CreditsPerDollar).ToString("0.000", CultureInfo.InvariantCulture)}";
-    public static PartnerPriceEstimate? EstimateForTask(AiTaskKind task, ComfyServerCapabilities? capabilities, string model, string quality, int images, int variants)
+    public static PartnerPriceEstimate? EstimateForTask(AiTaskKind task, ComfyServerCapabilities? capabilities, string model, string quality, int images, int variants, string? thinkingLevel = null)
     {
-        var estimate = Estimate(capabilities, model, quality, "Custom", images, variants);
+        var estimate = Estimate(capabilities, model, quality, "Custom", images, variants, thinkingLevel);
         if (task != AiTaskKind.ChangeBackground || estimate == null) return estimate;
 
         // The cleanup pass removes the generated stand-in subject using the generated image alone.
-        var cleanup = Estimate(capabilities, model, quality, "Custom", 1, variants);
+        var cleanup = Estimate(capabilities, model, quality, "Custom", 1, variants, thinkingLevel);
         return cleanup == null ? null : new(estimate.MinimumUsd + cleanup.MinimumUsd, estimate.MaximumUsd + cleanup.MaximumUsd);
     }
 
-    public static PartnerPriceEstimate? Estimate(ComfyServerCapabilities? capabilities, string model, string quality, string size, int images, int variants)
+    public static PartnerPriceEstimate? Estimate(ComfyServerCapabilities? capabilities, string model, string quality, string size, int images, int variants, string? thinkingLevel = null)
     {
         var expression = capabilities?.NodeDefinitions.GetValueOrDefault(PartnerNodes.NodeFor(model))?["price_badge"]?["expr"]?.GetValue<string>();
         if (expression == null || variants is < 1 or > 3 || images is < 0 or > 16) return null;
@@ -48,6 +48,13 @@ internal static class PartnerPricing
                 var refs = images * Read(fee.Groups[1]);
                 return new((refs + Read(tiers.Groups[1])) * variants, (refs + Read(tiers.Groups[2])) * variants);
             }
+            if (model == NanoBanana.Model3)
+            {
+                var image = Table("image")?[NanoBanana.Resolution(quality, model).ToLowerInvariant()]?.GetValue<double>();
+                var reasoning = Table("thinking")?[(thinkingLevel ?? "MINIMAL").ToLowerInvariant()]?.GetValue<double>();
+                var price = (image + reasoning) * variants;
+                return price is { } total && double.IsFinite(total) && total >= 0 ? new(total, total) : null;
+            }
             if(NanoBanana.IsModel(model))
             {
                 var price=Table("prices")?[quality.ToLowerInvariant()]?.GetValue<double>();
@@ -64,7 +71,9 @@ internal static class PartnerPricing
         catch (Exception error) when (error is System.Text.Json.JsonException or InvalidOperationException or RegexMatchTimeoutException or FormatException) { return null; }
     }
 
-    public static bool SupportsModel(ComfyServerCapabilities server, string model) => ModelChoice(server,model)!=null;
+    public static bool SupportsModel(ComfyServerCapabilities server, string model) => model == NanoBanana.Model3
+        ? Choices(server, model, "resolution").Count > 0
+        : ModelChoice(server, model) != null;
 
     private static JsonNode? ModelChoice(ComfyServerCapabilities? server,string model)
     {
@@ -75,6 +84,15 @@ internal static class PartnerPricing
 
     public static IReadOnlyList<string> Choices(ComfyServerCapabilities? server, string model, string input)
     {
+        if (model == NanoBanana.Model3)
+        {
+            var options = server?.NodeDefinitions.GetValueOrDefault(NanoBanana.Node3)?["input"]?["required"]?[input]?[1]?["options"] as JsonArray;
+            if (options == null) return [];
+            return input == "resolution"
+                ? options.Select(option => option?["key"]?.GetValue<string>()).OfType<string>()
+                    .Where(NanoBanana.Resolutions(model).Contains).ToArray()
+                : options.Select(option => option!.GetValue<string>()).ToArray();
+        }
         var selected = ModelChoice(server,model);
         return selected?["inputs"]?["required"]?[input]?[1]?["options"] is JsonArray choices
             ? choices.Select(value => value!.GetValue<string>()).ToArray() : [];

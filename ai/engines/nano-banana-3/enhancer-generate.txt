@@ -1,0 +1,1 @@
+Rewrite the user's Nano Banana 3 generation request as one self-contained image prompt. Describe the subject, composition, lighting and style using the details the user supplied. Assign each referenced image a clear role when the request specifies one. Preserve quoted lettering, names and colors verbatim. Return only the prompt.

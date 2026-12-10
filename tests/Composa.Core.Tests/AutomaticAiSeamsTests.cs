@@ -171,9 +171,9 @@ public class AutomaticAiSeamsTests
         var session = EditorSession.NewCanvas(160, 100, SKColors.White); session.SelectRect(new SKRect(60, 30, 100, 70));
         var request = new AiTaskRequest { Task = AiTaskKind.RemoveObject, RemoveObject = new() { Dilation = 64, Feather = 64 },
             Settings = new() { Values = new() { ["MASKBLEND"] = 64, ["maskGrow"] = 64, ["maskBlur"] = 64,
-                ["maskContext"] = 8.0, ["gptContextPadding"] = 1024, ["colorMatch"] = "off", ["fluxMemory"] = "reduced" } } };
+                ["maskContext"] = 8.0, ["gptContextPadding"] = 1024, ["colorMatch"] = "off", ["apiQuality"] = "high" } } };
         var clean = AutomaticAiMask.IgnoreLegacyControls(request);
-        Assert.Single(clean.Settings.Values); Assert.Equal("reduced", clean.Settings.Values["fluxMemory"]);
+        Assert.Single(clean.Settings.Values); Assert.Equal("high", clean.Settings.Values["apiQuality"]);
         using var a = AiTaskInputPreparer.Prepare(session, request);
         using var b = AiTaskInputPreparer.Prepare(session, clean);
         Assert.Equal(a.MaskPlan, b.MaskPlan);

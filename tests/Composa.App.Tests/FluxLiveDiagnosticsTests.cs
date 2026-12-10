@@ -49,7 +49,7 @@ public class FluxLiveDiagnosticsTests(ITestOutputHelper output)
             graph["vae"]!["inputs"]!["vae_name"] = name.Contains("small") ? "full_encoder_small_decoder.safetensors" : "flux2-vae.safetensors";
             WorkflowExecution.MaskedEdit(graph, inputs, request, caps);
             using var editable = new EditableMaskedWorkflow(inputs, request); editable.Bind(graph);
-            WorkflowMemory.Apply(graph,"auto",server,caps);
+            WorkflowMemory.Apply(graph, server, caps);
             if (name.EndsWith("schedule")) NativeSchedule(graph, editable.GenerationSize);
             if (name.Contains("binary"))
             {

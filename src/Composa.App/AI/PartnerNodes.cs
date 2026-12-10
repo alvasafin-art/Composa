@@ -9,6 +9,7 @@ internal static class PartnerNodes
     {
         Seedream => SeedreamNode,
         NanoBanana.Model => "GeminiNanoBanana2V2",
+        NanoBanana.Model3 => NanoBanana.Node3,
         _ => "OpenAIGPTImageNodeV2"
     };
 

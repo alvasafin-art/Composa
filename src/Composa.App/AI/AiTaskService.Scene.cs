@@ -164,7 +164,7 @@ public sealed partial class AiTaskService
                         if (flux3 || ideogram)
                         {
                             var (width, height) = stageNative.PaddedSize;
-                            if (ideogram) IdeogramWorkflow.Bind(graph, files, prompt, seed, width, height, scene: true);
+                            if (ideogram) IdeogramWorkflow.Bind(graph, files, prompt, seed, width, height, scene: true, magicPrompt: request.Settings.IdeogramMagicPrompt);
                             else Flux3Workflow.BindScene(graph, files, prompt, seed, width, height);
                         }
                         else QwenImageWorkflow.Bind(graph, files, prompt, seed);
@@ -173,7 +173,7 @@ public sealed partial class AiTaskService
                     {
                         stageNative.Bind(graph,files["sourceImage"],files["sceneMask"],request,variant,cleanup);
                         SceneEditingWorkflow.References(graph,files);
-                        WorkflowMemory.Apply(graph,request.Settings.Values.GetValueOrDefault("fluxMemory")?.ToString()??"auto",ServerInfo,capabilities);
+                        WorkflowMemory.Apply(graph, ServerInfo, capabilities);
                     }
                     WorkflowExecution.Loras(graph,engine,request.Settings.Loras,capabilities);
                     if(qwen) QwenImageWorkflow.Configure(graph,ServerInfo,request.AlignMaskedEdits && (request.Task!=AiTaskKind.ChangeBackground || cleanup));

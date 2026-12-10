@@ -7,13 +7,18 @@ namespace Composa.App.Dialogs;
 internal static class SelectionOutput
 {
     internal static string Describe(SKRectI canvas, SKRectI selection, EngineProfile? engine, bool original,
-        int width, int height, string quality, int contextPercent)
+        int width, int height, string quality, int contextPercent, string? maskMode = null)
     {
         var bounds = AutomaticAiMask.Geometry(selection, canvas, contextPercent).Bounds;
         string Pixels(int w, int h) => $"{w} × {h} px";
         var request = "Workflow-defined";
-        if (NanoBanana.IsModel(engine?.ApiModel))
-            request = $"{NanoBanana.Resolution(quality)} · {NanoBanana.Aspect(bounds.Width, bounds.Height)}";
+        var model = engine?.ApiModel;
+        if (NanoBanana.IsModel(model))
+        {
+            var frame = model == NanoBanana.Model3 && maskMode == NanoBanana.FullImage ? canvas : bounds;
+            request = $"{NanoBanana.Resolution(quality, model)} · {NanoBanana.Aspect(frame.Width, frame.Height)}";
+            if (model == NanoBanana.Model3) request += $" · {Pixels(frame.Width, frame.Height)} input";
+        }
         else if (engine?.PaidApi == true)
         {
             var scale = Math.Sqrt((double)width * height / bounds.Width / bounds.Height);

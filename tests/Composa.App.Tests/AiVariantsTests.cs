@@ -62,11 +62,14 @@ public class AiVariantsTests
         }
     }
 
-    [Fact]
-    public async Task Assigned_fill_checks_required_mask_and_posts_only_bound_inputs()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Assigned_fill_checks_required_mask_and_posts_only_bound_inputs(bool lora)
     {
         using var transport = new PromptCapture();
-        var connection = new Connection { Transport = transport };
+        var connection = new Connection { Transport = transport,
+            ModelChoices = new() { ["LoraLoaderModelOnly.lora_name"] = ["style.safetensors"] } };
         var service = Service(connection);
         var prefs = new WorkflowPreferences();
         const AiTaskKind task = AiTaskKind.GenerativeFill;
@@ -79,7 +82,8 @@ public class AiVariantsTests
         var session = EditorSession.NewCanvas(48, 32, SKColors.White);
         session.SelectRect(new(10, 10, 25, 25));
         var editor = new EditorCommandService(session);
-        var request = new AiTaskRequest { Task = task, Prompt = "A red bowl" };
+        var request = new AiTaskRequest { Task = task, Prompt = "A red bowl",
+            Settings = new() { Loras = lora ? [new("style.safetensors", 0.6, true)] : [] } };
         var token = TestContext.Current.CancellationToken;
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => service.RunAsync(editor, request, token));
         Assert.Contains("Bind Selection mask", error.Message);
@@ -96,6 +100,16 @@ public class AiVariantsTests
         expected[prompt.NodeId]!["inputs"]![prompt.Input] = actual[prompt.NodeId]!["inputs"]![prompt.Input]!.GetValue<string>();
         expected[source.NodeId]!["inputs"]![source.Input] = "sourceImage.png";
         expected[mask.NodeId]!["inputs"]![mask.Input] = "selectionMask.png";
+        if (lora)
+        {
+            var (id, node) = Assert.Single(actual.Where(pair => pair.Value?["class_type"]?.GetValue<string>() == "LoraLoaderModelOnly"));
+            Assert.Equal("style.safetensors", node!["inputs"]!["lora_name"]!.GetValue<string>());
+            Assert.Equal(0.6, node["inputs"]!["strength_model"]!.GetValue<double>());
+            var samplerModel = actual["sampler"]!["inputs"]!["model"]!;
+            Assert.Equal(id, samplerModel[0]!.GetValue<string>());
+            actual["sampler"]!["inputs"]!["model"] = node["inputs"]!["model"]!.DeepClone();
+            actual.Remove(id);
+        }
         Assert.True(JsonNode.DeepEquals(expected, actual));
     }
     [Theory]
@@ -299,7 +313,7 @@ public class AiVariantsTests
         public Task<(ComfyServerInfo, ComfyServerCapabilities)> TestConnectionAsync(CancellationToken cancellationToken = default)
         {
             var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
-            var nodes = catalog.Profiles.Single(profile => profile.Id == "flux2-klein-intel-xpu").RequiredNodeTypes.Concat(new[] { "EmptyImage", "ImageCompositeMasked", "ImageFromBatch", "ImageBatch", "InpaintModelConditioning", "SetLatentNoiseMask", "ConditioningZeroOut", "RepeatLatentBatch", "GrowMask", "ThresholdMask", "ImageCrop", "ImageScale", "CropMask", "MaskToImage", "LoadImageMask", "ImageBlur", "ImagePadForOutpaint", "SolidMask", "MaskComposite" }).ToHashSet();
+            var nodes = catalog.Profiles.Single(profile => profile.Id == "flux2-klein-intel-xpu").RequiredNodeTypes.Concat(new[] { "EmptyImage", "ImageCompositeMasked", "ImageFromBatch", "ImageBatch", "InpaintModelConditioning", "SetLatentNoiseMask", "ConditioningZeroOut", "RepeatLatentBatch", "GrowMask", "ThresholdMask", "ImageCrop", "ImageScale", "CropMask", "MaskToImage", "LoadImageMask", "ImageBlur", "ImagePadForOutpaint", "SolidMask", "MaskComposite", "LoraLoaderModelOnly" }).ToHashSet();
             return Task.FromResult((new ComfyServerInfo("1.0", "test", "test", []), new ComfyServerCapabilities
                 { Version = "1.0", NodeTypes = nodes, ModelChoices = ModelChoices }));
         }

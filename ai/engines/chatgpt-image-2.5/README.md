@@ -34,7 +34,7 @@ The panel's approximate estimate is derived from the connected node's **own pric
 
 Generate Image defaults to original canvas dimensions. MP options scale area uniformly, not aspect ratio. GPT receives explicit **Custom** width/height instead of `auto`, which selects dimensions based on the prompt and does not guarantee the source aspect ratio. The current official node requires dimensions divisible by 16, 480–3840 px edges, 655,360–8,294,400 pixels and a ratio from 1:3 to 3:1. Composa scales uniformly within these limits and reports the actual request dimensions; a wider whole-image canvas is refused before billing (use FLUX instead). Returned crops are fitted uniformly back to the exact editor coordinates, preserving odd canvas sizes. A result with materially incompatible proportions is rejected, never stretched to the mask; a billed API call is not refunded by this rejection.
 
-Each pack has an independent optional additional prompt in ComfyUI Settings. Existing custom text is inherited until explicitly changed for a pack. Seed and List/Batch execution are in Advanced; GPT's unused seed control is hidden. All generation windows use the joined Generate + 1/2/3 variant control.
+Each pack has an independent optional additional prompt in ComfyUI Settings. Existing custom text is inherited until explicitly changed for a pack. Set reference resolution and List/Batch execution in Settings → Generations. The Generate + 1/2/3 controls choose the number of variants.
 
 No automatic retries of paid generation are performed. Cancelling or undoing the document edit does not guarantee cancellation/refund of an already started cloud operation. Actual paid generation must be tested with a funded account; unit/UI tests and schema checks do not spend credits.
 

@@ -59,7 +59,7 @@ public class SmartObjectUiTests
         var asking = AiDialogs.Advanced(window, settings); Dispatcher.UIThread.RunJobs();
         var dialog = Assert.Single(window.OwnedWindows);
         var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
-        combos.Single(combo => combo.SelectedItem?.ToString() == "List · lower VRAM").SelectedIndex = 1;
+        combos.Single(combo => combo.SelectedItem?.ToString() == "Original size").SelectedItem = Composa.AI.AiDimensions.Label(2);
         Assert.DoesNotContain(combos, combo => combo.Items.Cast<string>().SequenceEqual(new[] { "1", "2", "3" }));
         Assert.True(Screenshots.Save(dialog, "ai-advanced-variants"));
         dialog.Close(false); Assert.False(await asking); Assert.Equal(1, settings.AiVariants); Assert.Equal(Composa.AI.AiVariantMode.List, settings.AiVariantMode);
@@ -79,11 +79,12 @@ public class SmartObjectUiTests
         prompt.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "AiAdvanced")
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
         var advanced = Assert.Single(prompt.OwnedWindows);
-        advanced.GetVisualDescendants().OfType<ComboBox>().Single(combo => combo.SelectedItem?.ToString() == "List · lower VRAM").SelectedIndex = 1;
+        advanced.GetVisualDescendants().OfType<ComboBox>().Single(combo => combo.SelectedItem?.ToString() == "Original size")
+            .SelectedItem = Composa.AI.AiDimensions.Label(2);
         advanced.Close(true); Dispatcher.UIThread.RunJobs();
         prompt.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiVariants2").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(2, (await asking)!.Variants);
         var profile = settings.OperationFor(null,Composa.AI.AiTaskKind.GenerativeFill);
-        Assert.Equal(1, profile.Variants); Assert.Equal(Composa.AI.AiVariantMode.Batch, profile.VariantMode); window.Close();
+        Assert.Equal(1, profile.Variants); Assert.Equal(2, profile.Megapixels); Assert.False(profile.OriginalSize); window.Close();
     }
 }

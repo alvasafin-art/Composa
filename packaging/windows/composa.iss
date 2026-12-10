@@ -14,7 +14,7 @@
 
 #define AppName "Composa"
 #define AppExe "composa.exe"
-#define AppUrl "https://github.com/dvdstelt/Composa"
+#define AppUrl "https://github.com/alvasafin-art/Composa"
 
 [Setup]
 ; The AppId identifies the installation to Windows across upgrades and uninstalls. Never change it,
@@ -23,7 +23,7 @@ AppId={{3D9BED7E-2C94-450E-A609-E183B1E42ACA}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Dennis van der Stelt
+AppPublisher=Composa Studio
 AppPublisherURL={#AppUrl}
 AppSupportURL={#AppUrl}/issues
 AppUpdatesURL={#AppUrl}/releases

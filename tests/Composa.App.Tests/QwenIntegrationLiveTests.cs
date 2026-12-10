@@ -25,6 +25,7 @@ public class QwenIntegrationLiveTests
         var cases = new[] { "indoor-sun", "indoor-diffuse", "outdoor-sun", "outdoor-overcast", "generate", "edit", "fill", "remove", "expand", "relight", "background", "fill-edge-wide", "edit-reference" };
         if (Environment.GetEnvironmentVariable("COMPOSA_QWEN_INTEGRATION_CASES") is { Length: > 0 } selected) cases = selected.Split(',');
         var engine = Environment.GetEnvironmentVariable("COMPOSA_TEST_ENGINE") ?? QwenImageWorkflow.EngineId;
+        var magicPrompt = Environment.GetEnvironmentVariable("COMPOSA_TEST_MAGIC_PROMPT") == "1";
         var metrics = new List<object>();
         foreach (var name in cases)
         {
@@ -73,7 +74,7 @@ public class QwenIntegrationLiveTests
                     _ => []
                 }, Task = task, Prompt = prompt, Scene = new() { Preset = task == AiTaskKind.Relight ? RelightPreset.GoldenHour : RelightPreset.MatchScene },
                 ReferenceImages = name == "edit-reference" ? [png] : [],
-                Settings = new() { Seed = 73, Width = width, Height = 576, Values = new() { ["imageOriginalSize"] = false } } };
+                Settings = new() { Seed = 73, Width = width, Height = 576, IdeogramMagicPrompt = magicPrompt, Values = new() { ["imageOriginalSize"] = false } } };
             if (name == "expand-selection") session.SelectRect(new(340, 225, 425, 446));
             else if (task == AiTaskKind.GenerativeExpand) request = request with { ExpansionBounds = new(-64, -32, 832, 608), ExpansionMinimumSide = 1024 };
             var folder = Path.Combine(outputRoot, name); Directory.CreateDirectory(folder);
