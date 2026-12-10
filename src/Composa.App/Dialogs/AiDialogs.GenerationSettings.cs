@@ -148,29 +148,23 @@ public static partial class AiDialogs
 
     private static Control MaskModePicker(string maskMode, Action<string> changed)
     {
-        var full = maskMode == NanoBanana.FullImage;
-        return Ui.Column(7,
-            Choice(NanoBanana.ContextCrop, "Context crop", "More detail in the selection. Resolution applies to the crop.", !full),
-            Choice(NanoBanana.FullImage, "Full image", "The model sees the entire scene. Resolution applies to the full frame.", full));
-
-        Border Choice(string value, string label, string description, bool selected)
+        var selected = maskMode == NanoBanana.FullImage ? NanoBanana.FullImage : NanoBanana.ContextCrop;
+        var help = GenerationHelp(Description(selected));
+        help.Margin = GenerationCapsulePadding;
+        help.MinHeight = 32;
+        var picker = Ui.Combo(new[] { NanoBanana.ContextCrop, NanoBanana.FullImage }, selected,
+            value => Locale.T(value == NanoBanana.FullImage ? "Full image" : "Context crop"), value =>
         {
-            var button = new RadioButton
-            {
-                GroupName = "NanoBananaMaskInput", IsChecked = selected, HorizontalAlignment = HorizontalAlignment.Stretch,
-                Content = Ui.Column(3, Ui.Label(Locale.T(label)), GenerationHelp(description)), Padding = new Thickness(8, 6),
-                HorizontalContentAlignment = HorizontalAlignment.Stretch
-            };
-            Avalonia.Automation.AutomationProperties.SetName(button, Locale.T(label));
-            var border = new Border
-            {
-                CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 2), Child = button
-            };
-            void Paint() => border.BorderBrush = button.IsChecked == true ? Palette.Accent : Palette.SettingsFieldLine;
-            Paint();
-            button.IsCheckedChanged += (_, _) => { Paint(); if (button.IsChecked == true) changed(value); };
-            return border;
-        }
+            help.Text = Locale.T(Description(value));
+            changed(value);
+        }, double.NaN);
+        StyleGenerationPicker(picker, "Mask input");
+        picker.HorizontalAlignment = HorizontalAlignment.Stretch;
+        return Ui.Column(6, picker, help);
+
+        static string Description(string value) => value == NanoBanana.FullImage
+            ? "Uses the full scene. Resolution applies to the whole image."
+            : "More detail in the selection. Resolution applies to the crop.";
     }
 
     private static Control GenerationLoras(AiTaskService service, EngineProfile engine, AiLoraSetting[] loras, bool enabled, Action<bool> changed)

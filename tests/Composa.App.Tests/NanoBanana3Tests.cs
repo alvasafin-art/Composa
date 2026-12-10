@@ -153,12 +153,21 @@ public class NanoBanana3Tests
             Assert.All(combos, item => Assert.Equal(Palette.Capsule, item.CornerRadius));
             Assert.Single(combos, item => item.Items.OfType<string>().Contains("8K")).SelectedItem = "8K";
             Assert.Single(combos, item => item.Items.OfType<string>().Contains("MEDIUM")).SelectedItem = "MEDIUM";
-            var fullImageLabel = Locale.T("Full image");
-            var fullImage = Assert.Single(dialog.GetVisualDescendants().OfType<RadioButton>(),
-                item => Avalonia.Automation.AutomationProperties.GetName(item) == fullImageLabel);
-            Assert.Equal(new Avalonia.CornerRadius(7), Assert.IsType<Border>(fullImage.Parent).CornerRadius);
-            fullImage.IsChecked = true;
-            Assert.True(Screenshots.Save(dialog, "nano-banana-3-mask-settings"));
+            var crop = Locale.T("Context crop");
+            var full = Locale.T("Full image");
+            var mask = Assert.Single(combos, item => Avalonia.Automation.AutomationProperties.GetName(item) == Locale.T("Mask input"));
+            Assert.Equal(new[] { crop, full }, mask.Items.OfType<string>());
+            Assert.Equal(crop, mask.SelectedItem);
+            var cropHint = Locale.T("More detail in the selection. Resolution applies to the crop.");
+            var fullHint = Locale.T("Uses the full scene. Resolution applies to the whole image.");
+            var hint = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(), item => item.Text == cropHint);
+            Assert.True(Screenshots.Save(dialog, "nano-banana-3-mask-context-crop"));
+            mask.SelectedItem = full;
+            Assert.Equal(fullHint, hint.Text);
+            Assert.True(Screenshots.Save(dialog, "nano-banana-3-mask-full-image"));
+            mask.SelectedItem = crop;
+            Assert.Equal(cropHint, hint.Text);
+            mask.SelectedItem = full;
             dialog.Close(true);
             Assert.True(await pending);
             var saved = window.Settings.OperationFor(Pack().Id, AiTaskKind.GenerativeFill, true);

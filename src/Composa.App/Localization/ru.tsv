@@ -3000,7 +3000,7 @@ Mask input	Подача маски
 Context crop	Фрагмент с контекстом
 Full image	Всё изображение
 More detail in the selection. Resolution applies to the crop.	Больше деталей в выделении. Разрешение применяется к фрагменту.
-The model sees the entire scene. Resolution applies to the full frame.	Модель видит всю сцену. Разрешение применяется ко всему кадру.
+Uses the full scene. Resolution applies to the whole image.	Модель видит всю сцену. Разрешение применяется ко всему кадру.
 Selection context	Контекст выделения
 Selection context padding	Отступ вокруг выделения
 Reset padding	Сбросить отступ
