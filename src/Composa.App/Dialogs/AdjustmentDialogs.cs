@@ -29,10 +29,11 @@ public static partial class AdjustmentDialogs
         timer.Tick += (_, _) => { timer.Stop(); changed(preview ? current : Identity(initial)); };
         void Update(Adjustment value) { current = value; if (!timer.IsEnabled) timer.Start(); }
 
+        Action? reset = null;
         var body = initial switch
         {
-            LevelsAdjustment levels => LevelsEditor(levels, histogram, Update, sample),
-            CurvesAdjustment curves => CurvesEditor(curves, histogram, Update),
+            LevelsAdjustment levels => LevelsEditor(levels, histogram, Update, sample, out reset),
+            CurvesAdjustment curves => CurvesEditor(curves, histogram, Update, out reset),
             HueSaturationAdjustment hue => HueEditor(owner, hue, Update, sample),
             // Reset puts a slider back to the value a new adjustment starts with, not to what the dialog opened with.
             ExposureAdjustment exposure => Sliders(
@@ -53,14 +54,16 @@ public static partial class AdjustmentDialogs
                 AdjustmentSlider("Distance", motion.Distance, MotionBlurAdjustment.MinDistance, 500, v => Update(motion = motion with { Distance = v }), reset: new MotionBlurAdjustment().Distance)),
             AddNoiseAdjustment noise => NoiseEditor(noise, Update),
             GradientMapAdjustment map => GradientMapEditor(owner, map, foreground, background, Update),
-            BlackAndWhiteAdjustment bw => BlackAndWhiteEditor(bw, Update),
+            BlackAndWhiteAdjustment bw => BlackAndWhiteEditor(bw, Update, out reset),
             ColorBalanceAdjustment balance => ColorBalanceEditor(balance, Update),
-            ChannelMixerAdjustment mixer => ChannelMixerEditor(mixer, Update),
+            ChannelMixerAdjustment mixer => ChannelMixerEditor(mixer, Update, out reset),
             ColorLookupAdjustment lookup => ColorLookupEditor(owner, lookup, Update),
             _ => Ui.Label(Locale.T("This adjustment has no settings."), Palette.Secondary)
         };
         try
         {
+            var resetTip = initial.Kind == AdjustmentKind.ChannelMixer ? "Reset output" : "Reset";
+            var resetIcon = reset == null ? null : PanelParameter.ResetButton("AdjustmentReset", resetTip, reset);
             if (showProperties != null)
             {
                 var original = PanelParameter.OriginalComparison("AdjustmentOriginal");
@@ -71,11 +74,18 @@ public static partial class AdjustmentDialogs
                     timer.Start();
                 };
                 changed(current);
-                return await showProperties(initial.DisplayName, body, original) ? current : null;
+                return await showProperties(initial.DisplayName, body, resetIcon == null ? original : Ui.Row(3, resetIcon, original))
+                    ? current : null;
             }
             var previewBox = Ui.Switch("Preview", true, v => { preview = v; timer.Stop(); timer.Start(); });
             body.MinWidth = FieldWidth;
-            var dialog = new DialogWindow(initial.DisplayName, Ui.Column(12, body, previewBox));
+            var content = Ui.Column(12, body, previewBox);
+            if (resetIcon != null)
+            {
+                resetIcon.HorizontalAlignment = HorizontalAlignment.Right;
+                content.Children.Insert(0, resetIcon);
+            }
+            var dialog = new DialogWindow(initial.DisplayName, content);
             dialog.Opened += (_, _) => changed(current);
             return await dialog.Ask(owner) ? current : null;
         }
@@ -131,12 +141,12 @@ public static partial class AdjustmentDialogs
         return Ui.Column(10, amount, Ui.Row(10, Ui.Label(Locale.T("Distribution"), Palette.Secondary), distribution), mono);
     }
 
-    private static Control CurvesEditor(CurvesAdjustment curves, Histogram? histogram, Action<Adjustment> update)
+    private static Control CurvesEditor(CurvesAdjustment curves, Histogram? histogram, Action<Adjustment> update, out Action reset)
     {
         var editor = new CurveEditor { Height = 232, Curves = curves, Histogram = histogram };
         editor.Changed += value => update(curves = value);
         var picker = Ui.Combo(Channels, "RGB", Locale.T, c => editor.Channel = Array.IndexOf(Channels, c), double.NaN);
-        var reset = Ui.TextButton("Reset", () => { editor.Curves = curves = new CurvesAdjustment(); update(curves); });
+        reset = () => { editor.Curves = curves = new CurvesAdjustment(); update(curves); };
         var input = AdjustmentSlider("Input", 0, 0, 255, v => editor.MoveSelected(v, null));
         var output = AdjustmentSlider("Output", 0, 0, 255, v => editor.MoveSelected(null, v));
         void RefreshPoint()
@@ -145,16 +155,13 @@ public static partial class AdjustmentDialogs
             if (editor.SelectedPoint is { } point) { input.Value = point.X; output.Value = point.Y; }
         }
         editor.SelectionChanged += RefreshPoint; editor.Changed += _ => RefreshPoint(); RefreshPoint();
-        var channel = PaintLayout.Columns("*,Auto", 8, PanelParameter.Labeled("Channel", picker), reset);
-        var hint = Ui.Label(Locale.T("Drag a point · arrows adjust (Shift: 10) · Ctrl-click or Delete removes it."), Palette.Secondary);
-        hint.TextWrapping = TextWrapping.Wrap;
-        return Ui.Column(8, channel, editor, input, output, hint);
+        return Ui.Column(8, PanelParameter.Labeled("Channel", picker), editor, input, output);
     }
 
     private static readonly string[] ColorFamilies = ["Reds", "Yellows", "Greens", "Cyans", "Blues", "Magentas"];
 
     /// <summary>Each slider says how bright that family of colors becomes, as Photoshop's do; the tint colors the gray.</summary>
-    private static Control BlackAndWhiteEditor(BlackAndWhiteAdjustment bw, Action<Adjustment> update)
+    private static Control BlackAndWhiteEditor(BlackAndWhiteAdjustment bw, Action<Adjustment> update, out Action reset)
     {
         var defaults = new BlackAndWhiteAdjustment();
         var weights = new StackPanel { Spacing = 8 };
@@ -177,12 +184,12 @@ public static partial class AdjustmentDialogs
         tintRows.Children.Add(tintSaturation);
         var tint = Ui.Switch("Tint", bw.Tint, v => { tintRows.IsVisible = v; update(bw = bw with { Tint = v }); });
         Locale.Tip(tint, "Color the result while keeping its tones, for a sepia or a cyanotype");
-        var reset = Ui.TextButton("Reset", () =>
+        reset = () =>
         {
             update(bw = new BlackAndWhiteAdjustment { Tint = bw.Tint, TintHue = bw.TintHue, TintSaturation = bw.TintSaturation });
             for (var i = 0; i < ColorFamilies.Length; i++) ((Controls.SliderField)weights.Children[i]).Value = bw.Weights[i];
-        });
-        return Ui.Column(10, weights, Ui.Row(12, tint, reset), tintRows);
+        };
+        return Ui.Column(10, weights, tint, tintRows);
     }
 
     private static readonly string[] BalanceRanges = ["Shadows", "Midtones", "Highlights"];

@@ -20,6 +20,7 @@ public sealed class DockSection(string title, Control content, DockPanelState st
     internal bool IsEditing { get; set; }
     internal string? ContextTitle { get; set; }
     internal Control? ContextActions { get; set; }
+    internal Control? TitleDetail { get; init; }
     internal Control? Frame { get; set; }
 }
 

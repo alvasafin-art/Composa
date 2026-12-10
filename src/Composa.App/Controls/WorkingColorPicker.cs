@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -97,7 +99,8 @@ public sealed class WorkingColorPicker : StackPanel
             };
             var button = new Button
             {
-                Classes = { "flat" }, Name = "ColorPaletteSwatch", Content = chip, Margin = new Thickness(1),
+                Classes = { "flat" }, Name = "ColorPaletteSwatch", Content = chip,
+                Margin = new Thickness(0, 0, index < preset.ColorCount - 1 ? 2 : 0, 2),
                 MinWidth = 0, MinHeight = 0, Height = 21, Padding = default,
                 HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalContentAlignment = VerticalAlignment.Stretch
@@ -110,7 +113,36 @@ public sealed class WorkingColorPicker : StackPanel
         return new Expander
         {
             Header = Locale.T("Palette"), Name = "ColorPalette", Content = grid,
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Template = new FuncControlTemplate<Expander>((section, _) =>
+            {
+                var label = Ui.Label((string)section.Header!, size: 12, weight: FontWeight.SemiBold);
+                label.Name = "ColorPaletteHeading";
+                label.VerticalAlignment = VerticalAlignment.Center;
+                var arrow = new ContentControl { VerticalContentAlignment = VerticalAlignment.Center };
+                var toggle = new Button
+                {
+                    Name = "ColorPaletteToggle", Classes = { "flat" }, Height = 28, MinHeight = 0, Padding = default,
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    VerticalContentAlignment = VerticalAlignment.Center, Content = PaintLayout.Columns("*,Auto", 8, label, arrow)
+                };
+                toggle.Click += (_, _) => section.IsExpanded = !section.IsExpanded;
+                var swatches = new ContentPresenter
+                {
+                    Content = section.Content, Margin = new Thickness(0, 2, 0, 0),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch
+                };
+                void Sync()
+                {
+                    swatches.IsVisible = section.IsExpanded;
+                    arrow.Content = Icons.Create(section.IsExpanded ? Icons.ChevronUp : Icons.ChevronDown, 14, Palette.Secondary);
+                    Avalonia.Automation.AutomationProperties.SetName(toggle,
+                        $"{Locale.T(section.IsExpanded ? "Collapse" : "Expand")} {section.Header}");
+                }
+                section.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) Sync(); };
+                Sync();
+                return Ui.Column(0, toggle, swatches);
+            })
         };
     }
 

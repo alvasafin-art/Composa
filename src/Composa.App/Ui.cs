@@ -46,7 +46,11 @@ public static class Ui
 
     public static Button TextButton(string text, Action click, bool accent = false, bool translate = true)
     {
-        var button = new Button { Content = translate ? Locale.T(text) : text, MinWidth = 72, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var button = new Button
+        {
+            Content = translate ? Locale.T(text) : text, MinWidth = 72,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+        };
         if (accent) button.Classes.Add("accent");
         button.Click += (_, _) => click();
         return button;

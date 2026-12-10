@@ -13,7 +13,7 @@ public static partial class AdjustmentDialogs
 {
     private enum LevelSample { Black, Gray, White }
 
-    private static Control LevelsEditor(LevelsAdjustment levels, Histogram? histogram, Action<Adjustment> update, AdjustmentSample? sample)
+    private static Control LevelsEditor(LevelsAdjustment levels, Histogram? histogram, Action<Adjustment> update, AdjustmentSample? sample, out Action reset)
     {
         var channel = 0;
         bool syncing = false;
@@ -139,19 +139,19 @@ public static partial class AdjustmentDialogs
             Refresh();
         }
 
-        var reset = Capsule("Reset", () =>
+        reset = () =>
         {
             SelectSample(null);
             update(levels = new LevelsAdjustment());
             channelPicker.SelectedIndex = 0;
             Refresh();
-        });
+        };
         var auto = Ui.Column(6, Heading("Auto"), PaintLayout.Columns("*,*", 6,
             Capsule("Contrast", () => Automatic(LevelsAuto.Contrast)), Capsule("Color", () => Automatic(LevelsAuto.Color))),
             Capsule("Color + neutral midtones", () => Automatic(LevelsAuto.Neutral)));
         auto.IsEnabled = histogram != null;
         var rows = Ui.Column(14,
-            PaintLayout.Columns("*,Auto", 8, Ui.Row(6, PaintLayout.Caption(Locale.T("Channel")), channelPicker), reset),
+            Ui.Row(6, PaintLayout.Caption(Locale.T("Channel")), channelPicker),
             Ui.Column(3, graph, input, PaintLayout.Columns("*,*,*", 7, Field("Input black", black), Field("Gamma", gamma), Field("Input white", white))),
             Ui.Column(3, gradient, output, PaintLayout.Columns("*,*", 8, Field("Output black", lower, 15), Field("Output white", upper, 15))),
             Ui.Column(6, Heading("Sample"), Ui.Segments(sampleButtons.Select(item => (Button)item.Button).ToArray()), hint), auto);

@@ -466,8 +466,6 @@ internal static class CameraRawDialog
                 Update(current with { Curve = current.Curve with { Rgb = Points(0), Red = Points(1), Green = Points(2), Blue = Points(3) } });
             };
             var channelPicker = Ui.Combo(channels, "RGB", Locale.T, c => curveEditor.Channel = Array.IndexOf(channels, c), 100);
-            var resetCurve = Ui.TextButton("Reset", () => { Update(current with { Curve = new CameraRawCurve() }); curveEditor.Curves = ToEditor(current.Curve); });
-            resetCurve.MinWidth = 0;
             Group(CameraRawGroup.Curve, "Curve", Groups(
                 Section("Parametric",
                     Slider("Highlights", s => s.Curve.Highlights, -100, 100, (s, v) => s with { Curve = s.Curve with { Highlights = v } }),
@@ -476,7 +474,7 @@ internal static class CameraRawDialog
                     Slider("Shadows", s => s.Curve.Shadows, -100, 100, (s, v) => s with { Curve = s.Curve with { Shadows = v } }),
                     Slider("Refine Saturation", s => s.Curve.RefineSaturation, -100, 100, (s, v) => s with { Curve = s.Curve with { RefineSaturation = v } }, tip: "How much the curve also changes saturation")),
                 Section("Point Curve",
-                    FieldWithAction("Channel", channelPicker, resetCurve),
+                    PanelParameter.Labeled("Channel", channelPicker),
                     curveEditor)));
 
             // Color Mixer: one tab of eight families at a time.

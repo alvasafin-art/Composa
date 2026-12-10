@@ -1,6 +1,7 @@
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -36,6 +37,12 @@ public sealed class StudioPropertiesRegressionTests
             var rows = Assert.IsType<StackPanel>(actions.Parent);
             Assert.Same(actions, rows.Children[^1]);
             Assert.Contains(actions.Children.OfType<Button>(), button => Equals(button.Content, Locale.T("Apply")));
+            foreach (var button in actions.Children.OfType<Button>())
+            {
+                Assert.Equal(Avalonia.Layout.VerticalAlignment.Center, button.VerticalContentAlignment);
+                var text = button.GetVisualDescendants().OfType<ContentPresenter>().Single();
+                Assert.Equal(Avalonia.Layout.VerticalAlignment.Center, text.VerticalContentAlignment);
+            }
             PropertiesTest.Press(panel, "Cancel");
             await pending.WaitAsync(TimeSpan.FromSeconds(10), token);
             Assert.Equal(history, session.History.CurrentId);
@@ -82,6 +89,12 @@ public sealed class StudioPropertiesRegressionTests
             var footer = panel.GetVisualDescendants().OfType<StackPanel>().Single(row => row.Name == "PropertiesEditorActions");
             var rows = Assert.IsType<StackPanel>(footer.Parent);
             Assert.InRange(footer.Bounds.Top - rows.Children[0].Bounds.Bottom, 0, 12);
+            var reset = window.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "AdjustmentReset");
+            Assert.Contains(reset.GetVisualAncestors().OfType<Grid>(), grid => grid.Name == "DockTabStrip");
+            Assert.IsAssignableFrom<Control>(reset.Content);
+            if (kind == AdjustmentKind.Curves)
+                Assert.DoesNotContain(panel.GetVisualDescendants().OfType<TextBlock>(), label =>
+                    label.Text == Locale.T("Drag a point · arrows adjust (Shift: 10) · Ctrl-click or Delete removes it."));
             Assert.True(Screenshots.Save(window, screenshot));
             PropertiesTest.Press(panel, "Cancel");
             await edit;
@@ -106,7 +119,8 @@ public sealed class StudioPropertiesRegressionTests
             PropertiesTest.Press(panel, "Cancel");
             await pending;
 
-            var light = window.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false)!;
+            var light = window.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false, newLight: true)!;
+            Assert.True(light.DirectionalLight);
             const int w = 64, h = 48;
             var depth = Enumerable.Range(0, w * h).Select(index => 1f + (index % w) / (float)w).ToArray();
             var normals = Enumerable.Range(0, w * h * 3).Select(index => index % 3 == 2 ? -1f : 0f).ToArray();
@@ -126,10 +140,14 @@ public sealed class StudioPropertiesRegressionTests
             panel = PropertiesTest.Open(window);
             Assert.Empty(window.OwnedWindows);
             var picker = panel.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
-            picker.GetVisualDescendants().OfType<Expander>().Single(control => control.Name == "ColorPalette").IsExpanded = true;
+            Click(window, "ColorPaletteToggle");
             Dispatcher.UIThread.RunJobs();
             var swatches = picker.GetVisualDescendants().OfType<Button>().Where(button => button.Name == "ColorPaletteSwatch").ToArray();
             Assert.NotEmpty(swatches);
+            var paletteHeading = picker.GetVisualDescendants().OfType<TextBlock>().Single(label => label.Name == "ColorPaletteHeading");
+            var spectrum = picker.GetVisualDescendants().OfType<Control>().Single(control => control.Name == "ColorSquare");
+            Assert.Equal(spectrum.TranslatePoint(default, window)!.Value.X, paletteHeading.TranslatePoint(default, window)!.Value.X, 1);
+            Assert.Equal(spectrum.TranslatePoint(default, window)!.Value.X, swatches[0].TranslatePoint(default, window)!.Value.X, 1);
             swatches.First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.True(Screenshots.Save(window, "i7-scene-light-palette"));
             PropertiesTest.Press(panel, "Cancel");
@@ -160,12 +178,14 @@ public sealed class StudioPropertiesRegressionTests
             var section = dock.Section("AI Generation");
             dock.SetVisible(section, true);
             dock.Activate(section);
-            await Until(() => section.Content.GetVisualDescendants().OfType<StackPanel>()
+            var header = Assert.IsType<DockGroup>(section.Frame).Header;
+            await Until(() => header.GetVisualDescendants().OfType<StackPanel>()
                 .Any(row => row.Name == "AiCreditEstimate" && row.IsEffectivelyVisible));
             var controls = section.Content.GetVisualDescendants().ToArray();
-            var badge = controls.OfType<StackPanel>().Single(row => row.Name == "AiCreditEstimate");
+            var badge = header.GetVisualDescendants().OfType<StackPanel>().Single(row => row.Name == "AiCreditEstimate");
             Assert.Equal("≈15526 RUB", badge.Children.OfType<TextBlock>().Single().Text);
             Assert.Contains("15525", Assert.IsType<string>(ToolTip.GetTip(badge)));
+            Assert.True(badge.Children[0].IsEffectivelyVisible);
             var model = controls.OfType<ComboBox>().Single(combo => combo.Name == "AiModelPicker");
             var run = controls.OfType<Button>().Single(button => button.Name == "AiRun");
             window.UpdateLayout();

@@ -16,6 +16,8 @@ internal sealed class DockGroup : UserControl
     private readonly Border body = new();
     private readonly Border standaloneActions = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Border tabbedActions = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border titleDetail = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel? strip;
     private readonly Grid contextRow = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"),
         Margin = new Thickness(12, 0, 12, 0), MinHeight = 30 };
     private readonly TextBlock contextLabel = Ui.Label("", size: 13, weight: FontWeight.SemiBold);
@@ -52,7 +54,7 @@ internal sealed class DockGroup : UserControl
             Display(Active);
             return;
         }
-        var strip = new StackPanel
+        strip = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center
         };
@@ -132,6 +134,16 @@ internal sealed class DockGroup : UserControl
             AutomationProperties.SetName(tab, Locale.T(caption));
             Locale.Tip(tab, caption);
         }
+        if (strip != null)
+        {
+            strip.Children.Remove(titleDetail);
+            titleDetail.Child = null;
+            if (!Collapsed && section.TitleDetail is { } detail)
+            {
+                titleDetail.Child = detail;
+                strip.Children.Insert(strip.Children.IndexOf(tabs[section]) + 1, titleDetail);
+            }
+        }
         UpdateHeading();
     }
 
@@ -163,6 +175,7 @@ internal sealed class DockGroup : UserControl
         body.Child = null;
         standaloneActions.Child = null;
         tabbedActions.Child = null;
+        titleDetail.Child = null;
     }
 
     private void Navigate(DockSection section, KeyEventArgs e)
