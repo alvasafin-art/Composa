@@ -599,8 +599,20 @@ public sealed partial class MainWindow
 #endif
         if (session == null) return;
         ClearStaleLayoutProposal();
-        if (session.ActiveLayerIdOrNull() != optionsLayer || InspectorShapeKind(session.ActiveLayer?.Shape) != optionsShapeKind || (session.WarpEdit != null) != optionsHaveWarp || session.IsEditingText != optionsEditingText || session.IsEditingMask != optionsEditingMask || LayoutInspectorFor(session) != optionsLayoutInspector) RebuildOptions();
+        var rebuild = session.ActiveLayerIdOrNull() != optionsLayer || InspectorShapeKind(session.ActiveLayer?.Shape) != optionsShapeKind || (session.WarpEdit != null) != optionsHaveWarp || session.IsEditingText != optionsEditingText || session.IsEditingMask != optionsEditingMask || LayoutInspectorFor(session) != optionsLayoutInspector;
+#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Options decision", part);
+        var optionsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+        // A plain Move press already owns canvas focus. Coalesce layout with the
+        // layers-panel selection update and the next frame, rather than arranging
+        // the whole window midway through the selection notification. Move deltas
+        // are measured in stable window coordinates by DragTransform.
+        if (rebuild) RebuildOptions(updateLayout: !canvas.SelectingMoveTarget);
         else refreshOptions?.Invoke();
+#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted(rebuild ? "Options rebuild" : "Options refresh", optionsStarted);
+#endif
         optionsLayer = session.ActiveLayerIdOrNull();
 #if CANVAS_PERFORMANCE
         Stage("options");
