@@ -42,6 +42,7 @@ public class CanvasSchedulerPerformance
     public async Task Replay()
     {
         if (Environment.GetEnvironmentVariable("COMPOSA_SCHEDULER_PERF") is not { } output) return;
+        using var clock = new CanvasPerformanceClock();
         Settings.Persist = false; Locale.Language = "en"; GpuAcceleration.Configure(filters: false, editor: false);
         var window = new MainWindow { Width = 1440, Height = 900 }; window.Show(); Pump();
         var rows = new List<object>();
@@ -51,6 +52,8 @@ public class CanvasSchedulerPerformance
             foreach (var name in new[] { "card", "banner", "photo" })
             {
                 var s = new EditorSession(ProjectFile.Load(Path.Combine(Environment.GetEnvironmentVariable("COMPOSA_SCHEDULER_FIXTURES")!, name + ".cmps")));
+                var jobs = 0; var hook = typeof(CanvasView).GetProperty("BeforeFrameRender", BindingFlags.Instance | BindingFlags.NonPublic);
+                hook?.SetValue(window.Canvas, (Action)(() => Interlocked.Increment(ref jobs))); CanvasPerformanceTrace.Reset();
                 var pulseGaps = new List<double>(); var previousPulse = Stopwatch.GetTimestamp();
                 pulse = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(4) };
                 pulse.Tick += (_, _) => { var now = Stopwatch.GetTimestamp(); pulseGaps.Add(Stopwatch.GetElapsedTime(previousPulse, now).TotalMilliseconds); previousPulse = now; };
@@ -58,7 +61,8 @@ public class CanvasSchedulerPerformance
                 var openedAt = Stopwatch.GetTimestamp(); window.AddSession(s); window.Canvas.Fit(); var openInputMs = Stopwatch.GetElapsedTime(openedAt).TotalMilliseconds;
                 var firstUi = Stopwatch.GetTimestamp(); Pump(); var firstUiMs = Stopwatch.GetElapsedTime(firstUi).TotalMilliseconds;
                 var firstCurrentMs = await Settle(window.Canvas, openedAt);
-                rows.Add(new { name, mode = "first", inputMs = openInputMs, uiMs = Math.Max(firstUiMs, settlePumpMs), currentMs = firstCurrentMs, hash = Hash(window.Canvas) });
+                rows.Add(new { name, mode = "first", inputMs = openInputMs, uiMs = Math.Max(firstUiMs, settlePumpMs), currentMs = firstCurrentMs, jobs, trace = CanvasPerformanceTrace.Snapshot(), hash = Hash(window.Canvas) });
+                hook?.SetValue(window.Canvas, null);
                 await Task.Delay(10);
                 var layer = s.ActiveLayer ?? s.Document.AllLayers().Last(); s.SelectLayer(layer.Id);
                 for (var i = 0; i < 12; i++)

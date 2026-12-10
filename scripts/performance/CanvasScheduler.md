@@ -1,90 +1,116 @@
 # Canvas CPU frame scheduler
 
-The normal CanvasView path captures a structural EditorSession snapshot and renders
-on a worker. It runs in headless too. The open tab owns committed source planes;
-snapshots borrow them and keep them alive without pixel copies or disposing shared
-history. Each job owns its new output. Partial jobs lease an immutable baseline
-through ViewportImage. Published images and compositor draw operations retain that
-owner; a synchronous special path creates a writable copy before changing a front.
-Rejected/failed/cancelled outputs are disposed. Old source planes are released when
-the snapshot job and existing readers finish.
+The normal CanvasView captures an immutable structural EditorSession snapshot on
+UI, then composes CPU pixels on one worker. This is also the headless path; tests
+never substitute a synchronous compositor. Committed/history planes are borrowed,
+never copied or disposed by the snapshot. TransformEdit placement records can be
+captured during a live transform; channel/floating previews and enclosing scripted
+transactions remain excluded because their planes are mutable.
 
-There is one active job. Latest version/view/damage live in CanvasView; one coalesced
-UI preparation callback captures them when the worker becomes idle. There is no list
-of pending snapshots, tasks, or full-frame pixel buffers. Damage is acknowledged only
-by the exact latest version. A changed sampling grid conservatively invalidates all
-pending damage. Same-view edits may publish coherent monotonic prefixes so continuous
-input cannot cancel every frame forever. They remain pending until the latest exact
-pixels are drawn. Session/document replacement (including Undo/Redo), presentation
-mode, dimensions/profile, view changes and detach reject incompatible completions.
-The draw operation also checks its document epoch. The old compatible presentation
-can follow navigation until the new precise frame arrives.
+One job is active. Pending state is the latest document/view plus a bounded damage
+journal, rather than a queue of snapshots. Versions, document identity, view stamp,
+epoch, cancellation and close are checked before publication. Same-view input can
+publish coherent monotonic prefixes, and the next latest job starts before painting
+the prefix. Acknowledgement removes only damage covered by that snapshot. Undo,
+tab/close and incompatible views reject the old timeline. Errors report once per
+request; a changed request can retry.
 
-Work starts between input and the compositor frame through a coalesced dispatcher
-callback, rather than only after Render misses its deadline. Finish publishes on UI
-and invalidates outside Render. FramePending includes actual compositor draw receipt,
-not just completion of Task.Run or assignment of a bitmap. Frame age uses the source
-invalidation timestamp. The performance driver separately measures whole input to
-current drawn pixels, including input work before that invalidation.
+## Locality and ownership
 
-Cancellation is cooperative at viewport entry, between layers/bands and at output
-completion; native effect calls already running can finish before cancellation is
-observed. Close never waits for a worker on the UI thread and never disposes its
-borrowed source pixels. An obsolete error cannot publish or open a problem prompt.
-A current error is reported once; changing the request can retry.
+At most sixteen damage rectangles stay separate. Overlapping rectangles merge;
+excess fragmentation falls back to their bounds. Sixty-four pending journal entries
+and sixty-four publication records bound metadata. Overflow conservatively refreshes
+a full frame. Regions outside the cache can be acknowledged without composition.
 
-## Synchronous and existing specialized paths
+Three leased RGB8 display buffers bound viewport storage, including workers and
+readers. A released buffer is repaired only where publications since its generation
+changed pixels, excluding the regions this job overwrites. Missing history, epoch,
+profile or grid changes fall back to a full baseline repair. No borrowed front is
+mutated. Large buffer allocation and repairs run on the worker. When all buffers
+have readers, only the latest request waits; a deferred presentation refresh can
+retire an old native scene without another allocation or UI composition.
 
-- Open transactions: live brush/selection, transform/floating pixels, paths/gradients
-  and filter previews. Their in-place planes can be replaced/disposed by the editor;
-  the existing fast previews remain until the separately planned dynamic-edit stage.
-- Text edit, font sample, mockup viewport, finishing stroke effect patch and WarpEdit:
-  these have additional owned mutable preview lifetimes. Committed results use the
-  common scheduler; interactive Warp/dynamic work is a separate later stage.
-- At most 1 MP native plain single-layer RGB8, identity mapping and matching source,
-  document and display profile, without masks/effects/clipping/overrides: raw copy.
-- Existing direct GPU/navigation presentations render on their existing compositor
-  path. A precise CPU frame is prepared when navigation finishes. A covered cached
-  pan needs no new composition. Exposed common CPU views use the worker.
-- Selection outlines, tool overlays, input/hit testing and inspector/layout work are
-  outside CPU layer composition and remain on their existing UI paths.
+ViewportImage has managed reader references and a native SKImage raster release
+lease. A recorded Skia picture/GPU operation can outlive its managed draw operation;
+its pixels return to the pool only after that native reader releases them. The
+native callback context does not retain the SKImage wrapper. Close retires free
+buffers immediately; occupied buffers release after their readers finish.
 
-## Reproducing comparisons
+RenderViewportRegion retains the full frame's band partition and raster coordinates.
+It clips raster work and source sampling bounds to the damage plus adjustment halo,
+then copies exactly the requested rows. Fractional/transformed views keep their
+original coordinate phase. Only proven integral plain raster cases crop band origins.
+Native integral pans can copy the unchanged overlap and compose exposed strips.
+Other pans use full composition, and movement inside the cached border needs none.
+Channel inspection and SceneCamera use full frames when damaged.
 
-Build Release with local SDK, -m:1, offline restore, and -t:Rebuild after a product
-source change. Preserve separate baseline/candidate output trees. Copy only the
-identical test driver DLL/PDB into the idle baseline tree; never replace its product
-Core/App DLLs. Use deep output paths so existing screenshot output stays in workspace.
-Normal builds have exactly the same scheduling route; CanvasPerformance only enables
-optional tracing and the performance driver.
+Cold RGB16 pyramid reduction uses RGBA vector lanes with the original left-associated
+sum and clamp semantics. RGB8 stays unchanged; unsupported hardware and degenerate
+sizes use the scalar fallback. Precision tests include NaNs, infinities, signed zero,
+padding, odd dimensions and parallel rows.
 
-Compare-CanvasScheduler.ps1 takes -Dotnet, -Before/-After Composa.App.Tests.dll,
--Fixtures audit-data/fixtures and -Output outside git, default four alternating
-A/B and B/A pairs. It observes local /queue counts ONLY, Python CPU deltas and NVIDIA
-GPU utilization before and throughout each run. Default discovered queue ports are
-8000 and8192. No workflow data is stored and no ComfyUI service/job is modified.
-Unknown queues/counters, queued/running work, GPU >10% or Python CPU >0.25 cores
-contaminate the whole pair, which is retained in raw logs and excluded/repeated.
-No build or heavy test may overlap benchmark runs. A hold file in the output folder
-pauses the runner at a safe boundary; a partially paused pair is discarded.
+## Presentation and specialized paths
 
-The driver measures first canvas frame, ordinary committed opacity edits, fast edit
-bursts, Undo/Redo and zoom on card/banner/photo. ProjectFile.Load is outside first-frame
-measurement. It records input, UI-pump pause, current drawn pixels, burst gaps/tail,
-logical viewport pixel hashes and displayed frame ages. Ignore unused bitmap padding.
-Compare final hashes in every case/mode/index/factor, not only queued-request timings.
-Screenshot tests pump real workers and publication before checking settled pixels;
-they never switch the runtime to a synchronous headless renderer.
+FramePending reflects actual compositor drawing, not task completion. Displayed frame
+age is observed now minus the source invalidation timestamp. The live stroke tile
+surface also reports an actual compositor receipt, with epoch/view/generation checks.
+It starts only on a current coherent front and keeps a continuous invalidation chain;
+its receipt does not acknowledge or discard the backing cache's accumulated damage.
 
-Use -SkipActivityMonitoring only after the user has confirmed the competing workload
-has stopped. This disables queue/CPU/GPU polling and waiting, and records that reason.
-The final foundation-stage1 series used it following that explicit confirmation.
-Summarize-CanvasScheduler.ps1 -Results <output> excludes contaminated pairs, requires
-matching scenarios and exact logical viewport hashes, then writes summary.json/txt.
-The driver also includes a cold-effects refresh after inspector geometry is warm.
-Its 4ms UI dispatcher pulse covers input, waiting and publication (not only the first
-pump); per-request uiMs includes the largest settle/publication pump too. Frame age
-is observed age of the actual last presented snapshot during input. Coalesced frame
-version observations are not an FPS counter. First-frame timing includes AddSession
-and Fit but excludes file decode. The final report retains both UI and total latency,
-including cases that became slower.
+Special synchronous paths remain for live brush/selection, floating pixels, channel
+transforms, paths/gradients, text/font samples, filter patches, mockup and Warp edits.
+They have owned mutable sources; their existing local previews remain. Ordinary
+committed results and non-channel placement transforms use the worker. Native plain
+single RGB8 identity copies up to 1 MP with matching profiles keep the cheap copy
+path. Existing direct GPU navigation, overlays, outlines and hit testing retain their
+specialized paths. Wheel/scrub rescaling remains immediate; discrete zoom prepares
+exact pixels without first repainting the old front unnecessarily.
+
+Tiny warm placement changes keep a bounded local path in the scheduler: at most
+16,384 damaged pixels, one sixteenth of the backing grid, an 8 MiB display buffer
+and eight visible raster/group nodes. It requires the native viewport, simple
+pass-through groups, ordinary linked masks, no filters/Warp/custom blend/projective
+geometry, and no source reduction below 0.5. Existing style images are pinned in the
+immutable snapshot; a cold style falls back to the worker before rendering. This
+path uses the same leased buffers, sparse repairs and exact sampling grid, so it
+does not clone a full front on each move. Heavy and unsupported changes stay async.
+
+## Reproducible checks and measurements
+
+Use the local SDK, cached NuGet packages, Release and -m:1. Rebuild product changes
+with `dotnet build -t:Rebuild`; never overwrite assemblies currently in use. Keep
+baseline and after product binaries in separate folders. Copy only the identical
+Composa.App.Tests DLL/PDB driver into the saved builds while they are idle.
+
+CanvasFrameSchedulerTests, CanvasFrameBufferTests, CanvasFrameSnapshotTests,
+CanvasLocalDamageTests and CanvasPyramidPrecisionTests cover ownership, bounded
+backpressure, continuous input, overflow, cancellation, close, tabs, native and
+fractional sampling, effects, masks, blending, transforms and history. Normal Release
+without CANVAS_PERFORMANCE exercises the same scheduler. Screenshot helpers pump
+workers/publication and fail with version diagnostics rather than disabling async.
+
+CANVAS_PERFORMANCE adds opt-in drivers. CanvasSchedulerPerformance uses
+COMPOSA_SCHEDULER_PERF and COMPOSA_SCHEDULER_FIXTURES. CanvasLocalityPerformance uses
+COMPOSA_LOCALITY_PERF and the same fixtures. It replays local/scattered committed
+changes, active moves, pans and Undo/Redo. Clone counts for the older scheduler are
+inferred from its worker baseline; new copy/render counters count actual requested
+pixels. Timings measure input through current drawn pixels, UI pumps/pulses and
+observed frame age. Hash only logical rows, excluding unused bitmap padding.
+The shared Windows driver requests 1 ms timer resolution so 1/3/8 ms input/poll
+intervals are meaningful, and restores it afterward. Record actual gaps and compare
+all versions with this identical driver; do not mix older coarse-clock samples.
+
+Compare-CanvasScheduler.ps1 takes -Dotnet, -Before/-After test DLLs, -Fixtures,
+-Output outside git and -Pairs (default four), alternating A/B and B/A. For local
+replays add -TestClass CanvasLocalityPerformance -OutputVariable COMPOSA_LOCALITY_PERF.
+Summarize-CanvasScheduler.ps1 and Summarize-CanvasLocality.ps1 require matching cases
+and exact hashes before writing summary.json/txt. First-frame timing includes
+AddSession/Fit but excludes decoding. Pulse gaps cover input, waiting and publication;
+version observations are not an FPS counter. Keep both UI and total latency.
+
+No builds or heavy tests overlap measurements. Default monitoring reads local /queue
+counts, Python CPU deltas and GPU utilization only. Unknown or active workloads
+invalidate an entire pair, which remains in raw logs and is repeated. No workflow or
+service is modified. Use -SkipActivityMonitoring after the user confirms the competing
+workload stopped; it logs that reason and performs no polling/waiting. This is the
+setting requested for the foundation stage 2 comparisons.

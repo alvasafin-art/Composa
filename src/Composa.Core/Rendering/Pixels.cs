@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using Composa.Model;
 using SkiaSharp;
 using Composa.ColorManagement;
@@ -404,6 +405,11 @@ public static partial class Pixels
         }
         if (info.ColorType == SKColorType.RgbaF32)
         {
+            if (Vector128.IsHardwareAccelerated && info.Width > 1 && info.Height > 1)
+            {
+                RunRows(y => HalveFloatRow(source.GetPixels(), source.RowBytes, half.GetPixels(), half.RowBytes, area, y));
+                return;
+            }
             var input = new PixelBuffer(source); var output = new PixelBuffer(half);
             int highLastX = info.Width - 1, highLastY = info.Height - 1;
             RunRows(y =>
@@ -454,5 +460,26 @@ public static partial class Pixels
         var even = ((a & lanes) + (b & lanes) + (c & lanes) + (d & lanes) + round) >> 2;
         var odd = (((a >> 8) & lanes) + ((b >> 8) & lanes) + ((c >> 8) & lanes) + ((d >> 8) & lanes) + round) >> 2;
         return (even & lanes) | ((odd & lanes) << 8);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static unsafe void HalveFloatRow(nint source, int sourceStride, nint destination, int destinationStride, SKRectI area, int y)
+    {
+        var top = (float*)((byte*)source + (long)y * 2 * sourceStride) + area.Left * 8;
+        var bottom = (float*)((byte*)source + ((long)y * 2 + 1) * sourceStride) + area.Left * 8;
+        var output = (float*)((byte*)destination + (long)y * destinationStride) + area.Left * 4;
+        var quarter = Vector128.Create(.25f);
+        for (var x = area.Left; x < area.Right; x++, top += 8, bottom += 8, output += 4)
+        {
+            // Keep the original left-associative sum and clamp semantics, including
+            // NaNs and signed zero. Min/Max intrinsics have different NaN behavior.
+            var value = ((Vector128.Load(top) + Vector128.Load(top + 4)) + Vector128.Load(bottom)) + Vector128.Load(bottom + 4);
+            value *= quarter;
+            var alpha = Math.Clamp(value.GetElement(3), 0, 1);
+            var upper = Vector128.Create(alpha, alpha, alpha, 1f);
+            value = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128<float>.Zero), Vector128<float>.Zero, value);
+            value = Vector128.ConditionalSelect(Vector128.GreaterThan(value, upper), upper, value);
+            value.Store(output);
+        }
     }
 }

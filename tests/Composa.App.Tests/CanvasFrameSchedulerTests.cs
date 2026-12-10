@@ -220,4 +220,138 @@ public class CanvasFrameSchedulerTests
         }
         finally { gate.Set(); window.Canvas.BeforeFrameRender = null; window.Close(); Pump(); }
     }
+    [AvaloniaFact]
+    public async Task Local_updates_reuse_only_released_buffers_and_wait_when_all_three_have_readers()
+    {
+        Settings.Persist = false; GpuAcceleration.Configure(filters: false, editor: false);
+        var window = new MainWindow { Width = 900, Height = 700 }; window.Show();
+        var s = Scene(SKColors.Coral); window.AddSession(s);
+        var held = new List<(object Image, SKBitmap Pixels, byte[] Bytes)>();
+        void Hold()
+        {
+            var image = typeof(CanvasView).GetField("viewportImage", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window.Canvas)!;
+            image.GetType().GetMethod("Retain")!.Invoke(image, null);
+            var pixels = (SKBitmap)Cache.GetValue(window.Canvas)!; held.Add((image, pixels, pixels.Bytes));
+        }
+        void ReleaseFirst()
+        { var h = held[0]; held.RemoveAt(0); h.Image.GetType().GetMethod("Release")!.Invoke(h.Image, null); }
+        void Edit(int i)
+        {
+            var layer = s.Document.Layers[1]; var p = Pixels.NewColor(12, 10); p.Erase(new SKColor((byte)(70 + i), 120, 180, 190));
+            var old = s.AffectedArea(layer); s.Apply("Local", () => { layer.Pixels = p; layer.Transform = new() { Width = 12, Height = 10, X = 50, Y = 60 }; });
+            s.Invalidate(Composa.Model.Geometry.Union(old, s.AffectedArea(layer)));
+        }
+        try
+        {
+            await Ready(window.Canvas);
+            for (var i = 0; i < 2; i++) { Hold(); Edit(i); await Ready(window.Canvas); }
+            Assert.Equal(3, window.Canvas.FrameBufferCount);
+            Edit(3); Pump(); await Task.Delay(20); Pump(); Assert.True(window.Canvas.FramePending);
+            Assert.All(held, h => Assert.Equal(h.Bytes, h.Pixels.Bytes));
+            ReleaseFirst(); await Ready(window.Canvas); Matches(window.Canvas, s);
+            ReleaseFirst();
+            // The first two repairs warm both free buffers. Repeated damage then
+            // overwrites the only stale pixels and requires no baseline copies.
+            for (var i = 4; i < 8; i++) { Edit(i); await Ready(window.Canvas); }
+            var copied = window.Canvas.FrameCopiedPixels;
+            for (var i = 8; i < 24; i++) { Edit(i); await Ready(window.Canvas); Matches(window.Canvas, s); }
+            Assert.Equal(copied, window.Canvas.FrameCopiedPixels);
+            Assert.InRange(window.Canvas.FrameBufferCount, 2, 3);
+            s.Undo(); await Ready(window.Canvas); Matches(window.Canvas, s); s.Redo(); await Ready(window.Canvas); Matches(window.Canvas, s);
+        }
+        finally { while (held.Count != 0) ReleaseFirst(); window.Close(); Pump(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public async Task Native_pan_reuses_overlap_and_transforms_publish_off_UI_through_cancel_and_history(ColorDepth depth)
+    {
+        Settings.Persist = false; GpuAcceleration.Configure(filters: false, editor: false);
+        var window = new MainWindow { Width = 900, Height = 700 }; window.Show();
+        var doc = new Document(1700, 1300) { Depth = depth, Profile = Composa.ColorManagement.RgbProfile.DisplayP3 };
+        var bottom = Pixels.NewWorkingColor(1700, 1300, depth, doc.Profile); bottom.Erase(SKColors.Coral);
+        var top = Pixels.NewWorkingColor(700, 600, depth, doc.Profile); top.Erase(new SKColor(21, 79, 198, 160));
+        doc.Layers.Add(Layer.Raster("Base", bottom)); var layer = Layer.Raster("Moving", top, 440, 320); doc.Layers.Add(layer); doc.SetActive(layer.Id);
+        var s = new EditorSession(doc); window.AddSession(s);
+        try
+        {
+            await Ready(window.Canvas); window.Canvas.ZoomTo(1); await Ready(window.Canvas);
+            window.Canvas.CenterOn(new(800, 600)); await Ready(window.Canvas); Matches(window.Canvas, s);
+            var rendered = window.Canvas.FrameRenderedPixels;
+            window.Canvas.CenterOn(new(910, 675)); await Ready(window.Canvas); Matches(window.Canvas, s);
+            var key = ((float, SKPoint, int, int))typeof(CanvasView).GetField("viewKey", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window.Canvas)!;
+            Assert.InRange(window.Canvas.FrameRenderedPixels - rendered, 1, (long)key.Item3 * key.Item4 - 1);
+            var runs = 0; window.Canvas.BeforeFrameRender = () => { Assert.False(Dispatcher.UIThread.CheckAccess()); Interlocked.Increment(ref runs); };
+            var edit = s.BeginTransform(); Assert.NotNull(edit); Assert.True(s.CanCaptureCanvasFrame);
+            for (var i = 0; i < 24; i++) { edit.MoveBy(i * 3, i % 7 * 4); Pump(); await Task.Delay(1); }
+            await Ready(window.Canvas); Matches(window.Canvas, s); Assert.True(runs > 0);
+            s.CancelTransform(); await Ready(window.Canvas); Matches(window.Canvas, s);
+            edit = s.BeginTransform(); Assert.NotNull(edit); edit.MoveBy(37, -21); s.CommitTransform(); await Ready(window.Canvas); Matches(window.Canvas, s);
+            s.Undo(); await Ready(window.Canvas); Matches(window.Canvas, s); s.Redo(); await Ready(window.Canvas); Matches(window.Canvas, s);
+        }
+        finally { window.Canvas.BeforeFrameRender = null; window.Close(); Pump(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Coalesced_sparse_damage_and_journal_overflow_keep_all_changes_at_fractional_zoom()
+    {
+        Settings.Persist = false; GpuAcceleration.Configure(filters: false, editor: false);
+        var window = new MainWindow { Width = 900, Height = 700 }; window.Show();
+        var s = Scene(SKColors.Coral);
+        var small = Pixels.NewColor(17, 19); small.Erase(SKColors.Gold);
+        var first = Layer.Raster("Left", small, 11, 13); var second = Layer.Raster("Right", small, 340, 218);
+        s.Document.Layers.AddRange([first, second]); window.AddSession(s);
+        using var gate = new ManualResetEventSlim(); var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await Ready(window.Canvas); window.Canvas.ZoomTo(.65); await Ready(window.Canvas);
+            var runs = 0;
+            window.Canvas.BeforeFrameRender = () => { if (Interlocked.Increment(ref runs) == 1) { started.SetResult(); gate.Wait(); } };
+            void Change(Layer layer, int i)
+            {
+                var p = Pixels.NewColor(17, 19); p.Erase(new SKColor((byte)(80 + i), 137, 201, 151));
+                s.Apply("Dab", () => layer.Pixels = p); s.Invalidate(s.AffectedArea(layer));
+            }
+            Change(first, 0); Pump(); await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            for (var i = 1; i <= 90; i++) { Change(i % 2 == 0 ? first : second, i); Pump(); }
+            Assert.Equal(1, runs); gate.Set(); await Ready(window.Canvas); Matches(window.Canvas, s);
+            Assert.InRange(runs, 2, 3);
+            for (var i = 0; i < 6; i++) { s.Undo(); await Ready(window.Canvas); Matches(window.Canvas, s); }
+            for (var i = 0; i < 6; i++) { s.Redo(); await Ready(window.Canvas); Matches(window.Canvas, s); }
+        }
+        finally { gate.Set(); window.Canvas.BeforeFrameRender = null; window.Close(); Pump(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Tiny_warm_moves_present_in_one_tick_without_cloning_the_front_and_cold_styles_stay_on_worker()
+    {
+        Settings.Persist = false; GpuAcceleration.Configure(filters: false, editor: false);
+        var window = new MainWindow { Width = 900, Height = 700 }; window.Show();
+        var s = Scene(SKColors.Coral); var p = Pixels.NewColor(17, 19); p.Erase(SKColors.Gold);
+        var layer = Layer.Raster("Small", p, 41, 39); s.Document.Layers.Add(layer); s.Document.SetActive(layer.Id); window.AddSession(s);
+        try
+        {
+            await Ready(window.Canvas); window.Canvas.ZoomTo(1); await Ready(window.Canvas);
+            var edit = s.BeginTransform(); Assert.NotNull(edit);
+            var cached = window.Canvas.CachedLocalFrames;
+            for (var i = 0; i < 24; i++)
+            {
+                edit.MoveBy(i % 7 * 2, i % 5); Pump();
+                Assert.False(window.Canvas.FramePending); Assert.Equal(window.Canvas.RequestedFrameVersion, window.Canvas.DisplayedFrameVersion);
+                Matches(window.Canvas, s);
+            }
+            Assert.True(window.Canvas.CachedLocalFrames >= cached + 23);
+            var copies = window.Canvas.FrameCopiedPixels;
+            for (var i = 0; i < 8; i++) { edit.MoveBy(i % 7 * 2, i % 5); Pump(); }
+            Assert.InRange(window.Canvas.FrameCopiedPixels - copies, 0, 8 * 32 * 32);
+            s.CommitTransform(); await Ready(window.Canvas);
+            s.Document.Layers[0].Effects = new() { Shadow = new() { Blur = 5, Distance = 3 } }; s.InvalidateAll(); await Ready(window.Canvas);
+            LayerEffectsRenderer.ClearCache();
+            var jobs = 0; window.Canvas.BeforeFrameRender = () => { Assert.False(Dispatcher.UIThread.CheckAccess()); Interlocked.Increment(ref jobs); };
+            s.BeginTransform()!.MoveBy(3, 2); await Ready(window.Canvas); Assert.True(jobs > 0); Matches(window.Canvas, s);
+            s.CancelTransform(); await Ready(window.Canvas); Matches(window.Canvas, s);
+        }
+        finally { window.Canvas.BeforeFrameRender = null; window.Close(); Pump(); }
+    }
 }

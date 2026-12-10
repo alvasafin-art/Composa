@@ -237,6 +237,7 @@ public sealed partial class CanvasView : Decorator
         if (visibility != null && !viewStale && viewDirty.IsEmpty && viewHasFullBands && pendingVisibility == null)
         {
             pendingVisibility = visibility;
+            NoteFrameDamage(null);
         }
         else if (area is { } changed && !viewStale && pendingVisibility == null)
         {
@@ -247,6 +248,7 @@ public sealed partial class CanvasView : Decorator
                 (int)Math.Floor((changed.Left - shown.X) * scale) - fringe, (int)Math.Floor((changed.Top - shown.Y) * scale) - fringe,
                 (int)Math.Ceiling((changed.Right - shown.X) * scale) + fringe, (int)Math.Ceiling((changed.Bottom - shown.Y) * scale) + fringe);
             viewDirty = Geometry.Union(viewDirty, mapped);
+            NoteFrameDamage(mapped);
             // The ordinary viewport can publish the first small dab on a plain
             // single layer without starting a second compositor surface.
             var inexpensiveFirstDab = drag == Drag.None && session is { Tool: Tool.Brush or Tool.Eraser,
@@ -261,6 +263,7 @@ public sealed partial class CanvasView : Decorator
         else
         {
             viewStale = true;
+            NoteFrameDamage(null);
             ClearVisibilityFrames();
         }
         InvalidateCanvasPixels();
@@ -386,7 +389,9 @@ public sealed partial class CanvasView : Decorator
         origin = new Point(around.X - fixedPoint.X * UnitsPerPixel, around.Y - fixedPoint.Y * UnitsPerPixel);
         ClampOrigin();
         PreviewDuringNavigation(rescale);
-        InvalidateCanvas();
+        NoteFrameViewChange();
+        if (!rescale && session.CanCaptureCanvasFrame) { frameViewDeferred = true; RequestFramePreparation(); }
+        else InvalidateCanvas();
         ViewChanged?.Invoke();
     }
 
@@ -467,8 +472,29 @@ public sealed partial class CanvasView : Decorator
 
     // Overlay damage can draw the retained document operation many times. Keep
     // the same image (and texture identity) until the canvas publishes new pixels.
-    private sealed class ViewportImage(SKBitmap pixels, bool ownsPixels = false)
+    private sealed class ViewportImage(SKBitmap pixels, bool ownsPixels = false, Action? released = null)
     {
+        // A recorded Skia picture/GPU command can retain the native raster image
+        // beyond the managed draw operation. Its release callback is the final
+        // reader fence. The context must not retain the SKImage wrapper itself.
+        private sealed class PixelLease(SKBitmap pixels, bool owns, Action? released)
+        {
+            private readonly SKBitmap keepAlive = pixels;
+            private int references = 1;
+            internal NativeLease Borrow() { Interlocked.Increment(ref references); return new(this); }
+            internal void Release()
+            {
+                if (Interlocked.Decrement(ref references) != 0) return;
+                if (owns) keepAlive.Dispose();
+                released?.Invoke();
+            }
+        }
+        private sealed class NativeLease(PixelLease pixels)
+        {
+            private int returned;
+            internal void Release() { if (Interlocked.Exchange(ref returned, 1) == 0) pixels.Release(); }
+        }
+        private readonly PixelLease lease = new(pixels, ownsPixels, released);
         public SKBitmap Pixels => pixels;
         private SKImage? image;
         private int references = 1;
@@ -480,7 +506,13 @@ public sealed partial class CanvasView : Decorator
                 if (image != null) return image;
                 // The pixels already contain the display's RGB values.
                 using var raw = new SKPixmap(pixels.Info.WithColorSpace(null), pixels.GetPixels(), pixels.RowBytes);
-                return image = SKImage.FromPixels(raw);
+                var native = lease.Borrow();
+                try
+                {
+                    return image = SKImage.FromPixels(raw, static (_, context) => ((NativeLease)context).Release(), native)
+                        ?? throw new InvalidOperationException("The canvas image could not be created.");
+                }
+                catch { native.Release(); throw; }
             }
         }
 
@@ -490,7 +522,7 @@ public sealed partial class CanvasView : Decorator
         {
             if (Interlocked.Decrement(ref references) != 0) return;
             image?.Dispose();
-            if (ownsPixels) pixels.Dispose();
+            lease.Release();
         }
     }
 
@@ -729,16 +761,22 @@ public sealed partial class CanvasView : Decorator
         {
             OutputOffset = reducedCacheOffset is { } offset ? new SKPoint((float)-offset.X, (float)-offset.Y) : null
         };
-        var dirtyForFrame = viewStale || key != viewKey || pendingVisibility != null ? whole : Geometry.Intersect(viewDirty, whole);
+        var fullFrame = viewStale || key != viewKey || pendingVisibility != null;
+        var dirtyForFrame = fullFrame ? whole : Geometry.Intersect(viewDirty, whole);
+        if (!dirtyForFrame.IsEmpty && (session.IsEditingAlphaChannel || session.VisibleRgbChannels != RgbChannels.All ||
+            session.Document.SceneCamera is { HasMotion: true }))
+        { fullFrame = true; dirtyForFrame = whole; }
         var plan = new FramePlan(new(scale, viewOrigin, width, height), mapping, source, target, view, CurrentFrameView,
             dirtyForFrame, Pixels.WorkingInfo(Math.Max(width + 64, viewCache?.Width ?? 0),
-                Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile));
+                Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile), FrameRegions(dirtyForFrame, whole, fullFrame));
+        if (CanRenderSmallFrame(plan) && session.CaptureSmallCanvasFrame() is { } prepared) return RenderSmallFrame(plan, prepared);
         if (UseAsyncFrame(mapping, whole))
         {
-            if (dirtyForFrame.IsEmpty && key == viewKey && viewCache != null)
+            if (key != viewKey) plan = PlanCanvasPan(plan);
+            if (plan.Regions.Length == 0 && key == viewKey && viewCache != null)
             {
                 viewDirty = SKRectI.Empty; // Changes wholly outside the backing grid need no composition.
-                MarkSynchronousFrame(plan); // A pan entirely inside the cached border needs no compositor.
+                MarkSynchronousFrame(plan, conservative: false); // A pan entirely inside the cached border needs no compositor.
                 return (viewCache, source, target);
             }
             return QueueCanvasFrame(plan);

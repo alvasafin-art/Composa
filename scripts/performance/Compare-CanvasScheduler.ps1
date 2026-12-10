@@ -5,6 +5,8 @@ param(
     [Parameter(Mandatory)][string]$Fixtures,
     [Parameter(Mandatory)][string]$Output,
     [int]$Pairs = 4,
+    [string]$TestClass = 'CanvasSchedulerPerformance',
+    [string]$OutputVariable = 'COMPOSA_SCHEDULER_PERF',
     [switch]$SkipActivityMonitoring,
     [string[]]$QueueUrls = @('http://127.0.0.1:8000/queue', 'http://127.0.0.1:8192/queue')
 )
@@ -50,10 +52,10 @@ while ($accepted -lt $Pairs -and $attempt -lt 24) {
     foreach ($version in $order) {
         while (Test-Path (Join-Path $Output "hold")) { $contaminated = $true; [void](Sample "held"); Start-Sleep -Milliseconds 250 }
         $name = "attempt-$attempt-$version"
-        $env:COMPOSA_SCHEDULER_PERF = [IO.Path]::GetFullPath((Join-Path $Output "$name.json"))
+        [Environment]::SetEnvironmentVariable($OutputVariable, [IO.Path]::GetFullPath((Join-Path $Output "$name.json")), 'Process')
         $binary = if ($version -eq 'before') { $Before } else { $After }
         if (Sample "$name-start") { $contaminated = $true }
-        $process = Start-Process -FilePath $Dotnet -ArgumentList @(('"'+$binary+'"'),'-class','*CanvasSchedulerPerformance','-nocolor') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $Output "$name.log") -RedirectStandardError (Join-Path $Output "$name.err")
+        $process = Start-Process -FilePath $Dotnet -ArgumentList @(('"'+$binary+'"'),'-class',('*'+$TestClass),'-nocolor') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $Output "$name.log") -RedirectStandardError (Join-Path $Output "$name.err")
         while (!$process.HasExited) {
             if (!$SkipActivityMonitoring -and (Sample $name)) { $contaminated = $true }
             Start-Sleep -Milliseconds 250

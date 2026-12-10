@@ -20,11 +20,14 @@ public sealed partial class CanvasView
     private bool strokePreviewDisplayed;
     private SKRectI pendingStrokePreview;
     private bool strokePreviewScheduled;
+    private long strokePreviewGeneration, strokePreviewVersion = -1;
+    private StrokeReceipt? presentedStroke;
 
     private sealed record StrokePreviewFrame(Size Size, SKRect Screen, SKRectI Source, SKRect Target, float Scaling,
         float PixelSize, bool Nearest, RenderView View);
     private sealed record StrokePreviewTile(SKBitmap Bitmap, SKRectI Pixels, SKRect Bounds);
-    private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile> Tiles, SKRect Bounds);
+    private sealed record StrokeReceipt(WeakReference<CanvasView> Owner, PresentedFrame Frame, long Generation);
+    private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile> Tiles, SKRect Bounds, StrokeReceipt Receipt);
     private static readonly Dictionary<(int Width, int Height), Stack<SKBitmap>> freeStrokeTiles = [];
     private static int freeTileCount;
     private static readonly Stack<Dictionary<SKPointI, StrokePreviewTile>> freeUpdates = new();
@@ -48,6 +51,8 @@ public sealed partial class CanvasView
 
     private void ResetStrokePreview()
     {
+        Interlocked.Increment(ref strokePreviewGeneration);
+        strokePreviewVersion = -1;
         strokePreviewFrame = null;
         pendingStrokePreview = SKRectI.Empty;
         if (!strokePreviewDisplayed) return;
@@ -57,6 +62,7 @@ public sealed partial class CanvasView
 
     private void PrepareStrokePreview(Size size, SKRect screen, SKRect source, SKRect target, float scaling, bool nearest)
     {
+        if (publishedFrameVersion != frameVersion || publishedFrame?.ViewStamp != CurrentFrameView || viewStale || !viewDirty.IsEmpty) return;
         if (source.IsEmpty || target.IsEmpty) return;
         var devicePixelSize = MathF.Round(target.Width * scaling / source.Width);
         if (!strokePreview.Ready || !displayProfile.Equals(ColorManagement.RgbProfile.Srgb)
@@ -74,16 +80,18 @@ public sealed partial class CanvasView
             OutputOffset = reducedCacheOffset is { } offset ? new SKPoint((float)-offset.X, (float)-offset.Y) : null
         };
         strokePreviewFrame = new(size, screen, Geometry.RoundOut(source), target, scaling, devicePixelSize / scaling, nearest, view);
+        strokePreviewVersion = frameVersion;
     }
 
     private bool QueueStrokePreview(SKRectI dirty)
     {
         if (strokePreviewFrame is not { } frame || !strokePreview.Ready || session is not { IsStroking: true } || viewCache == null
             || drag is not (Drag.None or Drag.Stroke) || session.Selection != null
+            || strokePreviewVersion != frameVersion - 1 || publishedFrame?.ViewStamp != CurrentFrameView
             || frame.Size != Bounds.Size || frame.Scaling != (float)Scaling) return false;
         dirty.Inflate(2, 2);
         dirty = Geometry.Intersect(dirty, frame.Source);
-        if (dirty.IsEmpty) return true;
+        if (dirty.IsEmpty) return false;
         var pending = Geometry.Union(pendingStrokePreview, dirty);
         // At native zoom the patch only composites its damaged columns. Even
         // a large brush can keep most of the existing presentation on screen.
@@ -95,6 +103,7 @@ public sealed partial class CanvasView
             return false;
         }
         pendingStrokePreview = pending;
+        strokePreviewVersion = frameVersion;
         if (!strokePreviewScheduled)
         {
             strokePreviewScheduled = true;
@@ -149,7 +158,8 @@ public sealed partial class CanvasView
             replacements.Add(new(x, y), new(tile, local, target));
         }
         strokePreviewDisplayed = true;
-        strokePreview.Send(new StrokePreviewUpdate(frame, replacements, StrokePreviewBounds(frame, covered)));
+        var receipt = new StrokeReceipt(new(this), new(++frameDrawOrder, frameVersion, frameEpoch, CurrentFrameView, frameInputAt), strokePreviewGeneration);
+        strokePreview.Send(new StrokePreviewUpdate(frame, replacements, StrokePreviewBounds(frame, covered), receipt));
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("stroke viewport damage", started);
 #endif
@@ -196,12 +206,14 @@ public sealed partial class CanvasView
         private StrokePreviewFrame? frame;
         private SKShader? checkerShader;
         private SKPoint checkerOrigin;
+        private StrokeReceipt? receipt;
 
         public override void OnMessage(object message)
         {
             if (message is StrokePreviewUpdate update)
             {
                 frame = update.Frame;
+                receipt = update.Receipt;
                 foreach (var (key, tile) in update.Tiles)
                 {
                     if (tiles.Remove(key, out var previous)) Release(previous);
@@ -218,6 +230,7 @@ public sealed partial class CanvasView
                 checkerShader?.Dispose();
                 checkerShader = null;
                 frame = null;
+                receipt = null;
             }
         }
 
@@ -242,7 +255,9 @@ public sealed partial class CanvasView
 
         public override void OnRender(Avalonia.Media.ImmediateDrawingContext context)
         {
-            if (frame == null || context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) return;
+            if (frame == null || receipt is not { } shown || !shown.Owner.TryGetTarget(out var owner) ||
+                Volatile.Read(ref owner.frameEpoch) != shown.Frame.Epoch || Volatile.Read(ref owner.strokePreviewGeneration) != shown.Generation ||
+                context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) return;
             using var lease = feature.Lease();
             var canvas = lease.SkCanvas;
             canvas.Save();
@@ -269,6 +284,8 @@ public sealed partial class CanvasView
                 canvas.Restore();
             }
             canvas.Restore();
+            owner.RecordPresentedFrame(shown.Frame);
+            Volatile.Write(ref owner.presentedStroke, shown);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.FrameCompleted();
 #endif

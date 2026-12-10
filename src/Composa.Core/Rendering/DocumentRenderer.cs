@@ -81,14 +81,16 @@ internal sealed class Tile : IDisposable
     public ColorDepth Depth { get; }
     public SKRect DocumentBounds { get; }
     private readonly RgbProfile profile;
+    private readonly SKRectI? sampled;
 
-    public Tile(SKRectI area, RenderView view, bool mask = false, ColorDepth depth = ColorDepth.Eight, RgbProfile? profile = null)
+    public Tile(SKRectI area, RenderView view, bool mask = false, ColorDepth depth = ColorDepth.Eight, RgbProfile? profile = null, SKRectI? sampled = null)
     {
         Area = area;
         View = view;
         Depth = depth;
         // Keep a sampling fringe and account for float rounding at band edges.
-        DocumentBounds = SamplingBounds(area, view);
+        this.sampled = sampled;
+        DocumentBounds = SamplingBounds(sampled ?? area, view);
         this.profile = profile ?? RgbProfile.Srgb;
 #if CANVAS_PERFORMANCE
         var allocationStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -110,7 +112,7 @@ internal sealed class Tile : IDisposable
         view.Origin.X + (area.Right + SamplingFringe) / view.Scale, view.Origin.Y + (area.Bottom + SamplingFringe) / view.Scale);
 
     /// <summary>A sibling buffer over the same area.</summary>
-    public Tile Sibling(bool mask = false) => new(Area, View, mask, Depth, profile);
+    public Tile Sibling(bool mask = false) => new(Area, View, mask, Depth, profile, sampled);
 
     /// <summary>Draws a bitmap covering the same area straight onto this tile, pixel for pixel.</summary>
     public void DrawRaw(SKBitmap bitmap, SKPaint? paint = null)
@@ -137,6 +139,7 @@ internal sealed class Tile : IDisposable
 public sealed class RenderOptions
 {
     internal CancellationToken Cancellation { get; init; }
+    internal IReadOnlyDictionary<Guid, (SKBitmap Image, int Inset)>? PreparedEffects { get; init; }
     /// <summary>Layers replaced while rendering (hidden for solo, or swapped for previews).</summary>
     public Dictionary<Guid, Layer>? Overrides { get; init; }
     internal LayerEffectsRenderer.Patch? EffectPatch { get; init; }
@@ -146,6 +149,50 @@ public sealed class RenderOptions
 /// <summary>Flattens the layer tree: blend modes, opacity, masks, clipping masks, folders and adjustment layers.</summary>
 public static partial class DocumentRenderer
 {
+    /// <summary>A small raster refresh whose derived sources are already prepared and retained.</summary>
+    public sealed class CachedCanvasFrame
+    {
+        private readonly Document document;
+        private readonly RenderOptions options;
+        internal CachedCanvasFrame(Document document, RenderOptions options) => (this.document, this.options) = (document, options);
+        public void Render(SKBitmap target, SKRectI area, RenderView view, SKRectI frame) =>
+            RenderViewport(document, target, area, view, options, frame, exactDamage: true);
+    }
+
+    internal static CachedCanvasFrame? CaptureCachedCanvasFrame(Document document)
+    {
+        if (document.SceneCamera != null) return null;
+        Dictionary<Guid, (SKBitmap Image, int Inset)> effects = [];
+        var visible = 0;
+        foreach (var layer in document.AllLayers())
+        {
+            if (!layer.Visible || layer.Opacity <= 0 || !document.IsEffectivelyVisible(layer)) continue;
+            if (++visible > 8) return null;
+            if (layer.IsGroup)
+            {
+                if (layer.Blend != BlendMode.PassThrough || layer.Opacity != 1 || !layer.BlendIf.IsIdentity ||
+                    layer.Mask != null || layer.VectorMask != null || layer.Effects != null) return null;
+                continue;
+            }
+            if (layer.Kind != LayerKind.Raster || layer.Pixels is not { } pixels ||
+                layer.FilterSource != null || layer.IsSmartObject || layer.HasWarp || layer.HasSmartFilterMask || layer.SceneDepth != null || layer.Transform.Distort != null ||
+                layer.VectorMask != null || !layer.BlendIf.IsIdentity || layer.Blend.IsCustom() ||
+                layer.Mask is { } mask && (!layer.MaskLinked || layer.MaskTransform != null || layer.MaskFeather != 0 || layer.MaskDensity != 1 ||
+                    mask.Width != pixels.Width || mask.Height != pixels.Height)) return null;
+            var matrix = layer.Matrix;
+            if (matrix.Persp0 != 0 || matrix.Persp1 != 0) return null;
+            var scale = ScaleOf(matrix); // The fast caller uses the native viewport grid.
+            // Reduced sources call the pyramid lock even when their level is ready.
+            // Keep them on the worker so another level builder cannot stall UI.
+            if (!double.IsFinite(scale) || scale < .5) return null;
+            if (layer.Effects?.Visible().IsEmpty == false)
+            {
+                if (LayerEffectsRenderer.Cached(pixels, layer.Mask, layer.Effects, layer.FillOpacity, existingOnly: true) is not { } image) return null;
+                effects.Add(layer.Id, image); // Keep it alive even if the LRU evicts it before rendering.
+            }
+        }
+        return visible == 0 ? null : new(document.Clone(), new RenderOptions { PreparedEffects = effects });
+    }
     /// <summary>A new bitmap holding the whole flattened document.</summary>
     public static SKBitmap Flatten(Document document, RenderOptions? options = null)
     {
@@ -167,7 +214,7 @@ public static partial class DocumentRenderer
 
     // Reports whether this frame can be incrementally refreshed with the CPU band renderer.
     internal static bool RenderViewport(Document document, SKBitmap target, SKRectI area, RenderView view, RenderOptions? options,
-        SKRectI? viewport = null, bool parallelizeLayerStrips = false)
+        SKRectI? viewport = null, bool parallelizeLayerStrips = false, bool exactDamage = false)
     {
         options?.Cancellation.ThrowIfCancellationRequested();
         area = Geometry.Intersect(area, new SKRectI(0, 0, target.Width, target.Height));
@@ -176,7 +223,7 @@ public static partial class DocumentRenderer
         {
             using var plan = SceneCameraRenderer.Prepare(document, effect, interactive: false, options: options);
             using var frame = plan.Render(effect.Settings, effect.Fill, includeMissing: false, options?.Cancellation ?? default);
-            RenderViewport(plan.Presentation(frame), target, area, view, null, viewport, parallelizeLayerStrips);
+            RenderViewport(plan.Presentation(frame), target, area, view, null, viewport, parallelizeLayerStrips, exactDamage);
             return false;
         }
         if (TryCopyRasterViewport(document, target, area, view, options))
@@ -196,9 +243,9 @@ public static partial class DocumentRenderer
         var clipBandWidth = viewport.HasValue && margin == 0;
         var cropBandWidth = clipBandWidth && view.Scale == 1 && view.OutputOffset == null
             && view.Origin.X == MathF.Round(view.Origin.X) && view.Origin.Y == MathF.Round(view.Origin.Y)
-            && options?.Overrides == null && IsIntegralRasterStack(document.Layers);
+            && options?.Overrides == null && IsIntegralRasterStack(document.Layers) && (!exactDamage || CanReuseViewportPan(document));
         RenderCpu(document, target, viewport ?? area, area, view, options, margin,
-            parallelizeLayerStrips: parallelizeLayerStrips, clipBandWidth: clipBandWidth, cropBandWidth: cropBandWidth);
+            parallelizeLayerStrips: parallelizeLayerStrips, clipBandWidth: clipBandWidth, cropBandWidth: cropBandWidth, exactDamage: exactDamage);
         return true;
     }
 
@@ -246,6 +293,12 @@ public static partial class DocumentRenderer
         return true;
     }
 
+    internal static bool CanReuseViewportPan(Document document) => document.SceneCamera == null &&
+        IsIntegralRasterStack(document.Layers) && document.AllLayers().All(l => !l.Visible || l.Opacity <= 0 ||
+            l.Effects == null && l.VectorMask == null && l.LayoutFrame == null && l.SceneDepth == null &&
+            (l.Mask == null || l.MaskLinked && l.MaskTransform == null &&
+                l.MaskFeather == 0 && l.MaskDensity == 1 && l.Pixels != null && l.Mask.Width == l.Pixels.Width && l.Mask.Height == l.Pixels.Height));
+
     /// <summary>Updates complete bands on the same grid as the previous full CPU render.</summary>
     internal static bool TryRefreshVisibility(Document document, SKBitmap target, SKRectI viewport, RenderView view, SKRect bounds)
     {
@@ -288,7 +341,7 @@ public static partial class DocumentRenderer
 
     private static void RenderCpu(Document document, SKBitmap target, SKRectI area, SKRectI changed, RenderView view,
         RenderOptions? options, double samplingMargin, IReadOnlyList<Layer>? layers = null, SKBitmap? backdrop = null,
-        bool parallelizeLayerStrips = false, bool clipBandWidth = false, bool cropBandWidth = false)
+        bool parallelizeLayerStrips = false, bool clipBandWidth = false, bool cropBandWidth = false, bool exactDamage = false)
     {
 #if CANVAS_PERFORMANCE
         var cpuStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -307,15 +360,16 @@ public static partial class DocumentRenderer
         var depth = document.WorkingDepth;
         var left = cropBandWidth ? changed.Left : area.Left;
         var right = cropBandWidth ? changed.Right : area.Right;
-        var copyLeft = clipBandWidth ? changed.Left : left;
-        var copyRight = clipBandWidth ? changed.Right : right;
+        var copyLeft = clipBandWidth || exactDamage ? changed.Left : left;
+        var copyRight = clipBandWidth || exactDamage ? changed.Right : right;
+        var cropBandHeight = exactDamage && cropBandWidth && CanReuseViewportPan(document);
         var firstBand = (changed.Top - area.Top) / bandHeight;
         var lastBand = (changed.Bottom - 1 - area.Top) / bandHeight;
         if (bands > 1)
         {
             // Prepare only what the selected bands can sample, including their adjustment halo.
             // Use their full raster width even when output is clipped to a narrow damage strip.
-            var sampled = new SKRectI(left, area.Top + firstBand * bandHeight, right,
+            var sampled = exactDamage ? changed : new SKRectI(left, area.Top + firstBand * bandHeight, right,
                 Math.Min(area.Bottom, area.Top + (lastBand + 1) * bandHeight));
             if (margin > 0)
             {
@@ -335,6 +389,7 @@ public static partial class DocumentRenderer
             options?.Cancellation.ThrowIfCancellationRequested();
             var top = area.Top + band * bandHeight;
             var part = new SKRectI(left, top, right, Math.Min(area.Bottom, top + bandHeight));
+            if (cropBandHeight) part = Geometry.Intersect(part, changed);
             if (part.Height <= 0) return;
             var padded = part;
             if (margin > 0)
@@ -343,25 +398,31 @@ public static partial class DocumentRenderer
                 padded.Inflate(margin, margin);
                 padded = Geometry.Union(part, Geometry.Intersect(padded, canvas));
             }
-            using var tile = new Tile(padded, view, depth: depth, profile: document.Profile);
-            if (clipBandWidth && !cropBandWidth && (copyLeft != left || copyRight != right))
+            var sampled = changed;
+            if (margin > 0) sampled.Inflate(margin, margin);
+            using var tile = new Tile(padded, view, depth: depth, profile: document.Profile,
+                sampled: exactDamage ? Geometry.Intersect(sampled, padded) : null);
+            if (exactDamage || clipBandWidth && !cropBandWidth && (copyLeft != left || copyRight != right))
             {
                 // Clip on the existing device grid. Rebasing a scaled band can
                 // change Skia's rounding at the edges of an otherwise identical draw.
                 var matrix = tile.Canvas.TotalMatrix;
                 tile.Canvas.ResetMatrix();
-                tile.Canvas.ClipRect(new SKRect(copyLeft - padded.Left, 0, copyRight - padded.Left, padded.Height));
+                var clip = exactDamage ? changed : new SKRectI(copyLeft, padded.Top, copyRight, padded.Bottom);
+                if (exactDamage) clip.Inflate(margin, margin);
+                tile.Canvas.ClipRect(new SKRect(clip.Left - padded.Left, clip.Top - padded.Top, clip.Right - padded.Left, clip.Bottom - padded.Top));
                 tile.Canvas.SetMatrix(in matrix);
             }
             if (backdrop != null)
                 CopyRows(backdrop, new SKPointI(padded.Left, padded.Top), tile.Bitmap, tile.Bitmap.Info.Rect);
             RenderNodes(layers, tile, options);
             tile.Canvas.Flush();
-            var copied = new SKRectI(copyLeft, part.Top, copyRight, part.Bottom);
+            var copied = new SKRectI(copyLeft, exactDamage ? Math.Max(part.Top, changed.Top) : part.Top,
+                copyRight, exactDamage ? Math.Min(part.Bottom, changed.Bottom) : part.Bottom);
 #if CANVAS_PERFORMANCE
             var copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            CopyRows(tile.Bitmap, new SKPointI(copyLeft - padded.Left, part.Top - padded.Top), target, copied);
+            CopyRows(tile.Bitmap, new SKPointI(copyLeft - padded.Left, copied.Top - padded.Top), target, copied);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("Composition tile output copy", copyStart);
 #endif
@@ -369,7 +430,7 @@ public static partial class DocumentRenderer
         if (target.ColorType == SKColorType.RgbaF32)
         {
             // These are the complete bands just copied into the destination.
-            var copied = new SKRectI(copyLeft, area.Top + firstBand * bandHeight, copyRight,
+            var copied = exactDamage ? changed : new SKRectI(copyLeft, area.Top + firstBand * bandHeight, copyRight,
                 Math.Min(area.Bottom, area.Top + (lastBand + 1) * bandHeight));
             Pixels.ClampColor(target, copied);
         }
@@ -736,6 +797,8 @@ public static partial class DocumentRenderer
 
     private static EffectImage? EffectsOf(Layer layer, RenderOptions? options, Tile tile, out LayerEffectsRenderer.Patch? local)
     {
+        if (options?.PreparedEffects?.TryGetValue(layer.Id, out var prepared) == true)
+        { local = null; return new(prepared.Image, prepared.Inset); }
         local = null;
         if (options?.EffectPatch is { } patch && patch.LayerId == layer.Id)
             return new EffectImage(patch.Image, patch.Inset, patch);

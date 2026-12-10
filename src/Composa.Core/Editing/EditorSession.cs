@@ -532,6 +532,12 @@ public sealed partial class EditorSession
 
     public bool CanRetainVisibilityBands(RenderView view) => CanUseRegularViewport && view.Scale > 0 && view.Scale <= 1;
 
+    public bool CanReuseCanvasPan => CanUseRegularViewport && DocumentRenderer.CanReuseViewportPan(document);
+
+    public DocumentRenderer.CachedCanvasFrame? CaptureSmallCanvasFrame() => CanCaptureCanvasFrame && Transform != null &&
+        !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All && SoloLayerId == null && comparisonGroup == null
+        ? DocumentRenderer.CaptureCachedCanvasFrame(document) : null;
+
     public DocumentRenderer.ViewportScene? CaptureGpuViewport(SKSizeI size, RenderView view, bool movingLayer) =>
         GpuAcceleration.EditorEnabled && !IsEditingText && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform != null &&
             !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All &&
@@ -566,7 +572,10 @@ public sealed partial class EditorSession
         return CaptureNavigatorView();
     }
 
-    public bool CanCaptureCanvasFrame => !IsInteracting && !IsEditingText && strokeLayer == null &&
+    // TransformEdit changes placement records, never the borrowed source planes.
+    // Channel/floating previews and enclosing scripted transactions own mutable pixels.
+    public bool CanCaptureCanvasFrame => (!IsInteracting || Transform != null && channelTransform == null &&
+        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
         finishingStrokeEffect == null && mockupViewport == null && fontSample == null && WarpEdit == null;
 
     public bool MatchesCanvasPresentation(EditorSession snapshot) =>
@@ -584,7 +593,14 @@ public sealed partial class EditorSession
 
     /// <summary>Renders the viewport and reports whether a full frame can be refreshed in CPU bands.</summary>
     public bool RenderViewportFrame(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp = false, SKRectI? bandExtent = null,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default) => RenderViewportFrameCore(target, area, view, interactiveWarp, bandExtent, cancellation, exactDamage: false);
+
+    /// <summary>Refreshes exactly this damage on the full frame's sampling grid, leaving every other pixel intact.</summary>
+    public bool RenderViewportRegion(SKBitmap target, SKRectI area, RenderView view, SKRectI frame,
+        CancellationToken cancellation = default) => RenderViewportFrameCore(target, area, view, false, frame, cancellation, exactDamage: true);
+
+    private bool RenderViewportFrameCore(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp, SKRectI? bandExtent,
+        CancellationToken cancellation, bool exactDamage)
     {
         cancellation.ThrowIfCancellationRequested();
         if (mockupViewport is { } scene)
@@ -621,7 +637,7 @@ public sealed partial class EditorSession
         if (cancellation.CanBeCanceled)
             options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = options?.WarpPreview,
                 EffectPatch = options?.EffectPatch, Cancellation = cancellation };
-        return DocumentRenderer.RenderViewport(document, target, area, view, options, bandExtent) && CanRetainVisibilityBands(view);
+        return DocumentRenderer.RenderViewport(document, target, area, view, options, bandExtent, exactDamage: exactDamage) && CanRetainVisibilityBands(view);
     }
 
     public bool TryRenderLayerMove(SKBitmap target, SKRectI viewport, SKRectI area, RenderView view) =>
