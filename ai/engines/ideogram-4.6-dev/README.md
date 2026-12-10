@@ -16,4 +16,6 @@ See the [official prompting guide](https://github.com/ideogram-oss/ideogram4.6/b
 
 ## Reproducing the live tests
 
+Set `COMPOSA_TEST_MAGIC_PROMPT=1` to test Magic Prompt with the installed LoRA. Run again with this variable unset to use the same seed and original prompt without rewriting.
+
 Run QwenIntegrationLiveTests with COMPOSA_QWEN_INTEGRATION_URL set to your local server, COMPOSA_QWEN_INTEGRATION_INPUT pointing to the lighting fixtures and COMPOSA_QWEN_INTEGRATION_OUTPUT pointing to a new folder per model. Set COMPOSA_TEST_ENGINE to the pack id and optionally COMPOSA_TEST_UNET to the installed diffusion filename. Use COMPOSA_QWEN_INTEGRATION_CASES=edit,style,fill,recolor,box,boxes,overlay for the four-model comparison. For Ideogram add generate,layout. For Qwen and Ideogram add indoor-diffuse,outdoor-sun. Use seed 73 and a 768 × 576 canvas as defined in the test. Each run saves the submitted graph, source, output, project and metrics.
