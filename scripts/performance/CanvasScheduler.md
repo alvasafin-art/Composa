@@ -58,7 +58,7 @@ It starts only on a current coherent front and keeps a continuous invalidation c
 its receipt does not acknowledge or discard the backing cache's accumulated damage.
 
 Special synchronous paths remain for live brush/selection, floating pixels, channel
-transforms, paths/gradients, text/font samples, filter patches, mockup and Warp edits.
+transforms, paths/gradients, text/font samples, filter patches and mockup edits.
 They have owned mutable sources; their existing local previews remain. Ordinary
 committed results and non-channel placement transforms use the worker. Native plain
 single RGB8 identity copies up to 1 MP with matching profiles keep the cheap copy
@@ -114,3 +114,29 @@ invalidate an entire pair, which remains in raw logs and is repeated. No workflo
 service is modified. Use -SkipActivityMonitoring after the user confirms the competing
 workload stopped; it logs that reason and performs no polling/waiting. This is the
 setting requested for the foundation stage 2 comparisons.
+
+Warp node movement also uses the same scheduler in normal and headless builds.
+The snapshot retains the source planes, immutable mesh and active layer identity.
+Moving/exact mode and Warp edit identity are view barriers; changes within one drag
+may publish coherent monotonic prefixes, while release, cancellation, Undo and tab
+switches reject incompatible work. Release requests do not wait for the raster cache
+gate: its current owner releases temporary coverage when it exits. Geometry has a
+separate lock and content-generation tokens, so node validation never waits for raster
+work. Warp damage is conservatively the full viewport; mesh-local raster changes are
+not assumed safe for overlapping cells, masks and styles. Existing interactive sampling,
+tessellation, resolution caps, native origins and final quality remain unchanged.
+Layer-panel Warp thumbnails use one serial worker per panel, immutable clones and a
+weak queue coalesced per layer, and validate source generations, masks, mesh and profile
+before publication. Active edits defer thumbnail work. They cannot synchronously wait
+for the canvas raster cache during confirmation.
+
+WarpMovementPerformance uses COMPOSA_WARP_MOVE_PERF. Run the shared comparison script
+with -TestClass WarpMovementPerformance -OutputVariable COMPOSA_WARP_MOVE_PERF, then
+Summarize-WarpMovement.ps1. It replays 24 isolated and 24 continuous real pointer moves
+on native large material and reduced masked curved material in RGB8/16 Display P3.
+Every actually drawn intermediate mesh is checked against its isolated oracle; only
+logical rows are hashed. The old synchronous product uses its completed render pump as
+the presentation boundary; the new product records immediately after DrawImage. The
+driver measures input calls, actual pixel age, total time, pulse gaps, exact release,
+immediate confirmation, final flatten and Undo/Redo. Continuous movement coalesces input,
+so compare shown coherent prefixes and age, rather than expecting one frame per event.

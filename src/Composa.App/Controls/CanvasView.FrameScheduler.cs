@@ -12,7 +12,7 @@ namespace Composa.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private readonly record struct FrameView(double Zoom, Point Origin, Size Size, double Scaling, RgbProfile Profile);
+    private readonly record struct FrameView(double Zoom, Point Origin, Size Size, double Scaling, RgbProfile Profile, long WarpIdentity, bool WarpMoving);
     private readonly record struct FrameGrid(float Scale, SKPoint Origin, int Width, int Height);
     private sealed record FramePlan(FrameGrid Grid, RenderView Mapping, SKRect Source, SKRect Target,
         SKMatrix View, FrameView ViewStamp, SKRectI Damage, SKImageInfo Info, SKRectI[] Regions, SKPointI? Scroll = null);
@@ -127,6 +127,7 @@ public sealed partial class CanvasView
     private bool frameViewDeferred;
     internal Exception? FrameError { get; private set; }
     internal Action? BeforeFrameRender { get; set; }
+    internal Action<long, SKBitmap, SKSizeI>? FramePresentedForDiagnostics { get; set; }
     internal long PublishedFrameVersion => publishedFrameVersion;
     internal long DisplayedFrameVersion => Volatile.Read(ref presentedFrame)?.Version ?? -1;
     internal long RequestedFrameVersion => frameVersion;
@@ -143,12 +144,14 @@ public sealed partial class CanvasView
          publishedFrameVersion != frameVersion || publishedFrame?.ViewStamp != CurrentFrameView ||
          Volatile.Read(ref presentedFrame) is not { } presented || presented.Version != publishedFrameVersion ||
          presented.Epoch != frameEpoch || presented.View != CurrentFrameView);
-    private FrameView CurrentFrameView => new(zoom, origin, Bounds.Size, Scaling, displayProfile);
+    private FrameView CurrentFrameView => new(zoom, origin, Bounds.Size, Scaling, displayProfile,
+        session?.CanvasWarpIdentity ?? 0, session?.WarpEdit != null && drag == Drag.WarpNode);
 
     private void NoteFrameViewChange()
     {
         var current = CurrentFrameView;
         if (observedFrameView == current) return;
+        if (observedFrameView is { } previous && (previous.WarpIdentity != current.WarpIdentity || previous.WarpMoving != current.WarpMoving)) frameEpoch++;
         observedFrameView = current;
         frameInputAt = Stopwatch.GetTimestamp();
         frameWork?.Cancellation.Cancel();
@@ -302,7 +305,8 @@ public sealed partial class CanvasView
             foreach (var rectangle in work.Plan.Regions)
             {
                 work.Cancellation.Token.ThrowIfCancellationRequested();
-                bands &= full ? work.Snapshot.RenderViewportFrame(target, rectangle, work.Plan.Mapping, cancellation: work.Cancellation.Token) :
+                bands &= full ? work.Snapshot.RenderViewportFrame(target, rectangle, work.Plan.Mapping,
+                    interactiveWarp: work.Plan.ViewStamp.WarpMoving, cancellation: work.Cancellation.Token) :
                     work.Snapshot.RenderViewportRegion(target, rectangle, work.Plan.Mapping, whole, work.Cancellation.Token);
             }
             work.Cancellation.Token.ThrowIfCancellationRequested();

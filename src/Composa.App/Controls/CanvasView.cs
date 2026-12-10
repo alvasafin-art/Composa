@@ -590,6 +590,8 @@ public sealed partial class CanvasView : Decorator
         var frameReceipt = cache != null && !rescaledViewportVisible && publishedFrame is { } precise
             ? new PresentedFrame(++frameDrawOrder, publishedFrameVersion, frameEpoch, precise.ViewStamp, publishedFrameInputAt) : null;
         var renderEpoch = frameEpoch;
+        var frameObserver = FramePresentedForDiagnostics;
+        var observerGrid = publishedFrame?.Grid;
         presentation?.Retain();
         pinnedImage?.Retain();
         var overlay = FilterWorkspaceActive ? null : CaptureOverlay(view);
@@ -646,7 +648,12 @@ public sealed partial class CanvasView : Decorator
             }
 
             modelPaint?.ModelImageDrawn();
-            if (frameReceipt != null) RecordPresentedFrame(frameReceipt);
+            if (frameReceipt != null)
+            {
+                RecordPresentedFrame(frameReceipt);
+                if (presentation != null && observerGrid is { } gridSize)
+                    frameObserver?.Invoke(frameReceipt.Version, presentation.Pixels, new(gridSize.Width, gridSize.Height));
+            }
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("canvas image draw", displaying);
 #endif
@@ -761,7 +768,10 @@ public sealed partial class CanvasView : Decorator
         {
             OutputOffset = reducedCacheOffset is { } offset ? new SKPoint((float)-offset.X, (float)-offset.Y) : null
         };
-        var fullFrame = viewStale || key != viewKey || pendingVisibility != null;
+        var currentFrameView = CurrentFrameView;
+        var warpModeChanged = publishedFrame is { } oldFrame && (oldFrame.ViewStamp.WarpIdentity != currentFrameView.WarpIdentity ||
+            oldFrame.ViewStamp.WarpMoving != currentFrameView.WarpMoving);
+        var fullFrame = viewStale || key != viewKey || pendingVisibility != null || warpModeChanged || session.WarpEdit != null && !viewDirty.IsEmpty;
         var dirtyForFrame = fullFrame ? whole : Geometry.Intersect(viewDirty, whole);
         if (!dirtyForFrame.IsEmpty && (session.IsEditingAlphaChannel || session.VisibleRgbChannels != RgbChannels.All ||
             session.Document.SceneCamera is { HasMotion: true }))

@@ -11,7 +11,7 @@ using SkiaSharp;
 
 namespace Composa.App.Tests;
 
-public class CanvasFrameSchedulerTests
+public partial class CanvasFrameSchedulerTests
 {
     private static readonly FieldInfo Cache = typeof(CanvasView).GetField("viewCache", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static void Pump() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }

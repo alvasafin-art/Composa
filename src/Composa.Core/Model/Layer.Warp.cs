@@ -15,6 +15,23 @@ public sealed partial class Layer
         public sealed record Covered(SKImage Source, SKImage Mask, SKPoint Origin, SKMatrix? Placement, SKBitmap Texture);
         public Entry? Native, Preview, Viewport;
         public Covered? InteractiveCoverage;
+        private sealed record ReleaseRequest(WarpMesh? Keep);
+        private ReleaseRequest? pendingRelease;
+
+        public void RequestRelease(WarpMesh? keep)
+        {
+            Interlocked.Exchange(ref pendingRelease, new(keep));
+            if (!Gate.TryEnter()) return;
+            try { ApplyRelease(); }
+            finally { Gate.Exit(); }
+        }
+
+        public void ApplyRelease()
+        {
+            if (Interlocked.Exchange(ref pendingRelease, null) is not { } request) return;
+            if (request.Keep == null || Viewport?.Mesh.Equals(request.Keep) != true) Viewport = null;
+            ReleaseCoverage();
+        }
 
         public void ReleaseCoverage()
         {
@@ -29,11 +46,9 @@ public sealed partial class Layer
 
     internal void ReleaseWarpViewport(bool retainAppearance = false)
     {
-        lock (warpCache.Gate)
-        {
-            if (!retainAppearance || warpCache.Viewport?.Mesh.Equals(Warp) != true) warpCache.Viewport = null;
-            warpCache.ReleaseCoverage();
-        }
+        // UI completion must not wait for a rasterizer. Coverage stays owned by
+        // this cache until its current reader exits the gate and applies release.
+        warpCache.RequestRelease(retainAppearance ? Warp : null);
     }
 
     public bool HasWarp => Pixels != null && Warp is { IsIdentity: false };
@@ -53,7 +68,7 @@ public sealed partial class Layer
     /// linked raster/vector coverage follows the material, and styles are applied to its deformed silhouette.</summary>
     public Layer WarpAppearance(double scale = 1) => WarpAppearance(scale, interactive: false, crop: null);
 
-    private Layer WarpAppearance(double scale, bool interactive, SKRectI? crop)
+    private Layer WarpAppearance(double scale, bool interactive, SKRectI? crop, CancellationToken cancellation = default)
     {
         if (!HasWarp) return this;
         var source = Pixels!;
@@ -62,97 +77,103 @@ public sealed partial class Layer
         WarpedPixels appearance; WarpedPixels? before;
         lock (warpCache.Gate)
         {
-            var geometry = GeometryForWarp(Warp!);
-            SKBitmap? mask;
-            if ((Mask == null || MaskLinked && MaskFollowsWarp) && (VectorMask == null || VectorMaskFollowsWarp)) mask = RenderMask();
-            else
+            try
             {
-                // Coverage added after Warp (or independent of the layer) must not enter its source texture.
-                warpMaskSource ??= new Layer();
-                warpMaskSource.Pixels = Pixels; warpMaskSource.Transform = Transform;
-                warpMaskSource.Mask = MaskLinked && MaskFollowsWarp ? Mask : null;
-                warpMaskSource.MaskTransform = MaskTransform; warpMaskSource.MaskEnabled = MaskEnabled; warpMaskSource.MaskDefault = MaskDefault;
-                warpMaskSource.MaskDensity = MaskDensity; warpMaskSource.MaskFeather = MaskFeather;
-                warpMaskSource.VectorMask = VectorMaskFollowsWarp ? VectorMask : null; warpMaskSource.VectorMaskEnabled = VectorMaskEnabled;
-                mask = warpMaskSource.RenderMask();
-            }
-            var maskImage = mask == null ? null : Rendering.Pixels.ImageOf(mask);
-            bool Matches(WarpCache.Entry entry) => entry.Mesh.Equals(Warp) && ReferenceEquals(entry.Geometry, geometry)
-                && ReferenceEquals(entry.Source, sourceImage) && ReferenceEquals(entry.Original, originalImage)
-                && ReferenceEquals(entry.Mask, maskImage) && entry.Scale == scale && entry.Interactive == interactive
-                && (entry.Crop == crop || crop is { } requested && (entry.Crop == null || entry.Crop.Value.Contains(requested)));
-            // A full appearance or a containing exact viewport also has every requested sample.
-            // Validate the complete generation key before borrowing either one.
-            var cached = crop != null && warpCache.Native is { } native && Matches(native)
-                ? native : crop != null ? warpCache.Viewport : scale == 1 ? warpCache.Native : warpCache.Preview;
-            if (cached != null && Matches(cached))
-            {
-                appearance = cached.Appearance; before = cached.Before;
-                if (!interactive) warpCache.ReleaseCoverage();
-            }
-            else
-            {
-                var origin = FilterSource == null ? SKPoint.Empty : new SKPoint(-FilterPaddingX, -FilterPaddingY);
-                SKMatrix? coverage = mask == null ? null : SKMatrix.CreateScale((float)source.Width / mask.Width, (float)source.Height / mask.Height)
-                    .PostConcat(SKMatrix.CreateTranslation(origin.X, origin.Y));
-                var texture = source;
-                var prepared = warpCache.InteractiveCoverage;
-                if (prepared != null && prepared.Source == sourceImage && prepared.Mask == maskImage && prepared.Origin == origin && prepared.Placement == coverage)
-                    texture = prepared.Texture;
+                cancellation.ThrowIfCancellationRequested();
+                var geometry = GeometryForWarp(Warp!);
+                SKBitmap? mask;
+                if ((Mask == null || MaskLinked && MaskFollowsWarp) && (VectorMask == null || VectorMaskFollowsWarp)) mask = RenderMask();
                 else
                 {
-                    warpCache.ReleaseCoverage();
-                    if (interactive && mask != null && (long)source.RowBytes * source.Height <= DocumentLimits.MaxWarpPreviewCoverageBytes)
-                    {
-                        texture = WarpRenderer.ApplyCoverage(source, mask, origin, coverage);
-                        warpCache.InteractiveCoverage = new(sourceImage, maskImage!, origin, coverage, texture);
-                    }
+                    // Coverage added after Warp (or independent of the layer) must not enter its source texture.
+                    warpMaskSource ??= new Layer();
+                    warpMaskSource.Pixels = Pixels; warpMaskSource.Transform = Transform;
+                    warpMaskSource.Mask = MaskLinked && MaskFollowsWarp ? Mask : null;
+                    warpMaskSource.MaskTransform = MaskTransform; warpMaskSource.MaskEnabled = MaskEnabled; warpMaskSource.MaskDefault = MaskDefault;
+                    warpMaskSource.MaskDensity = MaskDensity; warpMaskSource.MaskFeather = MaskFeather;
+                    warpMaskSource.VectorMask = VectorMaskFollowsWarp ? VectorMask : null; warpMaskSource.VectorMaskEnabled = VectorMaskEnabled;
+                    mask = warpMaskSource.RenderMask();
                 }
-                try
+                var maskImage = mask == null ? null : Rendering.Pixels.ImageOf(mask);
+                bool Matches(WarpCache.Entry entry) => entry.Mesh.Equals(Warp) && ReferenceEquals(entry.Geometry, geometry)
+                    && ReferenceEquals(entry.Source, sourceImage) && ReferenceEquals(entry.Original, originalImage)
+                    && ReferenceEquals(entry.Mask, maskImage) && entry.Scale == scale && entry.Interactive == interactive
+                    && (entry.Crop == crop || crop is { } requested && (entry.Crop == null || entry.Crop.Value.Contains(requested)));
+                // A full appearance or a containing exact viewport also has every requested sample.
+                // Validate the complete generation key before borrowing either one.
+                var cached = crop != null && warpCache.Native is { } native && Matches(native)
+                    ? native : crop != null ? warpCache.Viewport : scale == 1 ? warpCache.Native : warpCache.Preview;
+                if (cached != null && Matches(cached))
                 {
-                    appearance = WarpRenderer.RenderRegion(texture, geometry, origin, ReferenceEquals(texture, source) ? mask : null, coverage, scale,
-                        interactive: interactive, renderClip: crop);
-                }
-                finally
-                {
-                    // The exact raster samples the same immutable material. Only the tessellation and output grid change.
+                    appearance = cached.Appearance; before = cached.Before;
                     if (!interactive) warpCache.ReleaseCoverage();
                 }
-                before = null;
-                try
-                {
-                    if (originalImage != null)
-                    {
-                        if (ReferenceEquals(source, FilterSource) && FilterPaddingX == 0 && FilterPaddingY == 0) before = appearance;
-                        else
-                        {
-                            var raw = FilterSource!; var extent = Rendering.Pixels.ContentBounds(raw);
-                            var region = extent.IsEmpty ? new SKRect(0, 0, raw.Width, raw.Height) : new SKRect(extent.Left, extent.Top, extent.Right, extent.Bottom);
-                            // A black filter mask must reproduce the original warp independently of the filter's
-                            // growing border/tessellation. Both textures still land in the same output pixel grid.
-                            var originalGeometry = new WarpGeometry(Warp!, raw.Width, raw.Height, region);
-                            before = WarpRenderer.RenderRegion(raw, originalGeometry, SKPoint.Empty, mask, coverage, scale, appearance.Bounds, interactive: interactive, renderClip: crop);
-                        }
-                    }
-                }
-                catch { appearance.Dispose(); throw; }
-                // Render bands may still read the preceding generation. Its bitmap is collected only after the
-                // last borrowed appearance node releases it, never disposed while another band is drawing.
-                var next = new WarpCache.Entry(Warp!, geometry, sourceImage, originalImage, maskImage, scale, interactive, crop, appearance, before);
-                if (crop.HasValue) warpCache.Viewport = next;
-                else if (scale == 1)
-                {
-                    warpCache.Native = next;
-                    // The full appearance now covers every viewport. Drop the redundant cache root;
-                    // existing borrowers retain their generation without disposing shared pixels.
-                    warpCache.Viewport = null;
-                }
                 else
                 {
-                    warpCache.Preview = next;
-                    if (warpCache.Native?.Mesh.Equals(Warp) == false) warpCache.Native = null;
+                    var origin = FilterSource == null ? SKPoint.Empty : new SKPoint(-FilterPaddingX, -FilterPaddingY);
+                    SKMatrix? coverage = mask == null ? null : SKMatrix.CreateScale((float)source.Width / mask.Width, (float)source.Height / mask.Height)
+                        .PostConcat(SKMatrix.CreateTranslation(origin.X, origin.Y));
+                    var texture = source;
+                    var prepared = warpCache.InteractiveCoverage;
+                    if (prepared != null && prepared.Source == sourceImage && prepared.Mask == maskImage && prepared.Origin == origin && prepared.Placement == coverage)
+                        texture = prepared.Texture;
+                    else
+                    {
+                        warpCache.ReleaseCoverage();
+                        if (interactive && mask != null && (long)source.RowBytes * source.Height <= DocumentLimits.MaxWarpPreviewCoverageBytes)
+                        {
+                            texture = WarpRenderer.ApplyCoverage(source, mask, origin, coverage);
+                            warpCache.InteractiveCoverage = new(sourceImage, maskImage!, origin, coverage, texture);
+                        }
+                    }
+                    try
+                    {
+                        appearance = WarpRenderer.RenderRegion(texture, geometry, origin, ReferenceEquals(texture, source) ? mask : null, coverage, scale,
+                            cancellationToken: cancellation, interactive: interactive, renderClip: crop);
+                    }
+                    finally
+                    {
+                        // The exact raster samples the same immutable material. Only the tessellation and output grid change.
+                        if (!interactive) warpCache.ReleaseCoverage();
+                    }
+                    before = null;
+                    try
+                    {
+                        if (originalImage != null)
+                        {
+                            if (ReferenceEquals(source, FilterSource) && FilterPaddingX == 0 && FilterPaddingY == 0) before = appearance;
+                            else
+                            {
+                                var raw = FilterSource!; var extent = Rendering.Pixels.ContentBounds(raw);
+                                var region = extent.IsEmpty ? new SKRect(0, 0, raw.Width, raw.Height) : new SKRect(extent.Left, extent.Top, extent.Right, extent.Bottom);
+                                // A black filter mask must reproduce the original warp independently of the filter's
+                                // growing border/tessellation. Both textures still land in the same output pixel grid.
+                                var originalGeometry = new WarpGeometry(Warp!, raw.Width, raw.Height, region);
+                                before = WarpRenderer.RenderRegion(raw, originalGeometry, SKPoint.Empty, mask, coverage, scale, appearance.Bounds, cancellation,
+                                    interactive: interactive, renderClip: crop);
+                            }
+                        }
+                    }
+                    catch { appearance.Dispose(); throw; }
+                    // Render bands may still read the preceding generation. Its bitmap is collected only after the
+                    // last borrowed appearance node releases it, never disposed while another band is drawing.
+                    var next = new WarpCache.Entry(Warp!, geometry, sourceImage, originalImage, maskImage, scale, interactive, crop, appearance, before);
+                    if (crop.HasValue) warpCache.Viewport = next;
+                    else if (scale == 1)
+                    {
+                        warpCache.Native = next;
+                        // The full appearance now covers every viewport. Drop the redundant cache root;
+                        // existing borrowers retain their generation without disposing shared pixels.
+                        warpCache.Viewport = null;
+                    }
+                    else
+                    {
+                        warpCache.Preview = next;
+                        if (warpCache.Native?.Mesh.Equals(Warp) == false) warpCache.Native = null;
+                    }
                 }
             }
+            finally { warpCache.ApplyRelease(); }
         }
         var proxy = Clone(); proxy.Warp = null; proxy.Pixels = appearance.Bitmap;
         var frame = SKMatrix.CreateScale((float)appearance.Bounds.Width / appearance.Bitmap.Width, (float)appearance.Bounds.Height / appearance.Bitmap.Height)
@@ -190,6 +211,9 @@ public sealed partial class Layer
     };
 
     internal Layer WarpAppearanceForView(float viewScale, bool interactive = false, SKRect? viewport = null)
+        => WarpAppearanceForView(viewScale, interactive, viewport, default);
+
+    internal Layer WarpAppearanceForView(float viewScale, bool interactive, SKRect? viewport, CancellationToken cancellation)
     {
         if (!HasWarp) return this;
         var matrix = WarpMatrix;
@@ -234,7 +258,7 @@ public sealed partial class Layer
                 if (retained != bounds) crop = retained;
             }
         }
-        return WarpAppearance(scale, interactive && scale < 1, crop);
+        return WarpAppearance(scale, interactive && scale < 1, crop, cancellation);
     }
 
     /// <summary>Coverage for picking the actual visible material, excluding styles such as its cast shadow.</summary>

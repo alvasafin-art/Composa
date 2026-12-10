@@ -5,8 +5,10 @@ namespace Composa.Model;
 
 public sealed partial class Layer
 {
-    private sealed record WarpGeometryState(WarpMesh Mesh, SKImage Pixels, SKImage? Source, int PaddingX, int PaddingY, bool CurrentGrid, WarpGeometry Geometry);
+    private sealed record WarpGeometryState(WarpMesh Mesh, object PixelGeneration, object? SourceGeneration,
+        int PaddingX, int PaddingY, bool CurrentGrid, WarpGeometry Geometry);
     private WarpGeometryState? warpGeometry;
+    private readonly Lock warpGeometryGate = new();
 
     /// <summary>Existing meshes use the immutable unfiltered grid; a new mesh starts in the current appearance grid
     /// and that appearance is retained as its smart source before the interactive edit starts.</summary>
@@ -36,18 +38,22 @@ public sealed partial class Layer
     internal WarpGeometry GeometryForWarp(WarpMesh mesh, bool currentGrid = false)
     {
         var pixels = Pixels ?? throw new InvalidOperationException("A Warp surface requires image pixels.");
-        var image = Rendering.Pixels.ImageOf(pixels); var source = FilterSource == null ? null : Rendering.Pixels.ImageOf(FilterSource);
-        lock (warpCache.Gate)
+        // Bounds never need a raster image or its pyramid lock. The extent token
+        // changes on Pixels.Invalidate, including in-place edits made by callers.
+        var content = Rendering.Pixels.ContentExtentOf(pixels);
+        var sourceContent = FilterSource == null ? default : Rendering.Pixels.ContentExtentOf(FilterSource);
+        lock (warpGeometryGate)
         {
-            if (warpGeometry is { } cached && cached.Mesh.Equals(mesh) && ReferenceEquals(cached.Pixels, image) && ReferenceEquals(cached.Source, source)
+            if (warpGeometry is { } cached && cached.Mesh.Equals(mesh) &&
+                ReferenceEquals(cached.PixelGeneration, content.Generation) && ReferenceEquals(cached.SourceGeneration, sourceContent.Generation)
                 && cached.PaddingX == FilterPaddingX && cached.PaddingY == FilterPaddingY && cached.CurrentGrid == currentGrid) return cached.Geometry;
             var basis = currentGrid ? pixels : FilterSource ?? pixels;
             var dx = !currentGrid && FilterSource != null ? -FilterPaddingX : 0; var dy = !currentGrid && FilterSource != null ? -FilterPaddingY : 0;
-            var bounds = Rendering.Pixels.ContentBounds(pixels);
+            var bounds = content.Bounds;
             var region = bounds.IsEmpty ? SKRect.Empty : new SKRect(bounds.Left + dx, bounds.Top + dy, bounds.Right + dx, bounds.Bottom + dy);
             if (FilterSource != null)
             {
-                var original = Rendering.Pixels.ContentBounds(FilterSource);
+                var original = sourceContent.Bounds;
                 if (!original.IsEmpty)
                 {
                     var ox = currentGrid ? FilterPaddingX : 0; var oy = currentGrid ? FilterPaddingY : 0;
@@ -57,7 +63,7 @@ public sealed partial class Layer
             }
             if (region.IsEmpty) region = new(0, 0, basis.Width, basis.Height);
             var geometry = new WarpGeometry(mesh, basis.Width, basis.Height, region);
-            warpGeometry = new(mesh, image, source, FilterPaddingX, FilterPaddingY, currentGrid, geometry); return geometry;
+            warpGeometry = new(mesh, content.Generation, sourceContent.Generation, FilterPaddingX, FilterPaddingY, currentGrid, geometry); return geometry;
         }
     }
 }

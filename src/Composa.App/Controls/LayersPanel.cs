@@ -260,6 +260,7 @@ public sealed partial class LayersPanel : UserControl
             finishRename?.Invoke(true);
             renaming = null;
             ForgetRecentRows();
+            warpThumbnailRequests.Clear(); warpThumbnails.Clear();
             session = value;
             observedActiveLayer = session?.Document.ActiveLayerId;
             if (session != null) session.LayersChanged += ModelChanged;

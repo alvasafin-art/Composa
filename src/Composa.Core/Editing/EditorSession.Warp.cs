@@ -7,6 +7,8 @@ namespace Composa.Editing;
 /// <summary>A retained-source mesh edit. Pointer updates only replace geometry, never the source pixels or placement.</summary>
 public sealed class WarpEdit
 {
+    private static long nextIdentity;
+    internal long FrameIdentity { get; } = Interlocked.Increment(ref nextIdentity);
     private readonly EditorSession session;
     private readonly Layer originalSource;
     internal WarpMesh? Original { get; }
@@ -54,6 +56,9 @@ public sealed class WarpEdit
 
 public sealed partial class EditorSession
 {
+    private (long Identity, Guid Layer, WarpMesh Mesh)? committedWarpFrame;
+    public long CanvasWarpIdentity => WarpEdit?.FrameIdentity ?? (committedWarpFrame is { } committed &&
+        Equals(document.Find(committed.Layer)?.Warp, committed.Mesh) ? committed.Identity : 0);
     public WarpEdit? WarpEdit { get; private set; }
     public bool CanWarp => !IsEditingChannel && !IsEditingMask && document.SelectedLayerIds.Count == 1 && ActiveLayer is { Pixels: not null } layer && !PositionLocked(layer) && !PixelsLocked(layer);
 
@@ -93,6 +98,7 @@ public sealed partial class EditorSession
         if (mesh.IsIdentity) edit.Layer.Warp = null;
         if (Equals(edit.Layer.Warp, edit.Original))
         {
+            committedWarpFrame = null;
             // Restore preparation in place: the next command may already hold the live target layer.
             edit.RestoreSource();
             if (transactionDepth == 0) pendingBefore = null;
@@ -102,6 +108,7 @@ public sealed partial class EditorSession
         {
             try
             {
+                committedWarpFrame = (edit.FrameIdentity, edit.Layer.Id, mesh);
                 Commit(); InvalidateAll(); LayersChanged?.Invoke();
             }
             catch { Cancel(); throw; }
@@ -112,6 +119,7 @@ public sealed partial class EditorSession
     {
         if (WarpEdit is not { } edit) return;
         WarpEdit = null;
+        committedWarpFrame = null;
         edit.Layer.ReleaseWarpViewport();
         if (transactionDepth > 0) { edit.RestoreSource(); InvalidateAll(); LayersChanged?.Invoke(); }
         else Cancel();

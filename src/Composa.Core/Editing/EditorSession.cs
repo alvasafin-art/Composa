@@ -563,27 +563,33 @@ public sealed partial class EditorSession
     /// borrowed, never copied or disposed: edits replace them, and the snapshot keeps them alive.
     /// Live edits still use their specialized presentation until their mutable buffers commit.
     /// </summary>
+    private Guid? capturedWarpLayer;
+    private long capturedWarpIdentity;
+
     public EditorSession? CaptureCanvasFrame()
     {
         if (!CanCaptureCanvasFrame) return null;
         // CurrentOptions normally clears a deleted solo target while rendering. Do it
         // on the editor before cloning, so normalization cannot make every snapshot stale.
         if (SoloLayerId is { } solo && document.Find(solo) == null) SoloLayerId = null;
-        return CaptureNavigatorView();
+        var snapshot = CaptureNavigatorView();
+        snapshot.capturedWarpLayer = WarpEdit?.Layer.Id;
+        snapshot.capturedWarpIdentity = CanvasWarpIdentity;
+        return snapshot;
     }
 
     // TransformEdit changes placement records, never the borrowed source planes.
     // Channel/floating previews and enclosing scripted transactions own mutable pixels.
     public bool CanCaptureCanvasFrame => (!IsInteracting || Transform != null && channelTransform == null &&
-        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
-        finishingStrokeEffect == null && mockupViewport == null && fontSample == null && WarpEdit == null;
+        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || WarpEdit != null && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
+        finishingStrokeEffect == null && mockupViewport == null && fontSample == null;
 
     public bool MatchesCanvasPresentation(EditorSession snapshot) =>
         document.Width == snapshot.document.Width && document.Height == snapshot.document.Height &&
         document.Depth == snapshot.document.Depth && document.ColorMode == snapshot.document.ColorMode && document.Profile.Equals(snapshot.document.Profile) &&
         editingAlphaChannel == snapshot.editingAlphaChannel && VisibleRgbChannels == snapshot.VisibleRgbChannels &&
         AlphaChannelOverlay == snapshot.AlphaChannelOverlay && SoloLayerId == snapshot.SoloLayerId &&
-        comparisonGroup == snapshot.comparisonGroup;
+        comparisonGroup == snapshot.comparisonGroup && CanvasWarpIdentity == snapshot.capturedWarpIdentity;
 
     public void RenderView(SKBitmap target, SKRectI area, RenderView view) => RenderViewportFrame(target, area, view);
 
@@ -623,14 +629,15 @@ public sealed partial class EditorSession
             options = new RenderOptions { Overrides = overrides };
         }
         using var patch = options == null ? StrokeEffectPatch(area, view) : null;
-        var viewportWarp = WarpEdit?.Layer ?? (patch == null && document.SceneCamera == null && view.OutputOffset == null
+        var editingWarp = WarpEdit?.Layer ?? (capturedWarpLayer is { } warpId ? document.Find(warpId) : null);
+        var viewportWarp = editingWarp ?? (patch == null && document.SceneCamera == null && view.OutputOffset == null
             && ActiveLayer is { HasWarp: true } activeWarp ? activeWarp : null);
         if (viewportWarp != null)
         {
             var viewport = SKRect.Create(view.Origin.X, view.Origin.Y, target.Width / view.Scale, target.Height / view.Scale);
             var margin = (float)DocumentRenderer.SamplingMargin(document) + 4;
             viewport.Inflate(margin, margin);
-            options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = (viewportWarp.Id, viewport, WarpEdit != null && interactiveWarp) };
+            options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = (viewportWarp.Id, viewport, editingWarp != null && interactiveWarp) };
         }
         else if (patch != null)
             options = new RenderOptions { EffectPatch = patch };

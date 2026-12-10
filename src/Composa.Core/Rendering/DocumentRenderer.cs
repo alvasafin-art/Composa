@@ -524,8 +524,8 @@ public static partial class DocumentRenderer
     private static void RenderNodes(IReadOnlyList<Layer> nodes, Tile tile, RenderOptions? options)
     {
         Layer WarpView(Layer layer) => options?.WarpPreview is { } warp && warp.LayerId == layer.Id
-            ? layer.WarpAppearanceForView(tile.View.Scale, warp.Interactive, warp.Viewport)
-            : layer.WarpAppearanceForView(tile.View.Scale);
+            ? layer.WarpAppearanceForView(tile.View.Scale, warp.Interactive, warp.Viewport, options.Cancellation)
+            : layer.WarpAppearanceForView(tile.View.Scale, false, null, options?.Cancellation ?? default);
         for (var i = 0; i < nodes.Count; i++)
         {
             options?.Cancellation.ThrowIfCancellationRequested();

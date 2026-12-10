@@ -1300,6 +1300,13 @@ public sealed partial class CanvasView
     private void UpdateMoveHover(Point position, KeyModifiers modifiers)
     {
         if (session == null) return;
+        // Warp owns pointer picking and draws its own overlay. Picking a Move
+        // target here would synchronously rasterize the material on release.
+        if (session.WarpEdit != null)
+        {
+            if (moveHover != null) { moveHover = null; InvalidateCanvas(); }
+            return;
+        }
         var frame = ShowTransformControls && CurrentFrame() is { } current
             ? HitFrame(current, position, allowRotate: true) : TransformHandle.None;
         bool direct = modifiers.HasFlag(KeyModifiers.Control), extend = modifiers.HasFlag(KeyModifiers.Shift);

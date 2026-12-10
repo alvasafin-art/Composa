@@ -15,6 +15,12 @@ public static partial class Pixels
     /// <summary>The non-transparent source rectangle. Committed pixels are immutable, so scan only once per bitmap.</summary>
     public static SKRectI ContentBounds(SKBitmap bitmap) => extents.GetValue(bitmap, static image => new(ScanContent(image))).Bounds;
 
+    internal static (object Generation, SKRectI Bounds) ContentExtentOf(SKBitmap bitmap)
+    {
+        var extent = extents.GetValue(bitmap, static image => new(ScanContent(image)));
+        return (extent, extent.Bounds);
+    }
+
     private sealed record CoverageFlag(bool HasPixels);
     private static readonly ConditionalWeakTable<SKBitmap, CoverageFlag> coverageFlags = new();
 

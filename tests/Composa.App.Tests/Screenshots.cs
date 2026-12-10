@@ -24,7 +24,8 @@ internal static class Screenshots
             Dispatcher.UIThread.RunJobs();
             var canvases = window.GetVisualDescendants().OfType<CanvasView>().Where(c => c.IsEffectivelyVisible).ToArray();
             foreach (var canvas in canvases) if (canvas.FrameError is { } error) throw new InvalidOperationException("Canvas preparation failed", error);
-            if (canvases.All(c => !c.FramePending && !c.FrameWorkPending)) return;
+            if (canvases.All(c => !c.FramePending && !c.FrameWorkPending) &&
+                window.GetVisualDescendants().OfType<LayersPanel>().All(p => !p.WarpThumbnailsPending)) return;
             if (timeout.Elapsed > TimeSpan.FromSeconds(30)) throw new TimeoutException("Canvas did not present current pixels: " +
                 string.Join("; ", canvases.Select(c => $"requested={c.RequestedFrameVersion}, published={c.PublishedFrameVersion}, drawn={c.DisplayedFrameVersion}, pending={c.FramePending}, work={c.FrameWorkPending}, buffers={c.FrameBufferCount}/{c.FrameBufferBytes}")));
             Thread.Sleep(1); // Test-only pump: the normal asynchronous worker and publication remain enabled.
