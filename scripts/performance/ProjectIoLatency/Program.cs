@@ -9,7 +9,7 @@ using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
 
-if (args.Length < 3) throw new ArgumentException("probe|run fixtures-folder output-folder");
+if (args.Length < 3) throw new ArgumentException("probe|run|encode|read|inspect input-folder output-folder");
 var fixtures = Path.GetFullPath(args[1]); var output = Path.GetFullPath(args[2]); Directory.CreateDirectory(output);
 var rows = new List<object>();
 if (args[0] == "probe")
@@ -46,6 +46,22 @@ else if (args[0] == "encode")
         rows.Add(new { iteration = i, ms, cpuMs, bytes = sink.Bytes, workingSet = process.WorkingSet64 });
         File.WriteAllText(Path.Combine(output, "encode.json"), JsonSerializer.Serialize(rows, Json()));
     }
+}
+else if (args[0] == "read")
+{
+    using var process = Process.GetCurrentProcess(); process.Refresh(); var cpu = process.TotalProcessorTime;
+#if CANVAS_PERFORMANCE
+    CanvasPerformanceTrace.Reset();
+#endif
+    var start = Stopwatch.GetTimestamp(); var document = ProjectFile.Load(Path.Combine(fixtures, "photo.cmps"));
+    var ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    process.Refresh(); var cpuMs = (process.TotalProcessorTime - cpu).TotalMilliseconds;
+    rows.Add(new { ms, cpuMs, state = State(document), workingSet = process.WorkingSet64,
+#if CANVAS_PERFORMANCE
+        trace = CanvasPerformanceTrace.Snapshot(),
+#endif
+        source = fixtures });
+    File.WriteAllText(Path.Combine(output, "read.json"), JsonSerializer.Serialize(rows, Json()));
 }else if (args[0] == "inspect")
 {
     foreach (var name in new[] { "rgb8", "mask", "photo" })
