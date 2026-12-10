@@ -26,7 +26,7 @@ public sealed partial class MainWindow
             try
             {
                 accepted = await dialog.ShowOnCanvas(canvas, mapping,
-                    controls => ShowPropertiesEditor("Liquify", controls, dialog.HeaderActions, scrollContent: false), pixels =>
+                    controls => ShowPropertiesEditor("Liquify", controls, dialog.HeaderActions), pixels =>
                 {
                     if (ReferenceEquals(session, target) && target.IsPreviewing) target.PreviewComputedFill(pixels);
                 });

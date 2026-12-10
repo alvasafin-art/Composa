@@ -182,9 +182,10 @@ public sealed partial class CanvasView
             });
         }
 
-        if (drag == Drag.Gradient || HasPendingGradient)
+        var gradientHandles = drag == Drag.Gradient || HasPendingGradient ? (gradientFrom, gradientTo) : ActiveGradientEndpoints();
+        if (gradientHandles is { } gradientEnds)
         {
-            SKPoint from = view.MapPoint(gradientFrom), to = view.MapPoint(gradientTo);
+            SKPoint from = view.MapPoint(gradientEnds.Item1), to = view.MapPoint(gradientEnds.Item2);
             steps.Add(canvas =>
             {
                 using var dark = new SKPaint { Color = SKColors.Black, StrokeWidth = 3 * hair, IsAntialias = true, Style = SKPaintStyle.Stroke };

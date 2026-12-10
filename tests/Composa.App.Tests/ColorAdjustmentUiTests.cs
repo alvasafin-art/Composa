@@ -61,7 +61,7 @@ public sealed class ColorAdjustmentUiTests
             var channels = Find<ComboBox>(panel, "LevelsChannel");
             channels.SelectedIndex = 1;
             Assert.True(Find<NumericUpDown>(panel, "LevelsInputblack").Value > 0);
-            Click(panel.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Locale.T("Reset"))));
+            Click(window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AdjustmentReset"));
             Find<NumericUpDown>(panel, "LevelsGamma").Value = 1.13m;
             Find<NumericUpDown>(panel, "LevelsInputblack").Value = 13;
             Find<NumericUpDown>(panel, "LevelsInputwhite").Value = 236;

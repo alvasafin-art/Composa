@@ -105,17 +105,17 @@ internal static class AiGenerationControls
         return Ui.Row(4, run, variants);
     }
 
-    internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models)
+    internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models, bool compactSelection = false)
     {
         // Items carry the route and server identifier even when two files share a display name.
         Control Row(ImageModelChoice? model, bool details)
         {
             if (model == null) return new TextBlock();
-            var description = details ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
+            var description = details || compactSelection ? Locale.T(model.Name) : $"{Locale.T(model.Name)} · {Locale.T(model.ConnectionLabel)}";
             if (!model.Available) description += " · " + Locale.T("Unavailable");
             var name = Ui.Label(description, size: details ? null : 12);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
-            Locale.Tip(name, $"{Locale.T(model.ConnectionLabel)}\n{model.Identifier}");
+            Locale.Tip(name, $"{Locale.T(model.ConnectionLabel)}\n{Locale.T(model.Name)}\n{model.Identifier}");
             return name;
         }
         var items = new List<object>();
@@ -136,7 +136,12 @@ internal static class AiGenerationControls
         picker.ItemTemplate = new FuncDataTemplate<ImageModelChoice>((item, _) => Row(item, true));
         picker.SelectionBoxItemTemplate = new FuncDataTemplate<ImageModelChoice>((item, _) => Row(item, false));
         StyleModelField(picker, "Image model");
-        picker.Padding = new Thickness(5, 0, 1, 0);
+        if (compactSelection)
+        {
+            picker.Height = 28;
+            picker.MinWidth = 0;
+        }
+        picker.Padding = compactSelection ? new Thickness(9, 0, 5, 0) : new Thickness(5, 0, 1, 0);
     }
 
     internal static void StyleModelPicker(ComboBox picker, IReadOnlyList<EngineProfile> packs, Func<EngineProfile, string> modelName)

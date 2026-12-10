@@ -50,17 +50,18 @@ public sealed partial class MainWindow
             var bitmap = target?.Pixels ?? editor.Composite();
             using var source = Pixels.ConvertWorking(bitmap, Pixels.DepthOf(bitmap), Pixels.ProfileOf(bitmap));
             using var cancel = new CancellationTokenSource();
-            var bar = new ProgressBar { IsIndeterminate = true, Width = 250, Maximum = 1 };
+            using var complete = new CancellationTokenSource();
+            var bar = new ProgressBar { Name = "UpscaleProgress", IsIndeterminate = true, Maximum = 1 };
             var status = Ui.Label(Locale.T("Loading model"));
+            status.Name = "UpscaleStatus";
             var report = new Progress<double>(fraction =>
             {
                 bar.IsIndeterminate = false;
                 bar.Value = fraction;
-                status.Text = $"{Locale.T("Upscale")} · {fraction:P0}";
+                status.Text = $"{fraction:P0}";
             });
-            var progress = new DialogWindow("Upscale", Ui.Column(6, status, bar), "Cancel", false);
-            var shown = progress.Ask(this);
-            progress.Closed += (_, _) => cancel.Cancel();
+            var shown = ShowPropertiesEditor("Upscale", Ui.Column(8, status, bar), dismiss: cancel.Cancel,
+                cancelOnly: true, completionToken: complete.Token);
             try
             {
                 using var worker = SiaxUpscaler.UsesSharedIntelGpu ? new SiaxWorker() : null;
@@ -68,7 +69,7 @@ public sealed partial class MainWindow
                     worker == null ? null : worker.Run), cancel.Token);
                 cancel.Token.ThrowIfCancellationRequested();
             }
-            finally { if (progress.IsVisible) progress.Close(); await shown; }
+            finally { complete.Cancel(); await shown; }
             if (session != editor || editor.Revision != revision || editor.IsInteracting || IsDragging) return;
             if (target == null)
             {

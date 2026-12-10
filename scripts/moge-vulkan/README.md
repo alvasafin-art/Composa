@@ -9,4 +9,6 @@ Build on Windows in a Visual Studio developer shell using the prerequisites in [
     cmake --build vulkan-build --target composa-moge-vulkan
     vulkan-build/composa-moge-vulkan.exe --probe
 
-In Composa, select the executable under **Settings → Performance → Use Vulkan runner…**, then choose **Vulkan** for MoGe 3. Install the CPU runtime if prompted. It prepares a cached copy of the same FP16 weights for the helper. Spirula Studio's Vulkan library performs inference. The helper is distributed separately under GPL‑3.0 or later with Spirula Studio and its corresponding source.
+On Windows x64, select **Install Vulkan** in **Settings → Performance**. Composa verifies the archive, installs the runner and its CPU preparation runtime, and selects Vulkan for MoGe 3 FP16. The CPU runtime prepares a cached copy of the FP16 weights. Spirula Studio's Vulkan library performs inference.
+
+The runner is distributed separately under GPL‑3.0 or later with its corresponding source. The installer uses the pinned archive `Composa-MoGe3-Vulkan-Runner-win-x64.zip` from the `runtime-moge3-vulkan-win-x64-v1` GitHub release. For an offline install of the runner, place that same archive beside the app. The CPU preparation runtime still downloads if it is absent.

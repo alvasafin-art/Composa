@@ -54,15 +54,15 @@ public class ColorLookupUiTests
         var layer = session.AddAdjustmentLayer(original); window.AddSession(session); var state = session.History.CurrentId;
         try
         {
-            var task = Edit(window, layer); var dialog = window.OwnedWindows.OfType<DialogWindow>().Single(); Dispatcher.UIThread.RunJobs();
+            var task = Edit(window, layer); var dialog = PropertiesTest.Open(window); Dispatcher.UIThread.RunJobs();
             Assert.Equal("Warm lift", dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "LookupTitle").Text);
             dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LookupSpace").SelectedIndex = Array.IndexOf(Enum.GetValues<LookupRgbSpace>(), LookupRgbSpace.WorkingRgb);
-            var field = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Name == "LookupStrength"); field.BeginEdit(); Dispatcher.UIThread.RunJobs(); field.GetVisualDescendants().OfType<TextBox>().Single().Text = "40"; dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            var field = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Name == "LookupStrength"); field.BeginEdit(); Dispatcher.UIThread.RunJobs(); field.GetVisualDescendants().OfType<TextBox>().Single().Text = "40"; window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             await Tick(); Assert.Equal(40, Assert.IsType<ColorLookupAdjustment>(layer.Adjustment).Strength); Assert.Equal(LookupRgbSpace.WorkingRgb, ((ColorLookupAdjustment)layer.Adjustment!).Space); Assert.Equal(state, session.History.CurrentId);
-            var preview = dialog.GetVisualDescendants().OfType<CheckBox>().Single(c => Equals(c.Content, "Preview")); preview.IsChecked = false; await Tick(); Assert.True(layer.Adjustment!.IsIdentity); preview.IsChecked = true; await Tick(); Assert.Equal(40, ((ColorLookupAdjustment)layer.Adjustment!).Strength);
-            Assert.True(Screenshots.Save(dialog, "color-lookup-rgb16")); dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Finish(task); Assert.Equal("Edit Adjustment", session.History.UndoName);
-            task = Edit(window, layer); dialog = window.OwnedWindows.OfType<DialogWindow>().Single(); dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ClearLookup").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Tick(); Assert.Null(((ColorLookupAdjustment)layer.Adjustment!).Table);
-            dialog.Close(false); await Finish(task); layer = session.ActiveLayer!; Assert.Same(original.Table, ((ColorLookupAdjustment)layer.Adjustment!).Table); Assert.Equal(40, ((ColorLookupAdjustment)layer.Adjustment!).Strength);
+            var preview = window.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(c => c.Name == "AdjustmentOriginal"); preview.IsChecked = true; await Tick(); Assert.True(layer.Adjustment!.IsIdentity); preview.IsChecked = false; await Tick(); Assert.Equal(40, ((ColorLookupAdjustment)layer.Adjustment!).Strength);
+            Assert.True(Screenshots.Save(window, "color-lookup-rgb16")); PropertiesTest.Press(dialog, "Apply"); await Finish(task); Assert.Equal("Edit Adjustment", session.History.UndoName);
+            task = Edit(window, layer); dialog = PropertiesTest.Open(window); dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ClearLookup").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Tick(); Assert.Null(((ColorLookupAdjustment)layer.Adjustment!).Table);
+            PropertiesTest.Press(dialog, "Cancel"); await Finish(task); layer = session.ActiveLayer!; Assert.Same(original.Table, ((ColorLookupAdjustment)layer.Adjustment!).Table); Assert.Equal(40, ((ColorLookupAdjustment)layer.Adjustment!).Strength);
             session.Undo(); Assert.Equal(state, session.History.CurrentId); Assert.True(original.ContentEquals(session.ActiveLayer!.Adjustment!)); Assert.Same(source, session.Document.Layers[0].Pixels);
         }
         finally { session.MarkSaved("lookup-ui.cmps", session.History.CurrentId); window.Close(); }

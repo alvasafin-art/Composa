@@ -139,7 +139,11 @@ public sealed partial class MainWindow : Window
         // The column has the Layers panel's width, so a long step name is cut off rather than widening it.
         navigator = new NavigatorPanel(canvas);
         var navigatorSection = new DockSection("Navigator", navigator, new(Visible: false, Height: 220));
-        generationSection = new DockSection("AI Generation", BuildGenerationDock(), new(Visible: false, Height: 164));
+        generationSection = new DockSection("AI Generation", BuildGenerationDock(out var generationPrice), new(Visible: false, Height: 184))
+        {
+            MinimumExpandedHeight = 184,
+            TitleDetail = generationPrice
+        };
         var properties = new DockSection("Properties", propertiesView, new(Height: 232));
         var documentInfoPanel = new Border
         {
@@ -214,7 +218,11 @@ public sealed partial class MainWindow : Window
         canvas.ContextRequested += CanvasContextRequested;
         layers.EditTextRequested += BeginTextEdit;
         layers.AutoLayoutRequested += () => _ = PrepareAutoLayout();
-        layers.EditShapeRequested += layer => { session?.SelectLayer(layer.Id); SelectTool(Tool.Shape); };
+        layers.EditShapeRequested += layer =>
+        {
+            session?.SelectLayer(layer.Id);
+            SelectTool(layer.PlacedGradient != null ? Tool.Gradient : Tool.Shape);
+        };
         layers.TransformRequested += () => Execute(commands.First(c => c.Id == "Transform Layer"));
         layers.ContextGesture = id => commands.FirstOrDefault(c => c.Id == id)?.Gesture;
         layers.CanOpenLayerContext = () => canvas.CanOpenEditorContext && session?.IsEditingText == false && !IsDragging && layoutProposal == null;
@@ -477,7 +485,13 @@ public sealed partial class MainWindow : Window
         };
         added.Problem += message => { if (added == session) ShowProblem(message); };
         added.LayersChanged += () => { if (added == session) OnSessionLayersChanged(); };
-        added.ChannelsChanged += () => { if (added == session) { UpdateStatus(); if (added.IsEditingMask != optionsEditingMask) RebuildOptions(); else refreshOptions?.Invoke(); } };
+        added.ChannelsChanged += () =>
+        {
+            if (added != session) return;
+            UpdateStatus();
+            if (added.IsEditingMask != optionsEditingMask || added.IsEditingComponent != optionsEditingComponent) RebuildOptions();
+            else refreshOptions?.Invoke();
+        };
         added.TextChanged += () => { if (added == session) refreshOptions?.Invoke(); };
         var wasPaintingSelection = false;
         added.SelectionChanged += () =>
@@ -1238,6 +1252,8 @@ public sealed partial class MainWindow : Window
         if (session == null) return;
         foregroundSwatch.Background = new SolidColorBrush(session.Foreground.ToDisplay(session.Document.Profile, DisplayProfile));
         backgroundSwatch.Background = new SolidColorBrush(session.Background.ToDisplay(session.Document.Profile, DisplayProfile));
+        syncBrushColor?.Invoke();
+        syncGradientColors?.Invoke();
     }
 
     private async Task PickColor(bool foreground)
@@ -1248,7 +1264,15 @@ public sealed partial class MainWindow : Window
         // swatch does (on the selected letters, or all of them), and goes back to its own colors on Cancel.
         var editing = foreground ? target.TextEdit : null;
         var original = target.CurrentTextStyle;
-        void Recolor(SKColor color) { if (editing != null && target.TextEdit == editing) target.SetTextColor((uint)color | 0xFF000000); }
+        var textLayer = foreground && editing == null && RailTool(target.Tool) == Tool.Text &&
+            target.ActiveLayer is { Text: not null } selected && !target.PixelsLocked(selected) ? selected : null;
+        if (textLayer != null) target.Begin("Change Text Style");
+        void Recolor(SKColor color)
+        {
+            var opaque = (uint)color | 0xFF000000;
+            if (editing != null && target.TextEdit == editing) target.SetTextColor(opaque);
+            else if (textLayer != null) target.PreviewTextStyle(textLayer, style => style.WithColor(opaque, 0, 0));
+        }
         var picker = new WorkingColorPicker(foreground ? target.Foreground : target.Background, target.Document.Profile,
             DisplayProfile, compact: true, colorMode: target.Document.ColorMode);
         picker.Changed += Recolor;
@@ -1267,6 +1291,7 @@ public sealed partial class MainWindow : Window
         {
             canvas.StartFilterPointer = null;
             canvas.SetFilterPicker(false);
+            if (textLayer != null) target.Cancel();
         }
         SKColor? picked = accepted && session == target ? picker.Color : null;
         if (picked is not { } color)
@@ -1275,7 +1300,8 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (foreground) target.Foreground = color; else target.Background = color;
-        Recolor(color);
+        if (textLayer != null && target.ActiveLayer?.Id == textLayer.Id) target.SetTextColor((uint)color | 0xFF000000);
+        else Recolor(color);
         UpdateColors();
         refreshOptions?.Invoke();
     }
@@ -1298,6 +1324,13 @@ public sealed partial class MainWindow : Window
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();
+        if (!settings.CanvasOnly && (tool == Tool.Gradient ||
+            tool == Tool.Brush && session.CanEditPixels && !session.IsEditingMask && !session.IsEditingComponent))
+        {
+            var properties = dock.Section("Properties");
+            dock.SetVisible(properties, true);
+            dock.Activate(properties);
+        }
         RebuildOptions(updateLayout: false);
         UpdateStatus();
         // The Move bar has a second row. Settle the viewport before the next pointer event maps its coordinates.
@@ -1380,7 +1413,9 @@ public sealed partial class MainWindow : Window
         Tool.HealingBrush => "Alt-click sets the texture source · Drag to heal · [ ] size",
         Tool.Patch => "Select an area, then drag it to the donor · Escape cancels",
         Tool.Smear => "Drag to " + (s.SmearMode == SmearMode.Liquify ? "push pixels" : s.SmearMode.ToString().ToLowerInvariant()) + " · [ ] size · 1–0 strength",
-        Tool.Gradient => "Drag to draw from foreground to " + (s.GradientToTransparent ? "transparent" : "background") + " · Drag an end to adjust · Shift snaps to 90° · Enter applies · Escape cancels",
+        Tool.Gradient when s.IsEditingMask || s.IsEditingComponent =>
+            "Drag to draw from foreground to " + (s.GradientToTransparent ? "transparent" : "background") + " · Drag an end to adjust · Shift snaps to 90° · Enter applies · Escape cancels",
+        Tool.Gradient => "Drag to draw a gradient · Drag an end to adjust · Shift snaps to 90°",
         Tool.Shape => s.ShapeKind == ShapeKind.Line ? "Drag to draw a line on a new layer · Shift snaps to 90° · Tab for the next shape" : "Click for dimensions · Drag to draw a shape on a new layer · Shift square · Alt from center · Tab for the next shape",
         Tool.Text => s.IsEditingText ? "Type · Drag the box's handles to resize it · Alt+arrows tracking and leading · Ctrl+Enter finishes · Escape cancels" : "Click for point text · Drag a box for paragraph text · Click text to edit it",
         Tool.TextOnPath => s.IsEditingText ? "Drag the start handle · Enter finishes · Escape cancels" : "Click a vector contour where the text should begin",

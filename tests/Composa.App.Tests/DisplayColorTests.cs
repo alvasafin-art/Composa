@@ -103,12 +103,12 @@ public class DisplayColorTests
             window.Settings.DisplayColorMode = DisplayColorMode.Custom; window.Settings.DisplayProfilePath = path; await window.RefreshDisplayColor();
             var initial = new SKColor(100, 150, 200);
             var pick = Prompts.Color(window, "sRGB on a calibrated display", initial); Dispatcher.UIThread.RunJobs();
-            var dialog = window.OwnedWindows.Single(); var picker = dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
-            Assert.Equal(initial, picker.Color); Assert.True(Screenshots.Save(dialog, "display-profile-color-picker"));
-            dialog.Close(true); Assert.Equal(initial, await pick);
+            var panel = PropertiesTest.Open(window); var picker = panel.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
+            Assert.Equal(initial, picker.Color); Assert.True(Screenshots.Save(window, "display-profile-color-picker"));
+            PropertiesTest.Press(panel, "Apply"); Assert.Equal(initial, await pick);
             var view = window.GetVisualDescendants().OfType<Menu>().Single().Items.OfType<MenuItem>().Single(m => m.Header as string == "_View");
             view.Items.OfType<MenuItem>().Single(m => m.Header as string == "Display Color…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Dispatcher.UIThread.RunJobs();
-            dialog = window.OwnedWindows.Single(); Assert.True(Screenshots.Save(dialog, "display-color-settings")); dialog.Close(false);
+            var dialog = window.OwnedWindows.Single(); Assert.True(Screenshots.Save(dialog, "display-color-settings")); dialog.Close(false);
         }
         finally { window.Close(); File.Delete(path); }
     }

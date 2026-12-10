@@ -9,8 +9,8 @@ public static partial class AdjustmentDialogs
 {
     private static Control ColorLookupEditor(Window owner, ColorLookupAdjustment lookup, Action<Adjustment> update)
     {
-        var title = Ui.Label("", Palette.Secondary); title.Name = "LookupTitle"; title.Width = FieldWidth; title.TextTrimming = TextTrimming.CharacterEllipsis;
-        var details = Ui.Label("", Palette.Secondary); details.Name = "LookupDetails";
+        var title = Ui.Label("", Palette.Secondary); title.Name = "LookupTitle"; title.TextTrimming = TextTrimming.CharacterEllipsis;
+        var details = Ui.Label("", Palette.Secondary); details.Name = "LookupDetails"; details.TextWrapping = TextWrapping.Wrap;
         var error = new TextBlock { Name = "LookupError", MaxWidth = FieldWidth, TextWrapping = TextWrapping.Wrap };
         var panel = new StackPanel { Spacing = 10 }; var detached = false; var lifetime = new CancellationTokenSource(); var token = lifetime.Token;
         panel.DetachedFromVisualTree += (_, _) => { detached = true; lifetime.Cancel(); lifetime.Dispose(); };
@@ -40,9 +40,9 @@ public static partial class AdjustmentDialogs
         };
         var clear = Ui.TextButton("Clear", () => { update(lookup = lookup with { Table = null }); Refresh(); }); clear.Name = "ClearLookup";
         var space = Ui.Combo(Enum.GetValues<LookupRgbSpace>(), lookup.Space, s => s switch
-        { LookupRgbSpace.Srgb => "sRGB", LookupRgbSpace.WorkingRgb => "Document RGB", LookupRgbSpace.DisplayP3 => "Display P3", _ => "RGB (1998)" }, s => update(lookup = lookup with { Space = s }), FieldWidth); space.Name = "LookupSpace";
-        var strength = Ui.SliderField("Strength", lookup.Strength, 0, 100, v => update(lookup = lookup with { Strength = v }), .1, "0.0", FieldWidth, reset: 100); strength.Name = "LookupStrength";
-        foreach (var child in new Control[] { Ui.Row(8, load, clear), title, details, Ui.Label(Locale.T("Table RGB"), Palette.Secondary), space, strength,
+        { LookupRgbSpace.Srgb => "sRGB", LookupRgbSpace.WorkingRgb => "Document RGB", LookupRgbSpace.DisplayP3 => "Display P3", _ => "RGB (1998)" }, s => update(lookup = lookup with { Space = s }), double.NaN); space.Name = "LookupSpace";
+        var strength = AdjustmentSlider("Strength", lookup.Strength, 0, 100, v => update(lookup = lookup with { Strength = v }), .1, "0.0", reset: 100); strength.Name = "LookupStrength";
+        foreach (var child in new Control[] { Ui.Row(8, load, clear), title, details, PanelParameter.Labeled("Table RGB", space), strength,
             new TextBlock { Text = Locale.T("Use sRGB for most photo presets. Choose the color space the table was made for. Camera Log presets need matching source encoding. The table is saved inside your project."), MaxWidth = FieldWidth, TextWrapping = TextWrapping.Wrap }, error }) panel.Children.Add(child);
         Refresh(); return panel;
     }

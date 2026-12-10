@@ -19,6 +19,8 @@ public sealed class GradientEditor : StackPanel
     private readonly Action<GradientRamp> changed;
     private readonly RampPreview preview;
     private readonly Window profileOwner;
+    private readonly bool inline;
+    private readonly Func<bool, GradientRamp>? foregroundRamp;
     private readonly ContentControl presetPicker = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly Control presetBar;
     private readonly StackPanel opacityStops = new() { Spacing = 6, Margin = new Thickness(0, 12, 0, 0) };
@@ -27,16 +29,20 @@ public sealed class GradientEditor : StackPanel
     private const int StopLimit = 64;
     private const string ColorColumns = "62,84,*,26", OpacityColumns = "62,*,26";
     private int movingStop = -1;
-    private bool moveOpacity, syncingOpacity;
+    private int colorRowsVersion, opacityRowsVersion;
+    private bool moveOpacity, syncingOpacity, stopChangedDuringDrag;
+    internal bool MergeChange { get; private set; }
     public GradientEditor(Window owner, GradientRamp ramp, Action<GradientRamp> changed, Window? profileOwner = null,
-        bool reverse = false, Action<bool>? reverseChanged = null)
+        bool reverse = false, Action<bool>? reverseChanged = null, bool inline = false, Func<bool, GradientRamp>? foregroundRamp = null)
     {
         this.profileOwner = profileOwner ?? owner; this.ramp = ramp.Normalized(); this.changed = changed;
+        this.inline = inline;
+        this.foregroundRamp = foregroundRamp;
         preview = new(Ui.WorkingProfile(profileOwner ?? owner), Ui.DisplayProfile(profileOwner ?? owner))
         {
             Width = double.NaN, Reverse = reverse, Margin = new Thickness(0, 0, 0, 9)
         };
-        Width = 304;
+        Width = inline ? double.NaN : 304;
         Spacing = 6;
         presetBar = presetPicker;
         if (reverseChanged != null)
@@ -64,6 +70,7 @@ public sealed class GradientEditor : StackPanel
         preview.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(preview).Properties.IsLeftButtonPressed) return;
+            stopChangedDuringDrag = false;
             var point=e.GetPosition(preview);
             moveOpacity=point.Y>preview.Bounds.Height-12;
             double position=preview.Position(point.X);
@@ -76,6 +83,7 @@ public sealed class GradientEditor : StackPanel
                 var sampled=ramp.Normalized().Sample(position);
                 if(moveOpacity) { movingStop=ramp.Opacities.Length; Set(ramp with { Opacities=[..ramp.Opacities,new(position,sampled.Alpha/255.0)] }); }
                 else { movingStop=ramp.Colors.Length; Set(ramp with { Colors=[..ramp.Colors,new(position,(uint)sampled | 0xff000000)] }); }
+                stopChangedDuringDrag = true;
             }
             e.Pointer.Capture(preview); e.Handled=true;
         };
@@ -85,11 +93,17 @@ public sealed class GradientEditor : StackPanel
             double position=preview.Position(e.GetPosition(preview).X);
             if(moveOpacity)
             {
-                var stops=ramp.Opacities.ToArray(); stops[movingStop]=stops[movingStop] with { Position=position }; Set(ramp with { Opacities=stops });
+                if (movingStop >= ramp.Opacities.Length) return;
+                var stops = ramp.Opacities.ToArray();
+                stops[movingStop] = stops[movingStop] with { Position = position };
+                stopChangedDuringDrag |= Set(ramp with { Opacities = stops }, stopChangedDuringDrag);
             }
             else
             {
-                var stops=ramp.Colors.ToArray(); stops[movingStop]=stops[movingStop] with { Position=position }; Set(ramp with { Colors=stops });
+                if (movingStop >= ramp.Colors.Length) return;
+                var stops = ramp.Colors.ToArray();
+                stops[movingStop] = stops[movingStop] with { Position = position };
+                stopChangedDuringDrag |= Set(ramp with { Colors = stops }, stopChangedDuringDrag);
             }
         };
         preview.PointerReleased += (_,e) => { if(e.Pointer.Captured==preview) e.Pointer.Capture(null); };
@@ -97,14 +111,26 @@ public sealed class GradientEditor : StackPanel
         Locale.Tip(preview,"Click to add a stop or drag to move it. Color above, opacity below.");
         Build();
     }
-    private void Set(GradientRamp next)
+    internal void ShowRamp(GradientRamp next)
     {
+        if (next == ramp.Normalized()) return;
+        movingStop = -1;
+        ramp = next.Normalized();
+        Build();
+    }
+
+    private bool Set(GradientRamp next, bool merge = false)
+    {
+        if (next == ramp) return false;
         ramp = next;
         var normalized = next.Normalized();
         preview.Ramp = normalized;
         preview.InvalidateVisual();
         SyncOpacityFields(normalized);
-        changed(normalized);
+        MergeChange = merge;
+        try { changed(normalized); }
+        finally { MergeChange = false; }
+        return true;
     }
 
     private void SyncOpacityFields(GradientRamp normalized)
@@ -128,7 +154,7 @@ public sealed class GradientEditor : StackPanel
 
     private void UpdateOpacityAtColor(int index, double opacity)
     {
-        if (syncingOpacity) return;
+        if (syncingOpacity || (uint)index >= (uint)ramp.Colors.Length) return;
         var position = ramp.Colors[index].Position;
         // The lower table keeps independent opacity stops. The upper table edits the value at the color's position.
         int match = Array.FindLastIndex(ramp.Opacities, stop => stop.Position == position);
@@ -144,7 +170,7 @@ public sealed class GradientEditor : StackPanel
 
     private void SetOpacity(int index, double value)
     {
-        if (syncingOpacity) return;
+        if (syncingOpacity || (uint)index >= (uint)ramp.Opacities.Length) return;
         var stops = ramp.Opacities.ToArray();
         stops[index] = stops[index] with { Opacity = value };
         Set(ramp with { Opacities = stops });
@@ -152,13 +178,24 @@ public sealed class GradientEditor : StackPanel
 
     private void Build()
     {
+        // Removing a focused field can deliver its last edit after the stop list has already changed.
+        var version = ++colorRowsVersion;
+        opacityRowsVersion++;
         Children.Clear();
         colorOpacities.Clear();
         var normalized = ramp.Normalized();
         const string custom = "Custom gradient";
+        const string transparent = "Foreground to transparent";
         var preset = GradientRamp.Presets.FirstOrDefault(p => p.Value == ramp).Key ?? custom;
-        var presets = Ui.Combo(new[] { custom }.Concat(GradientRamp.Presets.Keys).ToArray(), preset, Locale.T,
-            s => { if (s != custom) { Set(GradientRamp.Presets[s]); Build(); } }, double.NaN);
+        var choices = new[] { custom }.Concat(GradientRamp.Presets.Keys);
+        if (foregroundRamp != null) choices = choices.Concat(["Use foreground / background", transparent]);
+        var presets = Ui.Combo(choices, preset, Locale.T, value =>
+        {
+            if (version != colorRowsVersion || value == custom) return;
+            var selected = GradientRamp.Presets.TryGetValue(value, out var known) ? known : foregroundRamp!(value == transparent);
+            Set(selected);
+            Build();
+        }, double.NaN);
         presets.HorizontalAlignment = HorizontalAlignment.Stretch;
         presets.Height = 28;
         presetPicker.Content = presets;
@@ -167,33 +204,69 @@ public sealed class GradientEditor : StackPanel
         Children.Add(preview);
         Children.Add(Heading("Color stops", "Add color stop", ramp.Colors.Length < StopLimit, () =>
         {
+            if (version != colorRowsVersion) return;
             var color = (uint)ramp.Normalized().Sample(.5) | 0xFF000000;
             Set(ramp with { Colors = [..ramp.Colors, new(.5, color)] });
             Build();
         }));
-        var columnTitles = PaintLayout.Columns(ColorColumns, 6, Caption("Position"), Caption("Color"), Caption("Opacity"));
+        var columns = inline ? "*,83,*,22" : ColorColumns;
+        var columnTitles = PaintLayout.Columns(columns, 6, Caption("Position"), Caption("Color"), Caption("Opacity"));
         Grid.SetColumnSpan(columnTitles.Children[2], 2);
         Children.Add(columnTitles);
+        ContentControl? openPicker = null;
         for (var index = 0; index < ramp.Colors.Length; index++)
         {
             var at = index; var stop = ramp.Colors[at];
+            var pickerSlot = inline ? new ContentControl { IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Stretch } : null;
+            var pickingColor = false;
+            var colorChanged = false;
+            bool IsCurrent() => version == colorRowsVersion && at < ramp.Colors.Length;
+            void PickColor(SKColor initial, Action<SKColor> change)
+            {
+                if (!IsCurrent() || pickerSlot == null) return;
+                bool close = openPicker == pickerSlot;
+                if (openPicker != null) { openPicker.IsVisible = false; openPicker.Content = null; }
+                openPicker = close ? null : pickerSlot;
+                if (close) return;
+                var picker = new WorkingColorPicker(initial, Ui.WorkingProfile(profileOwner), Ui.DisplayProfile(profileOwner),
+                    compact: true, colorMode: (profileOwner as MainWindow)?.Session?.Document.ColorMode ?? CanvasColorMode.RGB,
+                    showSampleHint: false, showOriginal: false);
+                colorChanged = false;
+                picker.Changed += value =>
+                {
+                    pickingColor = true;
+                    try { change(value); }
+                    finally { pickingColor = false; }
+                };
+                pickerSlot.Content = picker;
+                pickerSlot.IsVisible = true;
+            }
             var color = PaintLayout.InlineColor(profileOwner, Ui.WorkingProfile(profileOwner), "GradientStopHex", "Gradient stop", stop.Color,
                 value =>
                 {
+                    if (!IsCurrent()) return;
                     var stops = ramp.Colors.ToArray();
                     stops[at] = stops[at] with { Color = value };
-                    Set(ramp with { Colors = stops });
-                });
+                    if (Set(ramp with { Colors = stops }, pickingColor && colorChanged)) colorChanged = pickingColor;
+                }, pickerSlot != null ? PickColor : null);
             var position = Percent("Position", preview.DisplayPosition(stop.Position), v =>
             {
+                if (!IsCurrent()) return;
                 var stops = ramp.Colors.ToArray();
                 stops[at] = stops[at] with { Position = preview.DisplayPosition(v) };
                 Set(ramp with { Colors = stops });
             }, out _);
-            var opacity = Percent("Opacity at this stop", normalized.OpacityAt(stop.Position), v => UpdateOpacityAtColor(at, v), out var opacityField);
+            var opacity = Percent("Opacity at this stop", normalized.OpacityAt(stop.Position),
+                v => { if (IsCurrent()) UpdateOpacityAtColor(at, v); }, out var opacityField);
             colorOpacities.Add(opacityField);
-            Children.Add(PaintLayout.Columns(ColorColumns, 6, position, color, opacity, RemoveStop(ramp.Colors.Length > 2,
-                () => { Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() }); Build(); })));
+            Children.Add(PaintLayout.Columns(columns, 6, position, color, opacity, RemoveStop(ramp.Colors.Length > 2,
+                () =>
+                {
+                    if (!IsCurrent()) return;
+                    Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() });
+                    Build();
+                })));
+            if (pickerSlot != null) Children.Add(pickerSlot);
         }
         BuildOpacityStops();
         Children.Add(opacityStops);
@@ -202,33 +275,43 @@ public sealed class GradientEditor : StackPanel
 
     private void BuildOpacityStops()
     {
+        var version = ++opacityRowsVersion;
         opacityStops.Children.Clear();
         opacityValues.Clear();
         opacityStops.Children.Add(Heading("Opacity stops", "Add opacity stop", ramp.Opacities.Length < StopLimit, () =>
         {
+            if (version != opacityRowsVersion) return;
             Set(ramp with { Opacities = [..ramp.Opacities, new(.5, .5)] });
             BuildOpacityStops();
         }));
-        opacityStops.Children.Add(PaintLayout.Columns(OpacityColumns, 8, Caption("Position"), Caption("Opacity")));
+        var columns = inline ? "*,*,22" : OpacityColumns;
+        opacityStops.Children.Add(PaintLayout.Columns(columns, 8, Caption("Position"), Caption("Opacity")));
         for (var index = 0; index < ramp.Opacities.Length; index++)
         {
             var at = index; var stop = ramp.Opacities[at];
-            var value = Percent("Opacity", stop.Opacity, v => SetOpacity(at, v), out var opacityField);
+            bool IsCurrent() => version == opacityRowsVersion && at < ramp.Opacities.Length;
+            var value = Percent("Opacity", stop.Opacity, v => { if (IsCurrent()) SetOpacity(at, v); }, out var opacityField);
             opacityValues.Add(opacityField);
             var position = Percent("Position", preview.DisplayPosition(stop.Position), v =>
             {
+                if (!IsCurrent()) return;
                 var stops = ramp.Opacities.ToArray();
                 stops[at] = stops[at] with { Position = preview.DisplayPosition(v) };
                 Set(ramp with { Opacities = stops });
             }, out _);
-            opacityStops.Children.Add(PaintLayout.Columns(OpacityColumns, 8, position, value, RemoveStop(ramp.Opacities.Length > 2,
-                () => { Set(ramp with { Opacities = ramp.Opacities.Where((_, i) => i != at).ToArray() }); BuildOpacityStops(); })));
+            opacityStops.Children.Add(PaintLayout.Columns(columns, 8, position, value, RemoveStop(ramp.Opacities.Length > 2,
+                () =>
+                {
+                    if (!IsCurrent()) return;
+                    Set(ramp with { Opacities = ramp.Opacities.Where((_, i) => i != at).ToArray() });
+                    BuildOpacityStops();
+                })));
         }
     }
 
     private static TextBlock Caption(string label) => PaintLayout.Caption(Locale.T(label));
 
-    private static Control Percent(string label, double value, Action<double> changed, out NumericUpDown field)
+    private Control Percent(string label, double value, Action<double> changed, out NumericUpDown field)
     {
         field = Ui.Number(value * 100, 0, 100, v => changed(v / 100), width: 62, format: "{0:0.##} %");
         field.MinWidth = 0;
@@ -239,7 +322,8 @@ public sealed class GradientEditor : StackPanel
         field.VerticalContentAlignment = VerticalAlignment.Center;
         Avalonia.Automation.AutomationProperties.SetName(field, Locale.T(label));
         Locale.Tip(field, label);
-        field.HorizontalAlignment = HorizontalAlignment.Left;
+        if (inline) field.Width = double.NaN;
+        field.HorizontalAlignment = inline ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         return field;
     }
 

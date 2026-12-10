@@ -14,6 +14,18 @@ internal static class PanelParameter
     internal const double LabelWidth = 108;
     internal const double ControlHeight = 28;
 
+    internal static Button ResetButton(string name, string tip, Action reset)
+    {
+        var button = Ui.IconButton(Icons.Packed("rotate-left"), tip, reset, 14);
+        button.Name = name;
+        button.Width = button.Height = ControlHeight;
+        button.MinWidth = button.MinHeight = 0;
+        button.Padding = default;
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        return button;
+    }
+
     internal static ToggleButton OriginalComparison(string name)
     {
         var button = new ToggleButton

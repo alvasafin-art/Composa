@@ -602,6 +602,12 @@ Gradient (G)	Градиент (G)
 Gradient Map…	Карта градиента…
 Gradient stops	Точки градиента
 Gradient stop	Точка градиента
+Gradient type	Тип градиента
+Editable gradient	Редактируемый градиент
+Editable gradient · double-click the thumbnail to edit	Редактируемый градиент · дважды щёлкните миниатюру для настройки
+Edit Gradient…	Редактировать градиент…
+Use foreground / background	Основной и фоновый цвета
+Drag to draw a gradient · Drag an end to adjust · Shift snaps to 90°	Проведите по холсту, чтобы создать градиент · Перетащите конец для настройки · Shift фиксирует угол
 Grain…	Зерно…
 Gray sets partial intensity	Серый задаёт промежуточную интенсивность
 Green	Зелёный
@@ -2993,7 +2999,18 @@ Mask Properties…	Свойства маски…
 ONNX models	Модели ONNX
 Local model engines	Движки локальных моделей
 Install runtime	Установить движок
-Use Vulkan runner…	Подключить движок Vulkan…
-Could not use the Vulkan runner.	Не удалось подключить движок Vulkan.
-Choose a compatible Vulkan runner in Settings → Performance.	Выберите совместимый движок Vulkan в разделе Настройки → Производительность.
+Install Vulkan in Settings → Performance.	Установите Vulkan в разделе Настройки → Производительность.
 Palette	Палитра
+Cyans	Голубые
+Identity	Без изменений
+Swap Red / Blue	Поменять красный и синий
+Monochrome 40 / 40 / 20	Чёрно-белое 40 / 40 / 20
+Monochrome red filter	Красный чёрно-белый фильтр
+Monochrome green filter	Зелёный чёрно-белый фильтр
+Monochrome blue filter	Синий чёрно-белый фильтр
+Total: {0:0.0}%	Сумма: {0:0.0}%
+Install Vulkan	Установить Vulkan
+Reinstall Vulkan	Переустановить Vulkan
+Installing MoGe 3 Vulkan…	Устанавливаем Vulkan для MoGe 3…
+MoGe 3 Vulkan installed	Vulkan для MoGe 3 установлен
+Could not install MoGe 3 Vulkan.	Не удалось установить Vulkan для MoGe 3.

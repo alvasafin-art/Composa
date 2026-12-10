@@ -38,7 +38,7 @@ public static partial class AiDialogs
                 syncing = false;
             };
 
-        var geometry = GeometryPerformance(owner, settings, selectionGpu, lifetime, out var refreshGeometry, out applyGeometry);
+        var geometry = GeometryPerformance(settings, selectionGpu, lifetime, out var refreshGeometry, out applyGeometry);
         var adapter = Caption("");
         var deviceRows = Ui.Column(0, InsetRow(Columns("*,130", Caption("Module"), Caption("Available device")), Palette.SettingsSidebar));
         var skia = AddDevice("Canvas preview (Skia)", "CanvasPreviewDevice");

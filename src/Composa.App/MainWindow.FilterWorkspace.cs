@@ -17,19 +17,56 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private Action<bool>? finishFilterWorkspace;
+    private Action<bool>? finishPropertiesSubEditor;
     private bool editingFilterProperties;
 
-    private async Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null, bool scrollContent = true,
-        bool keepLayerList = true, BindingBase? canApply = null, Action? dismiss = null)
+    internal async Task<SKColor?> PickPropertiesColor(string title, SKColor initial, Composa.ColorManagement.RgbProfile profile,
+        Action<SKColor>? preview)
     {
-        if (finishFilterWorkspace != null) return false;
+        if (session is not { } target) return null;
+        var picker = new WorkingColorPicker(initial, profile, DisplayProfile, compact: true, colorMode: target.Document.ColorMode,
+            showSampleHint: false);
+        if (preview != null) picker.Changed += preview;
+        return await ShowPropertiesEditor(title, picker, keepLayerList: false, allowSubEditor: true) && session == target ? picker.Color : null;
+    }
+
+    private async Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null,
+        bool keepLayerList = true, BindingBase? canApply = null, Action? dismiss = null, Control? fixedHeader = null,
+        bool cancelOnly = false, bool allowSubEditor = false, CancellationToken completionToken = default)
+    {
+        if (finishFilterWorkspace != null)
+        {
+            if (!allowSubEditor || finishPropertiesSubEditor != null) return false;
+            var outer = finishFilterWorkspace;
+            var previous = propertiesView.Content;
+            var nestedSection = dock.Section("Properties");
+            var previousTitle = nestedSection.ContextTitle;
+            var previousActions = nestedSection.ContextActions;
+            var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            finishPropertiesSubEditor = accept => result.TrySetResult(accept);
+            propertiesView.Content = PropertiesEditorContent(content, finishPropertiesSubEditor, out _);
+            SetPropertiesHeading(title);
+            canvas.Focus();
+            try { return await result.Task; }
+            finally
+            {
+                finishPropertiesSubEditor = null;
+                if (finishFilterWorkspace == outer)
+                {
+                    propertiesView.Content = previous;
+                    SetPropertiesHeading(previousTitle ?? "Properties", previousActions);
+                    canvas.Focus();
+                }
+            }
+        }
         var wasCanvasOnly = settings.CanvasOnly;
         if (wasCanvasOnly) SetCanvasOnly(false, persist: false);
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Button? apply = null;
         void Finish(bool accept)
         {
-            if (accept && (canvas.IsDragging || apply?.IsEnabled != true)) return;
+            if (completion.Task.IsCompleted || accept && (canvas.IsDragging || cancelOnly || apply?.IsEnabled != true)) return;
+            finishPropertiesSubEditor?.Invoke(false);
             if (canvas.IsDragging) canvas.CancelInteraction();
             if (!accept) dismiss?.Invoke();
             completion.TrySetResult(accept);
@@ -69,32 +106,14 @@ public sealed partial class MainWindow
                 .Where(group => group.Active != section))
             .Where(control => control.IsEnabled).ToArray();
         foreach (var control in disabled) control.IsEnabled = false;
-        var body = scrollContent ? new ScrollViewer
-        {
-            Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(12, 4, 12, 0)
-        } : content;
-        var cancel = Ui.TextButton("Cancel", () => Finish(false));
-        cancel.Classes.Add("dialog-secondary");
-        apply = Ui.TextButton("Apply", () => Finish(true), accent: true);
-        if (canApply != null) apply.Bind(IsEnabledProperty, canApply);
-        foreach (var button in new[] { cancel, apply })
-        {
-            button.Height = PanelParameter.ControlHeight;
-            button.MinHeight = 0;
-            button.Padding = new Thickness(12, 0);
-            button.VerticalContentAlignment = VerticalAlignment.Center;
-        }
-        var buttons = Ui.Row(8, cancel, apply);
-        buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        buttons.Margin = new Thickness(12, 10, 12, 12);
-        var inspector = new Grid { Name = "FilterWorkspace", RowDefinitions = new RowDefinitions("*,Auto"), Children = { body } };
-        Grid.SetRow(buttons, 1); inspector.Children.Add(buttons);
+        var inspector = PropertiesEditorContent(content, Finish, out apply, canApply, fixedHeader, cancelOnly);
         propertiesView.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         propertiesView.Content = inspector;
         propertiesView.Offset = default;
         canvas.FilterWorkspaceActive = true;
         canvas.InvalidateVisual();
         canvas.Focus();
+        using var completed = completionToken.Register(() => Dispatcher.UIThread.Post(() => completion.TrySetResult(false)));
         try { return await completion.Task; }
         finally
         {
@@ -114,6 +133,41 @@ public sealed partial class MainWindow
             canvas.InvalidateVisual();
             canvas.Focus();
         }
+    }
+
+    private static Grid PropertiesEditorContent(Control content, Action<bool> finish, out Button apply, BindingBase? canApply = null,
+        Control? fixedHeader = null, bool cancelOnly = false)
+    {
+        var cancel = Ui.TextButton("Cancel", () => finish(false));
+        cancel.Classes.Add("dialog-secondary");
+        apply = Ui.TextButton("Apply", () => finish(true), accent: true);
+        if (canApply != null) apply.Bind(IsEnabledProperty, canApply);
+        foreach (var button in new[] { cancel, apply })
+        {
+            button.Height = PanelParameter.ControlHeight;
+            button.MinHeight = 0;
+            button.Padding = new Thickness(12, 0);
+        }
+        apply.IsVisible = !cancelOnly;
+        var buttons = Ui.Row(8, cancel, apply);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Name = "PropertiesEditorActions";
+        var rows = Ui.Column(10, content, buttons);
+        rows.Margin = new Thickness(12, 4, 12, 12);
+        var scroll = new ScrollViewer
+        {
+            Name = "PropertiesEditorScroll", Content = rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        var inspector = new Grid { Name = "FilterWorkspace", RowDefinitions = new RowDefinitions("Auto,*") };
+        if (fixedHeader != null)
+        {
+            fixedHeader.Margin = new Thickness(12, 4, 12, 4);
+            inspector.Children.Add(fixedHeader);
+        }
+        Grid.SetRow(scroll, 1);
+        inspector.Children.Add(scroll);
+        return inspector;
     }
 
     private async Task<FilterSettings?> ProgressiveBlur(EditorSession target, FilterSettings settings,
@@ -259,6 +313,6 @@ public sealed partial class MainWindow
         return accepted ? settings with { RgbSplit = split } : null;
     }
 
-    private Task<bool> ShowCameraRawProperties(Control content, Control compare) =>
-        ShowPropertiesEditor("Camera Raw", content, compare, scrollContent: false, keepLayerList: false);
+    private Task<bool> ShowCameraRawProperties(Control content, Control compare, Control scopes) =>
+        ShowPropertiesEditor("Camera Raw", content, compare, keepLayerList: false, fixedHeader: scopes);
 }

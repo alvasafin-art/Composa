@@ -130,12 +130,8 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         var grid = (Grid)body;
         grid.Children.Remove(sidebar);
         grid.Children.Remove(status);
-        Grid.SetColumn(sidebar, 0);
-        Grid.SetRow(sidebar, 0);
-        Grid.SetColumnSpan(status, 1);
-        Grid.SetRow(status, 1);
-        var dock = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Margin = new Thickness(12, 0),
-            Children = { sidebar, status } };
+        sidebar.Content = null;
+        var dock = Ui.Column(8, controls, status);
         publishCanvas = showPixels;
         fullResolution.IsVisible = false;
         dockFit = canvas.Fit;

@@ -85,9 +85,13 @@ public sealed partial class MainWindow
         };
     }
 
+    private Action? syncBrushColor;
+    private Action? syncGradientColors;
+
     private void BuildObjectProperties()
     {
         if (editingFilterProperties) return;
+        syncBrushColor = syncGradientColors = null;
         if (session is not { } s) { SetPropertiesHeading("Canvas"); return; }
         if (!dock.Section("Properties").State.Visible) return;
         var body = new StackPanel { Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
@@ -99,6 +103,12 @@ public sealed partial class MainWindow
         if (VisibleDepthEdit is { } depth) { body.Spacing = 3; BuildDepthProperties(body, depth); return; }
         if (VisibleMockup is { } mockup) { body.Spacing = 3; BuildSmartMockupProperties(body, mockup); return; }
         var layer = s.ActiveLayer;
+        var placedGradient = !s.IsEditingMask && !s.IsEditingComponent && layer?.PlacedGradient != null ? layer : null;
+        if (s.Tool == Tool.Gradient || placedGradient != null && s.Tool is Tool.Move or Tool.Shape)
+        {
+            BuildGradientProperties(body, s, placedGradient);
+            return;
+        }
         if (optionsLayoutInspector is LayoutInspector.Offer or LayoutInspector.Preview)
         {
             SetPropertiesHeading(optionsLayoutInspector == LayoutInspector.Preview ? "Auto Layout Preview" : "Auto Layout");
@@ -200,6 +210,32 @@ public sealed partial class MainWindow
         // Avalonia can retain detached controls. Resolve their target on demand so an
         // old inspector cannot keep a closed layer's bitmap alive.
         Layer? CurrentLayer() => session == s && s.ActiveLayer is { } live && live.Id == layerId ? live : null;
+        if (s.Tool == Tool.Brush && layer is { IsLive: false, Pixels: not null })
+        {
+            var color = new WorkingColorPicker(s.Foreground, s.Document.Profile, DisplayProfile, compact: true,
+                colorMode: s.Document.ColorMode, showSampleHint: false, showOriginal: false);
+            var foreground = Ui.Column(8, Ui.Label(Locale.T("Foreground Color"), weight: Avalonia.Media.FontWeight.SemiBold), color);
+            var section = dock.Section("Properties");
+            var paletteExpanded = false;
+            void Sync()
+            {
+                foreground.IsVisible = CurrentLayer() != null && s.CanEditPixels && !s.IsEditingMask && !s.IsEditingComponent;
+                if (foreground.IsVisible) color.ShowColor(s.Foreground);
+                var height = foreground.IsVisible ? (paletteExpanded ? 460 : 252) + (s.Document.ColorMode == CanvasColorMode.CMYK ? 29 : 0) : 0;
+                dock.SetExtraHeight(section, Math.Max(0, height - section.State.Height));
+            }
+            color.PaletteExpandedChanged += expanded => { paletteExpanded = expanded; Sync(); };
+            color.Changed += value =>
+            {
+                if (CurrentLayer() == null || !foreground.IsVisible) return;
+                s.Foreground = value;
+                UpdateColors();
+            };
+            body.Children.Add(foreground);
+            syncBrushColor = Sync;
+            refreshOptions += Sync;
+            Sync();
+        }
         if (s.IsEditingMask)
         {
             if (s.EditingMask && layer.Mask != null)

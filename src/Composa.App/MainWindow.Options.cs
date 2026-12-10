@@ -35,6 +35,7 @@ public sealed partial class MainWindow
     }
     private bool optionsEditingText;
     private bool optionsEditingMask;
+    private bool optionsEditingComponent;
     private Button generativeExpandButton = null!;
 
     /// <summary>Rebuilds the bar under the tabs with the current tool's settings.</summary>
@@ -55,6 +56,7 @@ public sealed partial class MainWindow
         optionsHaveWarp = session?.WarpEdit != null;
         optionsEditingText = session?.IsEditingText == true;
         optionsEditingMask = session?.IsEditingMask == true;
+        optionsEditingComponent = session?.IsEditingComponent == true;
         ClearStaleLayoutProposal();
         optionsLayoutInspector = LayoutInspectorFor(session);
         var nextLayer = session?.ActiveLayerIdOrNull();
@@ -72,6 +74,7 @@ public sealed partial class MainWindow
             _ when VisibleMockup != null => 460,
             LayoutInspector.Group => 264,
             LayoutInspector.Child when session?.ActiveLayer?.SupportsLayoutImageFrame == true => 304,
+            _ when session?.Tool == Tool.Gradient || session?.ActiveLayer?.PlacedGradient != null && session.Tool is Tool.Move or Tool.Shape => 490,
             _ when session?.ActiveLayer?.Text?.Path != null => 342,
             _ when session?.ActiveLayer?.Text != null => 306,
             _ when session is { IsEditingMask: false, ActiveLayer.Shape.Kind: ShapeKind.Path } => 520,
@@ -343,14 +346,7 @@ public sealed partial class MainWindow
                     Ui.Label(Locale.T("Fills connected pixels with the foreground color"), Palette.Secondary));
                 break;
             case Tool.Gradient:
-                Add(Title("Gradient"),
-                    Flat("Edit stops…", () => _ = EditGradientRamp()),
-                    Flat("Use foreground / background", () => s.GradientRamp = null),
-                    Ui.Combo(new[] { "Linear", "Radial" }, s.GradientRadial ? "Radial" : "Linear", Locale.T, v => s.GradientRadial = v == "Radial", 90),
-                    Ui.Switch("Foreground to transparent", s.GradientToTransparent, v => { s.GradientToTransparent = v; s.GradientRamp = null; UpdateStatus(); }));
-                var gradientOpacity = Ui.SliderField("Opacity", s.GradientOpacity * 100, 1, 100, v => s.GradientOpacity = v / 100);
-                Add(gradientOpacity);
-                refreshOptions = () => gradientOpacity.Value = s.GradientOpacity * 100;
+                Add(Title("Gradient"), Flat("Properties", () => { RevealPropertyPane(); RebuildOptions(); }));
                 break;
             case Tool.Shape:
                 if (s.ActiveLayer?.Shape != null)
