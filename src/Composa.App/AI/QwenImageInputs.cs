@@ -108,7 +108,8 @@ internal sealed class QwenImageInputs : IDisposable
     internal JsonObject Bind(JsonObject graph, IReadOnlyDictionary<string, string> files, long seed, bool flux3 = false)
     {
         var result = (JsonObject)graph.DeepClone();
-        if (request.EngineId == IdeogramWorkflow.EngineId) IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
+        if (request.EngineId == IdeogramWorkflow.EngineId)
+            IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height, magicPrompt: request.Settings.IdeogramMagicPrompt);
         else if (flux3) Flux3Workflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         else QwenImageWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         if (files.ContainsKey("latentSource"))

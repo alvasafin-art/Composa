@@ -55,6 +55,7 @@ public static partial class AiDialogs
         var quality = profile.ApiQuality;
         var thinking = profile.NanoBananaThinkingLevel;
         var maskMode = profile.NanoBananaMaskMode;
+        var magicPrompt = profile.IdeogramMagicPrompt;
         var scene = profile.Scene.Normalized();
         var model = engine?.ApiModel;
         var nano = NanoBanana.IsModel(model);
@@ -85,6 +86,14 @@ public static partial class AiDialogs
             if (task == AiTaskKind.GenerativeFill)
                 rows.Add(("Mask input", MaskModePicker(maskMode, value => maskMode = value)));
         }
+        if (workflow == null && engine?.Id == IdeogramWorkflow.EngineId)
+        {
+            var toggle = Ui.Switch("", magicPrompt, value => magicPrompt = value);
+            toggle.HorizontalAlignment = HorizontalAlignment.Left;
+            Avalonia.Automation.AutomationProperties.SetName(toggle, Locale.T("Magic Prompt"));
+            Locale.Tip(toggle, "Rewrite the prompt locally in ComfyUI. Layout captions with region coordinates are used directly.");
+            rows.Add(("Magic Prompt", toggle));
+        }
         if (rows.Count > 0) sections.Children.Add(GenerationForm(rows));
         if (workflow == null && (task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight || task == AiTaskKind.ChangeBackground && !paid))
         {
@@ -101,12 +110,19 @@ public static partial class AiDialogs
             if (sections.Children.Count > 0) loraPanel.Margin = new Thickness(0, 30, 0, 0);
             sections.Children.Add(loraPanel);
         }
+        if (workflow == null && engine?.Id == QwenImageWorkflow.EngineId)
+        {
+            var note = GenerationHelp("Qwen 2.1 Turbo uses a fixed 8-step schedule at full denoise.");
+            if (sections.Children.Count > 0) note.Margin = new Thickness(0, 16, 0, 0);
+            sections.Children.Add(note);
+        }
         if (sections.Children.Count == 0) sections.Children.Add(GenerationHelp("This model has no additional generation settings."));
 
         read = () => profile with
         {
             Scene = scene.Normalized(), Megapixels = mp, OriginalSize = original, ApiQuality = quality,
             NanoBananaThinkingLevel = thinking, NanoBananaMaskMode = maskMode, LorasEnabled = enabled,
+            IdeogramMagicPrompt = magicPrompt,
             Loras = supportsLoras ? loras.Where(lora => lora.Name.Length > 0).ToList() : profile.Loras
         };
         return sections;

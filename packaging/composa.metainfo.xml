@@ -25,8 +25,8 @@
     </ul>
   </description>
 
-  <developer id="io.github.dvdstelt">
-    <name>Dennis van der Stelt</name>
+  <developer id="io.github.alvasafin-art">
+    <name>Composa Studio</name>
   </developer>
 
   <launchable type="desktop-id">composa.desktop</launchable>
@@ -50,6 +50,9 @@
     added along with the CHANGELOG.md section when a release is cut; see RELEASING.md.
   -->
   <releases>
+    <release version="1.3.0-preview.4.studio.17.37" date="2026-12-10" type="development">
+      <description><p>Local Ideogram 4.6 with optional Magic Prompt, Nano Banana 3, editable gradient layers and updated image model settings.</p></description>
+    </release>
     <release version="1.3.0-preview.4.studio.17.36" date="2026-12-09" type="development">
       <description><p>Live filter and Camera Raw properties, canvas and layer context menus, updated object inspectors and selectable local model engines.</p></description>
     </release>

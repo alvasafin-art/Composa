@@ -164,7 +164,7 @@ public sealed partial class AiTaskService
                         if (flux3 || ideogram)
                         {
                             var (width, height) = stageNative.PaddedSize;
-                            if (ideogram) IdeogramWorkflow.Bind(graph, files, prompt, seed, width, height, scene: true);
+                            if (ideogram) IdeogramWorkflow.Bind(graph, files, prompt, seed, width, height, scene: true, magicPrompt: request.Settings.IdeogramMagicPrompt);
                             else Flux3Workflow.BindScene(graph, files, prompt, seed, width, height);
                         }
                         else QwenImageWorkflow.Bind(graph, files, prompt, seed);

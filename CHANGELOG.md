@@ -4,6 +4,13 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.37] - 2026-12-10
+
+- Generate and edit images locally with Ideogram 4.6 dev. Use regions, masked fills, scene matching and harmonization, and enable Magic Prompt in the AI panel.
+- Generate and edit with Nano Banana 3, choose its thinking level and mask input, and adjust generation settings and LoRA weights from the AI panel.
+- Create editable gradient layers and refine their colors and endpoints in Properties and on the canvas. Update the Properties controls, AI cost display and local Vulkan setup.
+- Update Windows and Linux package metadata for Composa Studio.
+
 ## [1.3.0-preview.4.studio.17.36] - 2026-12-09
 
 - Open layer effects, filters, Smart Filters and Camera Raw in Properties with a live preview. Add on-canvas color sampling, clipping and sharpening views, and interactive Levels and Hue/Saturation controls.

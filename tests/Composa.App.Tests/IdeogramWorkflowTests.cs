@@ -24,7 +24,9 @@ public class IdeogramWorkflowTests
         var item = JsonNode.Parse(caption)!["compositional_deconstruction"]!["elements"]![0]!;
         Assert.Equal("[250,100,750,500]", item["bbox"]!.ToJsonString());
         Assert.Equal("Blue vase", item["desc"]!.GetValue<string>());
-        IdeogramWorkflow.Bind(graph, new Dictionary<string, string>(), caption, 73, 320, 256);
+        IdeogramWorkflow.Bind(graph, new Dictionary<string, string>(), caption, 73, 320, 256, magicPrompt: true);
+        Assert.False(graph.ContainsKey("magicPrompt"));
+        Assert.Equal(caption, graph["prompt"]!["inputs"]!["text"]!.GetValue<string>());
         Assert.False(graph.ContainsKey("snapback"));
         Assert.False(graph.ContainsKey("references"));
         Assert.Equal(73L, graph["noise"]!["inputs"]!["noise_seed"]!.GetValue<long>());
@@ -34,6 +36,37 @@ public class IdeogramWorkflowTests
             Assert.Equal(320, graph[id]!["inputs"]!["width"]!.GetValue<int>());
             Assert.Equal(256, graph[id]!["inputs"]!["height"]!.GetValue<int>());
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Magic_prompt_switch_routes_the_caption_through_the_local_rewriter_only_when_enabled(bool enabled)
+    {
+        var graph = Graph();
+        IdeogramWorkflow.Bind(graph, new Dictionary<string, string>
+            { ["referenceImage1"] = "style.png", ["sourceImage"] = "source.png" },
+            "Change the jacket", 73, 768, 576, magicPrompt: enabled);
+
+        var encoder = graph["prompt"]!["inputs"]!;
+        Assert.Equal("clip", encoder["clip"]![0]!.GetValue<string>());
+        Assert.Equal(enabled, graph.ContainsKey("magicPromptLora"));
+        Assert.Equal(enabled, graph.ContainsKey("magicPrompt"));
+        if (!enabled)
+        {
+            Assert.Equal("Change the jacket", encoder["text"]!.GetValue<string>());
+            return;
+        }
+
+        Assert.Equal("magicPrompt", encoder["text"]![0]!.GetValue<string>());
+        Assert.Equal("Ideogram46MagicPrompt", graph["magicPrompt"]!["class_type"]!.GetValue<string>());
+        var rewrite = graph["magicPrompt"]!["inputs"]!;
+        Assert.Equal("Change the jacket", rewrite["prompt"]!.GetValue<string>());
+        Assert.Equal("""["magicPromptLora",1]""", rewrite["clip"]!.ToJsonString());
+        Assert.Equal("reference0", rewrite["images.image1"]![0]!.GetValue<string>());
+        Assert.Equal("reference1", rewrite["images.image2"]![0]!.GetValue<string>());
+        Assert.Equal(73L, rewrite["seed"]!.GetValue<long>());
+        Assert.Equal(IdeogramWorkflow.MagicPromptLora, graph["magicPromptLora"]!["inputs"]!["lora_name"]!.GetValue<string>());
     }
 
     [Fact]

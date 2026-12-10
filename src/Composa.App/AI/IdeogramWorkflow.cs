@@ -10,9 +10,10 @@ namespace Composa.App.AI;
 internal static class IdeogramWorkflow
 {
     public const string EngineId = "ideogram-4.6-dev";
+    internal const string MagicPromptLora = "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors";
 
     internal static void Bind(JsonObject graph, IReadOnlyDictionary<string, string> files,
-        string prompt, long seed, int width, int height, bool scene = false)
+        string prompt, long seed, int width, int height, bool scene = false, bool magicPrompt = false)
     {
         graph["prompt"]!["inputs"]!["text"] = prompt;
         graph["noise"]!["inputs"]!["noise_seed"] = seed;
@@ -28,7 +29,11 @@ internal static class IdeogramWorkflow
             ["positive"] = new JsonArray("prompt", 0), ["vae"] = new JsonArray("vae", 0),
             ["resolution"] = "keep resolution"
         };
-        if (!ReferenceWorkflow.AddImages(graph, files, references)) return;
+        var hasReferences = ReferenceWorkflow.AddImages(graph, files, references);
+        // The Magic Prompt node drops bounding boxes. Pass structured captions straight to the encoder.
+        if (magicPrompt && !IsStructuredCaption(prompt))
+            AddMagicPrompt(graph, references, prompt, seed, width, height);
+        if (!hasReferences) return;
         graph["guider"]!["inputs"]!["conditioning"] = new JsonArray("references", 0);
         if (!source) return;
         if (scene)
@@ -43,6 +48,39 @@ internal static class IdeogramWorkflow
             ["change_threshold"] = 15, ["blur"] = 8, ["feather"] = 60, ["shade_match"] = true
         }};
         graph["save"]!["inputs"]!["images"] = new JsonArray("snapback", 0);
+    }
+
+    private static bool IsStructuredCaption(string prompt)
+    {
+        if (!prompt.AsSpan().TrimStart().StartsWith("{")) return false;
+        try
+        {
+            using var json = JsonDocument.Parse(prompt);
+            return json.RootElement.TryGetProperty("compositional_deconstruction", out _)
+                || json.RootElement.TryGetProperty("instruction_caption", out _);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static void AddMagicPrompt(JsonObject graph, JsonObject references, string prompt, long seed, int width, int height)
+    {
+        graph["magicPromptLora"] = new JsonObject { ["class_type"] = "LoraLoader", ["inputs"] = new JsonObject
+        {
+            ["model"] = new JsonArray("unet", 0), ["clip"] = new JsonArray("clip", 0),
+            ["lora_name"] = MagicPromptLora, ["strength_model"] = 0, ["strength_clip"] = 1
+        }};
+        var inputs = new JsonObject
+        {
+            ["clip"] = new JsonArray("magicPromptLora", 1), ["prompt"] = prompt, ["seed"] = seed,
+            ["width"] = width, ["height"] = height, ["max_length"] = 8192,
+            ["temperature"] = 0.7, ["top_k"] = 20, ["top_p"] = 0.8
+        };
+        var index = 1;
+        foreach (var (name, image) in references)
+            if (name.StartsWith("images.", StringComparison.Ordinal))
+                inputs["images.image" + index++] = image!.DeepClone();
+        graph["magicPrompt"] = new JsonObject { ["class_type"] = "Ideogram46MagicPrompt", ["inputs"] = inputs };
+        graph["prompt"]!["inputs"]!["text"] = new JsonArray("magicPrompt", 0);
     }
 
     // The model can reproduce a guide even with a clean Snapback reference.

@@ -1,0 +1,1 @@
+Rewrite the user's Nano Banana 3 edit request as a precise instruction for editing the source image. State what should change and identify the target by its appearance or location when specified. Keep unrelated content, framing and text intact. Preserve any replacement lettering verbatim and retain the specified roles of reference images. Return only the edit instruction.
