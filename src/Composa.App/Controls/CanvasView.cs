@@ -62,7 +62,7 @@ public sealed partial class CanvasView : Decorator
         {
             ArgumentNullException.ThrowIfNull(value);
             if (displayProfile.Equals(value)) return;
-            displayProfile = value; viewCache = null; viewStale = true; ClearVisibilityFrames();
+            displayProfile = value; ResetFrameScheduler(); ClearVisibilityFrames();
             ShowSceneModelGesture(null, invalidate: false);
             InvalidateCanvas();
         }
@@ -86,9 +86,10 @@ public sealed partial class CanvasView : Decorator
             antsRedrawPending = true;
             InvalidateCanvas();
         };
-        AttachedToVisualTree += (_, _) => antsTimer.Start();
+        AttachedToVisualTree += (_, _) => { frameDetached = false; antsTimer.Start(); };
         DetachedFromVisualTree += (_, _) =>
         {
+            ResetFrameScheduler(detach: true);
             antsTimer.Stop();
             navigationPreview?.Stop();
             viewportSurface = new(); // Pending playback retains the old surface until its last operation finishes.
@@ -116,6 +117,8 @@ public sealed partial class CanvasView : Decorator
 
     internal void InvalidateCanvas()
     {
+        NoteFrameViewChange();
+        RequestFramePreparation();
         strokePreviewFrame = null;
         pendingStrokePreview = SKRectI.Empty;
         InvalidateVisual();
@@ -183,6 +186,7 @@ public sealed partial class CanvasView : Decorator
             lastMoveHover = null;
             dragUpdateQueued = false;
             session = value;
+            ResetFrameScheduler();
             brushPreparationRequested = false;
             observedCanvasSize = value == null ? default : (value.Document.Width, value.Document.Height);
             if (session != null)
@@ -212,6 +216,7 @@ public sealed partial class CanvasView : Decorator
 
     private void OnCanvasChanged(SKRectI? area, EditorSession.VisibilityChange? visibility)
     {
+        FrameDocumentChanged();
         if (scrolledReducedViewport)
         {
             scrolledReducedViewport = false;
@@ -258,7 +263,7 @@ public sealed partial class CanvasView : Decorator
             viewStale = true;
             ClearVisibilityFrames();
         }
-        InvalidateCanvas();
+        InvalidateCanvasPixels();
         if (area == null) ViewChanged?.Invoke();
     }
 
@@ -464,6 +469,7 @@ public sealed partial class CanvasView : Decorator
     // the same image (and texture identity) until the canvas publishes new pixels.
     private sealed class ViewportImage(SKBitmap pixels, bool ownsPixels = false)
     {
+        public SKBitmap Pixels => pixels;
         private SKImage? image;
         private int references = 1;
 
@@ -549,6 +555,9 @@ public sealed partial class CanvasView : Decorator
             : rescaledViewportVisible ? (viewCache, previewSource, previewTarget) : UpdateViewCache(view, size);
         modelPaint?.ModelCacheEnd();
         var presentation = gestureImage ?? (cache == null ? null : viewportImage ??= new ViewportImage(cache));
+        var frameReceipt = cache != null && !rescaledViewportVisible && publishedFrame is { } precise
+            ? new PresentedFrame(++frameDrawOrder, publishedFrameVersion, frameEpoch, precise.ViewStamp, publishedFrameInputAt) : null;
+        var renderEpoch = frameEpoch;
         presentation?.Retain();
         pinnedImage?.Retain();
         var overlay = FilterWorkspaceActive ? null : CaptureOverlay(view);
@@ -570,6 +579,7 @@ public sealed partial class CanvasView : Decorator
         modelPaint?.ModelSubmit();
         context.Custom(new DrawOperation(new Rect(size), (canvas, graphics) =>
         {
+            if (Volatile.Read(ref frameEpoch) != renderEpoch) { canvas.Clear(backdrop); return; }
             modelPaint?.ModelDraw();
             var canDrawTexture = DetectViewportGraphics(graphics);
 #if CANVAS_PERFORMANCE
@@ -604,6 +614,7 @@ public sealed partial class CanvasView : Decorator
             }
 
             modelPaint?.ModelImageDrawn();
+            if (frameReceipt != null) RecordPresentedFrame(frameReceipt);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("canvas image draw", displaying);
 #endif
@@ -635,7 +646,7 @@ public sealed partial class CanvasView : Decorator
     }
 
     /// <summary>Brings the on-screen render up to date and returns it with the rectangles to draw it from and to.</summary>
-    private (SKBitmap? Cache, SKRect Source, SKRect Target) UpdateViewCache(SKMatrix view, Size size)
+    private (SKBitmap? Cache, SKRect Source, SKRect Target) UpdateViewCache(SKMatrix view, Size size, bool asynchronousOnly = false)
     {
         if (session == null || !view.TryInvert(out var inverse)) return (null, default, default);
         var previousOffset = reducedCacheOffset;
@@ -718,10 +729,27 @@ public sealed partial class CanvasView : Decorator
         {
             OutputOffset = reducedCacheOffset is { } offset ? new SKPoint((float)-offset.X, (float)-offset.Y) : null
         };
+        var dirtyForFrame = viewStale || key != viewKey || pendingVisibility != null ? whole : Geometry.Intersect(viewDirty, whole);
+        var plan = new FramePlan(new(scale, viewOrigin, width, height), mapping, source, target, view, CurrentFrameView,
+            dirtyForFrame, Pixels.WorkingInfo(Math.Max(width + 64, viewCache?.Width ?? 0),
+                Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile));
+        if (UseAsyncFrame(mapping, whole))
+        {
+            if (dirtyForFrame.IsEmpty && key == viewKey && viewCache != null)
+            {
+                viewDirty = SKRectI.Empty; // Changes wholly outside the backing grid need no composition.
+                MarkSynchronousFrame(plan); // A pan entirely inside the cached border needs no compositor.
+                return (viewCache, source, target);
+            }
+            return QueueCanvasFrame(plan);
+        }
+        if (asynchronousOnly) return CachedFramePresentation(view);
+        PrepareSynchronousFrame(!dirtyForFrame.IsEmpty);
         if (key != viewKey && TryScrollViewport(whole, mapping, previousOffset))
         {
             ClearVisibilityFrames();
             viewKey = key;
+            MarkSynchronousFrame(plan);
             return (viewCache, source, target);
         }
         if (viewCache == null || viewCache.Width < width || viewCache.Height < height)
@@ -783,6 +811,7 @@ public sealed partial class CanvasView : Decorator
             CanvasPerformanceTrace.StageCompleted("canvas composite", started);
 #endif
         }
+        MarkSynchronousFrame(plan);
         return (viewCache, source, target);
     }
 

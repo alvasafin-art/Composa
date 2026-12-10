@@ -552,6 +552,30 @@ public sealed partial class EditorSession
         };
     }
 
+    /// <summary>
+    /// Captures a structural render snapshot on the editor thread. Committed raster planes are
+    /// borrowed, never copied or disposed: edits replace them, and the snapshot keeps them alive.
+    /// Live edits still use their specialized presentation until their mutable buffers commit.
+    /// </summary>
+    public EditorSession? CaptureCanvasFrame()
+    {
+        if (!CanCaptureCanvasFrame) return null;
+        // CurrentOptions normally clears a deleted solo target while rendering. Do it
+        // on the editor before cloning, so normalization cannot make every snapshot stale.
+        if (SoloLayerId is { } solo && document.Find(solo) == null) SoloLayerId = null;
+        return CaptureNavigatorView();
+    }
+
+    public bool CanCaptureCanvasFrame => !IsInteracting && !IsEditingText && strokeLayer == null &&
+        finishingStrokeEffect == null && mockupViewport == null && fontSample == null && WarpEdit == null;
+
+    public bool MatchesCanvasPresentation(EditorSession snapshot) =>
+        document.Width == snapshot.document.Width && document.Height == snapshot.document.Height &&
+        document.Depth == snapshot.document.Depth && document.ColorMode == snapshot.document.ColorMode && document.Profile.Equals(snapshot.document.Profile) &&
+        editingAlphaChannel == snapshot.editingAlphaChannel && VisibleRgbChannels == snapshot.VisibleRgbChannels &&
+        AlphaChannelOverlay == snapshot.AlphaChannelOverlay && SoloLayerId == snapshot.SoloLayerId &&
+        comparisonGroup == snapshot.comparisonGroup;
+
     public void RenderView(SKBitmap target, SKRectI area, RenderView view) => RenderViewportFrame(target, area, view);
 
     /// <summary>Renders newly exposed pixels on a stable viewport grid during panning.</summary>
@@ -559,8 +583,10 @@ public sealed partial class EditorSession
         DocumentRenderer.RenderViewport(mockupViewport ?? document, target, area, view, mockupViewport == null ? DisplayOptions() : null, parallelizeLayerStrips: true);
 
     /// <summary>Renders the viewport and reports whether a full frame can be refreshed in CPU bands.</summary>
-    public bool RenderViewportFrame(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp = false, SKRectI? bandExtent = null)
+    public bool RenderViewportFrame(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp = false, SKRectI? bandExtent = null,
+        CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         if (mockupViewport is { } scene)
         {
             DocumentRenderer.RenderViewport(scene, target, area, view, options: null);
@@ -592,6 +618,9 @@ public sealed partial class EditorSession
         }
         else if (patch != null)
             options = new RenderOptions { EffectPatch = patch };
+        if (cancellation.CanBeCanceled)
+            options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = options?.WarpPreview,
+                EffectPatch = options?.EffectPatch, Cancellation = cancellation };
         return DocumentRenderer.RenderViewport(document, target, area, view, options, bandExtent) && CanRetainVisibilityBands(view);
     }
 

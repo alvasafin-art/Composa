@@ -136,6 +136,7 @@ internal sealed class Tile : IDisposable
 
 public sealed class RenderOptions
 {
+    internal CancellationToken Cancellation { get; init; }
     /// <summary>Layers replaced while rendering (hidden for solo, or swapped for previews).</summary>
     public Dictionary<Guid, Layer>? Overrides { get; init; }
     internal LayerEffectsRenderer.Patch? EffectPatch { get; init; }
@@ -168,12 +169,13 @@ public static partial class DocumentRenderer
     internal static bool RenderViewport(Document document, SKBitmap target, SKRectI area, RenderView view, RenderOptions? options,
         SKRectI? viewport = null, bool parallelizeLayerStrips = false)
     {
+        options?.Cancellation.ThrowIfCancellationRequested();
         area = Geometry.Intersect(area, new SKRectI(0, 0, target.Width, target.Height));
         if (area.IsEmpty) return false;
         if (document.SceneCamera is { HasMotion: true } effect && effect.Fits(document))
         {
             using var plan = SceneCameraRenderer.Prepare(document, effect, interactive: false, options: options);
-            using var frame = plan.Render(effect.Settings, effect.Fill, includeMissing: false, CancellationToken.None);
+            using var frame = plan.Render(effect.Settings, effect.Fill, includeMissing: false, options?.Cancellation ?? default);
             RenderViewport(plan.Presentation(frame), target, area, view, null, viewport, parallelizeLayerStrips);
             return false;
         }
@@ -202,7 +204,8 @@ public static partial class DocumentRenderer
 
     private static bool TryCopyRasterViewport(Document document, SKBitmap target, SKRectI area, RenderView view, RenderOptions? options)
     {
-        if (options != null || view.Scale != 1 || view.OutputOffset != null || document.Layers.Count != 1
+        if (options is { Overrides: not null } or { EffectPatch: not null } or { WarpPreview: not null }
+            || view.Scale != 1 || view.OutputOffset != null || document.Layers.Count != 1
             || target.ColorType != SKColorType.Rgba8888 || target.AlphaType != SKAlphaType.Premul) return false;
         var workingType = document.WorkingDepth == ColorDepth.Sixteen ? SKColorType.RgbaF32 : SKColorType.Rgba8888;
         var layer = document.Layers[0];
@@ -322,11 +325,14 @@ public static partial class DocumentRenderer
             }
             PrepareViewportLevels(layers, view, sampled, options);
         }
+        var cancellation = options?.Cancellation ?? default;
+        cancellation.ThrowIfCancellationRequested();
         if (firstBand == lastBand) RenderBand(firstBand);
-        else Parallel.For(firstBand, lastBand + 1, RenderBand);
+        else Parallel.For(firstBand, lastBand + 1, new ParallelOptions { CancellationToken = cancellation }, RenderBand);
 
         void RenderBand(int band)
         {
+            options?.Cancellation.ThrowIfCancellationRequested();
             var top = area.Top + band * bandHeight;
             var part = new SKRectI(left, top, right, Math.Min(area.Bottom, top + bandHeight));
             if (part.Height <= 0) return;
@@ -461,6 +467,7 @@ public static partial class DocumentRenderer
             : layer.WarpAppearanceForView(tile.View.Scale);
         for (var i = 0; i < nodes.Count; i++)
         {
+            options?.Cancellation.ThrowIfCancellationRequested();
             var layer = Resolve(nodes[i], options);
             // A clipping base and the clipped layers directly above it render as one unit.
             var firstClipped = i + 1;

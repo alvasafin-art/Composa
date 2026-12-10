@@ -35,6 +35,7 @@ public class ProjectOpeningTests
         var window = new MainWindow { Width = 1280, Height = 840 }; window.Show();
         string HashFrame()
         {
+            Screenshots.WaitForCanvas(window);
             var bitmap = (SKBitmap)typeof(CanvasView).GetField("viewCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window.Canvas)!;
             return Convert.ToHexString(SHA256.HashData(bitmap.GetPixelSpan()));
         }
