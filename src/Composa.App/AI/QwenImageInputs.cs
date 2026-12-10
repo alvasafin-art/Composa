@@ -52,7 +52,7 @@ internal sealed class QwenImageInputs : IDisposable
             if (generate)
             {
                 ContentSize = (inputs.CanvasWidth, inputs.CanvasHeight);
-                PaddedSize = PadSize(ContentSize);
+                PaddedSize = PadSize(ContentSize, request.EngineId == IdeogramWorkflow.EngineId);
                 prompt = request.Prompt.Trim();
             }
             else
@@ -60,8 +60,12 @@ internal sealed class QwenImageInputs : IDisposable
                 var original = expand ? request.ExpansionMinimumSide == 0 : Convert.ToBoolean(request.Settings.Values.GetValueOrDefault("imageOriginalSize") ?? false);
                 ContentSize = AiContextGeometry.FluxSize(Bounds, inputs.TargetBounds, inputs.CanvasWidth, inputs.CanvasHeight, original,
                     expand ? request.ExpansionMinimumSide : null).Content;
-                PaddedSize = PadSize(ContentSize);
+                PaddedSize = PadSize(ContentSize, request.EngineId == IdeogramWorkflow.EngineId);
                 Images["sourceImage"] = Own(Pad(source, Bounds, ContentSize, PaddedSize));
+                // Never use the colored annotation as Snapback's restoration target.
+                if (mask == null && request.EngineId == IdeogramWorkflow.EngineId &&
+                    request.RegionDelivery == RegionDelivery.Overlay && request.Regions.Length > 0)
+                    Images["latentSource"] = Own(Pad(inputs.ContextImage, Bounds, ContentSize, PaddedSize));
                 if (mask != null)
                 {
                     // Diffusion needs source latents outside the hole. The conditioning node supplies
@@ -88,7 +92,9 @@ internal sealed class QwenImageInputs : IDisposable
                     if (!string.IsNullOrWhiteSpace(request.AdditionalPrompt))
                     prompt += "\n" + request.AdditionalPrompt.Trim();
             }
-            if (request.Task == AiTaskKind.GenerativeFill)
+            if (request.EngineId == IdeogramWorkflow.EngineId && request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates)
+                prompt = IdeogramWorkflow.Regions(prompt, request.Regions, Bounds, ContentSize, PaddedSize, generate);
+            else if (request.Task == AiTaskKind.GenerativeFill)
                 prompt = RegionPrompt.MaskedPrompt(prompt, request, Bounds, SKRectI.Create(ContentSize.Width, ContentSize.Height),
                     new SKSizeI(PaddedSize.Width, PaddedSize.Height), fluxCaption: request.EngineId == Flux3Workflow.EngineId);
             else if (request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates)
@@ -102,15 +108,18 @@ internal sealed class QwenImageInputs : IDisposable
     internal JsonObject Bind(JsonObject graph, IReadOnlyDictionary<string, string> files, long seed, bool flux3 = false)
     {
         var result = (JsonObject)graph.DeepClone();
-        if (flux3) Flux3Workflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
+        if (request.EngineId == IdeogramWorkflow.EngineId) IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
+        else if (flux3) Flux3Workflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         else QwenImageWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
+        if (files.ContainsKey("latentSource"))
+            result["clean"] = new JsonObject { ["class_type"] = "LoadImage", ["inputs"] = new JsonObject { ["image"] = files["latentSource"] } };
         if (Mask != null)
         {
-            result["clean"] = new JsonObject { ["class_type"] = "LoadImage", ["inputs"] = new JsonObject { ["image"] = files["latentSource"] } };
             result["encode"] = new JsonObject { ["class_type"] = "VAEEncode", ["inputs"] = new JsonObject { ["pixels"] = new JsonArray("clean", 0), ["vae"] = new JsonArray("vae", 0) } };
             result["mask"] = new JsonObject { ["class_type"] = "LoadImageMask", ["inputs"] = new JsonObject { ["image"] = files["noiseMask"], ["channel"] = "red" } };
             result["masked"] = new JsonObject { ["class_type"] = "SetLatentNoiseMask", ["inputs"] = new JsonObject { ["samples"] = new JsonArray("encode", 0), ["mask"] = new JsonArray("mask", 0) } };
             result["sample"]!["inputs"]!["latent_image"] = new JsonArray("masked", 0);
+            if (result["snapback"] is JsonObject snapback) snapback["inputs"]!["mask"] = new JsonArray("mask", 0);
         }
         return result;
     }
@@ -131,6 +140,8 @@ internal sealed class QwenImageInputs : IDisposable
                 draw.DrawImage(Pixels.ImageOf(content), new SKRect(Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom),
                     (content.Width, content.Height) == (Bounds.Width, Bounds.Height) ? new SKSamplingOptions(SKFilterMode.Nearest) : new SKSamplingOptions(SKCubicResampler.Mitchell), paint);
             Pixels.Invalidate(result);
+            if (request.EngineId == IdeogramWorkflow.EngineId && request.RegionDelivery == RegionDelivery.Overlay && request.Regions.Length > 0)
+                IdeogramWorkflow.RestoreGuides(result, inputs.ContextImage, request.Regions);
             if (Mask == null) return result;
             using (result)
             using (var context = request.Task == AiTaskKind.GenerativeExpand ? inputs.ExpandedContext() : Pixels.Clone(inputs.ContextImage))
@@ -141,9 +152,10 @@ internal sealed class QwenImageInputs : IDisposable
     }
 
     private SKBitmap Own(SKBitmap image) { owned.Add(image); return image; }
-    private static (int Width, int Height) PadSize((int Width, int Height) size)
+    internal static (int Width, int Height) PadSize((int Width, int Height) size, bool ideogram)
     {
         var result = (Width: checked((size.Width + 31) / 32 * 32), Height: checked((size.Height + 31) / 32 * 32));
+        if (ideogram) result = (Math.Max(256, result.Width), Math.Max(256, result.Height));
         if (!DocumentLimits.FitsSurface(result.Width, result.Height)) throw new InvalidOperationException("Model input including padding exceeds document limits. Reduce image size.");
         return result;
     }

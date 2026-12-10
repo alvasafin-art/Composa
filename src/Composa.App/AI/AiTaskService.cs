@@ -271,7 +271,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var referenceLimit = NanoBanana.IsModel(engine.ApiModel) ? 14 : engine.ApiModel == PartnerNodes.Seedream ? 10 : 6;
         if (paid && engine.ApiModel == PartnerNodes.Seedream && request.ReferenceImages.Count + (request.Task == AiTaskKind.GenerateImage ? 0 : 1) > referenceLimit)
             throw new InvalidOperationException("Seedream accepts up to ten input images, including the source.");
-        if((NanoBanana.IsModel(engine.ApiModel) || engine.ApiModel == PartnerNodes.Seedream || engine.Id == Flux3Workflow.EngineId || qwen) && request.Settings.VariantMode==AiVariantMode.Batch)
+        if((NanoBanana.IsModel(engine.ApiModel) || engine.ApiModel == PartnerNodes.Seedream || engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId || qwen) && request.Settings.VariantMode==AiVariantMode.Batch)
             request=request with { Settings=request.Settings with { VariantMode=AiVariantMode.List } };
         var variants = binding.OutputMode == AiOutputMode.Selection || request.Task == AiTaskKind.Upscale ? 1 : request.Settings.Variants;
         if (variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
@@ -300,7 +300,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("AI prepare inputs", prepareStart);
 #endif
-            using var qwenInputs = saved == null && (qwen || engine.Id == Flux3Workflow.EngineId) ? await Task.Run(() => new QwenImageInputs(inputs, preparedRequest), linked.Token) : null;
+            using var qwenInputs = saved == null && (qwen || engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId) ? await Task.Run(() => new QwenImageInputs(inputs, preparedRequest with { EngineId = engine.Id }), linked.Token) : null;
             using var editable = saved == null && engine.Id == "flux2-klein-intel-xpu" && graph["crop"]?["class_type"]?.GetValue<string>() == "InpaintCropImproved"
                 && (inputs.SelectionMask != null || request.Task == AiTaskKind.GenerativeExpand && !fullEdit || inputs.BackgroundMask != null)
                 ? await Task.Run(() => new EditableMaskedWorkflow(inputs, preparedRequest), linked.Token) : null;
@@ -606,7 +606,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         // Other workflows receive an explicit reference-frame convention for textual coordinates.
         // The native FLUX/Qwen binders convert the boxes after their final padding is known.
         if (request.Task != AiTaskKind.GenerativeFill && request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates &&
-            (direct || request.EngineId is not (Flux3Workflow.EngineId or QwenImageWorkflow.EngineId) ||
+            (direct || request.EngineId is not (Flux3Workflow.EngineId or IdeogramWorkflow.EngineId or QwenImageWorkflow.EngineId) ||
              WorkflowSettings().Active(request.Task, request.EngineId, request.UseAssignedWorkflow) != null))
         {
             var prompt = RegionPrompt.Coordinates(request.Prompt, request.Regions, session.Document.Bounds, 1, 1, request.Task == AiTaskKind.ImageEdit, fluxCaption: false);
@@ -726,7 +726,9 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var loras = profile.ActiveLoras(engine);
         if (scene && !engine.PaidApi)
         {
-            if (engine.Id == Flux3Workflow.EngineId)
+            if (engine.Id == IdeogramWorkflow.EngineId)
+                IdeogramWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 256, 256, scene: true);
+            else if (engine.Id == Flux3Workflow.EngineId)
                 Flux3Workflow.BindScene(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 96, 96);
             else if (engine.Id == QwenImageWorkflow.EngineId)
             {
@@ -745,13 +747,13 @@ public sealed partial class AiTaskService : IAiTaskRunner
             var inputs = new AiTaskInputs { SourceImage = source, ContextImage = source, CanvasWidth = 96, CanvasHeight = 96,
                 SelectionMask = masked ? mask : null, PreprocessedMask = mask, PreprocessedImage = source, BackgroundMask = mask, AlphaMask = mask,
                 TargetBounds = masked ? new(30, 25, 70, 65) : source.Info.Rect, ExpansionBounds = source.Info.Rect };
-            var request = new AiTaskRequest { Task = task, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
+            var request = new AiTaskRequest { EngineId = engine.Id, Task = task, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
                 UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
-                  VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId ? AiVariantMode.List : profile.VariantMode,
+                  VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? AiVariantMode.List : profile.VariantMode,
                   Values = new() { ["apiQuality"] = profile.ApiQuality,
                       [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode } } };
             using var api = engine.PaidApi ? new PartnerImageInputs(inputs, request, engine.ApiModel) : null;
-            using var qwen = engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId ? new QwenImageInputs(inputs, request) : null;
+            using var qwen = engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? new QwenImageInputs(inputs, request) : null;
             using var editable = masked && engine.Id == "flux2-klein-intel-xpu" && graph["crop"]?["class_type"]?.GetValue<string>() == "InpaintCropImproved"
                 ? new EditableMaskedWorkflow(inputs, request) : null;
             var files = (qwen?.Images.Keys.AsEnumerable() ?? api?.Images.Keys.AsEnumerable() ?? inputs.Images().Keys)

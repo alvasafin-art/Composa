@@ -1,0 +1,102 @@
+{
+  "id": "ideogram-4.6-dev",
+  "modelName": "Ideogram 4.6 dev",
+  "displayName": "Ideogram 4.6 dev",
+  "manifestVersion": 1,
+  "minimumComfyVersion": "0.48.0",
+  "requiredNodeTypes": [
+    "BasicGuider",
+    "CLIPLoader",
+    "CLIPTextEncode",
+    "EmptyFlux2LatentImage",
+    "Ideogram46Snapback",
+    "Ideogram4Scheduler",
+    "KSamplerSelect",
+    "LoadImage",
+    "LoadImageMask",
+    "RandomNoise",
+    "ReferenceMultiLatent",
+    "SamplerCustomAdvanced",
+    "SaveImage",
+    "SetLatentNoiseMask",
+    "UNETLoader",
+    "VAEDecode",
+    "VAEEncode",
+    "VAELoader"
+  ],
+  "requiredAssets": [
+    {
+      "kind": "diffusionModel",
+      "name": "ideogram_4.6_int8_convrot.safetensors"
+    },
+    {
+      "kind": "textEncoder",
+      "name": "qwen3vl_8b_int8_convrot.safetensors"
+    },
+    {
+      "kind": "vae",
+      "name": "flux2-vae.safetensors"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "image",
+      "file": "workflows/image.json",
+      "outputNodes": [
+        "save"
+      ]
+    },
+    {
+      "id": "sceneEdit",
+      "file": "workflows/image.json",
+      "outputNodes": [
+        "save"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "task": "generateImage",
+      "version": 1,
+      "workflow": "image",
+      "outputMode": "newLayer",
+      "outputIsComposited": false,
+      "inputs": {}
+    },
+    {
+      "task": "imageEdit",
+      "version": 1,
+      "workflow": "image",
+      "outputMode": "newLayer",
+      "outputIsComposited": false,
+      "inputs": {}
+    },
+    {
+      "task": "generativeFill",
+      "version": 1,
+      "workflow": "image",
+      "outputMode": "newLayerWithMask",
+      "outputIsComposited": true,
+      "inputs": {}
+    },
+    {
+      "task": "harmonize",
+      "version": 1,
+      "workflow": "sceneEdit",
+      "outputMode": "newLayerWithMask",
+      "inputs": {}
+    },
+    {
+      "task": "matchToScene",
+      "version": 1,
+      "workflow": "sceneEdit",
+      "outputMode": "newLayerWithMask",
+      "inputs": {}
+    }
+  ],
+  "parameters": [],
+  "lora": {
+    "supported": false,
+    "maximum": 0
+  }
+}

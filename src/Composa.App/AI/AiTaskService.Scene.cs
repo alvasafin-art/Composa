@@ -96,14 +96,15 @@ public sealed partial class AiTaskService
         if(engine==null) throw new InvalidOperationException("Choose a scene-editing workflow in AI Settings.");
         var qwen=engine.Id==QwenImageWorkflow.EngineId;
         var flux3=engine.Id==Flux3Workflow.EngineId;
-        var useImageReferences=qwen || flux3;
+        var ideogram=engine.Id==IdeogramWorkflow.EngineId;
+        var useImageReferences=qwen || flux3 || ideogram;
         if (!engine.PaidApi && engine.Id != "flux2-klein-intel-xpu" && !useImageReferences)
             throw new InvalidOperationException("The selected model does not support this scene operation.");
         if(request.ReferenceImages.Count==0 && request.ReferenceImage is { } legacyReference) request=request with {ReferenceImages=[legacyReference]};
         var maximumReferences=NanoBanana.IsModel(engine.ApiModel) ? 13 : 6;
         if(request.ReferenceImages.Count>maximumReferences) throw new InvalidOperationException($"This scene workflow accepts at most {maximumReferences} references in addition to the source.");
         if(request.Settings.Variants is <1 or >3) throw new ArgumentException("Choose one, two or three variants.");
-        request=request with {Scene=request.Scene.Normalized(),AdditionalPrompt=AdditionalPromptForPack?.Invoke(engine.Id)??AdditionalPrompt()};
+        request=request with {EngineId=engine.Id,Scene=request.Scene.Normalized(),AdditionalPrompt=AdditionalPromptForPack?.Invoke(engine.Id)??AdditionalPrompt()};
         // The generic edit default locks exposure and white balance, which would contradict relighting.
         if(request.AdditionalPrompt==AiPromptDefaults.PreserveAppearance) request=request with {AdditionalPrompt=""};
         bool LiveInteraction()=>editor.Session.IsInteracting && !editor.Session.IsInTransaction;
@@ -160,10 +161,11 @@ public sealed partial class AiTaskService
                         var prompt = QwenImageWorkflow.ScenePrompt(request,scene.WholeImage,cleanup,QwenImageWorkflow.SubjectTarget(scene))+
                             (request.Task==AiTaskKind.ChangeBackground && !cleanup ? SceneEditingWorkflow.LayoutInstruction(scene) : "");
                         var seed = request.Settings.Seed<0 ? Random.Shared.NextInt64(long.MaxValue) : (request.Settings.Seed+variant)&long.MaxValue;
-                        if (flux3)
+                        if (flux3 || ideogram)
                         {
                             var (width, height) = stageNative.PaddedSize;
-                            Flux3Workflow.BindScene(graph, files, prompt, seed, width, height);
+                            if (ideogram) IdeogramWorkflow.Bind(graph, files, prompt, seed, width, height, scene: true);
+                            else Flux3Workflow.BindScene(graph, files, prompt, seed, width, height);
                         }
                         else QwenImageWorkflow.Bind(graph, files, prompt, seed);
                     }

@@ -24,10 +24,11 @@ public class QwenIntegrationLiveTests
         var outputRoot = Environment.GetEnvironmentVariable("COMPOSA_QWEN_INTEGRATION_OUTPUT")!; Directory.CreateDirectory(outputRoot);
         var cases = new[] { "indoor-sun", "indoor-diffuse", "outdoor-sun", "outdoor-overcast", "generate", "edit", "fill", "remove", "expand", "relight", "background", "fill-edge-wide", "edit-reference" };
         if (Environment.GetEnvironmentVariable("COMPOSA_QWEN_INTEGRATION_CASES") is { Length: > 0 } selected) cases = selected.Split(',');
+        var engine = Environment.GetEnvironmentVariable("COMPOSA_TEST_ENGINE") ?? QwenImageWorkflow.EngineId;
         var metrics = new List<object>();
         foreach (var name in cases)
         {
-            var task = name switch { "generate" => AiTaskKind.GenerateImage, "edit" or "edit-reference" => AiTaskKind.ImageEdit, "fill" or "fill-edge-wide" => AiTaskKind.GenerativeFill,
+            var task = name switch { "generate" or "layout" => AiTaskKind.GenerateImage, "edit" or "style" or "box" or "boxes" or "overlay" or "edit-reference" => AiTaskKind.ImageEdit, "fill" or "recolor" or "fill-edge-wide" => AiTaskKind.GenerativeFill,
                 "remove" => AiTaskKind.RemoveObject, "expand-selection" or "expand" => AiTaskKind.GenerativeExpand, "relight" => AiTaskKind.Relight,
                 "background" => AiTaskKind.ChangeBackground, _ => AiTaskKind.Harmonize };
             var width = name == "fill-edge-wide" ? 1536 : 768;
@@ -45,17 +46,32 @@ public class QwenIntegrationLiveTests
             document.Layers.Add(subject); document.SetActive(subject.Id);
             var session = new EditorSession(document);
             if (name == "fill-edge-wide") session.SelectRect(new(0, 330, 115, 455));
+            else if (name == "recolor") session.SelectRect(new(325, 215, 443, 449));
             else if (task == AiTaskKind.GenerativeFill) session.SelectRect(new(150, 345, 240, 440));
             if (task == AiTaskKind.RemoveObject) session.SelectRect(new(340, 225, 425, 446));
             var prompt = task switch
             {
                 AiTaskKind.GenerateImage => "Photograph of a blue ceramic cup on a wooden table near a sunlit window, realistic soft shadows, natural daylight",
                 AiTaskKind.ImageEdit => "Change the bottle cap to blue. Keep the bottle, its label, placement and background unchanged.",
-                AiTaskKind.GenerativeFill => "a small wooden cube resting on the table",
+                AiTaskKind.GenerativeFill => "a small wooden cube resting on the wooden floor",
                 AiTaskKind.ChangeBackground => "a sunlit wooden kitchen counter beside a window, photographic interior",
                 _ => ""
             };
-            var request = new AiTaskRequest { Task = task, Prompt = prompt, Scene = new() { Preset = task == AiTaskKind.Relight ? RelightPreset.GoldenHour : RelightPreset.MatchScene },
+            prompt = name switch
+            {
+                "layout" => "A studio photograph of a red apple and a blue coffee mug on a pale wooden surface, soft light, neutral backdrop.",
+                "style" => "Turn the whole photograph into a loose watercolor illustration on textured paper. Preserve the composition and bottle shape.",
+                "recolor" => "Change the bottle to cobalt blue glass. Preserve its shape and label.",
+                "box" or "boxes" or "overlay" => "Add the requested objects on the wooden floor inside their respective regions. Preserve the bottle and the rest of the scene.",
+                _ => prompt
+            };
+            var request = new AiTaskRequest { EngineId = engine, RegionDelivery = name == "overlay" ? RegionDelivery.Overlay : RegionDelivery.Coordinates,
+                Regions = name switch
+                {
+                    "box" => [new(1, 125, 322, 260, 452, "One bright yellow lemon")],
+                    "boxes" or "overlay" or "layout" => [new(1, 125, 322, 260, 452, "One red apple"), new(2, 515, 322, 650, 452, "One blue coffee mug")],
+                    _ => []
+                }, Task = task, Prompt = prompt, Scene = new() { Preset = task == AiTaskKind.Relight ? RelightPreset.GoldenHour : RelightPreset.MatchScene },
                 ReferenceImages = name == "edit-reference" ? [png] : [],
                 Settings = new() { Seed = 73, Width = width, Height = 576, Values = new() { ["imageOriginalSize"] = false } } };
             if (name == "expand-selection") session.SelectRect(new(340, 225, 425, 446));
@@ -66,7 +82,14 @@ public class QwenIntegrationLiveTests
             if(task==AiTaskKind.ChangeBackground) SceneBackgroundSubject.EnsureAvailable(token);
             var service = new AiTaskService(() => connection.Address.ToString(), Path.Combine(AppContext.BaseDirectory, "ai/engines"), url => ++clients==1 ? connection : new ComfyClient(url),
                 (input,layout,cancellation)=>{var mask=SceneBackgroundSubject.Locate(input,layout,cancellation);ImageFiles.Save(mask,Path.Combine(folder,"temporary-subject.png"),ExportFormat.Png);return mask;});
-            service.SelectedEngine = service.Engines.Find(QwenImageWorkflow.EngineId);
+            service.SelectedEngine = service.Engines.Find(engine);
+            if (Environment.GetEnvironmentVariable("COMPOSA_TEST_UNET") is { Length: > 0 } unet)
+            {
+                var pack = service.SelectedEngine!;
+                var graph = service.Engines.ReadWorkflow(pack, pack.Workflow(pack.Binding(task)!.Workflow));
+                service.ModelSelections = _ => WorkflowModels.Slots(graph, engine).Where(slot => slot.Kind == EngineAssetKind.DiffusionModel)
+                    .ToDictionary(slot => slot.Key, _ => unet);
+            }
             using (var before = DocumentRenderer.Flatten(document)) Save(before, "before");
             using var scene = task is AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground ? SceneEditInput.Prepare(document.Clone(), request, token) : null;
             var state = session.History.CurrentId; var watch = Stopwatch.StartNew();

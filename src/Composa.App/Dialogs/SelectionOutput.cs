@@ -27,11 +27,12 @@ internal static class SelectionOutput
             var size = engine.ApiModel == PartnerNodes.Seedream ? PartnerNodes.SeedreamSize(desired.Item1, desired.Item2) : PartnerImageSize.Plan(desired.Item1, desired.Item2, original ? Composa.Model.DocumentLimits.MinimumGenerationPixels : PartnerImageSize.MinimumPixels);
             request = Pixels(size.Width, size.Height);
         }
-        else if (engine?.Id is "flux2-klein-intel-xpu" or QwenImageWorkflow.EngineId or Flux3Workflow.EngineId)
+        else if (engine?.Id is "flux2-klein-intel-xpu" or QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId)
         {
             var size = AiContextGeometry.FluxSize(bounds, selection, width, height, original);
-            request = engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId ? Pixels((size.Content.Width + 31) / 32 * 32, (size.Content.Height + 31) / 32 * 32)
-                : Pixels(size.Padded.Width, size.Padded.Height);
+            var padded = engine.Id == "flux2-klein-intel-xpu" ? size.Padded
+                : QwenImageInputs.PadSize(size.Content, engine.Id == IdeogramWorkflow.EngineId);
+            request = Pixels(padded.Width, padded.Height);
         }
         return $"Selection  {Pixels(selection.Width, selection.Height)}\nContext  {Pixels(bounds.Width, bounds.Height)}\nModel request  {request}\nCanvas  {Pixels(canvas.Width, canvas.Height)}";
     }

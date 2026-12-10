@@ -132,15 +132,19 @@ internal static class EditableWorkflows
             bindings["prompt"] = new() { NodeId = "conditioning", Input = "prompt" };
             if (graph.ContainsKey("source")) bindings["sourceImage"] = new() { NodeId = "source", Input = "image" };
         }
-        if (engine.Id == Flux3Workflow.EngineId)
+        if (engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId)
         {
             bindings["prompt"] = new() { NodeId = "prompt", Input = "text" };
             if (task != AiTaskKind.GenerateImage)
             {
                 var latent = graph["latent"]!["inputs"]!;
-                Flux3Workflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "placeholder.png" },
-                    graph["prompt"]!["inputs"]!["text"]!.GetValue<string>(), graph["sample"]!["inputs"]!["seed"]!.GetValue<long>(),
-                    latent["width"]!.GetValue<int>(), latent["height"]!.GetValue<int>());
+                var files = new Dictionary<string, string> { ["sourceImage"] = "placeholder.png" };
+                var prompt = graph["prompt"]!["inputs"]!["text"]!.GetValue<string>();
+                var width = latent["width"]!.GetValue<int>();
+                var height = latent["height"]!.GetValue<int>();
+                if (engine.Id == IdeogramWorkflow.EngineId)
+                    IdeogramWorkflow.Bind(graph, files, prompt, graph["noise"]!["inputs"]!["noise_seed"]!.GetValue<long>(), width, height);
+                else Flux3Workflow.Bind(graph, files, prompt, graph["sample"]!["inputs"]!["seed"]!.GetValue<long>(), width, height);
                 bindings["sourceImage"] = new() { NodeId = "reference0", Input = "image" };
             }
         }

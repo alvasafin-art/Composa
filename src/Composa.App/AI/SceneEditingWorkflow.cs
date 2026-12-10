@@ -28,6 +28,8 @@ internal sealed class SceneEditingWorkflow : IDisposable
         ContentSize=((int)Math.Round(scene.Before.Width*scale),(int)Math.Round(scene.Before.Height*scale));
         var grid=useImageReferences?32:16;
         PaddedSize=((ContentSize.Width+grid-1)/grid*grid,(ContentSize.Height+grid-1)/grid*grid);
+        if(request.EngineId == IdeogramWorkflow.EngineId)
+            PaddedSize = QwenImageInputs.PadSize(ContentSize, ideogram: true);
         if(!Composa.Model.DocumentLimits.FitsSurface(PaddedSize.Width,PaddedSize.Height))
             throw new InvalidOperationException($"Scene input exceeds the {Composa.Model.DocumentLimits.MaxSurfaceMegapixels} MP / {Composa.Model.DocumentLimits.MaxSide} px limit.");
         try
