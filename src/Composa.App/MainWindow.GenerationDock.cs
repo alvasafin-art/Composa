@@ -63,7 +63,7 @@ public sealed partial class MainWindow
         return docked;
     }
 
-    private Control BuildGenerationDock()
+    private Control BuildGenerationDock(out Border titleDetail)
     {
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
         PopulateDockOperations(menu);
@@ -79,12 +79,12 @@ public sealed partial class MainWindow
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         header.Children.Add(dockOperation);
         AddAt(header, Ui.Row(0, DockSlot(aiHeaderReference!), DockSlot(aiEnhance), DockSlot(aiPixelAlignment), DockSlot(aiAdvanced)), 1);
-        var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,4,Auto") };
+        titleDetail = DockSlot(aiPriceBadge);
+        var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 5 };
         actions.Children.Add(DockSlot(aiEngineCombo!));
-        AddAt(actions, DockSlot(aiPriceBadge), 1);
-        AddAt(actions, DockSlot(aiFloatingActions!), 3);
+        AddAt(actions, DockSlot(aiFloatingActions!), 1);
         var connect = DockSlot(aiConnectModels);
-        Grid.SetColumnSpan(connect, 4);
+        Grid.SetColumnSpan(connect, 2);
         actions.Children.Add(connect);
         var body = Ui.Column(AiGenerationControls.EditorSpacing, header, DockSlot(aiFloatingPrompt), DockSlot(promptRegionList), actions, DockSlot(aiWorkflowLink),
             DockSlot(aiReferenceHost), DockSlot(aiFloatingVariants));

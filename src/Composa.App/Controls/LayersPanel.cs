@@ -419,7 +419,18 @@ public sealed partial class LayersPanel : UserControl
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             Locale.Tip(pixelThumb, "Ctrl-click to load layer pixels as a selection");
             content.Children.Add(pixelThumb);
-            if (layer.IsSmartObject)
+            if (layer.PlacedGradient != null)
+            {
+                var badge = new Border
+                {
+                    Name = "EditableGradientBadge", Height = 18, Width = 18, Background = Brushes.Transparent,
+                    VerticalAlignment = VerticalAlignment.Center, Child = Icons.Create(Icons.Gradient, 14, Palette.Accent)
+                };
+                Avalonia.Automation.AutomationProperties.SetName(badge, Locale.T("Editable gradient"));
+                Locale.Tip(badge, "Editable gradient · double-click the thumbnail to edit");
+                content.Children.Add(badge);
+            }
+            else if (layer.IsSmartObject)
             {
                 var status = state.LinkStatus;
                 var badge = Ui.Label(layer.SmartObject!.Link != null ? status is { State: not Composa.IO.LinkedSourceState.Current } ? "↗!" : "↗" : "◇", Palette.Accent);
@@ -921,7 +932,8 @@ public sealed partial class LayersPanel : UserControl
         if (several || !layer.IsSmartObject) Add("Convert to Smart Object", () => current.ConvertToSmartObject(), CanConvert());
         else Add("Edit Smart Object Contents…", () => EditSmartObjectRequested?.Invoke(layer));
         if (!several && layer.Text != null) Add("Edit Text…", () => EditTextRequested?.Invoke(layer), editable);
-        if (!several && layer.Shape != null) Add("Shape Properties…", () => EditShapeRequested?.Invoke(layer));
+        if (!several && layer.Shape != null)
+            Add(layer.PlacedGradient != null ? "Edit Gradient…" : "Shape Properties…", () => EditShapeRequested?.Invoke(layer));
         if (!several && current.CanCreateTextOnPath(layer)) Add("Text on Path…", () =>
         {
             if (current.BeginTextOnPath(layer) is { } created) EditTextRequested?.Invoke(created);
@@ -1021,6 +1033,8 @@ public sealed partial class LayersPanel : UserControl
             if (layer.SceneDepth is { } depth) SceneDepthRequested?.Invoke(layer, depth.Kind);
             else if (layer.Adjustment != null) EditAdjustmentRequested?.Invoke(layer);
             else if (layer.IsSmartObject && e.Source is Image) EditSmartObjectRequested?.Invoke(layer);
+            else if (layer.PlacedGradient != null && (e.Source is Image || e.Source is Control { Name: "EditableGradientBadge" }))
+                EditShapeRequested?.Invoke(layer);
             else if (layer.Text != null && e.Source is Image) EditTextRequested?.Invoke(layer); // Double-click the thumbnail to edit, the name to rename.
             else { renaming = layer.Id; Rebuild(); }
             e.Handled = true;

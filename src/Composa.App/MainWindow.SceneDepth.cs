@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Composa.App.Controls;
@@ -13,6 +14,11 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    private sealed record SceneLightChoice(string Label, SolidColorBrush Color)
+    {
+        public override string ToString() => Label;
+    }
+
     private sealed class DepthWorkspace(SceneDepthDraft draft)
     {
         public SceneDepthDraft Draft { get; } = draft;
@@ -709,10 +715,28 @@ public sealed partial class MainWindow
         }
         Button? aim = null, addLight = null, removeLight = null;
         ComboBox? lightChoices = null;
+        SceneLightChoice[] lightSources = [];
         LightDirectionPad? directionPad = null;
         if (kind == SceneDepthKind.SceneLight)
         {
-            lightChoices = new ComboBox { Name = "SceneLightSources", HorizontalAlignment = HorizontalAlignment.Stretch };
+            var lightTemplate = new FuncDataTemplate<SceneLightChoice>((choice, _) =>
+            {
+                if (choice == null) return null;
+                var dot = new ColorSwatch
+                {
+                    Name = "SceneLightSourceSwatch", Width = 10, Height = 10, CornerRadius = new CornerRadius(5),
+                    Background = choice.Color, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+                };
+                var label = Ui.Label(choice.Label);
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                label.VerticalAlignment = VerticalAlignment.Center;
+                return PaintLayout.Columns("Auto,*", 6, dot, label);
+            });
+            lightChoices = new ComboBox
+            {
+                Name = "SceneLightSources", ItemTemplate = lightTemplate, SelectionBoxItemTemplate = lightTemplate,
+                HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
+            };
             lightChoices.SelectionChanged += (_, _) =>
             {
                 if (syncing || lightChoices.SelectedIndex < 0) return;
@@ -730,6 +754,12 @@ public sealed partial class MainWindow
                     new SceneLightControls { Directional = true, Intensity = 1.85f }] });
                 RefreshDepthPresentation();
             }, "SceneLightAdd");
+            lightChoices.Height = addLight.Height;
+            lightChoices.MinHeight = addLight.MinHeight;
+            lightChoices.MinWidth = addLight.MinWidth;
+            lightChoices.Padding = addLight.Padding;
+            lightChoices.FontSize = addLight.FontSize;
+            lightChoices.CornerRadius = addLight.CornerRadius;
             removeLight = SceneIcon(Icons.Trash, "Remove light", "SceneLightRemove", () =>
             {
                 var lights = Enumerable.Range(0, draft.Controls.LightCount).Select(draft.Controls.LightAt).ToList();
@@ -846,9 +876,15 @@ public sealed partial class MainWindow
             if (background != null) SelectSceneButton(background, draft.BackgroundOnly);
             if (lightChoices != null)
             {
-                if (lightChoices.ItemCount != draft.Controls.LightCount)
-                    lightChoices.ItemsSource = Enumerable.Range(1, draft.Controls.LightCount)
-                        .Select(i => string.Format(Locale.T("Light {0}"), i)).ToArray();
+                if (lightSources.Length != draft.Controls.LightCount)
+                {
+                    lightSources = Enumerable.Range(1, draft.Controls.LightCount)
+                        .Select(i => new SceneLightChoice(string.Format(Locale.T("Light {0}"), i), new SolidColorBrush()))
+                        .ToArray();
+                    lightChoices.ItemsSource = lightSources;
+                }
+                for (int index = 0; index < lightSources.Length; index++)
+                    lightSources[index].Color.Color = Color.FromUInt32(draft.Controls.LightAt(index).Color | 0xff000000);
                 lightChoices.SelectedIndex = workspace.LightIndex;
                 addLight!.IsEnabled = draft.CanApply && draft.Controls.LightCount < SceneDepthControls.MaxLights;
                 SelectSceneButton(addLight, workspace.Pointer == SceneDepthPointer.NewLight);

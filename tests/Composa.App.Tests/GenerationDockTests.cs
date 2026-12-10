@@ -429,7 +429,8 @@ public class GenerationDockTests
             Assert.Equal("chatgpt-image-2.5", selected.Engine.Id);
             if (task == AiTaskKind.ChangeBackground)
             {
-                var cost = section.Content.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
+                var cost = Assert.IsType<DockGroup>(section.Frame).Header.GetVisualDescendants()
+                    .OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
                 var singlePass = PartnerPricing.Estimate(PartnerImageTests.Capabilities(), selected.Engine.ApiModel!, "low", "Custom", 1, 1)!;
                 Assert.Equal(new PartnerPriceEstimate(singlePass.MinimumUsd * 2, singlePass.MaximumUsd * 2).RoundedCredits(1),
                     cost.Children.OfType<TextBlock>().Single().Text);
@@ -1087,7 +1088,7 @@ public class GenerationDockTests
         AutomationProperties.GetName(view.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiDockOperation"))!;
 
     [AvaloniaFact]
-    public async Task Dock_shows_the_selected_paid_model_and_credit_estimate_in_the_run_row()
+    public async Task Dock_shows_the_selected_paid_model_and_credit_estimate_in_the_header()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
@@ -1105,18 +1106,23 @@ public class GenerationDockTests
             dock.SetVisible(section, true);
             Pump();
             var picker = section.Content.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsEffectivelyVisible);
-            var badge = section.Content.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
+            var header = Assert.IsType<DockGroup>(section.Frame).Header;
+            var badge = header.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
             var models = picker.Items.OfType<ImageModelChoice>().ToArray();
             Assert.DoesNotContain(models, model => model.Name.StartsWith("Nano Banana 2", StringComparison.Ordinal));
             picker.SelectedItem = models.Single(m => m.Engine.Id == "chatgpt-image-2.5");
             section.Content.GetVisualDescendants().OfType<TextBox>().Single(b => b.AcceptsReturn).Text = "Add a small ceramic vase beside the plant.";
             Pump();
-            Assert.Contains(picker.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.EndsWith(" · Comfy credits", StringComparison.Ordinal) == true);
+            Assert.Contains(picker.GetVisualDescendants().OfType<TextBlock>(), t =>
+                (ToolTip.GetTip(t) as string)?.StartsWith("Comfy credits", StringComparison.Ordinal) == true);
             Assert.True(badge.IsEffectivelyVisible);
             Assert.Equal("≈10", badge.Children.OfType<TextBlock>().Single().Text);
-            var row = badge.TranslatePoint(new Rect(badge.Bounds.Size).Center, window)!.Value;
-            var run = section.Content.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRun");
-            Assert.Equal(run.TranslatePoint(new Rect(run.Bounds.Size).Center, window)!.Value.Y, row.Y, 1);
+            var title = header.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Tag, section));
+            var badgeOrigin = badge.TranslatePoint(default, header)!.Value;
+            var titleEnd = title.TranslatePoint(new Point(title.Bounds.Width, 0), header)!.Value;
+            Assert.InRange(badgeOrigin.X - titleEnd.X, 0, 12);
+            Assert.Same(Palette.Secondary, badge.Children.OfType<TextBlock>().Single().Foreground);
+            Assert.True(badge.Children[0].IsEffectivelyVisible);
             Assert.True(Screenshots.Save(window, "generation-dock-credits"));
             picker.SelectedItem = models.First(m => !m.Engine.PaidApi);
             Pump();

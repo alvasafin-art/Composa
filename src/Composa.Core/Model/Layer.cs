@@ -529,6 +529,7 @@ public sealed partial class Layer
     public LayerEffects? Effects { get; set; }
     /// <summary>Live layers (shapes and text) are regenerated from their settings; they take pixel edits only once rasterized.</summary>
     public bool IsLive => Shape != null || Text != null || SmartObject != null || FilterSource != null || HasWarp;
+    public VectorGradient? PlacedGradient => Shape?.FillGradient is { Endpoints: not null } gradient ? gradient : null;
     /// <summary>Bottom-to-top children of a group.</summary>
     public List<Layer> Children { get; init; } = [];
     public bool Collapsed { get; set; }

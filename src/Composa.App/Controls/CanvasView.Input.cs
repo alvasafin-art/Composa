@@ -67,9 +67,9 @@ public sealed partial class CanvasView
     private SKRect selectionBox;
     private Layer? gradientLayer;
     private SKBitmap? gradientOriginal;
-    // A drawn gradient stays adjustable (drag either end) until Enter, Escape, or another action settles it.
     private SKPoint gradientFrom, gradientTo;
     private bool gradientPending, gradientMovesStart;
+    private bool drawingGradientLayer, gradientLayerEdit, gradientLayerFailed;
 
     /// <summary>The gradient is still open only while the session's edit is; any other command will have committed it.</summary>
     private bool HasPendingGradient => gradientPending && session is { IsInteracting: true } && gradientLayer != null && gradientOriginal != null;
@@ -77,10 +77,25 @@ public sealed partial class CanvasView
     private void SettleGradient(bool keep)
     {
         if (HasPendingGradient) { if (keep) session!.Commit(); else session!.Cancel(); }
+        if (gradientLayerEdit && session is { IsInteracting: true } target)
+        {
+            if (keep) { target.Commit(); target.NotifyLayersChanged(); }
+            else target.Cancel();
+        }
         gradientPending = false;
         gradientOriginal = null;
         gradientLayer = null;
+        drawingGradientLayer = gradientLayerEdit = gradientLayerFailed = false;
         InvalidateCanvas();
+    }
+
+    private (SKPoint From, SKPoint To)? ActiveGradientEndpoints()
+    {
+        if (session is not { Tool: Tool.Gradient, IsEditingMask: false, IsEditingComponent: false } target ||
+            target.ActiveLayer is not { PlacedGradient.Endpoints: { } endpoints, Pixels: { } pixels } layer ||
+            target.PixelsLocked(layer)) return null;
+        var (from, to) = endpoints.InPixels(pixels.Width, pixels.Height);
+        return (layer.Matrix.MapPoint(from), layer.Matrix.MapPoint(to));
     }
 
     public bool HasCrop => cropRect != null;
@@ -408,11 +423,33 @@ public sealed partial class CanvasView
                     }
                 }
                 SettleGradient(keep: true);
-                if (session.EditableLayer is not { } target) { Problem?.Invoke("Select a pixel layer or a mask to draw a gradient on."); break; }
                 gradientMovesStart = false;
                 gradientFrom = gradientTo = pressDocument;
-                gradientOriginal = session.BeginGradient(target);
-                gradientLayer = target;
+                if (session.IsEditingMask || session.IsEditingComponent)
+                {
+                    if (session.EditableLayer is not { } target) { Problem?.Invoke("Select a pixel layer or a mask to draw a gradient on."); break; }
+                    gradientOriginal = session.BeginGradient(target);
+                    gradientLayer = target;
+                }
+                else
+                {
+                    drawingGradientLayer = true;
+                    if (ActiveGradientEndpoints() is { } ends)
+                    {
+                        gradientLayer = session.ActiveLayer;
+                        var nearStart = Distance(ToScreen(ends.From), point.Position) <= 10;
+                        if (nearStart || Distance(ToScreen(ends.To), point.Position) <= 10)
+                        {
+                            gradientMovesStart = nearStart;
+                            (gradientFrom, gradientTo) = ends;
+                        }
+                    }
+                    else if (session.ActiveLayer?.PlacedGradient != null)
+                    {
+                        drawingGradientLayer = false;
+                        break;
+                    }
+                }
                 drag = Drag.Gradient;
                 break;
             case Tool.Shape:
@@ -468,10 +505,25 @@ public sealed partial class CanvasView
                 session.MovePixelsBy((int)Math.Round(mx), (int)Math.Round(my));
                 break;
             case Drag.Gradient:
-                if (gradientLayer == null || gradientOriginal == null) break;
+                if (drawingGradientLayer && (gradientLayerFailed || !gradientLayerEdit && Distance(pressScreen, ToScreen(currentDocument)) <= 2)) break;
                 if (gradientMovesStart) gradientFrom = ConstrainAngle(gradientTo, currentDocument, shift);
                 else gradientTo = ConstrainAngle(gradientFrom, currentDocument, shift);
-                session.DrawGradient(gradientLayer, gradientOriginal, gradientFrom, gradientTo);
+                if (drawingGradientLayer)
+                {
+                    if (gradientLayer == null)
+                    {
+                        gradientLayer = session.BeginGradientLayer(gradientFrom, gradientTo);
+                        gradientLayerEdit = gradientLayer != null;
+                        gradientLayerFailed = !gradientLayerEdit;
+                    }
+                    else
+                    {
+                        if (!gradientLayerEdit) { session.Begin("Gradient"); gradientLayerEdit = true; }
+                        session.MoveGradientEndpoints(gradientLayer, gradientFrom, gradientTo);
+                    }
+                }
+                else if (gradientLayer != null && gradientOriginal != null)
+                    session.DrawGradient(gradientLayer, gradientOriginal, gradientFrom, gradientTo);
                 break;
         }
     }
@@ -776,8 +828,9 @@ public sealed partial class CanvasView
                 if (!moved && pendingAlignmentAnchor is { } anchor) session.SetAlignmentAnchor(anchor);
                 break;
             case Drag.Gradient:
-                // Released: the gradient stays open for adjustment. A click that drew nothing is dropped.
-                if (moved || gradientPending) gradientPending = true;
+                if (drawingGradientLayer) SettleGradient(keep: true);
+                // A gradient painted into a mask or channel keeps its pixel edit open for handle adjustments.
+                else if (moved || gradientPending) gradientPending = true;
                 else { gradientPending = true; SettleGradient(keep: false); }
                 ToolStateChanged?.Invoke();
                 break;
@@ -1585,7 +1638,12 @@ public sealed partial class CanvasView
         {
             var value = e.Key == Key.D0 ? 1.0 : (e.Key - Key.D0) / 10.0;
             if (IsBrushTool && session.Tool is not (Tool.SelectionBrush or Tool.RemoveObject)) session.Brush = session.Brush with { Opacity = value };
-            else if (session.Tool == Tool.Gradient) session.GradientOpacity = value;
+            else if (session.Tool == Tool.Gradient)
+            {
+                if (!session.IsEditingMask && !session.IsEditingComponent && session.ActiveLayer is { PlacedGradient: { } gradient } placed)
+                    session.ChangeGradientLayer(placed, gradient, value);
+                else session.GradientOpacity = value;
+            }
             else if (session.Tool == Tool.Move && session.ActiveLayer is { } layer)
             {
                 session.Apply("Opacity", () => session.SetOpacity(layer, value));

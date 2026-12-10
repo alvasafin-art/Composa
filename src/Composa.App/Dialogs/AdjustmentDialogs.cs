@@ -21,7 +21,7 @@ public static partial class AdjustmentDialogs
     internal sealed record AdjustmentSample(CanvasView Canvas, Func<SKPoint, (double Red, double Green, double Blue)?> Read);
 
     internal static async Task<Adjustment?> Edit(Window owner, Adjustment initial, Action<Adjustment> changed, Histogram? histogram,
-        SKColor foreground, SKColor background, Func<string, Control, Task<bool>>? showProperties = null, AdjustmentSample? sample = null)
+        SKColor foreground, SKColor background, Func<string, Control, Control, Task<bool>>? showProperties = null, AdjustmentSample? sample = null)
     {
         var current = initial;
         var preview = true;
@@ -29,10 +29,11 @@ public static partial class AdjustmentDialogs
         timer.Tick += (_, _) => { timer.Stop(); changed(preview ? current : Identity(initial)); };
         void Update(Adjustment value) { current = value; if (!timer.IsEnabled) timer.Start(); }
 
+        Action? reset = null;
         var body = initial switch
         {
-            LevelsAdjustment levels => LevelsEditor(levels, histogram, Update, sample),
-            CurvesAdjustment curves => CurvesEditor(curves, histogram, Update),
+            LevelsAdjustment levels => LevelsEditor(levels, histogram, Update, sample, out reset),
+            CurvesAdjustment curves => CurvesEditor(curves, histogram, Update, out reset),
             HueSaturationAdjustment hue => HueEditor(owner, hue, Update, sample),
             // Reset puts a slider back to the value a new adjustment starts with, not to what the dialog opened with.
             ExposureAdjustment exposure => Sliders(
@@ -49,25 +50,42 @@ public static partial class AdjustmentDialogs
             GaussianBlurAdjustment blur => Sliders(
                 ("Radius", blur.Radius, GaussianBlurAdjustment.MinRadius, GaussianBlurAdjustment.MaxRadius, 0.1, "0.0", v => Update(blur = blur with { Radius = v }), new GaussianBlurAdjustment().Radius)),
             MotionBlurAdjustment motion => Ui.Column(8,
-                Ui.AngleField("Angle", motion.Angle, -180, 180, v => Update(motion = motion with { Angle = v }), FieldWidth, Controls.AngleDialStyle.Line, new MotionBlurAdjustment().Angle),
-                Ui.SliderField("Distance", motion.Distance, MotionBlurAdjustment.MinDistance, 500, v => Update(motion = motion with { Distance = v }), 1, "0", FieldWidth, reset: new MotionBlurAdjustment().Distance)),
+                Ui.AngleField("Angle", motion.Angle, -180, 180, v => Update(motion = motion with { Angle = v }), double.NaN, Controls.AngleDialStyle.Line, new MotionBlurAdjustment().Angle),
+                AdjustmentSlider("Distance", motion.Distance, MotionBlurAdjustment.MinDistance, 500, v => Update(motion = motion with { Distance = v }), reset: new MotionBlurAdjustment().Distance)),
             AddNoiseAdjustment noise => NoiseEditor(noise, Update),
             GradientMapAdjustment map => GradientMapEditor(owner, map, foreground, background, Update),
-            BlackAndWhiteAdjustment bw => BlackAndWhiteEditor(bw, Update),
+            BlackAndWhiteAdjustment bw => BlackAndWhiteEditor(bw, Update, out reset),
             ColorBalanceAdjustment balance => ColorBalanceEditor(balance, Update),
-            ChannelMixerAdjustment mixer => ChannelMixerEditor(mixer, Update),
+            ChannelMixerAdjustment mixer => ChannelMixerEditor(mixer, Update, out reset),
             ColorLookupAdjustment lookup => ColorLookupEditor(owner, lookup, Update),
             _ => Ui.Label(Locale.T("This adjustment has no settings."), Palette.Secondary)
         };
         try
         {
+            var resetTip = initial.Kind == AdjustmentKind.ChannelMixer ? "Reset output" : "Reset";
+            var resetIcon = reset == null ? null : PanelParameter.ResetButton("AdjustmentReset", resetTip, reset);
             if (showProperties != null)
             {
+                var original = PanelParameter.OriginalComparison("AdjustmentOriginal");
+                original.IsCheckedChanged += (_, _) =>
+                {
+                    preview = original.IsChecked != true;
+                    timer.Stop();
+                    timer.Start();
+                };
                 changed(current);
-                return await showProperties(initial.DisplayName, body) ? current : null;
+                return await showProperties(initial.DisplayName, body, resetIcon == null ? original : Ui.Row(3, resetIcon, original))
+                    ? current : null;
             }
             var previewBox = Ui.Switch("Preview", true, v => { preview = v; timer.Stop(); timer.Start(); });
-            var dialog = new DialogWindow(initial.DisplayName, Ui.Column(12, body, previewBox));
+            body.MinWidth = FieldWidth;
+            var content = Ui.Column(12, body, previewBox);
+            if (resetIcon != null)
+            {
+                resetIcon.HorizontalAlignment = HorizontalAlignment.Right;
+                content.Children.Insert(0, resetIcon);
+            }
+            var dialog = new DialogWindow(initial.DisplayName, content);
             dialog.Opened += (_, _) => changed(current);
             return await dialog.Ask(owner) ? current : null;
         }
@@ -96,13 +114,20 @@ public static partial class AdjustmentDialogs
         var other => other
     };
 
-    /// <summary>One width for every field in these dialogs, so their right edges line up whatever the labels are.</summary>
     private const double FieldWidth = 330;
+
+    private static SliderField AdjustmentSlider(string label, double value, double min, double max, Action<double> changed,
+        double step = 1, string format = "0", IReadOnlyList<Color>? track = null, double? reset = null)
+    {
+        var field = PanelParameter.Create(label, value, min, max, changed, step: step, format: format, track: track, reset: reset);
+        field.PanelParameter = true;
+        return field;
+    }
 
     private static Control Sliders(params (string Label, double Value, double Min, double Max, double Step, string Format, Action<double> Changed, double Reset)[] rows)
     {
         var panel = new StackPanel { Spacing = 8 };
-        foreach (var r in rows) panel.Children.Add(Ui.SliderField(r.Label, r.Value, r.Min, r.Max, r.Changed, r.Step, r.Format, FieldWidth, reset: r.Reset));
+        foreach (var r in rows) panel.Children.Add(AdjustmentSlider(r.Label, r.Value, r.Min, r.Max, r.Changed, r.Step, r.Format, reset: r.Reset));
         return panel;
     }
 
@@ -110,35 +135,33 @@ public static partial class AdjustmentDialogs
 
     private static Control NoiseEditor(AddNoiseAdjustment noise, Action<Adjustment> update)
     {
-        var amount = Ui.SliderField("Amount", noise.Amount, AddNoiseAdjustment.MinAmount, 100, v => update(noise = noise with { Amount = v }), 0.1, "0.0", FieldWidth, reset: new AddNoiseAdjustment().Amount);
+        var amount = AdjustmentSlider("Amount", noise.Amount, AddNoiseAdjustment.MinAmount, 100, v => update(noise = noise with { Amount = v }), 0.1, "0.0", reset: new AddNoiseAdjustment().Amount);
         var distribution = Ui.Combo(NoiseDistributions, noise.Gaussian ? "Gaussian" : "Uniform", d => d, d => update(noise = noise with { Gaussian = d == "Gaussian" }), 120);
         var mono = Ui.Switch("Monochromatic", noise.Monochromatic, v => update(noise = noise with { Monochromatic = v }));
         return Ui.Column(10, amount, Ui.Row(10, Ui.Label(Locale.T("Distribution"), Palette.Secondary), distribution), mono);
     }
 
-    private static Control CurvesEditor(CurvesAdjustment curves, Histogram? histogram, Action<Adjustment> update)
+    private static Control CurvesEditor(CurvesAdjustment curves, Histogram? histogram, Action<Adjustment> update, out Action reset)
     {
-        var editor = new CurveEditor { Width = 300, Height = 300, Curves = curves, Histogram = histogram };
+        var editor = new CurveEditor { Height = 232, Curves = curves, Histogram = histogram };
         editor.Changed += value => update(curves = value);
-        var picker = Ui.Combo(Channels, "RGB", c => c, c => editor.Channel = Array.IndexOf(Channels, c));
-        var reset = Ui.TextButton("Reset", () => { editor.Curves = curves = new CurvesAdjustment(); update(curves); });
-        var input = Ui.SliderField("Input", 0, 0, 255, v => editor.MoveSelected(v, null), width: 145);
-        var output = Ui.SliderField("Output", 0, 0, 255, v => editor.MoveSelected(null, v), width: 145);
+        var picker = Ui.Combo(Channels, "RGB", Locale.T, c => editor.Channel = Array.IndexOf(Channels, c), double.NaN);
+        reset = () => { editor.Curves = curves = new CurvesAdjustment(); update(curves); };
+        var input = AdjustmentSlider("Input", 0, 0, 255, v => editor.MoveSelected(v, null));
+        var output = AdjustmentSlider("Output", 0, 0, 255, v => editor.MoveSelected(null, v));
         void RefreshPoint()
         {
             input.IsEnabled = output.IsEnabled = editor.SelectedPoint != null;
             if (editor.SelectedPoint is { } point) { input.Value = point.X; output.Value = point.Y; }
         }
         editor.SelectionChanged += RefreshPoint; editor.Changed += _ => RefreshPoint(); RefreshPoint();
-        return Ui.Column(10, Ui.Row(10, Ui.Label(Locale.T("Channel"), Palette.Secondary), picker, reset), editor,
-            Ui.Row(10, input, output),
-            Ui.Label(Locale.T("Drag a point · arrows adjust (Shift: 10) · Ctrl-click or Delete removes it."), Palette.Secondary));
+        return Ui.Column(8, PanelParameter.Labeled("Channel", picker), editor, input, output);
     }
 
     private static readonly string[] ColorFamilies = ["Reds", "Yellows", "Greens", "Cyans", "Blues", "Magentas"];
 
     /// <summary>Each slider says how bright that family of colors becomes, as Photoshop's do; the tint colors the gray.</summary>
-    private static Control BlackAndWhiteEditor(BlackAndWhiteAdjustment bw, Action<Adjustment> update)
+    private static Control BlackAndWhiteEditor(BlackAndWhiteAdjustment bw, Action<Adjustment> update, out Action reset)
     {
         var defaults = new BlackAndWhiteAdjustment();
         var weights = new StackPanel { Spacing = 8 };
@@ -146,27 +169,27 @@ public static partial class AdjustmentDialogs
         {
             var index = i;
             // Each track runs dark to light in the family's own hue, 60 degrees apart from red round to magenta.
-            weights.Children.Add(Ui.SliderField(ColorFamilies[i], bw.Weights[i], BlackAndWhiteAdjustment.MinWeight, BlackAndWhiteAdjustment.MaxWeight,
-                v => update(bw = bw.WithWeight(index, v)), 1, "0", FieldWidth, Controls.SliderTracks.Luminance(i * 60), reset: defaults.Weights[i]));
+            weights.Children.Add(AdjustmentSlider(ColorFamilies[i], bw.Weights[i], BlackAndWhiteAdjustment.MinWeight, BlackAndWhiteAdjustment.MaxWeight,
+                v => update(bw = bw.WithWeight(index, v)), 1, "0", Controls.SliderTracks.Luminance(i * 60), reset: defaults.Weights[i]));
         }
         var tintRows = new StackPanel { Spacing = 8, IsVisible = bw.Tint, Margin = new Thickness(0, 4, 0, 0) };
         Controls.SliderField tintSaturation = null!;
-        tintRows.Children.Add(Ui.SliderField("Hue", bw.TintHue, 0, 360, v =>
+        tintRows.Children.Add(AdjustmentSlider("Hue", bw.TintHue, 0, 360, v =>
         {
             update(bw = bw with { TintHue = v });
             tintSaturation.Track = Controls.SliderTracks.Saturation(v);
-        }, 1, "0", FieldWidth, Controls.SliderTracks.Spectrum(180), reset: defaults.TintHue));
-        tintSaturation = Ui.SliderField("Saturation", bw.TintSaturation, 0, 100, v => update(bw = bw with { TintSaturation = v }), 1, "0", FieldWidth,
+        }, 1, "0", Controls.SliderTracks.Spectrum(180), reset: defaults.TintHue));
+        tintSaturation = AdjustmentSlider("Saturation", bw.TintSaturation, 0, 100, v => update(bw = bw with { TintSaturation = v }), 1, "0",
             Controls.SliderTracks.Saturation(bw.TintHue), reset: defaults.TintSaturation);
         tintRows.Children.Add(tintSaturation);
         var tint = Ui.Switch("Tint", bw.Tint, v => { tintRows.IsVisible = v; update(bw = bw with { Tint = v }); });
         Locale.Tip(tint, "Color the result while keeping its tones, for a sepia or a cyanotype");
-        var reset = Ui.TextButton("Reset", () =>
+        reset = () =>
         {
             update(bw = new BlackAndWhiteAdjustment { Tint = bw.Tint, TintHue = bw.TintHue, TintSaturation = bw.TintSaturation });
             for (var i = 0; i < ColorFamilies.Length; i++) ((Controls.SliderField)weights.Children[i]).Value = bw.Weights[i];
-        });
-        return Ui.Column(10, weights, Ui.Row(12, tint, reset), tintRows);
+        };
+        return Ui.Column(10, weights, tint, tintRows);
     }
 
     private static readonly string[] BalanceRanges = ["Shadows", "Midtones", "Highlights"];
@@ -183,8 +206,8 @@ public static partial class AdjustmentDialogs
             for (var channel = 0; channel < 3; channel++)
             {
                 var (r, c) = (range, channel);
-                panel.Children.Add(Ui.SliderField(BalancePairs[channel], balance.Shift(range, channel), ColorBalanceAdjustment.MinShift, ColorBalanceAdjustment.MaxShift,
-                    v => update(balance = balance.WithShift(r, c, v)), 1, "0", FieldWidth, BalanceTracks[channel], reset: 0));
+                panel.Children.Add(AdjustmentSlider(BalancePairs[channel], balance.Shift(range, channel), ColorBalanceAdjustment.MinShift, ColorBalanceAdjustment.MaxShift,
+                    v => update(balance = balance.WithShift(r, c, v)), 1, "0", BalanceTracks[channel], reset: 0));
             }
         }
         var preserve = Ui.Switch("Preserve Luminosity", balance.PreserveLuminosity, v => update(balance = balance with { PreserveLuminosity = v }));
@@ -196,7 +219,7 @@ public static partial class AdjustmentDialogs
 
     private static Control GradientMapEditor(Window owner, GradientMapAdjustment map, SKColor foreground, SKColor background, Action<Adjustment> update)
     {
-        var bar = new Border { Height = 28, Width = 320, CornerRadius = new CornerRadius(4) };
+        var bar = new Border { Height = 28, CornerRadius = new CornerRadius(4) };
         void Paint()
         {
             var dark = new SKColor(map.Reversed ? map.Highlights : map.Shadows).ToDisplay(Ui.WorkingProfile(owner), Ui.DisplayProfile(owner));
@@ -234,7 +257,7 @@ public static partial class AdjustmentDialogs
         });
         var reversed = Ui.Switch("Reverse", map.Reversed, v => { map = map with { Reversed = v }; Paint(); update(map); });
         Paint();
-        return Ui.Column(10, bar, Ui.Row(8, shadows, highlights, useColors), reversed);
+        return Ui.Column(10, bar, Ui.Row(8, shadows, highlights), useColors, reversed);
     }
 
     /// <summary>The editor for a Filter menu command.</summary>

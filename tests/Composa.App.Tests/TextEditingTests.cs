@@ -292,14 +292,14 @@ public class TextEditingTests
         Assert.Equal(0xFFFFC857u, layer.Text!.Color);
 
         PressSwatch("Text color");
-        await Pump(() => window.OwnedWindows.Count > 0);
-        var dialog = Assert.Single(window.OwnedWindows);
+        await Pump(() => PropertiesTest.Find(window) != null);
+        var dialog = PropertiesTest.Open(window);
         dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x20, 0xC0, 0xFF));
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(0xFF20C0FFu, layer.Text!.Color);                    // Previewed live on the canvas.
         Assert.Equal(new SKColor(0xFF, 0xC8, 0x57), session.Foreground);   // The swatch waits for OK.
-        dialog.Close(false);
-        await Pump(() => window.OwnedWindows.Count == 0);
+        PropertiesTest.Press(dialog, "Cancel");
+        await Pump(() => PropertiesTest.Find(window) == null);
         Assert.Equal(0xFFFFC857u, layer.Text!.Color);                    // Cancel: back to its own color.
         Assert.True(session.IsEditingText);
         window.KeyTextInput("!");                                        // The keys go back to the text once the picker is gone.
@@ -340,24 +340,24 @@ public class TextEditingTests
         Avalonia.Media.Color Swatch() => ((Avalonia.Media.SolidColorBrush)window.GetVisualDescendants().OfType<ColorSwatch>().First(b => ToolTip.GetTip(b) as string == "Text color").Background!).Color;
 
         PressSwatch("Text color");
-        await Pump(() => window.OwnedWindows.Count > 0);
-        var dialog = Assert.Single(window.OwnedWindows);
+        await Pump(() => PropertiesTest.Find(window) != null);
+        var dialog = PropertiesTest.Open(window);
         dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x20, 0xC0, 0xFF));
         Dispatcher.UIThread.RunJobs();
         Assert.Equal([new TextColorRun(3, 2, 0xFF20C0FF)], layer.Text!.ColorRuns); // Only the selected letters, previewed live.
         Assert.Equal(0xFFFFC857u, layer.Text.Color);
-        dialog.Close(false);
-        await Pump(() => window.OwnedWindows.Count == 0);
+        PropertiesTest.Press(dialog, "Cancel");
+        await Pump(() => PropertiesTest.Find(window) == null);
         Assert.Null(layer.Text!.ColorRuns);                                  // Cancel: every letter back as it was.
         Assert.Equal("or", session.TextEdit!.SelectedText);
 
         PressSwatch("Text color");
-        await Pump(() => window.OwnedWindows.Count > 0);
-        dialog = Assert.Single(window.OwnedWindows);
+        await Pump(() => PropertiesTest.Find(window) != null);
+        dialog = PropertiesTest.Open(window);
         dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x10, 0x80, 0x30));
         Dispatcher.UIThread.RunJobs();
-        dialog.Close(true);
-        await Pump(() => window.OwnedWindows.Count == 0);
+        PropertiesTest.Press(dialog, "Apply");
+        await Pump(() => PropertiesTest.Find(window) == null);
         Assert.Equal([new TextColorRun(3, 2, 0xFF108030)], layer.Text!.ColorRuns);
         Assert.Equal(0xFFFFC857u, layer.Text.Color);
         Assert.Equal(new SKColor(0x10, 0x80, 0x30), session.Foreground);
@@ -464,26 +464,26 @@ public class TextEditingTests
         var steps = session.History.Count;
 
         PressSwatch("Text color");
-        await Pump(() => window.OwnedWindows.Count > 0);
-        var dialog = Assert.Single(window.OwnedWindows);
+        await Pump(() => PropertiesTest.Find(window) != null);
+        var dialog = PropertiesTest.Open(window);
         dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x20, 0xC0, 0xFF));
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(0xFF20C0FFu, layer.Text!.Color);                    // Previewed live on the canvas.
         Assert.False(session.IsEditingText);
-        dialog.Close(false);
-        await Pump(() => window.OwnedWindows.Count == 0);
+        PropertiesTest.Press(dialog, "Cancel");
+        await Pump(() => PropertiesTest.Find(window) == null);
         Assert.Equal(0xFF000000u, session.Document.Find(layer.Id)!.Text!.Color); // Cancel: back to its own color.
         Assert.Equal(steps, session.History.Count);                       // And no step left behind.
 
         PressSwatch("Text color");
-        await Pump(() => window.OwnedWindows.Count > 0);
-        dialog = Assert.Single(window.OwnedWindows);
+        await Pump(() => PropertiesTest.Find(window) != null);
+        dialog = PropertiesTest.Open(window);
         dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x10, 0x80, 0x30));
         Dispatcher.UIThread.RunJobs();
         dialog.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(new SKColor(0x10, 0x80, 0x40));
         Dispatcher.UIThread.RunJobs();
-        dialog.Close(true);
-        await Pump(() => window.OwnedWindows.Count == 0);
+        PropertiesTest.Press(dialog, "Apply");
+        await Pump(() => PropertiesTest.Find(window) == null);
         Assert.Equal(0xFF108040u, session.Document.Find(layer.Id)!.Text!.Color);
         Assert.Equal(new SKColor(0x10, 0x80, 0x40), session.Foreground);   // OK: the text color is the foreground color.
         Assert.False(session.IsEditingText);

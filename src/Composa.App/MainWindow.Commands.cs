@@ -625,8 +625,9 @@ public sealed partial class MainWindow
             if (ActiveLiquify?.HandleStrokeHistory(e) == true) return;
             if (e.Key == Key.Escape && focused is Controls.HueBandEditor band && band.CancelDrag())
             { e.Handled = true; return; }
-            if (e.Key == Key.Escape) { finishFilterWorkspace(false); e.Handled = true; return; }
-            if (focused == canvas && e.Key == Key.Enter) { finishFilterWorkspace(true); e.Handled = true; return; }
+            var finish = finishPropertiesSubEditor ?? finishFilterWorkspace;
+            if (e.Key == Key.Escape) { finish(false); e.Handled = true; return; }
+            if (focused == canvas && e.Key == Key.Enter) { finish(true); e.Handled = true; return; }
             if (focused == canvas && e.Key == Key.Space) canvas.HandleKeyDown(e);
             return;
         }
@@ -1467,7 +1468,7 @@ public sealed partial class MainWindow
     {
         void Apply(Adjustment value) => target.SetAdjustment(layer, value);
         if (adjustment.Kind is not (AdjustmentKind.Levels or AdjustmentKind.HueSaturation))
-            return await AdjustmentDialogs.Edit(this, adjustment, Apply, Histogram.Of(target.Composite()), target.Foreground, target.Background);
+            return await EditAdjustmentSettings(target, adjustment, Apply, Histogram.Of(target.Composite()), null, SKMatrix.Identity);
 
         var before = target.Document.Clone();
         if (before.Find(layer.Id) is { } adjustmentLayer) adjustmentLayer.Visible = false;
@@ -1479,11 +1480,8 @@ public sealed partial class MainWindow
     private Task<Adjustment?> EditAdjustmentSettings(EditorSession target, Adjustment adjustment, Action<Adjustment> changed,
         Histogram? histogram, SKBitmap? source, SKMatrix toDocument)
     {
-        if (adjustment.Kind is not (AdjustmentKind.Levels or AdjustmentKind.HueSaturation))
-            return AdjustmentDialogs.Edit(this, adjustment, changed, histogram, target.Foreground, target.Background);
-
         AdjustmentDialogs.AdjustmentSample? sample = null;
-        if (source != null && toDocument.TryInvert(out var toPixel))
+        if (adjustment.Kind is AdjustmentKind.Levels or AdjustmentKind.HueSaturation && source != null && toDocument.TryInvert(out var toPixel))
         {
             sample = new(canvas, point =>
             {
@@ -1493,7 +1491,8 @@ public sealed partial class MainWindow
             });
         }
         return AdjustmentDialogs.Edit(this, adjustment, changed, histogram, target.Foreground, target.Background,
-            (title, body) => ShowPropertiesEditor(title, body, keepLayerList: adjustment.Kind != AdjustmentKind.Levels), sample);
+            (title, body, compare) => ShowPropertiesEditor(title, body, compare,
+                keepLayerList: adjustment.Kind is not (AdjustmentKind.Levels or AdjustmentKind.Curves)), sample);
     }
 
     /// <summary>Adds an effect to the active layer and opens its settings; cancelling the dialog takes the effect away again.</summary>

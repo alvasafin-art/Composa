@@ -1,5 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -26,9 +29,10 @@ public sealed class WorkingColorPicker : StackPanel
     private SKColor color;
     public SKColor Color => color;
     public event Action<SKColor>? Changed;
+    internal event Action<bool>? PaletteExpandedChanged;
 
     public WorkingColorPicker(SKColor initial, RgbProfile profile, RgbProfile? displayProfile = null,
-        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB)
+        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB, bool showSampleHint = true, bool showOriginal = true)
     {
         this.profile = profile;
         display = displayProfile ?? RgbProfile.Srgb;
@@ -44,14 +48,18 @@ public sealed class WorkingColorPicker : StackPanel
         var previews = new Border
         {
             CornerRadius = new CornerRadius(5), ClipToBounds = true,
-            Child = PaintLayout.Columns("*,*", 0, sample, original)
+            Child = showOriginal ? PaintLayout.Columns("*,*", 0, sample, original) : sample
         };
 
         var labels = usesCmyk ? new[] { "C", "M", "Y", "K" } : new[] { "R", "G", "B" };
         fields = labels.Select((label, i) => Channel(label, usesCmyk ? 100 : 255, number => SetChannel(i, number))).ToArray();
-        hex = new PaintValueField("ColorHex", double.NaN, text =>
+        void SetHex(string text)
         {
             if (PaintValueField.TryRgb(text, out var rgbValue)) Set(new SKColor(rgbValue | 0xff000000));
+        }
+        hex = new PaintValueField("ColorHex", double.NaN, SetHex, text =>
+        {
+            if (text.TrimStart('#').Length == 6) SetHex(text);
         });
         var numbers = Ui.Column(RowGap, labels.Select((label, i) => Row(label, fields[i])).Append(Row("#", hex)).ToArray());
         var size = compact ? 146 : 232;
@@ -69,14 +77,83 @@ public sealed class WorkingColorPicker : StackPanel
             ItemSpacing = 9, LineSpacing = 8, Orientation = Orientation.Horizontal,
             Children = { Ui.Row(9, square, hueStrip), info }
         });
-        if (compact)
+        if (compact && showSampleHint)
         {
             var hint = PaintLayout.Caption(Locale.T("Click the canvas to sample"));
             hint.Margin = new Thickness(0, 8, 0, 0);
             hint.TextWrapping = TextWrapping.Wrap;
             Children.Add(hint);
         }
+        var palette = BuildPalette();
+        palette.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == Expander.IsExpandedProperty) PaletteExpandedChanged?.Invoke(palette.IsExpanded);
+        };
+        Children.Add(palette);
         Refresh();
+    }
+
+    private Expander BuildPalette()
+    {
+        var preset = new FluentColorPalette();
+        var grid = new UniformGrid { Columns = preset.ColorCount, Name = "ColorPaletteSwatches" };
+        for (var shade = 0; shade < preset.ShadeCount; shade++)
+        for (var index = 0; index < preset.ColorCount; index++)
+        {
+            var srgb = preset.GetColor(index, shade);
+            var label = $"#{srgb.R:X2}{srgb.G:X2}{srgb.B:X2}";
+            var chip = new ColorSwatch
+            {
+                Background = new SolidColorBrush(RgbProfile.Srgb.ConvertColor(srgb.ToSkia(), display).ToAvalonia()),
+                CornerRadius = new CornerRadius(3)
+            };
+            var button = new Button
+            {
+                Classes = { "flat" }, Name = "ColorPaletteSwatch", Content = chip,
+                Margin = new Thickness(0, 0, index < preset.ColorCount - 1 ? 2 : 0, 2),
+                MinWidth = 0, MinHeight = 0, Height = 21, Padding = default,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch
+            };
+            Avalonia.Automation.AutomationProperties.SetName(button, label);
+            ToolTip.SetTip(button, label);
+            button.Click += (_, _) => Set(RgbProfile.Srgb.ConvertColor(srgb.ToSkia(), profile));
+            grid.Children.Add(button);
+        }
+        return new Expander
+        {
+            Header = Locale.T("Palette"), Name = "ColorPalette", Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Template = new FuncControlTemplate<Expander>((section, _) =>
+            {
+                var label = Ui.Label((string)section.Header!, size: 12, weight: FontWeight.SemiBold);
+                label.Name = "ColorPaletteHeading";
+                label.VerticalAlignment = VerticalAlignment.Center;
+                var arrow = new ContentControl { VerticalContentAlignment = VerticalAlignment.Center };
+                var toggle = new Button
+                {
+                    Name = "ColorPaletteToggle", Classes = { "flat" }, Height = 28, MinHeight = 0, Padding = default,
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    VerticalContentAlignment = VerticalAlignment.Center, Content = PaintLayout.Columns("*,Auto", 8, label, arrow)
+                };
+                toggle.Click += (_, _) => section.IsExpanded = !section.IsExpanded;
+                var swatches = new ContentPresenter
+                {
+                    Content = section.Content, Margin = new Thickness(0, 2, 0, 0),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch
+                };
+                void Sync()
+                {
+                    swatches.IsVisible = section.IsExpanded;
+                    arrow.Content = Icons.Create(section.IsExpanded ? Icons.ChevronUp : Icons.ChevronDown, 14, Palette.Secondary);
+                    Avalonia.Automation.AutomationProperties.SetName(toggle,
+                        $"{Locale.T(section.IsExpanded ? "Collapse" : "Expand")} {section.Header}");
+                }
+                section.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) Sync(); };
+                Sync();
+                return Ui.Column(0, toggle, swatches);
+            })
+        };
     }
 
     private void SetChannel(int index, double number)
@@ -92,11 +169,14 @@ public sealed class WorkingColorPicker : StackPanel
         Set(new SKColor(components[0], components[1], components[2]));
     }
 
-    private static PaintValueField Channel(string label, double maximum, Action<double> set) =>
-        new("Color" + label, double.NaN, text =>
+    private static PaintValueField Channel(string label, double maximum, Action<double> set)
+    {
+        void SetChannel(string text)
         {
             if (PaintValueField.TryNumber(text, maximum, out var number)) set(number);
-        });
+        }
+        return new("Color" + label, double.NaN, SetChannel, SetChannel);
+    }
 
     private static Control Row(string label, PaintValueField field) =>
         PaintLayout.Columns("12,*", 5, PaintLayout.Caption(label), field);
@@ -105,7 +185,12 @@ public sealed class WorkingColorPicker : StackPanel
 
     internal void Set(SKColor next) => Set(next, keepInk: false);
 
-    private void Set(SKColor next, bool keepInk)
+    internal void ShowColor(SKColor next)
+    {
+        if (color != next.WithAlpha(255)) Set(next, keepInk: false, notify: false);
+    }
+
+    private void Set(SKColor next, bool keepInk, bool notify = true)
     {
         color = next.WithAlpha(255);
         color.ToHsv(out var h, out var s, out var v);
@@ -114,7 +199,7 @@ public sealed class WorkingColorPicker : StackPanel
         value = v;
         if (usesCmyk && !keepInk) CmykInk.FromRgb(color, ink);
         Refresh();
-        Changed?.Invoke(color);
+        if (notify) Changed?.Invoke(color);
     }
 
     private void Pick(bool strip, double x, double y)
