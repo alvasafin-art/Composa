@@ -136,15 +136,30 @@ public class AiOperationSettingsTests
         {
             var pack = owner.AiTasks.Engines.Find(Flux)!;
             owner.AiTasks.SelectedEngine = pack;
+            owner.AiTasks.SetConnectedForTests(new() { ModelChoices = new() { ["LoraLoaderModelOnly.lora_name"] = ["style.safetensors"] } });
             var settings = new Settings();
             var operation = AiTaskKind.GenerativeFill;
-            var legacy = new AiOperationSettings { Seed = 41, AlignPixels = false };
+            var legacy = new AiOperationSettings { Seed = 41, AlignPixels = false, Loras = [new("style.safetensors")] };
             settings.GenerationPresets[$"{pack.Id}/{operation}"] = new() { ["Proof"] = legacy };
             var pending = AiDialogs.Advanced(owner, settings, owner.AiTasks, operation, legacy);
             var dialog = Assert.Single(owner.OwnedWindows);
             Dispatcher.UIThread.RunJobs();
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Expander>(), item => Equals(item.Header, "Presets"));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<CheckBox>(), b => Equals(b.Content, "Align pixels"));
+            var loraSwitch = Assert.Single(dialog.GetVisualDescendants().OfType<ToggleSwitch>(),
+                item => Avalonia.Automation.AutomationProperties.GetName(item) == Locale.T("Enable LoRAs"));
+            var weight = Assert.Single(dialog.GetVisualDescendants().OfType<NumericUpDown>(), item => item.Name == "LoraWeight1");
+            Assert.False(weight.IsEffectivelyEnabled);
+            Assert.False(weight.ShowButtonSpinner);
+            loraSwitch.IsChecked = true;
+            Assert.True(weight.IsEffectivelyEnabled);
+            weight.Text = 0.65m.ToString("0.00", weight.NumberFormat);
+            Assert.Equal(0.65m, weight.Value);
+            if (accept)
+            {
+                await Task.Delay(200, TestContext.Current.CancellationToken);
+                Assert.True(Screenshots.Save(dialog, "flux-lora-settings"));
+            }
             dialog.Close(accept);
             Assert.Equal(accept, await pending);
             if (accept)
@@ -154,6 +169,8 @@ public class AiOperationSettingsTests
                 Assert.False(saved.AlignPixels);
                 Assert.Equal(1, saved.Variants);
                 Assert.False(settings.AiAlignMaskedEdits);
+                Assert.True(saved.LorasEnabled);
+                Assert.Equal(0.65, Assert.Single(saved.Loras).Strength);
             }
             else Assert.Empty(settings.AiOperations);
             Assert.Same(legacy, settings.GenerationPresets[$"{pack.Id}/{operation}"]["Proof"]);

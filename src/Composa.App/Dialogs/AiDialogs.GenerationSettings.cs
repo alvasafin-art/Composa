@@ -96,7 +96,7 @@ public static partial class AiDialogs
         if (supportsLoras && service != null && engine != null)
         {
             var loraPanel = GenerationLoras(service, engine, loras, enabled, value => enabled = value);
-            if (sections.Children.Count > 0) loraPanel.Margin = new Thickness(0, 24, 0, 0);
+            if (sections.Children.Count > 0) loraPanel.Margin = new Thickness(0, 30, 0, 0);
             sections.Children.Add(loraPanel);
         }
         if (sections.Children.Count == 0) sections.Children.Add(GenerationHelp("This model has no additional generation settings."));
@@ -174,8 +174,13 @@ public static partial class AiDialogs
     private static Control GenerationLoras(AiTaskService service, EngineProfile engine, AiLoraSetting[] loras, bool enabled, Action<bool> changed)
     {
         var names = service.ServerCapabilities?.ModelChoices.GetValueOrDefault("LoraLoaderModelOnly.lora_name") ?? [];
-        var rows = new Grid { ColumnDefinitions = new ColumnDefinitions("66,30,*,92"), ColumnSpacing = 8, RowSpacing = 7, IsEnabled = enabled };
-        var master = Ui.Switch("", enabled, value => { rows.IsEnabled = value; changed(value); });
+        var rows = new Grid { ColumnDefinitions = new ColumnDefinitions("66,30,*,92"), ColumnSpacing = 8, RowSpacing = 10, IsEnabled = enabled };
+        var master = new ToggleSwitch { IsChecked = enabled, OnContent = Locale.T("On"), OffContent = Locale.T("Off") };
+        master.IsCheckedChanged += (_, _) =>
+        {
+            rows.IsEnabled = master.IsChecked == true;
+            changed(rows.IsEnabled);
+        };
         Avalonia.Automation.AutomationProperties.SetName(master, Locale.T("Enable LoRAs"));
         rows.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         Add(GenerationHelp("Model"), 2, 0);
@@ -194,8 +199,16 @@ public static partial class AiDialogs
             combo.HorizontalAlignment = HorizontalAlignment.Stretch;
             var toggle = Ui.Switch("", draft.Enabled, value => loras[slot] = loras[slot] with { Enabled = value });
             Avalonia.Automation.AutomationProperties.SetName(toggle, name);
-            var strength = Ui.SliderField("", Math.Clamp(draft.Strength, 0, 3), 0, 3,
-                value => loras[slot] = loras[slot] with { Strength = value }, 0.01, "0.00", 92, reset: 1);
+            var strength = Ui.Number(draft.Strength, 0, 3, value => loras[slot] = loras[slot] with { Strength = value },
+                step: 0.01, format: "0.00", width: double.NaN, scrub: false);
+            strength.Name = $"LoraWeight{index + 1}";
+            strength.AllowSpin = false;
+            strength.Height = combo.Height;
+            strength.CornerRadius = combo.CornerRadius;
+            strength.Padding = new Thickness(8, 0);
+            strength.TextAlignment = TextAlignment.Right;
+            strength.VerticalContentAlignment = VerticalAlignment.Center;
+            Avalonia.Automation.AutomationProperties.SetName(strength, $"{name} · {Locale.T("Weight")}");
             loras[slot] = loras[slot] with { Strength = Math.Clamp(draft.Strength, 0, 3) };
             rows.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             Add(Ui.Label(name), 0, index + 1);
@@ -203,7 +216,9 @@ public static partial class AiDialogs
             Add(combo, 2, index + 1);
             Add(strength, 3, index + 1);
         }
-        var panel = Ui.Column(10, Columns("*,Auto", Heading("LoRA", 15), master), rows);
+        var title = Heading("LoRA", 15);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var panel = Ui.Column(13, Columns("*,Auto", title, master), rows);
         if (names.Count == 0) panel.Children.Add(GenerationHelp("Connect / refresh models to read the server's LoRA list."));
         return panel;
 
