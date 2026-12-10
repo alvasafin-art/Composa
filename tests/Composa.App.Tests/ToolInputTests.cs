@@ -318,7 +318,7 @@ public class ToolInputTests
         window.SelectTool(Tool.Shape);
         session.Foreground = SKColors.Lime;
         Drag(new SKPoint(100, 100), new SKPoint(200, 160));
-        var shape = Assert.Single(session.Document.Layers, l => l.Shape != null);
+        var shape = Assert.Single(session.Document.Layers, l => l.Shape != null && l.PlacedGradient == null);
         Assert.Equal((100d, 100d, 100d, 60d), (shape.Transform.X, shape.Transform.Y, shape.Transform.Width, shape.Transform.Height));
 
         window.SelectTool(Tool.Eyedropper);
