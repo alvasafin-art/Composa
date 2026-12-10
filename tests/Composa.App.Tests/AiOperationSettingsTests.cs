@@ -126,9 +126,10 @@ public class AiOperationSettingsTests
         finally { window.Close(); }
     }
     [AvaloniaTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Advanced_uses_operation_settings_without_showing_legacy_presets(bool accept)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Advanced_uses_operation_settings_without_showing_legacy_presets(bool accept, bool assigned)
     {
         var owner = new MainWindow();
         owner.Show();
@@ -138,7 +139,17 @@ public class AiOperationSettingsTests
             owner.AiTasks.SelectedEngine = pack;
             owner.AiTasks.SetConnectedForTests(new() { ModelChoices = new() { ["LoraLoaderModelOnly.lora_name"] = ["style.safetensors"] } });
             var settings = new Settings();
-            var operation = AiTaskKind.GenerativeFill;
+            var operation = assigned ? AiTaskKind.GenerateImage : AiTaskKind.GenerativeFill;
+            if (assigned)
+            {
+                var workflow = EditableWorkflows.Factory(owner.AiTasks.Engines, pack, operation) with { Name = "FLUX.2 · ComfyUI workflow" };
+                workflow.Bindings["width"] = new() { NodeId = "latent", Input = "width" };
+                workflow.Bindings["height"] = new() { NodeId = "latent", Input = "height" };
+                owner.AiTasks.WorkflowSettings = () => new WorkflowPreferences
+                {
+                    Assignments = new() { [operation] = "flux" }, Workflows = new() { ["flux"] = workflow }
+                };
+            }
             var legacy = new AiOperationSettings { Seed = 41, AlignPixels = false, Loras = [new("style.safetensors")] };
             settings.GenerationPresets[$"{pack.Id}/{operation}"] = new() { ["Proof"] = legacy };
             var pending = AiDialogs.Advanced(owner, settings, owner.AiTasks, operation, legacy);
@@ -146,11 +157,13 @@ public class AiOperationSettingsTests
             Dispatcher.UIThread.RunJobs();
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Expander>(), item => Equals(item.Header, "Presets"));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<CheckBox>(), b => Equals(b.Content, "Align pixels"));
+            Assert.All(dialog.GetVisualDescendants().OfType<ComboBox>(), item => Assert.Equal(Palette.Capsule, item.CornerRadius));
             var loraSwitch = Assert.Single(dialog.GetVisualDescendants().OfType<ToggleSwitch>(),
                 item => Avalonia.Automation.AutomationProperties.GetName(item) == Locale.T("Enable LoRAs"));
             var weight = Assert.Single(dialog.GetVisualDescendants().OfType<NumericUpDown>(), item => item.Name == "LoraWeight1");
             Assert.False(weight.IsEffectivelyEnabled);
             Assert.False(weight.ShowButtonSpinner);
+            Assert.Equal(Palette.Capsule, weight.CornerRadius);
             loraSwitch.IsChecked = true;
             Assert.True(weight.IsEffectivelyEnabled);
             weight.Text = 0.65m.ToString("0.00", weight.NumberFormat);
@@ -158,7 +171,7 @@ public class AiOperationSettingsTests
             if (accept)
             {
                 await Task.Delay(200, TestContext.Current.CancellationToken);
-                Assert.True(Screenshots.Save(dialog, "flux-lora-settings"));
+                Assert.True(Screenshots.Save(dialog, assigned ? "assigned-comfyui-lora-settings" : "flux-lora-settings"));
             }
             dialog.Close(accept);
             Assert.Equal(accept, await pending);

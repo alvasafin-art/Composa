@@ -150,11 +150,13 @@ public class NanoBanana3Tests
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(window.OwnedWindows);
             var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
+            Assert.All(combos, item => Assert.Equal(Palette.Capsule, item.CornerRadius));
             Assert.Single(combos, item => item.Items.OfType<string>().Contains("8K")).SelectedItem = "8K";
             Assert.Single(combos, item => item.Items.OfType<string>().Contains("MEDIUM")).SelectedItem = "MEDIUM";
             var fullImageLabel = Locale.T("Full image");
             var fullImage = Assert.Single(dialog.GetVisualDescendants().OfType<RadioButton>(),
                 item => Avalonia.Automation.AutomationProperties.GetName(item) == fullImageLabel);
+            Assert.Equal(Palette.Capsule, Assert.IsType<Border>(fullImage.Parent).CornerRadius);
             fullImage.IsChecked = true;
             Assert.True(Screenshots.Save(dialog, "nano-banana-3-mask-settings"));
             dialog.Close(true);

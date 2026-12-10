@@ -192,6 +192,8 @@ public class AiEditableOutputTests
                 var settings = w.ShowAiSettings(page: 3);
                 Dispatcher.UIThread.RunJobs();
                 var settingsDialog = Assert.Single(w.OwnedWindows);
+                settingsDialog.Width = 980;
+                settingsDialog.Height = 512;
                 var generations = settingsDialog.GetVisualDescendants().OfType<Button>().Single(button =>
                     button.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Generations"));
                 generations.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -204,6 +206,9 @@ public class AiEditableOutputTests
                 var previousExecution = w.Settings.AiVariantMode;
                 var reference = settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(field => field.Name == "AiReferenceResolution");
                 var execution = settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(field => field.Name == "AiExecutionMode");
+                Assert.Equal(Palette.Capsule, context.CornerRadius);
+                Assert.Equal(Palette.Capsule, reference.CornerRadius);
+                Assert.Equal(Palette.Capsule, execution.CornerRadius);
                 reference.SelectedItem = AiDimensions.Label(2);
                 execution.SelectedIndex = (int)AiVariantMode.Batch;
                 if (reset)

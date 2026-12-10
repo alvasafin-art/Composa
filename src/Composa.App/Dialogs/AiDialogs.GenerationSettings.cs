@@ -33,7 +33,9 @@ public static partial class AiDialogs
             Content = content, Width = Math.Clamp(width - 64, 370, 586), MaxHeight = Math.Clamp(height - 160, 300, 650),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        if (!await new DialogWindow(title, body).Ask(owner)) return false;
+        var dialog = new DialogWindow(title, body);
+        foreach (var button in dialog.FooterButtons.Children.OfType<Button>()) button.CornerRadius = Palette.Capsule;
+        if (!await dialog.Ask(owner)) return false;
         var updated = read();
         if (acceptDraft != null) acceptDraft(updated);
         else
@@ -162,7 +164,7 @@ public static partial class AiDialogs
             Avalonia.Automation.AutomationProperties.SetName(button, Locale.T(label));
             var border = new Border
             {
-                CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 2), Child = button
+                CornerRadius = Palette.Capsule, BorderThickness = new Thickness(1), Padding = new Thickness(16, 4), Child = button
             };
             void Paint() => border.BorderBrush = button.IsChecked == true ? Palette.Accent : Palette.SettingsFieldLine;
             Paint();
@@ -234,7 +236,6 @@ public static partial class AiDialogs
     private static void StyleGenerationPicker(ComboBox picker, string label)
     {
         AiGenerationControls.StyleModelField(picker, Locale.T(label));
-        picker.CornerRadius = new CornerRadius(7);
         picker.Height = 33;
     }
 }
