@@ -581,12 +581,14 @@ public sealed partial class EditorSession
             options = new RenderOptions { Overrides = overrides };
         }
         using var patch = options == null ? StrokeEffectPatch(area, view) : null;
-        if (WarpEdit is { } warp)
+        var viewportWarp = WarpEdit?.Layer ?? (patch == null && document.SceneCamera == null && view.OutputOffset == null
+            && ActiveLayer is { HasWarp: true } activeWarp ? activeWarp : null);
+        if (viewportWarp != null)
         {
             var viewport = SKRect.Create(view.Origin.X, view.Origin.Y, target.Width / view.Scale, target.Height / view.Scale);
             var margin = (float)DocumentRenderer.SamplingMargin(document) + 4;
             viewport.Inflate(margin, margin);
-            options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = (warp.Layer.Id, viewport, interactiveWarp) };
+            options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = (viewportWarp.Id, viewport, WarpEdit != null && interactiveWarp) };
         }
         else if (patch != null)
             options = new RenderOptions { EffectPatch = patch };

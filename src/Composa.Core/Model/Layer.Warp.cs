@@ -27,9 +27,13 @@ public sealed partial class Layer
     private WarpCache warpCache = new();
     private Layer? warpMaskSource;
 
-    internal void ReleaseWarpViewport()
+    internal void ReleaseWarpViewport(bool retainAppearance = false)
     {
-        lock (warpCache.Gate) { warpCache.Viewport = null; warpCache.ReleaseCoverage(); }
+        lock (warpCache.Gate)
+        {
+            if (!retainAppearance || warpCache.Viewport?.Mesh.Equals(Warp) != true) warpCache.Viewport = null;
+            warpCache.ReleaseCoverage();
+        }
     }
 
     public bool HasWarp => Pixels != null && Warp is { IsIdentity: false };
@@ -73,10 +77,15 @@ public sealed partial class Layer
                 mask = warpMaskSource.RenderMask();
             }
             var maskImage = mask == null ? null : Rendering.Pixels.ImageOf(mask);
-            var cached = crop.HasValue ? warpCache.Viewport : scale == 1 ? warpCache.Native : warpCache.Preview;
-            if (cached != null && cached.Mesh.Equals(Warp) && ReferenceEquals(cached.Geometry, geometry) && ReferenceEquals(cached.Source, sourceImage)
-                && ReferenceEquals(cached.Original, originalImage) && ReferenceEquals(cached.Mask, maskImage)
-                && cached.Scale == scale && cached.Interactive == interactive && cached.Crop == crop)
+            bool Matches(WarpCache.Entry entry) => entry.Mesh.Equals(Warp) && ReferenceEquals(entry.Geometry, geometry)
+                && ReferenceEquals(entry.Source, sourceImage) && ReferenceEquals(entry.Original, originalImage)
+                && ReferenceEquals(entry.Mask, maskImage) && entry.Scale == scale && entry.Interactive == interactive
+                && (entry.Crop == crop || crop is { } requested && (entry.Crop == null || entry.Crop.Value.Contains(requested)));
+            // A full appearance or a containing exact viewport also has every requested sample.
+            // Validate the complete generation key before borrowing either one.
+            var cached = crop != null && warpCache.Native is { } native && Matches(native)
+                ? native : crop != null ? warpCache.Viewport : scale == 1 ? warpCache.Native : warpCache.Preview;
+            if (cached != null && Matches(cached))
             {
                 appearance = cached.Appearance; before = cached.Before;
                 if (!interactive) warpCache.ReleaseCoverage();
@@ -131,7 +140,13 @@ public sealed partial class Layer
                 // last borrowed appearance node releases it, never disposed while another band is drawing.
                 var next = new WarpCache.Entry(Warp!, geometry, sourceImage, originalImage, maskImage, scale, interactive, crop, appearance, before);
                 if (crop.HasValue) warpCache.Viewport = next;
-                else if (scale == 1) warpCache.Native = next;
+                else if (scale == 1)
+                {
+                    warpCache.Native = next;
+                    // The full appearance now covers every viewport. Drop the redundant cache root;
+                    // existing borrowers retain their generation without disposing shared pixels.
+                    warpCache.Viewport = null;
+                }
                 else
                 {
                     warpCache.Preview = next;
@@ -205,7 +220,19 @@ public sealed partial class Layer
             window.Offset(-matrix.TransX, -matrix.TransY);
             var bounds = Geometry.RoundOut(GeometryForWarp(Warp!).Bounds);
             var visible = Geometry.Intersect(bounds, Geometry.RoundOut(window));
-            if (!visible.IsEmpty && visible != bounds) crop = visible;
+            if (!visible.IsEmpty && visible != bounds)
+            {
+                // Keep a little exact coverage around the view so small pans and toolbar reflow can
+                // reuse it. Only the chunk rejection region grows: the full raster origin, allocation,
+                // tessellation and samples stay unchanged.
+                const int cacheTile = 128;
+                var retained = new SKRectI((int)(Math.Floor(visible.Left / (double)cacheTile) * cacheTile),
+                    (int)(Math.Floor(visible.Top / (double)cacheTile) * cacheTile),
+                    (int)(Math.Ceiling(visible.Right / (double)cacheTile) * cacheTile),
+                    (int)(Math.Ceiling(visible.Bottom / (double)cacheTile) * cacheTile));
+                retained = Geometry.Intersect(bounds, retained);
+                if (retained != bounds) crop = retained;
+            }
         }
         return WarpAppearance(scale, interactive && scale < 1, crop);
     }
@@ -214,7 +241,9 @@ public sealed partial class Layer
     public float HitCoverage(SKPoint documentPoint, float viewScale = 1)
     {
         if (LayoutFrame is { } frame && !frame.Bounds.Contains(documentPoint)) return 0;
-        var appearance = WarpAppearanceForView(viewScale);
+        // Picking needs only this pixel. Native viewport rendering retains the full raster origin;
+        // a containing viewport or a full appearance remains a cache hit.
+        var appearance = WarpAppearanceForView(viewScale, viewport: SKRect.Create(documentPoint.X - 2, documentPoint.Y - 2, 4, 4));
         if (appearance.Pixels == null || !appearance.Matrix.TryInvert(out var inverse)) return 0;
         var point = inverse.MapPoint(documentPoint); var x = (int)Math.Floor(point.X); var y = (int)Math.Floor(point.Y);
         var material = appearance.RenderFilterPixels()!;

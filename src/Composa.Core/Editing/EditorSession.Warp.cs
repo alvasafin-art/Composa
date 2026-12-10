@@ -86,8 +86,10 @@ public sealed partial class EditorSession
     {
         if (WarpEdit is not { } edit) return;
         WarpEdit = null;
-        edit.Layer.ReleaseWarpViewport();
         var mesh = edit.Mesh;
+        // The committed viewport uses the same immutable source and mesh. Keep its one bounded
+        // appearance entry; cancellation/unchanged edits still drop it and coverage is always released.
+        edit.Layer.ReleaseWarpViewport(retainAppearance: !mesh.IsIdentity && !Equals(mesh, edit.Original));
         if (mesh.IsIdentity) edit.Layer.Warp = null;
         if (Equals(edit.Layer.Warp, edit.Original))
         {
