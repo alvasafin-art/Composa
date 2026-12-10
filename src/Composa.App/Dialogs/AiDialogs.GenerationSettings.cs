@@ -11,6 +11,8 @@ namespace Composa.App.Dialogs;
 
 public static partial class AiDialogs
 {
+    private static readonly Thickness GenerationCapsulePadding = new(12, 0);
+
     public static async Task<bool> Advanced(Window owner, Settings settings, AiTaskService? service = null, AiTaskKind task = AiTaskKind.GenerativeFill,
         AiOperationSettings? initialProfile = null, Action<AiOperationSettings>? acceptDraft = null, bool deferSave = false,
         bool? useAssigned = null, bool showImageSize = true)
@@ -33,9 +35,7 @@ public static partial class AiDialogs
             Content = content, Width = Math.Clamp(width - 64, 370, 586), MaxHeight = Math.Clamp(height - 160, 300, 650),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        var dialog = new DialogWindow(title, body);
-        foreach (var button in dialog.FooterButtons.Children.OfType<Button>()) button.CornerRadius = Palette.Capsule;
-        if (!await dialog.Ask(owner)) return false;
+        if (!await new DialogWindow(title, body).Ask(owner)) return false;
         var updated = read();
         if (acceptDraft != null) acceptDraft(updated);
         else
@@ -164,7 +164,7 @@ public static partial class AiDialogs
             Avalonia.Automation.AutomationProperties.SetName(button, Locale.T(label));
             var border = new Border
             {
-                CornerRadius = Palette.Capsule, BorderThickness = new Thickness(1), Padding = new Thickness(16, 4), Child = button
+                CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(8, 2), Child = button
             };
             void Paint() => border.BorderBrush = button.IsChecked == true ? Palette.Accent : Palette.SettingsFieldLine;
             Paint();
@@ -207,7 +207,7 @@ public static partial class AiDialogs
             strength.AllowSpin = false;
             strength.Height = combo.Height;
             strength.CornerRadius = combo.CornerRadius;
-            strength.Padding = new Thickness(8, 0);
+            strength.Padding = GenerationCapsulePadding;
             strength.TextAlignment = TextAlignment.Right;
             strength.VerticalContentAlignment = VerticalAlignment.Center;
             Avalonia.Automation.AutomationProperties.SetName(strength, $"{name} · {Locale.T("Weight")}");
@@ -237,5 +237,6 @@ public static partial class AiDialogs
     {
         AiGenerationControls.StyleModelField(picker, Locale.T(label));
         picker.Height = 33;
+        picker.Padding = GenerationCapsulePadding;
     }
 }

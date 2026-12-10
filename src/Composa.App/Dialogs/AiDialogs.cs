@@ -144,10 +144,12 @@ public static partial class AiDialogs
             AutomaticAiMask.MaximumContextPercent, _ => { }, step: 5, width: 130);
         contextPercent.Name = "AiSelectionContextPercent";
         contextPercent.CornerRadius = Palette.Capsule;
+        contextPercent.Padding = GenerationCapsulePadding;
         contextPercent.VerticalAlignment = VerticalAlignment.Center;
         Avalonia.Automation.AutomationProperties.SetName(contextPercent, Locale.T(contextPaddingLabel));
         var resetContext = Ui.TextButton("Reset padding", () => contextPercent.Value = AutomaticAiMask.DefaultContextPercent);
         resetContext.CornerRadius = Palette.Capsule;
+        resetContext.Padding = new Thickness(12, 4);
         resetContext.VerticalAlignment = VerticalAlignment.Center;
         var referenceSize = settings.AiReferenceMegapixels;
         var execution = settings.AiVariantMode;
@@ -1081,6 +1083,7 @@ public static partial class AiDialogs
         var search = SetupInput(new TextBox { Name = "SettingsSearch", PlaceholderText = Locale.T("Search settings…"), MaxLength = 120,
             Margin = new Thickness(0, 12, 0, 9) });
         search.CornerRadius = Palette.Capsule;
+        search.Padding = GenerationCapsulePadding;
         var matches = new ListBox { Name = "SettingsMatches", IsVisible = false, MaxHeight = 165 };
         var anchors = new List<(string Title, string Keywords, int Page, Control Target, Expander? Section, Action? Select)>
         {

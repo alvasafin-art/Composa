@@ -156,7 +156,7 @@ public class NanoBanana3Tests
             var fullImageLabel = Locale.T("Full image");
             var fullImage = Assert.Single(dialog.GetVisualDescendants().OfType<RadioButton>(),
                 item => Avalonia.Automation.AutomationProperties.GetName(item) == fullImageLabel);
-            Assert.Equal(Palette.Capsule, Assert.IsType<Border>(fullImage.Parent).CornerRadius);
+            Assert.Equal(new Avalonia.CornerRadius(7), Assert.IsType<Border>(fullImage.Parent).CornerRadius);
             fullImage.IsChecked = true;
             Assert.True(Screenshots.Save(dialog, "nano-banana-3-mask-settings"));
             dialog.Close(true);

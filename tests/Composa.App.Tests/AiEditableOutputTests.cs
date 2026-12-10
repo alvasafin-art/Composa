@@ -209,6 +209,9 @@ public class AiEditableOutputTests
                 Assert.Equal(Palette.Capsule, context.CornerRadius);
                 Assert.Equal(Palette.Capsule, reference.CornerRadius);
                 Assert.Equal(Palette.Capsule, execution.CornerRadius);
+                Assert.Equal(new Avalonia.Thickness(12, 0), context.Padding);
+                Assert.Equal(new Avalonia.Thickness(12, 0), reference.Padding);
+                Assert.Equal(new Avalonia.Thickness(12, 0), execution.Padding);
                 reference.SelectedItem = AiDimensions.Label(2);
                 execution.SelectedIndex = (int)AiVariantMode.Batch;
                 if (reset)

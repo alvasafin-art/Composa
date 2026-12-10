@@ -280,7 +280,6 @@ internal sealed class StudioSettingsWindow : DialogWindow
             Setters =
             {
                 new Setter(MinHeightProperty, 32d), new Setter(TemplatedControl.PaddingProperty, new Thickness(12, 0)),
-                new Setter(TemplatedControl.CornerRadiusProperty, Palette.Capsule),
                 new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
                 new Setter(VerticalContentAlignmentProperty, VerticalAlignment.Center)
             }

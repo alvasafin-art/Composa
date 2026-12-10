@@ -157,13 +157,18 @@ public class AiOperationSettingsTests
             Dispatcher.UIThread.RunJobs();
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Expander>(), item => Equals(item.Header, "Presets"));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<CheckBox>(), b => Equals(b.Content, "Align pixels"));
-            Assert.All(dialog.GetVisualDescendants().OfType<ComboBox>(), item => Assert.Equal(Palette.Capsule, item.CornerRadius));
+            Assert.All(dialog.GetVisualDescendants().OfType<ComboBox>(), item =>
+            {
+                Assert.Equal(Palette.Capsule, item.CornerRadius);
+                Assert.Equal(new Avalonia.Thickness(12, 0), item.Padding);
+            });
             var loraSwitch = Assert.Single(dialog.GetVisualDescendants().OfType<ToggleSwitch>(),
                 item => Avalonia.Automation.AutomationProperties.GetName(item) == Locale.T("Enable LoRAs"));
             var weight = Assert.Single(dialog.GetVisualDescendants().OfType<NumericUpDown>(), item => item.Name == "LoraWeight1");
             Assert.False(weight.IsEffectivelyEnabled);
             Assert.False(weight.ShowButtonSpinner);
             Assert.Equal(Palette.Capsule, weight.CornerRadius);
+            Assert.Equal(new Avalonia.Thickness(12, 0), weight.Padding);
             loraSwitch.IsChecked = true;
             Assert.True(weight.IsEffectivelyEnabled);
             weight.Text = 0.65m.ToString("0.00", weight.NumberFormat);
