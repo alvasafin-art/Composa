@@ -1,0 +1,183 @@
+using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Composa.AI;
+using Composa.App.AI;
+using Composa.App.Dialogs;
+using Composa.Editing;
+using Composa.Rendering;
+using SkiaSharp;
+
+namespace Composa.App.Tests;
+
+public class NanoBanana3Tests
+{
+    private static EngineCatalog Catalog() => new(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+    private static EngineProfile Pack() => Catalog().Profiles.Single(engine => engine.ApiModel == NanoBanana.Model3);
+
+    private static ComfyServerCapabilities Capabilities()
+    {
+        using var json = JsonDocument.Parse("""
+            {"GeminiNanoBanana3": {
+              "input":{"required":{
+                "resolution":["COMFY_DYNAMICCOMBO_V3",{"options":[{"key":"1K"},{"key":"2K"},{"key":"4K"},{"key":"8K"},{"key":"custom"}]}],
+                "thinking_level":["COMBO",{"options":["MINIMAL","MEDIUM","HIGH"]}]}},
+              "price_badge":{"expr":"($image := {\"1k\":0.048048,\"8k\":0.486486}; $thinking := {\"minimal\":0,\"medium\":0.010725,\"high\":0.01769625};)"}},
+             "LoadImage":{},"SaveImage":{}}
+            """);
+        return ComfyClient.ParseCapabilities(json.RootElement);
+    }
+
+    private static AiTaskService Service(PartnerImageTests.Connection connection) =>
+        new(() => "http://localhost:8188", Catalog().Root, _ => connection, (input, _, _) => Pixels.Clone(input.ObjectAlpha))
+        { SelectedEngine = Pack(), ApiKey = () => "test-comfy-key" };
+
+    [Theory]
+    [InlineData(NanoBanana.ContextCrop)]
+    [InlineData(NanoBanana.FullImage)]
+    public async Task Fill_pairs_the_binary_mask_with_its_input_frame_and_places_an_editable_layer(string mode)
+    {
+        var session = EditorSession.NewCanvas(320, 192, SKColors.White);
+        var selection = new SKRectI(212, 64, 252, 104);
+        session.SelectRect(selection);
+        var canvas = session.Document.Bounds;
+        var frame = mode == NanoBanana.FullImage ? canvas : AutomaticAiMask.Geometry(selection, canvas).Bounds;
+        using var blank = Pixels.NewColor(frame.Width, frame.Height);
+        using var padded = NanoBanana.Pad(blank, out var content);
+        var x = selection.Left - frame.Left + content.Left;
+        var y = selection.Top - frame.Top + content.Top;
+        var inspected = new List<(SKSizeI Size, SKColor First, SKColor Before, SKColor Inside, SKColor After)>();
+        var connection = new PartnerImageTests.Connection
+        {
+            Server = Capabilities(),
+            InspectUpload = image => inspected.Add(inspected.Count == 1 ? default
+                : (new(image.Width, image.Height), image.GetPixel(0, 0), image.GetPixel(x - 1, y),
+                    image.GetPixel(x, y), image.GetPixel(x + selection.Width, y))),
+            DrawResult = image =>
+            {
+                image.Erase(SKColors.White);
+                using var output = new SKCanvas(image);
+                output.Scale((float)image.Width / padded.Width, (float)image.Height / padded.Height);
+                using var paint = new SKPaint { Color = SKColors.CornflowerBlue };
+                output.DrawRect(SKRect.Create(x + 7, y + 7, 26, 26), paint);
+            },
+        };
+        using var reference = Pixels.NewColor(padded.Width, padded.Height);
+        var request = new AiTaskRequest
+        {
+            Task = AiTaskKind.GenerativeFill, Prompt = "Add a blue object", ReferenceImages = [reference],
+            AlignMaskedEdits = false,
+            Settings = new() { Values = new() { ["apiQuality"] = "2K", [NanoBanana.ThinkingSetting] = "MEDIUM", [NanoBanana.MaskModeSetting] = mode } },
+        };
+
+        await Service(connection).RunAsync(new EditorCommandService(session), request, TestContext.Current.CancellationToken);
+
+        var settings = Assert.Single(connection.Graphs)["gpt"]!["inputs"]!;
+        Assert.Equal(NanoBanana.Aspect(frame.Width, frame.Height), settings["resolution.aspect_ratio"]!.GetValue<string>());
+        Assert.Equal("MEDIUM", settings["thinking_level"]!.GetValue<string>());
+        Assert.Equal("2K", settings["resolution"]!.GetValue<string>());
+        var graph = connection.Graphs[0];
+        Assert.Equal("apiSource.png", FileAt(1));
+        Assert.Equal("apiMask.png", FileAt(2));
+        Assert.Equal("referenceImage1.png", FileAt(3));
+        var source = inspected[connection.Uploads.IndexOf("apiSource")];
+        var mask = inspected[connection.Uploads.IndexOf("apiMask")];
+        Assert.Equal(new SKSizeI(padded.Width, padded.Height), source.Size);
+        Assert.Equal(source.Size, mask.Size);
+        Assert.Equal(SKColors.Black, mask.First);
+        Assert.Equal(SKColors.Black, mask.Before);
+        Assert.Equal(SKColors.White, mask.Inside);
+        Assert.Equal(SKColors.Black, mask.After);
+        Assert.NotNull(session.Document.ActiveLayer!.Mask);
+        using var result = session.Flatten();
+        Assert.Equal(SKColors.White, result.GetPixel(18, 96));
+        Assert.Equal(SKColors.White, result.GetPixel(selection.Left - 20, selection.MidY));
+        Assert.NotEqual(SKColors.White, result.GetPixel(selection.MidX, selection.MidY));
+        session.Undo();
+        Assert.Single(session.Document.Layers);
+
+        string FileAt(int slot) => graph[settings[$"images.image_{slot}"]![0]!.GetValue<string>()]!["inputs"]!["image"]!.GetValue<string>();
+    }
+
+    [Theory]
+    [InlineData(AiTaskKind.GenerateImage, 0)]
+    [InlineData(AiTaskKind.ImageEdit, 1)]
+    public async Task Generation_and_unmasked_edit_use_the_official_node_without_a_mask(AiTaskKind task, int sourceCount)
+    {
+        var session = EditorSession.NewCanvas(160, 120, SKColors.White);
+        var connection = new PartnerImageTests.Connection { Server = Capabilities() };
+        await Service(connection).RunAsync(new EditorCommandService(session), new()
+        {
+            Task = task, Prompt = "Green glass", Settings = new() { Values = new() { ["apiQuality"] = "8K", [NanoBanana.ThinkingSetting] = "HIGH" } },
+        }, TestContext.Current.CancellationToken);
+
+        var node = Assert.Single(connection.Graphs)["gpt"]!;
+        Assert.Equal(NanoBanana.Node3, node["class_type"]!.GetValue<string>());
+        Assert.Null(node["inputs"]!["model"]);
+        Assert.Equal("8K", node["inputs"]!["resolution"]!.GetValue<string>());
+        Assert.Equal("HIGH", node["inputs"]!["thinking_level"]!.GetValue<string>());
+        Assert.Equal(sourceCount, connection.Uploads.Count);
+        Assert.Null(session.Document.ActiveLayer!.Mask);
+    }
+
+    [Fact]
+    public async Task Reference_limit_reserves_both_the_source_and_mask_before_uploading()
+    {
+        var session = EditorSession.NewCanvas(96, 96);
+        session.SelectRect(new(20, 20, 40, 40));
+        using var reference = Pixels.NewColor(20, 20);
+        var connection = new PartnerImageTests.Connection { Server = Capabilities() };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Service(connection).RunAsync(new EditorCommandService(session), new()
+        {
+            Task = AiTaskKind.GenerativeFill, ReferenceImages = Enumerable.Repeat(reference, 13).ToArray(),
+        }, TestContext.Current.CancellationToken));
+        Assert.Empty(connection.Uploads);
+    }
+
+    [AvaloniaFact]
+    public async Task Advanced_settings_save_resolution_thinking_and_mask_mode_together()
+    {
+        var window = new MainWindow();
+        window.Settings.CheckForUpdates = false;
+        window.Show();
+        try
+        {
+            window.AiTasks.SelectedEngine = window.AiTasks.Engines.Profiles.Single(engine => engine.Id == Pack().Id);
+            var pending = AiDialogs.Advanced(window, window.Settings, window.AiTasks, AiTaskKind.GenerativeFill,
+                new AiOperationSettings(), deferSave: true);
+            Dispatcher.UIThread.RunJobs();
+            var dialog = Assert.Single(window.OwnedWindows);
+            var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
+            Assert.Single(combos, item => item.Items.OfType<string>().Contains("8K")).SelectedItem = "8K";
+            Assert.Single(combos, item => item.Items.OfType<string>().Contains("MEDIUM")).SelectedItem = "MEDIUM";
+            var fullImageLabel = Locale.T("Full image + mask");
+            Assert.Single(combos, item => item.Items.OfType<string>().Contains(fullImageLabel)).SelectedItem = fullImageLabel;
+            Assert.True(Screenshots.Save(dialog, "nano-banana-3-mask-settings"));
+            dialog.Close(true);
+            Assert.True(await pending);
+            var saved = window.Settings.OperationFor(Pack().Id, AiTaskKind.GenerativeFill, true);
+            Assert.Equal("8K", saved.ApiQuality);
+            Assert.Equal("MEDIUM", saved.NanoBananaThinkingLevel);
+            Assert.Equal(NanoBanana.FullImage, saved.NanoBananaMaskMode);
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    public async Task Official_schema_supports_all_resolutions_and_includes_thinking_in_estimates()
+    {
+        var server = Capabilities();
+        var url = Environment.GetEnvironmentVariable("COMPOSA_PARTNER_SCHEMA_TEST_URL");
+        if (!string.IsNullOrEmpty(url))
+        {
+            using var client = new ComfyClient(url);
+            (_, server) = await client.TestConnectionAsync(TestContext.Current.CancellationToken);
+        }
+        Assert.True(EngineCompatibility.Check(Pack(), server).IsCompatible);
+        Assert.Equal(["1K", "2K", "4K", "8K"], PartnerPricing.Choices(server, NanoBanana.Model3, "resolution"));
+        Assert.Equal(["MINIMAL", "MEDIUM", "HIGH"], PartnerPricing.Choices(server, NanoBanana.Model3, "thinking_level"));
+        Assert.Equal(0.048048 + 0.010725, PartnerPricing.Estimate(server, NanoBanana.Model3, "1K", "Custom", 2, 1, "MEDIUM")!.MinimumUsd, 8);
+    }
+}

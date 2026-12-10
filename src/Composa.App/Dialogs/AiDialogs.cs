@@ -1785,8 +1785,10 @@ public static partial class AiDialogs
         var sequential=nano || model == PartnerNodes.Seedream || service?.SelectedEngine?.Id == Flux3Workflow.EngineId || qwen || task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground;
         if(sequential) mode=AiVariantMode.List;
         var qualities = PartnerPricing.Choices(service?.ServerCapabilities, model, nano ? "resolution" : "quality");
-        if (qualities.Count == 0) qualities = nano ? ["1K","2K","4K"] : ["low", "medium", "high", "xhigh", "max"];
+        if (qualities.Count == 0) qualities = nano ? NanoBanana.Resolutions(model) : ["low", "medium", "high", "xhigh", "max"];
         if (!qualities.Contains(quality)) quality = qualities[0];
+        var thinkingLevel = profile.NanoBananaThinkingLevel;
+        var maskMode = profile.NanoBananaMaskMode;
         var sizes = new[] { "Original size" }.Concat(AiDimensions.MegapixelOptions.Select(AiDimensions.Label)).ToArray();
         (string, Control)[] fields = [
             ("Image size", Ui.Combo(sizes, originalSize ? sizes[0] : AiDimensions.Label(mp), value => value,
@@ -1842,12 +1844,27 @@ public static partial class AiDialogs
             note.Text = "Lighting preserves the source silhouette. A separate shadow layer uses darkening generated near the subject's support. Undo restores the original.";
         else if (task == AiTaskKind.ChangeBackground)
             note.Text = "Two passes create the scene and remove the temporary generated subject. Your original subject stays on a separate layer. Paid models bill both passes.";
+        if (paid && model == NanoBanana.Model3)
+        {
+            var levels = PartnerPricing.Choices(service?.ServerCapabilities, model, "thinking_level");
+            if (levels.Count == 0) levels = NanoBanana.ThinkingLevels;
+            if (!levels.Contains(thinkingLevel)) thinkingLevel = levels[0];
+            extra.Children.Add(CanvasDialogs.Form(("Thinking level", Ui.Combo(levels, thinkingLevel, value => value, value => thinkingLevel = value, 150))));
+            if (task == AiTaskKind.GenerativeFill)
+            {
+                extra.Children.Add(CanvasDialogs.Form(("Mask input", Ui.Combo(new[] { NanoBanana.ContextCrop, NanoBanana.FullImage },
+                    maskMode == NanoBanana.FullImage ? NanoBanana.FullImage : NanoBanana.ContextCrop,
+                    value => Locale.T(value == NanoBanana.FullImage ? "Full image + mask" : "Context crop + mask"), value => maskMode = value, 210))));
+                note.Text = Locale.T("The resolution applies to the chosen frame. A context crop gives the selection more detail. The full image gives the model more scene context. Composa places the edit on a masked layer.");
+            }
+        }
         if(qwen) note.Text += " Qwen 2.1 Turbo uses its fixed 8-step schedule at full denoise, automatic KV cache and sequential variants. Technical padding to multiples of 32 is removed on insertion.";
         read = () => profile with
         {
             Scene = scene.Normalized(),
             Megapixels = mp, OriginalSize = originalSize, ReferenceMegapixels = reference, FluxMemory = fluxMemory,
             Seed = seed, VariantMode = mode, ApiQuality = quality,
+            NanoBananaThinkingLevel = thinkingLevel, NanoBananaMaskMode = maskMode,
             LorasEnabled = lorasEnabled, Loras = !paid && service?.SelectedEngine?.Lora.Supported == true
                 ? loras.Where(lora => lora.Name.Length > 0).ToList() : profile.Loras
         };
@@ -1922,7 +1939,8 @@ public static partial class AiDialogs
         var qualityOptions = new[] { "low", "medium", "high", "xhigh", "max" };
         var qualityCombo = new ComboBox { ItemsSource = qualityOptions, SelectedItem = qualityOptions.Contains(quality) ? quality : "low", Width = 150 };
         AiGenerationControls.StyleModelField(qualityCombo, "Quality");
-        qualityHost.Children.Add(Ui.Row(8, Ui.Label(Locale.T("Quality"), Palette.Secondary), qualityCombo));
+        var qualityLabel = Ui.Label(Locale.T("Quality"), Palette.Secondary);
+        qualityHost.Children.Add(Ui.Row(8, qualityLabel, qualityCombo));
         var size = new ComboBox { Width = 115, ItemsSource = sizeOptions, SelectedItem = originalSize ? sizeOptions[0] : AiDimensions.Label(mp) };
         var expandSize = new ComboBox { Width = 245 };
         Button? addReference = null;
@@ -1979,7 +1997,7 @@ public static partial class AiDialogs
             quality = next.ApiQuality;
             expansionMode = hasSelection ? AiExpansionMode.MaskedRegion : next.ExpansionMode;
             regionSide = next.ExpansionMinimumSide; wholeSide = next.WholeExpansionMinimumSide;
-            qualityOptions = NanoBanana.IsModel(service?.SelectedEngine?.ApiModel) ? ["1K", "2K", "4K"] : ["low", "medium", "high", "xhigh", "max"];
+            qualityOptions = ResolutionOptions();
             if (!qualityOptions.Contains(quality)) quality = qualityOptions[0];
             qualityCombo.ItemsSource = qualityOptions;
             qualityCombo.SelectedItem = quality;
@@ -2029,6 +2047,14 @@ public static partial class AiDialogs
             };
             controls.Children.Insert(1, picker);
         }
+        string[] ResolutionOptions()
+        {
+            var model = service?.SelectedEngine?.ApiModel;
+            if (!NanoBanana.IsModel(model)) return ["low", "medium", "high", "xhigh", "max"];
+            var available = PartnerPricing.Choices(service?.ServerCapabilities, model!, "resolution");
+            return (available.Count > 0 ? available : NanoBanana.Resolutions(model)).ToArray();
+        }
+
         var resolution = hasSelection ? CanvasDialogs.Form(("Generation size", expandSize))
             : CanvasDialogs.Form(("Expand mode", mode), ("Generation size", expandSize));
         void Refresh()
@@ -2038,6 +2064,7 @@ public static partial class AiDialogs
             qualityHost.IsVisible = paid && service?.SelectedEngine?.ApiModel != PartnerNodes.Seedream && !toneOnly;
             prompt.IsEnabled=!toneOnly;
             var nano=NanoBanana.IsModel(service?.SelectedEngine?.ApiModel);
+            qualityLabel.Text = Locale.T(nano ? "Resolution" : "Quality");
             imageSize.IsVisible = showImageSize && !nano && !toneOnly && task != AiTaskKind.GenerativeExpand;
             more.IsVisible = imageSize.IsVisible || qualityHost.IsVisible;
             if (references != null)
@@ -2069,7 +2096,7 @@ public static partial class AiDialogs
                 if (sourceCanvas is { } canvas && selectionBounds is { IsEmpty: false } selection &&
                     task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand)
                     description = SelectionOutput.Describe(canvas, selection, service?.SelectedEngine,
-                        task == AiTaskKind.GenerativeExpand ? regionSide == 0 : originalSize, width, height, quality, settings.AiSelectionContextPercent);
+                        task == AiTaskKind.GenerativeExpand ? regionSide == 0 : originalSize, width, height, quality, settings.AiSelectionContextPercent, profile.NanoBananaMaskMode);
                 else if (nano) description += $"\nNano Banana: {quality} · {NanoBanana.Aspect(width, height)}";
                 else if (paid && api != (width, height)) description += $"\nModel request  {api.Item1} × {api.Item2} px";
                 Locale.Tip(task == AiTaskKind.GenerativeExpand ? expandSize : size, description);
@@ -2082,10 +2109,10 @@ public static partial class AiDialogs
                 sizeError.IsVisible = true;
                 if (dialog != null) dialog.CanAccept = false;
             }
-            var sourceCount = task == AiTaskKind.GenerateImage ? 0 : 1;
+            var sourceCount = NanoBanana.ImageSlots(service?.SelectedEngine?.ApiModel, task);
             var count = sourceCount + (references?.Count ?? referenceCount);
             var estimate = paid ? PartnerPricing.EstimateForTask(task, service?.ServerCapabilities,
-                service!.SelectedEngine!.ApiModel!, quality, count, variants) : null;
+                service!.SelectedEngine!.ApiModel!, quality, count, variants, profile.NanoBananaThinkingLevel) : null;
             cost.IsVisible = paid && !toneOnly;
             cost.Text = paid ? estimate?.Label ?? "Paid API · estimate unavailable" : "";
         }

@@ -1,3 +1,4 @@
+using Composa.AI;
 using Composa.Rendering;
 using SkiaSharp;
 
@@ -6,12 +7,34 @@ namespace Composa.App.AI;
 internal static class NanoBanana
 {
     public const string Model = "Nano Banana 2 (Gemini 3.1 Flash Image)";
-    public static bool IsModel(string? model) => model == Model;
-    public static string Resolution(string? value) => value switch
+    public const string Model3 = "gemini-nano-banana-3";
+    public const string Node3 = "GeminiNanoBanana3";
+    public const string ThinkingSetting = "nanoBananaThinkingLevel";
+    public const string MaskModeSetting = "nanoBananaMaskMode";
+    public const string ContextCrop = "contextCrop";
+    public const string FullImage = "fullImage";
+    private static readonly string[] Resolutions2 = ["1K", "2K", "4K"];
+    private static readonly string[] Resolutions3 = ["1K", "2K", "4K", "8K"];
+    public static readonly string[] ThinkingLevels = ["MINIMAL", "MEDIUM", "HIGH"];
+
+    public static bool IsModel(string? model) => model is Model or Model3;
+    public static IReadOnlyList<string> Resolutions(string? model) => model == Model3 ? Resolutions3 : Resolutions2;
+    public static string Resolution(string? value, string? model = null)
     {
-        null or "low" or "1K" => "1K", "2K" => "2K", "4K" => "4K",
-        _ => throw new InvalidOperationException("Choose a supported Nano Banana resolution: 1K, 2K or 4K.")
+        if (value is null or "low") return "1K";
+        if (Resolutions(model).Contains(value)) return value;
+        throw new InvalidOperationException($"Choose a supported Nano Banana resolution: {string.Join(", ", Resolutions(model))}.");
+    }
+
+    public static string ThinkingLevel(string? value) => value switch
+    {
+        null or "MINIMAL" => "MINIMAL",
+        "MEDIUM" or "HIGH" => value,
+        _ => throw new InvalidOperationException("Choose a supported Nano Banana 3 thinking level.")
     };
+
+    public static int ImageSlots(string? model, AiTaskKind task) =>
+        task == AiTaskKind.GenerateImage ? 0 : model == Model3 && task == AiTaskKind.GenerativeFill ? 2 : 1;
     private static readonly (int W,int H)[] Ratios=[(1,1),(2,3),(3,2),(3,4),(4,3),(4,5),(5,4),(9,16),(16,9),(21,9),(1,4),(4,1),(8,1),(1,8)];
     public static (int W,int H) Ratio(int width,int height) => Ratios.MinBy(r=>Math.Abs(Math.Log((double)r.W/r.H/((double)width/height))));
     public static string Aspect(int width,int height) { var r=Ratio(width,height); return $"{r.W}:{r.H}"; }

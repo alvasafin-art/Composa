@@ -366,7 +366,8 @@ public sealed partial class MainWindow
         {
             var bounds = AutomaticAiMask.ContourBounds(selection);
             if (!bounds.IsEmpty)
-                context = AutomaticAiMask.Geometry(bounds, session.Document.Bounds, settings.AiSelectionContextPercent).Bounds;
+                context = UsesFullNanoBananaFrame(EditorTask) ? session.Document.Bounds
+                    : AutomaticAiMask.Geometry(bounds, session.Document.Bounds, settings.AiSelectionContextPercent).Bounds;
         }
         canvas.AiContextBounds = context;
     }
@@ -707,9 +708,9 @@ public sealed partial class MainWindow
         }
         else if (aiPriceBadge.IsVisible)
         {
-            var count = (task == AiTaskKind.GenerateImage ? 0 : 1) + aiReferences.Count; // cropped source and genuine user references only
+            var count = NanoBanana.ImageSlots(fillEngine?.ApiModel, task) + aiReferences.Count;
             if (activeWorkflow == null)
-                estimate = PartnerPricing.EstimateForTask(task, aiTasks.ServerCapabilities, fillEngine!.ApiModel!, fillProfile.ApiQuality, count, 1);
+                estimate = PartnerPricing.EstimateForTask(task, aiTasks.ServerCapabilities, fillEngine!.ApiModel!, fillProfile.ApiQuality, count, 1, fillProfile.NanoBananaThinkingLevel);
             aiApiCost.Text = estimate?.RoundedCredits(1) ?? "—";
             var tip = estimate == null ? "Paid API · estimate unavailable" : $"One variant · {estimate.Label} (ComfyUI credits)";
             Locale.Tip(aiPriceBadge, tip);
@@ -1158,7 +1159,8 @@ public sealed partial class MainWindow
             var values = new Dictionary<string, object?>
             {
                 ["fluxMemory"] = profile.FluxMemory, ["apiQuality"] = profile.ApiQuality,
-                ["apiSize"] = "Custom", ["imageOriginalSize"] = profile.OriginalSize
+                ["apiSize"] = "Custom", ["imageOriginalSize"] = profile.OriginalSize,
+                [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode
             };
             if (aiTasks.ActiveWorkflow(task, engine, useAssigned) != null)
             {
@@ -1225,6 +1227,11 @@ public sealed partial class MainWindow
         RefreshAiUi();
     }
 
+    private bool UsesFullNanoBananaFrame(AiTaskKind task) => task == AiTaskKind.GenerativeFill && DirectImageFor(task) == null
+        && PanelEngine(task) is { ApiModel: NanoBanana.Model3 } engine
+        && aiTasks.ActiveWorkflow(task, engine, PanelUsesAssignedWorkflow(task)) == null
+        && AiOptions(task, engine).NanoBananaMaskMode == NanoBanana.FullImage;
+
     private (int Width, int Height) AiAspect(AiTaskKind task)
     {
         if(task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground && session!=null)
@@ -1234,7 +1241,8 @@ public sealed partial class MainWindow
         if (task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.GenerativeExpand
             && session?.Selection is { } selection && AutomaticAiMask.ContourBounds(selection) is { IsEmpty: false } bounds)
         {
-            var context = AutomaticAiMask.Geometry(bounds, session.Document.Bounds, settings.AiSelectionContextPercent).Bounds;
+            var context = UsesFullNanoBananaFrame(task) ? session.Document.Bounds
+                : AutomaticAiMask.Geometry(bounds, session.Document.Bounds, settings.AiSelectionContextPercent).Bounds;
             return (context.Width, context.Height);
         }
         return session == null ? AiDimensions.FromMegapixels(settings.AiMegapixels, 1, 1) : (session.Document.Width, session.Document.Height);

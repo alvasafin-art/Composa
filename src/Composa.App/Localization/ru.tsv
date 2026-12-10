@@ -2997,3 +2997,8 @@ Use Vulkan runner…	Подключить движок Vulkan…
 Could not use the Vulkan runner.	Не удалось подключить движок Vulkan.
 Choose a compatible Vulkan runner in Settings → Performance.	Выберите совместимый движок Vulkan в разделе Настройки → Производительность.
 Palette	Палитра
+Thinking level	Уровень размышлений
+Mask input	Подача маски
+Context crop + mask	Кроп с контекстом + маска
+Full image + mask	Весь кадр + маска
+The resolution applies to the chosen frame. A context crop gives the selection more detail. The full image gives the model more scene context. Composa places the edit on a masked layer.	Разрешение применяется к выбранному кадру. Кроп с контекстом даёт больше деталей в выделении. Весь кадр даёт модели больше контекста сцены. Composa вставляет правку на слой с маской.

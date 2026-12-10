@@ -14,10 +14,12 @@ internal sealed class PartnerImageInputs : IDisposable
     private readonly AiTaskInputs original;
     private readonly AiTaskRequest request;
     private readonly SKRectI crop;
+    private readonly SKRectI modelBounds;
     private readonly SKBitmap? blendMask;
     private readonly AiMaskPlan? plan;
     private readonly (int Width, int Height) generationSize;
     private readonly bool nano;
+    private readonly bool nano3;
     private readonly SKRectI nanoContent;
     private readonly SKSizeI nanoPadded;
     internal const int DefaultContextPadding = 0;
@@ -29,13 +31,14 @@ internal sealed class PartnerImageInputs : IDisposable
     public PartnerImageInputs(AiTaskInputs inputs, AiTaskRequest request, string? apiModel = null, bool planPartnerOutput = true)
     {
         original = inputs; this.request = request; nano = NanoBanana.IsModel(apiModel);
+        nano3 = apiModel == NanoBanana.Model3;
         var source = request.Task is AiTaskKind.RemoveObject or AiTaskKind.ChangeBackground or AiTaskKind.GenerativeExpand
             ? inputs.PreprocessedImage ?? inputs.SourceImage : inputs.SourceImage;
         var mask = request.Task == AiTaskKind.ChangeBackground ? inputs.BackgroundMask
             : request.Task == AiTaskKind.GenerativeExpand ? inputs.PreprocessedMask : inputs.SelectionMask;
         if (request.Task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit || request.Task == AiTaskKind.GenerativeExpand && request.ExpansionMode == AiExpansionMode.WholeImage) mask = null;
         if (mask != null && SelectionMask.IsEmpty(mask)) throw new InvalidOperationException("The edit mask is empty. For Expand, expose empty canvas or choose Whole image.");
-        crop = new SKRectI(0, 0, source.Width, source.Height);
+        crop = source.Info.Rect;
         if (mask != null)
         {
             using var context = request.Task == AiTaskKind.GenerativeExpand ? inputs.ExpandedContext() : Pixels.Clone(inputs.ContextImage);
@@ -52,7 +55,10 @@ internal sealed class PartnerImageInputs : IDisposable
                 crop = plan.Bounds;
             }
         }
-        if (request.Task != AiTaskKind.GenerateImage) Images["apiSource"] = Own(Crop(source, crop));
+        var nanoMask = nano3 && request.Task == AiTaskKind.GenerativeFill ? mask : null;
+        modelBounds = nanoMask != null && Equals(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting), NanoBanana.FullImage)
+            ? source.Info.Rect : crop;
+        if (request.Task != AiTaskKind.GenerateImage) Images["apiSource"] = Own(Crop(source, modelBounds));
         for (var i = 0; i < inputs.ReferenceImages.Count; i++) Images[$"referenceImage{i + 1}"] = inputs.ReferenceImages[i];
         var desired = (Width: crop.Width, Height: crop.Height);
         if (request.Task == AiTaskKind.GenerateImage) desired = (inputs.CanvasWidth, inputs.CanvasHeight);
@@ -68,7 +74,7 @@ internal sealed class PartnerImageInputs : IDisposable
         {
             desired = AiDimensions.OriginalGenerationSize(desired.Width, desired.Height);
             var keepNativeUpload = request.Task == AiTaskKind.ImageEdit && apiModel?.StartsWith("gpt-image-", StringComparison.Ordinal) == true;
-            if (planPartnerOutput && !keepNativeUpload && Images.TryGetValue("apiSource", out var input) && (long)input.Width * input.Height < Composa.Model.DocumentLimits.MinimumGenerationPixels)
+            if (planPartnerOutput && !nano3 && !keepNativeUpload && Images.TryGetValue("apiSource", out var input) && (long)input.Width * input.Height < Composa.Model.DocumentLimits.MinimumGenerationPixels)
                 Images["apiSource"] = Own(Resize(input, desired.Width, desired.Height));
         }
         DesiredSize = desired;
@@ -80,8 +86,10 @@ internal sealed class PartnerImageInputs : IDisposable
                 generationSize=desired;
                 if(Images.TryGetValue("apiSource",out var input))
                 {
-                    var padded=Own(NanoBanana.Pad(input,out nanoContent)); Images["apiSource"]=padded;
-                    nanoPadded=new(padded.Width,padded.Height);
+                    var padded = Own(NanoBanana.Pad(input, out nanoContent));
+                    Images["apiSource"] = padded;
+                    nanoPadded = new(padded.Width, padded.Height);
+                    if (nanoMask != null) Images["apiMask"] = Own(BinaryMask(nanoMask, modelBounds, nanoContent.Location, nanoPadded));
                 }
                 else
                 {
@@ -102,14 +110,27 @@ internal sealed class PartnerImageInputs : IDisposable
     public JsonObject Bind(JsonObject graph, EngineProfile engine, IReadOnlyDictionary<string, string> files, long seed)
     {
         var result = (JsonObject)graph.DeepClone(); var node = result["gpt"]!["inputs"]!.AsObject();
-        node["model"] = engine.ApiModel; node["seed"] = seed % int.MaxValue;
-        if(nano)
+        if (!nano3) node["model"] = engine.ApiModel;
+        node["seed"] = seed % int.MaxValue;
+        if (nano)
         {
-            var quality=request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString();
-            node["model.resolution"]=NanoBanana.Resolution(quality);
-            node["model.aspect_ratio"]=NanoBanana.Aspect(nanoPadded.Width,nanoPadded.Height);
-            node["model.thinking_level"]="MINIMAL";
-            if(Images.Count>14) throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source.");
+            if (Images.Count > 14) throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source and any mask.");
+            var quality = request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString();
+            var resolution = NanoBanana.Resolution(quality, engine.ApiModel);
+            var aspect = NanoBanana.Aspect(nanoPadded.Width, nanoPadded.Height);
+            if (nano3)
+            {
+                node["resolution"] = resolution;
+                node["resolution.aspect_ratio"] = aspect;
+                node["thinking_level"] = NanoBanana.ThinkingLevel(request.Settings.Values.GetValueOrDefault(NanoBanana.ThinkingSetting)?.ToString());
+                node["background"] = request.Task == AiTaskKind.GenerateImage ? "auto" : "opaque";
+            }
+            else
+            {
+                node["model.resolution"] = resolution;
+                node["model.aspect_ratio"] = aspect;
+                node["model.thinking_level"] = "MINIMAL";
+            }
         }
         else if (engine.ApiModel == PartnerNodes.Seedream)
         {
@@ -129,16 +150,18 @@ internal sealed class PartnerImageInputs : IDisposable
         }
         // Do not let template image ports or upload enumeration order
         // change source/reference numbering, or accidentally add a mask as a reference.
-        foreach (var key in node.Select(pair => pair.Key).Where(key => key == "model.mask" || key.StartsWith("model.images.image_", StringComparison.Ordinal)).ToArray())
+        var imagePrefix = nano3 ? "images.image_" : "model.images.image_";
+        foreach (var key in node.Select(pair => pair.Key).Where(key => key == "model.mask" || key.StartsWith(imagePrefix, StringComparison.Ordinal)).ToArray())
             node.Remove(key);
         var semantics = Images.ContainsKey("apiSource") ? new List<string> { "apiSource" } : [];
+        if (Images.ContainsKey("apiMask")) semantics.Add("apiMask");
         semantics.AddRange(Enumerable.Range(1, original.ReferenceImages.Count).Select(index => $"referenceImage{index}"));
         var number = 0;
         foreach (var semantic in semantics)
         {
             var filename = files[semantic];
             var id = "composa_api_image_" + ++number;
-            result[id] = Load(filename); node[$"model.images.image_{number}"] = new JsonArray(id, 0);
+            result[id] = Load(filename); node[$"{imagePrefix}{number}"] = new JsonArray(id, 0);
         }
         node["prompt"] = Prompt();
         return result;
@@ -158,9 +181,11 @@ internal sealed class PartnerImageInputs : IDisposable
         };
         var prompt = instruction == null ? original.Prompt
             : string.Join("\n\n", new[] { instruction, request.AdditionalPrompt.Trim() }.Where(value => value.Length > 0));
+        if (Images.ContainsKey("apiMask"))
+            prompt += "\n\nImage 2 is a black-and-white mask aligned with image 1. Edit image 1 in the white area. Keep the black area as context and return the whole edited image 1 with the same framing. Any later images are references.";
         if (request.Task != AiTaskKind.GenerativeFill || request.Regions.Length == 0) return prompt;
         var source = Images["apiSource"];
-        return RegionPrompt.MaskedPrompt(prompt, request, crop, nano ? nanoContent : source.Info.Rect,
+        return RegionPrompt.MaskedPrompt(prompt, request, modelBounds, nano ? nanoContent : source.Info.Rect,
             new SKSizeI(source.Width, source.Height));
     }
 
@@ -188,7 +213,8 @@ internal sealed class PartnerImageInputs : IDisposable
         using (generated)
         {
             if (AlignsFullEdit) return FitCrop(generated);
-            using var fitted = FitCrop(generated);
+            using var window = modelBounds != crop ? CropModelResult(generated) : null;
+            using var fitted = FitCrop(window ?? generated);
             var result = request.Task == AiTaskKind.GenerativeExpand ? original.ExpandedContext() : Pixels.Clone(original.ContextImage);
             Blend(result, fitted, null, crop);
             if (blendMask == null) return result;
@@ -199,6 +225,37 @@ internal sealed class PartnerImageInputs : IDisposable
                     alignPixels: !AlignsDuringFit && request.AlignMaskedEdits && request.Task != AiTaskKind.GenerativeExpand,
                     keepGeneratedContext: request.Task == AiTaskKind.GenerativeFill);
         }
+    }
+
+    private SKBitmap CropModelResult(SKBitmap generated)
+    {
+        ValidateProportions(generated, modelBounds.Width, modelBounds.Height);
+        var x = generated.Width / (float)modelBounds.Width;
+        var y = generated.Height / (float)modelBounds.Height;
+        var source = new SKRect((crop.Left - modelBounds.Left) * x, (crop.Top - modelBounds.Top) * y,
+            (crop.Right - modelBounds.Left) * x, (crop.Bottom - modelBounds.Top) * y);
+        var patch = Pixels.NewColor(crop.Width, crop.Height);
+        using var canvas = new SKCanvas(patch);
+        canvas.DrawImage(Pixels.ImageOf(generated), source, SKRect.Create(crop.Width, crop.Height), new SKSamplingOptions(SKCubicResampler.Mitchell));
+        return patch;
+    }
+
+    private static SKBitmap BinaryMask(SKBitmap mask, SKRectI bounds, SKPointI offset, SKSizeI size)
+    {
+        var result = Pixels.NewColor(size.Width, size.Height);
+        result.Erase(SKColors.Black);
+        // The mask is a regular RGB reference: opaque white selection and opaque black elsewhere.
+        var coverage = mask.GetPixelSpan();
+        var output = result.GetPixelSpan();
+        for (var y = 0; y < bounds.Height; y++)
+        {
+            var row = coverage.Slice((bounds.Top + y) * mask.RowBytes + bounds.Left, bounds.Width);
+            var destination = output.Slice((offset.Y + y) * result.RowBytes + offset.X * 4, bounds.Width * 4);
+            for (var x = 0; x < row.Length; x++)
+                if (row[x] != 0) destination.Slice(x * 4, 4).Fill(byte.MaxValue);
+        }
+        Pixels.Invalidate(result);
+        return result;
     }
 
     private SKBitmap FitCrop(SKBitmap generated)

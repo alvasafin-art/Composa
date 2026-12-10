@@ -485,6 +485,8 @@ public sealed record AiOperationSettings
     public bool LorasEnabled { get; init; }
     public List<AiLoraSetting> Loras { get; init; } = [];
     public string ApiQuality { get; init; } = "low";
+    public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
+    public string NanoBananaMaskMode { get; init; } = "contextCrop";
     public int UpscaleFactor { get; init; } = 2;
     public Composa.AI.AiExpansionMode ExpansionMode { get; init; } = Composa.AI.AiExpansionMode.MaskedRegion;
     public int ExpansionMinimumSide { get; init; } = 1024;

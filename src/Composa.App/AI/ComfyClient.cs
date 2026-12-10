@@ -106,7 +106,7 @@ public sealed class ComfyClient : IComfyConnection
     }
 
     internal static bool UsesApiCredits(JsonObject workflow) =>
-        workflow.Any(node => node.Value?["class_type"]?.GetValue<string>() is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or "OpenAIChatNode" or PartnerNodes.SeedreamNode);
+        workflow.Any(node => node.Value?["class_type"]?.GetValue<string>() is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or "OpenAIChatNode" or PartnerNodes.SeedreamNode);
 
     public async Task<string> SubmitAsync(JsonObject workflow, Guid clientId, CancellationToken cancellationToken = default)
     {
@@ -312,7 +312,7 @@ public sealed class ComfyClient : IComfyConnection
         foreach (var node in root.EnumerateObject())
         {
             nodes.Add(node.Name);
-            if ((node.Name is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or "OpenAIChatNode" or "OpenAIChatConfig" or PartnerNodes.SeedreamNode || node.Name.StartsWith("SeedVR2", StringComparison.Ordinal))
+            if ((node.Name is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or "OpenAIChatNode" or "OpenAIChatConfig" or PartnerNodes.SeedreamNode || node.Name.StartsWith("SeedVR2", StringComparison.Ordinal))
                 && JsonNode.Parse(node.Value.GetRawText()) is JsonObject definition) definitions[node.Name] = definition;
             if (!node.Value.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object) continue;
             foreach (var sectionName in new[] { "required", "optional" })

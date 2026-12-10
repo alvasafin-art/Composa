@@ -1,0 +1,77 @@
+{
+  "id": "nano-banana-3",
+  "modelName": "Nano Banana 3",
+  "displayName": "Nano Banana 3",
+  "manifestVersion": 1,
+  "paidApi": true,
+  "apiModel": "gemini-nano-banana-3",
+  "requiredNodeTypes": [
+    "GeminiNanoBanana3",
+    "LoadImage",
+    "SaveImage"
+  ],
+  "requiredAssets": [],
+  "workflows": [
+    {
+      "id": "image",
+      "file": "workflows/image.json",
+      "outputNodes": [
+        "save"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "task": "GenerateImage",
+      "workflow": "image",
+      "outputMode": "newLayer",
+      "outputIsComposited": false,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "GenerativeFill",
+      "workflow": "image",
+      "outputMode": "newLayerWithMask",
+      "outputIsComposited": true,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "ImageEdit",
+      "workflow": "image",
+      "outputMode": "newLayer",
+      "outputIsComposited": false,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    }
+  ],
+  "lora": {
+    "supported": false,
+    "maximum": 0
+  }
+}

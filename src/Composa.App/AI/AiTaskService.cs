@@ -265,9 +265,10 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var graph = saved != null ? (JsonObject)saved.Graph.DeepClone() : Engines.ReadWorkflow(engine, workflow);
         var qwen = saved == null && engine.Id == QwenImageWorkflow.EngineId;
         var paid = saved == null && engine.PaidApi;
-        if (paid && NanoBanana.IsModel(engine.ApiModel) && request.ReferenceImages.Count + (request.Task == AiTaskKind.GenerateImage ? 0 : 1) > 14)
-            throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source.");
-        int referenceLimit = engine.ApiModel switch { PartnerNodes.Seedream => 10, NanoBanana.Model => 14, _ => 6 };
+        var referenceCount = request.ReferenceImages.Count > 0 ? request.ReferenceImages.Count : request.ReferenceImage == null ? 0 : 1;
+        if (paid && NanoBanana.IsModel(engine.ApiModel) && referenceCount + NanoBanana.ImageSlots(engine.ApiModel, request.Task) > 14)
+            throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source and any mask.");
+        var referenceLimit = NanoBanana.IsModel(engine.ApiModel) ? 14 : engine.ApiModel == PartnerNodes.Seedream ? 10 : 6;
         if (paid && engine.ApiModel == PartnerNodes.Seedream && request.ReferenceImages.Count + (request.Task == AiTaskKind.GenerateImage ? 0 : 1) > referenceLimit)
             throw new InvalidOperationException("Seedream accepts up to ten input images, including the source.");
         if((NanoBanana.IsModel(engine.ApiModel) || engine.ApiModel == PartnerNodes.Seedream || engine.Id == Flux3Workflow.EngineId || qwen) && request.Settings.VariantMode==AiVariantMode.Batch)
@@ -325,9 +326,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 if (paid && !NanoBanana.IsModel(engine.ApiModel) && !PartnerPricing.Choices(capabilities, engine.ApiModel!, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
                     throw new InvalidOperationException("Update ComfyUI: this model needs Custom dimensions to preserve image/mask proportions.");
                 var quality=request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString() ?? "low";
-                if(NanoBanana.IsModel(engine.ApiModel)) quality=NanoBanana.Resolution(quality);
+                if (NanoBanana.IsModel(engine.ApiModel)) quality = NanoBanana.Resolution(quality, engine.ApiModel);
                 if (paid && engine.ApiModel != PartnerNodes.Seedream && !PartnerPricing.Choices(capabilities, engine.ApiModel!, NanoBanana.IsModel(engine.ApiModel) ? "resolution" : "quality").Contains(quality))
                     throw new InvalidOperationException("The connected server does not support this image quality or resolution. Choose an available value in Advanced.");
+                if (paid && engine.ApiModel == NanoBanana.Model3 && !PartnerPricing.Choices(capabilities, NanoBanana.Model3, "thinking_level")
+                    .Contains(NanoBanana.ThinkingLevel(request.Settings.Values.GetValueOrDefault(NanoBanana.ThinkingSetting)?.ToString())))
+                    throw new InvalidOperationException("The connected server does not support this thinking level. Choose an available value in Advanced.");
             }
             using var apiInputs = paid ? await Task.Run(() => new PartnerImageInputs(inputs, preparedRequest, engine.ApiModel), linked.Token) : null;
             using var localOutputMask = apiInputs?.OutputMask() ?? (qwenInputs?.Mask is { } qwenMask ? Pixels.Clone(qwenMask) : editable == null ? null : Pixels.Clone(editable.Mask));
@@ -704,9 +708,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
             {
                 if (!nano && !PartnerPricing.Choices(capabilities, engine.ApiModel, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
                     missing.Add("Server support for custom dimensions");
-                var quality = nano ? NanoBanana.Resolution(profile.ApiQuality) : profile.ApiQuality;
+                var quality = nano ? NanoBanana.Resolution(profile.ApiQuality, engine.ApiModel) : profile.ApiQuality;
                 if (engine.ApiModel != PartnerNodes.Seedream && !PartnerPricing.Choices(capabilities, engine.ApiModel, nano ? "resolution" : "quality").Contains(quality))
                     missing.Add("Server support for quality " + quality);
+                if (engine.ApiModel == NanoBanana.Model3 && !PartnerPricing.Choices(capabilities, NanoBanana.Model3, "thinking_level").Contains(profile.NanoBananaThinkingLevel))
+                    missing.Add("Server support for thinking level " + profile.NanoBananaThinkingLevel);
             }
         }
         var loras = profile.ActiveLoras(engine);
@@ -734,7 +740,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
             var request = new AiTaskRequest { Task = task, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
                 UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
                   VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId ? AiVariantMode.List : profile.VariantMode,
-                  Values = new() { ["apiQuality"] = profile.ApiQuality, ["fluxMemory"] = profile.FluxMemory } } };
+                  Values = new() { ["apiQuality"] = profile.ApiQuality, ["fluxMemory"] = profile.FluxMemory,
+                      [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode } } };
             using var api = engine.PaidApi ? new PartnerImageInputs(inputs, request, engine.ApiModel) : null;
             using var qwen = engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId ? new QwenImageInputs(inputs, request) : null;
             using var editable = masked && engine.Id == "flux2-klein-intel-xpu" && graph["crop"]?["class_type"]?.GetValue<string>() == "InpaintCropImproved"
