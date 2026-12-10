@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Composa.App.AI;
@@ -136,6 +137,18 @@ public sealed class StudioPropertiesRegressionTests
             Assert.True(compareRight.HasValue && menuLeft.HasValue && compareRight.Value.X <= menuLeft.Value.X);
             Assert.True(Screenshots.Save(window, "i8-scene-light-header"));
 
+            ComboBox Sources() => window.GetVisualDescendants().OfType<ComboBox>()
+                .Single(combo => combo.Name == "SceneLightSources");
+            Color SourceColor(Control host) => Assert.IsType<SolidColorBrush>(host.GetVisualDescendants().OfType<ColorSwatch>()
+                .Single(swatch => swatch.Name == "SceneLightSourceSwatch").Background).Color;
+            var addLight = window.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "SceneLightAdd");
+            Assert.Equal(addLight.Bounds.Height, Sources().Bounds.Height);
+            Assert.Equal(addLight.CornerRadius, Sources().CornerRadius);
+            var firstColor = Color.FromUInt32(light.Controls.LightAt(0).Color);
+            Assert.Equal(firstColor, SourceColor(Sources()));
+            Click(window, "SceneLightAdd");
+            Assert.Equal(1, Sources().SelectedIndex);
+
             Click(window, "SceneLightColor");
             panel = PropertiesTest.Open(window);
             Assert.Empty(window.OwnedWindows);
@@ -150,8 +163,19 @@ public sealed class StudioPropertiesRegressionTests
             Assert.Equal(spectrum.TranslatePoint(default, window)!.Value.X, swatches[0].TranslatePoint(default, window)!.Value.X, 1);
             swatches.First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.True(Screenshots.Save(window, "i7-scene-light-palette"));
-            PropertiesTest.Press(panel, "Cancel");
+            var secondColor = new SKColor(82, 158, 250);
+            picker.Set(secondColor);
+            PropertiesTest.Press(panel, "Apply");
             await Until(() => PropertiesTest.Find(window) == null);
+            var sources = Sources();
+            Assert.Equal(secondColor.ToAvalonia(), SourceColor(sources));
+            Assert.True(Screenshots.Save(window, "scene-light-source-color"));
+            sources.IsDropDownOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(firstColor, SourceColor(Assert.IsType<ComboBoxItem>(sources.ContainerFromIndex(0))));
+            Assert.Equal(secondColor.ToAvalonia(), SourceColor(Assert.IsType<ComboBoxItem>(sources.ContainerFromIndex(1))));
+            Assert.True(Screenshots.Save(window, "scene-light-source-list"));
+            sources.IsDropDownOpen = false;
             Click(window, "DepthCancelProperties");
         }
         finally { Close(window, session); Locale.Language = previous; }
