@@ -29,9 +29,10 @@ public sealed class WorkingColorPicker : StackPanel
     private SKColor color;
     public SKColor Color => color;
     public event Action<SKColor>? Changed;
+    internal event Action<bool>? PaletteExpandedChanged;
 
     public WorkingColorPicker(SKColor initial, RgbProfile profile, RgbProfile? displayProfile = null,
-        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB, bool showSampleHint = true)
+        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB, bool showSampleHint = true, bool showOriginal = true)
     {
         this.profile = profile;
         display = displayProfile ?? RgbProfile.Srgb;
@@ -47,14 +48,18 @@ public sealed class WorkingColorPicker : StackPanel
         var previews = new Border
         {
             CornerRadius = new CornerRadius(5), ClipToBounds = true,
-            Child = PaintLayout.Columns("*,*", 0, sample, original)
+            Child = showOriginal ? PaintLayout.Columns("*,*", 0, sample, original) : sample
         };
 
         var labels = usesCmyk ? new[] { "C", "M", "Y", "K" } : new[] { "R", "G", "B" };
         fields = labels.Select((label, i) => Channel(label, usesCmyk ? 100 : 255, number => SetChannel(i, number))).ToArray();
-        hex = new PaintValueField("ColorHex", double.NaN, text =>
+        void SetHex(string text)
         {
             if (PaintValueField.TryRgb(text, out var rgbValue)) Set(new SKColor(rgbValue | 0xff000000));
+        }
+        hex = new PaintValueField("ColorHex", double.NaN, SetHex, text =>
+        {
+            if (text.TrimStart('#').Length == 6) SetHex(text);
         });
         var numbers = Ui.Column(RowGap, labels.Select((label, i) => Row(label, fields[i])).Append(Row("#", hex)).ToArray());
         var size = compact ? 146 : 232;
@@ -79,7 +84,12 @@ public sealed class WorkingColorPicker : StackPanel
             hint.TextWrapping = TextWrapping.Wrap;
             Children.Add(hint);
         }
-        Children.Add(BuildPalette());
+        var palette = BuildPalette();
+        palette.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == Expander.IsExpandedProperty) PaletteExpandedChanged?.Invoke(palette.IsExpanded);
+        };
+        Children.Add(palette);
         Refresh();
     }
 
@@ -159,11 +169,14 @@ public sealed class WorkingColorPicker : StackPanel
         Set(new SKColor(components[0], components[1], components[2]));
     }
 
-    private static PaintValueField Channel(string label, double maximum, Action<double> set) =>
-        new("Color" + label, double.NaN, text =>
+    private static PaintValueField Channel(string label, double maximum, Action<double> set)
+    {
+        void SetChannel(string text)
         {
             if (PaintValueField.TryNumber(text, maximum, out var number)) set(number);
-        });
+        }
+        return new("Color" + label, double.NaN, SetChannel, SetChannel);
+    }
 
     private static Control Row(string label, PaintValueField field) =>
         PaintLayout.Columns("12,*", 5, PaintLayout.Caption(label), field);
@@ -172,7 +185,12 @@ public sealed class WorkingColorPicker : StackPanel
 
     internal void Set(SKColor next) => Set(next, keepInk: false);
 
-    private void Set(SKColor next, bool keepInk)
+    internal void ShowColor(SKColor next)
+    {
+        if (color != next.WithAlpha(255)) Set(next, keepInk: false, notify: false);
+    }
+
+    private void Set(SKColor next, bool keepInk, bool notify = true)
     {
         color = next.WithAlpha(255);
         color.ToHsv(out var h, out var s, out var v);
@@ -181,7 +199,7 @@ public sealed class WorkingColorPicker : StackPanel
         value = v;
         if (usesCmyk && !keepInk) CmykInk.FromRgb(color, ink);
         Refresh();
-        Changed?.Invoke(color);
+        if (notify) Changed?.Invoke(color);
     }
 
     private void Pick(bool strip, double x, double y)

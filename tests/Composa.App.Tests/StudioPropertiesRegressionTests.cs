@@ -2,7 +2,10 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -12,6 +15,7 @@ using Composa.App.Controls;
 using Composa.App.Dialogs;
 using Composa.Editing;
 using Composa.Filters;
+using Composa.IO;
 using Composa.Model;
 using Composa.Vision;
 using SkiaSharp;
@@ -282,6 +286,177 @@ public sealed class StudioPropertiesRegressionTests
             Assert.Equal(state, session.History.CurrentId);
         }
         finally { Close(window, session); Locale.Language = previous; }
+    }
+
+    [AvaloniaFact]
+    public void The_brush_uses_the_live_properties_color_only_on_editable_raster_layers()
+    {
+        var previous = Locale.Language;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1280, Height = 920 };
+        var session = Photo(window);
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            var picker = VisibleControls<WorkingColorPicker>(window).Single();
+            Assert.Null(PropertiesTest.Find(window));
+            var history = session.History.CurrentId;
+            var hex = picker.GetVisualDescendants().OfType<PaintValueField>().Single(field => field.Name == "ColorHex");
+            Assert.True(hex.Focus());
+            hex.Text = "2A90ED";
+            Dispatcher.UIThread.RunJobs();
+            var color = new SKColor(0x2A, 0x90, 0xED);
+            Assert.Equal(color, session.Foreground);
+            Assert.Equal(history, session.History.CurrentId);
+            var point = new SKPoint(session.Document.Width * .32f, session.Document.Height * .64f);
+            ClickAt(window, CanvasPoint(window, point));
+            Assert.Equal(color, session.SampleColor((int)point.X, (int)point.Y));
+            Click(window, "ColorPaletteToggle");
+            Assert.True(Screenshots.Save(window, "brush-live-color"));
+            session.SetLayerLocks(session.ActiveLayer!, LayerLocks.Pixels);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(VisibleControls<WorkingColorPicker>(window));
+        }
+        finally { Close(window, session); Locale.Language = previous; }
+    }
+
+    [AvaloniaFact]
+    public async Task Text_color_fields_preview_on_the_canvas_before_apply_and_cancel_restores_the_pixels()
+    {
+        var previous = Locale.Language;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1280, Height = 920 };
+        var session = Photo(window);
+        try
+        {
+            var original = new SKColor(0xFF, 0xF1, 0xD4);
+            var selected = new SKColor(0x66, 0xDD, 0xBB);
+            session.AddText(new SKPoint(session.Document.Width * .25f, session.Document.Height * .28f), session.TextDefaults with
+            {
+                Text = "Свежий кофе", Size = session.Document.Width / 13d, Color = (uint)original
+            });
+            window.SelectTool(Tool.Text);
+            var swatch = VisibleControls<ColorSwatch>(window).First(control => Equals(ToolTip.GetTip(control), Locale.T("Text color")));
+            ClickAt(window, swatch.TranslatePoint(new Point(10, 10), window)!.Value);
+            var panel = PropertiesTest.Open(window);
+            var hex = panel.GetVisualDescendants().OfType<PaintValueField>().Single(field => field.Name == "ColorHex");
+            Assert.True(hex.Focus());
+            hex.Text = "66DDBB";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains(selected, session.Composite().Pixels);
+            Assert.True(Screenshots.Save(window, "text-live-color"));
+            PropertiesTest.Press(panel, "Cancel");
+            await Until(() => PropertiesTest.Find(window) == null);
+            Assert.DoesNotContain(selected, session.Composite().Pixels);
+            Assert.Contains(original, session.Composite().Pixels);
+        }
+        finally { Close(window, session); Locale.Language = previous; }
+    }
+
+    [AvaloniaFact]
+    public void Gradient_layers_edit_live_and_survive_undo_reselection_and_project_round_trip()
+    {
+        var previous = Locale.Language;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1280, Height = 920 };
+        var session = Photo(window);
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.cmps");
+        try
+        {
+            var photo = session.ActiveLayer!;
+            var original = photo.Pixels;
+            var top = session.AddBlankLayer();
+            session.SelectLayer(photo.Id);
+            session.GradientRamp = GradientRamp.Presets["Sunset"];
+            session.GradientOpacity = .48;
+            window.SelectTool(Tool.Gradient);
+            var from = new SKPoint(session.Document.Width * .22f, session.Document.Height * .12f);
+            var to = new SKPoint(session.Document.Width * .77f, session.Document.Height * .78f);
+            ClickAt(window, CanvasPoint(window, from));
+            Assert.Same(photo, session.ActiveLayer);
+            DragGradient(from, to);
+
+            var gradient = session.ActiveLayer!;
+            Assert.NotNull(gradient.PlacedGradient?.Endpoints);
+            Assert.Single(VisibleControls<Control>(window), control => control.Name == "EditableGradientBadge");
+            Assert.Same(original, photo.Pixels);
+            Assert.Equal(new[] { photo.Id, gradient.Id, top.Id }, session.Document.Layers.TakeLast(3).Select(layer => layer.Id));
+            Assert.False(session.HasPendingEdit);
+            Assert.Empty(window.OwnedWindows);
+            Assert.Null(PropertiesTest.Find(window));
+            var editor = VisibleControls<GradientEditor>(window).Single();
+            Assert.DoesNotContain(editor.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, Locale.T("Apply")));
+            var remove = editor.GetVisualDescendants().OfType<Button>()
+                .Where(button => Equals(ToolTip.GetTip(button), Locale.T("Remove gradient stop")) && button.IsEnabled).Last();
+            var oldRow = Assert.IsType<Grid>(remove.Parent);
+            var detachedSize = oldRow.Children.OfType<NumericUpDown>().First();
+            remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            detachedSize.Value = 12;
+            Assert.Equal(new[] { 0d, .45 }, gradient.PlacedGradient!.Ramp.Colors.Select(stop => stop.Position));
+
+            var hex = editor.GetVisualDescendants().OfType<PaintValueField>().First(field => field.Name == "GradientStopHex");
+            Assert.True(hex.Focus());
+            hex.Text = "005AA6";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0xFF005AA6u, gradient.PlacedGradient.Ramp.Colors[0].Color);
+            Assert.True(Screenshots.Save(window, "gradient-live-properties"));
+            var endpoints = gradient.PlacedGradient.Endpoints;
+            DragGradient(to, new SKPoint(to.X, to.Y * .6f));
+            Assert.NotEqual(endpoints, gradient.PlacedGradient!.Endpoints);
+            session.Undo();
+            Assert.Equal(endpoints, session.ActiveLayer!.PlacedGradient!.Endpoints);
+            session.Redo();
+            gradient = session.ActiveLayer!;
+            window.SelectTool(Tool.Move);
+            session.SelectLayer(photo.Id);
+            Assert.Empty(VisibleControls<GradientEditor>(window));
+            session.SelectLayer(gradient.Id);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(VisibleControls<GradientEditor>(window));
+            ProjectFile.Save(session.Document, path);
+            var reopened = ProjectFile.Load(path);
+            var restored = reopened.Find(gradient.Id)!;
+            Assert.Equal(gradient.PlacedGradient, restored.PlacedGradient);
+            Assert.Equal(gradient.Opacity, restored.Opacity);
+            Assert.Equal(gradient.Pixels!.GetPixel(10, 10), restored.Pixels!.GetPixel(10, 10));
+            var reopenedSession = new EditorSession(reopened);
+            window.AddSession(reopenedSession);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(VisibleControls<Control>(window), control => control.Name == "EditableGradientBadge");
+            reopenedSession.RasterizeShape(restored);
+            Assert.DoesNotContain(VisibleControls<Control>(window), control => control.Name == "EditableGradientBadge");
+            reopenedSession.Undo();
+            Assert.Single(VisibleControls<Control>(window), control => control.Name == "EditableGradientBadge");
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+            Close(window, session);
+            Locale.Language = previous;
+        }
+
+        void DragGradient(SKPoint start, SKPoint end)
+        {
+            var press = CanvasPoint(window, start);
+            var release = CanvasPoint(window, end);
+            window.MouseDown(press, MouseButton.Left);
+            window.MouseMove(release, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(release, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    private static IEnumerable<T> VisibleControls<T>(MainWindow window) where T : Control =>
+        window.GetVisualDescendants().OfType<T>().Where(control => control.IsEffectivelyVisible);
+
+    private static Point CanvasPoint(MainWindow window, SKPoint point) =>
+        window.Canvas.TranslatePoint(window.Canvas.ToScreen(point), window)!.Value;
+
+    private static void ClickAt(MainWindow window, Point point)
+    {
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
     }
 
     private static EditorSession Photo(MainWindow window, int width = 0)

@@ -113,8 +113,9 @@ public sealed partial class MainWindow
         var row = CanvasLayoutEditor.Row("*,Auto");
         CanvasLayoutEditor.Put(row, CanvasLayoutEditor.Field(caption, picker), 0);
         CanvasLayoutEditor.Put(row, more, 1);
-        body.Children.Add(row);
-        body.Children.Add(status);
+        var pickerBlock = Ui.Column(8, row, status);
+        if (kind == LayerStyleKind.Appearance) pickerBlock.Margin = new Thickness(0, 0, 0, 6);
+        body.Children.Add(pickerBlock);
 
         var syncing = false;
         StyleChoice[] choices = [];

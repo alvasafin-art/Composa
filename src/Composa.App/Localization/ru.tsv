@@ -602,6 +602,12 @@ Gradient (G)	Градиент (G)
 Gradient Map…	Карта градиента…
 Gradient stops	Точки градиента
 Gradient stop	Точка градиента
+Gradient type	Тип градиента
+Editable gradient	Редактируемый градиент
+Editable gradient · double-click the thumbnail to edit	Редактируемый градиент · дважды щёлкните миниатюру для настройки
+Edit Gradient…	Редактировать градиент…
+Use foreground / background	Основной и фоновый цвета
+Drag to draw a gradient · Drag an end to adjust · Shift snaps to 90°	Проведите по холсту, чтобы создать градиент · Перетащите конец для настройки · Shift фиксирует угол
 Grain…	Зерно…
 Gray sets partial intensity	Серый задаёт промежуточную интенсивность
 Green	Зелёный

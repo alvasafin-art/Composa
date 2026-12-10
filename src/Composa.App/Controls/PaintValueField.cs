@@ -11,7 +11,7 @@ internal sealed class PaintValueField : TextBox
 {
     protected override Type StyleKeyOverride => typeof(TextBox);
     private string model = "";
-    public PaintValueField(string name, double width, Action<string> apply)
+    public PaintValueField(string name, double width, Action<string> apply, Action<string>? preview = null)
     {
         Name = name; Width = width; MinWidth = 0; MinHeight = 22; Height = 24; FontSize = 12;
         Padding = new Thickness(3, 0); VerticalContentAlignment = VerticalAlignment.Center;
@@ -24,6 +24,11 @@ internal sealed class PaintValueField : TextBox
             Text = model;
         }
         LostFocus += (_, _) => Commit();
+        if (preview != null) TextChanged += (_, _) =>
+        {
+            var value = Text?.Trim() ?? "";
+            if (IsFocused && value != model) preview(value);
+        };
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) { Commit(); SelectAll(); e.Handled = true; }
@@ -32,8 +37,9 @@ internal sealed class PaintValueField : TextBox
     }
     public void Show(string value)
     {
-        if (!IsFocused || Text == model) Text = value;
+        bool replace = !IsFocused || Text == model;
         model = value;
+        if (replace) Text = value;
     }
     public static bool TryRgb(string value, out uint rgb)
     {

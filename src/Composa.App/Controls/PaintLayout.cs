@@ -36,7 +36,7 @@ internal static class PaintLayout
     };
 
     internal static Control InlineColor(Window owner, RgbProfile profile, string fieldName, string pickerTitle,
-        uint initial, Action<uint> changed)
+        uint initial, Action<uint> changed, Action<SKColor, Action<SKColor>>? showPicker = null)
     {
         var swatch = new ColorSwatch
         {
@@ -44,9 +44,13 @@ internal static class PaintLayout
         };
         uint color = initial;
         PaintValueField? hex = null;
-        hex = new PaintValueField(fieldName, 53, value =>
+        void SetHex(string value)
         {
             if (PaintValueField.TryRgb(value, out var rgb)) Apply(new SKColor(rgb | 0xFF000000));
+        }
+        hex = new PaintValueField(fieldName, 53, SetHex, showPicker == null ? null : value =>
+        {
+            if (value.TrimStart('#').Length == 6) SetHex(value);
         });
         AutomationProperties.SetName(hex, $"{Locale.T(pickerTitle)} (HEX)");
         Locale.Tip(swatch, pickerTitle);
@@ -68,6 +72,7 @@ internal static class PaintLayout
             if (!e.GetCurrentPoint(swatch).Properties.IsLeftButtonPressed || TopLevel.GetTopLevel(swatch) is not Window window) return;
             e.Handled = true;
             var original = new SKColor(color);
+            if (showPicker != null) { showPicker(original, Apply); return; }
             Apply(await Prompts.Color(window, pickerTitle, original, Apply, profile) ?? original);
         };
         Paint();

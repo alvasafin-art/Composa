@@ -6,12 +6,21 @@ using SkiaSharp;
 
 namespace Composa.Model;
 
+/// <summary>Gradient endpoints in fractions of the layer's width and height.</summary>
+public sealed record GradientEndpoints(double FromX, double FromY, double ToX, double ToY)
+{
+    internal bool IsFinite => double.IsFinite(FromX) && double.IsFinite(FromY) && double.IsFinite(ToX) && double.IsFinite(ToY);
+    public (SKPoint From, SKPoint To) InPixels(int width, int height) =>
+        (new((float)(FromX * width), (float)(FromY * height)), new((float)(ToX * width), (float)(ToY * height)));
+}
+
 public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, double Angle = 0, double Scale = 1)
 {
     public bool Angular { get; init; }
     public bool Perceptual { get; init; }
     public double CenterOffsetX { get; init; }
     public double CenterOffsetY { get; init; }
+    public GradientEndpoints? Endpoints { get; init; }
 
     public VectorGradient Normalized() => this with
     {
@@ -19,7 +28,8 @@ public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, doub
         Angle = double.IsFinite(Angle) ? Angle % 360 : 0,
         Scale = double.IsFinite(Scale) ? Math.Clamp(Scale, .01, 4) : 1,
         CenterOffsetX = double.IsFinite(CenterOffsetX) ? Math.Clamp(CenterOffsetX, -1, 1) : 0,
-        CenterOffsetY = double.IsFinite(CenterOffsetY) ? Math.Clamp(CenterOffsetY, -1, 1) : 0
+        CenterOffsetY = double.IsFinite(CenterOffsetY) ? Math.Clamp(CenterOffsetY, -1, 1) : 0,
+        Endpoints = Endpoints is { IsFinite: true } ? Endpoints : null
     };
 
     internal SKShader Shader(SKBitmap target, SKRect? geometry = null)
@@ -59,6 +69,13 @@ public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, doub
             colors.Add(sample); offsets.Add((float)position);
         }
         var space = Perceptual ? RgbProfile.Srgb.Space : target.ColorSpace;
+        if (Endpoints is { } endpoints)
+        {
+            var (from, to) = endpoints.InPixels(target.Width, target.Height);
+            if (Radial)
+                return SKShader.CreateRadialGradient(from, Math.Max(.01f, (to - from).Length), colors.ToArray(), space, offsets.ToArray(), SKShaderTileMode.Clamp);
+            return SKShader.CreateLinearGradient(from, to, colors.ToArray(), space, offsets.ToArray(), SKShaderTileMode.Clamp);
+        }
         if (Angular)
         {
             var box = geometry ?? SKRect.Create(target.Width, target.Height);
