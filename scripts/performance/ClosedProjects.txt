@@ -1,0 +1,22 @@
+Closed project retention check
+
+Build Composa.App.Tests in Release with -m:1 -p:CanvasPerformance=true. Keep isolated
+baseline and changed binaries; force -t:Rebuild when switching product sources.
+The baseline and changed test drivers must be identical. No app model dependency.
+
+Run Compare-ClosedProjects.ps1 with -Dotnet <local dotnet.exe>, -Before and -After
+<full Composa.App.Tests.dll paths>, -Fixtures <audit-data/fixtures> and -Output
+<outside-git directory>. It opens photo, closes it, waits 30 seconds without manual
+GC, then performs diagnostic GC in the test only; repeat twice per process, clean
+and after 30 strokes + Undo/Redo. The pre-existing closeCollection is unchanged.
+It records weak session/layer/pixel liveness, mapped views/bytes, managed/working
+set bytes and exact layer pixel hashes (asserted equal after reopening).
+
+ClosedStyleTemplateTests is a small normal-suite regression. It deliberately holds
+an item template, matching Avalonia's retained composition item, while all model
+references in the caller are weak. Open/edit/Undo/Redo/close/reopen runs three times.
+The async boundary lets UI callbacks release temporary roots before diagnostic GC.
+Diagnostic GC is a test instrument, never the fix or a new product collection.
+
+COMPOSA_CLOSE_HOLD=<marker path> optionally holds the opt-in driver after writing
+results for a read-only external heap snapshot; marker contains target PID.
