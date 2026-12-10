@@ -319,6 +319,7 @@ public sealed partial class MainWindow : Window
         Closing += OnClosing;
         Closed += (_, _) =>
         {
+            CancelProjectOpening();
             automationCancellation?.Cancel(); assistantServer.Dispose(); aiControl?.Dispose(); imageExchange?.Dispose();
             foreach (var references in documentAiReferences.Values) DisposeAiReferences(references);
             documentAiReferences.Clear();

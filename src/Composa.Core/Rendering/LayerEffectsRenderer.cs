@@ -47,6 +47,7 @@ public static class LayerEffectsRenderer
     // layers to evict each other and rebuild in draw order on every repaint.
     private const int MaxEntries = 128;
     private const long Budget = 384L * 1024 * 1024;
+    private static readonly SemaphoreSlim OpeningPreparation = new(1, 1);
 
     static LayerEffectsRenderer() => Pixels.Invalidated += bitmap =>
     {
@@ -174,6 +175,53 @@ public static class LayerEffectsRenderer
         return bytes;
     }
 
+    private static bool RoomFor(long bytes, int entries) => BytesInLru() + bytes <= Budget && Lru.Count + entries <= MaxEntries;
+
+    private static long EstimatedBytes(SKBitmap pixels, LayerEffects effects)
+    {
+        var inset = Math.Max(2, effects.Margin());
+        return (pixels.Width + inset * 2L) * (pixels.Height + inset * 2L) * pixels.BytesPerPixel;
+    }
+
+    // A load owns these pixels exclusively until publication. Other tabs' cache entries
+    // can only be inspected here, never evicted. Normal Cached/Complete stays unchanged.
+    private static void PrepareEntry(Key key)
+    {
+        lock (Lru)
+        {
+            if (Cache.TryGetValue(key.Pixels, out var entries) && entries.Exists(entry => entry.Key == key)) return;
+            if (InFlight.ContainsKey(key) || !RoomFor(EstimatedBytes(key.Pixels, key.Effects), 1)) return;
+        }
+        (SKBitmap Image, int Inset)? made;
+#if CANVAS_PERFORMANCE
+        CanvasPerformanceTrace.EffectStarted(key.Pixels, key.Mask, key.Effects, key.FillOpacity);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { made = Render(key.Pixels, key.Mask, key.Effects, key.FillOpacity); }
+        finally
+        {
+            CanvasPerformanceTrace.StageCompleted("full effect", started);
+            CanvasPerformanceTrace.EffectCompleted(key.Pixels, key.Mask, key.Effects, key.FillOpacity);
+        }
+#else
+        made = Render(key.Pixels, key.Mask, key.Effects, key.FillOpacity);
+#endif
+        if (made is not { } result) return;
+        var retained = false;
+        try
+        {
+            lock (Lru)
+            {
+                if (!InFlight.ContainsKey(key) &&
+                    !(Cache.TryGetValue(key.Pixels, out var entries) && entries.Exists(entry => entry.Key == key)) &&
+                    RoomFor((long)result.Image.RowBytes * result.Image.Height, 1))
+                {
+                    Remember(key, result.Image, result.Inset);
+                    retained = true;
+                }
+            }
+        }
+        finally { if (!retained) result.Image.Dispose(); }
+    }
     private static void Remove(Entry entry)
     {
         if (Cache.TryGetValue(entry.Key.Pixels, out var entries)) entries.Remove(entry);
@@ -194,6 +242,93 @@ public static class LayerEffectsRenderer
             Cache.Clear();
             Lru.Clear();
             InFlight.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Prepares ordinary raster styles on an exclusively owned, unpublished loaded document.
+    /// Uses the normal cache and exact render path for large raster styles without evicting other tabs.
+    /// Text, shapes, Warp, smart objects, filters, small styles and large stacks stay lazy.
+    /// </summary>
+    public static void PrepareForOpen(Document document, CancellationToken cancellation = default)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        // Keep small and text-only files on their original path, including first-call JIT cost.
+        foreach (var layer in document.AllLayers())
+            if (layer.Text == null && layer.Shape == null && !layer.HasWarp && !layer.IsSmartObject && layer.FilterSource == null &&
+                layer.Pixels is { } pixels && pixels.ByteCount >= 16L * 1024 * 1024 && layer.Effects != null)
+            {
+                if (!OpeningPreparation.Wait(0)) return; // At most one speculative preparation; never queue or block.
+                try { PrepareOpenCore(document, cancellation); }
+                finally { OpeningPreparation.Release(); }
+                return;
+            }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void PrepareOpenCore(Document document, CancellationToken cancellation)
+    {
+        List<Layer> candidates = [];
+        long bytes = 0;
+        // Keep room for another tab's cache and avoid warming a stack that evicts itself.
+        if (!Collect(document.Layers)) return;
+        lock (Lru) if (!RoomFor(bytes, candidates.Count)) return;
+        try
+        {
+            foreach (var layer in candidates)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                PrepareEntry(new(layer.Pixels!, layer.RenderMask(), layer.Effects!.Visible(), layer.FillOpacity));
+            }
+            cancellation.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException)
+        {
+            ForgetPrepared();
+            throw;
+        }
+        catch (Exception error) when (error is OutOfMemoryException or InvalidOperationException or ArgumentException)
+        {
+            // Optional preparation must not make a previously openable file fail to load.
+            // Its normal renderer remains authoritative if cache preparation cannot finish.
+            ForgetPrepared();
+        }
+
+        void ForgetPrepared()
+        {
+            var sources = candidates.Select(layer => layer.Pixels!).ToHashSet(ReferenceEqualityComparer.Instance);
+            Forget(key => sources.Contains(key.Pixels));
+        }
+
+        bool Collect(IReadOnlyList<Layer> layers)
+        {
+            foreach (var layer in layers)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (!layer.Visible || layer.Opacity <= 0) continue;
+                if (layer.IsGroup)
+                {
+                    if (layer.Clipped) return false;
+                    if (!Collect(layer.Children)) return false;
+                    continue;
+                }
+                if (layer.Effects?.Visible() is not { IsEmpty: false } effects) continue;
+                if (layer.Text != null || layer.Shape != null) continue;
+                if (layer.Kind != LayerKind.Raster || layer.HasWarp || layer.IsSmartObject || layer.FilterSource != null ||
+                    layer.Clipped || layer.Pixels is not { } pixels ||
+                    Pixels.IsLive(pixels) || layer.VectorMask != null || layer.MaskTransform != null ||
+                    layer.MaskDensity != 1 || layer.MaskFeather != 0 || !layer.MaskLinked ||
+                    layer.Mask is { } mask && (mask.Width != pixels.Width || mask.Height != pixels.Height)) return false;
+                var inset = Math.Max(2, effects.Margin());
+                long width = pixels.Width + inset * 2L, height = pixels.Height + inset * 2L;
+                if (width * height > MaxPixels || width > Document.MaxSide * 2 || height > Document.MaxSide * 2) return false;
+                var required = width * height * pixels.BytesPerPixel;
+                if (required < 16L * 1024 * 1024) continue;
+                bytes += required;
+                if (bytes > Budget / 2 || candidates.Count >= MaxEntries / 2) return false;
+                candidates.Add(layer);
+            }
+            return true;
         }
     }
 
