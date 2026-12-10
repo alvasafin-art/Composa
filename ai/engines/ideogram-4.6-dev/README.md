@@ -1,0 +1,19 @@
+# Ideogram 4.6 dev
+
+Choose **Ideogram 4.6 dev** in the image model list for Generate Image, Image Edit, Generative Fill, Harmonize or Match to Scene. This pack uses local ComfyUI nodes. Tested with ComfyUI 0.48.0 and the three assets in [manifest.json](manifest.json). Select alternate loader files in AI settings if your installation uses different names.
+
+The default sampler is Euler with 12 steps and the 4.6 schedule (mu 1.25, standard deviation 2.25, alpha 0.25). The model receives the original first, followed by attached references in UI order. Image edits use Snapback. Masked fill also supplies a clean VAE latent and noise mask, then applies the editor's output mask. Scene edits bypass Snapback so small lighting changes reach the shadow extractor, with a separate VAE reconstruction for alignment.
+
+## Prompting and regions
+
+Composa uses the configured prompt enhancer with separate generation and edit instructions. The graph accepts the resulting prompt directly, without a second Magic Prompt rewrite or a required Magic Prompt LoRA. No hosted Ideogram endpoint is called.
+
+* For generation, describe the scene and place objects in boxes. Composa writes normalized top, left, bottom, right coordinates into the layout caption.
+* For edits, describe the change, identify the source as image 1, and say which details to preserve. The official edit schema has no bbox field. Coordinate mode describes each target in words and percentages relative to the padded crop. Visual mode draws guides and asks the model to remove them. It can leave artifacts. Use a selection for hard spatial limits.
+* Preserve exact lettering in double quotes. Keep explicit color values unchanged.
+
+See the [official prompting guide](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/prompting.md) and [ComfyUI weights](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy).
+
+## Reproducing the live tests
+
+Run QwenIntegrationLiveTests with COMPOSA_QWEN_INTEGRATION_URL set to your local server, COMPOSA_QWEN_INTEGRATION_INPUT pointing to the lighting fixtures and COMPOSA_QWEN_INTEGRATION_OUTPUT pointing to a new folder per model. Set COMPOSA_TEST_ENGINE to the pack id and optionally COMPOSA_TEST_UNET to the installed diffusion filename. Use COMPOSA_QWEN_INTEGRATION_CASES=edit,style,fill,recolor,box,boxes,overlay for the four-model comparison. For Ideogram add generate,layout. For Qwen and Ideogram add indoor-diffuse,outdoor-sun. Use seed 73 and a 768 × 576 canvas as defined in the test. Each run saves the submitted graph, source, output, project and metrics.

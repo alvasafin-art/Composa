@@ -1782,7 +1782,7 @@ public static partial class AiDialogs
         var model = service?.SelectedEngine?.ApiModel ?? "gpt-image-2.5-sunburst";
         var nano=NanoBanana.IsModel(model);
         var qwen=service?.SelectedEngine?.Id==QwenImageWorkflow.EngineId;
-        var sequential=nano || model == PartnerNodes.Seedream || service?.SelectedEngine?.Id == Flux3Workflow.EngineId || qwen || task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground;
+        var sequential=nano || model == PartnerNodes.Seedream || service?.SelectedEngine?.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId || qwen || task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground;
         if(sequential) mode=AiVariantMode.List;
         var qualities = PartnerPricing.Choices(service?.ServerCapabilities, model, nano ? "resolution" : "quality");
         if (qualities.Count == 0) qualities = nano ? ["1K","2K","4K"] : ["low", "medium", "high", "xhigh", "max"];

@@ -13,7 +13,7 @@ public sealed class Settings
 {
     public Dictionary<string, Composa.AI.RegionDelivery> RegionModes { get; set; } = [];
     public Composa.AI.RegionDelivery RegionMode(string engineId) => RegionModes.GetValueOrDefault(engineId,
-        engineId == "flux3-image-klein" ? Composa.AI.RegionDelivery.Coordinates : Composa.AI.RegionDelivery.Overlay);
+        engineId is "flux3-image-klein" or AI.IdeogramWorkflow.EngineId ? Composa.AI.RegionDelivery.Coordinates : Composa.AI.RegionDelivery.Overlay);
 
     public List<string> RecentFiles { get; set; } = [];
     public List<Dialogs.CanvasPreset> RecentCanvasPresets { get; set; } = [];
