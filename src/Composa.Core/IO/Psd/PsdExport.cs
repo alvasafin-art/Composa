@@ -26,7 +26,8 @@ public static partial class PsdExport
         var notes = new List<PsdConversion>();
         if (document.Styles.Count > 0) notes.Add(new("Document", "PSD preserves the current appearance. Shared style links stay in the Composa project."));
         if (document.AlphaChannels.Count > 0) notes.Add(new("Saved selections", "Saved alpha channels stay in the Composa project and are not exported to PSD yet."));
-        if (NeedsAppearance(document)) notes.Add(new("Document", "Adjustments are applied to a merged appearance layer. Source layers are kept in a hidden folder; adjustment settings stay in the Composa project."));
+        if (DepthBackdropCount(document) > 0) notes.Add(new("Depth effects", "Depth effects and their backdrop are exported in a separate raster layer. The affected source layers are kept in a hidden folder."));
+        else if (NeedsAppearance(document)) notes.Add(new("Document", "Adjustments are applied to a merged appearance layer. Source layers are kept in a hidden folder; adjustment settings stay in the Composa project."));
         foreach (var layer in document.AllLayers())
         {
             if (layer.AutoLayout != null) notes.Add(new(layer.Name, "PSD preserves the placed layers. The auto layout rules stay in the Composa project."));
@@ -40,13 +41,24 @@ public static partial class PsdExport
             if (layer.IsAdjustment) { notes.Add(new(layer.Name, "Adjustment settings cannot be represented exactly in Photoshop and are not exported as editable adjustments.")); continue; }
             if ((layer.Text != null || layer.Shape != null) && NativeProblem(layer, document) is { } problem)
                 notes.Add(new(layer.Name, problem == TypeAppearanceNote ? problem : problem + " This layer is saved as pixels; keep a Composa project for editing."));
-            if (layer.SmartObject != null) notes.Add(new(layer.Name, "Smart object content is saved as pixels; its embedded document stays in the Composa project."));
+            if (layer.SmartObject != null && !CanEmbedSmartObject(layer)) notes.Add(new(layer.Name, "Smart object content is saved as pixels; its embedded document stays in the Composa project."));
             if (layer.Effects?.Visible() is { IsEmpty: false }) notes.Add(new(layer.Name, "Layer effects are applied to pixels, together with the enabled mask. Their settings stay in the Composa project."));
             else if (layer.Effects is { IsEmpty: false }) notes.Add(new(layer.Name, "Disabled layer effect settings are not exported. They stay in the Composa project."));
             else if (!HasNativeContent(layer, document) && layer.Pixels is { } pixels && !layer.Transform.IsPureTranslation(pixels.Width, pixels.Height))
                 notes.Add(new(layer.Name, "The transform is applied to pixels; the original pixels and transform stay in the Composa project."));
         }
         return notes;
+    }
+
+    // Depth adjustments read their backdrop. Keep the unaffected layers above the adjustment as PSD layers.
+    private static int DepthBackdropCount(Document document)
+    {
+        if (document.SceneCamera is { HasMotion: true }) return 0;
+        var last = document.Layers.FindLastIndex(layer => layer.IsAdjustment && layer.SceneDepth != null && layer.Visible);
+        if (last < 0 || document.AllLayers().Any(layer => layer.IsAdjustment && layer.Visible &&
+            (layer.SceneDepth == null || !document.Layers.Contains(layer)))) return 0;
+        if (document.Layers.Skip(last + 1).Any(layer => layer.Visible && layer.Clipped)) return 0;
+        return last + 1;
     }
 
     private static bool NeedsAppearance(Document document) => document.SceneCamera is { HasMotion: true } || document.AllLayers().Any(l => l.IsAdjustment);
@@ -68,7 +80,7 @@ public static partial class PsdExport
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private sealed record Record(Layer Layer, SKRectI Bounds, int Section = 0, bool Appearance = false)
+    private sealed record Record(Layer Layer, SKRectI Bounds, int Section = 0, bool Appearance = false, int DepthBackdrop = 0)
     {
         public bool HasEffects => Layer.HasWarp || Layer.Effects?.Visible() is { IsEmpty: false } || Layer.VectorMask != null && Layer.VectorMaskEnabled;
         public bool HasMask => !Layer.HasWarp && Layer.Mask != null && !(HasEffects && Layer.MaskEnabled);
@@ -105,11 +117,13 @@ public static partial class PsdExport
         }
         if (NeedsAppearance(document))
         {
+            var depthBackdrop = DepthBackdropCount(document);
             records.Add(new(Layer.Group("</Layer group>"), SKRectI.Empty, 3));
-            Add(document.Layers);
+            Add(depthBackdrop > 0 ? document.Layers.Take(depthBackdrop) : document.Layers);
             var sources = Layer.Group(SourceFolder); sources.Visible = false;
             records.Add(new(sources, SKRectI.Empty, 2));
-            records.Add(new(Layer.Group(AppearanceLayer), document.Bounds, Appearance: true));
+            records.Add(new(Layer.Group(depthBackdrop > 0 ? "Depth effects" : AppearanceLayer), document.Bounds, Appearance: true, DepthBackdrop: depthBackdrop));
+            if (depthBackdrop > 0) Add(document.Layers.Skip(depthBackdrop));
         }
         else Add(document.Layers);
         var typeSources = document.AllLayers().Where(layer => layer.Text != null && NativeProblem(layer, document) == TypeAppearanceNote)
@@ -135,7 +149,9 @@ public static partial class PsdExport
     }
 
     /// <summary>Writes at the stream's current position, leaving it open. A seekable output is needed to patch lengths.</summary>
-    public static void Write(Document document, Stream stream)
+    public static void Write(Document document, Stream stream) => Write(document, stream, largeDocument: false);
+
+    private static void Write(Document document, Stream stream, bool largeDocument)
     {
         if (!stream.CanWrite || !stream.CanSeek) throw new ArgumentException("Photoshop export needs a writable, seekable stream.", nameof(stream));
         if (!DocumentLimits.FitsSurface(document.Width, document.Height)) throw PsdException.TooLarge();
@@ -143,9 +159,9 @@ public static partial class PsdExport
         var depth = (int)document.WorkingDepth;
         if ((long)document.Width * document.Height * (depth == 16 ? 16 : 4) > DocumentLimits.MaxSurfaceBytes) throw PsdException.TooLarge();
         if (records.Any(r => (long)r.Bounds.Width * r.Bounds.Height * (depth == 16 ? 16 : 4) > DocumentLimits.MaxSurfaceBytes)) throw PsdException.TooLarge();
-        var output = new Output(stream);
+        var output = new Output(stream, largeDocument);
         using var merged = new MergedImage(document);
-        output.Id("8BPS"); output.U16(1); output.Zeros(6); output.U16(4);
+        output.Id("8BPS"); output.U16(largeDocument ? (ushort)2 : (ushort)1); output.Zeros(6); output.U16(4);
         output.I32(document.Height); output.I32(document.Width); output.U16((ushort)depth); output.U16(3); output.U32(0);
         output.Block(() => Resources(output, document));
         var type = new NativeTypeTable(records, document);
@@ -162,18 +178,20 @@ public static partial class PsdExport
                     var bitmap = id == -2 ? prepared.Mask : prepared.Image;
                     if (bitmap == null) output.U16(0);
                     else WritePlanes(output, bitmap, [id], depth: depth);
-                    output.Patch(position, output.Position - start);
+                    if (largeDocument) output.Patch64(position, output.Position - start);
+                    else output.Patch(position, output.Position - start);
                 }
             }
         }
         output.Block(() =>
         {
-            if (depth == 16) output.U32(0); // High-depth records live in the Lr16 additional-info block.
-            else output.Block(LayerInfo, even: true);
+            if (depth == 16) output.Length(0); // High-depth records live in the Lr16 additional-info block.
+            else output.Block(LayerInfo, even: true, wide: largeDocument);
             output.U32(0); // global layer mask
             if (depth == 16) output.Additional("Lr16", LayerInfo);
             type.Write(output);
-        });
+            WriteEmbeddedSmartObjects(output, records);
+        }, wide: largeDocument);
         WritePlanes(output, merged.Image, [0, 1, 2, -1], matte: true, depth: depth);
         output.CheckSize();
     }
@@ -218,7 +236,7 @@ public static partial class PsdExport
         output.U16((ushort)(ids.Length + (record.HasMask ? 1 : 0)));
         foreach (var id in ids.Concat(record.HasMask ? new short[] { -2 } : []))
         {
-            output.U16(unchecked((ushort)id)); record.Channels.Add((id, output.Position)); output.U32(0);
+            output.U16(unchecked((ushort)id)); record.Channels.Add((id, output.Position)); output.Length(0);
         }
         var blend = PsdImport.BlendKey(layer.Blend);
         // Photoshop keeps the folder blend in lsct. The merged appearance is a pixel record.
@@ -256,6 +274,7 @@ public static partial class PsdExport
             output.U8((byte)name.Length); output.Bytes(name); output.Zeros((4 - (name.Length + 1) % 4) % 4);
             output.Additional("luni", () => output.Unicode(layer.Name));
             if (record.Section == 0 && !record.Appearance && HasNativeContent(layer, document)) WriteNative(output, layer, document, type.Index(layer));
+            if (record.Section == 0 && !record.Appearance && CanEmbedSmartObject(layer)) WriteSmartObjectPlacement(output, layer);
             if (record.Section != 0) output.Additional("lsct", () =>
             {
                 output.U32((uint)record.Section);
@@ -284,7 +303,14 @@ public static partial class PsdExport
         var result = new Prepared();
         try
         {
-            if (record.Appearance) { result.Image = merged.Image; return result; }
+            if (record.Appearance)
+            {
+                result.Image = record.DepthBackdrop > 0
+                    ? DocumentRenderer.RenderLayers(document, document.Layers.Take(record.DepthBackdrop), record.Bounds)
+                    : merged.Image;
+                result.OwnImage = record.DepthBackdrop > 0;
+                return result;
+            }
             if (record.HasMask && layer.MaskTransform != null)
             {
                 var bounds = record.MaskBounds;
@@ -353,10 +379,10 @@ public static partial class PsdExport
     {
         output.U16(1);
         var counts = output.Position;
-        output.Zeros(checked(ids.Length * bitmap.Height * 2));
+        output.Zeros(checked(ids.Length * bitmap.Height * (output.LargeDocument ? 4 : 2)));
         var row = new byte[bitmap.Width * (depth / 8)];
         var packed = new byte[row.Length + (row.Length + 127) / 128 + 1];
-        var rowCounts = new ushort[ids.Length * bitmap.Height];
+        var rowCounts = new int[ids.Length * bitmap.Height];
         var index = 0;
         var color = bitmap.ColorType == SKColorType.Alpha8 ? default : new PixelBuffer(bitmap);
         foreach (var id in ids)
@@ -384,7 +410,7 @@ public static partial class PsdExport
             }
             var length = PackBits(row, packed);
             output.Bytes(packed.AsSpan(0, length));
-            rowCounts[index] = checked((ushort)length);
+            rowCounts[index] = length;
             output.CheckSize();
         }
         output.RowCounts(counts, rowCounts);
@@ -409,9 +435,17 @@ public static partial class PsdExport
         return p;
     }
 
-    private sealed class Output(Stream stream)
+    private sealed class Output(Stream stream, bool largeDocument)
     {
         public long Position => stream.Position;
+        public Stream Stream => stream;
+        public bool LargeDocument => largeDocument;
+        public void Length(uint value) { if (largeDocument) U64(value); else U32(value); }
+        public void U64(ulong value) { Span<byte> b = stackalloc byte[8]; BinaryPrimitives.WriteUInt64BigEndian(b, value); Bytes(b); }
+        public void Patch64(long position, long value)
+        {
+            var end = Position; stream.Position = position; U64(checked((ulong)value)); stream.Position = end;
+        }
         public void Bytes(ReadOnlySpan<byte> value) => stream.Write(value);
         public void U8(byte value) => stream.WriteByte(value);
         public void U16(ushort value) { Span<byte> b = stackalloc byte[2]; BinaryPrimitives.WriteUInt16BigEndian(b, value); Bytes(b); }
@@ -434,19 +468,25 @@ public static partial class PsdExport
             if (shortForm) U16(checked((ushort)value)); else U32(checked((uint)value));
             stream.Position = end;
         }
-        public void RowCounts(long position, ushort[] values)
+        public void RowCounts(long position, int[] values)
         {
             var end = Position; stream.Position = position;
-            foreach (var value in values) U16(value);
+            foreach (var value in values)
+                if (largeDocument) U32((uint)value); else U16(checked((ushort)value));
             stream.Position = end;
         }
-        public void Block(Action body, bool even = false)
+        public void Block(Action body, bool even = false, bool wide = false)
         {
-            var start = Position; U32(0); body();
-            if (even && (Position - start - 4) % 2 != 0) U8(0);
-            CheckSize(); Patch(start, Position - start - 4);
+            var start = Position;
+            if (wide) U64(0); else U32(0);
+            var payload = Position;
+            body();
+            if (even && (Position - payload) % 2 != 0) U8(0);
+            CheckSize();
+            if (wide) Patch64(start, Position - payload);
+            else Patch(start, Position - payload);
         }
         public void Resource(ushort id, Action body) { Id("8BIM"); U16(id); U16(0); var start = Position; Block(body); if ((Position - start - 4) % 2 != 0) U8(0); }
-        public void Additional(string key, Action body) { Id("8BIM"); Id(key); Block(body, even: true); }
+        public void Additional(string key, Action body) { Id("8BIM"); Id(key); Block(body, even: true, wide: largeDocument && key is ("Lr16" or "lnk2")); }
     }
 }

@@ -252,12 +252,21 @@ public sealed class PsdImport
         {
             // Horizontal type keeps its wording, font, size, color, alignment, tracking and leading, so it can be retyped.
             var available = remaining + (long)(record.Image?.ByteCount ?? 0) / 4;
-            if (PsdText.Parse(extra, textFrames) is { } source && PsdText.Place(source, name, ref available, record) is { } text)
+            if (PsdText.Parse(extra, textFrames) is { } source)
             {
-                remaining = available;
-                record.Image?.Dispose();
-                foreach (var note in source.Notes) Note(note);
-                return text;
+                if (source.Notes.Contains(PsdText.WarpNote) && record.Image is { } warpPreview &&
+                    !Pixels.ContentBounds(warpPreview).IsEmpty)
+                {
+                    Note("The Photoshop text warp is preserved in the compatibility pixels. The warped text cannot be edited here.");
+                    return Layer.Raster(name, warpPreview, record.Left, record.Top);
+                }
+                if (PsdText.Place(source, name, ref available, record) is { } text)
+                {
+                    remaining = available;
+                    record.Image?.Dispose();
+                    foreach (var note in source.Notes) Note(note);
+                    return text;
+                }
             }
             Note(PsdText.RasterizedNote);
         }

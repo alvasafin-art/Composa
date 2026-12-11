@@ -32,7 +32,12 @@ public sealed class ClipboardLayers(IReadOnlyList<Layer> layers, EditorSession s
 public sealed partial class EditorSession
 {
     /// <summary>Pixels copied inside the app, shared by every open project.</summary>
-    public static ClipboardImage? Clipboard { get; set; }
+    private static ClipboardImage? clipboard;
+    public static ClipboardImage? Clipboard
+    {
+        get => clipboard;
+        set { clipboard = value; CopiedLayers = null; }
+    }
     /// <summary>Layers copied whole (Copy with nothing selected), shared by every open project. Set alongside <see cref="Clipboard"/> and cleared by a pixel copy.</summary>
     public static ClipboardLayers? CopiedLayers { get; set; }
 
@@ -925,26 +930,28 @@ public sealed partial class EditorSession
     {
         if (EditingAlphaChannel is { } alpha)
         {
-            using var grayscale = MaskToColor(document.AlphaChannels[alpha]); Clipboard = Grab(grayscale, document.Bounds); CopiedLayers = null; return Clipboard != null;
+            using var grayscale = MaskToColor(document.AlphaChannels[alpha]); Clipboard = Grab(grayscale, document.Bounds); return Clipboard != null;
         }
         if (IsEditingComponent && ActiveLayer is { } componentLayer)
         {
             using var sampled = ComponentLayerSample(componentLayer);
             using var grayscale = Pixels.IsSingleChannel(EditingRgbChannels) ? Pixels.ExtractChannel(sampled, EditingRgbChannels) : Pixels.Clone(sampled);
             if (!Pixels.IsSingleChannel(EditingRgbChannels)) HideChannelComponents(grayscale, EditingRgbChannels);
-            Clipboard = Grab(grayscale, document.Bounds); CopiedLayers = null; return Clipboard != null;
+            Clipboard = Grab(grayscale, document.Bounds); return Clipboard != null;
         }
-        CopiedLayers = CanCopyLayers
+        var copied = CanCopyLayers
             ? new ClipboardLayers(SelectedRoots().Select(l => l.Clone()).ToList(), this, document.Width, document.Height)
             : null;
         if (ActiveLayer is not { Pixels: not null } layer || GrabLayer(layer) is not { } image)
         {
             // A folder or an adjustment layer has no pixels of its own; other apps get its rendering when it has one.
-            if (CopiedLayers == null) return false;
+            if (copied == null) { CopiedLayers = null; return false; }
             Clipboard = ActiveLayer is { IsGroup: true } group && GrabLayer(group) is { } rendered ? rendered : null;
+            CopiedLayers = copied;
             return true;
         }
         Clipboard = image;
+        CopiedLayers = copied;
         return true;
     }
 
@@ -957,7 +964,6 @@ public sealed partial class EditorSession
         else using (rendered) image = Grab(rendered, document.Bounds, recoverForeground: true);
         if (image == null) return false;
         Clipboard = image;
-        CopiedLayers = null;
         return true;
     }
 

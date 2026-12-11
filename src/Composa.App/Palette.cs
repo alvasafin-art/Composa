@@ -32,9 +32,9 @@ public static class Palette
     internal static readonly SolidColorBrush SettingsConnectionError = Brush("#E87575", "#AE3535");
     internal static readonly SolidColorBrush SettingsLink = Brush("#82BCF7", "#245D92", "#B8C7D8");
     internal static readonly SolidColorBrush SettingsSelection = Brush("#303237", "#D9DBDE", "#18191B");
-    internal static readonly SolidColorBrush SettingsWarning = Brush("#332E25", "#FFF4DF");
+    internal static readonly SolidColorBrush SettingsWarning = Brush("#452C38", "#FCE4EB");
     internal static readonly SolidColorBrush SettingsWarningLine = Brush("#594B35", "#D9BA80");
-    internal static readonly SolidColorBrush SettingsWarningText = Brush("#E7BB73", "#775116");
+    internal static readonly SolidColorBrush SettingsWarningText = Brush("#FFAAB8", "#A01839");
     internal static readonly SolidColorBrush SettingsSuccess = Brush("#263B32", "#D6EDE0");
     internal static readonly SolidColorBrush SettingsSuccessText = Brush("#83CFA2", "#346C48");
     public static readonly SolidColorBrush Panel = Brush("#292B2F", "#F4F4F4");

@@ -138,17 +138,12 @@ internal static class PsdText
         static float Error(SKRect a, SKRect b) => Math.Max(Math.Max(Math.Abs(a.Left - b.Left), Math.Abs(a.Right - b.Right)),
             Math.Max(Math.Abs(a.Top - b.Top), Math.Abs(a.Bottom - b.Bottom)));
         // Some writers put the layout box here. The rendered Photoshop channel must confirm this
-        // is the glyph box before we use it to reconcile differences between the two text engines.
+        // is the glyph box before reporting a layout difference. Keep the saved type transform:
+        // fitting to two independent ink dimensions distorts glyphs and affects later edits.
         if (!(Error(saved, reference) <= 2)) return;
         if (Error(layer.Matrix.MapRect(ink), reference) < 2) return;
 
-        var sx = expected.Width / ink.Width;
-        var sy = expected.Height / ink.Height;
-        if (!(sx is >= .25f and <= 4 && sy is >= .25f and <= 4)) { source.Notes.Add(LayoutNote); return; }
-        var fit = new SKMatrix(sx, 0, expected.Left - ink.Left * sx, 0, sy, expected.Top - ink.Top * sy, 0, 0, 1);
-        var mapped = SKMatrix.Concat(matrix, fit);
-        if (!mapped.TryInvert(out _)) return;
-        layer.Transform = PsdGeometry.Place(mapped, pixels.Width, pixels.Height);
+        source.Notes.Add(LayoutNote);
     }
 
     /// <summary>Puts the image so that <paramref name="imageAnchor"/> maps onto <paramref name="documentAnchor"/> under the flip (about the center) and the clockwise rotation (about the center) the layer transform applies.</summary>
@@ -177,7 +172,7 @@ internal static class PsdText
             var scaleY = Math.Abs(localY);
             if (scaleY <= 1e-6) return null;
             var largest = Math.Max(scaleX, scaleY);
-            if (Math.Abs(localX) > 0.02 * largest || Math.Abs(scaleX - scaleY) > 0.02 * largest) return null;
+            if (Math.Abs(localX) > 1e-6 * largest || Math.Abs(scaleX - scaleY) > 1e-6 * largest) return null;
             var flip = localY < 0;
             var sign = flip ? -1.0 : 1.0;
             return new Placement(scaleX, Math.Atan2(sin, cos) * 180 / Math.PI, flip, cos * scaleX, -sin * scaleX * sign, sin * scaleX, cos * scaleX * sign, tx, ty);

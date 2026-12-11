@@ -123,6 +123,34 @@ public class PsdExportTests
     }
 
     [Fact]
+    public void Depth_export_keeps_unaffected_top_layers_and_renders_the_affected_backdrop()
+    {
+        var editor = Composa.Editing.EditorSession.NewCanvas(24, 16, SKColors.Orange);
+        var draft = new Composa.Editing.SceneDepthDraft(editor, SceneDepthKind.Fog);
+        var map = new Composa.Vision.MoGeMap(2, 2, 4, [1, 2, 3, 4], new float[12]);
+        Assert.True(draft.Adopt(draft.CaptureInput(), map));
+        editor.ApplySceneDepth(draft);
+        var document = editor.Document;
+        document.Layers.Add(Layer.Raster("Top", Solid(8, 8, SKColors.Red), 6, 2));
+        var exported = Write(document);
+        if (Environment.GetEnvironmentVariable("COMPOSA_PSD_FIXTURE_DIRECTORY") is { } folder)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(Path.Combine(folder, "depth-effect.psd"), exported);
+        }
+        var imported = PsdImport.Load(exported);
+        try
+        {
+            Assert.Equal(3, imported.Layers.Count);
+            Assert.False(imported.Layers[0].Visible);
+            Assert.Equal("Depth effects", imported.Layers[1].Name);
+            Assert.Equal("Top", imported.Layers[2].Name);
+            SamePicture(document, imported.ToDocument(), tolerance: 1);
+        }
+        finally { imported.Discard(); }
+    }
+
+    [Fact]
     public void Adjustment_export_has_an_exact_appearance_and_hidden_separate_sources()
     {
         var document = new Document(24, 16);

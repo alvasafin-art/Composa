@@ -735,7 +735,7 @@ public sealed partial class MainWindow
 
     private static readonly FilePickerFileType ProjectType = new("Composa project") { Patterns = ["*" + ProjectFile.Extension] };
     private static readonly FilePickerFileType PhotoshopType = new("Photoshop document") { Patterns = ["*.psd"] };
-    private static readonly string[] ImageExtensions = [.. ImageFiles.ImportExtensions, .. RawImporter.Extensions];
+    private static readonly string[] ImageExtensions = [.. ImageFiles.ImportExtensions, .. RawImporter.Extensions, ".pdf"];
     private static readonly FilePickerFileType ImageType = new("Images") { Patterns = ImageExtensions.Select(e => "*" + e).ToArray() };
     private static readonly FilePickerFileType RawType = new("Camera RAW") { Patterns = RawImporter.Extensions.Select(e => "*" + e).ToArray() };
     private static readonly FilePickerFileType AnyOpenable = new("Projects and images") { Patterns = ImageExtensions.Select(e => "*" + e).Append("*" + ProjectFile.Extension).ToArray() };
@@ -817,6 +817,8 @@ public sealed partial class MainWindow
     private async Task<EditorSession?> LoadDocument(string path, bool photoshopTransfer)
     {
         EditorSession opened;
+        if (PdfImporter.IsPdf(path)) return await OpenPdf(path);
+
         if (PsdImport.IsPsd(path))
         {
             // Photoshop files open as unsaved documents; what had to be converted is shown before anything is applied.
@@ -839,10 +841,26 @@ public sealed partial class MainWindow
             CanvasPerformanceTrace.StageCompleted("CMPS UI publication", publicationStarted);
 #endif
         }
+        else if (SvgImporter.IsSvg(path))
+        {
+            var (contents, fallback) = await Busy(() => Task.Run(() => ReadSvgObject(path, DocumentLimits.DocumentPixelBudget)));
+            var name = Path.GetFileNameWithoutExtension(path);
+            var document = new Document(contents.Width, contents.Height);
+            try
+            {
+                var source = SmartObjectSource.Create(contents);
+                var layer = Layer.Raster(name, source.Preview);
+                layer.SmartObject = source;
+                document.Layers.Add(layer);
+                document.SetActive(layer.Id);
+            }
+            catch { DiscardPdfPage(contents); throw; }
+            AddSession(opened = new EditorSession(document) { SuggestedName = name });
+            if (fallback) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
+        }
         else
         {
             var pixels = RawImporter.IsRaw(path) ? await DevelopRaw(path)
-                : SvgImporter.IsSvg(path) ? await Busy(() => Task.Run(() => SvgImporter.Render(path))) // At the size the file declares.
                 : await Task.Run(() => ImageFiles.Load(path, preserveProfile: true));
             if (pixels == null) return null;
             var resolution = await Task.Run(() => ImageResolution.Read(path));
@@ -906,6 +924,12 @@ public sealed partial class MainWindow
         }
     }
 
+    private static (Document Contents, bool Fallback) ReadSvgObject(string path, long budget)
+    {
+        var document = SvgImporter.LoadSmartObject(path, out var fallback, budget);
+        return (document, fallback);
+    }
+
     private async Task PlaceImages()
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = Locale.T("Place Images as Layers"), AllowMultiple = true, FileTypeFilter = [ImageType] });
@@ -928,7 +952,11 @@ public sealed partial class MainWindow
                     await PlaceSceneModelPath(path);
                     continue;
                 }
-                if (PsdImport.IsPsd(path))
+                if (PdfImporter.IsPdf(path))
+                {
+                    if (!await PlacePdf(path, target, at)) continue;
+                }
+                else if (PsdImport.IsPsd(path))
                 {
                     // Into an existing document, a Photoshop file's layers arrive inside a folder named after it.
                     // The file's layers join what the document already holds, so they get what is left of its budget.
@@ -944,12 +972,13 @@ public sealed partial class MainWindow
                 }
                 else if (SvgImporter.IsSvg(path))
                 {
-                    // Fitted to the canvas as it is drawn, so a small icon comes in sharp rather than enlarged from a few pixels.
-                    var canvas = new SKSizeI(target.Document.Width, target.Document.Height);
                     var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
-                    var fitted = await Busy(() => Task.Run(() => SvgImporter.Render(path, canvas, budget)));
-                    if (target != session) { fitted.Dispose(); continue; }
-                    session.AddImageLayer(name, fitted, at);
+                    var revision = target.Revision;
+                    var (contents, fallback) = await Busy(() => Task.Run(() => ReadSvgObject(path, budget)));
+                    if (target != session || target.Revision != revision) { DiscardPdfPage(contents); continue; }
+                    try { target.PlaceSmartObject(contents, name, center: at, enlargeToFit: !fallback); }
+                    catch { DiscardPdfPage(contents); throw; }
+                    if (fallback) await Prompts.Alert(this, "Import SVG", "This SVG uses features that cannot be converted into editable shapes. Its appearance was placed as a smart object.");
                 }
                 else
                 {
@@ -1280,9 +1309,9 @@ public sealed partial class MainWindow
     private Task PublishClipboard()
     {
         copyToken = Guid.NewGuid().ToString("N");
-        return clipboardPublication = PublishAfter(clipboardPublication, copyToken, EditorSession.Clipboard);
+        return clipboardPublication = PublishAfter(clipboardPublication, copyToken, EditorSession.Clipboard, EditorSession.CopiedLayers);
 
-        async Task PublishAfter(Task previous, string token, ClipboardImage? image)
+        async Task PublishAfter(Task previous, string token, ClipboardImage? image, ClipboardLayers? layers)
         {
             await previous;
             if (Clipboard is not { } clipboard) return;
@@ -1296,6 +1325,7 @@ public sealed partial class MainWindow
                     item.SetBitmap(new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Premul, bgra.GetPixels(),
                         new Avalonia.PixelSize(bgra.Width, bgra.Height), new Avalonia.Vector(96, 96), bgra.RowBytes));
                 }
+                AddArtworkFormats(item, image, layers);
                 var data = new DataTransfer();
                 data.Add(item);
                 await clipboard.SetDataAsync(data);
@@ -1310,6 +1340,23 @@ public sealed partial class MainWindow
     {
         if (session is not { } target) return;
         var token = copyToken;
+        var revision = target.Revision;
+        if (kind == PasteKind.Normal && !target.IsEditingAlphaChannel && !target.IsEditingComponent && !target.IsEditingMask)
+        {
+            var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
+            if (await ExternalClipboardArtwork(budget) is { } artwork)
+            {
+                if (session != target || target.Revision != revision || token != copyToken || canvas.IsDragging || target.IsInteracting)
+                {
+                    DiscardPdfPage(artwork);
+                    return;
+                }
+                try { target.PlaceSmartObject(artwork, "Pasted Artwork", fit: false); }
+                catch (Exception error) { DiscardPdfPage(artwork); ShowProblem(error.Message); return; }
+                SelectTool(Tool.Move);
+                return;
+            }
+        }
         ClipboardImage? external = null;
         try
         {
@@ -1352,6 +1399,12 @@ public sealed partial class MainWindow
             if (data == null) return null;
             // Some backends expose our copy through the system formats but cannot identify its in-process owner.
             if (copyToken is { } token && await data.TryGetValueAsync(CopyTokenFormat) == token) return null;
+            if (OperatingSystem.IsWindows() && await data.TryGetValueAsync(PngClipboardFormat) is
+                { Length: > 0 and <= MaxClipboardArtworkBytes } bytes)
+            {
+                try { using var png = new MemoryStream(bytes, writable: false); return new Bitmap(png); }
+                catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException) { }
+            }
             return await data.TryGetValueAsync(DataFormat.Bitmap);
         }
         catch { return null; } // The in-app clipboard still works when the desktop's does not.

@@ -891,6 +891,10 @@ public static partial class DocumentRenderer
                 // While a stroke is in progress the effects are those of the pixels at its start; the wet paint goes over them.
                 if (built.Patch == null && Pixels.IsLive(layer.Pixels) && layer.RenderMask() == null) DrawBitmap(target, layer.Pixels, paint, options);
             }
+            else if (layer.SmartObject is { CanDrawVectors: true } source && layer.FilterSource == null && !layer.HasWarp
+                && layer.Pixels.Width == source.Width && layer.Pixels.Height == source.Height
+                && !layer.Transform.IsPureTranslation(source.Width, source.Height))
+                source.DrawVectors(target, paint);
             else if (!layer.DrawSmartFilterPixels(target, paint)) DrawBitmap(target, layer.Pixels, paint, options);
         }
         var pixels = layer.Pixels;

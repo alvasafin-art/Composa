@@ -359,7 +359,7 @@ public class PsdNativeTests
     }
 
     [Fact]
-    public void Photoshop_glyph_bounds_confirmed_by_the_preview_recover_type_placement()
+    public void Photoshop_glyph_preview_does_not_stretch_editable_type()
     {
         var writer = new PsdWriter { Width = 200, Height = 140 };
         using var preview = Pixels.NewColor(48, 23);
@@ -372,11 +372,11 @@ public class PsdNativeTests
         var layer = Assert.Single(doc.Layers);
         Assert.Equal("Pixels", layer.Text!.Text);
         Assert.Equal(22, layer.Text.Size);
-        var ink = layer.Matrix.MapRect(Pixels.ContentBounds(layer.Pixels!));
-        Assert.InRange(ink.Left, 52.99, 53.01);
-        Assert.InRange(ink.Top, 74.99, 75.01);
-        Assert.InRange(ink.Right, 100.99, 101.01);
-        Assert.InRange(ink.Bottom, 97.99, 98.01);
+        var shape = Pixels.ContentBounds(layer.Pixels!);
+        var ink = layer.Matrix.MapRect(shape);
+        Assert.Equal(shape.Width, ink.Width, 2);
+        Assert.Equal(shape.Height, ink.Height, 2);
+        Assert.Contains(imported.Conversions, conversion => conversion.Message == PsdText.LayoutNote);
         var session = new EditorSession(doc);
         session.SelectLayer(layer.Id);
         session.ChangeTextStyle(style => style with { Text = "Edited" });

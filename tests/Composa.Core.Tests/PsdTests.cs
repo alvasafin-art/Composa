@@ -251,10 +251,9 @@ public class PsdTests
             AssertColor(SKColors.Black, layer.Pixels!.GetPixel(0, 0));
             Assert.Contains(import.Conversions, c => c.Message.Contains("retyped"));
         }
-        var noted = LoadText(new PsdWriter.TypeTool { Warp = true, FauxBold = true, Justification = 3, SecondSize = 40, Font = "NoSuchFace-Regular" });
+        var noted = LoadText(new PsdWriter.TypeTool { FauxBold = true, Justification = 3, SecondSize = 40, Font = "NoSuchFace-Regular" });
         Assert.NotNull(Assert.Single(noted.Layers).Text);
         var messages = noted.Conversions.Select(c => c.Message).ToList();
-        Assert.Contains(PsdText.WarpNote, messages);
         Assert.True(noted.Layers[0].Text!.Bold);
         Assert.DoesNotContain(PsdText.JustifyNote, messages);
         Assert.Contains(messages, m => m.Contains("first style"));
@@ -265,6 +264,25 @@ public class PsdTests
         Assert.Equal(("Plain", 12d), (bare.Layers[0].Text!.Text, bare.Layers[0].Text!.Size));
     }
 
+    [Fact]
+    public void Warped_text_keeps_the_pixels_saved_by_photoshop_when_available()
+    {
+        var writer = new PsdWriter { Width = 100, Height = 80 };
+        using var pixels = Solid(24, 12, SKColors.Red);
+        var warped = new PsdWriter.TypeTool { Text = "Warped", Warp = true };
+        writer.Layers.Add(new PsdWriterLayer { Name = "Warped", Image = pixels, Left = 5, Top = 7 }
+            .With("TySh", warped.Build()));
+        var imported = Load(writer);
+        try
+        {
+            var layer = Assert.Single(imported.Layers);
+            Assert.Null(layer.Text);
+            Assert.Equal((5d, 7d, 24d, 12d), (layer.Transform.X, layer.Transform.Y, layer.Transform.Width, layer.Transform.Height));
+            Assert.Equal(SKColors.Red, layer.Pixels!.GetPixel(4, 1));
+            Assert.Contains(imported.Conversions, conversion => conversion.Message.Contains("warp"));
+        }
+        finally { imported.Discard(); }
+    }
     [Fact]
     public void Scaled_rotated_and_boxed_photoshop_text_keeps_its_placement()
     {

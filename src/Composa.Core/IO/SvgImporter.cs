@@ -8,9 +8,26 @@ namespace Composa.IO;
 /// has no SVG parser of its own, so this is the same road HEIC and TIFF take. What comes in is an ordinary image
 /// layer: it does not stay vector.
 /// </summary>
-public static class SvgImporter
+public static partial class SvgImporter
 {
     public static readonly string[] Extensions = [".svg"];
+
+    public static Document LoadSmartObject(string path, out bool rasterFallback, long budget)
+    {
+        using (var stream = File.OpenRead(path))
+            if (ReadVectors(stream, budget) is { } vector)
+            {
+                rasterFallback = false;
+                return vector;
+            }
+        rasterFallback = true;
+        var pixels = Render(path, remainingPixels: budget / 2);
+        var document = new Document(pixels.Width, pixels.Height);
+        var layer = Layer.Raster(Path.GetFileNameWithoutExtension(path), pixels);
+        document.Layers.Add(layer);
+        document.SetActive(layer.Id);
+        return document;
+    }
 
     public static bool IsSvg(string path) => Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 

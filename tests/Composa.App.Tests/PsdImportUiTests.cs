@@ -1,8 +1,13 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Composa.App.Dialogs;
 using Composa.Core.Tests;
 using Composa.Rendering;
 using SkiaSharp;
@@ -78,11 +83,104 @@ public class PsdImportUiTests
         finally { TempFiles.Delete(path); }
     }
 
+    [AvaloniaFact]
+    public async Task Opening_pdf_asks_for_page_and_import_mode_before_opening_the_chosen_page()
+    {
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        window.Show();
+        var path = Path.Combine(Path.GetTempPath(), $"composa-pdf-{Guid.NewGuid():N}.pdf");
+        using (var pdf = SKDocument.CreatePdf(path))
+        {
+            pdf.BeginPage(60, 45);
+            pdf.EndPage();
+            pdf.BeginPage(42, 30);
+            pdf.EndPage();
+            pdf.Close();
+        }
+        try
+        {
+            var open = window.OpenPath(path);
+            await Pump(() => window.OwnedWindows.Count > 0);
+            var dialog = Assert.Single(window.OwnedWindows);
+            Assert.Equal("Import PDF", dialog.Title);
+            Assert.Null(window.Session);
+            var pages = Assert.Single(dialog.GetVisualDescendants().OfType<ListBox>());
+            Assert.Equal(2, pages.ItemCount);
+            pages.SelectedIndex = 1;
+            var mode = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>());
+            Assert.Equal(2, mode.ItemCount);
+            mode.SelectedIndex = 0;
+            dialog.Close(true);
+            await Pump(() => open.IsCompleted);
+            var session = Assert.IsType<Composa.Editing.EditorSession>(await open);
+            Assert.Equal((84, 60), (session.Document.Width, session.Document.Height));
+        }
+        finally { TempFiles.Delete(path); }
+    }
+
+    [AvaloniaFact]
+    public async Task All_pdf_pages_import_while_arrows_move_only_the_preview_selection()
+    {
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        window.Show();
+        var path = Path.Combine(Path.GetTempPath(), $"composa-pdf-{Guid.NewGuid():N}.pdf");
+        using (var pdf = SKDocument.CreatePdf(path))
+        {
+            foreach (var width in new[] { 60, 42, 90 })
+            {
+                pdf.BeginPage(width, 45);
+                pdf.EndPage();
+            }
+            pdf.Close();
+        }
+        try
+        {
+            var opening = PdfImportDialog.Show(window, path, 3);
+            await Pump(() => window.OwnedWindows.Count > 0);
+            var dialog = Assert.Single(window.OwnedWindows);
+            var pages = Assert.Single(dialog.GetVisualDescendants().OfType<ListBox>());
+            var allPages = Assert.Single(dialog.GetVisualDescendants().OfType<ToggleButton>(), item => item.Name == "PdfAllPages");
+            var resolution = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(), item => item.Name == "PdfOutputResolution");
+            await Pump(() => resolution.Text?.StartsWith("120 × 90", StringComparison.Ordinal) == true);
+            var center = allPages.TranslatePoint(new Rect(allPages.Bounds.Size).Center, dialog)!.Value;
+            void ToggleAll()
+            {
+                dialog.MouseDown(center, MouseButton.Left);
+                dialog.MouseUp(center, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+            }
+            pages.SelectedItems!.Add(1);
+            await Pump(() => resolution.Text?.StartsWith("84 × 90", StringComparison.Ordinal) == true);
+            ToggleAll();
+            Assert.True(allPages.IsChecked);
+            Assert.Equal(1, Assert.Single(pages.SelectedItems));
+            Assert.True(allPages.Focus());
+            dialog.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+            await Pump(() => resolution.Text?.StartsWith("180 × 90", StringComparison.Ordinal) == true);
+            Assert.StartsWith("180 × 90", resolution.Text);
+            Assert.Equal(2, Assert.Single(pages.SelectedItems));
+
+            ToggleAll();
+            Assert.False(allPages.IsChecked);
+            Assert.Equal(2, Assert.Single(pages.SelectedItems));
+            ToggleAll();
+            Assert.True(allPages.IsChecked);
+            dialog.Close(true);
+            var options = Assert.IsType<PdfImportOptions>(await opening);
+            Assert.Equal([0, 1, 2], options.Pages);
+        }
+        finally
+        {
+            foreach (var dialog in window.OwnedWindows.ToArray()) dialog.Close(false);
+            window.Close();
+            TempFiles.Delete(path);
+        }
+    }
+
     /// <summary>Opened, an SVG becomes a document at the size it declares; placed, it is drawn to fit the canvas.</summary>
     [AvaloniaFact]
     public async Task An_svg_opens_at_its_declared_size_and_is_placed_fitted_to_the_canvas()
     {
-        if (!Composa.IO.ImageMagick.IsAvailable) return; // SVG goes through ImageMagick, like HEIC and TIFF.
         var window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
         var path = Path.Combine(Path.GetTempPath(), "composa-" + Guid.NewGuid().ToString("N") + ".svg");
@@ -101,15 +199,16 @@ public class PsdImportUiTests
             Assert.Equal(2, session.Document.Layers.Count);
             Assert.Equal((100d, 50d), (placed.Transform.Width, placed.Transform.Height));
             Assert.Equal((100, 50), (placed.Pixels!.Width, placed.Pixels.Height));
-            Assert.Equal("Add Image", session.History.UndoName);
+            Assert.Equal("Place Embedded Smart Object", session.History.UndoName);
+            Assert.NotNull(Assert.Single(placed.SmartObject!.OpenDocument().Layers).Shape);
 
-            // On a larger canvas the placed copy is drawn at the fitted size, not enlarged from 100 x 50 pixels.
+            // On a larger canvas the placed copy is rendered from editable paths at the fitted size.
             var large = Composa.Editing.EditorSession.NewCanvas(800, 600, SKColors.White);
             window.AddSession(large);
             placing = window.PlacePaths([path], new SKPoint(400, 300));
             await Pump(() => placing.IsCompleted);
             var fitted = large.ActiveLayer!;
-            Assert.Equal((800, 400), (fitted.Pixels!.Width, fitted.Pixels.Height));
+            Assert.Equal((100, 50), (fitted.Pixels!.Width, fitted.Pixels.Height));
             Assert.Equal((0d, 100d, 800d, 400d), (fitted.Transform.X, fitted.Transform.Y, fitted.Transform.Width, fitted.Transform.Height));
         }
         finally { TempFiles.Delete(path); }
