@@ -36,7 +36,7 @@ internal static class PsdReader
     private static bool Wanted(short id) => id is -1 or 0 or 1 or 2 or -2;
 
     /// <summary>The additional-info keys whose length is 8 bytes in a PSB even under an <c>8BIM</c> signature.</summary>
-    private static readonly HashSet<string> LargeKeys = ["LMsk", "Lr16", "Lr32", "Layr", "Mt16", "Mt32", "Mtrn", "Alph", "FMsk", "lnk2", "FEid", "FXid", "PxSD"];
+    private static readonly HashSet<string> LargeKeys = ["LMsk", "Lr16", "Lr32", "Layr", "Mt16", "Mt32", "Mtrn", "Alph", "FMsk", "lnk2", "lnkE", "FEid", "FXid", "PxSD"];
 
     /// <summary>A length field that is 4 bytes in a PSD and 8 in a PSB, refused when it would not fit an offset.</summary>
     private static long Length(ref PsdCursor cursor, bool largeDocument)
@@ -146,7 +146,7 @@ internal static class PsdReader
                     layerCount = countCursor.I16();
                     if (!mergedOnly) ReadLayers(ref cursor, file, pixelBudget);
                 }
-                else if (!mergedOnly && (key is "lnkD" or "lnk2" or "lnk3" || key == "Txt2" && length <= 8_000_000))
+                else if (!mergedOnly && (key is "lnkD" or "lnk2" or "lnk3" or "lnkE" || key == "Txt2" && length <= 8_000_000))
                     file.Extra[key] = cursor.Bytes(length).ToArray();
                 if (key == (depth == 16 ? "Mt16" : "Mtrn")) mergedTransparencyTag = true;
                 if (cursor.Offset > blockEnd) throw PsdException.Truncated();

@@ -10,7 +10,7 @@ internal static class PsdSmartObjects
     {
         var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var extras in new[] { file.Extra }.Concat(file.Layers.Select(l => l.Extra)))
-        foreach (var key in new[] { "lnkD", "lnk2", "lnk3" })
+        foreach (var key in new[] { "lnkD", "lnk2", "lnk3", "lnkE" })
         {
             if (!extras.TryGetValue(key, out var data)) continue;
             try
@@ -22,15 +22,23 @@ internal static class PsdSmartObjects
                     if (size > int.MaxValue) break;
                     var record = new PsdCursor(c.Bytes((long)size));
                     var type = record.Ascii(4); var version = record.U32();
+                    var padding = (int)((4 - size % 4) % 4);
+                    if (padding > 0 && c.Remaining >= padding) c.Skip(padding);
                     if (version is < 1 or > 7) continue;
                     var id = Encoding.ASCII.GetString(record.Bytes(record.U8()));
                     _ = record.Unicode(); record.Skip(8);
                     var bytes = record.U64(); var open = record.U8() != 0;
                     if (open && PsdDescriptor.ReadVersioned(ref record) == null) continue;
-                    // Never follow links on disk or retrieve remote linked files while opening a PSD.
-                    if (type == "liFD" && bytes <= (ulong)record.Remaining) result.TryAdd(id, record.Bytes((long)bytes).ToArray());
-                    var padding = (int)((4 - size % 4) % 4);
-                    if (padding > 0 && c.Remaining >= padding) c.Skip(padding);
+                    // Version 2 linked-file records can carry a copy of their source.
+                    // Use that copy when present without resolving the linked path.
+                    if (type == "liFE" && version == 2)
+                    {
+                        if (PsdDescriptor.ReadVersioned(ref record) == null) continue;
+                        bytes = record.U64();
+                    }
+                    else if (type != "liFD") continue;
+                    if (bytes is > 0 and <= int.MaxValue && bytes <= (ulong)record.Remaining)
+                        result.TryAdd(id, record.Bytes((long)bytes).ToArray());
                 }
             }
             catch (PsdException) { /* The compatibility pixels remain usable if linked metadata is damaged. */ }

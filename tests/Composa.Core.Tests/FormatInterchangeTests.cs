@@ -1,5 +1,6 @@
 using System.Text;
 using Composa.IO;
+using Composa.IO.Psd;
 using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
@@ -44,6 +45,11 @@ public sealed class FormatInterchangeTests
             Assert.Null(warning);
             Assert.Equal((40, 40), (second.Width, second.Height));
             Assert.Single(second.Layers).Pixels!.Dispose();
+            var vectorPage = PdfImporter.LoadPage(path, 1, PdfImportMode.Layers, 72, 500_000, out warning);
+            Assert.Null(warning);
+            var shape = Assert.Single(vectorPage.Layers);
+            Assert.NotNull(shape.Shape?.Path);
+            shape.Pixels!.Dispose();
 
             var layered = PdfImporter.LoadPage(path, 0, PdfImportMode.Layers, 72, 500_000, out warning);
             Assert.Null(warning);
@@ -59,6 +65,55 @@ public sealed class FormatInterchangeTests
             foreach (var layer in layered.Layers) layer.Pixels!.Dispose();
         }
         finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Psd_keeps_simple_vector_smart_contents_and_shared_instances()
+    {
+        using var svg = new MemoryStream(Encoding.UTF8.GetBytes("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="16">
+              <path id="Shape" fill="#ff0000" d="M2 2C8 1 15 4 18 12L2 12Z"/>
+            </svg>
+            """));
+        var contents = Assert.IsType<Document>(SvgImporter.ReadVectors(svg));
+        var source = SmartObjectSource.Create(contents);
+        var document = new Document(60, 40);
+        var first = Layer.Raster("First", source.Preview, 4, 2); first.SmartObject = source;
+        var second = Layer.Raster("Second", source.Preview, 30, 2); second.SmartObject = source;
+        document.Layers.AddRange([first, second]);
+        using var stream = new MemoryStream();
+        PsdExport.Write(document, stream);
+        var restored = PsdImport.Load(stream.ToArray());
+        try
+        {
+            Assert.Same(restored.Layers[0].SmartObject, restored.Layers[1].SmartObject);
+            var embedded = Assert.IsType<SmartObjectSource>(restored.Layers[0].SmartObject);
+            Assert.NotNull(Assert.Single(embedded.OpenDocument().Layers).Shape?.Path);
+        }
+        finally
+        {
+            restored.Discard();
+            source.Preview.Dispose();
+            Assert.Single(contents.Layers).Pixels!.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Svg_linear_gradient_remains_editable()
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">
+              <defs><linearGradient id="G"><stop offset="0" stop-color="#ff0000"/><stop offset="100%" stop-color="#0000ff"/></linearGradient></defs>
+              <rect x="4" y="4" width="72" height="32" fill="url(#G)"/>
+            </svg>
+            """));
+        var document = Assert.IsType<Document>(SvgImporter.ReadVectors(stream));
+        var layer = Assert.Single(document.Layers);
+        Assert.NotNull(layer.Shape?.FillGradient);
+        using var bitmap = DocumentRenderer.Flatten(document);
+        Assert.True(bitmap.GetPixel(10, 12).Red > 180);
+        Assert.True(bitmap.GetPixel(70, 12).Blue > 180);
+        layer.Pixels!.Dispose();
     }
 
     private static byte[] LayeredPdf()

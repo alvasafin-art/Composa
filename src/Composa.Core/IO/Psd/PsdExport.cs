@@ -41,7 +41,7 @@ public static partial class PsdExport
             if (layer.IsAdjustment) { notes.Add(new(layer.Name, "Adjustment settings cannot be represented exactly in Photoshop and are not exported as editable adjustments.")); continue; }
             if ((layer.Text != null || layer.Shape != null) && NativeProblem(layer, document) is { } problem)
                 notes.Add(new(layer.Name, problem == TypeAppearanceNote ? problem : problem + " This layer is saved as pixels; keep a Composa project for editing."));
-            if (layer.SmartObject != null) notes.Add(new(layer.Name, "Smart object content is saved as pixels; its embedded document stays in the Composa project."));
+            if (layer.SmartObject != null && !CanEmbedSmartObject(layer)) notes.Add(new(layer.Name, "Smart object content is saved as pixels; its embedded document stays in the Composa project."));
             if (layer.Effects?.Visible() is { IsEmpty: false }) notes.Add(new(layer.Name, "Layer effects are applied to pixels, together with the enabled mask. Their settings stay in the Composa project."));
             else if (layer.Effects is { IsEmpty: false }) notes.Add(new(layer.Name, "Disabled layer effect settings are not exported. They stay in the Composa project."));
             else if (!HasNativeContent(layer, document) && layer.Pixels is { } pixels && !layer.Transform.IsPureTranslation(pixels.Width, pixels.Height))
@@ -187,6 +187,7 @@ public static partial class PsdExport
             output.U32(0); // global layer mask
             if (depth == 16) output.Additional("Lr16", LayerInfo);
             type.Write(output);
+            WriteEmbeddedSmartObjects(output, records);
         });
         WritePlanes(output, merged.Image, [0, 1, 2, -1], matte: true, depth: depth);
         output.CheckSize();
@@ -270,6 +271,7 @@ public static partial class PsdExport
             output.U8((byte)name.Length); output.Bytes(name); output.Zeros((4 - (name.Length + 1) % 4) % 4);
             output.Additional("luni", () => output.Unicode(layer.Name));
             if (record.Section == 0 && !record.Appearance && HasNativeContent(layer, document)) WriteNative(output, layer, document, type.Index(layer));
+            if (record.Section == 0 && !record.Appearance && CanEmbedSmartObject(layer)) WriteSmartObjectPlacement(output, layer);
             if (record.Section != 0) output.Additional("lsct", () =>
             {
                 output.U32((uint)record.Section);
@@ -433,6 +435,12 @@ public static partial class PsdExport
     private sealed class Output(Stream stream)
     {
         public long Position => stream.Position;
+        public Stream Stream => stream;
+        public void U64(ulong value) { Span<byte> b = stackalloc byte[8]; BinaryPrimitives.WriteUInt64BigEndian(b, value); Bytes(b); }
+        public void Patch64(long position, long value)
+        {
+            var end = Position; stream.Position = position; U64(checked((ulong)value)); stream.Position = end;
+        }
         public void Bytes(ReadOnlySpan<byte> value) => stream.Write(value);
         public void U8(byte value) => stream.WriteByte(value);
         public void U16(ushort value) { Span<byte> b = stackalloc byte[2]; BinaryPrimitives.WriteUInt16BigEndian(b, value); Bytes(b); }

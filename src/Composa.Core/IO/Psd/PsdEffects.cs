@@ -25,7 +25,13 @@ internal static class PsdEffects
                         var list = values is Dictionary<string, object?> one ? new List<object?> { one } : values as List<object?>;
                         if (list == null) continue;
                         var recognized = effectKey is "DrSh" or "dropShadowMulti" or "IrSh" or "innerShadowMulti" or "SoFi" or "solidFillMulti" or "OrGl" or "IrGl" or "FrFX" or "frameFXMulti" or "GrFl" or "gradientFillMulti";
-                        if (!recognized) { if (effectKey is "ebbl" or "ChFX" or "PtFl") Note($"Photoshop effect {effectKey} is not supported and was skipped."); continue; }
+                        if (!recognized)
+                        {
+                            if (master && effectKey is ("ebbl" or "ChFX" or "PtFl")
+                                && list.OfType<Dictionary<string, object?>>().Any(value => PsdDescriptor.Flag(value, "enab") != false))
+                                Note($"Photoshop effect {effectKey} is not supported and was skipped.");
+                            continue;
+                        }
                         var count = 0;
                         foreach (var value in list.OfType<Dictionary<string, object?>>())
                         {
@@ -45,7 +51,7 @@ internal static class PsdEffects
                             var color = PsdDescriptor.Color(PsdDescriptor.Child(value, "Clr ")) ?? 0xFF000000;
                             var blend = PsdDescriptor.Enumeration(value, "Md  ");
                             if (enabled && blend is not (null or "Nrml") && !(blend == "Mltp" && color == 0xFF000000)) Note($"The {effectKey} blend mode is approximated using Normal.");
-                            if ((PsdDescriptor.Number(value, "Ckmt") ?? 0) != 0 || (PsdDescriptor.Number(value, "Nose") ?? 0) != 0 || PsdDescriptor.Child(value, "TrnS") != null)
+                            if (enabled && ((PsdDescriptor.Number(value, "Ckmt") ?? 0) != 0 || (PsdDescriptor.Number(value, "Nose") ?? 0) != 0 || PsdDescriptor.Child(value, "TrnS") != null))
                                 Note($"The {effectKey} spread, noise or custom contour is approximated.");
                             double N(string name, double fallback) => (PsdDescriptor.Number(value, name) ?? fallback) * scale;
                             if (effectKey is "DrSh" or "dropShadowMulti" or "IrSh" or "innerShadowMulti")
@@ -61,8 +67,8 @@ internal static class PsdEffects
                             else
                             {
                                 var position = PsdDescriptor.Enumeration(value, "Styl");
-                                if (position == "CtrF") Note("A centered Photoshop stroke is approximated as an outside stroke.");
-                                if (PsdDescriptor.Enumeration(value, "PntT") is not (null or "SClr")) Note("The Photoshop stroke's gradient/pattern fill is approximated with a solid color.");
+                                if (enabled && position == "CtrF") Note("A centered Photoshop stroke is approximated as an outside stroke.");
+                                if (enabled && PsdDescriptor.Enumeration(value, "PntT") is not (null or "SClr")) Note("The Photoshop stroke's gradient/pattern fill is approximated with a solid color.");
                                 effects = effects with { Stroke = new StrokeEffect { Enabled = enabled, Color = color, Opacity = opacity, Size = N("Sz  ", 3), Inside = position == "InsF" }.Clamped() };
                             }
                         }

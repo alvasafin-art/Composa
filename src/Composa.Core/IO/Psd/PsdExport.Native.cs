@@ -21,7 +21,7 @@ public static partial class PsdExport
         if (layer.HasWarp) return "The Warp surface cannot be represented by a native Photoshop text or shape transform.";
         if (layer.FilterSource != null) return "Smart filters are exported as the rendered appearance.";
         if (layer.Text?.IsVertical == true) return "Vertical type remains editable in the Composa project and is exported as pixels to PSD.";
-        if (layer.Shape?.Path != null || layer.VectorMask != null) return "Editable custom paths and vector masks keep their settings in Composa and export their rendered appearance to PSD.";
+        if (layer.VectorMask != null) return "Editable vector masks keep their settings in Composa and export their rendered appearance to PSD.";
         if (layer.FillOpacity < 1) return "Separate fill opacity is preserved in the raster appearance rather than native Photoshop text or shape settings.";
         if (layer.Effects?.Visible() is { IsEmpty: false }) return "This live layer has effects whose Photoshop settings are not yet supported.";
         var m = layer.Matrix;
@@ -40,6 +40,8 @@ public static partial class PsdExport
                 return "This dashed vector stroke is exported with its rendered appearance.";
             if (shape.StrokeEnabled && shape.StrokeOptions != null)
                 return "This live vector stroke uses custom geometry and is exported with its rendered appearance.";
+            if (shape.Path is { } path && (path.Nodes.Length is < 2 or > 8192 || path.Nodes.Any(n => n.StartsContour || n.StartsUnion) || !path.Closed && shape.FillEnabled))
+                return "This compound or open filled vector path is exported with its rendered appearance.";
             if (shape.Path is { Closed: true, IsFullyClosed: false })
                 return "This vector contains both open and closed contours and is exported with its rendered appearance.";
             if (shape.FillEnabled && shape.FillGradient != null || shape.Kind == ShapeKind.Line && shape.FillGradient != null || shape.Stroke != null && shape.StrokeGradient != null)
@@ -251,6 +253,7 @@ public static partial class PsdExport
     {
         var s = layer.Shape!.Clamped(); var w = layer.Pixels!.Width; var h = layer.Pixels.Height;
         var line = s.Kind == ShapeKind.Line;
+        var open = line || s.Path is { Closed: false };
         var width = line ? s.LineWidth : s.Stroke != null ? Math.Min(s.StrokeWidth, Math.Min(w, h)) : 0;
         var box = new SKRect((float)(width / 2), (float)(width / 2), w - (float)(width / 2), h - (float)(width / 2));
         var radius = s.Kind == ShapeKind.RoundedRectangle ? Math.Max(0, Math.Min(s.CornerRadius, Math.Min(w, h) / 2.0) - width / 2) : 0;
@@ -260,6 +263,12 @@ public static partial class PsdExport
         {
             Corner((float)(s.StartX * w ?? Math.Min(s.LineWidth, w) / 2), (float)(s.StartY * h ?? Math.Min(s.LineWidth, h) / 2));
             Corner((float)(s.EndX * w ?? w - Math.Min(s.LineWidth, w) / 2), (float)(s.EndY * h ?? h - Math.Min(s.LineWidth, h) / 2));
+        }
+        else if (s.Path is { } path)
+        {
+            SKPoint Point(double x, double y) => new((float)(x * w), (float)(y * h));
+            foreach (var node in path.Nodes)
+                knots.Add(new(Point(node.InX, node.InY), Point(node.X, node.Y), Point(node.OutX, node.OutY)));
         }
         else if (s.IsRadial() || s.Corners != null)
         {
@@ -293,10 +302,10 @@ public static partial class PsdExport
         o.Additional("vmsk", () =>
         {
             o.U32(3); o.U32(0); o.U16(6); o.Zeros(24); o.U16(8); o.U16(0); o.Zeros(22);
-            o.U16(line ? (ushort)3 : (ushort)0); o.U16((ushort)knots.Count); o.U16(1); o.U16(2); o.Zeros(18);
+            o.U16(open ? (ushort)3 : (ushort)0); o.U16((ushort)knots.Count); o.U16(1); o.U16(2); o.Zeros(18);
             foreach (var knot in knots)
             {
-                o.U16(line ? (ushort)5 : (ushort)2);
+                o.U16(open ? (ushort)5 : (ushort)2);
                 foreach (var local in new[] { knot.In, knot.Anchor, knot.Out })
                 {
                     var p = m.MapPoint(local);
@@ -311,14 +320,14 @@ public static partial class PsdExport
         var stroke = new D("strokeStyle").Long("strokeStyleVersion", 2).Bool("strokeEnabled", s.StrokeEnabled && (line || s.Stroke != null && width > 0))
             .Bool("fillEnabled", !line && s.FillEnabled).Unit("strokeStyleLineWidth", "#Pxl", width * scale)
             .Unit("strokeStyleLineDashOffset", "#Pxl", 0).Double("strokeStyleMiterLimit", 4)
-            .Enum("strokeStyleLineCapType", "strokeStyleLineCapType", line ? "strokeStyleRoundCap" : "strokeStyleButtCap")
+            .Enum("strokeStyleLineCapType", "strokeStyleLineCapType", line || s.RoundCaps ? "strokeStyleRoundCap" : "strokeStyleButtCap")
             .Enum("strokeStyleLineJoinType", "strokeStyleLineJoinType", "strokeStyleMiterJoin")
             .Enum("strokeStyleLineAlignment", "strokeStyleLineAlignment", "strokeStyleAlignCenter")
-            .Bool("strokeStyleScaleLock", false).Bool("strokeStyleStrokeAdjust", false).List("strokeStyleLineDashSet", [])
+            .Bool("strokeStyleScaleLock", false).Bool("strokeStyleStrokeAdjust", false).List("strokeStyleLineDashSet", Array.Empty<D>())
             .Enum("strokeStyleBlendMode", "BlnM", "Nrml").Unit("strokeStyleOpacity", "#Prc", 100)
             .Obj("strokeStyleContent", FillDescriptor(line ? s.Fill : s.Stroke ?? s.Fill)).Double("strokeStyleResolution", document.Resolution);
         o.Additional("vstk", () => stroke.Write(o, true));
-        if (!line && !s.IsRadial() && s.Corners == null)
+        if (!line && !s.IsRadial() && s.Corners == null && s.Path == null)
         {
             var origin = new D("null").Long("keyOriginType", s.Kind == ShapeKind.Ellipse ? 5 : s.Kind == ShapeKind.RoundedRectangle ? 2 : 1)
                 .Double("keyOriginResolution", document.Resolution).Obj("keyOriginShapeBBox", RectDescriptor(box, "unitRect", "#Pxl").Long("unitValueQuadVersion", 1))
@@ -349,6 +358,7 @@ public static partial class PsdExport
         public D Enum(string key, string type, string value) => Add(key, "enum", o => { Key(o, type); Key(o, value); });
         public D Raw(string key, byte[] value) => Add(key, "tdta", o => { o.U32((uint)value.Length); o.Bytes(value); });
         public D Obj(string key, D value) => Add(key, "Objc", o => value.Write(o));
+        public D List(string key, double[] values) => Add(key, "VlLs", o => { o.U32((uint)values.Length); foreach (var v in values) { o.Id("doub"); o.F64(v); } });
         public D List(string key, D[] values) => Add(key, "VlLs", o => { o.U32((uint)values.Length); foreach (var v in values) { o.Id("Objc"); v.Write(o); } });
         public void Write(Output o, bool versioned = false)
         {

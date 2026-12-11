@@ -13,7 +13,7 @@ public static class InterchangeVectors
         && (layer.IsGroup ? (layer.Blend == BlendMode.Normal || layer.Blend == BlendMode.PassThrough) && layer.Children.All(CanDraw)
             : layer.Blend == BlendMode.Normal && layer.Matrix.Persp0 == 0 && layer.Matrix.Persp1 == 0
                 && (layer.SmartObject?.CanDrawVectors == true
-                    || layer.Shape is { Path: not null, FillGradient: null, StrokeGradient: null, Dash: null, StrokeOptions: null }));
+                    || layer.Shape is { Path: not null, Dash: null, StrokeOptions: null }));
 
     internal static void Draw(SKCanvas canvas, IEnumerable<Layer> layers)
     {
@@ -33,14 +33,18 @@ public static class InterchangeVectors
                 if (layer.Shape is not { Path: { } path } shape || layer.Pixels is not { } pixels) continue;
                 using var outline = path.Build(pixels.Width, pixels.Height);
                 using var paint = new SKPaint { IsAntialias = true };
+                using var fill = shape.FillGradient?.Shader(pixels, outline.TightBounds);
+                using var strokeShader = shape.StrokeGradient?.Shader(pixels, outline.TightBounds);
                 if (shape.FillEnabled)
                 {
                     paint.Color = new SKColor(shape.Fill);
+                    paint.Shader = fill;
                     canvas.DrawPath(outline, paint);
                 }
                 if (shape.StrokeEnabled && shape.Stroke is { } stroke && shape.StrokeWidth > 0)
                 {
                     paint.Color = new SKColor(stroke);
+                    paint.Shader = strokeShader;
                     paint.Style = SKPaintStyle.Stroke;
                     paint.StrokeWidth = (float)shape.StrokeWidth;
                     paint.StrokeCap = shape.RoundCaps ? SKStrokeCap.Round : SKStrokeCap.Butt;

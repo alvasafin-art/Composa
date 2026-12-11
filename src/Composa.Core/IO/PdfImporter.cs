@@ -11,7 +11,7 @@ namespace Composa.IO;
 public enum PdfImportMode { PageImage, Layers }
 
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability", "CA1416", Justification = "Composa desktop runs on Windows, Linux or macOS, all supported by PDFium.")]
-public static class PdfImporter
+public static partial class PdfImporter
 {
     public static bool IsPdf(string path) => Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase);
 
@@ -66,8 +66,23 @@ public static class PdfImporter
         var height = (int)Math.Ceiling(sizes[0].Height);
         if (!DocumentLimits.FitsSurface(width, height) || (long)width * height > budget / 2)
             throw new InvalidDataException("The clipboard PDF exceeds the document memory limit.");
+        var appearance = Render(stream, 0, width, height, SKColors.Transparent);
+        try
+        {
+            stream.Position = 0;
+            using var pdf = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+            if (TryPaths(pdf.Pages[0], appearance, budget) is { } vectors)
+            {
+                appearance.Dispose();
+                return vectors;
+            }
+        }
+        catch (Exception error) when (error is PdfReaderException or IOException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            // The rendered clipboard page is still available if its object structure is not convertible.
+        }
         var document = new Document(width, height);
-        var layer = Layer.Raster("PDF artwork", Render(stream, 0, width, height, SKColors.Transparent));
+        var layer = Layer.Raster("PDF artwork", appearance);
         document.Layers.Add(layer);
         document.SetActive(layer.Id);
         return document;
@@ -97,7 +112,13 @@ public static class PdfImporter
             var ocgs = properties?.Elements.GetArray("/OCGs");
             if (config == null || ocgs == null || ocgs.Elements.Count == 0)
             {
-                conversion = "This PDF has no optional content layers. The page was imported as one layer.";
+                if (TryPaths(pdf.Pages[page], original, budget) is { } paths)
+                {
+                    document.Layers.AddRange(paths.Layers);
+                    conversion = null;
+                    return adopted = true;
+                }
+                conversion = "This PDF has no optional content layers or separable vector paths. The page was imported as one layer.";
                 return false;
             }
             var groups = ocgs.Elements.OfType<PdfReference>().Where(reference => reference.Value is PdfDictionary).ToArray();
@@ -142,7 +163,15 @@ public static class PdfImporter
                 layer.Visible = on?.Contains(group.ObjectID) == true || defaultOn && off?.Contains(group.ObjectID) != true;
                 document.Layers.Add(layer);
             }
-            if (document.Layers.Count == 1) return false;
+            if (document.Layers.Count == 1)
+            {
+                if (TryPaths(pdf.Pages[page], original, budget) is not { } paths) return false;
+                document.Layers.Clear();
+                background.Dispose();
+                document.Layers.AddRange(paths.Layers);
+                conversion = null;
+                return adopted = true;
+            }
             using var recomposed = DocumentRenderer.Flatten(document);
             if (!Matches(recomposed, original)) return false;
 
@@ -157,6 +186,24 @@ public static class PdfImporter
         {
             if (!adopted)
                 foreach (var layer in document.Layers) layer.Pixels?.Dispose();
+        }
+    }
+
+    private static Document? TryPaths(PdfPage page, SKBitmap appearance, long budget)
+    {
+        if (ReadPaths(page, appearance.Width, appearance.Height, budget) is not { } paths) return null;
+        var adopted = false;
+        try
+        {
+            using var rendered = DocumentRenderer.Flatten(paths);
+            if (!Matches(rendered, appearance)) return null;
+            adopted = true;
+            return paths;
+        }
+        finally
+        {
+            if (!adopted)
+                foreach (var layer in paths.AllLayers()) layer.Pixels?.Dispose();
         }
     }
 

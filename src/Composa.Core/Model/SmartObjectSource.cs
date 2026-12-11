@@ -11,14 +11,18 @@ public sealed class SmartObjectSource
     public Guid Id { get; }
     public SKBitmap Preview { get; }
     internal bool CanDrawVectors { get; }
+    private readonly Lazy<bool> portablePsdSource;
+    internal bool IsPortablePsdSource => portablePsdSource.Value;
     public SmartObjectLink? Link { get; }
     public int Width => content.Width;
     public int Height => content.Height;
+    internal double Resolution => content.Resolution;
     public Document OpenDocument() => content.Clone();
 
     private SmartObjectSource(Guid id, Document content, SKBitmap preview, SmartObjectLink? link = null)
     {
         Id = id; this.content = content; Preview = preview; Link = link?.Validated();
+        portablePsdSource = new(() => IO.Psd.PsdExport.PortablePsdSource(content));
         CanDrawVectors = content.SceneCamera is not { HasMotion: true } && content.Layers.All(InterchangeVectors.CanDraw);
     }
 

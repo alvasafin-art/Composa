@@ -51,7 +51,11 @@ public static partial class SvgImporter
         {
             var doc = new Document(width, height);
             var count = 0;
-            if (!ReadElement(root, doc.Layers, new(), matrix, ref budget, ref count, owned, 0) || doc.Layers.Count == 0)
+            var gradients = root.Descendants(SvgNamespace + "linearGradient")
+                .Where(element => element.Attribute("id") != null)
+                .DistinctBy(element => (string)element.Attribute("id")!)
+                .ToDictionary(element => (string)element.Attribute("id")!, StringComparer.Ordinal);
+            if (!ReadElement(root, doc.Layers, new(), matrix, ref budget, ref count, owned, gradients, 0) || doc.Layers.Count == 0)
                 return null;
             doc.SetActive(doc.Layers[^1].Id);
             owned.Clear();
@@ -64,7 +68,7 @@ public static partial class SvgImporter
         string StrokeOpacity = "1", string StrokeWidth = "1", string FillRule = "nonzero", string StrokeCap = "butt");
 
     private static bool ReadElement(XElement element, List<Layer> layers, Style inherited, SKMatrix parent,
-        ref long budget, ref int count, List<SKBitmap> owned, int level)
+        ref long budget, ref int count, List<SKBitmap> owned, IReadOnlyDictionary<string, XElement> gradients, int level)
     {
         if (element.Name.Namespace != SvgNamespace || level > 64 || ++count >= EditorSession.MaxLayers) return false;
         var kind = element.Name.LocalName;
@@ -92,7 +96,7 @@ public static partial class SvgImporter
             var group = Layer.Group(name);
             group.Opacity = opacity;
             foreach (var child in element.Elements())
-                if (!ReadElement(child, group.Children, style, matrix, ref budget, ref count, owned, level + 1)) return false;
+                if (!ReadElement(child, group.Children, style, matrix, ref budget, ref count, owned, gradients, level + 1)) return false;
             if (group.Children.Count > 0)
             {
                 if (kind == "svg" && opacity == 1) layers.AddRange(group.Children);
@@ -104,12 +108,14 @@ public static partial class SvgImporter
         using var path = Shape(element);
         if (path == null) return false;
         if (path.IsEmpty) return true;
-        if (!Color(style.Fill, style.FillOpacity, out var fill) || !Color(style.Stroke, style.StrokeOpacity, out var stroke)
+        var ink = path.TightBounds;
+        if (!Paint(style.Fill, style.FillOpacity, gradients, ink, out var fill, out var fillGradient)
+            || !Paint(style.Stroke, style.StrokeOpacity, gradients, ink, out var stroke, out var strokeGradient)
             || style.FillRule is not ("nonzero" or "evenodd") || style.StrokeCap is not ("butt" or "round")) return false;
         if (fill == null && stroke == null) return true;
         var strokeWidth = stroke == null ? 0 : Length(style.StrokeWidth);
         if (!float.IsFinite(strokeWidth) || strokeWidth < 0 || strokeWidth > 5000) return false;
-        var bounds = path.TightBounds;
+        var bounds = ink;
         bounds.Inflate(strokeWidth / 2 + 1, strokeWidth / 2 + 1);
         if (!float.IsFinite(bounds.Left) || !float.IsFinite(bounds.Top) || !DocumentLimits.FitsSurface((long)Math.Ceiling(bounds.Width + 1), (long)Math.Ceiling(bounds.Height + 1))) return false;
         var rect = new SKRectI((int)MathF.Floor(bounds.Left), (int)MathF.Floor(bounds.Top), (int)MathF.Ceiling(bounds.Right), (int)MathF.Ceiling(bounds.Bottom));
@@ -119,7 +125,8 @@ public static partial class SvgImporter
         var shape = new ShapeStyle(ShapeKind.Path, fill ?? 0, 0)
         {
             Path = geometry, FillEnabled = fill != null, Stroke = stroke, StrokeEnabled = strokeWidth > 0,
-            StrokeWidth = strokeWidth, RoundCaps = style.StrokeCap == "round"
+            StrokeWidth = strokeWidth, RoundCaps = style.StrokeCap == "round",
+            FillGradient = fillGradient?.Invoke(rect), StrokeGradient = strokeGradient?.Invoke(rect)
         };
         var pixels = EditorSession.RenderShape(shape, rect.Width, rect.Height);
         owned.Add(pixels);
@@ -213,6 +220,61 @@ public static partial class SvgImporter
         if (nodes.Count < 2 || !closed && fill && nodes.Any(node => node.StartsContour)) return null;
         return new VectorPath { Closed = closed || fill, EvenOdd = evenOdd, Nodes = nodes.ToArray() };
     }
+
+    private static bool Paint(string value, string alpha, IReadOnlyDictionary<string, XElement> gradients, SKRect ink,
+        out uint? color, out Func<SKRectI, VectorGradient>? gradient)
+    {
+        gradient = null;
+        if (!value.StartsWith("url(#", StringComparison.Ordinal) || !value.EndsWith(')'))
+            return Color(value, alpha, out color);
+        color = null;
+        if (!gradients.TryGetValue(value[5..^1], out var source)
+            || source.Attributes().Any(a => a.Name.LocalName is "href" or "gradientTransform")
+            || (string?)source.Attribute("spreadMethod") is not (null or "pad")
+            || !float.TryParse(alpha, CultureInfo.InvariantCulture, out var opacity)
+            || !float.IsFinite(opacity) || opacity is < 0 or > 1) return false;
+        var units = (string?)source.Attribute("gradientUnits");
+        if (units is not (null or "objectBoundingBox" or "userSpaceOnUse")) return false;
+        var relative = units != "userSpaceOnUse";
+        float Position(string attr, string defaultValue)
+        {
+            var raw = (string?)source.Attribute(attr) ?? defaultValue;
+            return relative ? Fraction(raw) : Length(raw);
+        }
+        var x1 = Position("x1", "0%"); var y1 = Position("y1", "0%");
+        var x2 = Position("x2", "100%"); var y2 = Position("y2", "0%");
+        if (!(float.IsFinite(x1) && float.IsFinite(y1) && float.IsFinite(x2) && float.IsFinite(y2))) return false;
+        if (relative)
+        {
+            x1 = ink.Left + x1 * ink.Width; x2 = ink.Left + x2 * ink.Width;
+            y1 = ink.Top + y1 * ink.Height; y2 = ink.Top + y2 * ink.Height;
+        }
+        var stops = source.Elements().ToArray();
+        if (stops.Length is < 2 or > 64) return false;
+        var colors = new List<GradientColorStop>(stops.Length);
+        var alphas = new List<GradientOpacityStop>(stops.Length);
+        float last = 0;
+        foreach (var stop in stops)
+        {
+            if (stop.Name != SvgNamespace + "stop" || stop.Attributes().Any(a => a.Name.LocalName is "class" or "style")) return false;
+            var offset = Fraction((string?)stop.Attribute("offset") ?? "0");
+            if (!float.IsFinite(offset) || !Color((string?)stop.Attribute("stop-color") ?? "black",
+                    (string?)stop.Attribute("stop-opacity") ?? "1", out var stopColor) || stopColor is not { } rgba) return false;
+            last = Math.Clamp(offset, last, 1);
+            colors.Add(new(last, rgba | 0xFF000000));
+            alphas.Add(new(last, (rgba >> 24) / 255.0 * opacity));
+        }
+        var ramp = new GradientRamp { Colors = colors.ToArray(), Opacities = alphas.ToArray() };
+        color = 0xFFFFFFFF;
+        gradient = rect => new(ramp)
+        {
+            Endpoints = new((x1 - rect.Left) / rect.Width, (y1 - rect.Top) / rect.Height,
+                (x2 - rect.Left) / rect.Width, (y2 - rect.Top) / rect.Height)
+        };
+        return true;
+    }
+
+    private static float Fraction(string value) => value.EndsWith('%') ? Length(value[..^1]) / 100 : Length(value);
 
     private static bool Color(string value, string alpha, out uint? color)
     {
