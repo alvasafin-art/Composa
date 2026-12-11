@@ -95,7 +95,7 @@ public sealed partial class MainWindow
         field.MinWidth = 0;
         field.Height = field.MinHeight = 30;
         field.FontSize = 12;
-        field.Padding = new Thickness(7, 0);
+        field.Padding = new Thickness(8, 0);
         field.HorizontalAlignment = HorizontalAlignment.Stretch;
         field.VerticalContentAlignment = VerticalAlignment.Center;
         return field;
@@ -107,7 +107,7 @@ public sealed partial class MainWindow
         {
             var proposal = pending.Proposal;
             var flow = proposal.Settings.Direction == LayoutDirection.Row ? Locale.T("Row") : Locale.T("Column");
-            var details = Ui.Label($"{flow}  ·  {proposal.Settings.Gap:0.##} px", Palette.Secondary);
+            var details = Ui.Label($"{flow} · {proposal.Settings.Gap:0.##} {Locale.T("px")}", Palette.Secondary);
             body.Children.Add(details);
             body.Children.Add(new TextBlock { Text = Locale.T(LayoutPreviewMessage(proposal)), Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap });
             var cancel = LayoutButton("Cancel", () => FinishLayoutProposal(false));
@@ -147,10 +147,12 @@ public sealed partial class MainWindow
             if (alignment.SelectedIndex >= 0) Change(old => old with { Alignment = (LayoutAlignment)alignment.SelectedIndex });
         };
         alignment.Name = "AutoLayoutAlignment";
-        controls.Children.Add(PropertyPair(CanvasLayoutEditor.Field("Direction", direction), CanvasLayoutEditor.Field("Alignment", alignment)));
         var gap = LayoutNumber("AutoLayoutGap", layout.Gap, value => Change(old => old with { Gap = value }));
-        controls.Children.Add(CanvasLayoutEditor.Field("Between elements", gap, "px"));
+        controls.Children.Add(PropertyPair(CanvasLayoutEditor.Field("Direction", direction),
+            CanvasLayoutEditor.Field("Between elements", gap, "px")));
+        controls.Children.Add(CanvasLayoutEditor.Field("Alignment", alignment));
         var inset = LayoutNumber("AutoLayoutPadding", layout.Padding.Top, value => Change(old => old with { Padding = new(value, value, value, value) }));
+        inset.Watermark = Locale.T("Mixed values");
         var expanded = separateLayoutPadding || layout.Padding != new LayoutInsets(layout.Padding.Top, layout.Padding.Top, layout.Padding.Top, layout.Padding.Top);
         var detailRow = CanvasLayoutEditor.Row("*,*,*,*");
         var separate = new List<NumericUpDown>();
@@ -174,10 +176,13 @@ public sealed partial class MainWindow
             expanded = separateLayoutPadding = !expanded;
             detailRow.IsVisible = expanded;
             inset.IsEnabled = !expanded;
-        });
-        toggle.Width = toggle.Height = 30;
+        }, 14);
+        toggle.Name = "AutoLayoutSeparatePadding";
+        toggle.Width = toggle.Height = 26;
         toggle.MinWidth = toggle.MinHeight = 0;
-        toggle.CornerRadius = new CornerRadius(5);
+        toggle.CornerRadius = Palette.Capsule;
+        toggle.Padding = default;
+        toggle.Margin = new Thickness(0, 0, 0, 2);
         toggle.VerticalAlignment = VerticalAlignment.Bottom;
         var paddingRow = CanvasLayoutEditor.Row("*,Auto");
         CanvasLayoutEditor.Put(paddingRow, CanvasLayoutEditor.Field("Inside group", inset, "px"), 0);

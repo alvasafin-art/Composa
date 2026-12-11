@@ -195,7 +195,10 @@ public sealed partial class MainWindow
             return;
         }
         SetPropertiesHeading(s.WarpEdit != null ? "Warp" : RailButton(s.Tool).Current?.Name ?? s.Tool.ToString());
-        body.Children.Add(Ui.Label(layer.Name, weight: Avalonia.Media.FontWeight.SemiBold));
+        var layerTitle = Ui.Label(layer.Name, weight: Avalonia.Media.FontWeight.SemiBold);
+        layerTitle.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(layerTitle, layer.Name);
+        body.Children.Add(layerTitle);
         if (layer.IsAdjustment)
         {
             if (layer.SceneDepth is { } effect)
@@ -404,9 +407,17 @@ public sealed partial class MainWindow
         {
             if (!updating) s.ChangeTextStyle(style => style with { CompactFrame = compactFrame.IsChecked == true });
         };
-        var overflow = Ui.Label(Locale.T("Text exceeds the frame"), Palette.Secondary);
-        body.Children.Add(overflow);
-        var paragraph = Ui.Column(12, compactFrame, PropertyPair(vertical, list), Ui.Column(4, wrap, flowFlags),
+        var overflowText = Ui.Label(Locale.T("Text exceeds the frame"), Palette.SettingsWarningText, 11);
+        overflowText.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        var overflow = new Border
+        {
+            Name = "TextFrameOverflow", Background = Palette.SettingsWarning, BorderBrush = Palette.SettingsWarningLine,
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 5),
+            Child = overflowText, IsVisible = false
+        };
+        var frameControls = Ui.Column(4, compactFrame, overflow);
+        body.Children.Add(frameControls);
+        var paragraph = Ui.Column(12, PropertyPair(vertical, list), Ui.Column(4, wrap, flowFlags),
             PropertyPair(Number("Paragraph gap", t => t.ParagraphSpacing, (t, v) => t with { ParagraphSpacing = v }),
                 Number("First-line indent", t => t.Indent, (t, v) => t with { Indent = v })),
             Ui.Column(3, Ui.Label(Locale.T("Hanging indent"), Palette.Secondary, 11), indentFlags));
@@ -435,7 +446,7 @@ public sealed partial class MainWindow
             try
             {
                 var style = s.CurrentTextStyle;
-                compactFrame.IsVisible = !style.IsVertical && style.Path == null;
+                frameControls.IsVisible = !style.IsVertical && style.Path == null;
                 compactFrame.IsChecked = style.CompactFrame;
                 overflow.IsVisible = style.UsesCompactFrame && style.IsBox && TextLayout.OverflowsFrame(style);
                 var type = s.InspectedTextStyle.Type;

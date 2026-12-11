@@ -497,8 +497,8 @@ public sealed partial class LayersPanel : UserControl
         grid.Children.Add(content);
         var row = new Border
         {
-            Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(4, 3), MinHeight = 40,
-            CornerRadius = new CornerRadius(4), Margin = new Thickness(4, 0), Tag = layer, Focusable = true
+            Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(8, 3), MinHeight = 40,
+            CornerRadius = Palette.Capsule, Margin = new Thickness(4, 0), Tag = layer, Focusable = true
         };
         row.PointerPressed += (_, e) => RowPressed(entry.Layer, row, e);
         row.PointerMoved += (_, e) => RowMoved(e);
@@ -525,7 +525,7 @@ public sealed partial class LayersPanel : UserControl
         var row = new Border
         {
             Child = content, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(4, 1), Height = 24,
-            CornerRadius = new CornerRadius(4), Margin = new Thickness(4, 0), Tag = (layer, kind)
+            CornerRadius = Palette.Capsule, Margin = new Thickness(4, 0), Tag = (layer, kind)
         };
         Locale.Tip(row, "Click to select, double-click to edit, Alt-drag onto another layer to copy the " + LayerEffects.DisplayName(kind).ToLowerInvariant());
         row.PointerPressed += (_, e) =>

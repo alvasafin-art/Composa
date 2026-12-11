@@ -35,6 +35,8 @@ public sealed partial class CanvasView
 
     private Layer? SelectedLayoutGroup() => SelectedLayoutItem() is { AutoLayout: not null } group ? group : null;
 
+    private static string GapText(double gap) => $"{gap:0.##} {Locale.T("px")}";
+
     private (Rect Band, Rect Label) GapGeometry(Layer group, IReadOnlyList<LayoutElement> elements, int index)
     {
         var first = elements[index].Bounds;
@@ -47,10 +49,12 @@ public sealed partial class CanvasView
         // A zero gap still needs a target on the boundary at every zoom level.
         if (row && band.Width < 2) band = new Rect(band.Center.X - 1, band.Y, 2, band.Height);
         if (!row && band.Height < 2) band = new Rect(band.X, band.Center.Y - 1, band.Width, 2);
-        var width = Math.Max(42, $"{group.AutoLayout.Gap:0.##} px".Length * 7 + 8);
+        const double height = 20;
+        var width = Math.Max(42, GapText(group.AutoLayout.Gap).Length * 7 + 8);
+        var left = Math.Clamp(row ? band.Center.X - width / 2 : band.Right + 6, 0, Math.Max(0, Bounds.Width - width));
         var label = row
-            ? new Rect(band.Center.X - width / 2, Math.Max(0, band.Top - 23), width, 20)
-            : new Rect(Math.Clamp(band.Right + 6, 0, Math.Max(0, Bounds.Width - width)), band.Center.Y - 10, width, 20);
+            ? new Rect(left, Math.Max(0, band.Top - height - 3), width, height)
+            : new Rect(left, Math.Max(0, band.Center.Y - height / 2), width, height);
         return (band, label);
     }
 
@@ -159,9 +163,10 @@ public sealed partial class CanvasView
         const int editorWidth = 77;
         var position = new Point(Math.Clamp(label.Left, 0, Math.Max(0, Bounds.Width - editorWidth)), label.Top);
         if (this.TranslatePoint(position, overlay) is not { } anchor) return;
-        var input = new TextBox { Text = layout.Gap.ToString("0.##"), Width = editorWidth, MinHeight = 25, Padding = new Thickness(6, 2),
+        var input = new TextBox { Text = layout.Gap.ToString("0.##"), Width = editorWidth, Height = 26, MinHeight = 0,
+            Padding = new Thickness(8, 0), VerticalContentAlignment = VerticalAlignment.Center,
             Margin = new Thickness(anchor.X, anchor.Y, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-            BorderBrush = Palette.Accent, CornerRadius = new CornerRadius(5), Name = "CanvasLayoutGapInput" };
+            BorderBrush = Palette.Accent, CornerRadius = Palette.Capsule, Name = "CanvasLayoutGapInput" };
         Avalonia.Automation.AutomationProperties.SetName(input, Locale.T("Between elements"));
         var host = new Panel { Children = { input } };
         layoutGapEditor = (overlay, host);
@@ -233,16 +238,19 @@ public sealed partial class CanvasView
         }
         if (drag == Drag.Transform || layoutGapIndex < 0 || layoutGapIndex >= elements.Count - 1 || !cursorInside) return;
         var (band, label) = GapGeometry(group, elements, layoutGapIndex);
-        var text = $"{layout.Gap:0.##} px";
+        var text = GapText(layout.Gap);
+        var chip = Palette.Active.Color.ToSkia();
+        var ink = Palette.ActionText.Color.ToSkia();
         steps.Add(canvas =>
         {
             using var fill = new SKPaint { Color = Accent.WithAlpha(60), IsAntialias = true };
             canvas.DrawRect(ToSkRect(band), fill);
-            fill.Color = new SKColor(0x16, 0x65, 0xAF);
-            canvas.DrawRoundRect(ToSkRect(label), 4, 4, fill);
+            fill.Color = chip;
+            canvas.DrawRoundRect(ToSkRect(label), (float)label.Height / 2, (float)label.Height / 2, fill);
             using var font = new SKFont(SKTypeface.Default, 11);
-            fill.Color = SKColors.White;
-            canvas.DrawText(text, (float)(label.Center.X - font.MeasureText(text) / 2), (float)label.Center.Y + 4, font, fill);
+            fill.Color = ink;
+            var baseline = (float)label.Center.Y - (font.Metrics.Ascent + font.Metrics.Descent) / 2;
+            canvas.DrawText(text, (float)(label.Center.X - font.MeasureText(text) / 2), baseline, font, fill);
         });
     }
 
