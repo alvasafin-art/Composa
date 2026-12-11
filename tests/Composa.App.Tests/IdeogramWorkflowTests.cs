@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Composa.AI;
+using Composa.Editing;
 using Composa.Rendering;
 using SkiaSharp;
 using Composa.App.AI;
@@ -19,8 +20,12 @@ public class IdeogramWorkflowTests
     public void Generation_uses_the_46_schedule_and_normalizes_boxes_after_padding()
     {
         var graph = Graph();
-        var caption = IdeogramWorkflow.Regions("Still life", [new(1, 32, 64, 160, 192, "Blue vase")],
-            new(0, 0, 300, 240), (300, 240), (320, 256), true);
+        var request = new AiTaskRequest
+        {
+            Task = AiTaskKind.GenerateImage, Regions = [new(1, 32, 64, 160, 192, "Blue vase")]
+        };
+        var caption = IdeogramWorkflow.Regions("Still life", request,
+            new(0, 0, 300, 240), (300, 240), (320, 256));
         var item = JsonNode.Parse(caption)!["compositional_deconstruction"]!["elements"]![0]!;
         Assert.Equal("[250,100,750,500]", item["bbox"]!.ToJsonString());
         Assert.Equal("Blue vase", item["desc"]!.GetValue<string>());
@@ -36,6 +41,51 @@ public class IdeogramWorkflowTests
             Assert.Equal(320, graph[id]!["inputs"]!["width"]!.GetValue<int>());
             Assert.Equal(256, graph[id]!["inputs"]!["height"]!.GetValue<int>());
         }
+    }
+
+    [Theory]
+    [InlineData("", AiPromptDefaults.PreserveAppearance, "Apply the requested edits to image 1.")]
+    [InlineData("Edit image 1.", "Keep the print texture.", "Edit image 1.\n\nKeep the print texture.")]
+    public void Image_edit_sends_numeric_regions_straight_to_the_encoder(string prompt, string additional, string instruction)
+    {
+        var session = EditorSession.NewCanvas(300, 240, SKColors.White);
+        var request = new AiTaskRequest
+        {
+            EngineId = IdeogramWorkflow.EngineId, Task = AiTaskKind.ImageEdit, Prompt = prompt,
+            AdditionalPrompt = additional, RegionDelivery = RegionDelivery.Coordinates,
+            Regions = [new(1, 32, 64, 160, 192, "Make it yellow."), new(2, 161, 31, 289, 103, "Write \"Привет\".")],
+            Settings = new() { IdeogramMagicPrompt = true }
+        };
+        using var inputs = AiTaskInputPreparer.Prepare(session, request);
+        using var edit = new QwenImageInputs(inputs, request);
+        var graph = edit.Bind(Graph(), new Dictionary<string, string> { ["sourceImage"] = "source.png" }, 73);
+        var text = graph["prompt"]!["inputs"]!["text"]!.GetValue<string>();
+        var caption = JsonNode.Parse(text)!["instruction_caption"]!.AsObject();
+        Assert.Equal(new[] { "high_level_instruction", "content_change_instructions", "content_that_stay_the_same",
+            "style_change_instructions", "style_that_stay_the_same" }, caption.Select(field => field.Key));
+        Assert.Equal(instruction, caption["high_level_instruction"]!.GetValue<string>());
+        var changes = caption["content_change_instructions"]!.AsArray();
+        Assert.Collection(changes,
+            entry =>
+            {
+                Assert.Equal("obj", entry!["type"]!.GetValue<string>());
+                Assert.Equal("[250,100,750,500]", entry["bbox"]!.ToJsonString());
+                Assert.Equal("Make it yellow.", entry["desc"]!.GetValue<string>());
+            },
+            entry =>
+            {
+                Assert.Equal("[121,503,402,903]", entry!["bbox"]!.ToJsonString());
+                Assert.Equal("Write \"Привет\".", entry["desc"]!.GetValue<string>());
+            });
+        Assert.Null(caption["content_that_stay_the_same"]![0]!["bbox"]);
+        var style = caption["style_that_stay_the_same"]!.AsArray();
+        if (additional == AiPromptDefaults.PreserveAppearance)
+            Assert.Equal(additional, Assert.Single(style)!["desc"]!.GetValue<string>());
+        else Assert.Empty(style);
+        Assert.False(graph.ContainsKey("magicPrompt"));
+        Assert.False(graph.ContainsKey("magicPromptLora"));
+        Assert.Equal("source.png", graph["reference0"]!["inputs"]!["image"]!.GetValue<string>());
+        Assert.False(graph.ContainsKey("masked"));
     }
 
     [Theory]
