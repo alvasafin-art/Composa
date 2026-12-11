@@ -77,7 +77,7 @@ public sealed partial class MainWindow
     {
         var field = new Grid { ColumnDefinitions = new ColumnDefinitions("16,*,20"), ColumnSpacing = 5 };
         var symbol = new Border { Background = Avalonia.Media.Brushes.Transparent, Child = Icons.Create(icon, 16, Palette.Secondary) };
-        field.Children.Add(Ui.Scrub(symbol, number));
+        field.Children.Add(symbol);
         number.Width = double.NaN;
         number.MinWidth = 0;
         number.Padding = default;
@@ -139,7 +139,7 @@ public sealed partial class MainWindow
             body.Spacing = 13;
             NumericUpDown Dimension(string name, double value, double max)
             {
-                var field = Ui.Number(value, 1, max, _ => { }, format: "0.##", scrub: false);
+                var field = Ui.Number(value, 1, max, _ => { }, format: "0.##");
                 field.Width = double.NaN; field.Height = 30; field.HorizontalAlignment = HorizontalAlignment.Stretch;
                 field.VerticalContentAlignment = VerticalAlignment.Center;
                 AutomationProperties.SetName(field, name);

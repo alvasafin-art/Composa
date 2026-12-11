@@ -18,7 +18,7 @@ namespace Composa.App.Tests;
 public class ChannelUiTests
 {
     [AvaloniaFact]
-    public void Escape_cancels_channel_number_edit_and_scrub_and_printable_keys_remain_unhandled()
+    public void Escape_cancels_channel_number_edit_and_dragging_the_caption_preserves_it()
     {
         var window = new MainWindow { Width = 1280, Height = 900 }; window.Show();
         try
@@ -32,11 +32,12 @@ public class ChannelUiTests
             window.KeyTextInput("9"); Dispatcher.UIThread.RunJobs(); Assert.NotNull(session.Transform);
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
             Assert.Null(session.Transform); Assert.Same(original, session.Document.AlphaChannels["Object"]); Assert.Equal(history, session.History.Count);
-            var scrub = window.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "TransformRotationScrub");
-            var at = scrub.TranslatePoint(new Point(5, 5), window)!.Value;
-            window.MouseDown(at, MouseButton.Left); window.MouseMove(at + new Vector(20, 0), RawInputModifiers.LeftMouseButton); Assert.NotNull(session.Transform);
-            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
-            window.MouseMove(at + new Vector(30, 0), RawInputModifiers.LeftMouseButton); window.MouseUp(at + new Vector(30, 0), MouseButton.Left);
+            var icon = window.GetVisualDescendants().OfType<Border>().Single(control => control.Name == "TransformRotationIcon");
+            var at = icon.TranslatePoint(new Point(5, 5), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseMove(at + new Vector(20, 0), RawInputModifiers.LeftMouseButton);
+            Assert.Null(session.Transform);
+            window.MouseUp(at + new Vector(20, 0), MouseButton.Left);
             Assert.False(window.IsDragging); Assert.Null(session.Transform); Assert.Same(original, session.Document.AlphaChannels["Object"]); Assert.Equal(history, session.History.Count);
         }
         finally { window.Close(); }

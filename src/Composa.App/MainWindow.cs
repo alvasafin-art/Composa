@@ -62,8 +62,6 @@ public sealed partial class MainWindow : Window
     private readonly Panel welcome;
     private readonly UpdateNotice updateNotice = new();
     private Action? refreshOptions;
-    private bool channelInspectorDragging;
-    private IPointer? channelInspectorPointer;
     private readonly Settings settings = Settings.Load();
     private readonly Recovery? recovery = Settings.Persist ? new Recovery() : null;
     // The status bar shows a problem in orange, or a note in the hint's color, in place of the tool hint until the next command.
@@ -427,7 +425,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Every open document, in tab order.</summary>
     public IReadOnlyList<EditorSession> Sessions => sessions;
     /// <summary>Whether a drag on the canvas is mutating a bitmap in place, when nothing else may touch the document.</summary>
-    internal bool IsDragging => canvas.IsDragging || channelInspectorDragging;
+    internal bool IsDragging => canvas.IsDragging;
     /// <summary>The remembered preferences; tests read them back without anything reaching disk.</summary>
     public Settings Settings => settings;
     public CanvasView Canvas => canvas;

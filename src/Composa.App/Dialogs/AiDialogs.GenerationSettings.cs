@@ -212,7 +212,7 @@ public static partial class AiDialogs
             var toggle = Ui.Switch("", draft.Enabled, value => loras[slot] = loras[slot] with { Enabled = value });
             Avalonia.Automation.AutomationProperties.SetName(toggle, name);
             var strength = Ui.Number(draft.Strength, 0, 3, value => loras[slot] = loras[slot] with { Strength = value },
-                step: 0.01, format: "0.00", width: double.NaN, scrub: false);
+                step: 0.01, format: "0.00", width: double.NaN);
             strength.Name = $"LoraWeight{index + 1}";
             strength.AllowSpin = false;
             strength.Height = combo.Height;

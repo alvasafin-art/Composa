@@ -385,7 +385,7 @@ public sealed class SceneCameraUiTests
             Dispatcher.UIThread.RunJobs();
             Assert.NotEqual(fovBefore, lens.Value);
             Assert.True(await window.WaitForSceneCameraPreview());
-            var lensPoint = lens.TranslatePoint(new Point(lens.Bounds.Width * .46, lens.Bounds.Height * .5), window)!.Value;
+            var lensPoint = lens.TranslatePoint(lens.TrackBounds.Center, window)!.Value;
             var qualityBeforeSlider = window.CameraQueue.QualityFrames;
             window.MouseDown(lensPoint, MouseButton.Left);
             window.MouseMove(lensPoint + new Vector(18, 0), RawInputModifiers.LeftMouseButton);

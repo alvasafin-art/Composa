@@ -10,8 +10,8 @@ using Avalonia.Media;
 namespace Composa.App.Controls;
 
 /// <summary>
-/// An exact numeric field with a thin track. Drag to change its value, hold Alt for fine steps, or double-click
-/// to type. Arrow keys and the mouse wheel step by one. Programmatic updates do not raise <see cref="Changed"/>.
+/// An exact numeric field with a thin slider track. Drag the track to adjust the value, or double-click to type.
+/// Arrow keys and the mouse wheel step by one. Programmatic updates do not raise <see cref="Changed"/>.
 /// </summary>
 public sealed class SliderField : Control
 {
@@ -25,6 +25,7 @@ public sealed class SliderField : Control
 
     private static readonly IBrush TextShadowBrush = new SolidColorBrush(Color.Parse("#B0000000"));
     private static readonly IPen FocusPen = new Pen(Palette.Accent);
+    private static readonly Cursor TrackCursor = new(StandardCursorType.SizeWestEast);
     private static readonly IPen HoverPen = new Pen(new SolidColorBrush(Color.Parse("#6A6A6A")));
     /// <summary>How much of the track shows beyond the value, and how much up to it.</summary>
     private const double TrackRestOpacity = 0.3, TrackFillOpacity = 0.85;
@@ -56,7 +57,6 @@ public sealed class SliderField : Control
         Height = DefaultHeight;
         Width = 120;
         Focusable = true;
-        Cursor = new Cursor(StandardCursorType.SizeWestEast);
         VerticalAlignment = VerticalAlignment.Center;
         Locale.Tip(this, BuildTip());
         ToolTip.SetShowDelay(this, 450);
@@ -68,7 +68,7 @@ public sealed class SliderField : Control
     internal string Unit { get; set; } = "";
     internal double? PanelLabelWidth { get; set; }
     internal double? TrackCeiling { get; set; }
-    // Narrow toolbar fields keep their full scrub area and put the track under the label and value.
+    // Narrow toolbar fields put the track below the label and readout.
     private bool IsStacked(double width) => width < 212;
     private double ValueColumn(double width) => IsStacked(width) ? Math.Min(56, width * .36) : 57;
     private bool UseModernControls => GetValue(Palette.UpdatedControlsProperty);
@@ -78,6 +78,8 @@ public sealed class SliderField : Control
     private double TrackRight => Stacked ? Bounds.Width - 4 : Bounds.Width - ValueWidth - 8;
     private double TextCenter => Stacked ? (Bounds.Height - 9) / 2 : Bounds.Height / 2;
     private double TrackCenter => Stacked ? Bounds.Height - 5 : Bounds.Height / 2;
+    internal Rect TrackBounds => new(TrackLeft, TrackCenter - 1, Math.Max(0, TrackRight - TrackLeft), 2);
+    private bool IsOnTrack(Point position) => TrackBounds.Inflate(new Thickness(0, 4)).Contains(position);
     private bool UsesLogarithmicTrack => TrackStartsAtZero || (Logarithmic && min > 0);
     private double TrackOffset => TrackStartsAtZero ? 1 - min : 0;
 
@@ -192,7 +194,7 @@ public sealed class SliderField : Control
             Grid.SetRow(w, row); Grid.SetColumn(w, 0); Grid.SetRow(h, row); Grid.SetColumn(h, 1);
             grid.Children.Add(w); grid.Children.Add(h);
         }
-        Row(0, "Change", "Drag left or right");
+        Row(0, "Change", "Drag the slider track");
         Row(1, "Fine steps", "Hold Alt while dragging");
         Row(2, "Exact value", AbsoluteTrack ? "Click the value to type" : "Double-click to type");
         Row(3, $"Step by {unit}", "Arrow keys or scroll wheel");
@@ -308,7 +310,7 @@ public sealed class SliderField : Control
         var ceiling = TrackCeiling ?? max;
         var x = TrackLeft + span * TrackFraction(value, ceiling);
         var origin = min < 0 && max > 0 ? TrackLeft + span * TrackFraction(0, ceiling) : TrackLeft;
-        var rail = new Rect(TrackLeft, TrackCenter - 1, span, 2);
+        var rail = TrackBounds;
         var filled = new Rect(Math.Min(x, origin), rail.Y, Math.Abs(x - origin), rail.Height);
         using var opacity = context.PushOpacity(IsEnabled ? 1 : .45);
         context.DrawRectangle(Palette.Edge, null, rail, 1, 1);
@@ -350,7 +352,13 @@ public sealed class SliderField : Control
     }
 
     protected override void OnPointerEntered(PointerEventArgs e) { base.OnPointerEntered(e); hovered = true; InvalidateVisual(); }
-    protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); hovered = false; InvalidateVisual(); }
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        hovered = false;
+        Cursor = null;
+        InvalidateVisual();
+    }
 
     // ---- Pointer -----------------------------------------------------------------------------------------------------
 
@@ -358,21 +366,30 @@ public sealed class SliderField : Control
     {
         base.OnPointerPressed(e);
         if (editing || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (AbsoluteTrack && e.GetPosition(this).X >= Bounds.Width - ValueWidth) { BeginEdit(); e.Handled = true; return; }
-        // Avalonia counts a press soon after another at the same spot as a double-click even when the first one dragged;
-        // two quick drags in a row must stay drags, so only a press after a plain click opens the editor.
-        if (e.ClickCount >= 2 && !lastPressDragged) { BeginEdit(); e.Handled = true; return; }
+        var position = e.GetPosition(this);
+        var onTrack = IsOnTrack(position);
+        e.Handled = true;
+        // Avalonia also counts presses after a drag as double-clicks. Only consecutive clicks should open the editor.
+        if ((!onTrack && AbsoluteTrack && position.X >= Bounds.Width - ValueWidth) || (e.ClickCount >= 2 && !lastPressDragged))
+        {
+            BeginEdit();
+            return;
+        }
         ToolTip.SetIsOpen(this, false);
         Focus();
-        pressAt = e.GetPosition(this);
+        if (!onTrack)
+        {
+            lastPressDragged = false;
+            return;
+        }
+        pressAt = position;
         lastX = pressAt.X;
         dragStart = value;
         dragTravel = 0;
         pressed = true;
         dragging = false;
         e.Pointer.Capture(this);
-        if (AbsoluteTrack && pressAt.X >= TrackLeft && pressAt.X <= TrackRight &&
-            Math.Abs(pressAt.Y - TrackCenter) <= 5 && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        if (AbsoluteTrack && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
         {
             dragging = true;
             ScrubStateChanged?.Invoke(true);
@@ -380,14 +397,15 @@ public sealed class SliderField : Control
             SetFromUser(TrackValue((pressAt.X - TrackLeft) / (TrackRight - TrackLeft), TrackCeiling ?? max));
             dragStart = value;
         }
-        e.Handled = true;
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        var position = e.GetPosition(this);
+        Cursor = !editing && (pressed || IsOnTrack(position)) ? TrackCursor : null;
         if (editing || !pressed || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (UpdateDrag(e.GetPosition(this), e.KeyModifiers)) e.Handled = true;
+        if (UpdateDrag(position, e.KeyModifiers)) e.Handled = true;
     }
 
     private bool UpdateDrag(Point position, KeyModifiers modifiers)
@@ -400,7 +418,7 @@ public sealed class SliderField : Control
             lastX = pressAt.X;
             InvalidateVisual();
         }
-        var ceiling = AbsoluteTrack && pressAt.X >= TrackLeft && pressAt.X <= TrackRight ? TrackCeiling ?? max : max;
+        var ceiling = AbsoluteTrack ? TrackCeiling ?? max : max;
         ScrubModifiersChanged?.Invoke(modifiers);
         var logarithmic = UsesLogarithmicTrack && ceiling > min && DragUnitsPerPixel == null;
         var unitsPerPixel = DragUnitsPerPixel ?? ((logarithmic ? 1 : ceiling - min) / Math.Max(1, AbsoluteTrack ? TrackRight - TrackLeft : Bounds.Width));

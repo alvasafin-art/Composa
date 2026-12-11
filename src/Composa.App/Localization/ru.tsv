@@ -422,7 +422,6 @@ Drag the top edge to dock tools on the left, right or bottom	Перетащит�
 Drag to adjust the inner radius	Перетащите для изменения внутреннего радиуса
 Drag to blur	Потяните для размытия
 Drag to burn	Потяните для затемнения
-Drag to change the value (Alt: finer)	Потяните для изменения значения. Alt уменьшает шаг
 Drag to clone	Потяните для клонирования
 Drag to crop	Потяните рамку кадрирования
 Drag to dodge	Потяните для осветления
@@ -2887,7 +2886,6 @@ Top edge	Сверху
 Bottom edge	Снизу
 Advanced settings	Дополнительно
 Miter angle (°)	Предел угла (°)
-Drag to change the rotation angle (Alt: finer)	Потяните, чтобы изменить угол поворота (Alt для точности)
 Left	Слева
 Right	Справа
 Aspect	Пропорции
@@ -3250,3 +3248,4 @@ Waiting for image provider…	Ожидание результата…
 Layer size	Размер слоя
 The Vulkan archive is unavailable. Place Composa-MoGe3-Vulkan-Runner-win-x64.zip beside the application and retry.	Архив Vulkan недоступен. Поместите Composa-MoGe3-Vulkan-Runner-win-x64.zip рядом с приложением и повторите установку.
 h	ч
+Drag the slider track	Потяните дорожку ползунка

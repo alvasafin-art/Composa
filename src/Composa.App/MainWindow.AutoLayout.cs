@@ -90,7 +90,7 @@ public sealed partial class MainWindow
 
     private static NumericUpDown LayoutNumber(string name, double value, Action<double> set, double minimum = 0)
     {
-        var field = Ui.Number(value, minimum, DocumentLimits.MaxSide, set, format: "0.##", width: double.NaN, scrub: false);
+        var field = Ui.Number(value, minimum, DocumentLimits.MaxSide, set, format: "0.##", width: double.NaN);
         field.Name = name;
         field.MinWidth = 0;
         field.Height = field.MinHeight = 30;

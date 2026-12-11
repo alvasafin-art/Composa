@@ -12,7 +12,7 @@ using SkiaSharp;
 
 namespace Composa.App.Tests;
 
-/// <summary>The options bar's slider fields: drag to change, Alt-drag for fine steps, double-click to type, wheel and arrows step by one.</summary>
+/// <summary>Slider track gestures and exact numeric input.</summary>
 public class SliderFieldTests
 {
     private readonly MainWindow window;
@@ -45,7 +45,7 @@ public class SliderFieldTests
     public void Dragging_maps_the_field_width_to_the_range_and_Alt_slows_it_ten_times()
     {
         var field = Feather();
-        var start = Center(field);
+        var start = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
         window.MouseDown(start, MouseButton.Left);
         window.MouseMove(start + new Vector(60, 0), RawInputModifiers.LeftMouseButton);
         window.MouseUp(start + new Vector(60, 0), MouseButton.Left);
@@ -65,7 +65,7 @@ public class SliderFieldTests
     public void A_release_beyond_the_last_pointer_move_updates_the_field_value()
     {
         var field = Feather();
-        var at = Center(field);
+        var at = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
         window.MouseDown(at, MouseButton.Left);
         window.MouseMove(at + new Vector(12, 0), RawInputModifiers.LeftMouseButton);
         Assert.Equal(10, field.Value);
@@ -74,13 +74,14 @@ public class SliderFieldTests
     }
 
     [AvaloniaFact]
-    public void A_press_that_does_not_travel_leaves_the_value_alone()
+    public void Dragging_the_numeric_readout_even_toward_the_track_preserves_the_value()
     {
         var field = Feather();
         var at = Center(field) + new Vector(40, 0);
         window.MouseDown(at, MouseButton.Left);
-        window.MouseMove(at + new Vector(2, 0), RawInputModifiers.LeftMouseButton);
-        window.MouseUp(at + new Vector(2, 0), MouseButton.Left);
+        var end = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        window.MouseUp(end, MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(0, session.Feather);
         Assert.True(field.IsFocused);

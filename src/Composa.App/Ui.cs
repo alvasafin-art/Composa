@@ -165,7 +165,7 @@ public static class Ui
         return combo;
     }
 
-    public static NumericUpDown Number(double value, double min, double max, Action<double> changed, double step = 1, string format = "0", double width = 72, bool scrub = true)
+    public static NumericUpDown Number(double value, double min, double max, Action<double> changed, double step = 1, string format = "0", double width = 72)
     {
         var box = new NumericUpDown
         {
@@ -173,75 +173,10 @@ public static class Ui
             Width = width, ClipValueToMinMax = true, ShowButtonSpinner = false
         };
         box.ValueChanged += (_, e) => { if (e.NewValue is { } v) changed((double)v); };
-        if (scrub) Scrub(box, box);
         return box;
     }
 
-    /// <summary>How much slower a scrubbed value moves under the pointer while Alt is held.</summary>
-    private const double ScrubFineScale = 0.1;
-    /// <summary>Pixels a press must travel before a scrub starts, so a click leaves the value alone.</summary>
-    private const double ScrubThreshold = 3;
-
-    /// <summary>
-    /// Makes a label a drag target for the number field beside it, as in Photoshop: drag left or right to change the
-    /// value one whole unit per pixel, Alt for ten times finer. Typing in the field still takes decimals.
-    /// </summary>
-    public static T Scrub<T>(T label, NumericUpDown box) where T : Control
-    {
-        bool insideField = ReferenceEquals(label, box);
-        if (!insideField) label.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.SizeWestEast);
-        // Only what a control draws is hit; a label without a background would take the pointer on its glyphs alone.
-        if (label is TextBlock { Background: null } text) text.Background = Brushes.Transparent;
-        if (!insideField) Locale.Tip(label, "Drag to change the value (Alt: finer)");
-        ToolTip.SetShowDelay(label, 450);
-        double pressX = 0, lastX = 0, start = 0, travel = 0;
-        bool pressed = false, dragging = false;
-        label.AddHandler(Control.PointerPressedEvent, (_, e) =>
-        {
-            if (!e.GetCurrentPoint(label).Properties.IsLeftButtonPressed) return;
-            ToolTip.SetIsOpen(label, false);
-            pressX = lastX = e.GetPosition(label).X;
-            start = (double)(box.Value ?? 0);
-            travel = 0;
-            pressed = true;
-            dragging = false;
-            if (!insideField) { e.Pointer.Capture(label); e.Handled = true; }
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
-        label.AddHandler(Control.PointerMovedEvent, (_, e) =>
-        {
-            if (!pressed || !e.GetCurrentPoint(label).Properties.IsLeftButtonPressed) return;
-            var x = e.GetPosition(label).X;
-            if (!dragging)
-            {
-                if (Math.Abs(x - pressX) < ScrubThreshold) return;
-                dragging = true;
-                e.Pointer.Capture(label);
-                lastX = pressX;
-            }
-            travel += (x - lastX) * (e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Alt) ? ScrubFineScale : 1);
-            lastX = x;
-            // Whole numbers, as Photoshop scrubs: the field's own step and format decide what typing accepts.
-            var value = Math.Clamp((decimal)start + (decimal)Math.Round(travel) * (insideField ? box.Increment : 1), box.Minimum, box.Maximum);
-            if (box.Value != value) box.Value = value;
-            e.Handled = true;
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
-        void End(Avalonia.Input.IPointer pointer)
-        {
-            if (!pressed) return;
-            pressed = dragging = false;
-            if (Equals(pointer.Captured, label)) pointer.Capture(null);
-        }
-        label.AddHandler(Control.PointerReleasedEvent, (_, e) =>
-        {
-            bool handled = pressed && (dragging || !insideField);
-            End(e.Pointer);
-            if (handled) e.Handled = true;
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
-        label.PointerCaptureLost += (_, e) => { if (e.Source == label) End(e.Pointer); };
-        return label;
-    }
-
-    /// <summary>A track with a numeric readout. Drag to change, Alt-drag for fine steps, or double-click to type.</summary>
+    /// <summary>A slider track with a numeric readout. Drag the track to adjust the value or double-click to type it.</summary>
     /// <param name="track">The gradient for a value that controls color (see <see cref="Controls.SliderTracks"/>).</param>
     /// <param name="reset">The value the field's Reset button puts back; null leaves the button out.</param>
     public static Controls.SliderField SliderField(string label, double value, double min, double max, Action<double> changed, double step = 1, string format = "0", double width = 120,
