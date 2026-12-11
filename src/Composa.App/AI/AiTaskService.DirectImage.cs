@@ -54,6 +54,8 @@ public sealed partial class AiTaskService
         }
         var remaining = new List<SKBitmap>();
         byte[]? svgSource = null;
+        SKRectI decompositionContent = default;
+        SKSizeI decompositionFrame = default;
         try
         {
             if (request.Task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground)
@@ -104,7 +106,12 @@ public sealed partial class AiTaskService
             }
             if (decompose)
             {
-                files = new([await Task.Run(() => DirectImageEdit.EncodePng(prepared!.SourceImage), linked.Token)]);
+                files = new([await Task.Run(() =>
+                {
+                    using var padded = NanoBanana.Pad(prepared!.SourceImage, out decompositionContent);
+                    decompositionFrame = new(padded.Width, padded.Height);
+                    return DirectImageEdit.EncodePng(padded);
+                }, linked.Token)]);
                 prompt = "Decompose this image into 3 to 6 separate full-canvas PNG layers. Return the reconstructed background first, then isolated foreground elements on transparent layers in stacking order. Preserve the position, scale and framing of every element. " + request.Prompt;
             }
             var variants = decompose || svg ? 1 : request.Settings.Variants;
@@ -124,8 +131,8 @@ public sealed partial class AiTaskService
                 if (generator.IsGemini && !selectionTask)
                 {
                     if (upscale) files = new([await Task.Run(() => DirectImageEdit.EncodePng(prepared!.SourceImage), linked.Token)]);
-                    var width = editInputs?.Width ?? (decompose ? prepared!.SourceImage.Width : request.Settings.Width);
-                    var height = editInputs?.Height ?? (decompose ? prepared!.SourceImage.Height : request.Settings.Height);
+                    var width = editInputs?.Width ?? (decompose ? decompositionFrame.Width : request.Settings.Width);
+                    var height = editInputs?.Height ?? (decompose ? decompositionFrame.Height : request.Settings.Height);
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                     timeout.CancelAfter(TimeSpan.FromMinutes(6));
                     using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
@@ -135,6 +142,7 @@ public sealed partial class AiTaskService
                     while (output.Images.Count != 0)
                     {
                         var generated = output.TakeFirst();
+                        if (decompose) generated = NanoBanana.Unpad(generated, decompositionContent, decompositionFrame);
                         if (editInputs != null) generated = await Task.Run(() => editInputs.Finish(generated));
                         if (remove && prepared!.SelectionMask is { } geminiRemoval)
                         {
@@ -194,7 +202,8 @@ public sealed partial class AiTaskService
             if (svg)
             {
                 using var source = new MemoryStream(svgSource!, writable: false);
-                var content = SvgImporter.ReadVectors(source, DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels());
+                var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
+                var content = await Task.Run(() => SvgImporter.ReadVectors(source, budget), linked.Token);
                 if (content == null)
                 {
                     if (remaining.Count == 0) throw new InvalidDataException("Gemini returned an SVG without a usable preview.");
@@ -207,7 +216,11 @@ public sealed partial class AiTaskService
                     foreach (var image in remaining) image.Dispose();
                     remaining.Clear();
                 }
-                try { target.PlaceSmartObject(content, "Nano Banana 3 SVG", originalSvg: svgSource); }
+                try
+                {
+                    await WaitForResultTargetAsync(target, targetAvailable, linked.Token);
+                    target.PlaceSmartObject(content, "Nano Banana 3 SVG", originalSvg: svgSource);
+                }
                 catch
                 {
                     if (remaining.Count == 0)
