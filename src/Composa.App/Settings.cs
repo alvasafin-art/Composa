@@ -29,6 +29,9 @@ public sealed class Settings
     public bool AcceptedMarigoldTerms { get; set; }
     public string? PanoramaPythonPath { get; set; }
     public string? PanoramaComfyRoot { get; set; }
+    public string? AiStorageDirectory { get; set; }
+    public Dictionary<string, string> ComfyLocalInstallations { get; set; } = [];
+    public Dictionary<string, string> ComfyLocalLibraries { get; set; } = [];
     public bool RememberAiPrompts { get; set; } = true;
     public double WindowWidth { get; set; } = 1280;
     public double WindowHeight { get; set; } = 820;

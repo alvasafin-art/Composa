@@ -1,0 +1,132 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Composa.IO;
+
+namespace Composa.App.AI;
+
+internal static class ManagedComfy
+{
+    internal sealed record Package(string Label, string File, long Size, string Sha256)
+    {
+        public override string ToString() => Label;
+    }
+
+    internal const string Endpoint = "http://127.0.0.1:8188";
+    internal const string OwnerMarker = ".composa-managed";
+    private const string Version = "v0.48.0";
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private static Process? server;
+    internal static string Folder => Path.Combine(AiStorage.Root, "ComfyUI");
+    internal static bool IsRunning => server is { HasExited: false };
+    internal static LocalComfyInstallation? Installation => File.Exists(Path.Combine(Folder, OwnerMarker))
+        ? LocalComfyInstallation.Resolve(Folder, null) : null;
+
+    internal static Package[] Packages => !OperatingSystem.IsWindows() ? [] : RuntimeInformation.ProcessArchitecture switch
+    {
+        Architecture.X64 =>
+        [
+            new("NVIDIA / CPU (CUDA 13)", "nvidia", 2049102226, "66356e4e1bf2271f1198c52c6b4260ed6efbc7b606c951aac53df21ab41d3d08"),
+            new("NVIDIA (CUDA 12.6)", "nvidia_cu126", 1940385665, "0b30c6538e235521bf38e0cf751c45fb4bc756a1e8aaae4e3115cfdc7e50684"),
+            new("AMD (ROCm)", "amd", 1666383450, "72721d29634412516af8823a3b1ba1888495dab18eee9466fc92489433d17d84"),
+            new("Intel (XPU)", "intel", 1481545258, "78121e8b251452916fdfce5ad9d80804891f77530f677d7d0385455a916abad5")
+        ],
+        Architecture.Arm64 =>
+        [
+            new("NVIDIA (Windows ARM64)", "nvidia_arm64", 1886670301, "dc2b1117618957989068a4b7109e817a366831967971a4df1d9992b57b03bcdc")
+        ],
+        _ => []
+    };
+
+    internal static async Task InstallAsync(Package package, IProgress<TransferProgress> progress, CancellationToken token)
+    {
+        if (!Packages.Contains(package)) throw new PlatformNotSupportedException();
+        if (Installation != null) return;
+        if (Directory.Exists(Folder)) throw new IOException("The ComfyUI folder already exists. Connect it as an existing installation.");
+        var tar = Path.Combine(Environment.SystemDirectory, "tar.exe");
+        if (!File.Exists(tar)) throw new IOException("Windows tar.exe is required to extract ComfyUI Portable.");
+        var root = AiStorage.Root;
+        if (new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace < package.Size * 4)
+            throw new IOException("There is not enough free space for the ComfyUI archive and its extracted files.");
+        var stage = Path.Combine(root, "comfy-install-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stage);
+        try
+        {
+            var archive = Path.Combine(stage, "release.7z");
+            var expanded = Directory.CreateDirectory(Path.Combine(stage, "expanded")).FullName;
+            var url = $"https://github.com/Comfy-Org/ComfyUI/releases/download/{Version}/ComfyUI_windows_portable_{package.File}.7z";
+            using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
+            {
+                response.EnsureSuccessStatusCode();
+                await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                await using var output = new FileStream(archive, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                await TransferProgress.CopyAsync(source, output, "Downloading ComfyUI Portable…", package.Size, progress, token,
+                    package.Size).ConfigureAwait(false);
+            }
+            progress.Report(new("Checking the ComfyUI archive…"));
+            await using (var file = File.OpenRead(archive))
+                if (!Convert.ToHexStringLower(await SHA256.HashDataAsync(file, token).ConfigureAwait(false)).Equals(package.Sha256, StringComparison.Ordinal))
+                    throw new InvalidDataException("The ComfyUI archive did not match its SHA-256 checksum.");
+
+            progress.Report(new("Extracting ComfyUI Portable…"));
+            var start = new ProcessStartInfo(tar) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+            foreach (var arg in new[] { "-xf", archive, "-C", expanded }) start.ArgumentList.Add(arg);
+            using var extract = Process.Start(start) ?? throw new IOException("The ComfyUI extractor could not start.");
+            var errors = extract.StandardError.ReadToEndAsync();
+            try { await extract.WaitForExitAsync(token).ConfigureAwait(false); }
+            catch (OperationCanceledException)
+            {
+                if (!extract.HasExited) extract.Kill(entireProcessTree: true);
+                await extract.WaitForExitAsync().ConfigureAwait(false);
+                throw;
+            }
+            if (extract.ExitCode != 0) throw new IOException(await errors.ConfigureAwait(false));
+            var portable = Directory.EnumerateDirectories(expanded)
+                .Select(path => (Path: path, Installation: LocalComfyInstallation.Resolve(path, null)))
+                .FirstOrDefault(item => item.Installation?.Python != null).Path;
+            if (portable == null) throw new InvalidDataException("The portable archive does not contain ComfyUI and Python.");
+            token.ThrowIfCancellationRequested();
+            await File.WriteAllTextAsync(Path.Combine(portable, OwnerMarker), Version, token).ConfigureAwait(false);
+            Directory.Move(portable, Folder);
+        }
+        finally { Directory.Delete(stage, recursive: true); }
+    }
+
+    internal static void Start(bool cpu)
+    {
+        if (IsRunning) return;
+        Stop();
+        var installation = Installation ?? throw new IOException("Install ComfyUI Portable first.");
+        var start = new ProcessStartInfo(installation.Python ?? throw new IOException("The ComfyUI Python executable is missing."))
+        {
+            WorkingDirectory = Folder, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in new[] { "-s", Path.Combine(installation.Root, "main.py"), "--listen", "127.0.0.1",
+            "--port", "8188", "--windows-standalone-build", "--disable-auto-launch" })
+            start.ArgumentList.Add(arg);
+        if (cpu) start.ArgumentList.Add("--cpu");
+        var temporary = Directory.CreateDirectory(Path.Combine(Folder, "temp")).FullName;
+        start.Environment["TEMP"] = start.Environment["TMP"] = start.Environment["TMPDIR"] = temporary;
+        start.Environment["HF_HOME"] = Path.Combine(Folder, "cache", "huggingface");
+        start.Environment["TORCH_HOME"] = Path.Combine(Folder, "cache", "torch");
+        start.Environment["PIP_CACHE_DIR"] = Path.Combine(Folder, "cache", "pip");
+        server = Process.Start(start) ?? throw new IOException("ComfyUI could not start.");
+        server.OutputDataReceived += (_, args) => { if (args.Data != null) Trace.WriteLine(args.Data, "ComfyUI"); };
+        server.ErrorDataReceived += (_, args) => { if (args.Data != null) Trace.WriteLine(args.Data, "ComfyUI"); };
+        server.BeginOutputReadLine();
+        server.BeginErrorReadLine();
+    }
+
+    internal static void Stop()
+    {
+        var process = server;
+        server = null;
+        if (process == null) return;
+        using (process)
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+        }
+    }
+}

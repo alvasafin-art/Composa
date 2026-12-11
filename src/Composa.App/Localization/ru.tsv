@@ -3245,5 +3245,51 @@ Loading the Vulkan archive…	Чтение архива Vulkan…
 Downloading the Vulkan runtime…	Скачивание среды Vulkan…
 Downloading result…	Скачивание результата…
 Waiting for image provider…	Ожидание результата…
+Local ComfyUI installation	Установка ComfyUI на этом ПК
+Use detected ComfyUI Desktop	Подключить найденный ComfyUI Desktop
+ComfyUI model folder override	Папка моделей ComfyUI
+Install in local ComfyUI	Установить в локальный ComfyUI
+Install on server	Установить на сервер
+Install model	Установить модель
+Installing the ComfyUI model…	Установка модели ComfyUI…
+Waiting for the server to download the model…	Ожидание загрузки модели на сервере…
+Downloading the ComfyUI model…	Скачивание модели ComfyUI…
+Model installed.	Модель установлена.
+Local AI storage	Хранилище локального ИИ
+Current AI folder	Текущая папка ИИ
+AI folder	Папка ИИ
+Copy AI files to this folder	Скопировать файлы ИИ сюда
+Use this AI folder	Использовать эту папку
+Copying AI files…	Копирование файлов ИИ…
+Remove verified old copies	Удалить проверенные старые копии
+Checking the old AI files…	Проверка старых файлов ИИ…
+Removing verified old copies…	Удаление проверенных старых копий…
+Verified duplicates were removed from the old folder.	Проверенные копии удалены из старой папки.
+Preparing AI storage…	Подготовка хранилища ИИ…
+Save settings and restart Composa to use this folder.	Сохраните настройки и перезапустите Composa, чтобы использовать эту папку.
+Choose an absolute path for the AI folder.	Укажите полный путь к папке ИИ.
+Python executable	Исполняемый файл Python
+Check Python	Проверить Python
+Choose the Python executable to check.	Выберите исполняемый файл Python для проверки.
+Python passed the local inference check.	Python прошёл проверку локального запуска.
+Python could not run local inference on the selected device.	Python не смог выполнить проверку на выбранном устройстве.
+ComfyUI Portable package	Пакет ComfyUI Portable
+Install ComfyUI Portable	Установить ComfyUI Portable
+Installing ComfyUI Portable…	Установка ComfyUI Portable…
+Downloading ComfyUI Portable…	Скачивание ComfyUI Portable…
+Checking the ComfyUI archive…	Проверка архива ComfyUI…
+Extracting ComfyUI Portable…	Распаковка ComfyUI Portable…
+Start on CPU	Использовать CPU
+Start local ComfyUI	Запустить локальный ComfyUI
+Stop local ComfyUI	Остановить локальный ComfyUI
+A ComfyUI server already uses the local port.	Локальный порт уже занят сервером ComfyUI.
+ComfyUI is starting. Test the connection when it is ready.	ComfyUI запускается. Проверьте подключение после запуска.
+AI operation failed.	Операция ИИ завершилась с ошибкой.
+Stop the local ComfyUI before copying its library.	Остановите локальный ComfyUI перед копированием его библиотеки.
+Remove old AI copies?	Удалить старые копии файлов ИИ?
+Composa will remove files from the old folder after verifying their copies in the active AI folder.	Composa удалит файлы из старой папки после проверки их копий в активной папке ИИ.
+Remove verified copies	Удалить проверенные копии
+Stop waiting	Прекратить ожидание
+Stopped waiting. The server may still be downloading the model.	Ожидание остановлено. Сервер ещё может скачивать модель.
 {0:0.0} / {1:0.0} MB	{0:0.0} / {1:0.0} МБ
 {0:0.0} MB	{0:0.0} МБ

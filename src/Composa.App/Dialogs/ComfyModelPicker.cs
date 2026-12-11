@@ -14,6 +14,9 @@ public sealed class ComfyModelPicker : StackPanel
     private readonly Dictionary<string, Dictionary<string, string>> drafts = new(StringComparer.Ordinal);
     private readonly HashSet<string> changed = new(StringComparer.Ordinal);
     public event Action? ChoicesChanged;
+    internal Func<string, string>? InstallLabel { get; set; }
+    internal Func<string, WorkflowModelSlot, string, Task>? Install { get; set; }
+    internal bool InstallationBusy { get; set; }
     private AiTaskKind? tool;
     private sealed record Option(string? Name, string Label) { public override string ToString() => Label; }
 
@@ -110,6 +113,12 @@ public sealed class ComfyModelPicker : StackPanel
             combo.SelectionBoxItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) => FileLabel(option?.Label));
             Locale.Tip(combo, string.Format(Locale.T("{0}.{1} · node {2}"), slot.NodeType, slot.Input, slot.NodeId));
             var hint = Note("");
+            var install = Ui.TextButton(InstallLabel?.Invoke(address) ?? "Install model", () => { });
+            install.Click += async (_, _) =>
+            {
+                if (Install == null || InstallationBusy) return;
+                await Install(address, slot, (combo.SelectedItem as Option)?.Name ?? slot.Default);
+            };
             void Hint()
             {
                 var selected = (combo.SelectedItem as Option)?.Name ?? slot.Default;
@@ -119,6 +128,9 @@ public sealed class ComfyModelPicker : StackPanel
                     : resolved == null ? $"Unavailable file: {selected} ({slot.LoaderKey})"
                     : "Server model: " + resolved);
                 hint.IsVisible = connected && resolved == null;
+                install.IsVisible = Install != null && connected && backendAvailable && available != null && resolved == null &&
+                    selected.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
+                install.IsEnabled = !InstallationBusy;
                 Locale.Tip(combo, hint.Text);
                 hint.Foreground = connected && resolved == null ? Brushes.Orange : Palette.Secondary;
             }
@@ -135,7 +147,7 @@ public sealed class ComfyModelPicker : StackPanel
             var label = slot.Kind == EngineAssetKind.DiffusionModel ? "Main model" : slot.Label;
             fields.Add(Ui.Column(4, StudioSettingsLayout.SetupField(label +
                 (slots.Count(other => other.Kind == slot.Kind && (other.LoaderKey != slot.LoaderKey || other.Default != slot.Default)) > 0
-                    ? " · " + slot.NodeId : ""), combo), hint));
+                    ? " · " + slot.NodeId : ""), combo), hint, install));
         }
         foreach (var row in fields.Chunk(2)) Children.Add(StudioSettingsLayout.SetupColumns(row));
     }
