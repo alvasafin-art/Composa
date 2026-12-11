@@ -82,7 +82,9 @@ public class SmartObjectUiTests
         advanced.GetVisualDescendants().OfType<ComboBox>().Single(combo => combo.SelectedItem?.ToString() == "Original size")
             .SelectedItem = Composa.AI.AiDimensions.Label(2);
         advanced.Close(true); Dispatcher.UIThread.RunJobs();
-        prompt.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiVariants2").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var variants = prompt.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRunVariants");
+        var variantsMenu = Assert.IsType<MenuFlyout>(variants.Flyout);
+        variantsMenu.Items.OfType<MenuItem>().Single(item => item.Name == "AiVariants2").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Assert.Equal(2, (await asking)!.Variants);
         var profile = settings.OperationFor(null,Composa.AI.AiTaskKind.GenerativeFill);
         Assert.Equal(1, profile.Variants); Assert.Equal(2, profile.Megapixels); Assert.False(profile.OriginalSize); window.Close();

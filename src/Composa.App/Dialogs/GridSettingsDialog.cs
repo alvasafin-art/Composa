@@ -12,8 +12,6 @@ namespace Composa.App.Dialogs;
 /// </summary>
 public static class GridSettingsDialog
 {
-    private static readonly IBrush Warning = new SolidColorBrush(Color.Parse("#E0A040"));
-
     public static async Task<(LayoutGrid Grid, GridAppearance Appearance)?> Show(Window owner, LayoutGrid initialGrid, GridAppearance initialAppearance,
         Action<LayoutGrid, GridAppearance> preview)
     {
@@ -43,9 +41,9 @@ public static class GridSettingsDialog
             updating = false;
             swatch.Background = new SolidColorBrush(a.Color.ToAvalonia());
             note.Text = g.IsValid
-                ? $"A subdivision every {g.Step:0.##} pixels."
-                : $"Use gridlines every {LayoutGrid.MinSpacing}-{LayoutGrid.MaxSpacing} pixels and {LayoutGrid.MinSubdivisions}-{LayoutGrid.MaxSubdivisions} subdivisions, no more than the pixels between gridlines.";
-            note.Foreground = g.IsValid ? Palette.Secondary : Warning;
+                ? Locale.Message($"A subdivision every {g.Step:0.##} pixels.")
+                : Locale.Message($"Use gridlines every {LayoutGrid.MinSpacing}-{LayoutGrid.MaxSpacing} pixels and {LayoutGrid.MinSubdivisions}-{LayoutGrid.MaxSubdivisions} subdivisions, no more than the pixels between gridlines.");
+            note.Foreground = g.IsValid ? Palette.Secondary : Palette.SettingsWarningText;
             dialog.CanAccept = g.IsValid;
             if (g.IsValid) preview(g, a);
         }

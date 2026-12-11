@@ -20,7 +20,7 @@ public static partial class AiDialogs
 
     private static Border Section(string title, params Control[] controls) => new()
     {
-        Background = Palette.Panel, CornerRadius = new CornerRadius(5), Padding = new Thickness(10),
+        Background = Palette.Panel, CornerRadius = Palette.SettingsCardRadius, Padding = new Thickness(10),
         Child = Ui.Column(8, new Control[] { Ui.Label(Locale.T(title), weight: Avalonia.Media.FontWeight.SemiBold) }.Concat(controls).ToArray())
     };
     public static async Task<IReadOnlyList<string>?> LayerTags(Window owner, Layer layer, Settings settings)
@@ -444,9 +444,9 @@ public static partial class AiDialogs
             serverApiFields.IsVisible = selectedProvider == "compatible";
             serverHelp.Text = selectedProvider switch
             {
-                "compatible" => "Requests originate on the ComfyUI server. Set AVS_COMPATIBLE_API_KEY there if required.",
-                "openai" => "Uses OPENAI_API_KEY on the ComfyUI server.",
-                _ => "Uses the CLI and its signed-in account on the ComfyUI server."
+                "compatible" => Locale.T("Requests originate on the ComfyUI server. Set AVS_COMPATIBLE_API_KEY there if required."),
+                "openai" => Locale.T("Uses OPENAI_API_KEY on the ComfyUI server."),
+                _ => Locale.T("Uses the CLI and its signed-in account on the ComfyUI server.")
             };
             catalogue = [];
             UpdateEfforts();
@@ -726,7 +726,7 @@ public static partial class AiDialogs
         var iconPicker = Ui.Combo(Enum.GetValues<IconStyle>(), chosenIconStyle,
             style => style == IconStyle.Filled ? "Filled icons" : "Outline icons", style => chosenIconStyle = style, double.NaN);
         iconPicker.Name = "EditorIconStylePicker";
-        Avalonia.Automation.AutomationProperties.SetName(themePicker, "Interface theme");
+        Avalonia.Automation.AutomationProperties.SetName(themePicker, Locale.T("Interface theme"));
         var editor = owner as MainWindow;
         var initialSetup = editor?.ReadEditorSetup() ?? new(settings.Theme, EditorLayoutPreset.Classic, AiPanelPlacement.UnderSelection);
         var chosenLayout = initialSetup.Layout;
@@ -734,11 +734,11 @@ public static partial class AiDialogs
         var layoutPicker = Ui.Combo(Enum.GetValues<EditorLayoutPreset>(), chosenLayout, EditorSetup.LayoutLabel, value => chosenLayout = value, 190);
         layoutPicker.Width = double.NaN;
         layoutPicker.Name = "EditorLayoutPicker";
-        Avalonia.Automation.AutomationProperties.SetName(layoutPicker, "Workspace layout");
+        Avalonia.Automation.AutomationProperties.SetName(layoutPicker, Locale.T("Workspace layout"));
         var aiPanelPicker = Ui.Combo(Enum.GetValues<AiPanelPlacement>(), chosenAiPanel, EditorSetup.AiPanelLabel, value => chosenAiPanel = value, 190);
         aiPanelPicker.Width = double.NaN;
         aiPanelPicker.Name = "EditorAiPanelPicker";
-        Avalonia.Automation.AutomationProperties.SetName(aiPanelPicker, "AI panel placement");
+        Avalonia.Automation.AutomationProperties.SetName(aiPanelPicker, Locale.T("AI panel placement"));
         const string rememberPromptsLabel = "Remember prompts per operation in each open document";
         var rememberPrompts = new Controls.EditorSwitch { Name = "RememberAiPrompts", Content = Locale.T(rememberPromptsLabel), IsChecked = settings.RememberAiPrompts };
         Locale.Tip(rememberPrompts, "Prompts stay in memory until the editor closes. Turning this off clears the drafts.");
@@ -1736,7 +1736,7 @@ public static partial class AiDialogs
         var profile = settings.OperationFor(engine?.Id, AiTaskKind.Upscale, engine?.PaidApi == true);
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
-        void Refresh() => dimensions.Text = $"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas");
+        void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas"));
         var scale = Ui.Combo(new[] { 2, 4 }, factor, value => "×" + value, value => { factor = value; Refresh(); }, 100);
         Refresh();
         var model = directModel ?? (engine != null
@@ -1823,8 +1823,6 @@ public static partial class AiDialogs
         var mode = Ui.Combo(new[] { AiExpansionMode.MaskedRegion, AiExpansionMode.WholeImage }, expansionMode,
             value => value == AiExpansionMode.MaskedRegion ? "Empty area only · preserve image" : "Regenerate whole expanded image",
             value => { expansionMode = value; RefreshExpandChoices(); Refresh(); }, 300);
-        var variantButtons = AiGenerationControls.QuickRuns(value => { variants = value; dialog!.SubmitGeneration(); });
-        variantButtons.IsVisible = AiGenerationControls.SupportsVariants(task);
         AiOperationSettings CaptureProfile() => profile with
         {
             Scene=scene.Normalized(), AlignPixels = settings.AiAlignMaskedEdits,
@@ -1947,7 +1945,7 @@ public static partial class AiDialogs
             }
             catch (Exception error)
             {
-                sizeError.Text = error.Message;
+                sizeError.Text = Locale.Message(error.Message);
                 sizeError.IsVisible = true;
                 if (dialog != null) dialog.CanAccept = false;
             }
@@ -1956,7 +1954,7 @@ public static partial class AiDialogs
             var estimate = paid ? PartnerPricing.EstimateForTask(task, service?.ServerCapabilities,
                 service!.SelectedEngine!.ApiModel!, quality, count, variants, profile.NanoBananaThinkingLevel) : null;
             cost.IsVisible = paid && !toneOnly;
-            cost.Text = paid ? estimate?.Label ?? "Paid API · estimate unavailable" : "";
+            cost.Text = paid ? Locale.Message(estimate?.Label ?? "Paid API · estimate unavailable") : "";
         }
         prompt.IsVisible = task != AiTaskKind.GenerativeExpand;
         var content = Ui.Column(AiGenerationControls.EditorSpacing, prompt, new AiPromptToolbar(controls, actions));
@@ -1969,7 +1967,12 @@ public static partial class AiDialogs
         content.Children.Add(cost);
         content.Children.Add(sizeError);
         var body = new ScrollViewer { Content = content, MaxHeight = Math.Clamp(owner.Bounds.Height - 170, 300, 650), HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
-        dialog = new DialogWindow(task.DisplayName(), body, "Run"); dialog.PlaceGenerationActions(actions, variantButtons);
+        dialog = new DialogWindow(task.DisplayName(), body, "Run");
+        dialog.PlaceGenerationActions(actions, AiGenerationControls.SupportsVariants(task), count =>
+        {
+            variants = count;
+            dialog.SubmitGeneration();
+        });
         if (references != null)
         {
             references.Owner = dialog;

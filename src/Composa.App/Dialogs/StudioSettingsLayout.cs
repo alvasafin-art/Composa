@@ -14,7 +14,7 @@ internal static class StudioSettingsLayout
     internal static Border Card(Control content, double padding = 14) => new()
     {
         Background = Palette.Panel, BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(8), Padding = new Thickness(padding), Child = content
+        CornerRadius = Palette.SettingsCardRadius, ClipToBounds = true, Padding = new Thickness(padding), Child = content
     };
 
     internal static TextBlock Caption(string text) => new()
@@ -49,9 +49,9 @@ internal static class StudioSettingsLayout
         input.Background = Palette.Field;
         input.BorderBrush = Palette.SettingsFieldLine;
         input.BorderThickness = new Thickness(1);
-        input.CornerRadius = new CornerRadius(5);
+        input.CornerRadius = Palette.Capsule;
         input.FontSize = 11;
-        input.Padding = new Thickness(10, 0);
+        input.Padding = Palette.CapsuleTextPadding;
         if (input is TextBox text) text.VerticalContentAlignment = VerticalAlignment.Center;
         if (input is ComboBox combo)
         {
@@ -175,7 +175,7 @@ internal static class StudioSettingsLayout
 
     internal static Border InsetRow(Control row, IBrush? background = null, double vertical = 7) => new()
     {
-        Background = background, Padding = new Thickness(15, vertical),
+        Background = background, Padding = new Thickness(Palette.CapsuleTextPadding.Left, vertical),
         BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0), Child = row
     };
 
@@ -191,8 +191,7 @@ internal static class StudioSettingsLayout
         row.Name = name;
         row.IsEnabled = enabled;
         if (!enabled) row.Resources["ButtonBackgroundDisabled"] = Avalonia.Media.Brushes.Transparent;
-        row.Padding = new Thickness(15, 8);
-        row.CornerRadius = new CornerRadius(0);
+        row.CornerRadius = Palette.Capsule;
         return new Border { Child = row, Background = expanded ? Palette.PanelRaised : null,
             BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0) };
     }
@@ -203,7 +202,7 @@ internal static class StudioSettingsLayout
         {
             Content = content, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             HorizontalAlignment = HorizontalAlignment.Stretch, Background = Brushes.Transparent,
-            Padding = new Thickness(12, 8), MinHeight = 38
+            Padding = new Thickness(Palette.CapsuleTextPadding.Left, 8), MinHeight = 38
         };
         button.Classes.Add("flat");
         button.Click += (_, _) => open();
@@ -272,6 +271,18 @@ internal sealed class StudioSettingsWindow : DialogWindow
         Title = Locale.T(AppInfo.Name + (firstRun ? " — Initial setup" : " — Settings"));
         Background = Palette.Window;
         if (OperatingSystem.IsWindows()) FontFamily = new FontFamily("Segoe UI Variable, Segoe UI");
+        Styles.Add(new Style(selector => selector.OfType<TextBox>().Not(s => s.PropertyEquals(TextBox.AcceptsReturnProperty, true)))
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.CornerRadiusProperty, Palette.Capsule),
+                new Setter(TemplatedControl.PaddingProperty, Palette.CapsuleTextPadding)
+            }
+        });
+        Styles.Add(new Style(selector => selector.OfType<TextBox>().PropertyEquals(TextBox.AcceptsReturnProperty, true))
+        {
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Palette.SettingsCardRadius) }
+        });
         Buttons.Margin = new Thickness(0);
         Buttons.VerticalAlignment = VerticalAlignment.Center;
         Buttons.Children.OfType<Button>().Last().IsDefault = false;
@@ -279,7 +290,7 @@ internal sealed class StudioSettingsWindow : DialogWindow
         {
             Setters =
             {
-                new Setter(MinHeightProperty, 32d), new Setter(TemplatedControl.PaddingProperty, new Thickness(12, 0)),
+                new Setter(MinHeightProperty, 32d), new Setter(TemplatedControl.PaddingProperty, Palette.CapsuleTextPadding),
                 new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
                 new Setter(VerticalContentAlignmentProperty, VerticalAlignment.Center)
             }

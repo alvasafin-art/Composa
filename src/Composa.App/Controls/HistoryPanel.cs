@@ -184,7 +184,7 @@ public sealed class HistoryPanel : UserControl
         }
         var row = new Border
         {
-            Height = RowHeight, Margin = new Thickness(4, 0), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 0, 6, 0), Child = grid, Cursor = new Cursor(StandardCursorType.Hand),
+            Height = RowHeight, Margin = new Thickness(4, 0), CornerRadius = Palette.Capsule, Padding = Palette.CompactCapsulePadding, Child = grid, Cursor = new Cursor(StandardCursorType.Hand),
             Background = current ? Palette.Selected : Brushes.Transparent, Tag = step
         };
         if (!current)

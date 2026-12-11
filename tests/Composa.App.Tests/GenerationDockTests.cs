@@ -146,7 +146,7 @@ public class GenerationDockTests
             Pump();
             var panel = window.AiFloatingPanel;
             Assert.True(window.AiFloatingVisible);
-            var operation = Assert.Single(panel.GetVisualDescendants().OfType<TextBlock>(), t => t.Name == "AiFloatingOperation");
+            var more = Assert.Single(panel.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiMore");
             var prompt = Assert.Single(panel.GetVisualDescendants().OfType<TextBox>(), t => t.AcceptsReturn);
             var run = Assert.Single(panel.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiRun");
             async Task Run()
@@ -163,7 +163,7 @@ public class GenerationDockTests
                 Assert.True(window.AiTasks.Operation?.Status == AiOperationStatus.Completed, window.AiTasks.Operation?.Error);
             }
 
-            Assert.Equal(Locale.T("Generative Fill"), operation.Text);
+            Assert.Equal(FloatingOperationTip("Generative Fill"), ToolTip.GetTip(more));
             await Run();
             var fill = Assert.Single(server.Graphs);
             var node = fill["gpt"]!["inputs"]!;
@@ -185,14 +185,13 @@ public class GenerationDockTests
                 Assert.Equal(SKColors.White, result.GetPixel(120, 320));
             }
 
-            var more = Assert.Single(panel.GetVisualDescendants().OfType<Button>(), b => b.Name == "AiMore");
             var menu = Assert.IsType<MenuFlyout>(more.Flyout);
             menu.ShowAt(more); Pump();
             var manual = Assert.Single(menu.Items.OfType<MenuItem>(), i => Equals(i.Header, Locale.T("Image Edit")));
             Assert.True(manual.IsEnabled);
             manual.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             menu.Hide(); Pump();
-            Assert.Equal(Locale.T("Image Edit"), operation.Text);
+            Assert.Equal(FloatingOperationTip("Image Edit"), ToolTip.GetTip(more));
             await Run();
             Assert.Equal(2, server.Graphs.Count);
             Assert.Null(server.Graphs[1]["gpt"]!["inputs"]!["model.mask"]);
@@ -202,7 +201,7 @@ public class GenerationDockTests
             session.Deselect(); Pump();
             Assert.False(window.AiFloatingVisible);
             session.SelectRect(selection); Pump();
-            Assert.Equal(Locale.T("Generative Fill"), operation.Text);
+            Assert.Equal(FloatingOperationTip("Generative Fill"), ToolTip.GetTip(more));
         }
         finally { session.MarkSaved("floating-selection.cmps", session.History.CurrentId); window.Close(); }
     }
@@ -414,14 +413,14 @@ public class GenerationDockTests
             {
                 Assert.True(window.AiFloatingVisible);
                 Assert.False(dock.Presents(section));
-                Assert.Equal(Locale.T(label), window.AiFloatingPanel.GetVisualDescendants().OfType<TextBlock>()
-                    .Single(text => text.Name == "AiFloatingOperation").Text);
+                Assert.Equal(FloatingOperationTip(label), ToolTip.GetTip(window.AiFloatingPanel.GetVisualDescendants()
+                    .OfType<Button>().Single(button => button.Name == "AiMore")));
                 Assert.Equal("chatgpt-image-2.5", Assert.IsType<ImageModelChoice>(window.AiFloatingPanel.GetVisualDescendants().OfType<ComboBox>()
                     .Single(combo => combo.IsEffectivelyVisible).SelectedItem).Engine.Id);
                 return;
             }
             Assert.True(dock.Presents(section));
-            Assert.Equal("Choose AI operation · " + label, Operation(section.Content));
+            Assert.Equal("Choose AI operation · " + label, Operation(section));
             Assert.Same(prompt, section.Content.GetVisualDescendants().OfType<TextBox>().Single(b => b.AcceptsReturn));
             Assert.Equal("", prompt.Text);
             var picker = section.Content.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsEffectivelyVisible);
@@ -429,7 +428,7 @@ public class GenerationDockTests
             Assert.Equal("chatgpt-image-2.5", selected.Engine.Id);
             if (task == AiTaskKind.ChangeBackground)
             {
-                var cost = Assert.IsType<DockGroup>(section.Frame).Header.GetVisualDescendants()
+                var cost = section.Content.GetVisualDescendants()
                     .OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
                 var singlePass = PartnerPricing.Estimate(PartnerImageTests.Capabilities(), selected.Engine.ApiModel!, "low", "Custom", 1, 1)!;
                 Assert.Equal(new PartnerPriceEstimate(singlePass.MinimumUsd * 2, singlePass.MaximumUsd * 2).RoundedCredits(1),
@@ -606,13 +605,13 @@ public class GenerationDockTests
             var section = dock.Section("AI Generation");
             dock.SetVisible(section, true);
             Pump();
-            var operation = Operation(section.Content);
+            var operation = Operation(section);
 
             ClickOperation(AiMenuItems(window), "Upscale");
             Pump();
             var dialog = Assert.Single(window.OwnedWindows);
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "Scale");
-            Assert.Equal(operation, Operation(section.Content));
+            Assert.Equal(operation, Operation(section));
             dialog.Close();
             Pump();
             Assert.Null(window.AiTasks.Operation);
@@ -841,7 +840,7 @@ public class GenerationDockTests
             await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
             window.SelectTool(Tool.Crop);
             ExpandCrop(source, 23, 17);
-            var chooser = section.Content.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiDockOperation");
+            var chooser = DockChooser(section);
             var menu = Assert.IsType<MenuFlyout>(chooser.Flyout);
             menu.ShowAt(chooser); Pump();
             menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Gen Expand"))
@@ -1084,11 +1083,15 @@ public class GenerationDockTests
         Dispatcher.UIThread.RunJobs();
     }
 
-    private static string Operation(Control view) =>
-        AutomationProperties.GetName(view.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiDockOperation"))!;
+    private static Button DockChooser(DockSection section) => Assert.IsType<DockGroup>(section.Frame)
+        .GetVisualDescendants().OfType<Button>().Single(button => button.Name == "AiDockOperation");
+
+    private static string Operation(DockSection section) => AutomationProperties.GetName(DockChooser(section))!;
+
+    private static string FloatingOperationTip(string name) => $"{Locale.T("More AI operations")} · {Locale.T(name)}";
 
     [AvaloniaFact]
-    public async Task Dock_shows_the_selected_paid_model_and_credit_estimate_in_the_header()
+    public async Task Dock_shows_the_operation_in_the_header_and_the_credit_estimate_above_the_prompt()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
@@ -1107,7 +1110,7 @@ public class GenerationDockTests
             Pump();
             var picker = section.Content.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsEffectivelyVisible);
             var header = Assert.IsType<DockGroup>(section.Frame).Header;
-            var badge = header.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
+            var badge = section.Content.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
             var models = picker.Items.OfType<ImageModelChoice>().ToArray();
             Assert.DoesNotContain(models, model => model.Name.StartsWith("Nano Banana 2", StringComparison.Ordinal));
             picker.SelectedItem = models.Single(m => m.Engine.Id == "chatgpt-image-2.5");
@@ -1117,10 +1120,10 @@ public class GenerationDockTests
                 (ToolTip.GetTip(t) as string)?.StartsWith("Comfy credits", StringComparison.Ordinal) == true);
             Assert.True(badge.IsEffectivelyVisible);
             Assert.Equal("≈10", badge.Children.OfType<TextBlock>().Single().Text);
-            var title = header.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Tag, section));
-            var badgeOrigin = badge.TranslatePoint(default, header)!.Value;
-            var titleEnd = title.TranslatePoint(new Point(title.Bounds.Width, 0), header)!.Value;
-            Assert.InRange(badgeOrigin.X - titleEnd.X, 0, 12);
+            Assert.Contains(DockChooser(section), header.GetVisualDescendants());
+            var prompt = section.Content.GetVisualDescendants().OfType<TextBox>().Single(box => box.AcceptsReturn);
+            Assert.True(badge.TranslatePoint(new Point(0, badge.Bounds.Height), window)!.Value.Y <
+                prompt.TranslatePoint(default, window)!.Value.Y);
             Assert.Same(Palette.Secondary, badge.Children.OfType<TextBlock>().Single().Foreground);
             Assert.True(badge.Children[0].IsEffectivelyVisible);
             Assert.True(Screenshots.Save(window, "generation-dock-credits"));
@@ -1166,11 +1169,11 @@ public class GenerationDockTests
         var section = dock.Section("AI Generation");
         Assert.False(section.State.Visible);
         dock.SetVisible(section, true);
-        void Is(string name) { Pump(); Assert.Equal("Choose AI operation · " + name, Operation(section.Content)); }
+        void Is(string name) { Pump(); Assert.Equal("Choose AI operation · " + name, Operation(section)); }
         try
         {
             Is("Generate Image");
-            var chooser = section.Content.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiDockOperation");
+            var chooser = DockChooser(section);
             var menu = Assert.IsType<MenuFlyout>(chooser.Flyout);
             menu.ShowAt(chooser); Pump();
             Assert.False(menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Gen Fill")).IsEnabled);
@@ -1219,8 +1222,22 @@ public class GenerationDockTests
             Assert.InRange(Math.Abs(remove.Bounds.Width / 2 - center.X), 0, 0.5);
             Assert.InRange(Math.Abs(remove.Bounds.Height / 2 - center.Y), 0, 0.5);
             Assert.Equal(new CornerRadius(5), remove.CornerRadius);
-            Assert.Equal(new CornerRadius(6), frame.CornerRadius);
+            Assert.Equal(Prompt(host).CornerRadius, frame.CornerRadius);
             Assert.True(frame.ClipToBounds);
+        }
+        void CheckToolbarAlignment(Control host)
+        {
+            double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, host)!.Value.Y;
+            var picker = host.GetVisualDescendants().OfType<ComboBox>().Single(combo => combo.Name == "AiModelPicker");
+            var model = Assert.IsType<ImageModelChoice>(picker.SelectedItem);
+            var name = picker.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == Locale.T(model.Name));
+            var mark = Assert.IsType<Grid>(name.Parent).Children.OfType<Viewbox>().Single();
+            var arrow = picker.GetVisualDescendants().OfType<PathIcon>().Single(icon => icon.Name == "DropDownGlyph");
+            var run = host.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "AiRun");
+            var caption = run.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == AiInlineRun.RunLabel);
+            foreach (var control in new Control[] { picker, name, mark, arrow, caption })
+                Assert.InRange(Math.Abs(CenterY(control) - CenterY(run)), 0, 1);
+            Assert.Equal(new Thickness(11, 7), Prompt(host).Padding);
         }
         void Add(SKColor color) { var image = new SKBitmap(20, 15); image.Erase(color); window.AddAiReferenceForTests(image); }
         try
@@ -1234,6 +1251,7 @@ public class GenerationDockTests
             Assert.False(window.AiFloatingVisible); Assert.Same(prompt, Prompt(section.Content));
             Assert.Equal(initial, Thumbnails(section.Content));
             CheckBadge(section.Content);
+            CheckToolbarAlignment(section.Content);
             CheckReferenceSpacing(section.Content, window);
             Assert.True(Screenshots.Save(window, "generation-dock-references"));
             prompt.Text = "Keep the green reference.";
@@ -1244,6 +1262,7 @@ public class GenerationDockTests
             dock.SetCollapsed(section, true); Pump();
             Assert.True(window.AiFloatingVisible); Assert.Same(prompt, Prompt(window.AiFloatingPanel));
             CheckBadge(window.AiFloatingPanel);
+            CheckToolbarAlignment(window.AiFloatingPanel);
             CheckReferenceSpacing(window.AiFloatingPanel, window);
             Assert.True(Screenshots.Save(window, "generation-floating-references"));
             Assert.Equal("Keep the green reference.", prompt.Text); Assert.Equal(remaining, Thumbnails(window.AiFloatingPanel));

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using Composa.IO;
 
 namespace Composa.Vision;
 
@@ -28,11 +29,11 @@ public static class LocalModelStore
     }
 
     public static Task ImportAsync(IEnumerable<OnnxModel> models, IEnumerable<string> directories,
-        IEnumerable<Stream> bundles, CancellationToken token) =>
-        ImportAsync(models, directories, bundles, OnnxModels.Directory, token);
+        IEnumerable<Stream> bundles, CancellationToken token, IProgress<TransferProgress>? progress = null) =>
+        ImportAsync(models, directories, bundles, OnnxModels.Directory, token, progress);
 
     internal static async Task ImportAsync(IEnumerable<OnnxModel> models, IEnumerable<string> directories,
-        IEnumerable<Stream> bundles, string destination, CancellationToken token)
+        IEnumerable<Stream> bundles, string destination, CancellationToken token, IProgress<TransferProgress>? progress = null)
     {
         await Writer.WaitAsync(token).ConfigureAwait(false);
         try
@@ -46,7 +47,7 @@ public static class LocalModelStore
                     var path = Path.Combine(directory, model.File);
                     if (!model.HasExpectedSize(path)) continue;
                     using var file = File.OpenRead(path);
-                    if (await TryImport(model, file, destination, token).ConfigureAwait(false)) pending.Remove(model);
+                    if (await TryImport(model, file, destination, token, progress).ConfigureAwait(false)) pending.Remove(model);
                 }
                 if (pending.Count == 0) return;
             }
@@ -62,7 +63,7 @@ public static class LocalModelStore
                             entry.FullName.EndsWith("/models/" + model.File, StringComparison.OrdinalIgnoreCase));
                         if (entry == null) continue;
                         using var source = entry.Open();
-                        if (await TryImport(model, source, destination, token).ConfigureAwait(false)) pending.Remove(model);
+                        if (await TryImport(model, source, destination, token, progress).ConfigureAwait(false)) pending.Remove(model);
                     }
                 }
                 catch (InvalidDataException) { }
@@ -72,9 +73,12 @@ public static class LocalModelStore
         finally { Writer.Release(); }
     }
 
-    private static async Task<bool> TryImport(OnnxModel model, Stream source, string destination, CancellationToken token)
+    private static async Task<bool> TryImport(OnnxModel model, Stream source, string destination, CancellationToken token,
+        IProgress<TransferProgress>? progress)
     {
-        try { await InstallAsync(model, source, destination, null, token).ConfigureAwait(false); return true; }
+        var stage = "Importing installed models… · " + model.Name;
+        progress?.Report(new(stage, 0, model.Bytes));
+        try { await InstallAsync(model, source, destination, TransferProgress.CountBytes(progress, stage, model.Bytes), token).ConfigureAwait(false); return true; }
         catch (InvalidDataException) { return false; }
     }
 

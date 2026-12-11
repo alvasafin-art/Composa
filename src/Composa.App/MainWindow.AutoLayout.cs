@@ -102,7 +102,7 @@ public sealed partial class MainWindow
         {
             var proposal = pending.Proposal;
             var flow = proposal.Settings.Direction == LayoutDirection.Row ? Locale.T("Row") : Locale.T("Column");
-            var details = Ui.Label($"{flow}  ·  {proposal.Settings.Gap:0.##} px", Palette.Secondary);
+            var details = Ui.Label($"{flow} · {proposal.Settings.Gap:0.##}{Locale.Unit(" px")}", Palette.Secondary);
             body.Children.Add(details);
             body.Children.Add(new TextBlock { Text = Locale.T(LayoutPreviewMessage(proposal)), Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap });
             var cancel = LayoutButton("Cancel", () => FinishLayoutProposal(false));
@@ -166,10 +166,10 @@ public sealed partial class MainWindow
             expanded = separateLayoutPadding = !expanded;
             detailRow.IsVisible = expanded;
             inset.IsEnabled = !expanded;
-        });
-        toggle.Width = toggle.Height = 30;
+        }, 14);
+        toggle.Width = toggle.Height = 26;
         toggle.MinWidth = toggle.MinHeight = 0;
-        toggle.CornerRadius = new CornerRadius(5);
+        toggle.Padding = default;
         toggle.VerticalAlignment = VerticalAlignment.Bottom;
         var paddingRow = CanvasLayoutEditor.Row("*,Auto");
         CanvasLayoutEditor.Put(paddingRow, CanvasLayoutEditor.Field("Inside group", inset, "px"), 0);

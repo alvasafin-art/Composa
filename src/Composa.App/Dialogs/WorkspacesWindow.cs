@@ -9,7 +9,7 @@ namespace Composa.App.Dialogs;
 public sealed class WorkspacesWindow : Window
 {
     private readonly ListBox layouts = new() { Name = "WorkspaceList", Height = 190 };
-    private readonly TextBox name = new() { Name = "WorkspaceName", Watermark = Locale.T("Workspace name"), MaxLength = 64 };
+    private readonly TextBox name = new() { Name = "WorkspaceName", PlaceholderText = Locale.T("Workspace name"), MaxLength = 64 };
     private readonly TextBlock status = Ui.Label("", Palette.Secondary);
     private readonly Settings settings;
     private readonly Func<WorkspaceLayout> capture;

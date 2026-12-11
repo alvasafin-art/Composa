@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             button.Click += (_, _) => switchUnit();
             unit.Children.Add(button);
         }
-        label = Ui.Label("px", Palette.Secondary, 11);
+        label = Ui.Label(Locale.T("px"), Palette.Secondary, 11);
         label.HorizontalAlignment = HorizontalAlignment.Center;
         label.VerticalAlignment = VerticalAlignment.Center;
         label.IsHitTestVisible = false;
@@ -80,7 +80,7 @@ public sealed partial class MainWindow
         AddAt(field, unit, 2);
         return new Border
         {
-            Height = 30, Padding = new Thickness(10, 0), CornerRadius = Palette.Capsule,
+            Height = 30, Padding = Palette.CompactCapsulePadding, CornerRadius = Palette.Capsule,
             Background = Palette.Field, Child = field, ClipToBounds = true
         };
     }
@@ -375,7 +375,7 @@ public sealed partial class MainWindow
         {
             var field = Ui.Number(get(s.InspectedTextStyle.Type), 0, 5000, v => Change(t => set(t, v), paragraph: true), format: "0.##");
             field.Width = double.NaN; field.Height = 30;
-            field.Padding = new Thickness(8, 0);
+            field.Padding = Palette.CompactCapsulePadding;
             field.VerticalContentAlignment = VerticalAlignment.Center;
             field.HorizontalAlignment = HorizontalAlignment.Stretch;
             AutomationProperties.SetName(field, label);
@@ -432,7 +432,7 @@ public sealed partial class MainWindow
                         var field = Ui.Number(FontVariations.Value(type.Axes, axis), axis.Min, axis.Max,
                             v => Change(t => t with { Axes = FontVariations.WithValue(t.Axes, axis, v) }), .1, "0.##", 90);
                         field.VerticalContentAlignment = VerticalAlignment.Center;
-                        field.Padding = new Thickness(8, 0);
+                        field.Padding = Palette.CompactCapsulePadding;
                         field.Tag = axis;
                         axes.Children.Add(Ui.Row(6, Ui.Label(axis.Tag), field));
                     }

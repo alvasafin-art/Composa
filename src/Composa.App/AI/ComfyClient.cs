@@ -18,6 +18,7 @@ public sealed class ComfyClient : IComfyConnection
     private readonly bool ownsHttp;
     private Func<string?> apiKey;
     internal Func<string?> Credential { set => apiKey = value; }
+    internal IProgress<TransferProgress>? Transfer { get; set; }
     public ComfyServerAddress Address { get; }
     public TimeSpan ConnectionTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
@@ -80,7 +81,8 @@ public sealed class ComfyClient : IComfyConnection
         content.Headers.ContentType = new("image/png");
         form.Add(content, "image", filename);
         form.Add(new StringContent("input"), "type");
-        using var response = await http.PostAsync(Address.Api("upload/image"), form, cancellationToken);
+        using var measured = Transfer is { } progress ? new MeasuredHttpContent(form, progress) : null;
+        using var response = await http.PostAsync(Address.Api("upload/image"), (HttpContent?)measured ?? form, cancellationToken);
         await EnsureSuccess(response, cancellationToken);
         return filename;
     }
@@ -265,9 +267,15 @@ public sealed class ComfyClient : IComfyConnection
     public async Task<SKBitmap> DownloadAsync(ComfyImageReference image, CancellationToken cancellationToken = default)
     {
         var query = $"view?filename={Uri.EscapeDataString(image.Filename)}&subfolder={Uri.EscapeDataString(image.Subfolder)}&type={Uri.EscapeDataString(image.Type)}";
-        using var response = await http.GetAsync(Address.Api(query), cancellationToken);
-        await EnsureSuccess(response, cancellationToken);
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        var progress = Transfer;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(http.Timeout);
+        var token = deadline.Token;
+        using var response = await http.GetAsync(Address.Api(query), progress == null
+            ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        await EnsureSuccess(response, token).ConfigureAwait(false);
+        await using var stream = await MeasuredHttpContent.ReadResultAsync(response.Content, progress,
+            http.MaxResponseContentBufferSize, token).ConfigureAwait(false);
         return ImageFiles.Load(stream, image.Filename, Composa.Model.ColorDepth.Eight);
     }
 

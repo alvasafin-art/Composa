@@ -58,7 +58,7 @@ public static class ShortcutsDialog
         var draft = listed.ToDictionary(s => s.Id, s => s.Gesture);
         Shortcut? recording = null;
         var buttons = new Dictionary<string, Button>();
-        var problem = Ui.Label("", new SolidColorBrush(Color.Parse("#FFB454")));
+        var problem = Ui.Label("", Palette.SettingsConnectionError);
         problem.TextWrapping = TextWrapping.Wrap;
         problem.MaxWidth = 560;
         var search = new TextBox { PlaceholderText = Locale.T("Search shortcuts"), Width = 300 };
@@ -84,7 +84,7 @@ public static class ShortcutsDialog
             foreach (var shortcut in listed)
             {
                 var button = buttons[shortcut.Id];
-                button.Content = recording == shortcut ? "Press keys…" : Shortcut.Label(draft[shortcut.Id]);
+                button.Content = recording == shortcut ? Locale.T("Press keys…") : Shortcut.Label(draft[shortcut.Id]);
                 button.Classes.Set("accent", recording == shortcut);
             }
             var text = Problem();

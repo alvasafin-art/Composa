@@ -10,6 +10,10 @@ namespace Composa.App;
 public static class Palette
 {
     internal static readonly CornerRadius Capsule = new(100);
+    internal static readonly Thickness CapsuleTextPadding = new(12, 0);
+    internal static readonly Thickness CompactCapsulePadding = new(8, 0);
+    internal static readonly CornerRadius SettingsCardRadius = new(14);
+    internal const double ProgressHeight = 4;
     internal static readonly AttachedProperty<bool> UpdatedControlsProperty =
         AvaloniaProperty.RegisterAttached<StyledElement, bool>("UpdatedControls", typeof(Palette), defaultValue: true, inherits: true);
     internal static readonly Geometry Chevron = Geometry.Parse("M0 1.3 Q0 .5 .9 .5 L5.5 4.9 L10.1 .5 Q11 .5 11 1.3 Q11 1.7 10.7 2 L6.2 6.5 Q5.5 7.2 4.8 6.5 L.3 2 Q0 1.7 0 1.3 Z");
@@ -124,6 +128,10 @@ public static class Palette
         var styles = new Styles();
         SetControlSurfaces(styles.Resources);
         styles.Resources["ComposaForeground"] = Foreground;
+        styles.Add(new Style(x => x.OfType<ProgressBar>())
+        {
+            Setters = { new Setter(Layoutable.HeightProperty, ProgressHeight), new Setter(Layoutable.MinHeightProperty, 0d) }
+        });
         styles.Add(new Style(x => x.OfType<Window>()) { Setters = { new Setter(TemplatedControl.BackgroundProperty, Window), new Setter(TemplatedControl.FontSizeProperty, 12.5) } });
         styles.Add(new Style(x => x.OfType<TextBlock>()) { Setters = { new Setter(Layoutable.VerticalAlignmentProperty, VerticalAlignment.Center) } });
         styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("editor-context"))
@@ -176,7 +184,15 @@ public static class Palette
         });
         styles.Add(new Style(x => x.OfType<ComboBox>().PropertyEquals(UpdatedControlsProperty, true))
         {
-            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
+            Setters =
+            {
+                new Setter(TemplatedControl.CornerRadiusProperty, Capsule), new Setter(TemplatedControl.PaddingProperty, CompactCapsulePadding)
+            }
+        });
+        styles.Add(new Style(x => x.OfType<ComboBox>().Class("ai-model-inline")
+            .Template().OfType<PathIcon>().Name("DropDownGlyph"))
+        {
+            Setters = { new Setter(PathIcon.ForegroundProperty, Secondary) }
         });
         styles.Add(new Style(x => x.OfType<NumericUpDown>().PropertyEquals(UpdatedControlsProperty, true))
         {
@@ -239,7 +255,7 @@ public static class Palette
         });
         styles.Add(new Style(x => x.OfType<StackPanel>().Class("options").Descendant().OfType<Button>())
         {
-            Setters = { new Setter(TemplatedControl.PaddingProperty, new Thickness(10, 0)), new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center) }
+            Setters = { new Setter(TemplatedControl.PaddingProperty, CapsuleTextPadding), new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center) }
         });
         styles.Add(new Style(x => x.OfType<Button>().Class("flat"))
         {
@@ -248,6 +264,14 @@ public static class Palette
                 new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent), new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
                 new Setter(TemplatedControl.PaddingProperty, new Thickness(6)), new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6))
             }
+        });
+        styles.Add(new Style(x => x.OfType<Button>().Class("text-action").Not(s => s.Class("flat")))
+        {
+            Setters = { new Setter(TemplatedControl.PaddingProperty, CapsuleTextPadding) }
+        });
+        styles.Add(new Style(x => x.OfType<Button>().Class("dialog-secondary"))
+        {
+            Setters = { new Setter(TemplatedControl.PaddingProperty, CapsuleTextPadding) }
         });
         styles.Add(new Style(x => x.Is<Button>().Class(":disabled").Descendant().OfType<Viewbox>())
         {

@@ -47,11 +47,11 @@ internal static class PanelParameter
 
     internal static SliderField Create(string label, double value, double min, double max, Action<double> changed,
         double width = double.NaN, double labelWidth = LabelWidth, double step = 1, string format = "0", string unit = "",
-        IReadOnlyList<Color>? track = null, double? reset = null, bool logarithmic = false, double? trackCeiling = null, bool legacy = false)
+        IReadOnlyList<Color>? track = null, double? reset = null, bool logarithmic = false, double? trackCeiling = null)
     {
         var field = new SliderField(label, value, min, max, step, format)
         {
-            Width = width, Height = legacy ? 23 : ControlHeight, AbsoluteTrack = true, PanelParameter = legacy, Unit = unit,
+            Width = width, Height = ControlHeight, AbsoluteTrack = true, Unit = unit,
             PanelLabelWidth = labelWidth, Track = track, Reset = reset, Logarithmic = logarithmic, TrackCeiling = trackCeiling
         };
         field.Changed += changed;

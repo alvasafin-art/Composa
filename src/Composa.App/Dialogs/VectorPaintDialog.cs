@@ -55,7 +55,7 @@ internal static class VectorPaintDialog
             Grid.SetColumn(scale, mode == "Linear" ? 1 : 0);
             Grid.SetColumn(paintOpacity, mode == "Linear" ? 2 : 1);
             paintOpacity.Value = Math.Round(opacity * 100d / 255);
-            hexCaption.Text = mode == "Solid" ? "HEX" : "Selected stop · HEX";
+            hexCaption.Text = mode == "Solid" ? "HEX" : Locale.Message("Selected stop · HEX");
             fields.Show(mode == "Solid" ? rgb.WithAlpha(opacity) : stops.SelectedColor);
         }
         var type = Ui.Combo(new[] { "Solid", "Linear", "Radial", "Angular" }, mode, Locale.T, value =>

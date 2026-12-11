@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Composa.IO;
 using Composa.Vision;
 using static Composa.App.Dialogs.StudioSettingsLayout;
 
@@ -23,9 +24,6 @@ public static partial class AiDialogs
             settings.MarigoldBackend = draft.MarigoldBackend;
             settings.MoGe3VulkanRunner = draft.MoGe3VulkanRunner;
         };
-        var status = Caption("");
-        status.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        var busy = false;
         Action update = () => { };
         MoGeVersion DisplayedDepthModel() => MoGeDepth.RequiresGeometryRuntime(settings.DepthModel)
             ? settings.DepthModel : MoGeVersion.MoGe3;
@@ -39,41 +37,24 @@ public static partial class AiDialogs
         var light = Row("Marigold", "MarigoldBackend", PanoramaSetup.TorchBackends,
             () => PanoramaSetup.LightBackend(draft), backend => draft.MarigoldBackend = backend,
             backend => MarigoldNormals.IsInstalled(AppPaths.Cache, false, backend),
-            (backend, cancel) => MarigoldNormals.InstallAsync(AppPaths.Cache, false, cancel, backend));
+            (backend, progress, cancel) => MarigoldNormals.InstallAsync(AppPaths.Cache, false, cancel, backend, progress));
 
         var vulkan = Ui.TextButton("Install Vulkan", () => { });
         vulkan.Name = "InstallMoGeVulkan";
         vulkan.IsVisible = MoGeVulkanInstallation.IsSupported;
         vulkan.Click += async (_, _) =>
         {
-            if (busy) return;
-            busy = true;
-            update();
-            status.Text = Locale.T("Installing MoGe 3 Vulkan…");
-            try
+            string? executable = null;
+            var installed = await SettingsTransfer.Run("Installing MoGe 3 Vulkan…", (progress, cancel) => Task.Run(async () =>
             {
-                var executable = await MoGeVulkanInstallation.Install(AppPaths.Cache, lifetime);
+                executable = await MoGeVulkanInstallation.Install(AppPaths.Cache, cancel, progress);
                 if (LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) == null)
-                {
-                    status.Text = Locale.T("Installing local geometry runtime…");
-                    await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, GeometryBackend.Cpu, lifetime);
-                }
-                lifetime.ThrowIfCancellationRequested();
-                draft.MoGe3VulkanRunner = executable;
-                draft.MoGe3Backend = GeometryBackend.Vulkan;
-                status.Text = "";
-            }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException or
-                OperationCanceledException or System.ComponentModel.Win32Exception)
-            {
-                status.Text = Locale.T("Could not install MoGe 3 Vulkan.") + " " + error.Message;
-            }
-            finally
-            {
-                busy = false;
-                update();
-            }
+                    await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, GeometryBackend.Cpu, cancel, progress);
+            }, cancel));
+            if (!installed || lifetime.IsCancellationRequested) return;
+            draft.MoGe3VulkanRunner = executable;
+            draft.MoGe3Backend = GeometryBackend.Vulkan;
+            update();
         };
 
         var runner = Caption("");
@@ -81,6 +62,9 @@ public static partial class AiDialogs
         void Refresh()
         {
             draft.UseSelectionGpu = selectionGpu.IsChecked == true;
+            if (!PanoramaSetup.HasVulkan(draft) && MoGeVulkanInstallation.FindInstalled(AppPaths.Cache) is { } installed &&
+                LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) != null)
+                draft.MoGe3VulkanRunner = installed;
             onnx.Update();
             depth.Update();
             light.Update();
@@ -88,24 +72,33 @@ public static partial class AiDialogs
             runner.Text = runner.IsVisible ? Locale.T("MoGe 3 Vulkan installed") : "";
             ToolTip.SetTip(runner, draft.MoGe3VulkanRunner);
             vulkan.Content = Locale.T(runner.IsVisible ? "Reinstall Vulkan" : "Install Vulkan");
-            vulkan.IsEnabled = !busy && draft.UseSelectionGpu;
+            vulkan.IsEnabled = !SettingsTransfer.IsBusy && draft.UseSelectionGpu;
         }
         refresh = update = Refresh;
         selectionGpu.IsCheckedChanged += (_, _) => update();
+        var transferBusy = SettingsTransfer.IsBusy;
+        void TransferChanged()
+        {
+            if (transferBusy == SettingsTransfer.IsBusy) return;
+            transferBusy = SettingsTransfer.IsBusy;
+            update();
+        }
+        SettingsTransfer.Changed += TransferChanged;
+        lifetime.Register(() => SettingsTransfer.Changed -= TransferChanged);
         update();
         return Card(Ui.Column(10, Heading("Local model engines", 14), onnx.Control, depth.Control, light.Control,
-            Ui.Column(5, vulkan, runner), status), 16);
+            Ui.Column(5, vulkan, runner), SettingsTransfer.View(lifetime)), 16);
 
         static GeometryBackend PackageFor(GeometryBackend backend) =>
             backend == GeometryBackend.Vulkan ? GeometryBackend.Cpu : backend;
 
         (Control Control, Action Update) Row(string title, string name, Func<GeometryBackend[]> choices,
             Func<GeometryBackend> selected, Action<GeometryBackend> save, Func<GeometryBackend, bool> installed,
-            Func<GeometryBackend, CancellationToken, Task>? installPackage = null)
+            Func<GeometryBackend, IProgress<TransferProgress>, CancellationToken, Task>? installPackage = null)
         {
             var options = Array.Empty<GeometryBackend>();
             var refreshing = false;
-            var combo = new ComboBox { Name = name, MinWidth = 155 };
+            var combo = new ComboBox { Name = name, MinWidth = 155, Padding = Palette.CapsuleTextPadding };
             Avalonia.Automation.AutomationProperties.SetName(combo, Locale.T(title));
             var install = Ui.TextButton("Install runtime", () => { });
             install.Name = "Install" + name;
@@ -113,36 +106,16 @@ public static partial class AiDialogs
             {
                 if (refreshing || combo.SelectedIndex < 0 || combo.SelectedIndex >= options.Length) return;
                 save(options[combo.SelectedIndex]);
-                status.Text = "";
                 update();
             };
             install.Click += async (_, _) =>
             {
-                if (busy) return;
-                using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
                 var backend = selected();
-                busy = true;
-                update();
-                status.Text = Locale.T("Installing local geometry runtime…");
-                try
-                {
-                    if (installPackage != null) await installPackage(backend, cancel.Token);
-                    else await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, PackageFor(backend), cancel.Token);
-                    status.Text = "";
-                }
-                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-                catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException or
-                    InvalidDataException or System.ComponentModel.Win32Exception)
-                {
-                    status.Text = Locale.T("Could not install the local model.") + " " + error.Message;
-                }
-                finally
-                {
-                    busy = false;
-                    update();
-                }
+                await SettingsTransfer.Run("Installing local geometry runtime…", (progress, cancel) => Task.Run(() =>
+                    installPackage != null ? installPackage(backend, progress, cancel)
+                        : LocalGeometryRuntime.InstallAsync(AppPaths.Cache, PackageFor(backend), cancel, progress), cancel));
             };
-            return (Columns("*,Auto,Auto", Caption(title), combo, install), () =>
+            return (Columns("126,Auto,Auto", Caption(title), combo, install), () =>
             {
                 refreshing = true;
                 var available = choices();
@@ -153,9 +126,9 @@ public static partial class AiDialogs
                 }
                 var backend = selected();
                 combo.SelectedIndex = Array.IndexOf(options, backend);
-                combo.IsEnabled = !busy && draft.UseSelectionGpu;
+                combo.IsEnabled = !SettingsTransfer.IsBusy && draft.UseSelectionGpu;
                 install.IsVisible = !installed(backend) && LocalGeometryRuntime.SupportsBackend(PackageFor(backend));
-                install.IsEnabled = !busy;
+                install.IsEnabled = !SettingsTransfer.IsBusy;
                 refreshing = false;
             });
         }

@@ -119,9 +119,7 @@ public static partial class AdjustmentDialogs
     private static SliderField AdjustmentSlider(string label, double value, double min, double max, Action<double> changed,
         double step = 1, string format = "0", IReadOnlyList<Color>? track = null, double? reset = null)
     {
-        var field = PanelParameter.Create(label, value, min, max, changed, step: step, format: format, track: track, reset: reset);
-        field.PanelParameter = true;
-        return field;
+        return PanelParameter.Create(label, value, min, max, changed, step: step, format: format, track: track, reset: reset);
     }
 
     private static Control Sliders(params (string Label, double Value, double Min, double Max, double Step, string Format, Action<double> Changed, double Reset)[] rows)

@@ -36,6 +36,7 @@ public static partial class Icons
     public static readonly Icon VectorBend = Packed("vector-bend");
     public static readonly Icon VectorCut = Packed("vector-cut");
     public static readonly Icon Ai = Packed("ai");
+    internal static readonly Icon AiMark = new(null, "M12 3c.7 5.3 3.7 8.3 9 9-5.3.7-8.3 3.7-9 9-.7-5.3-3.7-8.3-9-9 5.3-.7 8.3-3.7 9-9z");
     public static readonly Icon Assistant = Packed("assistant");
     public static readonly Icon Heal = Packed("heal");
     public static readonly Icon HealingBrush = Packed("healing-brush");

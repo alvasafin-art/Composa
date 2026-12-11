@@ -294,7 +294,7 @@ Color stops · positions in %	Точки цвета · позиции в %
 Color the result while keeping its tones, for a sepia or a cyanotype	Окрасить изображение с сохранением тонов, например для сепии или цианотипии
 Colorize	Тонирование
 Comfy credits	Кредиты Comfy
-Comfy credits key required	Требуется ключ Comfy Credits
+Comfy credits key required	Требуется ключ для кредитов Comfy
 Comfy.org API key	Ключ API Comfy.org
 ComfyUI Settings…	Настройки ComfyUI…
 ComfyUI accepted the request without returning a prompt id.	ComfyUI принял запрос, но не вернул идентификатор промпта.
@@ -1739,7 +1739,7 @@ Workflow "{0}" is not a JSON object.	Рабочий процесс «{0}» не 
 Workflow has no node "{0}" required for "{1}".	В рабочем процессе отсутствует узел «{0}», необходимый для «{1}».
 Workflow node "{0}" has no inputs object.	У узла «{0}» отсутствует объект inputs.
 Workflow ready	Процесс готов
-Workflow ready · Comfy credits key required	Процесс готов · требуется ключ Comfy Credits
+Workflow ready · Comfy credits key required	Процесс готов · требуется ключ для кредитов Comfy
 Workspace applied.	Рабочая область применена.
 Workspace deleted.	Рабочая область удалена.
 Workspace name	Название рабочей области
@@ -2035,7 +2035,7 @@ Bind Source image, Context image or Active layer image to an image input for thi
 Bind Selection mask to an input that loads a grayscale mask for Generative Fill.	Для генеративной заливки привяжите маску выделения ко входу, который загружает маску в оттенках серого.
 Connection method	Способ подключения
 Third-party API directly	Сторонний API напрямую
-Via ComfyUI · Comfy credits	Через ComfyUI · Comfy credits
+Via ComfyUI · Comfy credits	Через ComfyUI · кредиты Comfy
 CLI on the ComfyUI server	CLI на сервере ComfyUI
 CLI on this computer	CLI на этом компьютере
 Compatible API · ComfyUI server	Совместимый API на сервере ComfyUI
@@ -2123,7 +2123,7 @@ Could not reach the text API.	Не удалось подключиться к т
 The text API returned an invalid response.	Текстовый API вернул неверный ответ.
 Text API request failed (HTTP {0}).	Запрос к текстовому API завершился ошибкой HTTP {0}.
 Image API request failed (HTTP {0}).	Запрос к API изображений завершился ошибкой HTTP {0}.
-The model did not respond through Comfy credits. Check the server model, key and credit balance.	Модель не ответила через Comfy credits. Проверьте модель на сервере, ключ и баланс.
+The model did not respond through Comfy credits. Check the server model, key and credit balance.	Модель не ответила при оплате кредитами Comfy. Проверьте модель на сервере, ключ и баланс.
 Enter the provider's base URL and the exact model ID from its catalog.	Введите базовый URL провайдера и точный идентификатор модели из его каталога.
 Requires a model that accepts input images	Нужна модель, принимающая изображения
 Uses the selection and surrounding context	Учитывает выделение и окружающий контекст
@@ -2205,7 +2205,7 @@ Retry check	Повторить проверку
 Open instructions	Открыть инструкцию
 ComfyUI refused authorization.	ComfyUI отклонил авторизацию.
 The server refused authorization for the text request.	Сервер отклонил авторизацию текстового запроса.
-Comfy credits refused authorization. Check the Comfy.org key.	Comfy credits отклонил авторизацию. Проверьте ключ Comfy.org.
+Comfy credits refused authorization. Check the Comfy.org key.	Не удалось авторизоваться для оплаты кредитами Comfy. Проверьте ключ Comfy.org.
 The API refused authorization. Check the key.	API отклонил авторизацию. Проверьте ключ.
 Get available models	Получить доступные модели
 Add model	Добавить модель
@@ -2220,9 +2220,9 @@ Display name	Отображаемое имя
 Direct text API	Прямой API для текста
 Direct image API	Прямой API для изображений
 Default model ID	ID модели по умолчанию
-Workflows and Comfy credits	Workflows и Comfy credits
+Workflows and Comfy credits	Рабочие процессы и кредиты Comfy
 Workflow needs attention	Нужно проверить workflow
-ComfyUI workflow	Workflow ComfyUI
+ComfyUI workflow	Рабочий процесс ComfyUI
 Check all	Проверить всё
 Model and execution route	Модель и способ запуска
 Configuration	Конфигурация
@@ -2252,7 +2252,7 @@ No workflow	Без workflow
 Edit image	Редактирование изображения
 Generate image	Создание изображения
 ComfyUI Server URL	Адрес сервера ComfyUI
-Workflow	Workflow
+Workflow	Рабочий процесс
 Refresh models	Обновить модели
 Exceptions	Исключения
 Check	Проверить
@@ -2449,7 +2449,7 @@ Resource	Ресурс
 Expanded	Раскрыта
 Collapsed	Свёрнута
 Drop to save to the library	Отпустите, чтобы сохранить ресурс
-Smart Mockup…	Smart Mockup…
+Smart Mockup…	Смарт-мокап…
 Receiving photo	Принимающая фотография
 Suggest plane	Подсказать плоскость
 Edit four corners	Править четыре угла
@@ -2461,7 +2461,7 @@ Clear mask	Очистить маску
 Lighting	Светотень
 Open linked draft	Открыть связанный черновик
 Return to document	Вернуться к документу
-Smart Mockup Draft	Черновик Smart Mockup
+Smart Mockup Draft	Черновик смарт-мокапа
 Discard Draft	Отбросить черновик
 Click a point inside the flat face.	Щёлкните внутри плоской грани.
 Drag a square corner or the round move handle.	Квадрат меняет угол. Круглая ручка перемещает макет.
@@ -2476,9 +2476,9 @@ Paint over what should overlap the artwork.	Закрасьте то, что до
 Paint to show the artwork again.	Проведите кистью, чтобы снова показать макет.
 Choose artwork before applying.	Выберите содержимое макета.
 The document changed. Close this draft and start again.	Документ изменился. Закройте черновик и начните заново.
-Apply the Smart Mockup draft before closing?	Применить черновик Smart Mockup перед закрытием?
+Apply the Smart Mockup draft before closing?	Применить черновик смарт-мокапа перед закрытием?
 Apply or cancel the Smart Mockup draft to edit the document.	Примените или отмените черновик, чтобы редактировать документ.
-Smart Mockup from Photo…	Smart Mockup из фотографии…
+Smart Mockup from Photo…	Смарт-мокап из фотографии…
 Depth Range Mask	Маска по глубине
 Depth Range Mask…	По глубине…
 Copy Depth Range Mask	Копировать маску глубины
@@ -2550,7 +2550,7 @@ Camera movement	Движение камеры
 Left / right · % depth	Влево / вправо · % глубины
 Up / down · % depth	Вверх / вниз · % глубины
 Back / forward · % depth	Назад / вперёд · % глубины
-Keep size in frame (dolly zoom)	Сохранять размер в кадре (dolly zoom)
+Keep size in frame (dolly zoom)	Сохранять размер в кадре
 Rotation around anchor	Поворот вокруг опоры
 Yaw · °	Влево / вправо · °
 Pitch · °	Вверх / вниз · °
@@ -3016,7 +3016,7 @@ Limits the size of additional images before sending them.	Ограничивае
 Models without batch support run variants one at a time.	Модели без поддержки пакета выполняют варианты по одному.
 This model has no additional generation settings.	У этой модели нет дополнительных настроек генерации.
 Weight	Вес
-Magic Prompt	Улучшение промпта (Magic Prompt)
+Magic Prompt	Улучшение запроса
 Rewrite the prompt locally in ComfyUI. Layout captions with region coordinates are used directly.	Переписывает промпт локально в ComfyUI. Описания композиции с координатами областей передаются напрямую.
 Qwen 2.1 Turbo uses a fixed 8-step schedule at full denoise.	Qwen 2.1 Turbo всегда использует 8 шагов с полной силой шумоподавления.
 Cyans	Голубые
@@ -3032,3 +3032,182 @@ Reinstall Vulkan	Переустановить Vulkan
 Installing MoGe 3 Vulkan…	Устанавливаем Vulkan для MoGe 3…
 MoGe 3 Vulkan installed	Vulkan для MoGe 3 установлен
 Could not install MoGe 3 Vulkan.	Не удалось установить Vulkan для MoGe 3.
+After	После
+Align {0}	Выравнивание: {0}
+Assign	Назначить
+Automatic	Автоматически
+Blend Mode	Режим наложения
+CLI	Командная строка
+Choose…	Выбрать…
+Click the image to add that color to the selection (or Shift-click with any eyedropper)	Щёлкните по изображению, чтобы добавить цвет к выделению. С любой пипеткой можно удерживать Shift.
+Click the image to select that color	Щёлкните по изображению, чтобы выделить этот цвет.
+Click the image to take that color out of the selection (or Alt-click with any eyedropper)	Щёлкните по изображению, чтобы исключить цвет из выделения. С любой пипеткой можно удерживать Alt.
+Collapse	Свернуть
+A layer-based image editor for compositing and retouching, built with .NET, Avalonia and Skia. It is a from-scratch implementation of the open-source macOS app Compositor by Robbie Tilton (MIT license).	Редактор для композитинга и ретуши с поддержкой слоёв. Создан на .NET, Avalonia и Skia. Функции открытого редактора Compositor для macOS реализованы с нуля. Автор Compositor — Робби Тилтон (лицензия MIT).
+Composa {0} is the latest version.	Установлена последняя версия Composa ({0}).
+Composa {0} was installed through your package manager, which is where updates come from. Use it to upgrade, rather than downloading a build that it does not know about.	Composa {0} установлена через менеджер пакетов. Обновляйте её через этот менеджер.
+Connected	Подключено
+Convert	Преобразовать
+Could not reach the release page to check for a newer version. Please try again later.	Не удалось проверить наличие обновлений. Повторите попытку позже.
+Could not save library organization: {0}	Не удалось сохранить структуру библиотеки: {0}
+Couldn't export	Не удалось экспортировать
+Couldn't open {0}	Не удалось открыть {0}
+Couldn't save	Не удалось сохранить
+Couldn't update smart object	Не удалось обновить смарт-объект
+Default model	Модель по умолчанию
+Describe the image you want to create…	Опишите будущее изображение…
+Develop {0}	Проявка {0}
+Display Profile	Профиль экрана
+Drag or use the arrow keys to change the light direction.	Перетащите маркер или воспользуйтесь клавишами со стрелками, чтобы направить свет.
+Draws in the foreground color · Shift snaps to 90°	Рисует основным цветом · Shift ограничивает угол шагом в 90°
+Edit	Редактировать
+Enhance prompt	Улучшить запрос
+Environment variable	Переменная среды
+File changed on disk	Файл изменился на диске
+HSL	Тон, насыщенность, светлота
+Hide {0}	Скрыть: {0}
+Import	Импортировать
+Import couldn't finish	Не удалось завершить импорт
+Install {0} ({1}), {2} commands?	Установить {0} ({1})? Команд: {2}.
+Only install scripts from an author you trust.	Устанавливайте сценарии только от авторов, которым доверяете.
+This plugin requests permission to export files.	Плагин запрашивает разрешение на экспорт файлов.
+No filesystem export permission requested.	Плагин не запрашивает разрешение на экспорт файлов.
+Installing the Marigold runtime…	Установка среды Marigold…
+Light direction	Направление света
+Light mask	Маска света
+Link mask: move it together with the layer	Связать маску со слоем для совместного перемещения
+Marigold model license	Лицензия модели Marigold
+Marigold weights are subject to the CreativeML Open RAIL++-M License. By continuing, you agree to its terms and use restrictions (Section 5 and Attachment A). The complete license is linked beside the model selector.	Веса Marigold распространяются по лицензии CreativeML Open RAIL++-M. Продолжая, вы принимаете условия и ограничения использования из раздела 5 и приложения A. Полный текст доступен по ссылке рядом с выбором модели.
+Move {0} to the automation archive? It can be imported again for recovery.	Переместить «{0}» в архив автоматизации? Для восстановления его можно импортировать снова.
+None	Нет
+Photoshop script ready. Save as JSX and run it in Photoshop.	Сценарий готов. Сохраните его в JSX и запустите в Photoshop.
+Plugins run only when you choose a command. JavaScript only; no native modules or arbitrary file reads. Removed scripts/plugins are archived for recovery.	Плагины запускаются по команде. Они работают на JavaScript без нативных модулей и произвольного чтения файлов. Удалённые сценарии и плагины можно восстановить из архива.
+Prompt	Запрос
+Ready: the model returned a valid tool call.	Готово. Модель вернула корректный вызов инструмента.
+Reference image {0}	Референс {0}
+Remove Plugin	Удалить плагин
+Remove Script	Удалить сценарий
+Remove {0}? Its package will be moved to the automation archive, not erased.	Удалить «{0}»? Пакет будет перемещён в архив автоматизации.
+Replace the locally edited cached contents with this file's current contents?	Заменить изменённую локальную копию текущим содержимым файла?
+Run one variant	Запустить один вариант
+Save PSD	Сохранить PSD
+Save contents ↗	Сохранить содержимое ↗
+Save linked source?	Сохранить связанный файл?
+Save source ↗	Сохранить источник ↗
+Save your edits under a different name to keep both versions.	Сохраните изменения под новым именем, чтобы оставить обе версии.
+Script ready. Not executed; save it or choose Apply edit.	Сценарий готов к сохранению или применению через кнопку «Применить правку».
+Server responds, but the tool test failed. Check model/runtime/template.	Сервер отвечает, но проверка инструмента не прошла. Проверьте модель, среду и шаблон.
+Shadow color	Цвет тени
+Show {0}	Показать: {0}
+Smart object · double-click the thumbnail to edit contents	Смарт-объект · дважды щёлкните по миниатюре для редактирования
+Unavailable	Недоступно
+Unlink mask: move and transform it independently	Отвязать маску для отдельного перемещения и трансформации
+Update linked source?	Обновить связанный файл?
+Variant {0}	Вариант {0}
+View / Copy	Просмотреть / скопировать
+Drag to turn it	Перетащите маркер для поворота
+Shift snaps to 90°	Shift ограничивает угол шагом в 90°
+Arrow keys or scroll wheel turn by 1°	Стрелки и колесо мыши поворачивают на 1°
+{0} Color	Цвет: {0}
+{0} × {1} px	{0} × {1} пикс.
+{0} × {1} mm	{0} × {1} мм
+{0} × {1} px · {2} / {3}	{0} × {1} пикс. · {2} / {3}
+{0} × {1} px · {2} PPI	{0} × {1} пикс. · {2} пикс./дюйм
+{0} KB	{0} КБ
+{0} MB	{0} МБ
+{0}.{1} · node {2}	{0}.{1} · узел {2}
+[locked]	[заблокирован]
+[vector mask]	[векторная маска]
+A subdivision every {0} pixels.	Деления через каждые {0} пикс.
+AI connected	ИИ подключён
+{0} AIs connected	Подключено сервисов ИИ: {0}
+Alpha {0}	Альфа {0}
+Assistant · proposed edit	Ассистент · предложенная правка
+Assistant · script	Ассистент · сценарий
+Cached contents have local edits	В кэшированной копии есть локальные изменения
+Choose an installed model	Выберите установленную модель
+Composa will convert these Photoshop features. Nothing is applied until you continue.	Composa преобразует эти функции Photoshop, когда вы продолжите.
+Composa {0} is available. You are running {1}.	Доступна Composa {0}. Установлена версия {1}.
+Converts RGB numbers to preserve color within the destination gamut. Keeping layers can change blends and adjustments.	Преобразует значения RGB, сохраняя цвета в пределах охвата нового профиля. При сохранении слоёв могут измениться наложения и коррекции.
+Current size: {0} × {1} px	Текущий размер: {0} × {1} пикс.
+Editing alpha	Редактирование альфа-канала
+Editing layer mask	Редактирование маски слоя
+Editing	Редактирование
+Export {0}	Экспорт {0}
+Keeps RGB numbers and changes their meaning. The image's appearance may change.	Сохраняет значения RGB и меняет профиль. Внешний вид изображения может измениться.
+No custom profile selected	Пользовательский профиль не выбран
+Place Embedded Smart Object	Поместить встроенный смарт-объект
+Place Linked Smart Object	Поместить связанный смарт-объект
+Press keys…	Нажмите клавиши…
+Reference images ({0}/{1})	Референсы ({0}/{1})
+Release to remove with AI	Отпустите, чтобы удалить с помощью ИИ
+Relink Smart Object	Перепривязать смарт-объект
+Remove reference: {0}	Убрать референс: {0}
+Replace Smart Object Contents	Заменить содержимое смарт-объекта
+Requests originate on the ComfyUI server. Set AVS_COMPATIBLE_API_KEY there if required.	Запросы отправляет сервер ComfyUI. При необходимости задайте на нём AVS_COMPATIBLE_API_KEY.
+Saturation and brightness	Насыщенность и яркость
+Save Document	Сохранить документ
+Save as PSD	Сохранить как PSD
+Script only · not executed. Save as JSX for Photoshop.	Сценарий ещё не выполнялся. Сохраните его в JSX для Photoshop.
+Script only · not executed. Save it for reuse, or choose Apply edit explicitly.	Сценарий ещё не выполнялся. Сохраните его или выберите «Применить правку».
+Selected stop · HEX	Выбранная точка · HEX
+Selection {0}	Выделение {0}
+Separate fade handles soften the black and white cutoffs.	Раздельные маркеры сглаживают переходы у чёрной и белой точек.
+Gray and RGB ranges combine; edits remain reversible.	Диапазоны серого и RGB могут сочетаться. Изменения обратимы.
+Source file has changed	Исходный файл изменился
+Source file is missing	Исходный файл отсутствует
+cached contents remain available	кэшированная копия доступна
+Source file is unavailable	Исходный файл недоступен
+Source is up to date	Исходный файл актуален
+The PSD will preserve the appearance with these conversions. Save a .cmps project to keep every feature editable.	Эти преобразования сохранят внешний вид в PSD. Для сохранения редактируемых слоёв используйте проект .cmps.
+The edit was not applied; the document was restored.	Правка отменена. Документ восстановлен.
+This Layer	Этот слой
+Underlying Layer	Нижний слой
+Use gridlines every {0}-{1} pixels and {2}-{3} subdivisions, no more than the pixels between gridlines.	Шаг сетки: {0}–{1} пикс. Число делений: {2}–{3}, в пределах шага сетки.
+Uses OPENAI_API_KEY on the ComfyUI server.	Использует OPENAI_API_KEY на сервере ComfyUI.
+Wheel: zoom	Колесо: масштаб
+Middle drag: pan	Средняя кнопка: перемещение
+Alt: background brush	Alt: кисть фона
+You	Вы
+ppi	пикс./дюйм
+px	пикс.
+mm	мм
+MB	МБ
+KB	КБ
+…and {0} more.	…и ещё {0}.
+Move Up	Переместить выше
+Move Down	Переместить ниже
+RGB Profile	Профиль RGB
+Linked smart object	Связанный смарт-объект
+local cached edits	локальные изменения в кэше
+Click to select, double-click to edit, Alt-drag to copy the effect to another layer	Щелчок выделяет эффект, двойной щелчок открывает его параметры. Чтобы скопировать эффект, перетащите его на другой слой с Alt.
+Edit: {0}…	Редактировать: {0}…
+Document Info	Сведения о документе
+Move Filter Up	Переместить фильтр выше
+Move Filter Down	Переместить фильтр ниже
+Hide All Filters	Скрыть все фильтры
+Delete Filter Mask	Удалить маску фильтров
+Vector mask to selection	Преобразовать векторную маску в выделение
+Delete vector mask	Удалить векторную маску
+Replace Contents…	Заменить содержимое…
+Relink to File…	Перепривязать к файлу…
+Embed Linked Object	Встроить связанный объект
+Paid API	Платный API
+estimate unavailable	стоимость неизвестна
+fitted back into your selection	умещается в выделение
+resizes the canvas	изменяет размер холста
+Black fade end	Конец перехода чёрного
+White fade start	Начало перехода белого
+Aa	Аа
+Deleting model…	Удаление модели…
+Downloading the Python runtime…	Скачивание среды Python…
+Verifying and unpacking the runtime…	Проверка и распаковка среды…
+Checking the installed runtime…	Проверка установленной среды…
+Downloading runtime dependencies…	Скачивание зависимостей…
+Installing runtime dependencies…	Установка зависимостей…
+Loading the Vulkan archive…	Чтение архива Vulkan…
+Downloading the Vulkan runtime…	Скачивание среды Vulkan…
+Downloading result…	Скачивание результата…
+Waiting for image provider…	Ожидание результата…
+{0:0.0} / {1:0.0} MB	{0:0.0} / {1:0.0} МБ
+{0:0.0} MB	{0:0.0} МБ

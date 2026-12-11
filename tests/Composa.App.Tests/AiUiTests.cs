@@ -65,7 +65,7 @@ public class AiUiTests
         var prompt = window.AiFloatingPanel.GetVisualDescendants().OfType<TextBox>().Single(b => b.AcceptsReturn);
         Dispatcher.UIThread.RunJobs();
         var initialHeight = prompt.Bounds.Height;
-        prompt.Text = "Place a ceramic vase on the table.\nKeep the original lighting.";
+        prompt.Text = "Place a ceramic vase on the table.\nKeep the original lighting.\nKeep the rest of the scene as it is.";
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(initialHeight, prompt.Bounds.Height);
         var scroller = prompt.GetVisualDescendants().OfType<ScrollViewer>().Single();
@@ -75,8 +75,7 @@ public class AiUiTests
         Assert.Equal(window.Canvas.ToScreen(new SKPoint(280, 130)).Y + 10, Canvas.GetTop(panel), 1);
         window.Canvas.ZoomTo(0.5); Dispatcher.UIThread.RunJobs();
         Assert.Equal(window.Canvas.ToScreen(new SKPoint(280, 130)).Y + 10, Canvas.GetTop(panel), 1);
-        var grip = panel.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AiDragHandle");
-        var at = grip.TranslatePoint(new Point(grip.Bounds.Width / 2, grip.Bounds.Height / 2), window)!.Value;
+        var at = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, 4), window)!.Value;
         var original = new Point(Canvas.GetLeft(panel), Canvas.GetTop(panel));
         window.MouseDown(at, MouseButton.Left); window.MouseMove(at + new Vector(30, -25), RawInputModifiers.LeftMouseButton); window.MouseUp(at + new Vector(30, -25), MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
@@ -106,8 +105,10 @@ public class AiUiTests
         Assert.Equal(30, add.Width);
         Assert.Equal(28, add.Height);
         var model = Assert.Single(panel.GetVisualDescendants().OfType<ComboBox>(), combo => combo.IsEffectivelyVisible);
-        Assert.Equal(model.TranslatePoint(new Point(0, model.Bounds.Height / 2), panel)!.Value.Y,
-            add.TranslatePoint(new Point(0, add.Bounds.Height / 2), panel)!.Value.Y, 1);
+        var prompt = Assert.Single(panel.GetVisualDescendants().OfType<TextBox>(), box => box.AcceptsReturn);
+        var promptStart = prompt.TranslatePoint(default, panel)!.Value.Y;
+        Assert.True(add.TranslatePoint(new Point(0, add.Bounds.Height), panel)!.Value.Y < promptStart);
+        Assert.True(model.TranslatePoint(default, panel)!.Value.Y > promptStart);
         Assert.DoesNotContain(panel.GetVisualDescendants().OfType<Button>(), button => Equals(ToolTip.GetTip(button), "Add another reference image"));
         Assert.Equal(0, add.MinWidth); Assert.Equal(HorizontalAlignment.Center, add.HorizontalContentAlignment); Assert.Equal(VerticalAlignment.Center, add.VerticalContentAlignment);
         var previewButton = window.GetVisualDescendants().OfType<Button>().Single(button => ToolTip.GetTip(button)?.ToString() == "image 2 · Test reference");

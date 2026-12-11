@@ -73,7 +73,7 @@ public static partial class AiDialogs
         {
             Name = "AvsPromptHelperWarning",
             IsVisible = false, Background = Palette.SettingsWarning, BorderBrush = Palette.SettingsWarningLine,
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(13),
+            BorderThickness = new Thickness(1), CornerRadius = Palette.SettingsCardRadius, Padding = new Thickness(13),
             Child = Ui.Column(8, title,
                 ConnectionNote("ComfyUI is reachable. The node is missing on the server. Image generation and assigned workflows can still run. This affects prompt enhancement through this server."),
                 steps, link, linkStatus,

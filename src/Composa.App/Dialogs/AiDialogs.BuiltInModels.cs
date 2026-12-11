@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
+using Composa.IO;
 using Composa.Vision;
 using static Composa.App.Dialogs.StudioSettingsLayout;
 
@@ -16,11 +17,8 @@ public static partial class AiDialogs
         var actions = new Dictionary<BuiltInModels.Group, Control>();
         var status = Caption("");
         status.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        var progress = new ProgressBar { Height = 4, IsVisible = false, Maximum = 100 };
         var controls = new List<(BuiltInModels.Group Group, TextBlock State, Button Action)>();
         var installed = new HashSet<OnnxModel>();
-        CancellationTokenSource? current = null;
-        Button? active = null;
         var checking = true;
         var cpuRuntime = Ui.TextButton("Install CPU runtime", () => { });
         cpuRuntime.Name = "InstallGeometryCpu";
@@ -80,86 +78,35 @@ public static partial class AiDialogs
                     || (marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, settings.UseSelectionGpu, MarigoldBackend()));
                 state.Text = checking ? Locale.T("Checking installed models…") :
                     missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : "Installed") :
-                    $"{missing / 1_000_000d:F0} MB";
-                action.IsVisible = checking || missing > 0 || runtimeMissing || action == active ||
+                    Locale.Message($"{missing / 1_000_000d:F0} MB");
+                action.IsVisible = checking || missing > 0 || runtimeMissing ||
                     (version.HasValue || light.HasValue) && (!selected || marigold && !settings.AcceptedMarigoldTerms);
-                action.IsEnabled = !checking && (current == null || action == active) &&
+                action.IsEnabled = !checking && !SettingsTransfer.IsBusy &&
                     (!NeedsRuntime(version) && !marigold || LocalGeometryRuntime.IsSupported);
-                action.Content = Locale.T(action == active ? "Cancel" :
-                    missing == 0 && !runtimeMissing ? "Use model" : "Install");
+                action.Content = Locale.T(missing == 0 && !runtimeMissing ? "Use model" : "Install");
             }
             runtimeState.Text = local.IsAvailable
                 ? string.Format(Locale.T("Local inference uses {0}."), LocalGeometryRuntime.DeviceName(local.ComputeDevice))
                 : Locale.T("Install once to use MoGe-3 and the Panorama camera locally.");
             cpuRuntime.IsVisible = LocalGeometryRuntime.IsSupported &&
-                LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) == null || active == cpuRuntime;
-            gpuRuntime.IsVisible = optional != GeometryBackend.Cpu || active == gpuRuntime;
-            cpuRuntime.IsEnabled = current == null || active == cpuRuntime;
-            gpuRuntime.IsEnabled = current == null || active == gpuRuntime;
-            cpuRuntime.Content = Locale.T(active == cpuRuntime ? "Cancel" : "Install CPU runtime");
-            gpuRuntime.Content = Locale.T(active == gpuRuntime ? "Cancel" : "Install GPU runtime");
-            import.IsEnabled = !checking && current == null;
+                LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) == null;
+            gpuRuntime.IsVisible = optional != GeometryBackend.Cpu;
+            cpuRuntime.IsEnabled = gpuRuntime.IsEnabled = !SettingsTransfer.IsBusy;
+            import.IsEnabled = !checking && !SettingsTransfer.IsBusy;
             foreach (var refresh in refreshRows) refresh();
 
         }
 
-        async Task Scan()
+        Task<HashSet<OnnxModel>> Scan()
         {
             var runtime = PanoramaSetup.Runtime(settings);
-            var files = await Task.Run(() =>
+            return Task.Run(() =>
             {
                 var verified = BuiltInModels.Files.Where(file => file.Verify()).ToHashSet();
                 if (!verified.Contains(MoGeDepth.MoGe3LocalModel) && PanoramaExperiment.HasVerifiedWeights(runtime))
                     verified.Add(MoGeDepth.MoGe3LocalModel);
                 return verified;
             }, token);
-            installed.Clear();
-            installed.UnionWith(files);
-        }
-
-        async Task<bool> Work(Button? button, Func<CancellationToken, Task> run)
-        {
-            if (current != null) { if (button == active) current.Cancel(); return false; }
-            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
-            current = cancel;
-            active = button;
-            status.Text = Locale.T(button == null ? "Importing installed models…" : "Downloading model…");
-            progress.Value = 0;
-            progress.IsIndeterminate = button == null || button == cpuRuntime || button == gpuRuntime;
-            progress.IsVisible = true;
-            Sync();
-            try
-            {
-                await run(cancel.Token);
-                await Scan();
-                status.Text = "";
-                return true;
-            }
-            catch (OperationCanceledException)
-            {
-                if (!token.IsCancellationRequested)
-                {
-                    await Scan();
-                    status.Text = Locale.T(cancel.IsCancellationRequested ? "Model operation canceled." : "Model download timed out.");
-                }
-                return false;
-            }
-            catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException or InvalidDataException or System.ComponentModel.Win32Exception)
-            {
-                if (!token.IsCancellationRequested)
-                {
-                    await Scan();
-                    status.Text = Locale.T("Could not install the local model.") + " " + error.Message;
-                }
-                return false;
-            }
-            finally
-            {
-                current = null;
-                active = null;
-                progress.IsVisible = false;
-                Sync();
-            }
         }
 
         foreach (var group in BuiltInModels.Groups)
@@ -173,7 +120,7 @@ public static partial class AiDialogs
                 var version = DepthVersion(group);
                 var light = LightVersion(group);
                 var marigold = light is SceneLightNormalModel.MarigoldInt8 or SceneLightNormalModel.MarigoldW4A16;
-                if (marigold && current == null && !settings.AcceptedMarigoldTerms)
+                if (marigold && !SettingsTransfer.IsBusy && !settings.AcceptedMarigoldTerms)
                 {
                     if (!await Prompts.Confirm(owner, "Marigold model license",
                         "Marigold weights are subject to the CreativeML Open RAIL++-M License. By continuing, you agree to its terms and use restrictions (Section 5 and Attachment A). The complete license is linked beside the model selector.",
@@ -183,45 +130,33 @@ public static partial class AiDialogs
                 }
                 var files = group.MissingFiles(installed).ToArray();
                 var installRuntime = NeedsRuntime(version) && !PanoramaSetup.Runtime(settings, version).IsAvailable;
+                var runtimeBackend = version is { } depthVersion ? RuntimeBackend(depthVersion) : GeometryBackend.Cpu;
                 var lightBackend = MarigoldBackend();
-                var installMarigold = marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, settings.UseSelectionGpu, lightBackend);
-                if ((files.Length > 0 || installRuntime || installMarigold) && !await Work(button, async cancel =>
-                {
-                    var sum = files.Sum(file => file.Bytes);
-                    long completed = 0;
-                    foreach (var model in files)
+                var preferGpu = settings.UseSelectionGpu;
+                var installMarigold = marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, preferGpu, lightBackend);
+                if ((files.Length > 0 || installRuntime || installMarigold) && !await SettingsTransfer.Run("Downloading model…", (observer, cancel) =>
+                    Task.Run(async () =>
                     {
-                        var previous = completed;
-                        var observer = new Progress<long>(bytes =>
+                        var sum = files.Sum(file => file.Bytes);
+                        long completed = 0;
+                        foreach (var model in files)
                         {
-                            if (!cancel.IsCancellationRequested && active == button)
-                                progress.Value = 100d * (previous + bytes) / sum;
-                        });
-                        await Task.Run(() => LocalModelStore.DownloadAsync(model, observer, cancel), cancel);
-                        File.Delete(BuiltInModels.RemovalMarker(model));
-                        completed += model.Bytes;
-                    }
-                    if (installRuntime)
-                    {
-                        if (!cancel.IsCancellationRequested && active == button)
-                        {
-                            status.Text = Locale.T("Installing local geometry runtime…");
-                            progress.IsIndeterminate = true;
+                            var stage = "Downloading model… · " + model.Name;
+                            observer.Report(new(stage, completed, sum));
+                            await LocalModelStore.DownloadAsync(model, TransferProgress.CountBytes(observer, stage, sum, completed), cancel);
+                            File.Delete(BuiltInModels.RemovalMarker(model));
+                            completed += model.Bytes;
                         }
-                        await Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, RuntimeBackend(version!.Value), cancel), cancel);
-                    }
-                    if (installMarigold)
-                    {
-                        status.Text = Locale.T("Installing the Marigold runtime…");
-                        progress.IsIndeterminate = true;
-                        await Task.Run(() => MarigoldNormals.InstallAsync(AppPaths.Cache, settings.UseSelectionGpu, cancel, lightBackend), cancel);
-                    }
-                })) return;
+                        if (installRuntime)
+                            await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, runtimeBackend, cancel, observer);
+                        if (installMarigold)
+                            await MarigoldNormals.InstallAsync(AppPaths.Cache, preferGpu, cancel, lightBackend, observer);
+                    }, cancel))) return;
                 if (version is { } selected && !token.IsCancellationRequested)
                     settings.DepthModel = selected;
                 if (light is { } selectedLight && !token.IsCancellationRequested)
                     settings.SceneLightModel = selectedLight;
-                if (version.HasValue || light.HasValue) settings.Save();
+                if (!token.IsCancellationRequested && (version.HasValue || light.HasValue)) settings.Save();
                 Sync();
             };
             controls.Add((group, state, button));
@@ -238,10 +173,10 @@ public static partial class AiDialogs
             remove.Click += async (_, _) =>
             {
                 var files = Removable();
-                if (files.Length == 0 || current != null) return;
+                if (files.Length == 0 || SettingsTransfer.IsBusy) return;
                 var message = string.Format(Locale.T("{0} occupies {1:N0} MB on disk."), group.Name, files.Sum(file => file.Bytes) / 1e6);
                 if (!await Prompts.Confirm(TopLevel.GetTopLevel(remove) as Window ?? owner, "Delete model?", message, "Delete") || token.IsCancellationRequested) return;
-                await Work(remove, cancel => Task.Run(() =>
+                await SettingsTransfer.Run("Deleting model…", (_, cancel) => Task.Run(() =>
                 {
                     foreach (var file in files.Intersect(Removable()))
                     {
@@ -254,7 +189,7 @@ public static partial class AiDialogs
             refreshRows.Add(() =>
             {
                 remove.IsVisible = !checking && Removable().Length > 0;
-                remove.IsEnabled = current == null;
+                remove.IsEnabled = !SettingsTransfer.IsBusy;
                 state.IsVisible = checking || !group.MissingFiles(installed).Any();
             });
             actions.Add(group, Ui.Row(8, state, button, remove));
@@ -302,7 +237,7 @@ public static partial class AiDialogs
             {
                 var selected = Selected();
                 var complete = !selected.MissingFiles(installed).Any();
-                picker.IsEnabled = variants.Length > 1 && current == null && !checking;
+                picker.IsEnabled = variants.Length > 1 && !SettingsTransfer.IsBusy && !checking;
                 ((Button)header!.Child!).Content = Columns("1.15*,1.7*,19,13", Heading(section.Key, 12), Caption(selected.Name),
                     ConnectionLight(complete ? "Installed" : "Not installed", checking ? null : complete),
                     Chevron(detail.IsVisible ? Icons.ChevronDown : Icons.ChevronRight));
@@ -331,26 +266,59 @@ public static partial class AiDialogs
         {
             var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = Locale.T("Choose a folder with models") });
             if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } path || token.IsCancellationRequested) return;
-            await Work(null, cancel => Task.Run(() => LocalModelStore.ImportAsync(BuiltInModels.Files,
+            await SettingsTransfer.Run("Importing installed models…", (observer, cancel) => Task.Run(() => LocalModelStore.ImportAsync(BuiltInModels.Files,
                 [path, Path.Combine(path, "models"), Path.Combine(path, "current", "models"),
-                    Path.Combine(path, "geometry_estimation"), Path.Combine(path, "models", "geometry_estimation")], [], cancel), cancel));
+                    Path.Combine(path, "geometry_estimation"), Path.Combine(path, "models", "geometry_estimation")], [], cancel, observer), cancel));
         };
 
-        cpuRuntime.Click += async (_, _) => await Work(cpuRuntime, cancel =>
-            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel), cancel));
-        gpuRuntime.Click += async (_, _) => await Work(gpuRuntime, cancel =>
-            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, UninstalledGpu(), cancel), cancel));
+        cpuRuntime.Click += async (_, _) => await SettingsTransfer.Run("Installing local geometry runtime…", (observer, cancel) =>
+            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel, observer), cancel));
+        gpuRuntime.Click += async (_, _) => await SettingsTransfer.Run("Installing local geometry runtime…", (observer, cancel) =>
+            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, UninstalledGpu(), cancel, observer), cancel));
         var panel = Ui.Column(9, Card(rows, 0), import,
-            runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), progress, status);
+            runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), SettingsTransfer.View(token), status);
+        var scanRevision = 0;
+        async Task RefreshInstalled()
+        {
+            var revision = ++scanRevision;
+            checking = true;
+            Sync();
+            try
+            {
+                await BuiltInModels.Migration.WaitAsync(token);
+                var files = await Scan();
+                if (revision != scanRevision || token.IsCancellationRequested) return;
+                installed.Clear();
+                installed.UnionWith(files);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            finally
+            {
+                if (revision == scanRevision && !token.IsCancellationRequested)
+                {
+                    checking = false;
+                    Sync();
+                }
+            }
+        }
         var started = false;
         panel.AttachedToVisualTree += async (_, _) =>
         {
             if (started) return;
             started = true;
-            try { await BuiltInModels.Migration.WaitAsync(token); await Scan(); }
-            catch (OperationCanceledException) { }
-            finally { checking = false; Sync(); }
+            await RefreshInstalled();
         };
+        var wasBusy = SettingsTransfer.IsBusy;
+        async void UpdateTransfer()
+        {
+            var finished = wasBusy && !SettingsTransfer.IsBusy;
+            var changed = wasBusy != SettingsTransfer.IsBusy;
+            wasBusy = SettingsTransfer.IsBusy;
+            if (finished && started) await RefreshInstalled();
+            else if (changed) Sync();
+        }
+        SettingsTransfer.Changed += UpdateTransfer;
+        token.Register(() => SettingsTransfer.Changed -= UpdateTransfer);
         Sync();
         return panel;
     }

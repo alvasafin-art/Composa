@@ -35,7 +35,7 @@ public sealed class ProgressWindow : Window
             Children =
             {
                 (text = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }),
-                new ProgressBar { IsIndeterminate = true, Height = 6 },
+                new ProgressBar { IsIndeterminate = true },
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { button } }
             }
         };

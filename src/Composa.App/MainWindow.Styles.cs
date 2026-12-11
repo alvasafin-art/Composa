@@ -175,7 +175,7 @@ public sealed partial class MainWindow
             sample.Background = SampleBackground(ink.Color);
             sample.Child = new TextBlock
             {
-                Text = "Aa", FontFamily = new FontFamily(text.Face.FontFamily), FontSize = 14,
+                Text = Locale.T("Aa"), FontFamily = new FontFamily(text.Face.FontFamily), FontSize = 14,
                 FontWeight = (FontWeight)weight, FontStyle = text.Face.Italic || text.Face.FontStyle?.Slant is SKFontStyleSlant.Italic or SKFontStyleSlant.Oblique ? FontStyle.Italic : FontStyle.Normal,
                 Foreground = ink, HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -293,7 +293,7 @@ public sealed partial class MainWindow
         {
             Text = style.Name, Name = "SharedStyleName", MaxLength = LayerStyleDefinition.MaxNameLength,
             CornerRadius = Palette.Capsule, MinHeight = 0, Height = PanelParameter.ControlHeight,
-            Padding = new Thickness(10, 0), VerticalContentAlignment = VerticalAlignment.Center
+            Padding = Palette.CompactCapsulePadding, VerticalContentAlignment = VerticalAlignment.Center
         };
         var count = Ui.Label(Locale.T("Linked Objects") + " · " + target.StyleLinkCount(style), Palette.Secondary, 11);
         count.Name = "SharedStyleLinkedCount";
@@ -344,7 +344,7 @@ public sealed partial class MainWindow
         var familyNames = EditorSession.FontFamilies.Append(draft.Face.FontFamily).Distinct().Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
         var faceMenu = new ComboBox { Name = "SharedStyleTypeface", Width = double.NaN };
         var faceChoices = FontCatalog.ForFamily(draft.Face.FontFamily);
-        var sample = Ui.Label("Aa 690 ₽");
+        var sample = Ui.Label(Locale.T("Aa") + " 690 ₽");
         sample.TextTrimming = TextTrimming.CharacterEllipsis;
         var sampleFrame = new Border { Background = Palette.Field, Padding = new Thickness(10, 5), Height = 64, CornerRadius = new CornerRadius(5), Child = sample };
         var swatch = LayoutButton("Text Color", () => { });

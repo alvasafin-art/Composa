@@ -27,7 +27,7 @@ internal sealed class SelectMaskDialog : DialogWindow, IAsyncDisposable
     public bool UsesActiveLayer => activeLayerSource && !requestedAll;
     private readonly RgbProfile displayProfile;
     private readonly MaskRefineView view;
-    private readonly TextBlock status = new() { Name = "RefineStatus", Text = "Preview pending…", Foreground = Palette.Secondary };
+    private readonly TextBlock status = new() { Name = "RefineStatus", Text = Locale.T("Preview pending…"), Foreground = Palette.Secondary };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private readonly CancellationTokenSource lifetime = new();
     private readonly HashSet<Task> tasks = [];
@@ -84,7 +84,7 @@ internal sealed class SelectMaskDialog : DialogWindow, IAsyncDisposable
             Ui.SliderField("Decontaminate", 0, 0, 100, v => { decontamination = v / 100; if (v > 0) outputMenu.SelectedItem = "New layer with mask"; outputMenu.IsEnabled = v == 0; RequestPreview(); }, width: 220, reset: 0), outputMenu);
         var grid = new Grid { ColumnDefinitions = new("*,18,250"), RowDefinitions = new("Auto,*,Auto") };
         var sourceHint = activeLayerSource ? "New layer output hides its source when sampling only the active layer" : "Source: visible canvas";
-        var help = Ui.Label(sourceHint + " · Wheel: zoom · Middle drag: pan · Alt: background brush", Palette.Secondary); help.TextWrapping = TextWrapping.Wrap;
+        var help = Ui.Label(Locale.Message(sourceHint + " · Wheel: zoom · Middle drag: pan · Alt: background brush"), Palette.Secondary); help.TextWrapping = TextWrapping.Wrap;
         Grid.SetColumnSpan(help, 3); grid.Children.Add(help);
         Grid.SetRow(view, 1); grid.Children.Add(view);
         var scroll = new ScrollViewer { Content = controls, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, Margin = new Thickness(0, 12, 0, 0) };

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Composa.IO;
 using Composa.Vision;
 
 namespace Composa.App;
@@ -15,21 +16,32 @@ internal static class MoGeVulkanInstallation
 
     internal static bool IsSupported => OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
-    internal static async Task<string> Install(string cache, CancellationToken cancel)
+    private static string RunnerPath(string cache) =>
+        Path.Combine(cache, "geometry-runtime", Version, ExecutableName);
+
+    internal static string? FindInstalled(string cache)
+    {
+        var path = RunnerPath(cache);
+        return IsSupported && File.Exists(path) ? path : null;
+    }
+
+    internal static async Task<string> Install(string cache, CancellationToken cancel, IProgress<TransferProgress>? progress = null)
     {
         if (!IsSupported) throw new PlatformNotSupportedException("The Vulkan runner requires Windows x64.");
-        var directory = Path.Combine(cache, "geometry-runtime", Version);
+        var executable = RunnerPath(cache);
+        var directory = Path.GetDirectoryName(executable)!;
         Directory.CreateDirectory(directory);
-        var executable = Path.Combine(directory, ExecutableName);
         var staging = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".exe");
         var offline = Path.Combine(AppContext.BaseDirectory, ArchiveName);
         try
         {
-            byte[] bytes;
+            const int maximum = 20 * 1024 * 1024;
+            using var bytes = new MemoryStream();
             if (File.Exists(offline))
             {
-                if (new FileInfo(offline).Length > 20 * 1024 * 1024) throw new InvalidDataException("Invalid Vulkan archive size.");
-                bytes = await File.ReadAllBytesAsync(offline, cancel).ConfigureAwait(false);
+                await using var input = File.OpenRead(offline);
+                await TransferProgress.CopyAsync(input, bytes, "Loading the Vulkan archive…", input.Length, progress, cancel, maximum)
+                    .ConfigureAwait(false);
             }
             else
             {
@@ -37,16 +49,21 @@ internal static class MoGeVulkanInstallation
                     $"https://github.com/alvasafin-art/Composa/releases/download/{Version}/{ArchiveName}",
                     HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
-                await response.Content.LoadIntoBufferAsync(20 * 1024 * 1024, cancel).ConfigureAwait(false);
-                bytes = await response.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
+                await using var input = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+                await TransferProgress.CopyAsync(input, bytes, "Downloading the Vulkan runtime…", response.Content.Headers.ContentLength,
+                    progress, cancel, maximum).ConfigureAwait(false);
             }
-            if (Convert.ToHexString(SHA256.HashData(bytes)) != ArchiveHash)
+            bytes.Position = 0;
+            progress?.Report(new("Verifying and unpacking the runtime…"));
+            if (Convert.ToHexString(await SHA256.HashDataAsync(bytes, cancel).ConfigureAwait(false)) != ArchiveHash)
                 throw new InvalidDataException("The MoGe 3 Vulkan archive did not match its SHA-256 checksum.");
-            using var archive = new ZipArchive(new MemoryStream(bytes, writable: false));
+            bytes.Position = 0;
+            using var archive = new ZipArchive(bytes);
             var entry = archive.GetEntry(ExecutableName) ?? throw new InvalidDataException("The MoGe 3 Vulkan executable is missing.");
             await using (var output = File.Create(staging))
             await using (var input = entry.Open())
                 await input.CopyToAsync(output, cancel).ConfigureAwait(false);
+            progress?.Report(new("Checking the installed runtime…"));
             await VulkanGeometry.ValidateRunner(staging, cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             File.Move(staging, executable, overwrite: true);

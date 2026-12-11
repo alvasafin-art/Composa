@@ -139,10 +139,10 @@ public sealed partial class MainWindow : Window
         // The column has the Layers panel's width, so a long step name is cut off rather than widening it.
         navigator = new NavigatorPanel(canvas);
         var navigatorSection = new DockSection("Navigator", navigator, new(Visible: false, Height: 220));
-        generationSection = new DockSection("AI Generation", BuildGenerationDock(out var generationPrice), new(Visible: false, Height: 184))
+        generationSection = new DockSection("AI Generation", BuildGenerationDock(), new(Visible: false, Height: 198))
         {
-            MinimumExpandedHeight = 184,
-            TitleDetail = generationPrice
+            MinimumExpandedHeight = 198,
+            HeadingControl = dockOperation
         };
         var properties = new DockSection("Properties", propertiesView, new(Height: 232));
         var documentInfoPanel = new Border
@@ -635,7 +635,7 @@ public sealed partial class MainWindow : Window
     private void UpdateDocumentInfo()
     {
         documentInfo.Text = session?.Document is { } document
-            ? $"{document.Width} × {document.Height} px · {document.Resolution:0.##} PPI" : "";
+            ? Locale.Message($"{document.Width} × {document.Height} px · {document.Resolution:0.##} PPI") : "";
         ToolTip.SetTip(documentInfo, documentInfo.Text);
     }
 
@@ -892,7 +892,7 @@ public sealed partial class MainWindow : Window
     {
         var connected = aiControl?.Connections ?? 0;
         aiText.IsVisible = connected > 0;
-        aiText.Text = connected == 1 ? "AI connected" : $"{connected} AIs connected";
+        aiText.Text = connected == 1 ? Locale.T("AI connected") : Locale.Message($"{connected} AIs connected");
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
@@ -1381,7 +1381,7 @@ public sealed partial class MainWindow : Window
         hintText.Text = Locale.Message(problem ?? recovery?.Warning ?? (saving.Count > 0
             ? "Saving " + string.Join(", ", saving.Values.Select(w => Path.GetFileName(w.Path))) + "…" : note) ?? "");
         commandNotice.IsVisible = !string.IsNullOrEmpty(hintText.Text);
-        hintText.Foreground = problem != null ? new SolidColorBrush(Color.Parse("#FFB454")) : Palette.Secondary;
+        hintText.Foreground = problem != null ? Palette.SettingsWarningText : Palette.Secondary;
         UpdateZoomStatus();
     }
 

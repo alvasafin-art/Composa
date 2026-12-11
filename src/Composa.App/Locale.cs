@@ -43,6 +43,14 @@ internal static class Locale
     public static void Tip(Control control, object? value) =>
         ToolTip.SetTip(control, value is string text ? Message(text) : value);
 
+    internal static string Unit(string unit)
+    {
+        var abbreviation = unit.Trim();
+        return abbreviation is "px" or "ppi" or "mm" or "MB" or "KB"
+            ? unit.Replace(abbreviation, T(abbreviation), StringComparison.Ordinal)
+            : unit;
+    }
+
     private sealed record MessageTemplate(string Prefix, Regex Pattern, string Format, string? ErrorGroup);
     private static readonly Regex Placeholder = new(@"\{(\d+)\}", RegexOptions.CultureInvariant);
     private static readonly Lazy<MessageTemplate[]> Templates = new(() => Russian.Value

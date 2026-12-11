@@ -23,7 +23,7 @@ internal sealed partial class ResourceLibraryPanel : UserControl
     private readonly TextBox search = new()
     {
         Name = "SearchLibrary", PlaceholderText = Locale.T("Find resources"), Height = 28,
-        MinHeight = 28, MinWidth = 0, FontSize = 12, Padding = new Thickness(8, 0),
+        MinHeight = 28, MinWidth = 0, FontSize = 12, Padding = Palette.CompactCapsulePadding,
         VerticalContentAlignment = VerticalAlignment.Center
     };
     private readonly ItemsControl cards = new() { Name = "LibraryCards" };

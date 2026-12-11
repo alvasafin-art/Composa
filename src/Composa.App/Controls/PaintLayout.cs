@@ -52,7 +52,7 @@ internal static class PaintLayout
         {
             if (value.TrimStart('#').Length == 6) SetHex(value);
         });
-        AutomationProperties.SetName(hex, $"{Locale.T(pickerTitle)} (HEX)");
+        AutomationProperties.SetName(hex, Locale.Message($"{Locale.T(pickerTitle)} (HEX)"));
         Locale.Tip(swatch, pickerTitle);
         void Paint()
         {

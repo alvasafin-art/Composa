@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Composa.AI;
 using Composa.Editing;
+using Composa.IO;
 using Composa.Model;
 using Composa.Rendering;
 using Composa.Selections;
@@ -396,7 +397,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 #if CANVAS_PERFORMANCE
                 var uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                uploaded[semantic] = await client.UploadPngAsync(semantic, bitmap, linked.Token);
+                uploaded[semantic] = await UploadImage(client, semantic, bitmap, linked);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI upload call", uploadStart);
 #endif
@@ -449,7 +450,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 #if CANVAS_PERFORMANCE
                             var decodeStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                            var image = await client.DownloadAsync(reference, linked.Token);
+                            var image = await DownloadImage(client, reference, linked);
 #if CANVAS_PERFORMANCE
                             CanvasPerformanceTrace.StageCompleted("AI download and decode call", decodeStart);
 #endif
@@ -486,7 +487,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                         images[index].Dispose();
                         images[index] = matched;
                     }
-                Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null };
+                Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null, TransferBytes = null };
                 StateChanged?.Invoke();
 #if CANVAS_PERFORMANCE
                 var waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -780,6 +781,37 @@ public sealed partial class AiTaskService : IAiTaskRunner
             transport.Credential = () => transport.Address == ComfyServerAddress.Parse(serverUrl()) ? Credential : null;
         client.ConnectionTimeout = TimeSpan.FromSeconds(Math.Clamp(ConnectionTimeoutSeconds, 1, 120));
         return client;
+    }
+
+    private Task<string> UploadImage(IComfyConnection client, string semantic, SKBitmap image, CancellationTokenSource operation) =>
+        TrackComfyTransfer(client, operation, () => client.UploadPngAsync(semantic, image, operation.Token));
+
+    private Task<SKBitmap> DownloadImage(IComfyConnection client, ComfyImageReference image, CancellationTokenSource operation) =>
+        TrackComfyTransfer(client, operation, () => client.DownloadAsync(image, operation.Token));
+
+    private Task<T> TrackComfyTransfer<T>(IComfyConnection client, CancellationTokenSource operation, Func<Task<T>> transfer) =>
+        client is ComfyClient transport ? TrackTransfer(operation, async progress =>
+        {
+            transport.Transfer = progress;
+            try { return await transfer(); }
+            finally { transport.Transfer = null; }
+        }) : transfer();
+
+    private async Task<T> TrackTransfer<T>(CancellationTokenSource operation, Func<IProgress<TransferProgress>, Task<T>> work)
+    {
+        var listening = true;
+        var progress = new Progress<TransferProgress>(transfer =>
+        {
+            if (!listening || !ReferenceEquals(running, operation) || operation.IsCancellationRequested || Operation is not { } state) return;
+            int? percent = transfer.Total is > 0
+                ? (int)Math.Clamp(100d * transfer.Bytes / transfer.Total.Value, 0, 100) : null;
+            Operation = state with { Status = AiOperationStatus.Running, Stage = transfer.Stage,
+                Value = percent, Maximum = percent.HasValue ? 100 : null,
+                TransferBytes = transfer.Measuring ? transfer.Bytes : null };
+            StateChanged?.Invoke();
+        });
+        try { return await work(progress); }
+        finally { listening = false; }
     }
 
     internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false)

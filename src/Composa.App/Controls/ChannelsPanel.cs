@@ -92,9 +92,11 @@ public sealed class ChannelsPanel : UserControl
             add.IsEnabled = current != null && current.Document.AlphaChannels.Count < 64;
             saveSelection.IsEnabled = add.IsEnabled && current?.Selection != null;
             loadSelection.IsEnabled = delete.IsEnabled = current?.IsEditingAlphaChannel == true;
-            if (current == null) { target.Text = "No document"; return; }
-            target.Text = current.EditingAlphaChannel is { } name ? "Editing alpha · " + name
-                : current.IsEditingMask ? "Editing layer mask" : "Editing · " + (current.EditingRgbChannels == RgbChannels.All ? "RGB" : current.EditingRgbChannels.ToString());
+            if (current == null) { target.Text = Locale.T("No document"); return; }
+            target.Text = current.EditingAlphaChannel is { } name ? Locale.T("Editing alpha") + " · " + name
+                : current.IsEditingMask ? Locale.T("Editing layer mask")
+                : Locale.T("Editing") + " · " + (current.EditingRgbChannels == RgbChannels.All
+                    ? "RGB" : string.Join(", ", current.EditingRgbChannels.ToString().Split(", ").Select(Locale.T)));
             if (TopLevel.GetTopLevel(this) == null || !IsEffectivelyVisible) return;
             var scale = Math.Min(1, 56.0 / Math.Max(current.Document.Width, current.Document.Height));
             using var sample = Pixels.NewWorkingColor(Math.Max(1, (int)Math.Round(current.Document.Width * scale)), Math.Max(1, (int)Math.Round(current.Document.Height * scale)), ColorDepth.Eight, current.Document.Profile);
@@ -131,13 +133,14 @@ public sealed class ChannelsPanel : UserControl
     {
         var current = session!;
         var eye = Ui.IconButton(visible ? Icons.Eye : Icons.EyeOff, "Toggle channel visibility", () => Run(toggle)); eye.Width = 28;
-        var label = Ui.Label(name); label.TextTrimming = TextTrimming.CharacterEllipsis; Locale.Tip(label, name);
+        var displayName = alpha == null ? Locale.T(name) : name;
+        var label = Ui.Label(displayName); label.TextTrimming = TextTrimming.CharacterEllipsis; ToolTip.SetTip(label, displayName);
         var grid = new Grid { ColumnDefinitions = new("Auto,44,*"), ColumnSpacing = 6 };
         grid.Children.Add(eye);
         var image = new Image { Source = Ui.ToAvaloniaBitmap(pixels, 56, displayProfile), Width = 38, Height = 28, Stretch = Stretch.Uniform };
         Grid.SetColumn(image, 1); grid.Children.Add(image); Grid.SetColumn(label, 2); grid.Children.Add(label);
         var row = new Border { Name = alpha == null ? "Channel" + name : "AlphaChannelRow", Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent,
-            Padding = new Thickness(4, 2), MinHeight = 34 };
+            Margin = new Thickness(4, 0), CornerRadius = Palette.Capsule, Padding = new Thickness(Palette.CompactCapsulePadding.Left, 2), MinHeight = 34 };
         row.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed || eye.IsPointerOver) return;
@@ -158,7 +161,7 @@ public sealed class ChannelsPanel : UserControl
         };
         if (alpha != null)
         {
-            MenuItem Item(string title, Action action) { var item = new MenuItem { Header = title }; item.Click += (_, _) => Run(action); return item; }
+            MenuItem Item(string title, Action action) { var item = new MenuItem { Header = Locale.T(title) }; item.Click += (_, _) => Run(action); return item; }
             row.ContextMenu = new ContextMenu { ItemsSource = new object[]
             {
                 Item("Rename…", () => RenameRequested?.Invoke(alpha)), Item("Duplicate", () => current.DuplicateAlphaChannel(alpha)),

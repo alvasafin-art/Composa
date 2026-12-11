@@ -51,7 +51,7 @@ internal static class RemoteCodexImage
     }
 
     internal static async Task<SKBitmap> GenerateAsync(string server, string model, string effort, string prompt, int width,
-        int height, DirectImageFiles? files, bool edit, CancellationToken token)
+        int height, DirectImageFiles? files, bool edit, CancellationToken token, IProgress<Composa.IO.TransferProgress>? progress = null)
     {
         var catalog = await DiscoverAsync(server, token);
         var selected = string.IsNullOrWhiteSpace(model) ? catalog.Models.FirstOrDefault(item => item.IsDefault)
@@ -61,7 +61,7 @@ internal static class RemoteCodexImage
         if (effort != "default" && !selected.Reasoning.Contains(effort))
             throw new InvalidOperationException("Choose a reasoning effort offered by the ComfyUI server model.");
 
-        using var client = new ComfyClient(server);
+        using var client = new ComfyClient(server) { Transfer = progress };
         var names = new List<string>();
         foreach (var png in files?.Images ?? [])
             names.Add(await client.UploadPngAsync("cli-image", png, token));
@@ -69,6 +69,7 @@ internal static class RemoteCodexImage
         var graph = Workflow(selected.Id, effort, prompt, width, height, names, edit, id);
         try
         {
+            progress?.Report(new("Waiting for image provider…"));
             var result = await client.ExecuteAsync(graph, null, token, interruptOnCancel: false);
             using var history = result.History;
             var images = result.Images.Where(item => item.NodeId == Preview).ToArray();

@@ -71,7 +71,7 @@ public sealed partial class MainWindow
         if (objectModelsCombo.SelectedIndex < 0 && route == ImageGenerationRoute.ComfyWorkflow)
             objectModelsCombo.SelectedIndex = choices.FindIndex(c => c.Route == route);
         objectModelsCombo.PlaceholderText = route == ImageGenerationRoute.ComfyWorkflow
-            ? selectedWeight ?? "Connect ComfyUI to list models" : "Choose an installed model";
+            ? selectedWeight ?? "Connect ComfyUI to list models" : Locale.T("Choose an installed model");
         refreshingObjectModels = false;
     }
 

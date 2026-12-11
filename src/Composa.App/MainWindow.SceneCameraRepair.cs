@@ -4,6 +4,7 @@ using Avalonia.Layout;
 using Composa.AI;
 using Composa.App.AI;
 using Composa.Editing;
+using Composa.IO;
 using Composa.Model;
 using Composa.Rendering;
 using Composa.Selections;
@@ -163,6 +164,7 @@ public sealed partial class MainWindow
         var previous = camera.RestoredEffect == effect ? camera.RestoredFrame : null;
         using var repair = new CancellationTokenSource();
         camera.Repair = repair;
+        camera.RepairTransfer = null;
         camera.RepairStatus = null;
         SyncCamera();
         bool Current() => !repair.IsCancellationRequested && !camera.Closed && camera.Draft.Ready && camera.Draft.Effect == effect;
@@ -176,6 +178,13 @@ public sealed partial class MainWindow
                 using var shot = await Task.Run(() => Shoot(original), repair.Token);
                 if (!Current()) return;
                 using var anyAngleConnection = aiTasks.OpenCameraConnection(PanoramaAnyAngle.Server);
+                if (anyAngleConnection is ComfyClient transport)
+                    transport.Transfer = new Progress<TransferProgress>(transfer =>
+                    {
+                        if (!Current() || !ReferenceEquals(camera.Repair, repair)) return;
+                        camera.RepairTransfer = transfer;
+                        SyncCamera();
+                    });
                 var result = await PanoramaAnyAngle.Generate(anyAngleConnection, original, shot, repair.Token);
                 Present(result);
                 return;
@@ -263,6 +272,7 @@ public sealed partial class MainWindow
         finally
         {
             camera.Repair = null;
+            camera.RepairTransfer = null;
             if (!camera.Closed && VisibleCamera == camera) SyncCamera();
         }
 

@@ -15,12 +15,14 @@ namespace Composa.App.Dialogs;
 public class DialogWindow : Window
 {
     private readonly Button ok;
+    private AI.AiInlineRun? generationRun;
+    private bool generationVariants;
     protected readonly StackPanel Buttons;
     internal StackPanel FooterButtons => Buttons;
 
     public DialogWindow(string title, Control body, string okText = "OK", bool cancellable = true)
     {
-        Title = Locale.T(title);
+        Title = Locale.Message(title);
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -44,17 +46,28 @@ public class DialogWindow : Window
     public void AddSecondaryAction(string label, Action action) => Buttons.Children.Insert(0, Ui.TextButton(label, action));
     public Func<bool>? ValidateAccept { get; set; }
 
-    public bool CanAccept { set => ok.IsEnabled = value; }
-    internal void PlaceGenerationActions(Panel host, StackPanel variants)
+    public bool CanAccept
+    {
+        set
+        {
+            if (generationRun == null) ok.IsEnabled = value;
+            else generationRun.Configure(value, generationVariants);
+        }
+    }
+
+    internal void PlaceGenerationActions(Panel host, bool supportsVariants, Action<int> submitVariants)
     {
         var cancel = Buttons.Children.OfType<Button>().Single(b => b.IsCancel);
         Buttons.Children.Clear();
         Buttons.IsVisible = false;
         cancel.MinWidth = 48;
         cancel.Height = 28;
-        variants.Bind(IsEnabledProperty, ok.GetObservable(IsEnabledProperty));
+        generationVariants = supportsVariants;
+        var canAccept = ok.IsEnabled;
+        generationRun = new AI.AiInlineRun(ok, submitVariants, Reject, () => { });
+        generationRun.Configure(canAccept, generationVariants);
         host.Children.Add(cancel);
-        host.Children.Add(AI.AiGenerationControls.RunGroup(ok, variants));
+        host.Children.Add(generationRun.View);
         ((StackPanel)Content!).Margin = new Thickness(8);
     }
 
@@ -157,8 +170,8 @@ public static partial class CanvasDialogs
             anchors.Children.Add(button);
         }
         var body = Ui.Column(12,
-            Ui.Label($"Current size: {currentWidth} × {currentHeight} px", Palette.Secondary),
-            Form(("Width", Ui.Row(6, widthBox, Ui.Label("px", Palette.Secondary))), ("Height", Ui.Row(6, heightBox, Ui.Label("px", Palette.Secondary))), ("", relativeBox), ("Anchor", anchors)));
+            Ui.Label(Locale.Message($"Current size: {currentWidth} × {currentHeight} px"), Palette.Secondary),
+            Form(("Width", Ui.Row(6, widthBox, Ui.Label(Locale.T("px"), Palette.Secondary))), ("Height", Ui.Row(6, heightBox, Ui.Label(Locale.T("px"), Palette.Secondary))), ("", relativeBox), ("Anchor", anchors)));
         if (!await new DialogWindow("Canvas Size", body).Ask(owner)) return null;
         if (relative) { width += currentWidth; height += currentHeight; }
         return (Math.Clamp(width, 1, DocumentLimits.MaxSide), Math.Clamp(height, 1, DocumentLimits.MaxSide), anchor);
@@ -168,7 +181,7 @@ public static partial class CanvasDialogs
     {
         int width = currentWidth, height = currentHeight;
         var printSize = Ui.Label("", Palette.Secondary);
-        void RefreshSize() => printSize.Text = $"{width * 25.4 / resolution:0.#} × {height * 25.4 / resolution:0.#} mm";
+        void RefreshSize() => printSize.Text = Locale.Message($"{width * 25.4 / resolution:0.#} × {height * 25.4 / resolution:0.#} mm");
         RefreshSize();
         var constrain = true;
         var syncing = false;
@@ -187,9 +200,9 @@ public static partial class CanvasDialogs
         }, width: 120);
         var resolutionBox = Ui.Number(resolution, 1, 9600, v => { resolution = v; RefreshSize(); }, width: 120);
         var body = Ui.Column(12,
-            Ui.Label($"Current size: {currentWidth} × {currentHeight} px", Palette.Secondary),
-            Form(("Width", Ui.Row(6, widthBox, Ui.Label("px", Palette.Secondary))), ("Height", Ui.Row(6, heightBox, Ui.Label("px", Palette.Secondary))),
-                ("", Ui.Switch("Constrain proportions", true, v => constrain = v)), ("Resolution", Ui.Row(6, resolutionBox, Ui.Label("ppi", Palette.Secondary), printSize))));
+            Ui.Label(Locale.Message($"Current size: {currentWidth} × {currentHeight} px"), Palette.Secondary),
+            Form(("Width", Ui.Row(6, widthBox, Ui.Label(Locale.T("px"), Palette.Secondary))), ("Height", Ui.Row(6, heightBox, Ui.Label(Locale.T("px"), Palette.Secondary))),
+                ("", Ui.Switch("Constrain proportions", true, v => constrain = v)), ("Resolution", Ui.Row(6, resolutionBox, Ui.Label(Locale.T("ppi"), Palette.Secondary), printSize))));
         if (!await new DialogWindow("Image Size", body).Ask(owner)) return null;
         return (width, height, resolution);
     }

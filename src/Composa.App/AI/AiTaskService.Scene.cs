@@ -8,8 +8,9 @@ namespace Composa.App.AI;
 public sealed partial class AiTaskService
 {
     private async Task RunDirectSceneAsync(IEditorCommandService editor, DirectImageGenerator generator, AiTaskRequest request,
-        Func<bool> targetAvailable, long initialState, Guid? initialLayer, CancellationToken token, Action<ImageApiRate> onCharge)
+        Func<bool> targetAvailable, long initialState, Guid? initialLayer, CancellationTokenSource operation, Action<ImageApiRate> onCharge)
     {
+        var token = operation.Token;
         request = request with { Scene = request.Scene.Normalized(),
             AdditionalPrompt = AdditionalPromptForPack?.Invoke(generator.Id) ?? AdditionalPrompt() };
         if (request.AdditionalPrompt == AiPromptDefaults.PreserveAppearance) request = request with { AdditionalPrompt = "" };
@@ -77,7 +78,8 @@ public sealed partial class AiTaskService
                 var files = await Task.Run(() => frame.Encode(source, mask, native, token), token);
                 var prompt = mask == null || native ? source.Prompt : "The final image is the mask. Edit only its white area. " + source.Prompt;
                 EnsureTargetAvailable(targetAvailable, token);
-                var image = await generator.GenerateAsync(prompt, frame.Width, frame.Height, token, files: files, onCharge: onCharge, edit: true);
+                var image = await TrackTransfer(operation, progress =>
+                    generator.GenerateAsync(prompt, frame.Width, frame.Height, token, files: files, onCharge: onCharge, edit: true, progress: progress));
                 return await Task.Run(() => frame.Finish(image));
             }
         }
@@ -197,7 +199,7 @@ public sealed partial class AiTaskService
             if(useImageReferences && request.Task==AiTaskKind.ChangeBackground)
                 _=Bind(new Dictionary<string,string> {{"sourceImage","plate-preflight.png"}},0,native,null,true);
             var uploaded=new Dictionary<string,string>();
-            foreach(var (key,image) in images) uploaded[key]=await client.UploadPngAsync(key,image,linked.Token);
+            foreach(var (key,image) in images) uploaded[key]=await UploadImage(client,key,image,linked);
             double? credits=null;
             async Task<SceneGeneration> Generate(SceneEditingWorkflow? stageNative,PartnerImageInputs? stagePartner,IReadOnlyDictionary<string,string> files,int variant,bool cleanup)
             {
@@ -217,13 +219,13 @@ public sealed partial class AiTaskService
                     SKBitmap? image=null,baseline=null;
                     try
                     {
-                        var decoded=await client.DownloadAsync(output[0],linked.Token);
+                        var decoded=await DownloadImage(client,output[0],linked);
                         image=await Task.Run(()=>stageNative!=null?stageNative.Finish(decoded):stagePartner!.FinishUnmasked(decoded));
                         if(stageNative!=null)
                         {
                             var reference=execution.Images.Where(candidate=>candidate.NodeId=="baseline").ToArray();
                             if(reference.Length!=1) throw new InvalidDataException("The scene workflow did not return its VAE reconstruction baseline.");
-                            var reconstructed=await client.DownloadAsync(reference[0],linked.Token);
+                            var reconstructed=await DownloadImage(client,reference[0],linked);
                             baseline=await Task.Run(()=>stageNative.Finish(reconstructed));
                         }
                         if (!qwen && request.AlignMaskedEdits && (request.Task != AiTaskKind.ChangeBackground || cleanup))
@@ -252,7 +254,7 @@ public sealed partial class AiTaskService
                     var cleanupImages=cleanupNative==null?cleanupPartner!.Images:new Dictionary<string,SKBitmap> {{"sourceImage",cleanupNative.Source},{"sceneMask",cleanupNative.Mask}};
                     if(useImageReferences) cleanupImages.Remove("sceneMask");
                     _=Bind(cleanupImages.ToDictionary(item=>item.Key,_=>"plate-preflight.png"),index,cleanupNative,cleanupPartner,true);
-                    var cleanupFiles=new Dictionary<string,string>(); foreach(var (key,image) in cleanupImages) cleanupFiles[key]=await client.UploadPngAsync(key,image,linked.Token);
+                    var cleanupFiles=new Dictionary<string,string>(); foreach(var (key,image) in cleanupImages) cleanupFiles[key]=await UploadImage(client,key,image,linked);
                     using var clean=await Generate(cleanupNative,cleanupPartner,cleanupFiles,index,true);
                     using var background=await Task.Run(()=>plate.Finish(clean.Image,layout,clean.Baseline));
                     result=await Task.Run(()=>registered!=null ? registered.RestoreShadow(scene,background,request,linked.Token)

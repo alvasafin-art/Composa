@@ -17,10 +17,10 @@ public static class PsdConversionDialog
             message.MaxWidth = 470;
             rows.Children.Add(Ui.Column(2, Ui.Label(item.LayerName, Palette.Foreground, weight: FontWeight.SemiBold), message));
         }
-        if (conversions.Count > 500) rows.Children.Add(Ui.Label($"…and {conversions.Count - 500} more.", Palette.Secondary));
+        if (conversions.Count > 500) rows.Children.Add(Ui.Label(Locale.Message($"…and {conversions.Count - 500} more."), Palette.Secondary));
         var intro = Ui.Label(exporting
-            ? "The PSD will preserve the appearance with these conversions. Save a .cmps project to keep every feature editable."
-            : "Composa will convert these Photoshop features. Nothing is applied until you continue.", Palette.Secondary);
+            ? Locale.T("The PSD will preserve the appearance with these conversions. Save a .cmps project to keep every feature editable.")
+            : Locale.T("Composa will convert these Photoshop features. Nothing is applied until you continue."), Palette.Secondary);
         intro.TextWrapping = TextWrapping.Wrap;
         intro.MaxWidth = 500;
         var list = new ScrollViewer { Content = rows, MaxHeight = 320, Width = 500, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
