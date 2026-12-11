@@ -123,7 +123,8 @@ public sealed partial class MainWindow
     private string? SceneLightProblem(SceneLightNormalModel model) =>
         model != SceneLightNormalModel.Metric3D && !settings.AcceptedMarigoldTerms
             ? "Review the Marigold license in Settings → Operations → Built-in Composa operations."
-            : SceneLightAnalysis.Problem(model, AppPaths.Cache, settings.UseSelectionGpu, PanoramaSetup.LightBackend(settings));
+            : SceneLightAnalysis.Problem(model, AiStorage.Root, settings.UseSelectionGpu, PanoramaSetup.LightBackend(settings),
+                PanoramaSetup.LightPython(settings));
 
     private async Task VerifyDepthSource(DepthWorkspace workspace)
     {
@@ -215,11 +216,12 @@ public sealed partial class MainWindow
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => preparation.CompleteStage(1), Avalonia.Threading.DispatcherPriority.Background);
                 }
                 analysis = relative ? await input.AnalyzeRelative(detail, cancellation.Token, PanoramaSetup.UseOnnxGpu(settings)) :
-                    directional ? await input.AnalyzeLight(normalModel, AppPaths.Cache, settings.UseSelectionGpu, cancellation.Token,
+                    directional ? await input.AnalyzeLight(normalModel, AiStorage.Root, settings.UseSelectionGpu, cancellation.Token,
                         PanoramaSetup.LightBackend(settings), normalModel == SceneLightNormalModel.Metric3D
                             ? PanoramaSetup.UseOnnxGpu(settings)
                             : PanoramaSetup.LightBackend(settings) != GeometryBackend.Cpu &&
-                              PanoramaSetup.UseOnnxGpu(settings)) :
+                              PanoramaSetup.UseOnnxGpu(settings),
+                        normalModel == SceneLightNormalModel.Metric3D ? null : PanoramaSetup.LightPython(settings)) :
                     await input.Analyze(MockupDepthAnalyzer, cancellation.Token);
             }
             preparation?.CompleteStage(2);

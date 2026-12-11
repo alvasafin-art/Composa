@@ -37,7 +37,7 @@ internal static class BuiltInModels
 
     internal static void Initialize()
     {
-        OnnxModels.UserDirectory = Path.Combine(AppPaths.Cache, "models");
+        OnnxModels.UserDirectory = Path.Combine(AiStorage.Root, "models");
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COMPOSA_MODELS_DIR"))) return;
         var current = AppContext.BaseDirectory;
         // Open cached baselines before the updater clears older packages at launch.
@@ -63,7 +63,7 @@ internal static class BuiltInModels
     internal static void PreserveUpgradeBackup()
     {
         if (!OperatingSystem.IsWindows() || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COMPOSA_MODELS_DIR"))) return;
-        OnnxModels.UserDirectory = Path.Combine(AppPaths.Cache, "models");
+        OnnxModels.UserDirectory = Path.Combine(AiStorage.Root, "models");
         var current = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         var root = Directory.GetParent(current)?.FullName;
         if (root == null) return;

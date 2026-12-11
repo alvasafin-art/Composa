@@ -11,8 +11,13 @@ public static class MarigoldNormals
     private static readonly SemaphoreSlim Installer = new(1);
     private static string Bridge => Path.Combine(LocalGeometryRuntime.ScriptDirectory, "marigold", "normals.py");
     private static string Root(string cache) => Path.Combine(cache, "geometry-runtime", Version);
-    public static bool IsInstalled(string cache, bool preferGpu, GeometryBackend? backend = null) =>
-        LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend).Python != null && File.Exists(Path.Combine(Root(cache), "ready"));
+    public static bool IsInstalled(string cache, bool preferGpu, GeometryBackend? backend = null, string? externalPython = null) =>
+        File.Exists(externalPython) || (LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend).Python != null &&
+            File.Exists(Path.Combine(Root(cache), "ready")));
+
+    public static Task ProbePythonAsync(string python, GeometryBackend backend, CancellationToken cancellation) =>
+        LocalGeometryRuntime.Check(LocalGeometryRuntime.Launch(python,
+            [Bridge, "", "--device", LocalGeometryRuntime.DeviceKey(backend), "--probe"]), cancellation);
 
     public static async Task InstallAsync(string cache, bool preferGpu, CancellationToken cancellation,
         GeometryBackend? backend = null, IProgress<TransferProgress>? progress = null)
@@ -61,10 +66,12 @@ public static class MarigoldNormals
     }
 
     internal static async Task<float[]> Analyze(SKBitmap image, SceneLightNormalModel model,
-        string cache, bool preferGpu, CancellationToken cancellation, GeometryBackend? backend = null)
+        string cache, bool preferGpu, CancellationToken cancellation, GeometryBackend? backend = null, string? externalPython = null)
     {
-        var runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend);
-        if (!IsInstalled(cache, preferGpu, backend) || runtime.Python == null)
+        var external = File.Exists(externalPython);
+        var runtime = external ? (Python: externalPython, Device: LocalGeometryRuntime.DeviceKey(backend ?? GeometryBackend.Cpu)) :
+            LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend);
+        if (!IsInstalled(cache, preferGpu, backend, externalPython) || runtime.Python == null)
             throw new IOException("Install the Marigold runtime in Settings → Operations → Built-in Composa operations.");
         var unet = SceneLightModels.Normal(model);
         foreach (var file in new[] { unet, SceneLightModels.Vae, SceneLightModels.Conditioning })
@@ -80,7 +87,7 @@ public static class MarigoldNormals
             using (var png = image.Encode(SKEncodedImageFormat.Png, 100))
             using (var stream = File.Create(input)) png.SaveTo(stream);
             var launch = LocalGeometryRuntime.Launch(runtime.Python,
-                [Bridge, Root(cache), "--device", runtime.Device, "--bits", model == SceneLightNormalModel.MarigoldW4A16 ? "4" : "8",
+                [Bridge, external ? "" : Root(cache), "--device", runtime.Device, "--bits", model == SceneLightNormalModel.MarigoldW4A16 ? "4" : "8",
                  "--weights", unet.Path, "--vae", SceneLightModels.Vae.Path, "--conditioning", SceneLightModels.Conditioning.Path,
                  "--input", input, "--output", output]);
             await LocalGeometryRuntime.Check(launch, cancellation).ConfigureAwait(false);

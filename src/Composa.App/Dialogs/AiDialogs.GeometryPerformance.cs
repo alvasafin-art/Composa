@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Composa.IO;
+using Composa.App.AI;
 using Composa.Vision;
 using static Composa.App.Dialogs.StudioSettingsLayout;
 
@@ -15,7 +16,11 @@ public static partial class AiDialogs
             OnnxGeometryBackend = settings.OnnxGeometryBackend,
             MoGe3Backend = settings.MoGe3Backend,
             MarigoldBackend = settings.MarigoldBackend,
-            MoGe3VulkanRunner = settings.MoGe3VulkanRunner
+            MoGe3VulkanRunner = settings.MoGe3VulkanRunner,
+            PanoramaPythonPath = settings.PanoramaPythonPath,
+            ComfyServerUrl = settings.ComfyServerUrl,
+            ComfyLocalInstallations = settings.ComfyLocalInstallations,
+            ComfyLocalLibraries = settings.ComfyLocalLibraries
         };
         apply = () =>
         {
@@ -33,11 +38,20 @@ public static partial class AiDialogs
             installed: _ => true);
         var depth = Row("MoGe 3", "MoGe3Backend", () => PanoramaSetup.DepthBackends(draft, DisplayedDepthModel()),
             () => PanoramaSetup.DepthBackend(draft, DisplayedDepthModel()), backend => draft.MoGe3Backend = backend,
-            backend => LocalGeometryRuntime.FindInstalled(AppPaths.Cache, PackageFor(backend)) != null);
+            backend => LocalPython.FindOrManaged(draft, PackageFor(backend)) != null,
+            async (backend, progress, cancel) =>
+            {
+                if (await LocalPython.ResolveAsync(draft, PackageFor(backend), cancel) == null)
+                    await LocalGeometryRuntime.InstallAsync(AiStorage.Root, PackageFor(backend), cancel, progress);
+            });
         var light = Row("Marigold", "MarigoldBackend", PanoramaSetup.TorchBackends,
             () => PanoramaSetup.LightBackend(draft), backend => draft.MarigoldBackend = backend,
-            backend => MarigoldNormals.IsInstalled(AppPaths.Cache, false, backend),
-            (backend, progress, cancel) => MarigoldNormals.InstallAsync(AppPaths.Cache, false, cancel, backend, progress));
+            backend => MarigoldNormals.IsInstalled(AiStorage.Root, false, backend, LocalPython.Find(draft, backend, marigold: true)),
+            async (backend, progress, cancel) =>
+            {
+                if (await LocalPython.ResolveAsync(draft, backend, cancel, marigold: true) == null)
+                    await MarigoldNormals.InstallAsync(AiStorage.Root, false, cancel, backend, progress);
+            });
 
         var vulkan = Ui.TextButton("Install Vulkan", () => { });
         vulkan.Name = "InstallMoGeVulkan";
@@ -47,9 +61,9 @@ public static partial class AiDialogs
             string? executable = null;
             var installed = await SettingsTransfer.Run("Installing MoGe 3 Vulkan…", (progress, cancel) => Task.Run(async () =>
             {
-                executable = await MoGeVulkanInstallation.Install(AppPaths.Cache, cancel, progress);
-                if (LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) == null)
-                    await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, GeometryBackend.Cpu, cancel, progress);
+                executable = await MoGeVulkanInstallation.Install(AiStorage.Root, cancel, progress);
+                if (await LocalPython.ResolveAsync(draft, GeometryBackend.Cpu, cancel) == null)
+                    await LocalGeometryRuntime.InstallAsync(AiStorage.Root, GeometryBackend.Cpu, cancel, progress);
             }, cancel));
             if (!installed || lifetime.IsCancellationRequested) return;
             draft.MoGe3VulkanRunner = executable;
@@ -62,8 +76,8 @@ public static partial class AiDialogs
         void Refresh()
         {
             draft.UseSelectionGpu = selectionGpu.IsChecked == true;
-            if (!PanoramaSetup.HasVulkan(draft) && MoGeVulkanInstallation.FindInstalled(AppPaths.Cache) is { } installed &&
-                LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) != null)
+            if (!PanoramaSetup.HasVulkan(draft) && MoGeVulkanInstallation.FindInstalled(AiStorage.Root) is { } installed &&
+                LocalPython.FindOrManaged(draft, GeometryBackend.Cpu) != null)
                 draft.MoGe3VulkanRunner = installed;
             onnx.Update();
             depth.Update();
@@ -113,7 +127,7 @@ public static partial class AiDialogs
                 var backend = selected();
                 await SettingsTransfer.Run("Installing local geometry runtime…", (progress, cancel) => Task.Run(() =>
                     installPackage != null ? installPackage(backend, progress, cancel)
-                        : LocalGeometryRuntime.InstallAsync(AppPaths.Cache, PackageFor(backend), cancel, progress), cancel));
+                        : LocalGeometryRuntime.InstallAsync(AiStorage.Root, PackageFor(backend), cancel, progress), cancel));
             };
             return (Columns("126,Auto,Auto", Caption(title), combo, install), () =>
             {

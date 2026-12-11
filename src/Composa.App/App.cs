@@ -54,7 +54,7 @@ public sealed class App : Application
         var settings = Settings.Load();
         Locale.Language = settings.Language;
         ApplyIconStyle(settings.IconStyle);
-        Composa.Vision.ModelRunner.LinuxRuntimeCache = AppPaths.Cache;
+        Composa.Vision.ModelRunner.LinuxRuntimeCache = AiStorage.Root;
         Composa.Vision.ModelRunner.PreferGpu = PanoramaSetup.UseOnnxGpu(settings);
         Composa.Rendering.GpuAcceleration.Configure(settings.UseRasterFilterGpu, settings.UseEditorGpu);
         Palette.Use(EditorTheme.Classic);
@@ -74,6 +74,7 @@ public sealed class App : Application
         {
             var window = new MainWindow();
             desktop.MainWindow = window;
+            desktop.Exit += (_, _) => AI.ManagedComfy.Stop();
             if (desktop.Args is ["--photoshop-transfer", var path])
                 window.Opened += (_, _) => _ = window.OpenPhotoshopTransfer(path);
             else

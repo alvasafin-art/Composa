@@ -342,14 +342,15 @@ public sealed class SceneDepthInput
     }, cancellation);
 
     public async Task<MoGeMap> AnalyzeLight(SceneLightNormalModel model, string cache, bool preferGpu,
-        CancellationToken cancellation, GeometryBackend? backend = null, bool? preferOnnxGpu = null)
+        CancellationToken cancellation, GeometryBackend? backend = null, bool? preferOnnxGpu = null,
+        string? externalPython = null)
     {
         var stamp = await Fingerprint(cancellation).ConfigureAwait(false);
         if (pixels != null)
-            return await SceneLightAnalysis.Analyze(pixels, stamp, model, cache, preferGpu, cancellation, backend, preferOnnxGpu).ConfigureAwait(false);
+            return await SceneLightAnalysis.Analyze(pixels, stamp, model, cache, preferGpu, cancellation, backend, preferOnnxGpu, externalPython).ConfigureAwait(false);
         var scale = Math.Min(1, (double)SceneLightAnalysis.AnalysisEdge / Math.Max(SourceWidth, SourceHeight));
         using var image = await Task.Run(() => RenderSource(cancellation, scale), cancellation).ConfigureAwait(false);
-        return await SceneLightAnalysis.Analyze(image, stamp, model, cache, preferGpu, cancellation, backend, preferOnnxGpu).ConfigureAwait(false);
+        return await SceneLightAnalysis.Analyze(image, stamp, model, cache, preferGpu, cancellation, backend, preferOnnxGpu, externalPython).ConfigureAwait(false);
     }
 
     public Task<SceneDepthCoverage> Refine(MoGeMap map, CancellationToken cancellation, bool neural = true) => Task.Run(() =>

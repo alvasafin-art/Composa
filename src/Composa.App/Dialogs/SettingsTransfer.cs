@@ -38,9 +38,9 @@ internal static class SettingsTransfer
             return false;
         }
         catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException or
-            InvalidDataException or System.ComponentModel.Win32Exception or PlatformNotSupportedException)
+            InvalidDataException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception or PlatformNotSupportedException)
         {
-            progress = new("Could not install the local model. · " + error.Message);
+            progress = new("AI operation failed. · " + error.Message);
             return false;
         }
         finally

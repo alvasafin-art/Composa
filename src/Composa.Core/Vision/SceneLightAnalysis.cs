@@ -18,18 +18,18 @@ public static class SceneLightAnalysis
     internal static string Fingerprint(SceneLightNormalModel model) => Convert.ToHexStringLower(SHA256.HashData(
         Encoding.UTF8.GetBytes("scene-light-v1:" + RelativeLightDepth.Hash + ":" + SceneLightModels.Normal(model).Sha256)));
 
-    public static string? Problem(SceneLightNormalModel model, string cache, bool preferGpu, GeometryBackend? backend = null)
+    public static string? Problem(SceneLightNormalModel model, string cache, bool preferGpu, GeometryBackend? backend = null, string? externalPython = null)
     {
         if (!ModelRunner.IsAvailable) return "Scene Light needs an available ONNX Runtime.";
         if (SceneLightModels.Files(model).Any(file => !file.IsInstalled))
             return "Download the selected Scene Light model in Settings → Operations → Built-in Composa operations.";
-        return model != SceneLightNormalModel.Metric3D && !MarigoldNormals.IsInstalled(cache, preferGpu, backend)
+        return model != SceneLightNormalModel.Metric3D && !MarigoldNormals.IsInstalled(cache, preferGpu, backend, externalPython)
             ? "Install the Marigold runtime in Settings → Operations → Built-in Composa operations." : null;
     }
 
     internal static async Task<MoGeMap> Analyze(SKBitmap photo, MoGeSourceStamp stamp, SceneLightNormalModel model,
         string cache, bool preferGpu, CancellationToken cancellation, GeometryBackend? backend = null,
-        bool? preferOnnxGpu = null)
+        bool? preferOnnxGpu = null, string? externalPython = null)
     {
         await Serial.WaitAsync(cancellation).ConfigureAwait(false);
         try
@@ -38,7 +38,7 @@ public static class SceneLightAnalysis
             var depth = await Task.Run(() => RelativeLightDepth.Analyze(input, cancellation, preferOnnxGpu), cancellation).ConfigureAwait(false);
             var normal = model == SceneLightNormalModel.Metric3D
                 ? await Task.Run(() => MetricNormals(input, cancellation, preferOnnxGpu), cancellation).ConfigureAwait(false)
-                : await MarigoldNormals.Analyze(input, model, cache, preferGpu, cancellation, backend).ConfigureAwait(false);
+                : await MarigoldNormals.Analyze(input, model, cache, preferGpu, cancellation, backend, externalPython).ConfigureAwait(false);
             Normalize(normal);
             return new MoGeMap(input.Width, input.Height, Math.Max(input.Width, input.Height) / (2 * MathF.Tan(MathF.PI / 6)), depth, normal)
             {

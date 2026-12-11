@@ -522,6 +522,59 @@ public static partial class AiDialogs
         status.HorizontalAlignment = HorizontalAlignment.Left;
         status.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         var models = new ComfyModelPicker(settings, service, () => url.Text ?? "");
+        var localComfy = new LocalComfyFields(owner, settings);
+        localComfy.SelectEndpoint(url.Text ?? "");
+        models.InstallLabel = address => localComfy.IsLocal(address) ? "Install in local ComfyUI" : "Install on server";
+        var installStatus = Caption("");
+        installStatus.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        models.Install = InstallComfyModel;
+        localComfy.Changed += models.Refresh;
+        async Task InstallComfyModel(string endpoint, WorkflowModelSlot slot, string file)
+        {
+            models.InstallationBusy = true;
+            models.Refresh();
+            installStatus.Text = "";
+            try
+            {
+                var installation = localComfy.Resolve(endpoint);
+                var installed = await SettingsTransfer.Run("Installing the ComfyUI model…", async (progress, cancel) =>
+                {
+                    using var client = new ComfyClient(endpoint) { ConnectionTimeout = TimeSpan.FromSeconds((int)(timeout.Value ?? 5)) };
+                    var category = ComfyModelInstallation.Category(slot.Kind);
+                    if (await client.HasModelAsync(category, file.Replace('\\', '/'), cancel)) return;
+                    var download = await ComfyModelInstallation.FindAsync(slot, file, cancel);
+                    if (installation == null)
+                    {
+                        progress.Report(new("Waiting for the server to download the model…"));
+                        await client.InstallModelAsync(download, category, cancel);
+                    }
+                    else
+                    {
+                        await ComfyModelInstallation.InstallLocalAsync(installation, slot, download, progress, cancel);
+                        if (!await client.HasModelAsync(category, download.Identifier, cancel))
+                            throw new IOException("The file is in the chosen library, but ComfyUI does not list it. Verify the model folder and refresh ComfyUI.");
+                    }
+                });
+                if (installed && !lifetime.IsCancellationRequested && ComfyServerAddress.Parse(url.Text ?? "").ToString() == endpoint)
+                {
+                    var preview = service.SettingsPreview(() => endpoint);
+                    preview.ConnectionTimeoutSeconds = (int)(timeout.Value ?? 5);
+                    await preview.TestConnectionAsync(lifetime.Token);
+                    service.AcceptSettingsPreview(preview, endpoint);
+                    installStatus.Text = Locale.T("Model installed.");
+                    RefreshStatus();
+                }
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (OperationCanceledException) { installStatus.Text = Locale.T("ComfyUI connection timed out."); }
+            catch (Exception error) when (error is IOException or FormatException or HttpRequestException or System.Text.Json.JsonException)
+            { installStatus.Text = Locale.Message(error.Message); }
+            finally
+            {
+                models.InstallationBusy = false;
+                if (!lifetime.IsCancellationRequested) models.Refresh();
+            }
+        }
         void RefreshStatus()
         {
             string address;
@@ -540,7 +593,7 @@ public static partial class AiDialogs
             status.Foreground = Palette.Accent;
         }
         models.ChoicesChanged += RefreshStatus;
-        url.TextChanged += (_, _) => { models.Refresh(); RefreshStatus(); };
+        url.TextChanged += (_, _) => { localComfy.SelectEndpoint(url.Text ?? ""); models.Refresh(); RefreshStatus(); };
         var comfyCheck = new ConnectionCheck(lifetime.Token, async token =>
         {
             var address = ComfyServerAddress.Parse(url.Text ?? "").ToString();
@@ -643,7 +696,7 @@ public static partial class AiDialogs
         }
         var connection = Ui.Column(8,
             Columns("*,146", SetupField("ComfyUI Server URL", SetupInput(url)), SetupField("Connection timeout", SetupInput(timeout))),
-            comfyCheck.View, status);
+            comfyCheck.View, status, localComfy.View, ManagedComfyControls(url, localComfy, lifetime.Token));
         var auth = Ui.Column(8, Columns("*,*", SetupField("Saved API key", SetupInput(sessionKey)),
             SetupField("Environment variable", SetupInput(keyEnvironment))), clear);
         var credentials = new Expander { Header = Locale.T("Comfy credits"), Content = Ui.Column(8, auth, keyNote), IsExpanded = focusField == "key" };
@@ -851,10 +904,12 @@ public static partial class AiDialogs
         var modelList = Card(modelMaster, 6);
         modelList.VerticalAlignment = VerticalAlignment.Top;
         var regionOptions = Ui.Column(6);
-        var modelDetails = Card(Ui.Column(14, modelHeading, models, regionOptions, modelUsage));
+        var modelDetails = Card(Ui.Column(14, modelHeading, models, installStatus, SettingsTransfer.View(lifetime.Token), regionOptions, modelUsage));
         modelDetails.VerticalAlignment = VerticalAlignment.Top;
         var objectRoute = new ContentControl();
         var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token, objectRoute);
+        var aiStorage = AiStorageSettings(owner, settings, () => localComfy.Resolve(ComfyServerAddress.Parse(url.Text ?? "").ToString()),
+            lifetime.Token, out var saveAiStorage);
         var modelPage = Page("Models", firstRun ? new Border() :
             MasterDetail(modelList, modelDetails, 260));
         var promptTable = Ui.Column(0);
@@ -865,7 +920,7 @@ public static partial class AiDialogs
         var operationsPage = Page("Operations",
             Ui.Column(8, Heading("Prompt enhancer", 13), Card(promptTable, 0)),
             Ui.Column(8, Heading("Image operations", 13), Heading("External services", 12), Card(operationTable, 0)),
-            firstRun ? new Border() : Ui.Column(8, Heading("Built-in Composa operations", 13), localModels));
+            firstRun ? new Border() : Ui.Column(8, Heading("Built-in Composa operations", 13), localModels, aiStorage));
         var apiTextLight = new Border();
         var apiImageLight = new Border();
         Control ConnectionCard(string title, Control content, Border light) =>
@@ -1706,6 +1761,8 @@ public static partial class AiDialogs
         imageConnection.Save(settings);
 
         models.Save();
+        localComfy.Save(settings);
+        saveAiStorage();
         if (editor != null && ReferenceEquals(editor.Settings, settings))
             editor.ApplyEditorArrangement(chosenLayout != initialSetup.Layout ? chosenLayout : null,
                 chosenAiPanel != initialSetup.AiPanel ? chosenAiPanel : null);

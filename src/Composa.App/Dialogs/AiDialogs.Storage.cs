@@ -1,0 +1,225 @@
+using Avalonia.Controls;
+using Avalonia.Platform.Storage;
+using Composa.App.AI;
+using Composa.Vision;
+using static Composa.App.Dialogs.StudioSettingsLayout;
+
+namespace Composa.App.Dialogs;
+
+public static partial class AiDialogs
+{
+    private sealed class LocalComfyFields
+    {
+        private readonly TextBox installation = new() { Name = "LocalComfyInstallation" };
+        private readonly TextBox library = new() { Name = "LocalComfyModels" };
+        private readonly Dictionary<string, string> installations;
+        private readonly Dictionary<string, string> libraries;
+        private string? address;
+        internal Control View { get; }
+        internal event Action? Changed;
+
+        internal LocalComfyFields(Window owner, Settings settings)
+        {
+            installations = new(settings.ComfyLocalInstallations);
+            libraries = new(settings.ComfyLocalLibraries);
+            installation.TextChanged += (_, _) => Changed?.Invoke();
+            library.TextChanged += (_, _) => Changed?.Invoke();
+            View = Ui.Column(8,
+                SetupField("Local ComfyUI installation", SetupInput(installation), BrowseFolder(owner, installation)),
+                SetupField("ComfyUI model folder override", SetupInput(library), BrowseFolder(owner, library)));
+        }
+
+        internal void UseManaged()
+        {
+            installation.Text = ManagedComfy.Folder;
+            library.Text = "";
+        }
+
+        internal void SelectEndpoint(string value)
+        {
+            if (address != null) Store(address);
+            try { address = ComfyServerAddress.Parse(value).ToString(); }
+            catch (FormatException) { address = null; }
+            var path = address == null ? "" : installations.GetValueOrDefault(address);
+            installation.Text = path == "." ? ManagedComfy.Folder : path;
+            library.Text = address == null ? "" : libraries.GetValueOrDefault(address);
+        }
+
+        internal LocalComfyInstallation? Resolve(string endpoint)
+        {
+            var path = endpoint == address ? installation.Text : installations.GetValueOrDefault(endpoint);
+            var folder = endpoint == address ? library.Text : libraries.GetValueOrDefault(endpoint);
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            return LocalComfyInstallation.Resolve(path.Trim().Trim('"'), folder?.Trim().Trim('"')) ??
+                throw new IOException("Choose a valid local ComfyUI installation and model folder.");
+        }
+
+        internal bool IsLocal(string endpoint) => !string.IsNullOrWhiteSpace(
+            endpoint == address ? installation.Text : installations.GetValueOrDefault(endpoint));
+
+        internal void Save(Settings settings)
+        {
+            if (address != null) Store(address);
+            settings.ComfyLocalInstallations = installations;
+            settings.ComfyLocalLibraries = libraries;
+        }
+
+        private void Store(string endpoint)
+        {
+            SaveField(installations, installation);
+            SaveField(libraries, library);
+            void SaveField(Dictionary<string, string> values, TextBox field)
+            {
+                var value = field.Text?.Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(value)) values.Remove(endpoint);
+                else values[endpoint] = ReferenceEquals(field, installation) && Path.IsPathFullyQualified(value) &&
+                    AiStorage.Same(value, ManagedComfy.Folder) ? "." : value;
+            }
+        }
+    }
+
+    private static Control ManagedComfyControls(TextBox url, LocalComfyFields fields, CancellationToken lifetime)
+    {
+        var packages = ManagedComfy.Packages;
+        if (packages.Length == 0) return new Border { IsVisible = false };
+        var variant = SetupInput(new ComboBox { ItemsSource = packages, SelectedIndex = 0 });
+        var cpu = new CheckBox { Content = Locale.T("Start on CPU") };
+        var install = Ui.TextButton("Install ComfyUI Portable", () => { });
+        var run = Ui.TextButton("Start local ComfyUI", () => { });
+        var status = Caption("");
+        void Refresh()
+        {
+            install.IsEnabled = ManagedComfy.Installation == null;
+            run.IsEnabled = ManagedComfy.Installation != null;
+            run.Content = Locale.T(ManagedComfy.IsRunning ? "Stop local ComfyUI" : "Start local ComfyUI");
+        }
+        void SelectManaged()
+        {
+            url.Text = ManagedComfy.Endpoint;
+            fields.SelectEndpoint(ManagedComfy.Endpoint);
+            fields.UseManaged();
+        }
+        install.Click += async (_, _) =>
+        {
+            if (variant.SelectedItem is not ManagedComfy.Package package) return;
+            if (await SettingsTransfer.Run("Installing ComfyUI Portable…", (progress, token) => Task.Run(() =>
+                ManagedComfy.InstallAsync(package, progress, token), token)) && !lifetime.IsCancellationRequested)
+                SelectManaged();
+            Refresh();
+        };
+        run.Click += async (_, _) =>
+        {
+            try
+            {
+                if (ManagedComfy.IsRunning) { ManagedComfy.Stop(); status.Text = ""; return; }
+                using var client = new ComfyClient(ManagedComfy.Endpoint) { ConnectionTimeout = TimeSpan.FromSeconds(1) };
+                try
+                {
+                    await client.MemoryInfoAsync(lifetime);
+                    status.Text = Locale.T("A ComfyUI server already uses the local port.");
+                    return;
+                }
+                catch (Exception error) when (error is HttpRequestException or OperationCanceledException && !lifetime.IsCancellationRequested) { }
+                ManagedComfy.Start(cpu.IsChecked == true);
+                SelectManaged();
+                status.Text = Locale.T("ComfyUI is starting. Test the connection when it is ready.");
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception)
+            { status.Text = Locale.Message(error.Message); }
+            finally { Refresh(); }
+        };
+        Refresh();
+        return Ui.Column(8, SetupField("ComfyUI Portable package", variant, install), cpu, run, status, SettingsTransfer.View(lifetime));
+    }
+
+    private static Button BrowseFolder(Window owner, TextBox field)
+    {
+        var button = Ui.TextButton("Browse…", () => { });
+        button.Click += async (_, _) =>
+        {
+            var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+                { Title = Locale.T("Choose a folder") });
+            if (folders.FirstOrDefault()?.TryGetLocalPath() is { } path) field.Text = path;
+        };
+        return button;
+    }
+
+    private static Control AiStorageSettings(Window owner, Settings settings, Func<LocalComfyInstallation?> comfy,
+        CancellationToken lifetime, out Action save)
+    {
+        var root = new TextBox { Text = AiStorage.Default, Name = "AiStorageDestination" };
+        var python = new TextBox { Text = settings.PanoramaPythonPath, Name = "PreferredAiPython" };
+        var status = Caption("");
+        status.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        if (!AiStorage.Same(AiStorage.Root, AiStorage.Legacy)) root.Text = AiStorage.Root;
+        var copy = Ui.TextButton(AiStorage.HasFiles(AiStorage.Root) ? "Copy AI files to this folder" : "Use this AI folder", () => { });
+        copy.Name = "MoveAiFolder";
+        var cleanup = Ui.TextButton("Remove verified old copies", () => { });
+        cleanup.Name = "RemoveOldAiCopies";
+        cleanup.IsVisible = !AiStorage.Same(AiStorage.Root, AiStorage.Legacy) && AiStorage.HasFiles(AiStorage.Legacy);
+        var test = Ui.TextButton("Check Python", () => { });
+        var choice = settings.AiStorageDirectory;
+        copy.Click += async (_, _) =>
+        {
+            var destination = root.Text?.Trim().Trim('"');
+            if (destination == null || !Path.IsPathFullyQualified(destination))
+            {
+                status.Text = Locale.T("Choose an absolute path for the AI folder.");
+                return;
+            }
+            if (ManagedComfy.IsRunning)
+            {
+                status.Text = Locale.T("Stop the local ComfyUI before copying its library.");
+                return;
+            }
+            await BuiltInModels.Migration;
+            if (await SettingsTransfer.Run("Preparing AI storage…", (progress, cancel) => Task.Run(() =>
+                AiStorage.CopyAsync(AiStorage.Root, destination, progress, cancel), cancel)) && !lifetime.IsCancellationRequested)
+            {
+                choice = AiStorage.Preference(destination);
+                status.Text = Locale.T("Save settings and restart Composa to use this folder.");
+            }
+        };
+        cleanup.Click += async (_, _) =>
+        {
+            if (!await Prompts.Confirm(owner, "Remove old AI copies?",
+                "Composa will remove files from the old folder after verifying their copies in the active AI folder.",
+                "Remove verified copies") || lifetime.IsCancellationRequested) return;
+            if (await SettingsTransfer.Run("Checking the old AI files…", (progress, cancel) => Task.Run(() =>
+                AiStorage.RemoveVerifiedCopiesAsync(AiStorage.Legacy, AiStorage.Root, progress, cancel), cancel)) && !lifetime.IsCancellationRequested)
+                status.Text = Locale.T("Verified duplicates were removed from the old folder.");
+        };
+        test.Click += async (_, _) =>
+        {
+            try
+            {
+                var path = python.Text?.Trim().Trim('"');
+                if (string.IsNullOrEmpty(path)) path = comfy()?.Python;
+                if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path))
+                {
+                    status.Text = Locale.T("Choose the Python executable to check.");
+                    return;
+                }
+                test.IsEnabled = false;
+                var backend = PanoramaSetup.DepthBackend(settings, MoGeVersion.MoGe3);
+                if (backend == GeometryBackend.Vulkan) backend = GeometryBackend.Cpu;
+                status.Text = Locale.T(await LocalPython.Check(path, backend, lifetime, repeat: true)
+                    ? "Python passed the local inference check." : "Python could not run local inference on the selected device.");
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception error) when (error is IOException or FormatException) { status.Text = Locale.Message(error.Message); }
+            finally { test.IsEnabled = true; }
+        };
+        save = () =>
+        {
+            settings.AiStorageDirectory = choice;
+            settings.PanoramaPythonPath = python.Text?.Trim().Trim('"');
+        };
+        return Card(Ui.Column(8, Heading("Local AI storage", 14),
+            SetupField("Current AI folder", new TextBox { Text = AiStorage.Root, IsReadOnly = true }),
+            SetupField("AI folder", SetupInput(root), BrowseFolder(owner, root)),
+            Ui.Row(8, copy, cleanup), SetupField("Python executable", SetupInput(python), test),
+            status, SettingsTransfer.View(lifetime)));
+    }
+}
