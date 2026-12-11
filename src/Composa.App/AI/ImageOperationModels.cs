@@ -81,12 +81,12 @@ internal static class ImageOperationModels
 
     internal static IEnumerable<ImageModelChoice> DirectChoices(DirectImageGenerator draft,
         IEnumerable<(string Id, string Label)> apiModels, string? apiName, bool apiEnabled, IReadOnlySet<string>? generationOnly = null,
-        IReadOnlySet<string>? upscalers = null)
+        IReadOnlySet<string>? upscalers = null, bool localConfigured = false, bool remoteReady = false)
     {
         var local = draft with { Route = ImageGenerationRoute.LocalCodex };
-        if (local.Availability(draft.Task) == null) yield return DirectChoice(local);
+        if (localConfigured && local.Availability(draft.Task) == null) yield return DirectChoice(local);
         var remote = draft with { Route = ImageGenerationRoute.RemoteCodex };
-        if (remote.Availability(draft.Task) == null) yield return DirectChoice(remote);
+        if (remoteReady && remote.Availability(draft.Task) == null) yield return DirectChoice(remote);
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
         if (IsUtility(draft.Task))
         {
@@ -103,6 +103,11 @@ internal static class ImageOperationModels
                      (draft.Task == AiTaskKind.GenerateImage || generationOnly?.Contains(item.Id) != true)).DistinctBy(item => item.Id))
             yield return DirectChoice(api with { ApiModel = id }, label, apiName);
     }
+
+    internal static bool RemoteReady(DirectImageGenerator draft, RemoteCodexImage.Catalog? catalog) =>
+        catalog?.Models.Any(model => (string.IsNullOrWhiteSpace(draft.RemoteLanguageModel)
+            ? model.IsDefault : model.Id == draft.RemoteLanguageModel) &&
+            (draft.RemoteReasoningEffort == "default" || model.Reasoning.Contains(draft.RemoteReasoningEffort))) == true;
 
     internal static ImageModelChoice? ComfyDefault(EngineCatalog catalog, AiTaskKind task, EngineProfile? engine,
         IReadOnlyDictionary<string, string> files, WorkflowPreferences workflows, ComfyServerCapabilities? server = null)
@@ -132,40 +137,54 @@ internal static class ImageOperationModels
                 {
                     if (serverResponded && service.ServerCapabilities is { } capabilities)
                         foreach (var variant in InstalledUtilityModels(service.Engines, engine, task, capabilities))
-                            if (Compatible(engine, false, new Dictionary<string, string>(files) { [variant.FileSlot!.Key] = variant.Identifier }))
+                            if (Compatible(engine, false, out _, new Dictionary<string, string>(files) { [variant.FileSlot!.Key] = variant.Identifier }))
                                 result.Add(variant);
                     continue;
                 }
-                if (Compatible(engine, false)) result.Add(service.Engines.ModelFor(engine, task, files));
+                var model = service.Engines.ModelFor(engine, task, files);
+                if (Compatible(engine, false, out var reason)) result.Add(model);
+                else if (service.ServerCapabilities is { } detected && !engine.PaidApi &&
+                    detected.Assets.TryGetValue(EngineAssetKind.DiffusionModel, out var weights) &&
+                    (WorkflowModels.Resolve(model.Identifier, weights) != null ||
+                        engine.Id == IdeogramWorkflow.EngineId && weights.Any(IdeogramWorkflow.IsDiffusionWeight)))
+                    result.Add(model with { Available = false, UnavailableReason = reason });
             }
             if (workflows.Assignments.TryGetValue(task, out var id) && workflows.Workflows.TryGetValue(id, out var assigned))
             {
                 var engine = workflows.AssignedEngine(service.Engines, task, preferred) ?? CustomEngine(assigned);
-                if ((!ComfyClient.UsesApiCredits(assigned.Graph) || hasCredits || serverResponded) && Compatible(engine, true))
+                if ((!ComfyClient.UsesApiCredits(assigned.Graph) || hasCredits || serverResponded) && Compatible(engine, true, out _))
                     result.Add(Assigned(service.Engines, task, engine, files, assigned));
             }
         }
         // Different packs can expose the same model on the same connection. Keep the currently preferred route for it.
         var available = result.GroupBy(choice => (choice.Route, choice.ModelKey, choice.ConnectionLabel, choice.AssignedWorkflow))
-            .Select(group => group.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey)
-                ?? group.FirstOrDefault(choice => choice.Engine.Id == preferred?.Id) ?? group.First()).ToArray();
+            .Select(group =>
+            {
+                var eligible = group.Any(choice => choice.Available) ? group.Where(choice => choice.Available) : group;
+                return eligible.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey)
+                    ?? eligible.FirstOrDefault(choice => choice.Engine.Id == preferred?.Id) ?? eligible.First();
+            }).ToArray();
         return current is { Direct: null } && !available.Any(choice => choice.SelectionKey == current.SelectionKey)
             ? [current with { Available = false }, .. available] : available;
 
-        bool Compatible(EngineProfile engine, bool useAssigned, IReadOnlyDictionary<string, string>? overrides = null)
+        bool Compatible(EngineProfile engine, bool useAssigned, out string? reason, IReadOnlyDictionary<string, string>? overrides = null)
         {
+            reason = null;
             if (!serverResponded) return true;
             if (engine.PaidApi && !useAssigned)
                 return service.ServerCapabilities is { } capabilities && engine.ApiModel is { } apiModel &&
                     PartnerPricing.SupportsModel(capabilities, apiModel);
             try
             {
-                return service.OperationCompatibility(engine, task, overrides ?? files, settings.OperationFor(engine.Id, task, engine.PaidApi),
-                    useAssigned).IsCompatible;
+                var compatibility = service.OperationCompatibility(engine, task, overrides ?? files,
+                    settings.OperationFor(engine.Id, task, engine.PaidApi), useAssigned);
+                if (!compatibility.IsCompatible) reason = string.Join("\n", compatibility.Missing);
+                return compatibility.IsCompatible;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                 or ArgumentException or KeyNotFoundException or System.Text.Json.JsonException)
             {
+                reason = error.Message;
                 return false;
             }
         }

@@ -37,7 +37,59 @@ public sealed class ComfyClient : IComfyConnection
         using var stats = await GetJson("system_stats", timeout.Token);
         using var objects = await GetJson("object_info", timeout.Token).ConfigureAwait(false);
         var info = ParseInfo(stats.RootElement);
-        return (info, ParseCapabilities(objects.RootElement) with { Version = info.Version });
+        var capabilities = ParseCapabilities(objects.RootElement) with { Version = info.Version };
+        await ReadModelFolders(capabilities, timeout.Token).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return (info, capabilities);
+    }
+
+    // The stock loaders read these same folders. Custom loader lists remain scoped to object_info.
+    private static readonly (string Folder, EngineAssetKind Kind, string[] Loaders)[] StockModelFolders =
+    [
+        ("checkpoints", EngineAssetKind.Checkpoint, ["CheckpointLoaderSimple.ckpt_name"]),
+        ("diffusion_models", EngineAssetKind.DiffusionModel, ["UNETLoader.unet_name"]),
+        ("text_encoders", EngineAssetKind.TextEncoder, ["CLIPLoader.clip_name", "DualCLIPLoader.clip_name1", "DualCLIPLoader.clip_name2"]),
+        ("vae", EngineAssetKind.Vae, ["VAELoader.vae_name"]),
+        ("loras", EngineAssetKind.Lora, ["LoraLoader.lora_name", "LoraLoaderModelOnly.lora_name"]),
+        ("upscale_models", EngineAssetKind.Upscaler, ["UpscaleModelLoader.model_name"]),
+        ("background_removal", EngineAssetKind.BackgroundRemoval, ["LoadBackgroundRemovalModel.bg_removal_name"])
+    ];
+
+    private async Task ReadModelFolders(ComfyServerCapabilities capabilities, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        var requested = StockModelFolders.Where(group =>
+            group.Loaders.Any(loader => capabilities.NodeTypes.Contains(loader[..loader.IndexOf('.')]))).ToArray();
+        var results = await Task.WhenAll(requested.Select(group => ReadFolder(group.Folder))).ConfigureAwait(false);
+        for (var i = 0; i < requested.Length; i++)
+        {
+            if (results[i] is not { Count: > 0 } files) continue;
+            var (_, kind, loaders) = requested[i];
+            if (!capabilities.Assets.TryGetValue(kind, out var assets))
+                capabilities.Assets[kind] = assets = new(StringComparer.OrdinalIgnoreCase);
+            assets.UnionWith(files);
+            foreach (var loader in loaders)
+                if (capabilities.NodeTypes.Contains(loader[..loader.IndexOf('.')]))
+                    capabilities.ModelChoices[loader] = files.ToHashSet(StringComparer.Ordinal);
+        }
+
+        async Task<HashSet<string>?> ReadFolder(string folder)
+        {
+            try
+            {
+                using var response = await GetJson("models/" + folder, deadline.Token).ConfigureAwait(false);
+                return response.RootElement.ValueKind == JsonValueKind.Array
+                    ? response.RootElement.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
+                        .Select(item => item.GetString()!).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.Ordinal)
+                    : null;
+            }
+            catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException)
+            {
+                // Older or proxied servers may expose only object_info.
+                return null;
+            }
+        }
     }
 
     public async Task<ComfyQueueState> QueueAsync(string? promptId = null, CancellationToken cancellationToken = default)

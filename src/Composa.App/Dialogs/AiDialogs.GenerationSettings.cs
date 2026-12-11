@@ -202,9 +202,10 @@ public static partial class AiDialogs
             var slot = index;
             var name = $"LoRA {index + 1}";
             var draft = loras[slot];
+            var selected = WorkflowModels.Resolve(draft.Name, names) ?? draft.Name;
             var options = new[] { "" }.Concat(names.Order(StringComparer.OrdinalIgnoreCase))
-                .Concat(draft.Name.Length > 0 && !names.Contains(draft.Name) ? [draft.Name] : []).ToArray();
-            var combo = Ui.Combo(options, draft.Name, value => value.Length == 0 ? Locale.T("None") : value,
+                .Concat(selected.Length > 0 && !names.Contains(selected) ? [selected] : []).ToArray();
+            var combo = Ui.Combo(options, selected, value => value.Length == 0 ? Locale.T("None") : value,
                 value => loras[slot] = loras[slot] with { Name = value }, double.NaN);
             combo.IsEnabled = service.ConnectionState == ComfyConnectionState.Connected && names.Count > 0;
             StyleGenerationPicker(combo, name);

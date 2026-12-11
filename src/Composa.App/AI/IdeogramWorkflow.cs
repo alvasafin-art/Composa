@@ -11,6 +11,51 @@ namespace Composa.App.AI;
 internal static class IdeogramWorkflow
 {
     public const string EngineId = "ideogram-4.6-dev";
+    private const string Int8Diffusion = "ideogram_4.6_int8_convrot.safetensors";
+    private const string Int8Encoder = "qwen3vl_8b_int8_convrot.safetensors";
+    private const string Bf16Diffusion = "ideogram_4.6_bf16.safetensors";
+    private const string Bf16Encoder = "qwen3vl_8b_bf16.safetensors";
+    private const string DiffusionLoader = "UNETLoader.unet_name";
+    private const string EncoderLoader = "CLIPLoader.clip_name";
+
+    internal static bool IsDiffusionWeight(string path)
+    {
+        var file = Path.GetFileName(path.Replace('\\', '/'));
+        return file.Equals(Int8Diffusion, StringComparison.OrdinalIgnoreCase) ||
+            file.Equals(Bf16Diffusion, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static (string Diffusion, string Encoder)? AlternativeWeights(ComfyServerCapabilities server)
+    {
+        if (!server.ModelChoices.TryGetValue(DiffusionLoader, out var diffusion) ||
+            !server.ModelChoices.TryGetValue(EncoderLoader, out var encoder)) return null;
+        if (WorkflowModels.Resolve(Int8Diffusion, diffusion) != null && WorkflowModels.Resolve(Int8Encoder, encoder) != null)
+            return null;
+        var main = WorkflowModels.Resolve(Bf16Diffusion, diffusion);
+        var clip = WorkflowModels.Resolve(Bf16Encoder, encoder);
+        return main != null && clip != null ? (main, clip) : null;
+    }
+
+    internal static void ResolveWeights(JsonObject graph, ComfyServerCapabilities server)
+    {
+        if (graph["schedule"]?["class_type"]?.GetValue<string>() != "Ideogram4Scheduler" ||
+            graph["unet"]?["inputs"]?["unet_name"] is not JsonValue diffusion ||
+            !diffusion.TryGetValue<string>(out var main) || main != Int8Diffusion ||
+            graph["clip"]?["inputs"]?["clip_name"] is not JsonValue encoder ||
+            !encoder.TryGetValue<string>(out var clip) || clip != Int8Encoder ||
+            AlternativeWeights(server) is not { } weights) return;
+        graph["unet"]!["inputs"]!["unet_name"] = weights.Diffusion;
+        graph["clip"]!["inputs"]!["clip_name"] = weights.Encoder;
+    }
+
+    internal static string? AlternativeWeight(WorkflowModelSlot slot, ComfyServerCapabilities server) =>
+        AlternativeWeights(server) is { } weights ? (slot.LoaderKey, slot.Default) switch
+        {
+            (DiffusionLoader, Int8Diffusion) => weights.Diffusion,
+            (EncoderLoader, Int8Encoder) => weights.Encoder,
+            _ => null
+        } : null;
+
     internal const string MagicPromptLora = "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors";
 
     internal static void Bind(JsonObject graph, IReadOnlyDictionary<string, string> files,

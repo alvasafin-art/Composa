@@ -68,7 +68,8 @@ public sealed class EngineCatalog
                 var defaultFilename = slot.Default.Replace('\\', '/').Split('/').Last();
                 // Keep the server's exact identifier while retaining the title across variants of the same model.
                 var defaultModel = filename == defaultFilename || engine.Id == "flux2-klein-intel-xpu"
-                    && WorkflowModels.IsKlein9BVariant(filename);
+                    && WorkflowModels.IsKlein9BVariant(filename) ||
+                    engine.Id == IdeogramWorkflow.EngineId && IdeogramWorkflow.IsDiffusionWeight(filename);
                 if (title == null || slot.Kind != EngineAssetKind.DiffusionModel || !defaultModel)
                     title = Path.GetFileNameWithoutExtension(filename);
             }
@@ -103,7 +104,8 @@ public sealed class EngineCatalog
 }
 
 internal sealed record ImageModelChoice(string Name, string Identifier, EngineProfile Engine, DirectImageGenerator? Direct = null,
-    string? Connection = null, bool AssignedWorkflow = false, bool BuiltIn = false, bool Available = true, WorkflowModelSlot? FileSlot = null)
+    string? Connection = null, bool AssignedWorkflow = false, bool BuiltIn = false, bool Available = true,
+    WorkflowModelSlot? FileSlot = null, string? UnavailableReason = null)
 {
     public string ModelKey => (Engine.PaidApi ? "api:" : "server:") + Identifier.Replace('\\', '/');
     internal ImageGenerationRoute Route => Direct?.Route ?? (BuiltIn ? ImageGenerationRoute.BuiltIn : ImageGenerationRoute.ComfyWorkflow);

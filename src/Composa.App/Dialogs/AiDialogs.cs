@@ -846,6 +846,7 @@ public static partial class AiDialogs
         var performancePage = Page("Performance", PerformanceSections(owner, settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices, lifetime.Token,
             out var applyGeometry));
         var modelMaster = Ui.Column(2);
+        modelMaster.Name = "ModelCatalog";
         var modelUsage = Ui.Column(6);
         var modelHeading = Heading("", 15);
         var modelList = Card(modelMaster, 6);
@@ -1341,11 +1342,13 @@ public static partial class AiDialogs
             modelUsage.Children.Clear();
             var files = CurrentFiles();
             var catalog = ServerMatchesDraft() ? service.ServerCapabilities : null;
-            var directProfiles = imageConnection.ModelOptions(AiTaskKind.ImageEdit)
-                .Concat(imageConnection.ModelOptions(AiTaskKind.GenerateImage))
-                .Where(choice => choice.Direct != null).DistinctBy(choice => choice.SelectionKey)
-                .Select(choice => new ModelFileProfile(choice.Engine, null, choice.Name + " · " + Locale.T(choice.ConnectionLabel),
-                    DeliveryKey: choice.SelectionKey)).ToArray();
+            var directProfiles = AiGenerationControls.VisibleOperations.Where(AiGenerationControls.IsOperationEnabled)
+                .SelectMany(imageConnection.ModelOptions)
+                .Where(choice => choice.Direct != null).DistinctBy(choice => (choice.SelectionKey,
+                    ImageOperationModels.IsUtility(choice.Direct!.Task)))
+                .Select(choice => new ModelFileProfile(choice.Engine,
+                    ImageOperationModels.IsUtility(choice.Direct!.Task) ? choice.Direct.Task : null,
+                    choice.Name + " · " + Locale.T(choice.ConnectionLabel), DeliveryKey: choice.SelectionKey));
             var profiles = fileProfiles.SelectMany(pack =>
             {
                 if (pack.Tool is not { } tool || catalog == null || pack.Engine.Id == "seedvr2-native") return [pack];
@@ -1359,7 +1362,8 @@ public static partial class AiDialogs
                 profile.Tool == currentPack.Tool && (profile.File is not { FileSlot: { } slot } file ||
                     WorkflowModels.ResolveSlot(slot, files.GetValueOrDefault(slot.Key) ?? slot.Default,
                         catalog!.ModelChoices[slot.LoaderKey]) == file.Identifier))
-                ?? profiles.FirstOrDefault(profile => profile.Engine.Id == currentPack.Engine.Id && profile.DeliveryKey == currentPack.DeliveryKey && profile.Tool == currentPack.Tool);
+                ?? profiles.FirstOrDefault(profile => profile.Engine.Id == currentPack.Engine.Id && profile.DeliveryKey == currentPack.DeliveryKey && profile.Tool == currentPack.Tool)
+                ?? profiles.FirstOrDefault();
             var selected = selectedFileProfile;
             models.IsVisible = selected != null && !selected.Engine.PaidApi && selected.DeliveryKey == null;
             regionOptions.Children.Clear();
@@ -1403,25 +1407,29 @@ public static partial class AiDialogs
                 }
                 else regionOptions.Children.Add(Caption("Draw an AI region to preview the request."));
             }
-            if (previous == null && selected is { DeliveryKey: null, Engine.PaidApi: false } first) models.ShowFilesFor(first.Engine, first.Tool);
+            if (selected != previous && selected is { DeliveryKey: null, Engine.PaidApi: false } first)
+                models.ShowFilesFor(first.Engine, first.Tool);
             modelHeading.Text = selected?.Name ?? Locale.T("No configurable model files");
-            bool? lastPaid = null;
-            foreach (var pack in profiles.OrderBy(p => p.Engine.PaidApi || p.DeliveryKey != null))
+            foreach (var group in profiles.GroupBy(pack => pack.Tool).OrderBy(group => group.Key))
             {
-                bool paid = pack.Engine.PaidApi || pack.DeliveryKey != null;
-                if (paid != lastPaid)
+                modelMaster.Children.Add(Caption(group.Key switch
                 {
-                    modelMaster.Children.Add(Caption(paid ? "API and subscription" : "Local models"));
-                    lastPaid = paid;
+                    AiTaskKind.Upscale => "Upscaling models",
+                    AiTaskKind.ObjectSelection => "Background removal and object selection",
+                    _ => "Image generation and editing models"
+                }));
+                foreach (var pack in group.OrderBy(pack => pack.Engine.PaidApi || pack.DeliveryKey != null)
+                    .ThenBy(pack => pack.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var button = RowButton(Heading(pack.Name, 12), () =>
+                    {
+                        if (pack.File is { FileSlot: { } slot } file) models.UseFile(slot, file.Identifier);
+                        SelectFileProfile(pack);
+                    });
+                    if (pack.File is { } file) Locale.Tip(button, file.Identifier);
+                    if (pack == selected) button.Background = Palette.SettingsSelection;
+                    modelMaster.Children.Add(button);
                 }
-                var button = RowButton(Heading(pack.Name, 12), () =>
-                {
-                    if (pack.File is { FileSlot: { } slot } file) models.UseFile(slot, file.Identifier);
-                    SelectFileProfile(pack);
-                });
-                if (pack.File is { } file) Locale.Tip(button, file.Identifier);
-                if (pack == selected) button.Background = Palette.SettingsSelection;
-                modelMaster.Children.Add(button);
             }
             if (selected == null) return;
             var compatible = AiGenerationControls.VisibleOperations.Where(task =>

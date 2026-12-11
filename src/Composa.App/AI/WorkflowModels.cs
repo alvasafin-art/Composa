@@ -115,6 +115,7 @@ public static class WorkflowModels
 
     public static void ResolvePaths(JsonObject graph, ComfyServerCapabilities server)
     {
+        IdeogramWorkflow.ResolveWeights(graph, server);
         foreach (var slot in Slots(graph, ""))
         {
             if (!server.ModelChoices.TryGetValue(slot.LoaderKey, out var choices)) continue;

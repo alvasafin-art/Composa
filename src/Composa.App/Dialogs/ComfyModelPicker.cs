@@ -88,13 +88,17 @@ public sealed class ComfyModelPicker : StackPanel
             Children.Add(Note(error.Message));
             return;
         }
+        var autoIdeogram = connected && engine.Id == IdeogramWorkflow.EngineId &&
+            !slots.Any(slot => slot.Kind is EngineAssetKind.DiffusionModel or EngineAssetKind.TextEncoder && choices.ContainsKey(slot.Key));
         foreach (var group in slots.GroupBy(slot => (slot.LoaderKey, slot.Default)))
         {
             var slot = group.First();
             var available = connected ? service.ServerCapabilities?.ModelChoices.GetValueOrDefault(slot.LoaderKey) : null;
             if (available != null) available = new HashSet<string>(UpscaleModels.Available(slot, available)
                 .Where(name => !WorkflowModels.IsKnownIncompatible(slot, name)), StringComparer.Ordinal);
-            var workflowValue = available == null ? null : WorkflowModels.ResolveSlot(slot, slot.Default, available);
+            var workflowValue = autoIdeogram && service.ServerCapabilities is { } server
+                ? IdeogramWorkflow.AlternativeWeight(slot, server) : null;
+            if (workflowValue == null && available != null) workflowValue = WorkflowModels.ResolveSlot(slot, slot.Default, available);
             var saved = group.Select(item => choices.GetValueOrDefault(item.Key)).FirstOrDefault(value => value != null);
             var options = new List<Option> { new(null, workflowValue ?? slot.Default) };
             options.AddRange((available ?? []).Order(StringComparer.OrdinalIgnoreCase).Select(name => new Option(name, name)));
@@ -112,7 +116,7 @@ public sealed class ComfyModelPicker : StackPanel
             var hint = Note("");
             void Hint()
             {
-                var selected = (combo.SelectedItem as Option)?.Name ?? slot.Default;
+                var selected = (combo.SelectedItem as Option)?.Name ?? workflowValue ?? slot.Default;
                 var resolved = available == null ? null : WorkflowModels.ResolveSlot(slot, selected, available);
                 hint.Text = Locale.Message(!connected ? "Not connected to this server." : !backendAvailable ? "This SeedVR2 backend is not installed on the server." : available == null
                     ? (service.ServerCapabilities!.NodeTypes.Contains(slot.NodeType) ? "This loader does not report a model list." : "Missing node: " + slot.NodeType)

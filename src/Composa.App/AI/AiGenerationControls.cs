@@ -85,7 +85,9 @@ internal static class AiGenerationControls
             if (!model.Available) description += " · " + Locale.T("Unavailable");
             var name = Ui.Label(description, details ? Palette.Foreground : Palette.Secondary, size: details ? null : ToolbarLabelSize);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
-            Locale.Tip(name, $"{Locale.T(model.ConnectionLabel)}\n{Locale.T(model.Name)}\n{model.Identifier}");
+            var descriptionTip = $"{Locale.T(model.ConnectionLabel)}\n{Locale.T(model.Name)}\n{model.Identifier}";
+            if (model.UnavailableReason is { } reason) descriptionTip += "\n" + Locale.Message(reason);
+            Locale.Tip(name, descriptionTip);
             if (details) return name;
             name.VerticalAlignment = VerticalAlignment.Center;
             var icon = Icons.Create(Icons.AiMark, 15, Palette.Secondary);

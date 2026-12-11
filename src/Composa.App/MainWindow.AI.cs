@@ -529,7 +529,8 @@ public sealed partial class MainWindow
         if (automaticModelDrafts.Remove(task)) modelDrafts.Remove(task);
         var selected = PanelChoice(task);
         var choices = PanelModels(task);
-        var choice = choices.FirstOrDefault(candidate => candidate.SelectionKey == selected?.SelectionKey) ?? choices.FirstOrDefault();
+        var choice = choices.FirstOrDefault(candidate => candidate.Available && candidate.SelectionKey == selected?.SelectionKey)
+            ?? choices.FirstOrDefault(candidate => candidate.Available);
         if (choice != null)
         {
             if (choice.SelectionKey != selected?.SelectionKey) automaticModelDrafts.Add(task);
@@ -545,7 +546,7 @@ public sealed partial class MainWindow
         finally { refreshingAiEngine = false; }
     }
 
-    private bool HasPanelModels(AiTaskKind task) => PanelModels(ImageOperationModels.ModelTask(task)).Length != 0;
+    private bool HasPanelModels(AiTaskKind task) => PanelModels(ImageOperationModels.ModelTask(task)).Any(choice => choice.Available);
 
     private ImageModelChoice[] PanelModels(AiTaskKind task)
     {
@@ -565,18 +566,16 @@ public sealed partial class MainWindow
         }
         catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         { apiEnabled = false; }
-        var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null;
+        var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null &&
+            (aiTasks.ConnectedServerUrl == null || aiTasks.ConnectedServerUrl == ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString());
+        var localPath = ImageOperationModels.IsUtility(task) ? direct.UtilityPath : direct.CodexPath;
         var choices = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
             settings.Workflows, settings, connected, connected, credits,
             ImageOperationModels.DirectChoices(direct, ImageOperationModels.ApiCatalog(settings).Select(pair => (pair.Key, pair.Value)),
-                settings.ImageApiDisplayName, apiEnabled, ImageOperationModels.GenerationOnly(settings), ImageOperationModels.ApiUpscalers(settings)), selected);
-        return panelModelChoices[task] = choices.Where(choice => choice.Available &&
-            (choice.Route != ImageGenerationRoute.LocalCodex || ImageOperationModels.IsUtility(task) ||
-                !string.IsNullOrWhiteSpace(direct.CodexPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex) &&
-            (choice.Route != ImageGenerationRoute.RemoteCodex || connected && aiTasks.RemoteImageCatalog is { } catalog &&
-                catalog.Models.Any(model => (string.IsNullOrWhiteSpace(direct.RemoteLanguageModel)
-                    ? model.IsDefault : model.Id == direct.RemoteLanguageModel) &&
-                    (direct.RemoteReasoningEffort == "default" || model.Reasoning.Contains(direct.RemoteReasoningEffort)))) &&
+                settings.ImageApiDisplayName, apiEnabled, ImageOperationModels.GenerationOnly(settings), ImageOperationModels.ApiUpscalers(settings),
+                localConfigured: !string.IsNullOrWhiteSpace(localPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex,
+                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected);
+        return panelModelChoices[task] = choices.Where(choice => (choice.Available || choice.UnavailableReason != null) &&
             (choice.Route != ImageGenerationRoute.ComfyWorkflow || credits ||
                 !choice.Engine.PaidApi && choice.ConnectionLabel != "Comfy credits")).ToArray();
     }
@@ -1101,7 +1100,7 @@ public sealed partial class MainWindow
         if (task == AiTaskKind.Upscale && session is { } upscaleSession)
         {
             var area = upscaleSession.Selection == null ? upscaleSession.Document.Bounds : SelectionMask.Bounds(upscaleSession.Selection);
-            var models = PanelModels(task);
+            var models = PanelModels(task).Where(model => model.Available).ToArray();
             if (await AiDialogs.Upscale(this, settings, area.Width, area.Height, upscaleSession.Selection != null,
                 PanelChoice(task), models) is not { } selected || session != target ||
                 aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return;
