@@ -108,6 +108,40 @@ public class ArtboardsUiTests
         finally { session.MarkEmbeddedSaved(); window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(EditorTheme.Classic, "en")]
+    [InlineData(EditorTheme.DarkNeutral, "ru")]
+    [InlineData(EditorTheme.LightNeutral, "ru")]
+    public async Task Artboard_names_and_properties_fit_the_smallest_window(EditorTheme theme, string language)
+    {
+        Settings.Persist = false;
+        var app = Assert.IsType<App>(Application.Current);
+        Locale.Language = language;
+        var window = new MainWindow { Width = 800, Height = 520 };
+        app.ApplyTheme(theme);
+        var session = Setup(2, spread: false);
+        session.SetArtboard(language == "ru" ? "Вертикальный макет" : "Vertical layout", session.ActiveArtboard!.Bounds);
+        session.ClearLayerSelection();
+        window.Show();
+        try
+        {
+            Assert.Equal(theme == EditorTheme.LightNeutral ? Avalonia.Styling.ThemeVariant.Light : Avalonia.Styling.ThemeVariant.Dark,
+                window.ActualThemeVariant);
+            window.AddSession(session);
+            window.Canvas.FitAllArtboards();
+            await Settle(window.Canvas);
+            Assert.Equal(2, window.Canvas.VisibleNeighborArtboards);
+            Assert.True(Screenshots.Save(window, $"artboards-narrow-{theme}-{language}"));
+        }
+        finally
+        {
+            session.MarkEmbeddedSaved();
+            window.Close();
+            Locale.Language = "en";
+            app.ApplyTheme(EditorTheme.Classic);
+        }
+    }
+
     [AvaloniaFact]
     public async Task MeasureArtboardScenarios()
     {
@@ -129,6 +163,7 @@ public class ArtboardsUiTests
             ("forty-offscreen-near", 39, false), ("forty-offscreen-far", 39, true)
         })
         {
+            if (Environment.GetEnvironmentVariable("COMPOSA_ARTBOARD_SCENARIO") is { } only && scenario != only) continue;
             var editor = Setup(count, spread || count > 7); 
             if (count > 7 && !spread)
                 for (var i = 1; i < editor.Artboards.Count; i++)
@@ -200,7 +235,7 @@ public class ArtboardsUiTests
                 }
                 reports.Add(new { scenario, gpu, device = GpuAcceleration.EditorDevice, firstFrameMs, firstDabMs = inputs,
                     strokeToSettledMs = frame, zoomMs, panMs, peakPrivateBytes, localRenderedPixels, neighborPreviewBytes,
-                    activeBufferBytes = window.Canvas.FrameBufferBytes });
+                    activeBufferBytes = window.Canvas.FrameBufferBytes, storedRasterBytes = editor.CaptureProject().RasterPixels() * 4 });
             }
             finally { editor.MarkEmbeddedSaved(); window.Close(); Pump(); }
         }

@@ -1273,20 +1273,11 @@ public sealed partial class CanvasView
         if (session == null) return null;
         if (session.ActiveArtboard != null && !(point.X >= 0 && point.Y >= 0 &&
             point.X < session.Document.Width && point.Y < session.Document.Height)) return null;
-        var scope = pickChild ? null : MoveGroupScope;
-        if (scope != null && !EditorSession.LayoutBounds(scope).Contains(point)) scope = null;
-        if (scope == null) return PickLayer(session.Document.Layers, point, (float)zoom, pickChild, [], 0);
-        var parents = new List<Layer>();
-        for (var group = scope; group != null; group = session.Document.ParentOf(group.Id))
-        {
-            if (!group.Visible) return null;
-            parents.Add(group);
-        }
-        parents.Reverse();
-        return PickLayer(scope.Children, point, (float)zoom, false, parents, parents.Count);
+        return PickLayer(session.Document.Layers, point, (float)zoom, pickChild, [], pickChild ? null : MoveGroupScope, 0);
     }
 
-    private static Layer? PickLayer(List<Layer> layers, SKPoint point, float scale, bool pickChild, List<Layer> parents, int scopeDepth)
+    private static Layer? PickLayer(List<Layer> layers, SKPoint point, float scale, bool pickChild,
+        List<Layer> parents, Layer? scope, int scopeDepth)
     {
         for (var i = layers.Count - 1; i >= 0; i--)
         {
@@ -1296,12 +1287,13 @@ public sealed partial class CanvasView
             // an opaque layer above the text still wins, and layer/group masks still constrain the hit.
             if (layer.Pixels != null && layer.Bounds.Contains(point) && PickCoverage(layer, point, scale, parents) > 12)
                 return pickChild || parents.Count == scopeDepth ? layer : parents[scopeDepth];
-            if (!pickChild && layer.AutoLayout != null && layer.Opacity > 0 &&
+            if (!pickChild && layer != scope && layer.AutoLayout != null && layer.Opacity > 0 &&
                 EditorSession.LayoutBounds(layer).Contains(point))
                 return parents.Count == scopeDepth ? layer : parents[scopeDepth];
             if (layer.Children.Count == 0) continue;
             parents.Add(layer);
-            var child = PickLayer(layer.Children, point, scale, pickChild, parents, scopeDepth);
+            var child = PickLayer(layer.Children, point, scale, pickChild, parents, scope,
+                layer == scope ? parents.Count : scopeDepth);
             parents.RemoveAt(parents.Count - 1);
             if (child != null) return child;
         }
@@ -1361,7 +1353,7 @@ public sealed partial class CanvasView
             session.IndependentMaskTarget == null && !session.IsEditingChannel &&
             !(frame == TransformHandle.Move && transformSelection != null && !direct && !extend) &&
             !(session.CanMovePixels && InsideSelection(currentDocument))
-            ? (AutoSelect || direct ? MoveTarget(ToDocument(position), frame, direct, extend) : session.ActiveLayer) : null;
+            ? (AutoSelect || direct || MoveGroupScope != null ? MoveTarget(ToDocument(position), frame, direct, extend) : session.ActiveLayer) : null;
         var id = target?.Id;
         if (id == moveHover) return;
         moveHover = id;
