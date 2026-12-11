@@ -301,6 +301,14 @@ public sealed partial class MainWindow
     private static CheckBox PropertySwitch(string label, bool showState = false) =>
         new EditorSwitch(showState) { Content = Locale.T(label), MinHeight = 28, HorizontalAlignment = HorizontalAlignment.Stretch };
 
+    private string? TextFrameWarning()
+    {
+        if (session is not { IsEditingMask: false, IsEditingChannel: false } current ||
+            (!current.IsEditingText && current.ActiveLayer?.Text == null)) return null;
+        var style = current.CurrentTextStyle;
+        return style.UsesCompactFrame && style.IsBox && TextLayout.OverflowsFrame(style) ? "Text exceeds the frame" : null;
+    }
+
     private void BuildTypography(StackPanel body, EditorSession s)
     {
         var refresh = new List<Action<Typography>>();
@@ -407,16 +415,7 @@ public sealed partial class MainWindow
         {
             if (!updating) s.ChangeTextStyle(style => style with { CompactFrame = compactFrame.IsChecked == true });
         };
-        var overflowText = Ui.Label(Locale.T("Text exceeds the frame"), Palette.SettingsWarningText, 11);
-        overflowText.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        var overflow = new Border
-        {
-            Name = "TextFrameOverflow", Background = Palette.SettingsWarning, BorderBrush = Palette.SettingsWarningLine,
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 5),
-            Child = overflowText, IsVisible = false
-        };
-        var frameControls = Ui.Column(4, compactFrame, overflow);
-        body.Children.Add(frameControls);
+        body.Children.Add(compactFrame);
         var paragraph = Ui.Column(12, PropertyPair(vertical, list), Ui.Column(4, wrap, flowFlags),
             PropertyPair(Number("Paragraph gap", t => t.ParagraphSpacing, (t, v) => t with { ParagraphSpacing = v }),
                 Number("First-line indent", t => t.Indent, (t, v) => t with { Indent = v })),
@@ -446,9 +445,8 @@ public sealed partial class MainWindow
             try
             {
                 var style = s.CurrentTextStyle;
-                frameControls.IsVisible = !style.IsVertical && style.Path == null;
+                compactFrame.IsVisible = !style.IsVertical && style.Path == null;
                 compactFrame.IsChecked = style.CompactFrame;
-                overflow.IsVisible = style.UsesCompactFrame && style.IsBox && TextLayout.OverflowsFrame(style);
                 var type = s.InspectedTextStyle.Type;
                 foreach (var update in refresh) update(type);
                 var face = s.CurrentTextFace;

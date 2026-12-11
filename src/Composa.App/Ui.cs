@@ -12,6 +12,12 @@ namespace Composa.App;
 /// <summary>Small builders that keep code-built layouts readable.</summary>
 public static class Ui
 {
+    internal static Border Warning(Control content) => new()
+    {
+        Child = content, Background = Palette.SettingsWarning, CornerRadius = Palette.Capsule,
+        Padding = new Thickness(14, 7)
+    };
+
     internal const int OverlayScrollBarGutter = 22;
 
     public static TextBlock Label(string text, IBrush? brush = null, double? size = null, FontWeight weight = FontWeight.Normal)
