@@ -3252,6 +3252,12 @@ Save Original SVG…	Сохранить исходный SVG…
 Generate editable SVG	Создать редактируемый SVG
 Google web search	Поиск Google в интернете
 Google image search	Поиск Google по картинкам
+API provider	Провайдер API
+Model family	Семейство модели
+Basic profile	Базовый профиль
+OpenAI-compatible	Совместимый с OpenAI
+Enter the native Google Gemini API address.	Введите адрес нативного Google Gemini API.
+Select the Nano Banana 3 model family to use Gemini upscale.	Выберите семейство Nano Banana 3 для увеличения через Gemini.
 Opaque	Непрозрачный
 Connect Nano Banana 3 through the Google Gemini API.	Подключите Nano Banana 3 через Google Gemini API.
 Choose Nano Banana 3 for the Google Gemini image connection.	Выберите Nano Banana 3 для подключения Google Gemini.

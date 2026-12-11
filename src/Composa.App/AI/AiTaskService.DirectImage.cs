@@ -136,7 +136,7 @@ public sealed partial class AiTaskService
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                     timeout.CancelAfter(TimeSpan.FromMinutes(6));
                     using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
-                        width, height, files, request.Settings.Values, timeout.Token, progress));
+                        width, height, files, generator.HasGeminiProfile ? request.Settings.Values : null, timeout.Token, progress));
                     svgSource = output.Svg;
                     if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
                     while (output.Images.Count != 0)

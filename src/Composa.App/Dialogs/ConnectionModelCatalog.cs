@@ -162,7 +162,7 @@ internal sealed class ConnectionModelCatalog
                 Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024
             };
             using var request = new HttpRequestMessage(HttpMethod.Get, list);
-            var gemini = images && GeminiImageProfile.IsNativeAddress(list);
+            var gemini = images && list == GeminiImageApi.Models;
             if (credential(scope) is { Length: > 0 } key)
             {
                 if (gemini) request.Headers.Add("x-goog-api-key", key);
@@ -256,12 +256,19 @@ internal sealed class ConnectionModelCatalog
 
     internal Dictionary<string, Dictionary<string, ImageApiRate>> SaveRates() => new(rates, StringComparer.Ordinal);
 
-    private void SelectEndpoint()
+    internal void SelectEndpoint()
     {
         InvalidateCheck();
         try { current = address().Credential.AbsoluteUri; }
         catch (FormatException) { current = null; }
         fetch.IsEnabled = add.IsEnabled = reset.IsEnabled = current != null;
+        Render();
+    }
+
+    internal void AddKnownModel(string id, string name)
+    {
+        if (current == null || Entries().Any(entry => entry.Id == id)) return;
+        Entries().Add(new(id, name));
         Render();
     }
 

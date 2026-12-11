@@ -217,7 +217,7 @@ public sealed partial class MainWindow
 
     private static bool IsPanelEdit(AiTaskKind task) => task is AiTaskKind.GenerativeFill or AiTaskKind.ImageEdit
         or AiTaskKind.Harmonize or AiTaskKind.ChangeBackground or AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg;
-    private bool HasGeminiUpscale() => PanelModels(AiTaskKind.Upscale).Any(choice => choice.Direct?.IsGemini == true);
+    private bool HasGeminiUpscale() => PanelModels(AiTaskKind.Upscale).Any(choice => choice.Direct?.HasGeminiProfile == true);
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, Bitmap> variantPreviews = new();
     private Composa.ColorManagement.RgbProfile? variantDisplay;
@@ -563,7 +563,7 @@ public sealed partial class MainWindow
         { credits = false; }
         try
         {
-            apiEnabled = !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(DirectImageGenerator.Endpoint(direct.ApiAddress)));
+            apiEnabled = !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(direct.Api.CredentialEndpoint));
         }
         catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         { apiEnabled = false; }

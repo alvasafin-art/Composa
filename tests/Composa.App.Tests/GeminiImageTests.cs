@@ -34,6 +34,64 @@ public class GeminiImageTests
         Assert.Equal(NanoBanana.Model3, Assert.Single(ImageOperationModels.DirectChoices(model, catalog, null, apiEnabled: true)).Identifier);
         Assert.Contains(ImageOperationModels.DirectChoices(model with { Task = AiTaskKind.Upscale }, catalog, null, apiEnabled: true),
             engine => engine.Identifier == NanoBanana.Model3);
+        Assert.Empty(ImageOperationModels.DirectChoices(model with { ModelFamily = ImageModelFamily.Basic }, catalog, null, apiEnabled: true));
+        Assert.Equal("/v1/images/edits", DirectImageApi.Parse("https://openrouter.ai/v1", ImageApiProvider.OpenAiImages).Endpoint(true).AbsolutePath);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.DarkNeutral, 1120)]
+    [InlineData("en", EditorTheme.Classic, 900)]
+    [InlineData("en", EditorTheme.LightNeutral, 1024)]
+    public async Task Provider_and_family_are_selected_in_the_real_connection_settings(string language, EditorTheme theme, int width)
+    {
+        var previousLanguage = Locale.Language;
+        var app = Assert.IsType<App>(Application.Current);
+        var previousTheme = app.CurrentTheme;
+        var owner = new Window { Width = width, Height = 830 };
+        owner.Show();
+        var settings = new Settings { ImageGenerationRoute = ImageGenerationRoute.DirectApi };
+        var engine = new AiTaskService(() => settings.ComfyServerUrl, Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+        try
+        {
+            Locale.Language = language;
+            app.ApplyTheme(theme);
+            var pending = AiDialogs.SettingsDialog(owner, settings, engine, page: 5);
+            Dispatcher.UIThread.RunJobs();
+            var dialog = Assert.Single(owner.OwnedWindows);
+            var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
+            var provider = Assert.Single(combos, field => field.Name == "ImageApiProvider");
+            var family = Assert.Single(combos, field => field.Name == "ImageApiModelFamily");
+            Assert.Equal(Locale.T("Auto"), provider.SelectedItem);
+            Assert.Equal(Locale.T("Auto"), family.SelectedItem);
+            provider.SelectedItem = "Google Gemini";
+            family.SelectedItem = "Nano Banana 3";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(Address, Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(),
+                field => field.Name == "ImageGenerationApiUrl").Text);
+            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Text == NanoBanana.Model3);
+            Assert.True(Screenshots.Save(dialog, $"gemini-{language}-{theme}-connection"));
+            if (language == "ru")
+            {
+                provider.IsDropDownOpen = true;
+                Assert.True(Screenshots.Save(dialog, "gemini-ru-connection-providers"));
+                provider.IsDropDownOpen = false;
+                family.IsDropDownOpen = true;
+                Assert.True(Screenshots.Save(dialog, "gemini-ru-connection-families"));
+                family.IsDropDownOpen = false;
+            }
+            dialog.Close(true);
+            Assert.True(await pending);
+            Assert.Equal(ImageApiProvider.Gemini, settings.ImageApiProvider);
+            Assert.Equal(ImageModelFamily.NanoBanana3, settings.ImageModelFamily);
+            Assert.Equal(NanoBanana.Model3, settings.ImageGenerationApiModel);
+            Assert.True(DirectImageGenerator.For(settings, AiTaskKind.GenerateImage).HasGeminiProfile);
+        }
+        finally
+        {
+            Locale.Language = previousLanguage;
+            app.ApplyTheme(previousTheme);
+            owner.Close();
+        }
     }
 
     [Fact]

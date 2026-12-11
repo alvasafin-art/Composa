@@ -162,6 +162,8 @@ public sealed class Settings
     public string ImageGenerationCodexPath { get; set; } = "";
     public string ImageGenerationApiUrl { get; set; } = "";
     public string ImageGenerationApiModel { get; set; } = "";
+    public AI.ImageApiProvider ImageApiProvider { get; set; }
+    public AI.ImageModelFamily ImageModelFamily { get; set; }
     public string ImageApiDisplayName { get; set; } = "";
     public string ImageCodexDisplayName { get; set; } = "";
     public string ImageCodexLanguageModel { get; set; } = "";

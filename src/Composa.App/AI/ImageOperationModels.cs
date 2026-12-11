@@ -75,7 +75,7 @@ internal static class ImageOperationModels
 
     private static string? ApiScope(Settings settings)
     {
-        try { return DirectImageGenerator.Endpoint(settings.ImageGenerationApiUrl).AbsoluteUri; }
+        try { return DirectImageGenerator.From(settings).Api.CredentialEndpoint.AbsoluteUri; }
         catch (FormatException) { return null; }
     }
 
@@ -93,8 +93,11 @@ internal static class ImageOperationModels
         if (GeminiImageProfile.IsLayered(draft.Task))
         {
             if (apiEnabled)
-                foreach (var (id, label) in availableApiModels.Where(item => GeminiImageProfile.Matches(api.ApiAddress, item.Id)))
-                    yield return DirectChoice(api with { ApiModel = id }, label, apiName);
+                foreach (var (id, label) in availableApiModels)
+                {
+                    var candidate = api with { ApiModel = id };
+                    if (candidate.HasGeminiProfile) yield return DirectChoice(candidate, label, apiName);
+                }
             yield break;
         }
         if (IsUtility(draft.Task))
@@ -102,9 +105,12 @@ internal static class ImageOperationModels
             var legacy = api with { ApiModel = "" };
             if (legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
             if (apiEnabled && draft.Task == AiTaskKind.Upscale)
-                foreach (var (id, label) in availableApiModels.Where(item => upscalers?.Contains(item.Id) == true ||
-                    GeminiImageProfile.Matches(api.ApiAddress, item.Id)))
-                    yield return DirectChoice(api with { ApiModel = id }, label, apiName);
+                foreach (var (id, label) in availableApiModels)
+                {
+                    var candidate = api with { ApiModel = id };
+                    if (candidate.HasGeminiProfile || !candidate.IsGemini && upscalers?.Contains(id) == true)
+                        yield return DirectChoice(candidate, label, apiName);
+                }
             yield break;
         }
         if (!apiEnabled) yield break;

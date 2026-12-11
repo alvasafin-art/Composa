@@ -7,58 +7,64 @@ using SkiaSharp;
 
 namespace Composa.App.AI;
 
+public enum ImageApiProvider { Automatic, OpenAiImages, OpenRouter, Polza, Gemini }
+public enum ImageModelFamily { Automatic, Basic, NanoBanana3 }
+
 internal sealed class DirectImageApi
 {
-    private enum Format { OpenAiImages, OpenRouter, Polza, Gemini }
-    private readonly Format format;
+    private readonly ImageApiProvider format;
     private readonly Uri baseAddress;
     private const string GenerationPath = "/images/generations";
     private const string EditPath = "/images/edits";
     private const string PngPrefix = "data:image/png;base64,";
     internal const int MaximumResponseBytes = 64 * 1024 * 1024;
-    internal bool UsesNativeMask => format == Format.OpenAiImages;
+    internal bool UsesNativeMask => format == ImageApiProvider.OpenAiImages;
 
-    internal static bool SupportsNativeImageRequest(string address)
+    internal static bool SupportsNativeImageRequest(string address, ImageApiProvider provider = ImageApiProvider.Automatic)
     {
-        try { return Parse(address).UsesNativeMask; }
+        try { return Parse(address, provider).UsesNativeMask; }
         catch (FormatException) { return false; }
     }
     internal Uri CredentialEndpoint => Endpoint(edit: false);
-    internal Uri CatalogEndpoint => format == Format.Gemini ? GeminiImageApi.Models :
-        new(baseAddress.AbsoluteUri.TrimEnd('/') + (format == Format.OpenRouter ? "/models?output_modalities=image" : "/models"));
+    internal Uri CatalogEndpoint => format == ImageApiProvider.Gemini ? GeminiImageApi.Models :
+        new(baseAddress.AbsoluteUri.TrimEnd('/') + (format == ImageApiProvider.OpenRouter ? "/models?output_modalities=image" : "/models"));
     internal string Protocol => format switch
     {
-        Format.Polza => "Polza Images",
-        Format.OpenRouter => "OpenRouter Images",
-        Format.Gemini => "Google Gemini",
+        ImageApiProvider.Polza => "Polza Images",
+        ImageApiProvider.OpenRouter => "OpenRouter Images",
+        ImageApiProvider.Gemini => "Google Gemini",
         _ => "OpenAI Images"
     };
 
-    private DirectImageApi(Uri address, Format format)
+    private DirectImageApi(Uri address, ImageApiProvider format)
     {
         baseAddress = address;
         this.format = format;
     }
 
-    internal static DirectImageApi Parse(string value)
+    internal static DirectImageApi Parse(string value, ImageApiProvider provider = ImageApiProvider.Automatic)
     {
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
             || uri.Scheme == "http" && !uri.IsLoopback || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
             throw new FormatException("Enter an HTTPS image API address, or an HTTP loopback address, without credentials or query parameters.");
         var path = uri.AbsolutePath.TrimEnd('/');
-        if (GeminiImageProfile.IsNativeAddress(uri))
-            return new(new Uri(uri.GetLeftPart(UriPartial.Authority)), Format.Gemini);
-        var format = uri.IdnHost.Equals("polza.ai", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/media", StringComparison.OrdinalIgnoreCase)
-            ? Format.Polza : uri.IdnHost.Equals("openrouter.ai", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/images", StringComparison.OrdinalIgnoreCase)
-                ? Format.OpenRouter : Format.OpenAiImages;
+        var format = provider != ImageApiProvider.Automatic ? provider : GeminiImageProfile.IsNativeAddress(uri)
+            ? ImageApiProvider.Gemini : uri.IdnHost.Equals("polza.ai", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/media", StringComparison.OrdinalIgnoreCase)
+                ? ImageApiProvider.Polza : uri.IdnHost.Equals("openrouter.ai", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/images", StringComparison.OrdinalIgnoreCase)
+                    ? ImageApiProvider.OpenRouter : ImageApiProvider.OpenAiImages;
+        if (format == ImageApiProvider.Gemini)
+        {
+            if (!GeminiImageProfile.IsNativeAddress(uri)) throw new FormatException("Enter the native Google Gemini API address.");
+            return new(new Uri(uri.GetLeftPart(UriPartial.Authority)), format);
+        }
         foreach (var suffix in new[] { GenerationPath, EditPath, "/images", "/media", "/chat/completions" })
         {
             if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
             path = path[..^suffix.Length];
             break;
         }
-        if (format is Format.Polza or Format.OpenRouter && path is "" or "/api") path = "/api/v1";
-        if (format == Format.Polza && path.EndsWith("/v2", StringComparison.OrdinalIgnoreCase)) path = path[..^1] + "1";
+        if (format is ImageApiProvider.Polza or ImageApiProvider.OpenRouter && path is "" or "/api") path = "/api/v1";
+        if (format == ImageApiProvider.Polza && path.EndsWith("/v2", StringComparison.OrdinalIgnoreCase)) path = path[..^1] + "1";
         if (uri.IdnHost.Equals("api.selectel.ru", StringComparison.OrdinalIgnoreCase) && path is "" or "/aig") path = "/aig/v1";
         return new(new Uri(uri.GetLeftPart(UriPartial.Authority) + (path.Length == 0 ? "/v1" : path)), format);
     }
@@ -68,10 +74,10 @@ internal sealed class DirectImageApi
         var prefix = baseAddress.AbsoluteUri.TrimEnd('/');
         return format switch
         {
-            Format.Gemini => GeminiImageApi.Endpoint,
-            Format.OpenRouter => new(prefix + "/images"),
-            Format.Polza when edit => new(prefix + "/media"),
-            Format.Polza => new((prefix.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? prefix[..^1] + "2" : prefix) + GenerationPath),
+            ImageApiProvider.Gemini => GeminiImageApi.Endpoint,
+            ImageApiProvider.OpenRouter => new(prefix + "/images"),
+            ImageApiProvider.Polza when edit => new(prefix + "/media"),
+            ImageApiProvider.Polza => new((prefix.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? prefix[..^1] + "2" : prefix) + GenerationPath),
             _ => new(prefix + (edit ? EditPath : GenerationPath))
         };
     }
@@ -90,14 +96,14 @@ internal sealed class DirectImageApi
     {
         var size = $"{width}x{height}";
         var aspect = width == height ? "1:1" : width > height ? "3:2" : "2:3";
-        if (format == Format.OpenRouter)
+        if (format == ImageApiProvider.OpenRouter)
         {
             if (files is { Images.Count: > 0 })
                 return JsonContent.Create(new { model, prompt, aspect_ratio = aspect, input_references = files.Images.Select(bytes =>
                     new { type = "image_url", image_url = new { url = DataUrl(bytes) } }).ToArray() });
             return JsonContent.Create(new { model, prompt, aspect_ratio = aspect });
         }
-        if (format == Format.Polza)
+        if (format == ImageApiProvider.Polza)
         {
             if (files is { Images.Count: > 0 })
                 return JsonContent.Create(new { model, @async = true, input = new { prompt, aspect_ratio = aspect,
@@ -138,7 +144,7 @@ internal sealed class DirectImageApi
     internal Task<SKBitmap> UpscaleAsync(string key, string model, byte[] png, int factor, int width, int height,
         CancellationToken token, Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress = null)
     {
-        if (format == Format.Polza)
+        if (format == ImageApiProvider.Polza)
             return GenerateAsync(key, true, CreateUpscaleBody(png, factor, model), token, onCharge, progress);
         return GenerateAsync(key, model, $"Upscale the source image by {factor}x to {width}x{height} pixels. Preserve its content and framing.",
             width, height, new DirectImageFiles([png]), token, onCharge, progress);
@@ -161,7 +167,7 @@ internal sealed class DirectImageApi
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
             using var json = await SendAsync(client, request, token, progress);
-            if (format == Format.Polza && edit)
+            if (format == ImageApiProvider.Polza && edit)
                 return await ReadPolzaMediaAsync(client, json.RootElement, key, token, onCharge, progress);
             ReportCharge(json.RootElement, onCharge);
             return await ReadImageAsync(client, json.RootElement, token, progress);
@@ -173,7 +179,7 @@ internal sealed class DirectImageApi
 
     private void ReportCharge(JsonElement result, Action<ImageApiRate>? onCharge)
     {
-        if (onCharge != null && ImageApiRate.FromResponse(result, format == Format.OpenRouter ? "USD" : null) is { } charge)
+        if (onCharge != null && ImageApiRate.FromResponse(result, format == ImageApiProvider.OpenRouter ? "USD" : null) is { } charge)
             onCharge(charge);
     }
 
@@ -254,7 +260,7 @@ internal sealed class DirectImageApi
         if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0) return false;
         var sameOrigin = uri.GetLeftPart(UriPartial.Authority) == baseAddress.GetLeftPart(UriPartial.Authority);
         if (sameOrigin) return true;
-        return format == Format.Polza && uri.Scheme == "https" && uri.IsDefaultPort
+        return format == ImageApiProvider.Polza && uri.Scheme == "https" && uri.IsDefaultPort
             && uri.IdnHost is "storage.polza.ai" or "s3.polza.ai" or "cdn.polza.ai";
     }
 
