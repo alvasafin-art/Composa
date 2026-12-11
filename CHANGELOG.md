@@ -4,6 +4,15 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.38] - 2026-12-11
+
+- Reduce editing and viewport latency when painting, updating selections, moving layers and opening large documents.
+- Export PNG, JPEG, WebP and TIFF from one panel with a preview, image dimensions, quality, background, color profile and resolution options.
+- Choose PDF pages and import their layers where supported. Improve PSD text and smart-object interchange, import SVG as editable smart objects where supported, and exchange PDF and SVG artwork through the Windows clipboard.
+- Fit new horizontal text to compact frames, improve baseline alignment and spacing in auto layout, and flag overflowing text.
+- Unify editor and AI panel controls, expand Russian localization, and show progress for downloads and uploads.
+- Send precise rectangular edit regions to local Ideogram 4.6, including edits that must preserve exact lettering.
+
 ## [1.3.0-preview.4.studio.17.37] - 2026-12-10
 
 - Generate and edit images locally with Ideogram 4.6 dev. Use regions, masked fills, scene matching and harmonization, and enable Magic Prompt in the AI panel.
