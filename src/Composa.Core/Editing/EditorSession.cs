@@ -569,6 +569,9 @@ public sealed partial class EditorSession
     public EditorSession? CaptureCanvasFrame()
     {
         if (!CanCaptureCanvasFrame) return null;
+        // EndStroke has committed immutable pixels. A worker prepares the canonical
+        // result, rather than borrowing the final interactive effect patch.
+        finishingStrokeEffect = null;
         // CurrentOptions normally clears a deleted solo target while rendering. Do it
         // on the editor before cloning, so normalization cannot make every snapshot stale.
         if (SoloLayerId is { } solo && document.Find(solo) == null) SoloLayerId = null;
@@ -582,7 +585,7 @@ public sealed partial class EditorSession
     // Channel/floating previews and enclosing scripted transactions own mutable pixels.
     public bool CanCaptureCanvasFrame => (!IsInteracting || Transform != null && channelTransform == null &&
         !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || WarpEdit != null && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
-        finishingStrokeEffect == null && mockupViewport == null && fontSample == null;
+        mockupViewport == null && fontSample == null;
 
     public bool MatchesCanvasPresentation(EditorSession snapshot) =>
         document.Width == snapshot.document.Width && document.Height == snapshot.document.Height &&

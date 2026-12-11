@@ -27,6 +27,7 @@ public sealed partial class CanvasView : Decorator
     private SKBitmap? outlinedSelection;
     private bool outlineStale = true;
     private float antsPhase;
+    private bool paintedReducedSource;
     private readonly DispatcherTimer antsTimer;
     /// <summary>A tick invalidated the view and the redraw has not happened yet; the next tick waits for it.</summary>
     private bool antsRedrawPending;
@@ -207,6 +208,7 @@ public sealed partial class CanvasView : Decorator
             fitPending = true;
             viewStale = true;
             reducedCacheOffset = null;
+            paintedReducedSource = false;
             ClearVisibilityFrames();
             UpdateCursor();
             InvalidateCanvas();
@@ -216,6 +218,13 @@ public sealed partial class CanvasView : Decorator
 
     private void OnCanvasChanged(SKRectI? area, EditorSession.VisibilityChange? visibility)
     {
+        if (session is { IsStroking: true, ActiveLayer: { } painting })
+        {
+            static double Scale(SKMatrix m) => Math.Min(Math.Sqrt(m.ScaleX * m.ScaleX + m.SkewY * m.SkewY),
+                Math.Sqrt(m.SkewX * m.SkewX + m.ScaleY * m.ScaleY));
+            var sourceScale = Math.Min(Scale(painting.Matrix), painting.Mask == null ? double.PositiveInfinity : Scale(painting.MaskMatrix));
+            paintedReducedSource |= sourceScale * viewKey.Scale < 1;
+        }
         FrameDocumentChanged();
         if (scrolledReducedViewport)
         {
@@ -288,6 +297,14 @@ public sealed partial class CanvasView : Decorator
 
     private void OnLayersChanged()
     {
+        if (paintedReducedSource && session?.IsStroking == false)
+        {
+            // Reduced live paint uses an interactive patch (and bypasses mip
+            // levels). Commit must replace it with the canonical sampler.
+            paintedReducedSource = false;
+            viewStale = true;
+            FrameDocumentChanged(); NoteFrameDamage(null);
+        }
         brushPreparationRequested = false;
         if (moveGroupScope is { } group && !SelectionInsideMoveGroup(group)) moveGroupScope = null;
         moveHover = null;

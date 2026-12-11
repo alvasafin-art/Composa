@@ -18,7 +18,7 @@ public partial class CanvasFrameSchedulerTests
     private static async Task Ready(CanvasView canvas)
     {
         var timeout = Stopwatch.StartNew();
-        do { Pump(); Assert.Null(canvas.FrameError); if (!canvas.FramePending) return; await Task.Delay(1); } while (timeout.Elapsed < TimeSpan.FromSeconds(15));
+        do { Pump(); Assert.Null(canvas.FrameError); if (!canvas.FramePending && !canvas.FrameWorkPending) return; await Task.Delay(1); } while (timeout.Elapsed < TimeSpan.FromSeconds(15));
         throw new TimeoutException("Canvas did not present the current pixels");
     }
     private static EditorSession Scene(SKColor color)
