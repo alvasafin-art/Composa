@@ -203,7 +203,8 @@ public sealed partial class MainWindow
             dock.SetVisible(generationSection, true);
             dock.Activate(generationSection);
         }
-        if (DockEditorVisible && (IsPanelEdit(task) || immediate || task is AiTaskKind.GenerateImage or AiTaskKind.Upscale))
+        if (DockEditorVisible && (IsPanelEdit(task) || immediate || task == AiTaskKind.GenerateImage ||
+            fromModelPanel && task == AiTaskKind.Upscale && HasGeminiUpscale()))
         {
             manualDockTask = task;
             RefreshAiUi();
@@ -216,6 +217,7 @@ public sealed partial class MainWindow
 
     private static bool IsPanelEdit(AiTaskKind task) => task is AiTaskKind.GenerativeFill or AiTaskKind.ImageEdit
         or AiTaskKind.Harmonize or AiTaskKind.ChangeBackground or AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg;
+    private bool HasGeminiUpscale() => PanelModels(AiTaskKind.Upscale).Any(choice => choice.Direct?.IsGemini == true);
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, Bitmap> variantPreviews = new();
     private Composa.ColorManagement.RgbProfile? variantDisplay;
@@ -608,7 +610,8 @@ public sealed partial class MainWindow
     {
         if (aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return false;
         // Selectable editor modes can be chosen before the user supplies a selection or prompt.
-        return session != null && (IsPanelEdit(task) || task is AiTaskKind.GenerateImage or AiTaskKind.Upscale) || CanRunAi(task);
+        return session != null && (IsPanelEdit(task) || task == AiTaskKind.GenerateImage ||
+            task == AiTaskKind.Upscale && HasGeminiUpscale()) || CanRunAi(task);
     }
 
     private void SetFloatingCollapsed(bool collapsed)
