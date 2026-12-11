@@ -9,7 +9,7 @@ The default sampler is Euler with 12 steps and the 4.6 schedule (mu 1.25, standa
 Magic Prompt is off by default. Enable it in the AI panel's model settings to rewrite plain text locally in the ComfyUI workflow. Install [the official Magic Prompt LoRA](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/tree/main/loras) in ComfyUI's `models/loras` directory to use it. Structured captions go straight to the text encoder so layout coordinates are preserved. The separate Composa prompt enhancer remains available.
 
 * For generation, describe the scene and place objects in boxes. Composa writes normalized top, left, bottom, right coordinates into the layout caption.
-* For edits, describe the change, identify the source as image 1, and say which details to preserve. The official edit schema has no bbox field. Coordinate mode describes each target in words and percentages relative to the padded crop. Visual mode draws guides and asks the model to remove them. It can leave artifacts. Use a selection for hard spatial limits.
+* In Image Edit, Coordinates sends each region as an edit instruction with a numeric bbox, normalized to the padded image on a 0–1000 scale. The local ComfyUI encoder accepts this extension to the official instruction caption. Masked Generative Fill describes its regions in words and percentages. Mark source image draws guides that can leave artifacts. Use a selection for hard spatial limits.
 * Preserve exact lettering in double quotes. Keep explicit color values unchanged.
 
 See the [official prompting guide](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/prompting.md) and [ComfyUI weights](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy).

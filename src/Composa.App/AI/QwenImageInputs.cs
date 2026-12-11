@@ -93,7 +93,7 @@ internal sealed class QwenImageInputs : IDisposable
                     prompt += "\n" + request.AdditionalPrompt.Trim();
             }
             if (request.EngineId == IdeogramWorkflow.EngineId && request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates)
-                prompt = IdeogramWorkflow.Regions(prompt, request.Regions, Bounds, ContentSize, PaddedSize, generate);
+                prompt = IdeogramWorkflow.Regions(prompt, request, Bounds, ContentSize, PaddedSize);
             else if (request.Task == AiTaskKind.GenerativeFill)
                 prompt = RegionPrompt.MaskedPrompt(prompt, request, Bounds, SKRectI.Create(ContentSize.Width, ContentSize.Height),
                     new SKSizeI(PaddedSize.Width, PaddedSize.Height), fluxCaption: request.EngineId == Flux3Workflow.EngineId);

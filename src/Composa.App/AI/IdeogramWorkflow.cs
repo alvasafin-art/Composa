@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Encodings.Web;
+using Composa.AI;
 using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
@@ -117,29 +118,54 @@ internal static class IdeogramWorkflow
         Pixels.Invalidate(result);
     }
 
-    // The official instruction caption has no bbox field. Describe edit positions
-    // in words. Only generation uses the structured YXYX layout.
-    internal static string Regions(string prompt, PromptRegion[] regions, SKRectI frame,
-        (int Width, int Height) content, (int Width, int Height) padded, bool generate)
+    internal static string Regions(string prompt, AiTaskRequest request, SKRectI frame,
+        (int Width, int Height) content, (int Width, int Height) padded)
     {
-        var elements = new List<object>();
-        var lines = new List<string> { prompt };
+        var regions = RegionPrompt.InFrame(request.Regions, frame);
+        if (regions.Length == 0) return prompt;
+
         int X(int x) => (int)Math.Round(1000d * (x - frame.Left) / frame.Width * content.Width / padded.Width);
         int Y(int y) => (int)Math.Round(1000d * (y - frame.Top) / frame.Height * content.Height / padded.Height);
-        foreach (var region in Composa.AI.RegionPrompt.InFrame(regions, frame))
+        var elements = regions.Select(region => new
         {
-            int[] bbox = [Y(region.Top), X(region.Left), Y(region.Bottom), X(region.Right)];
-            if (generate) elements.Add(new { type = "obj", bbox, desc = region.Prompt.Trim() });
-            else
+            type = "obj",
+            bbox = new[] { Y(region.Top), X(region.Left), Y(region.Bottom), X(region.Right) },
+            desc = region.Prompt.Trim()
+        }).ToArray();
+
+        if (request.Task == AiTaskKind.GenerateImage)
+            return JsonSerializer.Serialize(new { high_level_description = prompt,
+                compositional_deconstruction = new { background = "", elements } },
+                new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+
+        if (request.Task == AiTaskKind.ImageEdit)
+        {
+            // The local ComfyUI encoder accepts the same per-instruction bbox extension as KJ's edit builder.
+            var preserveAppearance = request.AdditionalPrompt.Trim() == AiPromptDefaults.PreserveAppearance;
+            var instruction = preserveAppearance ? request.Prompt.Trim() : prompt;
+            return JsonSerializer.Serialize(new
             {
-                var horizontal = (bbox[1] + bbox[3]) switch { < 667 => "left", > 1333 => "right", _ => "center" };
-                var vertical = (bbox[0] + bbox[2]) switch { < 667 => "upper", > 1333 => "lower", _ => "middle" };
-                lines.Add(FormattableString.Invariant($"In the {vertical} {horizontal} of image 1, within {bbox[1]/10.0:0.#}–{bbox[3]/10.0:0.#}% from the left and {bbox[0]/10.0:0.#}–{bbox[2]/10.0:0.#}% from the top, {region.Prompt.Trim()}"));
-            }
+                instruction_caption = new
+                {
+                    high_level_instruction = instruction.Length > 0 ? instruction : "Apply the requested edits to image 1.",
+                    content_change_instructions = elements,
+                    content_that_stay_the_same = new[] { new { type = "obj", desc = "Keep the rest of image 1 unchanged." } },
+                    style_change_instructions = Array.Empty<object>(),
+                    style_that_stay_the_same = preserveAppearance
+                        ? new[] { new { type = "style", desc = AiPromptDefaults.PreserveAppearance } }
+                        : []
+                }
+            }, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         }
-        if (elements.Count == 0) return string.Join("\n", lines);
-        return JsonSerializer.Serialize(new { high_level_description = prompt,
-            compositional_deconstruction = new { background = "", elements } },
-            new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+
+        var lines = new List<string> { prompt };
+        foreach (var element in elements)
+        {
+            var bbox = element.bbox;
+            var horizontal = (bbox[1] + bbox[3]) switch { < 667 => "left", > 1333 => "right", _ => "center" };
+            var vertical = (bbox[0] + bbox[2]) switch { < 667 => "upper", > 1333 => "lower", _ => "middle" };
+            lines.Add(FormattableString.Invariant($"In the {vertical} {horizontal} of image 1, within {bbox[1]/10.0:0.#}–{bbox[3]/10.0:0.#}% from the left and {bbox[0]/10.0:0.#}–{bbox[2]/10.0:0.#}% from the top, {element.desc}"));
+        }
+        return string.Join("\n", lines);
     }
 }
