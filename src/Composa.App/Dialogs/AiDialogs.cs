@@ -1278,15 +1278,15 @@ public static partial class AiDialogs
                 AiGenerationControls.PresentImageModels(picker, options);
                 SetupInput(picker);
                 picker.SelectedItem = options.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey);
-                picker.IsEnabled = options.Any(choice => choice.Available);
+                picker.IsEnabled = options.Any(choice => choice.CanSelect);
                 picker.SelectionChanged += (_, _) =>
                 {
-                    if (picker.SelectedItem is not ImageModelChoice { Available: true } chosen) return;
+                    if (picker.SelectedItem is not ImageModelChoice { CanSelect: true } chosen) return;
                     if (workflowDraft.Assignments.ContainsKey(task) && EngineForOperation(task) is { } previous)
                         workflowDraft.AssignedEngines.TryAdd(task, previous.Id);
                     if (chosen.Route == ImageGenerationRoute.ComfyWorkflow)
                     {
-                        if (!chosen.AssignedWorkflow && chosen.FileSlot is { } slot) models.UseFile(slot, chosen.Identifier);
+                        if (chosen.Available && !chosen.AssignedWorkflow && chosen.FileSlot is { } slot) models.UseFile(slot, chosen.Identifier);
                         taskDrafts[task.ToString()] = chosen.Engine.Id;
                         changedAssignments.Add(task.ToString());
                         routeDrafts[chosen.ModelKey] = chosen.Engine.Id;
@@ -1297,7 +1297,9 @@ public static partial class AiDialogs
                 };
                 var field = SetupField("Default model", picker);
                 var detail = Ui.Column(7, field);
-                if (!picker.IsEnabled) detail.Children.Add(Caption("No compatible model is available on the configured connections."));
+                if (picker.SelectedItem is ImageModelChoice { UnavailableReason: { } reason })
+                    detail.Children.Add(Caption(Locale.Message(reason)));
+                else if (!picker.IsEnabled) detail.Children.Add(Caption("No compatible model is available on the configured connections."));
                 if (withLocalModel) objectRoute.Content = detail;
                 else operationTable.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
             }

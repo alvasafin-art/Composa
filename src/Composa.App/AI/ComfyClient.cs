@@ -70,9 +70,18 @@ public sealed class ComfyClient : IComfyConnection
                 capabilities.Assets[kind] = assets = new(StringComparer.OrdinalIgnoreCase);
             assets.UnionWith(files);
             foreach (var loader in loaders)
-                if (capabilities.NodeTypes.Contains(loader[..loader.IndexOf('.')]))
-                    capabilities.ModelChoices[loader] = files.ToHashSet(StringComparer.Ordinal);
+            {
+                if (!capabilities.NodeTypes.Contains(loader[..loader.IndexOf('.')])) continue;
+                // A folder response can be partial. Preserve every choice the loader itself accepts.
+                var merged = (capabilities.ModelChoices.GetValueOrDefault(loader) ?? []).ToHashSet(StringComparer.Ordinal);
+                var paths = merged.Select(PathKey).ToHashSet(StringComparer.Ordinal);
+                foreach (var file in files)
+                    if (paths.Add(PathKey(file))) merged.Add(file);
+                capabilities.ModelChoices[loader] = merged;
+            }
         }
+
+        static string PathKey(string file) => file.Replace('\\', '/');
 
         async Task<HashSet<string>?> ReadFolder(string folder)
         {

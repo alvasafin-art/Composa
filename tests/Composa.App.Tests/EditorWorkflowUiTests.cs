@@ -358,7 +358,7 @@ public sealed class EditorWorkflowUiTests
             w.AiTasks.SetConnectedForTests(PartnerImageTests.Capabilities());
             Pump();
             var picker = section.Content.GetVisualDescendants().OfType<ComboBox>().Single();
-            Assert.All(picker.Items.OfType<ImageModelChoice>(), item => Assert.True(item.Available));
+            Assert.All(picker.Items.OfType<ImageModelChoice>().Where(item => !item.Available), item => Assert.NotNull(item.UnavailableReason));
             Assert.Equal("chatgpt-image-2.5", Assert.IsType<ImageModelChoice>(picker.SelectedItem).Engine.Id);
             Assert.False(connect.IsEffectivelyVisible);
             var popup = Assert.Single(picker.GetVisualDescendants().OfType<Popup>());

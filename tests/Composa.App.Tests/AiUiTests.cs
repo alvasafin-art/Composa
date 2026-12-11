@@ -43,7 +43,7 @@ public class AiUiTests
         Assert.True(enhance.TranslatePoint(new Point(enhance.Bounds.Width, 0), panel)!.Value.X
             <= advanced.TranslatePoint(new Point(0, 0), panel)!.Value.X);
         var engines = Assert.Single(combos, combo => combo.Items.OfType<ImageModelChoice>().Any());
-        Assert.All(engines.Items.OfType<ImageModelChoice>(), model => Assert.True(model.Available));
+        Assert.All(engines.Items.OfType<ImageModelChoice>().Where(model => !model.Available), model => Assert.NotNull(model.UnavailableReason));
         var defaultEngine = window.AiTasks.SelectedEngine;
         var defaultFill = window.AiTasks.EngineFor(AiTaskKind.GenerativeFill);
         engines.SelectedItem = engines.Items.OfType<ImageModelChoice>().Single(m => m.Engine.Id == "qwen-image-2.1-turbo"); Assert.Equal("qwen-image-2.1-turbo", Assert.IsType<ImageModelChoice>(engines.SelectedItem).Engine.Id);

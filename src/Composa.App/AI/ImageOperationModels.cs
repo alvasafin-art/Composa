@@ -14,12 +14,16 @@ internal static class ImageOperationModels
     internal static bool IsUtility(AiTaskKind task) => task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection;
 
     internal static IEnumerable<ImageModelChoice> InstalledUtilityModels(EngineCatalog catalog, EngineProfile engine,
-        AiTaskKind task, ComfyServerCapabilities capabilities)
+        AiTaskKind task, ComfyServerCapabilities capabilities, IReadOnlyDictionary<string, string>? selections = null)
     {
         if (!IsUtility(task) || engine.PaidApi || engine.Binding(task) == null) yield break;
-        var primary = catalog.ModelFor(engine, task, new Dictionary<string, string>());
+        var primary = catalog.ModelFor(engine, task, selections ?? new Dictionary<string, string>());
         if (primary.FileSlot is not { } slot || !capabilities.NodeTypes.Contains(slot.NodeType)) yield break;
-        var files = UpscaleModels.Available(slot, capabilities.ModelChoices.GetValueOrDefault(slot.LoaderKey) ?? []);
+        IEnumerable<string> files = capabilities.ModelChoices.GetValueOrDefault(slot.LoaderKey) ?? [];
+        // A shared diffusion loader lists weights for unrelated workflows too. Use the configured
+        // weight for this workflow; the Models page lets the user pick any advertised file.
+        if (slot.Kind == EngineAssetKind.DiffusionModel)
+            files = WorkflowModels.Resolve(primary.Identifier, files) is { } selected ? [selected] : [];
         foreach (var file in files.Order(StringComparer.OrdinalIgnoreCase))
         {
             var filename = file.Replace('\\', '/').Split('/').Last();
@@ -133,21 +137,18 @@ internal static class ImageOperationModels
             foreach (var engine in service.Engines.Profiles)
             {
                 if (!Supports(engine, task) || engine.PaidApi && !hasCredits && !serverResponded) continue;
-                if (IsUtility(task) && !engine.PaidApi)
-                {
-                    if (serverResponded && service.ServerCapabilities is { } capabilities)
-                        foreach (var variant in InstalledUtilityModels(service.Engines, engine, task, capabilities))
-                            if (Compatible(engine, false, out _, new Dictionary<string, string>(files) { [variant.FileSlot!.Key] = variant.Identifier }))
-                                result.Add(variant);
-                    continue;
-                }
                 var model = service.Engines.ModelFor(engine, task, files);
-                if (Compatible(engine, false, out var reason)) result.Add(model);
-                else if (service.ServerCapabilities is { } detected && !engine.PaidApi &&
-                    detected.Assets.TryGetValue(EngineAssetKind.DiffusionModel, out var weights) &&
-                    (WorkflowModels.Resolve(model.Identifier, weights) != null ||
-                        engine.Id == IdeogramWorkflow.EngineId && weights.Any(IdeogramWorkflow.IsDiffusionWeight)))
-                    result.Add(model with { Available = false, UnavailableReason = reason });
+                if (IsUtility(task) && !engine.PaidApi && serverResponded && service.ServerCapabilities is { } capabilities)
+                {
+                    var variants = InstalledUtilityModels(service.Engines, engine, task, capabilities, files).ToArray();
+                    if (variants.Length > 0)
+                    {
+                        foreach (var variant in variants)
+                            AddFactory(variant, new Dictionary<string, string>(files) { [variant.FileSlot!.Key] = variant.Identifier });
+                        continue;
+                    }
+                }
+                AddFactory(model);
             }
             if (workflows.Assignments.TryGetValue(task, out var id) && workflows.Workflows.TryGetValue(id, out var assigned))
             {
@@ -166,6 +167,13 @@ internal static class ImageOperationModels
             }).ToArray();
         return current is { Direct: null } && !available.Any(choice => choice.SelectionKey == current.SelectionKey)
             ? [current with { Available = false }, .. available] : available;
+
+        void AddFactory(ImageModelChoice model, IReadOnlyDictionary<string, string>? overrides = null)
+        {
+            if (Compatible(model.Engine, false, out var reason, overrides)) result.Add(model);
+            else if (!model.Engine.PaidApi && reason != null)
+                result.Add(model with { Available = false, UnavailableReason = reason });
+        }
 
         bool Compatible(EngineProfile engine, bool useAssigned, out string? reason, IReadOnlyDictionary<string, string>? overrides = null)
         {

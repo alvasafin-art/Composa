@@ -206,7 +206,7 @@ public class AiOperationSettingsTests
         var slot = WorkflowModels.Slots(graph, engine.Id).First(s => s.Kind == EngineAssetKind.DiffusionModel);
         var choices = new Dictionary<string, string> { [slot.Key] = "project/retouch-v2.safetensors" };
         var model = catalog.ImageModels(task, engine, choices).Single(m => m.Engine.Id == Flux);
-        Assert.Equal("retouch-v2", model.Name);
+        Assert.Equal(engine.ModelName, model.Name);
         Assert.Equal(choices[slot.Key], model.Identifier);
         Assert.Same(engine, model.Engine);
     }
@@ -231,7 +231,7 @@ public class AiOperationSettingsTests
     }
 
     [Fact]
-    public void A_saved_model_cannot_silently_switch_to_another_checkpoint_on_the_same_route()
+    public void A_saved_workflow_follows_the_weight_configured_for_its_slot()
     {
         var root = Path.Combine(AppContext.BaseDirectory, "ai", "engines");
         var service = new AiTaskService(() => "http://localhost:8188", root);
@@ -245,7 +245,7 @@ public class AiOperationSettingsTests
         service.ModelKeyForTask = _ => "server:retouch.safetensors";
         Assert.Same(pack, service.EngineFor(task));
         files[slot.Key] = "another.safetensors";
-        Assert.Null(service.EngineFor(task));
+        Assert.Same(pack, service.EngineFor(task));
         Assert.Same(pack, service.EngineFor(task, pack.Id));
     }
 

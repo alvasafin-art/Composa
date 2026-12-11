@@ -88,17 +88,11 @@ public sealed class ComfyModelPicker : StackPanel
             Children.Add(Note(error.Message));
             return;
         }
-        var autoIdeogram = connected && engine.Id == IdeogramWorkflow.EngineId &&
-            !slots.Any(slot => slot.Kind is EngineAssetKind.DiffusionModel or EngineAssetKind.TextEncoder && choices.ContainsKey(slot.Key));
         foreach (var group in slots.GroupBy(slot => (slot.LoaderKey, slot.Default)))
         {
             var slot = group.First();
             var available = connected ? service.ServerCapabilities?.ModelChoices.GetValueOrDefault(slot.LoaderKey) : null;
-            if (available != null) available = new HashSet<string>(UpscaleModels.Available(slot, available)
-                .Where(name => !WorkflowModels.IsKnownIncompatible(slot, name)), StringComparer.Ordinal);
-            var workflowValue = autoIdeogram && service.ServerCapabilities is { } server
-                ? IdeogramWorkflow.AlternativeWeight(slot, server) : null;
-            if (workflowValue == null && available != null) workflowValue = WorkflowModels.ResolveSlot(slot, slot.Default, available);
+            var workflowValue = available == null ? null : WorkflowModels.ResolveSlot(slot, slot.Default, available);
             var saved = group.Select(item => choices.GetValueOrDefault(item.Key)).FirstOrDefault(value => value != null);
             var options = new List<Option> { new(null, workflowValue ?? slot.Default) };
             options.AddRange((available ?? []).Order(StringComparer.OrdinalIgnoreCase).Select(name => new Option(name, name)));
@@ -107,7 +101,7 @@ public sealed class ComfyModelPicker : StackPanel
             var backendAvailable = !slot.EngineId.StartsWith("seedvr2", StringComparison.Ordinal)
                 || service.Engines.Find(slot.EngineId)!.RequiredNodeTypes.All(type => service.ServerCapabilities?.NodeTypes.Contains(type) == true);
             var combo = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-                ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 && backendAvailable };
+                ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 };
             StudioSettingsLayout.SetupInput(combo);
             combo.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) =>
                 FileLabel(option?.Name == null && option != null ? option.Label + " · " + Locale.T("Automatic") : option?.Label));
