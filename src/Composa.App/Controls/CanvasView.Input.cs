@@ -1220,6 +1220,14 @@ public sealed partial class CanvasView
         _ => StandardCursorType.Arrow
     };
 
+    internal void EnterSelectedLayerGroup(Guid layerId)
+    {
+        if (session?.Document.ActiveLayerId != layerId) return;
+        moveGroupScope = session.Document.ParentOf(layerId)?.Id;
+        moveHover = null;
+        InvalidateCanvas();
+    }
+
     private Layer? MoveGroupScope => moveGroupScope is { } id ? session?.Document.Find(id) : null;
 
     /// <summary>Promotes the top visible hit to the immediate child of the current group scope.</summary>
@@ -1452,7 +1460,8 @@ public sealed partial class CanvasView
                 SelectingMoveTarget = session.Tool == Tool.Move && clicks == 1 && !control && !extend && !dragModifiers.HasFlag(KeyModifiers.Alt);
                 try
                 {
-                    if (!session.Document.SelectedLayerIds.Contains(hit.Id) || extend)
+                    if (!session.Document.SelectedLayerIds.Contains(hit.Id) || extend ||
+                        control && session.Document.SelectedLayerIds.Count != 1)
                         session.SelectLayer(hit.Id, extend: extend);
                     else if (!control && clicks == 1 && !dragModifiers.HasFlag(KeyModifiers.Alt) && session.AlignableObjectCount > 1)
                         pendingAlignmentAnchor = hit.Id;
@@ -1460,6 +1469,7 @@ public sealed partial class CanvasView
                 }
                 finally { SelectingMoveTarget = previous; }
             }
+            if (control && !extend && hit != null) EnterSelectedLayerGroup(hit.Id);
             if (control && dragModifiers == KeyModifiers.Control && BeginLayoutReorder()) return;
             handle = TransformHandle.Move;
         }

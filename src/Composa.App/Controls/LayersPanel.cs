@@ -1103,6 +1103,8 @@ public sealed partial class LayersPanel : UserControl
         dropLine.IsVisible = false;
     }
 
+    internal event Action<Guid>? LayerPicked;
+
     private void RowReleased(PointerReleasedEventArgs e)
     {
         // Taken before the capture is released: releasing it raises capture-lost, which ends an abandoned drag.
@@ -1119,8 +1121,11 @@ public sealed partial class LayersPanel : UserControl
         if (!dragging)
         {
             // A plain click on one of several selected layers narrows the selection to it.
-            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && session.Document.SelectedLayerIds.Count > 1)
-                session.SelectLayer(layer.Id);
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                if (session.Document.SelectedLayerIds.Count > 1) session.SelectLayer(layer.Id);
+                LayerPicked?.Invoke(layer.Id);
+            }
             return;
         }
         dragging = false;
