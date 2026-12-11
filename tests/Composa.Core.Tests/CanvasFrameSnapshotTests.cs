@@ -127,6 +127,44 @@ public class CanvasFrameSnapshotTests
         }
     }
 
+    [Theory]
+    [InlineData(.37f, ColorDepth.Eight)]
+    [InlineData(.61f, ColorDepth.Eight)]
+    [InlineData(.37f, ColorDepth.Sixteen)]
+    [InlineData(.61f, ColorDepth.Sixteen)]
+    [InlineData(.17f, ColorDepth.Sixteen)]
+    public void Warm_styled_capture_is_nonblocking_pins_ready_sources_and_matches_full_sampling(float scale, ColorDepth depth)
+    {
+        GpuAcceleration.Configure(filters: false, editor: false);
+        var profile = depth == ColorDepth.Eight ? RgbProfile.Srgb : RgbProfile.DisplayP3;
+        using var pixels = Pixels.NewWorkingColor(701, 503, depth, profile); pixels.Erase(new SKColor(59, 131, 193, 171));
+        using var mask = Pixels.NewMask(701, 503, 149);
+        var doc = new Document(900, 700) { Depth = depth, Profile = profile }; var layer = Layer.Raster("Warm", pixels, 21, 37);
+        layer.Mask = mask; layer.Effects = new() { Shadow = new() { Distance = 13, Blur = 7 } };
+        var group = Layer.Group("Faded pass through"); group.Blend = BlendMode.PassThrough; group.Opacity = .73;
+        var plain = Layer.Raster("Plain mask", pixels, 49, 53); plain.Mask = mask;
+        group.Children.AddRange([layer, plain]); doc.Layers.Add(group); doc.SetActive(layer.Id); var s = new EditorSession(doc);
+        Assert.Null(s.CaptureWarmCanvasFrame(scale));
+        var view = new RenderView(scale, new(3.7f, 9.1f));
+        using var expected = Pixels.NewColor(700, 530); s.RenderViewportFrame(expected, expected.Info.Rect, view);
+        using var prepared = Assert.IsType<DocumentRenderer.CachedCanvasFrame>(s.CaptureWarmCanvasFrame(scale));
+        Assert.True(prepared.FitsWarmBudget(expected.Info.Size, 6_000_000));
+        Assert.False(prepared.FitsWarmBudget(expected.Info.Size, 1));
+        var image = LayerEffectsRenderer.Cached(pixels, mask, layer.Effects, layer.FillOpacity)!.Value.Image;
+        // A ready image in use on another thread must fall back without waiting.
+        Assert.Null(Task.Run(() => s.CaptureWarmCanvasFrame(scale)).GetAwaiter().GetResult());
+        LayerEffectsRenderer.ClearCache(); s.Apply("Opacity", () => layer.Opacity = .3);
+        using var actual = Pixels.NewLike(expected); prepared.Render(actual, actual.Info.Rect, view, actual.Info.Rect);
+        Assert.Equal(expected.Bytes, actual.Bytes);
+        Assert.Throws<InvalidOperationException>(() => prepared.Render(actual, actual.Info.Rect, RenderView.Identity, actual.Info.Rect));
+        prepared.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => prepared.Render(actual, actual.Info.Rect, view, actual.Info.Rect));
+        var level = 1;
+        Assert.NotNull(Task.Run(() => Pixels.Level(image, ref level)).GetAwaiter().GetResult());
+        Assert.Null(s.CaptureWarmCanvasFrame(float.NaN));
+        s.ChangeColorDepth(depth == ColorDepth.Eight ? ColorDepth.Sixteen : ColorDepth.Eight); Assert.Null(s.CaptureWarmCanvasFrame(.37f));
+    }
+
     [Fact]
     public void Cached_small_capture_never_waits_for_a_pyramid_builder_or_builds_missing_levels()
     {

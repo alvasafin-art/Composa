@@ -538,6 +538,19 @@ public sealed partial class EditorSession
         !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All && SoloLayerId == null && comparisonGroup == null
         ? DocumentRenderer.CaptureCachedCanvasFrame(document) : null;
 
+    /// <summary>A bounded warm composition with no source reduction or style builders.</summary>
+    public DocumentRenderer.CachedCanvasFrame? CaptureWarmCanvasFrame(float scale)
+    {
+        if (!CanUseRegularViewport || IsEditingMask || IsEditingChannel || GpuAcceleration.EditorEnabled || !float.IsFinite(scale) || scale is < .0625f or > 1) return null;
+        if (document.WorkingDepth == ColorDepth.Eight && !document.AllLayers().Any(l => l.Visible && l.Effects?.Visible().IsEmpty == false)) return null;
+        foreach (var layer in document.AllLayers().Where(l => l.Visible && l.Pixels != null))
+            if (layer.Pixels!.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(layer.Pixels).Equals(document.Profile) ||
+                layer.Matrix != SKMatrix.CreateTranslation(layer.Matrix.TransX, layer.Matrix.TransY) || layer.Clipped || layer.Blend != BlendMode.Normal) return null;
+        var prepared = DocumentRenderer.CaptureCachedCanvasFrame(document, allowFadedGroups: true)?.HoldWarmSources(scale);
+        if (prepared != null) finishingStrokeEffect = null;
+        return prepared;
+    }
+
     public DocumentRenderer.ViewportScene? CaptureGpuViewport(SKSizeI size, RenderView view, bool movingLayer) =>
         GpuAcceleration.EditorEnabled && !IsEditingText && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform != null &&
             !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All &&

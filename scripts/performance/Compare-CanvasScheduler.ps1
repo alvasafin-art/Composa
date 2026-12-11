@@ -56,12 +56,19 @@ while ($accepted -lt $Pairs -and $attempt -lt 24) {
         $binary = if ($version -eq 'before') { $Before } else { $After }
         if (Sample "$name-start") { $contaminated = $true }
         $process = Start-Process -FilePath $Dotnet -ArgumentList @(('"'+$binary+'"'),'-class',('*'+$TestClass),'-nocolor') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $Output "$name.log") -RedirectStandardError (Join-Path $Output "$name.err")
+        $peakWorkingSet = 0L; $peakPrivate = 0L
         while (!$process.HasExited) {
             if (!$SkipActivityMonitoring -and (Sample $name)) { $contaminated = $true }
+            try {
+                $peakWorkingSet = [Math]::Max($peakWorkingSet, $process.WorkingSet64)
+                $peakPrivate = [Math]::Max($peakPrivate, $process.PrivateMemorySize64)
+            } catch { if (!$process.HasExited) { throw } }
             Start-Sleep -Milliseconds 250
             $process.Refresh()
         }
         $process.WaitForExit()
+        [pscustomobject]@{ run=$name; pollMs=250; workingSet=$peakWorkingSet; privateBytes=$peakPrivate; exitCode=$process.ExitCode } |
+            ConvertTo-Json -Compress | Add-Content (Join-Path $Output 'process-memory.jsonl') -Encoding utf8
         if ($process.ExitCode -ne 0) { throw "$name failed, see log" }
         if (Sample "$name-end") { $contaminated = $true }
         $records += $name

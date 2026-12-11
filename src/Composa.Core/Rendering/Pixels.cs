@@ -239,6 +239,19 @@ public static partial class Pixels
         return Level(bitmap, ref level);
     }
 
+    internal static bool TryHoldPreparedLevel(SKBitmap bitmap, int level, out (SKImage Image, int Level) ready)
+    {
+        ready = default;
+        if (!Monitor.TryEnter(bitmap)) return false;
+        if (level == 0 || Pyramids.TryGetValue(bitmap, out var p) &&
+            (p.Images.Count > level || p.Bitmaps[^1].Width <= 64 || p.Bitmaps[^1].Height <= 64))
+        {
+            try { var image = Level(bitmap, ref level); ready = (image, level); return true; }
+            catch { Monitor.Exit(bitmap); throw; }
+        }
+        Monitor.Exit(bitmap); return false;
+    }
+
     /// <summary>The image for a reduction level (0 is full size), clamped to the smallest level worth having.</summary>
     internal static SKImage Level(SKBitmap bitmap, ref int level)
     {

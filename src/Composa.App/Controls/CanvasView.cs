@@ -797,6 +797,12 @@ public sealed partial class CanvasView : Decorator
             dirtyForFrame, Pixels.WorkingInfo(Math.Max(width + 64, viewCache?.Width ?? 0),
                 Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile), FrameRegions(dirtyForFrame, whole, fullFrame));
         if (CanRenderSmallFrame(plan) && session.CaptureSmallCanvasFrame() is { } prepared) return RenderSmallFrame(plan, prepared);
+        if (!dirtyForFrame.IsEmpty && publishedFrame != null && failedFrame != (frameVersion, plan.ViewStamp) &&
+            !(key != viewKey && scale == viewKey.Scale && session.CanReuseCanvasPan) &&
+            (long)width * height <= 1_750_000 &&
+            (long)plan.Info.Width * plan.Info.Height * 4 <= 8 * 1024 * 1024 &&
+            session.CaptureWarmCanvasFrame(scale) is { } warm)
+        { using (warm) if (warm.FitsWarmBudget(new(width, height), session.Document.WorkingDepth == ColorDepth.Sixteen ? 16_000_000 : 6_000_000)) return RenderSmallFrame(plan, warm); }
         if (UseAsyncFrame(mapping, whole))
         {
             if (key != viewKey) plan = PlanCanvasPan(plan);

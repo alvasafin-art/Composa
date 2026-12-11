@@ -140,3 +140,36 @@ the presentation boundary; the new product records immediately after DrawImage. 
 driver measures input calls, actual pixel age, total time, pulse gaps, exact release,
 immediate confirmation, final flatten and Undo/Redo. Continuous movement coalesces input,
 so compare shown coherent prefixes and age, rather than expecting one frame per event.
+
+For integration latency comparisons use `CanvasTimedInputPerformance` with
+`COMPOSA_TIMED_INPUT_PERF` and `Summarize-CanvasTimedInput.ps1`. Its independent
+producer sends 36 events at fixed 16 ms arrival times, even while UI is blocked.
+A final nonpainting native draw operation timestamps and reads the actual canvas
+surface on the render thread. A common 60 Hz display schedule drives both products;
+input queue delay, input-to-exact-pixels, displayed age (including UI stalls),
+intermediate prefixes and time from the last arrival to the final frame are separate.
+Every isolated oracle and final hash must agree across versions. Pan/zoom projection
+frames remain recorded; they do not advance the exact-prefix age. Default cases are
+global/local changes, pan and zoom on card/banner/photo. The optional legacy Warp
+overlay cannot reliably reach that native oracle in this harness; do not treat its
+timeout as a passed comparison. WarpMovementPerformance still verifies endpoint
+parity, but its speed-dependent movement loop is not an equal-arrival age benchmark.
+
+Warm bounded raster scenes can compose synchronously to avoid discarding
+all zoom intermediates. This requires existing style results, translation-only normal
+layers and already prepared sampled levels. Acquiring every source gate uses TryEnter;
+a busy/cold source, GPU, complex mask/transform/filter or larger stack falls
+back to the worker. The lease stays on its capturing thread and renders the unchanged
+band grid in parallel through retained level images, then releases every gate. It uses the same three-buffer immutable
+publication pool. Empty damage never leases/publishes another frame. The UI limits
+are 1.75M backing pixels, 6M estimated four-byte pixel operations (16M in float mode)
+and 8 MiB per buffer.
+The estimate uses each actual styled/source footprint, float depth and faded group
+mixing, so a small local patch does not count as another full viewport layer;
+the general heavyweight composition and Warp remain asynchronous.
+
+`CanvasPresentationTests.Released_brush_actual_display_equals_full_reference_including_small_zoom`
+compares the actually shown canvas after real pointer release to a full redraw at
+0.25/0.43/0.61 zoom, RGB8 and RGB16, including Undo/Redo. The live reduced brush patch
+and committed mip sampler differ, so a completed reduced stroke invalidates the
+canonical backing; its immutable snapshot must not retain the interactive tail patch.

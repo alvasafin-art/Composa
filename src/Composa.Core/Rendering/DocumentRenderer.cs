@@ -138,6 +138,7 @@ internal sealed class Tile : IDisposable
 
 public sealed class RenderOptions
 {
+    internal IReadOnlyDictionary<SKBitmap, (SKImage Image, int Level)>? PreparedLevels { get; init; }
     internal CancellationToken Cancellation { get; init; }
     internal IReadOnlyDictionary<Guid, (SKBitmap Image, int Inset)>? PreparedEffects { get; init; }
     /// <summary>Layers replaced while rendering (hidden for solo, or swapped for previews).</summary>
@@ -149,17 +150,63 @@ public sealed class RenderOptions
 /// <summary>Flattens the layer tree: blend modes, opacity, masks, clipping masks, folders and adjustment layers.</summary>
 public static partial class DocumentRenderer
 {
-    /// <summary>A small raster refresh whose derived sources are already prepared and retained.</summary>
-    public sealed class CachedCanvasFrame
+    /// <summary>A bounded raster refresh whose derived sources are already prepared and retained.
+    /// Warm source leases must be rendered and disposed on their capturing thread.</summary>
+    public sealed class CachedCanvasFrame : IDisposable
     {
+        private SKBitmap[] held = [];
+        private float? warmScale;
+        private bool disposed;
         private readonly Document document;
         private readonly RenderOptions options;
         internal CachedCanvasFrame(Document document, RenderOptions options) => (this.document, this.options) = (document, options);
-        public void Render(SKBitmap target, SKRectI area, RenderView view, SKRectI frame) =>
+        public void Render(SKBitmap target, SKRectI area, RenderView view, SKRectI frame)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (warmScale is { } scale && scale != view.Scale) throw new InvalidOperationException("The warm frame belongs to another sampling scale.");
             RenderViewport(document, target, area, view, options, frame, exactDamage: true);
+            GC.KeepAlive(this);
+        }
+        public bool FitsWarmBudget(SKSizeI viewport, long budget)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (warmScale is not { } scale) return false;
+            var area = (long)viewport.Width * viewport.Height;
+            var weight = document.WorkingDepth == ColorDepth.Sixteen ? 4 : 1;
+            double work = 0;
+            foreach (var layer in document.AllLayers().Where(l => l.Visible && l.Opacity > 0 && document.IsEffectivelyVisible(l)))
+            {
+                if (layer.IsGroup) { if (layer.Opacity < 1) work += area * weight * 2; continue; }
+                var source = layer.Pixels!; var styled = false;
+                if (options.PreparedEffects?.TryGetValue(layer.Id, out var effect) == true) { source = effect.Image; styled = true; }
+                work += Math.Min(area, (double)source.Width * source.Height * scale * scale) * weight * (!styled && layer.Mask != null ? 2 : 1);
+            }
+            return work <= budget;
+        }
+        internal CachedCanvasFrame? HoldWarmSources(float scale)
+        {
+            var sources = new HashSet<SKBitmap>();
+            foreach (var layer in document.AllLayers().Where(l => l.Visible && l.Pixels != null))
+                if (options.PreparedEffects?.TryGetValue(layer.Id, out var effect) == true) sources.Add(effect.Image);
+                else { sources.Add(layer.Pixels!); if (layer.Mask != null) sources.Add(layer.Mask); }
+            List<SKBitmap> locks = new(sources.Count); Dictionary<SKBitmap, (SKImage Image, int Level)> levels = new(sources.Count);
+            var level = scale >= .5 ? 0 : (int)Math.Floor(Math.Log2(1 / scale));
+            try
+            {
+                foreach (var source in sources)
+                {
+                    if (source.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32 or SKColorType.Alpha8) || !Pixels.TryHoldPreparedLevel(source, level, out var ready))
+                    { foreach (var bitmap in locks) Monitor.Exit(bitmap); return null; }
+                    locks.Add(source); levels.Add(source, ready);
+                }
+                return new(document, new RenderOptions { PreparedEffects = options.PreparedEffects, PreparedLevels = levels }) { held = [.. locks], warmScale = scale };
+            }
+            catch { foreach (var bitmap in locks) Monitor.Exit(bitmap); throw; }
+        }
+        public void Dispose() { foreach (var bitmap in held) Monitor.Exit(bitmap); held = []; disposed = true; }
     }
 
-    internal static CachedCanvasFrame? CaptureCachedCanvasFrame(Document document)
+    internal static CachedCanvasFrame? CaptureCachedCanvasFrame(Document document, bool allowFadedGroups = false)
     {
         if (document.SceneCamera != null) return null;
         Dictionary<Guid, (SKBitmap Image, int Inset)> effects = [];
@@ -170,7 +217,7 @@ public static partial class DocumentRenderer
             if (++visible > 8) return null;
             if (layer.IsGroup)
             {
-                if (layer.Blend != BlendMode.PassThrough || layer.Opacity != 1 || !layer.BlendIf.IsIdentity ||
+                if (layer.Blend != BlendMode.PassThrough || !allowFadedGroups && layer.Opacity != 1 || !layer.BlendIf.IsIdentity ||
                     layer.Mask != null || layer.VectorMask != null || layer.Effects != null) return null;
                 continue;
             }
@@ -365,7 +412,9 @@ public static partial class DocumentRenderer
         var cropBandHeight = exactDamage && cropBandWidth && CanReuseViewportPan(document);
         var firstBand = (changed.Top - area.Top) / bandHeight;
         var lastBand = (changed.Bottom - 1 - area.Top) / bandHeight;
-        if (bands > 1)
+        // A warm lease already pins the sampled effects/mask levels. Preparing
+        // original planes here could wait for an unrelated builder or build unused levels.
+        if (bands > 1 && options?.PreparedLevels == null)
         {
             // Prepare only what the selected bands can sample, including their adjustment halo.
             // Use their full raster width even when output is clipped to a narrow damage strip.
@@ -609,7 +658,7 @@ public static partial class DocumentRenderer
         }
         if (layer.Kind == LayerKind.Raster && !hasMask && layer.BlendIf.IsIdentity && clipped.Count == 0 && !layer.Blend.IsCustom())
         {
-            DrawPixels(layer, tile.Canvas, layer.Opacity, layer.Blend, effects, tile.Depth == ColorDepth.Sixteen);
+            DrawPixels(layer, tile.Canvas, layer.Opacity, layer.Blend, effects, tile.Depth == ColorDepth.Sixteen, options);
             return;
         }
 
@@ -629,8 +678,8 @@ public static partial class DocumentRenderer
 
         using var content = tile.Sibling();
         if (layer.IsGroup) RenderNodes(layer.Children, content, options);
-        else DrawPixels(layer, content.Canvas, 1, BlendMode.Normal, effects, content.Depth == ColorDepth.Sixteen);
-        if (hasMask) MultiplyByMask(layer, content);
+        else DrawPixels(layer, content.Canvas, 1, BlendMode.Normal, effects, content.Depth == ColorDepth.Sixteen, options);
+        if (hasMask) MultiplyByMask(layer, content, options);
 
         if (clipped.Count > 0)
         {
@@ -647,8 +696,8 @@ public static partial class DocumentRenderer
                 var topEffects = EffectsOf(top, options, over, out var localTopEffects);
                 using var disposeLocalTop = localTopEffects;
                 if (top.IsGroup) RenderNodes(top.Children, over, options);
-                else DrawPixels(top, over.Canvas, 1, BlendMode.Normal, topEffects, over.Depth == ColorDepth.Sixteen);
-                if (top.RenderMask() != null && topEffects == null) MultiplyByMask(top, over);
+                else DrawPixels(top, over.Canvas, 1, BlendMode.Normal, topEffects, over.Depth == ColorDepth.Sixteen, options);
+                if (top.RenderMask() != null && topEffects == null) MultiplyByMask(top, over, options);
                 over.Canvas.Flush();
                 if (!top.BlendIf.IsIdentity)
                 {
@@ -776,11 +825,13 @@ public static partial class DocumentRenderer
     /// Draws a bitmap through the canvas's current matrix. Strong reductions read from a prebuilt half-size pyramid, so
     /// a 24-megapixel layer shown at 10% costs about as much as a small one, and stays free of aliasing.
     /// </summary>
-    internal static void DrawBitmap(SKCanvas canvas, SKBitmap bitmap, SKPaint paint)
+    internal static void DrawBitmap(SKCanvas canvas, SKBitmap bitmap, SKPaint paint, RenderOptions? options = null)
     {
         var scale = ScaleOf(canvas.TotalMatrix);
         var level = scale >= 0.5 || Pixels.IsLive(bitmap) ? 0 : (int)Math.Floor(Math.Log2(1 / scale));
-        var image = Pixels.Level(bitmap, ref level);
+        SKImage image;
+        if (options?.PreparedLevels?.TryGetValue(bitmap, out var ready) == true) { image = ready.Image; level = ready.Level; }
+        else image = Pixels.Level(bitmap, ref level);
         if (level == 0)
         {
             canvas.DrawImage(image, 0, 0, SamplingFor(canvas.TotalMatrix), paint);
@@ -813,7 +864,7 @@ public static partial class DocumentRenderer
         return local is { } part ? new EffectImage(part.Image, part.Inset, part) : null;
     }
 
-    private static void DrawPixels(Layer layer, SKCanvas canvas, double opacity, BlendMode blend, EffectImage? effects, bool highPrecision)
+    private static void DrawPixels(Layer layer, SKCanvas canvas, double opacity, BlendMode blend, EffectImage? effects, bool highPrecision, RenderOptions? options = null)
     {
         if (layer.Pixels == null) return;
         if (effects == null) opacity *= layer.FillOpacity;
@@ -835,12 +886,12 @@ public static partial class DocumentRenderer
                     using var image = SKImage.FromPixels(pixmap);
                     target.DrawImage(image, patch.Offset.X, patch.Offset.Y, sampling, paint);
                 }
-                else DrawBitmap(target, built.Image, paint);
+                else DrawBitmap(target, built.Image, paint, options);
                 target.Restore();
                 // While a stroke is in progress the effects are those of the pixels at its start; the wet paint goes over them.
-                if (built.Patch == null && Pixels.IsLive(layer.Pixels) && layer.RenderMask() == null) DrawBitmap(target, layer.Pixels, paint);
+                if (built.Patch == null && Pixels.IsLive(layer.Pixels) && layer.RenderMask() == null) DrawBitmap(target, layer.Pixels, paint, options);
             }
-            else if (!layer.DrawSmartFilterPixels(target, paint)) DrawBitmap(target, layer.Pixels, paint);
+            else if (!layer.DrawSmartFilterPixels(target, paint)) DrawBitmap(target, layer.Pixels, paint, options);
         }
         var pixels = layer.Pixels;
         var corners = layer.Transform.Distort == null ? null : layer.Transform.Corners(pixels.Width, pixels.Height);
@@ -874,7 +925,7 @@ public static partial class DocumentRenderer
     /// <summary>The matrix placing a layer's mask on the document: the pixel transform for raster layers, identity otherwise.</summary>
     public static SKMatrix MaskMatrix(Layer layer) => layer.MaskMatrix;
 
-    private static void MultiplyByMask(Layer layer, Tile content)
+    private static void MultiplyByMask(Layer layer, Tile content, RenderOptions? options = null)
     {
         var mask = layer.RenderMask()!;
         if (layer.Pixels == null)
@@ -884,22 +935,22 @@ public static partial class DocumentRenderer
             coverage.Canvas.Clear(SKColors.Black.WithAlpha(outside));
             var matrix = layer.MaskMatrix;
             coverage.Canvas.Concat(in matrix);
-            using (var sourcePaint = new SKPaint { BlendMode = SKBlendMode.Src }) DrawBitmap(coverage.Canvas, mask, sourcePaint);
+            using (var sourcePaint = new SKPaint { BlendMode = SKBlendMode.Src }) DrawBitmap(coverage.Canvas, mask, sourcePaint, options);
             coverage.Canvas.Flush();
             using var multiply = new SKPaint { BlendMode = SKBlendMode.DstIn };
             content.DrawRaw(coverage.Bitmap, multiply);
             return;
         }
-        DrawRasterMask(layer, content.Canvas, mask);
+        DrawRasterMask(layer, content.Canvas, mask, options);
     }
 
-    private static void DrawRasterMask(Layer layer, SKCanvas canvas, SKBitmap mask)
+    private static void DrawRasterMask(Layer layer, SKCanvas canvas, SKBitmap mask, RenderOptions? options = null)
     {
         var matrix = layer.Transform.Matrix(mask.Width, mask.Height);
         canvas.Save();
         canvas.Concat(in matrix);
         using var paint = new SKPaint { BlendMode = SKBlendMode.DstIn };
-        DrawBitmap(canvas, mask, paint);
+        DrawBitmap(canvas, mask, paint, options);
         canvas.Restore();
     }
 

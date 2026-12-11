@@ -110,11 +110,11 @@ public class WarpMovementPerformance
                         var point = node + new SKPoint(140f * i / 24, (float)(50 * Math.Sin(i * Math.PI / 24) + 30f * i / 24));
                         var at = Stopwatch.GetTimestamp(); window.MouseMove(At(point), RawInputModifiers.LeftMouseButton);
                         inputMs.Add(Stopwatch.GetElapsedTime(at).TotalMilliseconds);
-                        inputs[(long)Metric(window.Canvas, "RequestedFrameVersion")!] = (i, at);
+                        inputs[(long?)Metric(window.Canvas, "RequestedFrameVersion") ?? i] = (i, at);
                         var pumpAt = Stopwatch.GetTimestamp(); Pump(); pauses.Add(Stopwatch.GetElapsedTime(pumpAt).TotalMilliseconds);
                         if (continuous)
                         {
-                            if (observer == null) draws.Enqueue(new((long)Metric(window.Canvas, "DisplayedFrameVersion")!, FrontHash(window.Canvas), Stopwatch.GetTimestamp()));
+                            if (observer == null) draws.Enqueue(new((long?)Metric(window.Canvas, "DisplayedFrameVersion") ?? i, FrontHash(window.Canvas), Stopwatch.GetTimestamp()));
                             ages.Add((double?)Metric(window.Canvas, "DisplayedFrameAgeMs") ?? 0); await Task.Delay(3);
                         }
                         else
