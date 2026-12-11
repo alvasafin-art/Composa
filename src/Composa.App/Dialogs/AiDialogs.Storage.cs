@@ -24,9 +24,14 @@ public static partial class AiDialogs
             libraries = new(settings.ComfyLocalLibraries);
             installation.TextChanged += (_, _) => Changed?.Invoke();
             library.TextChanged += (_, _) => Changed?.Invoke();
+            var locate = Ui.TextButton("Use detected ComfyUI Desktop", () =>
+            {
+                if (PanoramaSetup.DetectedDesktop?.ComfyRoot is { } root) installation.Text = root;
+            });
+            locate.IsVisible = PanoramaSetup.DetectedDesktop?.ComfyRoot != null;
             View = Ui.Column(8,
                 SetupField("Local ComfyUI installation", SetupInput(installation), BrowseFolder(owner, installation)),
-                SetupField("ComfyUI model folder override", SetupInput(library), BrowseFolder(owner, library)));
+                locate, SetupField("ComfyUI model folder override", SetupInput(library), BrowseFolder(owner, library)));
         }
 
         internal void UseManaged()
@@ -112,6 +117,7 @@ public static partial class AiDialogs
             try
             {
                 if (ManagedComfy.IsRunning) { ManagedComfy.Stop(); status.Text = ""; return; }
+                if (SettingsTransfer.IsBusy) return;
                 using var client = new ComfyClient(ManagedComfy.Endpoint) { ConnectionTimeout = TimeSpan.FromSeconds(1) };
                 try
                 {

@@ -537,9 +537,10 @@ public static partial class AiDialogs
             try
             {
                 var installation = localComfy.Resolve(endpoint);
+                var connectionTimeout = TimeSpan.FromSeconds((int)(timeout.Value ?? 5));
                 var installed = await SettingsTransfer.Run("Installing the ComfyUI model…", async (progress, cancel) =>
                 {
-                    using var client = new ComfyClient(endpoint) { ConnectionTimeout = TimeSpan.FromSeconds((int)(timeout.Value ?? 5)) };
+                    using var client = new ComfyClient(endpoint) { ConnectionTimeout = connectionTimeout };
                     var category = ComfyModelInstallation.Category(slot.Kind);
                     if (await client.HasModelAsync(category, file.Replace('\\', '/'), cancel)) return;
                     var download = await ComfyModelInstallation.FindAsync(slot, file, cancel);
@@ -554,12 +555,13 @@ public static partial class AiDialogs
                         if (!await client.HasModelAsync(category, download.Identifier, cancel))
                             throw new IOException("The file is in the chosen library, but ComfyUI does not list it. Verify the model folder and refresh ComfyUI.");
                     }
-                });
+                }, waitForServer: installation == null);
                 if (installed && !lifetime.IsCancellationRequested && ComfyServerAddress.Parse(url.Text ?? "").ToString() == endpoint)
                 {
                     var preview = service.SettingsPreview(() => endpoint);
-                    preview.ConnectionTimeoutSeconds = (int)(timeout.Value ?? 5);
+                    preview.ConnectionTimeoutSeconds = (int)connectionTimeout.TotalSeconds;
                     await preview.TestConnectionAsync(lifetime.Token);
+                    if (lifetime.IsCancellationRequested || ComfyServerAddress.Parse(url.Text ?? "").ToString() != endpoint) return;
                     service.AcceptSettingsPreview(preview, endpoint);
                     installStatus.Text = Locale.T("Model installed.");
                     RefreshStatus();

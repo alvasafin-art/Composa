@@ -4,20 +4,19 @@ using Composa.Vision;
 
 namespace Composa.App.AI;
 
-internal sealed record LocalComfyInstallation(string Root, string Models, string? Python)
+internal sealed record LocalComfyInstallation(string Root, string Models, string? Python, string? ExtraConfig = null)
 {
     internal async Task<string> ModelFolderAsync(string category, CancellationToken token)
     {
         var fallback = Path.Combine(Models, category);
-        if (Python == null || !AiStorage.Same(Models, Path.Combine(Root, "models")) ||
-            !File.Exists(Path.Combine(Root, "extra_model_paths.yaml"))) return fallback;
+        if (Python == null || ExtraConfig == null || !File.Exists(ExtraConfig)) return fallback;
         const string probe = """
-            import json, os, sys
+            import json, sys
             sys.path.insert(0, sys.argv[1])
             import folder_paths
             from utils.extra_config import load_extra_path_config
-            load_extra_path_config(os.path.join(sys.argv[1], 'extra_model_paths.yaml'))
-            print(json.dumps(folder_paths.get_folder_paths(sys.argv[2])))
+            load_extra_path_config(sys.argv[2])
+            print(json.dumps(folder_paths.get_folder_paths(sys.argv[3])))
             """;
         var start = new ProcessStartInfo(Python)
         {
@@ -25,7 +24,7 @@ internal sealed record LocalComfyInstallation(string Root, string Models, string
             RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8
         };
-        foreach (var arg in new[] { "-I", "-B", "-X", "utf8", "-c", probe, Root, category }) start.ArgumentList.Add(arg);
+        foreach (var arg in new[] { "-I", "-B", "-X", "utf8", "-c", probe, Root, ExtraConfig, category }) start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new IOException("Could not read the ComfyUI model folders.");
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
@@ -58,11 +57,21 @@ internal sealed record LocalComfyInstallation(string Root, string Models, string
         if (!File.Exists(Path.Combine(root, "main.py")) || !File.Exists(Path.Combine(root, "folder_paths.py"))) return null;
         if (!string.IsNullOrWhiteSpace(library) && !Path.IsPathFullyQualified(library)) return null;
         var desktopPython = PanoramaSetup.DetectedDesktop;
-        if (desktopPython != null && desktopPython.ComfyRoot != null && AiStorage.Same(desktopPython.ComfyRoot, root) &&
-            string.IsNullOrEmpty(library) && desktopPython.ModelBase != null)
-            library = Path.Combine(desktopPython.ModelBase, "models");
+        var desktop = desktopPython?.ComfyRoot is { } known && AiStorage.Same(known, root) ? desktopPython : null;
+        var config = string.IsNullOrWhiteSpace(library) ? Path.Combine(root, "extra_model_paths.yaml") : null;
+        if (desktop?.ModelBase is { } desktopBase && string.IsNullOrWhiteSpace(library))
+        {
+            library = Path.Combine(desktopBase, "models");
+            var sharedConfig = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "Comfy Desktop", "shared_model_paths.yaml");
+            var sharedLibrary = Path.Combine(desktopBase, "ComfyUI-Shared", "models");
+            if (File.Exists(sharedConfig) && Directory.Exists(sharedLibrary))
+            {
+                config = sharedConfig;
+                library = sharedLibrary;
+            }
+        }
         return new(root, string.IsNullOrWhiteSpace(library) ? Path.Combine(root, "models") : library,
-            desktopPython?.ComfyRoot is { } known && AiStorage.Same(known, root) ? desktopPython.Python :
-                PanoramaSetup.FindPython(root, null));
+            desktop?.Python ?? PanoramaSetup.FindPython(root, null), config);
     }
 }

@@ -12,7 +12,7 @@ internal static class LocalPython
         LocalComfyInstallation? comfy = null;
         try { comfy = LocalComfyInstallation.For(settings, ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString()); }
         catch (FormatException) { }
-        return new[] { comfy?.Python, settings.PanoramaPythonPath }
+        return new[] { settings.PanoramaPythonPath, comfy?.Python }
             .OfType<string>().Where(Path.IsPathFullyQualified).Where(File.Exists).Distinct();
     }
 

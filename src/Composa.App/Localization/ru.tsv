@@ -3246,6 +3246,7 @@ Downloading the Vulkan runtime…	Скачивание среды Vulkan…
 Downloading result…	Скачивание результата…
 Waiting for image provider…	Ожидание результата…
 Local ComfyUI installation	Установка ComfyUI на этом ПК
+Use detected ComfyUI Desktop	Подключить найденный ComfyUI Desktop
 ComfyUI model folder override	Папка моделей ComfyUI
 Install in local ComfyUI	Установить в локальный ComfyUI
 Install on server	Установить на сервер
@@ -3288,5 +3289,7 @@ Stop the local ComfyUI before copying its library.	Остановите лока
 Remove old AI copies?	Удалить старые копии файлов ИИ?
 Composa will remove files from the old folder after verifying their copies in the active AI folder.	Composa удалит файлы из старой папки после проверки их копий в активной папке ИИ.
 Remove verified copies	Удалить проверенные копии
+Stop waiting	Прекратить ожидание
+Stopped waiting. The server may still be downloading the model.	Ожидание остановлено. Сервер ещё может скачивать модель.
 {0:0.0} / {1:0.0} MB	{0:0.0} / {1:0.0} МБ
 {0:0.0} MB	{0:0.0} МБ
