@@ -303,16 +303,25 @@ public sealed partial class EditorSession
             // Only this segment can have changed the accumulated brush shape.
             using var canvas = new SKCanvas(preview);
             canvas.ClipRect(new SKRect(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
+            // DrawBitmap snapshots the entire mutable Alpha8 plane even for this small clip.
+            // Borrow only for this synchronous raster draw: both bitmaps outlive the images,
+            // and the images are released before the next segment can modify the shape.
+            using var basePixels = selectionBrushBase!.PeekPixels();
+            using var shapePixels = shape.PeekPixels();
+            using var baseImage = SKImage.FromPixels(basePixels);
+            using var shapeImage = SKImage.FromPixels(shapePixels);
             using var paint = new SKPaint { BlendMode = SKBlendMode.Src };
-            canvas.DrawBitmap(selectionBrushBase!, 0, 0, paint);
+            canvas.DrawImage(baseImage, 0, 0, paint);
             paint.BlendMode = selectionBrushOperation switch
             {
                 SelectionMode.Add => SKBlendMode.SrcOver,
                 SelectionMode.Subtract => SKBlendMode.DstOut,
                 _ => SKBlendMode.DstIn
             };
-            canvas.DrawBitmap(shape, 0, 0, paint);
+            canvas.DrawImage(shapeImage, 0, 0, paint);
             canvas.Flush();
+            GC.KeepAlive(selectionBrushBase);
+            GC.KeepAlive(shape);
             Pixels.Invalidate(preview);
         }
         var bytes = preview.GetPixelSpan();

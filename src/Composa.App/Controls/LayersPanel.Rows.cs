@@ -251,7 +251,8 @@ public sealed partial class LayersPanel
     private Bitmap? PreviewImage(Layer layer, RowHost host)
     {
         if (layer.Pixels == null) { host.Preview = null; return null; }
-        var appearance = layer.HasWarp ? layer.WarpAppearance(Math.Min(1, 68d / Math.Max(layer.Pixels.Width, layer.Pixels.Height))) : layer;
+        if (layer.HasWarp) return WarpThumbnail(layer, host);
+        var appearance = layer;
         if (!appearance.HasSmartFilterMask) { host.Preview = null; return Thumbnail(appearance.Pixels!); }
 
         // In-place dabs replace the thumbnail generation in Pixels.Invalidated. Use its

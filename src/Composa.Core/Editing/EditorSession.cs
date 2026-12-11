@@ -532,6 +532,25 @@ public sealed partial class EditorSession
 
     public bool CanRetainVisibilityBands(RenderView view) => CanUseRegularViewport && view.Scale > 0 && view.Scale <= 1;
 
+    public bool CanReuseCanvasPan => CanUseRegularViewport && DocumentRenderer.CanReuseViewportPan(document);
+
+    public DocumentRenderer.CachedCanvasFrame? CaptureSmallCanvasFrame() => CanCaptureCanvasFrame && Transform != null &&
+        !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All && SoloLayerId == null && comparisonGroup == null
+        ? DocumentRenderer.CaptureCachedCanvasFrame(document) : null;
+
+    /// <summary>A bounded warm composition with no source reduction or style builders.</summary>
+    public DocumentRenderer.CachedCanvasFrame? CaptureWarmCanvasFrame(float scale)
+    {
+        if (!CanUseRegularViewport || IsEditingMask || IsEditingChannel || GpuAcceleration.EditorEnabled || !float.IsFinite(scale) || scale is < .0625f or > 1) return null;
+        if (document.WorkingDepth == ColorDepth.Eight && !document.AllLayers().Any(l => l.Visible && l.Effects?.Visible().IsEmpty == false)) return null;
+        foreach (var layer in document.AllLayers().Where(l => l.Visible && l.Pixels != null))
+            if (layer.Pixels!.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(layer.Pixels).Equals(document.Profile) ||
+                layer.Matrix != SKMatrix.CreateTranslation(layer.Matrix.TransX, layer.Matrix.TransY) || layer.Clipped || layer.Blend != BlendMode.Normal) return null;
+        var prepared = DocumentRenderer.CaptureCachedCanvasFrame(document, allowFadedGroups: true)?.HoldWarmSources(scale);
+        if (prepared != null) finishingStrokeEffect = null;
+        return prepared;
+    }
+
     public DocumentRenderer.ViewportScene? CaptureGpuViewport(SKSizeI size, RenderView view, bool movingLayer) =>
         GpuAcceleration.EditorEnabled && !IsEditingText && mockupViewport == null && document.SceneCamera is not { HasMotion: true } && (CanUseRegularViewport || movingLayer && Transform != null &&
             !IsEditingMask && !IsEditingChannel && VisibleRgbChannels == RgbChannels.All &&
@@ -552,6 +571,42 @@ public sealed partial class EditorSession
         };
     }
 
+    /// <summary>
+    /// Captures a structural render snapshot on the editor thread. Committed raster planes are
+    /// borrowed, never copied or disposed: edits replace them, and the snapshot keeps them alive.
+    /// Live edits still use their specialized presentation until their mutable buffers commit.
+    /// </summary>
+    private Guid? capturedWarpLayer;
+    private long capturedWarpIdentity;
+
+    public EditorSession? CaptureCanvasFrame()
+    {
+        if (!CanCaptureCanvasFrame) return null;
+        // EndStroke has committed immutable pixels. A worker prepares the canonical
+        // result, rather than borrowing the final interactive effect patch.
+        finishingStrokeEffect = null;
+        // CurrentOptions normally clears a deleted solo target while rendering. Do it
+        // on the editor before cloning, so normalization cannot make every snapshot stale.
+        if (SoloLayerId is { } solo && document.Find(solo) == null) SoloLayerId = null;
+        var snapshot = CaptureNavigatorView();
+        snapshot.capturedWarpLayer = WarpEdit?.Layer.Id;
+        snapshot.capturedWarpIdentity = CanvasWarpIdentity;
+        return snapshot;
+    }
+
+    // TransformEdit changes placement records, never the borrowed source planes.
+    // Channel/floating previews and enclosing scripted transactions own mutable pixels.
+    public bool CanCaptureCanvasFrame => (!IsInteracting || Transform != null && channelTransform == null &&
+        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || WarpEdit != null && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
+        mockupViewport == null && fontSample == null;
+
+    public bool MatchesCanvasPresentation(EditorSession snapshot) =>
+        document.Width == snapshot.document.Width && document.Height == snapshot.document.Height &&
+        document.Depth == snapshot.document.Depth && document.ColorMode == snapshot.document.ColorMode && document.Profile.Equals(snapshot.document.Profile) &&
+        editingAlphaChannel == snapshot.editingAlphaChannel && VisibleRgbChannels == snapshot.VisibleRgbChannels &&
+        AlphaChannelOverlay == snapshot.AlphaChannelOverlay && SoloLayerId == snapshot.SoloLayerId &&
+        comparisonGroup == snapshot.comparisonGroup && CanvasWarpIdentity == snapshot.capturedWarpIdentity;
+
     public void RenderView(SKBitmap target, SKRectI area, RenderView view) => RenderViewportFrame(target, area, view);
 
     /// <summary>Renders newly exposed pixels on a stable viewport grid during panning.</summary>
@@ -559,8 +614,17 @@ public sealed partial class EditorSession
         DocumentRenderer.RenderViewport(mockupViewport ?? document, target, area, view, mockupViewport == null ? DisplayOptions() : null, parallelizeLayerStrips: true);
 
     /// <summary>Renders the viewport and reports whether a full frame can be refreshed in CPU bands.</summary>
-    public bool RenderViewportFrame(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp = false, SKRectI? bandExtent = null)
+    public bool RenderViewportFrame(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp = false, SKRectI? bandExtent = null,
+        CancellationToken cancellation = default) => RenderViewportFrameCore(target, area, view, interactiveWarp, bandExtent, cancellation, exactDamage: false);
+
+    /// <summary>Refreshes exactly this damage on the full frame's sampling grid, leaving every other pixel intact.</summary>
+    public bool RenderViewportRegion(SKBitmap target, SKRectI area, RenderView view, SKRectI frame,
+        CancellationToken cancellation = default) => RenderViewportFrameCore(target, area, view, false, frame, cancellation, exactDamage: true);
+
+    private bool RenderViewportFrameCore(SKBitmap target, SKRectI area, RenderView view, bool interactiveWarp, SKRectI? bandExtent,
+        CancellationToken cancellation, bool exactDamage)
     {
+        cancellation.ThrowIfCancellationRequested();
         if (mockupViewport is { } scene)
         {
             DocumentRenderer.RenderViewport(scene, target, area, view, options: null);
@@ -581,16 +645,22 @@ public sealed partial class EditorSession
             options = new RenderOptions { Overrides = overrides };
         }
         using var patch = options == null ? StrokeEffectPatch(area, view) : null;
-        if (WarpEdit is { } warp)
+        var editingWarp = WarpEdit?.Layer ?? (capturedWarpLayer is { } warpId ? document.Find(warpId) : null);
+        var viewportWarp = editingWarp ?? (patch == null && document.SceneCamera == null && view.OutputOffset == null
+            && ActiveLayer is { HasWarp: true } activeWarp ? activeWarp : null);
+        if (viewportWarp != null)
         {
             var viewport = SKRect.Create(view.Origin.X, view.Origin.Y, target.Width / view.Scale, target.Height / view.Scale);
             var margin = (float)DocumentRenderer.SamplingMargin(document) + 4;
             viewport.Inflate(margin, margin);
-            options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = (warp.Layer.Id, viewport, interactiveWarp) };
+            options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = (viewportWarp.Id, viewport, editingWarp != null && interactiveWarp) };
         }
         else if (patch != null)
             options = new RenderOptions { EffectPatch = patch };
-        return DocumentRenderer.RenderViewport(document, target, area, view, options, bandExtent) && CanRetainVisibilityBands(view);
+        if (cancellation.CanBeCanceled)
+            options = new RenderOptions { Overrides = options?.Overrides, WarpPreview = options?.WarpPreview,
+                EffectPatch = options?.EffectPatch, Cancellation = cancellation };
+        return DocumentRenderer.RenderViewport(document, target, area, view, options, bandExtent, exactDamage: exactDamage) && CanRetainVisibilityBands(view);
     }
 
     public bool TryRenderLayerMove(SKBitmap target, SKRectI viewport, SKRectI area, RenderView view) =>

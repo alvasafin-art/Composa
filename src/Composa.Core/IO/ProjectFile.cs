@@ -39,6 +39,7 @@ public static class ProjectFile
     private const int VersionWithCamera = 20;
     private const int VersionWithDepth = 19;
     private const int VersionWithoutEmbeddedDepth = 18;
+    private const long FastPngMinimumBytes = 128L << 20;
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -285,7 +286,7 @@ public static class ProjectFile
 #if CANVAS_PERFORMANCE
                 var encode = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                using var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 90) ?? throw new IOException("The image could not be encoded.");
+                using var encoded = EncodeRaster(bitmap);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("CMPS encode raster PNG", encode);
                 var write = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -788,6 +789,19 @@ public static class ProjectFile
 
     private static bool IsUsableMaskTransform(LayerTransform? t) => t != null && IsUsable(t with { Width = Math.Max(1, t.Width), Height = Math.Max(1, t.Height) })
         && t.Width > 1e-10 && t.Height > 1e-10;
+
+    private static SKData EncodeRaster(SKBitmap bitmap)
+    {
+        // A measured compromise for large RGB16 assets: lossless level 3 roughly halves encoding
+        // time with modest size growth. Keep the default for smaller/color-byte rasters and masks.
+        if (bitmap.ColorType == SKColorType.RgbaF32 && (long)bitmap.RowBytes * bitmap.Height >= FastPngMinimumBytes)
+        {
+            using var pixmap = bitmap.PeekPixels();
+            return pixmap.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.AllFilters, 3))
+                ?? throw new IOException("The image could not be encoded.");
+        }
+        return bitmap.Encode(SKEncodedImageFormat.Png, 90) ?? throw new IOException("The image could not be encoded.");
+    }
 
     private static byte[] EncodeMask(SKBitmap mask)
     {

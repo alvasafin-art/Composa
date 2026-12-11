@@ -222,16 +222,41 @@ internal static class Png16Codec
 
     private static uint UpdateCrc(uint crc, ReadOnlySpan<byte> payload)
     {
+        // Eight independent table lookups replace the dependent byte-at-a-time chain. This is
+        // the same PNG/IEEE polynomial, including the caller's intermediate CRC between chunks.
+        while (payload.Length >= 8)
+        {
+            var first = BinaryPrimitives.ReadUInt32LittleEndian(payload) ^ crc;
+            var last = BinaryPrimitives.ReadUInt32LittleEndian(payload[4..]);
+            crc = CrcTable[1792 + (first & 255)] ^ CrcTable[1536 + ((first >> 8) & 255)]
+                ^ CrcTable[1280 + ((first >> 16) & 255)] ^ CrcTable[1024 + (first >> 24)]
+                ^ CrcTable[768 + (last & 255)] ^ CrcTable[512 + ((last >> 8) & 255)]
+                ^ CrcTable[256 + ((last >> 16) & 255)] ^ CrcTable[last >> 24];
+            payload = payload[8..];
+        }
         foreach (var value in payload) crc = CrcTable[(crc ^ value) & 255] ^ (crc >> 8);
         return crc;
     }
 
-    private static readonly uint[] CrcTable = Enumerable.Range(0, 256).Select(index =>
+    private static readonly uint[] CrcTable = BuildCrcTable();
+
+    private static uint[] BuildCrcTable()
     {
-        var crc = (uint)index;
-        for (var i = 0; i < 8; i++) crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xedb88320u : 0);
-        return crc;
-    }).ToArray();
+        var table = new uint[8 * 256];
+        for (var index = 0; index < 256; index++)
+        {
+            var crc = (uint)index;
+            for (var bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xedb88320u : 0);
+            table[index] = crc;
+        }
+        for (var slice = 1; slice < 8; slice++)
+        for (var index = 0; index < 256; index++)
+        {
+            var crc = table[(slice - 1) * 256 + index];
+            table[slice * 256 + index] = table[crc & 255] ^ (crc >> 8);
+        }
+        return table;
+    }
 
     private static InvalidDataException Bad(string name, string reason = "could not be read") => new($"{name} {reason}.");
 }

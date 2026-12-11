@@ -30,14 +30,16 @@ public sealed partial class MainWindow
         .. Enum.GetValues<LayerEffectKind>().Select(kind => (AppearanceStyleDefinition.EffectField(kind), LayerEffects.DisplayName(kind)))
     ];
 
-    private void AddStylePicker(StackPanel body, EditorSession target, Func<Layer?> current, LayerStyleKind kind)
+    private void AddStylePicker(StackPanel body, EditorSession source, Func<Layer?> current, LayerStyleKind kind)
     {
         if (current() is not { } original || !EditorSession.SupportsStyle(original, kind)) return;
+        var owner = new WeakReference<EditorSession>(source);
         var caption = kind == LayerStyleKind.Text ? "Text style" : "Appearance style";
         var picker = new ComboBox
         {
             Name = kind == LayerStyleKind.Text ? "SharedTextStylePicker" : "SharedAppearanceStylePicker",
-            ItemTemplate = new FuncDataTemplate<StyleChoice>((item, _) => BuildStyleChoice(target, item), supportsRecycling: false),
+            ItemTemplate = new FuncDataTemplate<StyleChoice>((item, _) => owner.TryGetTarget(out var target)
+                ? BuildStyleChoice(target, item) : new TextBlock(), supportsRecycling: false),
             MinWidth = 0, Height = 30, Padding = new Thickness(12, 0, 8, 0),
             VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -53,7 +55,7 @@ public sealed partial class MainWindow
         more.VerticalAlignment = VerticalAlignment.Bottom;
         more.Click += (_, _) =>
         {
-            if (current() is not { } layer) return;
+            if (!owner.TryGetTarget(out var target) || current() is not { } layer) return;
             menu.Items.Clear();
             var style = target.LinkedStyle(layer, kind);
             var canEdit = target.CanEditLayerStyle(layer, kind);
@@ -121,13 +123,13 @@ public sealed partial class MainWindow
         StyleChoice[] choices = [];
         picker.SelectionChanged += (_, _) =>
         {
-            if (syncing || current() is not { } layer || picker.SelectedItem is not StyleChoice choice) return;
+            if (syncing || !owner.TryGetTarget(out var target) || current() is not { } layer || picker.SelectedItem is not StyleChoice choice) return;
             if (choice.Id is { } id) target.ApplyLayerStyle(layer, id);
             else target.UnlinkLayerStyle(layer, kind);
         };
         void Refresh()
         {
-            if (current() is not { } layer) return;
+            if (!owner.TryGetTarget(out var target) || current() is not { } layer) return;
             var active = target.LinkedStyle(layer, kind);
             var applicable = kind == LayerStyleKind.Text ? StyleFields.Text : AppearanceStyleDefinition.From(layer).Fields;
             var available = target.Document.Styles.Values.Where(style => style.Kind == kind && ((style.Fields & ~applicable) == 0 || style.Id == active?.Id))

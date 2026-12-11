@@ -3,6 +3,8 @@ using Avalonia.Headless;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using System.Diagnostics;
+using Avalonia.VisualTree;
+using Composa.App.Controls;
 
 namespace Composa.App.Tests;
 
@@ -12,11 +14,29 @@ namespace Composa.App.Tests;
 /// </summary>
 internal static class Screenshots
 {
+    internal static void WaitForCanvas(TopLevel window)
+    {
+        var timeout = Stopwatch.StartNew();
+        while (true)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            var canvases = window.GetVisualDescendants().OfType<CanvasView>().Where(c => c.IsEffectivelyVisible).ToArray();
+            foreach (var canvas in canvases) if (canvas.FrameError is { } error) throw new InvalidOperationException("Canvas preparation failed", error);
+            if (canvases.All(c => !c.FramePending && !c.FrameWorkPending) &&
+                window.GetVisualDescendants().OfType<LayersPanel>().All(p => !p.WarpThumbnailsPending)) return;
+            if (timeout.Elapsed > TimeSpan.FromSeconds(30)) throw new TimeoutException("Canvas did not present current pixels: " +
+                string.Join("; ", canvases.Select(c => $"requested={c.RequestedFrameVersion}, published={c.PublishedFrameVersion}, drawn={c.DisplayedFrameVersion}, pending={c.FramePending}, work={c.FrameWorkPending}, buffers={c.FrameBufferCount}/{c.FrameBufferBytes}")));
+            Thread.Sleep(1); // Test-only pump: the normal asynchronous worker and publication remain enabled.
+        }
+    }
     public static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "../../../../../artifacts/screenshots");
 
     /// <summary>Renders what is pending for a window and saves its frame as name.png. Returns false when there is no frame.</summary>
     public static bool Save(TopLevel window, string name, bool recording = false)
     {
+        if (!recording) WaitForCanvas(window);
         Dispatcher.UIThread.RunJobs();
         if (!recording) AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         // Avalonia encodes through an image that only points at the frame's pixels, and nothing else holds the frame

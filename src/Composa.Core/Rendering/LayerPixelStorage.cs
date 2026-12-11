@@ -8,6 +8,8 @@ namespace Composa.Rendering;
 internal static class LayerPixelStorage
 {
     private const long MinimumBytes = 16L * 1024 * 1024;
+    // Smaller levels did not improve tail latency in the RGB8 A/B control.
+    private const long MinimumPyramidBytes = 32L * 1024 * 1024;
     private const int Tile = 128;
     // Keep the inherited patches a bounded fraction of the source, even for very large layers.
     private const int MaxInheritedBytes = 32 * 1024 * 1024;
@@ -18,16 +20,48 @@ internal static class LayerPixelStorage
     private static long privateViewBytes;
     private static readonly ConditionalWeakTable<SKBitmap, Storage> surfaces = new();
 
+    // Count pyramid backing sections until their last reader/fork is gone, plus
+    // the full private commit Windows reserves for every COW view.
+    internal static readonly long PyramidMappingBudget = Math.Clamp(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 16,
+        256L * 1024 * 1024, 512L * 1024 * 1024);
+    private static long pyramidMappedBytes;
+    internal static long PyramidMappedBytes => Interlocked.Read(ref pyramidMappedBytes);
+
+    private sealed class PyramidReservation(long bytes)
+    {
+        private int released;
+        internal void Release()
+        {
+            if (Interlocked.Exchange(ref released, 1) == 0) Interlocked.Add(ref pyramidMappedBytes, -bytes);
+        }
+    }
+
+    private static PyramidReservation? ReservePyramid(long bytes)
+    {
+        var reservation = new PyramidReservation(bytes);
+        while (true)
+        {
+            var current = PyramidMappedBytes;
+            if (bytes > PyramidMappingBudget - current) return null;
+            if (Interlocked.CompareExchange(ref pyramidMappedBytes, current + bytes, current) == current)
+                return reservation;
+        }
+    }
+
     // One paging-file section per base image. Each native pixel reference owns a view and
     // keeps the section alive even when the original layer and its SKBitmap have gone away.
-    private sealed class Section(long bytes)
+    private sealed class Section(long bytes, PyramidReservation? pyramidReservation = null)
     {
         internal readonly MemoryMappedFile File = MemoryMappedFile.CreateNew(null, bytes);
         private int references = 1;
         internal void Retain() => Interlocked.Increment(ref references);
         internal void Release()
         {
-            if (Interlocked.Decrement(ref references) == 0) File.Dispose();
+            if (Interlocked.Decrement(ref references) == 0)
+            {
+                File.Dispose();
+                pyramidReservation?.Release();
+            }
         }
     }
 
@@ -42,9 +76,11 @@ internal static class LayerPixelStorage
         private readonly SKImageInfo format;
         internal readonly int Columns;
         internal readonly int InheritedLimit;
+        private readonly PyramidReservation? pyramidReservation;
 
-        internal Storage(Section section, SKImageInfo info, HashSet<int>? changed)
+        internal Storage(Section section, SKImageInfo info, HashSet<int>? changed, PyramidReservation? pyramidReservation)
         {
+            this.pyramidReservation = pyramidReservation;
             format = info;
             Section = section;
             Changed = changed;
@@ -66,6 +102,7 @@ internal static class LayerPixelStorage
             if (Interlocked.Exchange(ref released, 1) != 0) return;
             View.Dispose();
             Section.Release();
+            pyramidReservation?.Release();
             if (Changed != null) Interlocked.Add(ref privateViewBytes, -(long)format.RowBytes * format.Height);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.ViewReleased((long)format.RowBytes * format.Height);
@@ -78,6 +115,9 @@ internal static class LayerPixelStorage
     }
 
     private static bool Eligible(SKImageInfo info) => OperatingSystem.IsWindows() && (long)info.RowBytes * info.Height >= MinimumBytes;
+
+    internal static bool CanUsePyramidStorage(SKImageInfo info) => OperatingSystem.IsWindows()
+        && (long)info.RowBytes * info.Height >= MinimumPyramidBytes;
 
     // Reserve mapped storage only for persistent layer images. Scratch render tiles, previews
     // and normal public bitmap clones continue to use Skia's regular allocator.
@@ -101,9 +141,11 @@ internal static class LayerPixelStorage
     private static bool MappingUnavailable(Exception ex) =>
         ex is IOException or UnauthorizedAccessException or OutOfMemoryException or PlatformNotSupportedException;
 
-    private static SKBitmap Map(Section section, SKImageInfo info, HashSet<int>? changed)
+    private static SKBitmap Map(Section section, SKImageInfo info, HashSet<int>? changed, PyramidReservation? reservation = null)
     {
-        var storage = new Storage(section, info, changed);
+        Storage storage;
+        try { storage = new Storage(section, info, changed, reservation); }
+        catch { reservation?.Release(); throw; }
         SKBitmap? bitmap = null;
         try
         {
@@ -237,10 +279,10 @@ internal static class LayerPixelStorage
         return Pixels.CloneInto(source, Allocate(info));
     }
 
-    private static SKBitmap Fork(SKBitmap source, Storage storage, SKImageInfo info)
+    private static SKBitmap Fork(SKBitmap source, Storage storage, SKImageInfo info, PyramidReservation? reservation = null)
     {
         var changed = storage.Changed == null ? new HashSet<int>() : new(storage.Changed);
-        var copy = Map(storage.Section, info, changed);
+        var copy = Map(storage.Section, info, changed, reservation);
         try
         {
             if (changed.Count != 0) CopyTiles(source, copy, changed, storage.Columns);
@@ -248,6 +290,49 @@ internal static class LayerPixelStorage
             return copy;
         }
         catch { copy.Dispose(); throw; }
+    }
+
+    /// <summary>Storage for immutable cached reduction levels; small/non-Windows levels stay ordinary Skia allocations.</summary>
+    internal static SKBitmap AllocatePyramid(SKImageInfo info)
+    {
+        if (!CanUsePyramidStorage(info) || ReservePyramid((long)info.RowBytes * info.Height) is not { } reservation)
+            return new SKBitmap(info);
+        try
+        {
+            var section = new Section((long)info.RowBytes * info.Height, reservation);
+            try { return Map(section, info, null); }
+            finally { section.Release(); }
+        }
+        catch (Exception ex) when (MappingUnavailable(ex)) { reservation.Release(); return new SKBitmap(info); }
+        catch { reservation.Release(); throw; }
+    }
+
+    /// <summary>Forks only a bounded immutable level; dense, foreign and over-budget levels get an independent full copy.</summary>
+    internal static SKBitmap CopyForPyramid(SKBitmap source)
+    {
+        var info = source.Info;
+        if (CanUsePyramidStorage(info) && surfaces.TryGetValue(source, out var storage) && storage.Owns(source, info) &&
+            (storage.Changed == null || storage.Changed.Count <= storage.InheritedLimit) &&
+            ReservePyramid((long)info.RowBytes * info.Height) is { } reservation)
+        {
+            try
+            {
+                var fork = Fork(source, storage, info, reservation);
+#if CANVAS_PERFORMANCE
+                CanvasPerformanceTrace.SurfaceAllocated("pyramid COW view", fork);
+#endif
+                return fork;
+            }
+            catch (Exception ex) when (MappingUnavailable(ex)) { reservation.Release(); }
+            catch { reservation.Release(); throw; }
+        }
+        var copy = AllocatePyramid(info);
+        try { Pixels.CloneInto(source, copy); }
+        catch { copy.Dispose(); throw; }
+#if CANVAS_PERFORMANCE
+        CanvasPerformanceTrace.SurfaceAllocated("pyramid full copy", copy);
+#endif
+        return copy;
     }
 
     private static unsafe void CopyTiles(SKBitmap source, SKBitmap copy, HashSet<int> tiles, int columns)

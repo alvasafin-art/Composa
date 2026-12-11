@@ -1,0 +1,488 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Threading;
+using Composa.ColorManagement;
+using Composa.Editing;
+using Composa.Model;
+using Composa.Rendering;
+using SkiaSharp;
+using Geometry = Composa.Model.Geometry;
+
+namespace Composa.App.Controls;
+
+public sealed partial class CanvasView
+{
+    private readonly record struct FrameView(double Zoom, Point Origin, Size Size, double Scaling, RgbProfile Profile, long WarpIdentity, bool WarpMoving);
+    private readonly record struct FrameGrid(float Scale, SKPoint Origin, int Width, int Height);
+    private sealed record FramePlan(FrameGrid Grid, RenderView Mapping, SKRect Source, SKRect Target,
+        SKMatrix View, FrameView ViewStamp, SKRectI Damage, SKImageInfo Info, SKRectI[] Regions, SKPointI? Scroll = null);
+    private sealed record PresentedFrame(long Order, long Version, long Epoch, FrameView View, long InputAt, long DrawnAt = 0);
+    private sealed class FrameWork(EditorSession snapshot, EditorSession source, Document document, FramePlan plan,
+        long version, long epoch, long inputAt, ViewportImage? baseline, CanvasFrameBuffers.Buffer target, SKRectI[] copy)
+    {
+        internal readonly EditorSession Snapshot = snapshot;
+        internal readonly WeakReference<EditorSession> Source = new(source);
+        internal readonly WeakReference<Document> Document = new(document);
+        internal readonly FramePlan Plan = plan;
+        internal readonly long Version = version, Epoch = epoch, InputAt = inputAt;
+        internal readonly CancellationTokenSource Cancellation = new();
+        internal readonly ViewportImage? Baseline = baseline;
+        internal readonly CanvasFrameBuffers.Buffer Target = target;
+        internal readonly SKRectI[] Copy = copy;
+    }
+    private sealed class FrameOutput(CanvasFrameBuffers.Buffer buffer, bool fullBands) : IDisposable
+    {
+        internal CanvasFrameBuffers.Buffer? Buffer = buffer;
+        internal readonly bool FullBands = fullBands;
+        public void Dispose() { Buffer?.Release(); Buffer = null; }
+    }
+
+    private CanvasFrameBuffers? frameBuffers;
+    private bool frameReaderRefreshQueued;
+    private readonly List<(long Version, SKRectI? Area)> frameDamage = [];
+    private readonly Queue<(long Version, long Epoch, FrameGrid Grid, SKRectI[] Regions)> frameChanges = new();
+    internal long FrameBufferBytes => frameBuffers?.Bytes ?? 0;
+    internal int FrameBufferCount => frameBuffers?.Count ?? 0;
+    internal long FrameCopiedPixels { get; private set; }
+    internal long FrameRenderedPixels { get; private set; }
+    internal long CachedLocalFrames { get; private set; }
+
+    private void NoteFrameDamage(SKRectI? area)
+    {
+        frameDamage.Add((frameVersion, area));
+        if (frameDamage.Count > 64)
+        { frameDamage.Clear(); frameDamage.Add((frameVersion, null)); viewStale = true; }
+    }
+
+    private SKRectI[] FrameRegions(SKRectI damage, SKRectI whole, bool full)
+    {
+        if (damage.IsEmpty) return [];
+        if (full || frameDamage.Count == 0 || frameDamage.Any(d => d.Area == null)) return [damage];
+        return CanvasFrameDamage.Merge(frameDamage.Select(d => Geometry.Intersect(d.Area!.Value, whole)));
+    }
+
+    private void AcknowledgeFrame(FramePlan plan, long version)
+    {
+        var changedGrid = publishedFrame?.Grid != plan.Grid;
+        if (publishedFrameVersion != version || changedGrid)
+        {
+            frameChanges.Enqueue((version, frameEpoch, plan.Grid, plan.Regions));
+            while (frameChanges.Count > 64) frameChanges.Dequeue();
+        }
+        frameDamage.RemoveAll(d => d.Version <= version);
+        viewStale = changedGrid && version != frameVersion || frameDamage.Any(d => d.Area == null);
+        viewDirty = frameDamage.Where(d => d.Area != null).Select(d => d.Area!.Value).Aggregate(SKRectI.Empty, Geometry.Union);
+        if (version == frameVersion) { viewStale = false; viewDirty = SKRectI.Empty; pendingVisibility = null; }
+    }
+
+    private CanvasFrameBuffers.Buffer? RentFrameBuffer(FramePlan plan)
+    {
+        if (frameBuffers == null)
+        {
+            var owner = new WeakReference<CanvasView>(this);
+            var dispatcher = this.Dispatcher;
+            frameBuffers = new(() => dispatcher.Post(() =>
+            { if (owner.TryGetTarget(out var canvas)) canvas.RequestFramePreparation(); }, DispatcherPriority.Render));
+        }
+        return frameBuffers.Rent(plan.Info, plan.ViewStamp.Profile);
+    }
+
+    private void RefreshFrameReaders()
+    {
+        if (frameReaderRefreshQueued) return;
+        frameReaderRefreshQueued = true;
+        // Avalonia can retain a recorded native image until the next presentation.
+        // Retire that scene without allocating a fourth buffer or composing on UI.
+        // Post separately: this path can also be reached from Render itself.
+        this.Dispatcher.Post(() =>
+        {
+            frameReaderRefreshQueued = false;
+            if (!frameDetached && session != null && frameWork == null && FramePending) InvalidateVisual();
+        }, DispatcherPriority.Render);
+    }
+
+    private SKRectI[] FrameRepairs(CanvasFrameBuffers.Buffer target, FramePlan plan)
+    {
+        var whole = new SKRectI(0, 0, plan.Grid.Width, plan.Grid.Height);
+        if (plan.Regions is [var only] && only == whole) return [];
+        var changes = frameChanges.ToArray();
+        var known = target.Epoch == frameEpoch && Equals(target.Grid, plan.Grid) &&
+            changes.Where(c => c.Version > target.Version).All(c => c.Grid == plan.Grid && c.Epoch == frameEpoch) &&
+            (target.Version == publishedFrameVersion || changes.Any(c => c.Version == target.Version && c.Grid == plan.Grid && c.Epoch == frameEpoch));
+        var repairs = known ? CanvasFrameDamage.Merge(changes.Where(c => c.Version > target.Version).SelectMany(c => c.Regions)) : [whole];
+        return CanvasFrameDamage.Except(repairs, plan.Regions);
+    }
+
+    private FrameWork? frameWork;
+    private FramePlan? publishedFrame;
+    private WeakReference<Document>? frameDocument;
+    private long frameVersion, publishedFrameVersion = -1, frameEpoch;
+    private long frameInputAt = Stopwatch.GetTimestamp();
+    private long publishedFrameInputAt;
+    private bool frameDetached;
+    private bool framePreparationQueued;
+    private long frameDrawOrder;
+    private PresentedFrame? presentedFrame;
+    private (long Version, FrameView View)? failedFrame;
+    private FrameView? observedFrameView;
+    private bool frameViewDeferred;
+    internal Exception? FrameError { get; private set; }
+    internal Action? BeforeFrameRender { get; set; }
+    internal Action<long, SKBitmap, SKSizeI>? FramePresentedForDiagnostics { get; set; }
+    internal long PublishedFrameVersion => publishedFrameVersion;
+    internal long DisplayedFrameVersion => Volatile.Read(ref presentedFrame)?.Version ?? -1;
+    internal long RequestedFrameVersion => frameVersion;
+    internal bool FrameWorkPending => frameWork != null || framePreparationQueued;
+    internal double PublishedFrameAgeMs { get; private set; }
+    internal double DisplayedFrameAgeMs => Volatile.Read(ref presentedFrame) is { DrawnAt: > 0 } frame
+        ? Stopwatch.GetElapsedTime(frame.InputAt).TotalMilliseconds : 0;
+    private bool CurrentStrokePresented => strokePreviewDisplayed && session?.IsStroking == true &&
+        Volatile.Read(ref presentedStroke) is { } stroke && stroke.Generation == strokePreviewGeneration &&
+        stroke.Frame.Version == frameVersion && stroke.Frame.Epoch == frameEpoch && stroke.Frame.View == CurrentFrameView &&
+        pendingStrokePreview.IsEmpty && !strokePreviewScheduled;
+    internal bool FramePending => !frameDetached && session != null && !CurrentStrokePresented && failedFrame != (frameVersion, CurrentFrameView) &&
+        (viewStale || !viewDirty.IsEmpty || pendingVisibility != null ||
+         publishedFrameVersion != frameVersion || publishedFrame?.ViewStamp != CurrentFrameView ||
+         Volatile.Read(ref presentedFrame) is not { } presented || presented.Version != publishedFrameVersion ||
+         presented.Epoch != frameEpoch || presented.View != CurrentFrameView);
+    private FrameView CurrentFrameView => new(zoom, origin, Bounds.Size, Scaling, displayProfile,
+        session?.CanvasWarpIdentity ?? 0, session?.WarpEdit != null && drag == Drag.WarpNode);
+
+    private void NoteFrameViewChange()
+    {
+        var current = CurrentFrameView;
+        if (observedFrameView == current) return;
+        if (observedFrameView is { } previous && (previous.WarpIdentity != current.WarpIdentity || previous.WarpMoving != current.WarpMoving)) frameEpoch++;
+        observedFrameView = current;
+        frameInputAt = Stopwatch.GetTimestamp();
+        frameWork?.Cancellation.Cancel();
+    }
+
+    private void RequestFramePreparation()
+    {
+        if (framePreparationQueued || frameDetached || session?.CanCaptureCanvasFrame != true) return;
+        framePreparationQueued = true;
+        // Start composition between input and the compositor's next frame, instead of
+        // waiting for Render to submit work and necessarily missing that frame's deadline.
+        this.Dispatcher.Post(PrepareRequestedFrame, DispatcherPriority.Render);
+    }
+
+    private void PrepareRequestedFrame()
+    {
+        framePreparationQueued = false;
+        if (frameDetached || session?.CanCaptureCanvasFrame != true || Bounds.Width <= 0 || Bounds.Height <= 0 ||
+            cameraGestureImage != null || lightGestureImage != null || mockupGestureImage != null || modelGestureImage != null ||
+            IsNavigating && acceleratedViewportVisible) return;
+        if (fitPending && FitCore()) ViewChanged?.Invoke();
+        var units = (float)UnitsPerPixel;
+        var at = DisplayOrigin;
+        var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)at.X, (float)at.Y));
+        var previousVersion = publishedFrameVersion;
+        var previousView = publishedFrame?.ViewStamp;
+        UpdateViewCache(view, Bounds.Size, asynchronousOnly: true);
+        if (frameWork == null && (previousVersion != publishedFrameVersion || previousView != publishedFrame?.ViewStamp))
+            InvalidateVisual(); // No-damage acknowledgement still updates the compositor receipt.
+        if (frameViewDeferred && frameWork == null) InvalidateVisual(); // Native synchronous copy, or a covered cache.
+        frameViewDeferred = false;
+    }
+
+    private void InvalidateCanvasPixels()
+    {
+        if (publishedFrame is { } shown && shown.ViewStamp == CurrentFrameView &&
+            UseAsyncFrame(shown.Mapping, new SKRectI(0, 0, shown.Grid.Width, shown.Grid.Height)))
+        {
+            // The last coherent pixels are already on screen. Repainting them before
+            // the worker publishes would add an unnecessary UI/compositor pass per edit.
+            RequestFramePreparation();
+            InvalidateBrushCursor();
+            return;
+        }
+        InvalidateCanvas();
+    }
+
+    private void ResetFrameScheduler(bool detach = false)
+    {
+        frameEpoch++;
+        frameVersion++;
+        frameInputAt = Stopwatch.GetTimestamp();
+        frameWork?.Cancellation.Cancel();
+        frameDocument = !detach && session != null ? new(session.Document) : null;
+        publishedFrame = null;
+        publishedFrameVersion = -1;
+        failedFrame = null;
+        FrameError = null;
+        frameDetached = detach;
+        // Published pixels have a ref-counted presentation owner; an in-flight copy
+        // retains that owner separately from the UI and compositor operations.
+        ReleaseViewportImage();
+        viewCache = null;
+        viewKey = default;
+        viewStale = true;
+        frameDamage.Clear(); frameChanges.Clear();
+        frameBuffers?.Dispose(); frameBuffers = null;
+        frameViewDeferred = false;
+    }
+
+    private void FrameDocumentChanged()
+    {
+        frameVersion++;
+        frameInputAt = Stopwatch.GetTimestamp();
+        failedFrame = null;
+        FrameError = null;
+        if (frameDocument == null || !frameDocument.TryGetTarget(out var previous) || !ReferenceEquals(previous, session?.Document))
+        {
+            // Undo/Redo replaces Document. A completed prefix from its previous
+            // timeline must never appear after that barrier.
+            frameEpoch++;
+            frameWork?.Cancellation.Cancel();
+            frameDocument = session != null ? new(session.Document) : null;
+            frameDamage.Clear();
+        }
+    }
+
+    private bool UseAsyncFrame(RenderView mapping, SKRectI whole)
+    {
+        if (session?.CanCaptureCanvasFrame != true || frameDetached) return false;
+        // Native, plain RGB8 copies have no composition work. Keep their sub-ms
+        // input path; larger stacks, RGB16, reduced views and effects use the worker.
+        return !(mapping == RenderView.Identity && session.CanRetainVisibilityBands(mapping) && (long)whole.Width * whole.Height <= 1_000_000 &&
+            session.Document is { Depth: ColorDepth.Eight, Layers.Count: 1, SceneCamera: null } document &&
+            document.Profile.Equals(displayProfile) && document.Layers[0] is
+            { Kind: LayerKind.Raster, Visible: true, Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal,
+                Effects: null, Mask: null, VectorMask: null, FilterSource: null, Warp: null, Clipped: false,
+                Shape: null, Text: null, SmartObject: null } layer && layer.BlendIf.IsIdentity && !layer.HasSmartFilterMask &&
+            layer.Pixels is { ColorType: SKColorType.Rgba8888 } raster && Pixels.ProfileOf(raster).Equals(displayProfile) && layer.Matrix == SKMatrix.Identity);
+    }
+
+    private (SKBitmap? Cache, SKRect Source, SKRect Target) QueueCanvasFrame(FramePlan plan)
+    {
+        if (frameWork is { } running)
+        {
+            if (running.Epoch != frameEpoch || running.Plan.ViewStamp != plan.ViewStamp)
+                running.Cancellation.Cancel();
+        }
+        else if (failedFrame != (frameVersion, plan.ViewStamp) && RentFrameBuffer(plan) is { } target)
+        {
+            EditorSession? snapshot;
+            try { snapshot = session?.CaptureCanvasFrame(); }
+            catch { target.Release(); throw; }
+            if (snapshot == null) { target.Release(); return CachedFramePresentation(plan.View); }
+            FrameError = null;
+            failedFrame = null;
+            var copy = plan.Scroll is { } shift ? new[] { Geometry.Intersect(new SKRectI(0, 0, plan.Grid.Width, plan.Grid.Height),
+                SKRectI.Create(-shift.X, -shift.Y, viewKey.Width, viewKey.Height)) } : FrameRepairs(target, plan);
+            var baseline = copy.Length != 0 && viewCache != null
+                ? viewportImage ??= new ViewportImage(viewCache) : null;
+            baseline?.Retain();
+            FrameCopiedPixels += copy.Sum(r => (long)r.Width * r.Height);
+            FrameRenderedPixels += plan.Regions.Sum(r => (long)r.Width * r.Height);
+            target.Version = -1; target.Epoch = -1; target.Grid = null;
+            var work = new FrameWork(snapshot, session!, session!.Document, plan, frameVersion, frameEpoch, frameInputAt, baseline, target, copy);
+            frameWork = work;
+            var gate = BeforeFrameRender;
+            var owner = new WeakReference<CanvasView>(this);
+            _ = CompleteCanvasFrame(owner, this.Dispatcher, work, Task.Run(() => RenderCanvasFrame(work, gate)));
+        }
+        else if (failedFrame != (frameVersion, plan.ViewStamp)) RefreshFrameReaders();
+        return CachedFramePresentation(plan.View);
+    }
+
+    private static FrameOutput RenderCanvasFrame(FrameWork work, Action? before)
+    {
+        var completed = false;
+        try
+        {
+            before?.Invoke();
+            work.Cancellation.Token.ThrowIfCancellationRequested();
+            var target = work.Target.Pixels;
+            if (work.Baseline != null)
+            {
+                foreach (var rectangle in work.Copy)
+                    CopyFrameRows(work.Baseline.Pixels, target, rectangle, work.Plan.Scroll.GetValueOrDefault());
+            }
+            var whole = new SKRectI(0, 0, work.Plan.Grid.Width, work.Plan.Grid.Height);
+            var full = work.Plan.Regions is [var only] && only == whole;
+            var bands = true;
+            foreach (var rectangle in work.Plan.Regions)
+            {
+                work.Cancellation.Token.ThrowIfCancellationRequested();
+                bands &= full ? work.Snapshot.RenderViewportFrame(target, rectangle, work.Plan.Mapping,
+                    interactiveWarp: work.Plan.ViewStamp.WarpMoving, cancellation: work.Cancellation.Token) :
+                    work.Snapshot.RenderViewportRegion(target, rectangle, work.Plan.Mapping, whole, work.Cancellation.Token);
+            }
+            work.Cancellation.Token.ThrowIfCancellationRequested();
+            Pixels.Invalidate(target);
+            var result = new FrameOutput(work.Target, bands && full);
+            completed = true;
+            return result;
+        }
+        finally { if (!completed) work.Target.Release(); work.Baseline?.Release(); }
+    }
+
+    private static void CopyFrameRows(SKBitmap source, SKBitmap target, SKRectI rectangle, SKPointI shift)
+    {
+        var from = source.GetPixelSpan(); var to = target.GetPixelSpan();
+        for (var y = rectangle.Top; y < rectangle.Bottom; y++)
+            from.Slice((y + shift.Y) * source.RowBytes + (rectangle.Left + shift.X) * 4, rectangle.Width * 4)
+                .CopyTo(to.Slice(y * target.RowBytes + rectangle.Left * 4, rectangle.Width * 4));
+    }
+
+    private FramePlan PlanCanvasPan(FramePlan plan)
+    {
+        if (viewCache == null || viewStale || !viewDirty.IsEmpty || pendingVisibility != null || publishedFrameVersion != frameVersion ||
+            session?.CanReuseCanvasPan != true || plan.Grid.Scale != 1 || viewKey.Scale != 1 || plan.Mapping.OutputOffset != null) return plan;
+        var dx = plan.Grid.Origin.X - viewKey.Origin.X; var dy = plan.Grid.Origin.Y - viewKey.Origin.Y;
+        if (dx != MathF.Round(dx) || dy != MathF.Round(dy)) return plan;
+        var shift = new SKPointI((int)dx, (int)dy);
+        var whole = new SKRectI(0, 0, plan.Grid.Width, plan.Grid.Height);
+        var kept = Geometry.Intersect(whole, SKRectI.Create(-shift.X, -shift.Y, viewKey.Width, viewKey.Height));
+        if (kept.IsEmpty || (long)kept.Width * kept.Height * 2 < (long)whole.Width * whole.Height) return plan;
+        return plan with { Scroll = shift, Regions = CanvasFrameDamage.Except([whole], [kept]) };
+    }
+
+    private bool CanRenderSmallFrame(FramePlan plan)
+    {
+        var pixels = plan.Regions.Sum(r => (long)r.Width * r.Height);
+        return session?.Transform != null && failedFrame != (frameVersion, plan.ViewStamp) && !viewStale && pendingVisibility == null && publishedFrame?.ViewStamp == plan.ViewStamp &&
+            plan.Grid.Scale == 1 && plan.Mapping.OutputOffset == null && plan.Grid.Origin.X == MathF.Round(plan.Grid.Origin.X) &&
+            plan.Grid.Origin.Y == MathF.Round(plan.Grid.Origin.Y) && pixels is > 0 and <= 16_384 &&
+            pixels * 16 <= (long)plan.Grid.Width * plan.Grid.Height && (long)plan.Info.Width * plan.Info.Height * 4 <= 8 * 1024 * 1024;
+    }
+
+    private (SKBitmap? Cache, SKRect Source, SKRect Target) RenderSmallFrame(FramePlan plan, DocumentRenderer.CachedCanvasFrame snapshot)
+    {
+        if (frameWork is { Cancellation.IsCancellationRequested: false } running) { frameEpoch++; running.Cancellation.Cancel(); }
+        if (RentFrameBuffer(plan) is not { } buffer) { RefreshFrameReaders(); return CachedFramePresentation(plan.View); }
+        var adopted = false;
+        try
+        {
+#if CANVAS_PERFORMANCE
+            var started = Stopwatch.GetTimestamp();
+#endif
+            var copy = FrameRepairs(buffer, plan);
+            buffer.Version = -1; buffer.Epoch = -1; buffer.Grid = null;
+            var target = buffer.Pixels;
+            if (viewCache != null) foreach (var rectangle in copy) CopyFrameRows(viewCache, target, rectangle, SKPointI.Empty);
+            FrameCopiedPixels += copy.Sum(r => (long)r.Width * r.Height);
+            var whole = new SKRectI(0, 0, plan.Grid.Width, plan.Grid.Height);
+            foreach (var region in plan.Regions) snapshot.Render(target, region, plan.Mapping, whole);
+            Pixels.Invalidate(target);
+            FrameRenderedPixels += plan.Regions.Sum(r => (long)r.Width * r.Height);
+            PublishCanvasFrame(buffer, plan, frameVersion, frameInputAt, fullBands: false);
+            adopted = true; CachedLocalFrames++;
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("cached local canvas frame", started);
+#endif
+            return (viewCache, plan.Source, plan.Target);
+        }
+        catch (Exception error)
+        {
+            FrameError = error; failedFrame = (frameVersion, plan.ViewStamp);
+            Problem?.Invoke("Couldn't prepare the canvas: " + error.Message);
+            return CachedFramePresentation(plan.View);
+        }
+        finally { if (!adopted) buffer.Release(); }
+    }
+
+    private void PublishCanvasFrame(CanvasFrameBuffers.Buffer buffer, FramePlan plan, long version, long inputAt, bool fullBands)
+    {
+        AcknowledgeFrame(plan, version);
+        ReleaseViewportImage();
+        viewCache = buffer.Pixels;
+        buffer.Version = version; buffer.Epoch = frameEpoch; buffer.Grid = plan.Grid;
+        viewportImage = new ViewportImage(buffer.Pixels, released: buffer.Release);
+        publishedFrame = plan; publishedFrameVersion = version; publishedFrameInputAt = inputAt;
+        PublishedFrameAgeMs = Stopwatch.GetElapsedTime(inputAt).TotalMilliseconds;
+        var grid = plan.Grid;
+        viewKey = (grid.Scale, grid.Origin, grid.Width, grid.Height);
+        reducedCacheOffset = plan.Mapping.OutputOffset is { } offset ? new Point(-offset.X, -offset.Y) : null;
+        viewHasFullBands = fullBands;
+    }
+
+    private static async Task CompleteCanvasFrame(WeakReference<CanvasView> owner, Dispatcher dispatcher, FrameWork work, Task<FrameOutput> rendering)
+    {
+        FrameOutput? output = null;
+        Exception? error = null;
+        try { output = await rendering.ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+        catch (Exception exception) { error = exception; }
+        if (!owner.TryGetTarget(out var canvas))
+        { output?.Dispose(); work.Cancellation.Dispose(); return; }
+        // The application can have torn down its global dispatcher while this worker
+        // was finishing. Never initialize another global UIThread from this thread.
+        dispatcher.Post(() => canvas.FinishCanvasFrame(work, output, error), DispatcherPriority.Render);
+    }
+
+    private void FinishCanvasFrame(FrameWork work, FrameOutput? output, Exception? error)
+    {
+        if (ReferenceEquals(frameWork, work)) frameWork = null;
+        var compatible = !frameDetached && !work.Cancellation.IsCancellationRequested && work.Epoch == frameEpoch &&
+            work.Source.TryGetTarget(out var source) && ReferenceEquals(session, source) &&
+            work.Document.TryGetTarget(out var document) && ReferenceEquals(session?.Document, document) &&
+            session?.CanCaptureCanvasFrame == true && session.MatchesCanvasPresentation(work.Snapshot) && work.Plan.ViewStamp == CurrentFrameView &&
+            work.Version >= publishedFrameVersion;
+        try
+        {
+            if (compatible && output?.Buffer is { } buffer)
+            {
+                PublishCanvasFrame(buffer, work.Plan, work.Version, work.InputAt, output.FullBands);
+                output.Buffer = null;
+            }
+            else if (compatible && error != null)
+            {
+                FrameError = error;
+                failedFrame = (work.Version, work.Plan.ViewStamp);
+                Problem?.Invoke("Couldn't prepare the canvas: " + error.Message);
+            }
+        }
+        finally { output?.Dispose(); work.Cancellation.Dispose(); }
+        if (!frameDetached && session != null)
+        {
+            // Submit the latest pending state before painting this coherent prefix.
+            // Avoid another dispatcher/compositor round-trip between consecutive jobs.
+            PrepareRequestedFrame();
+            InvalidateVisual();
+        }
+    }
+
+    private (SKBitmap? Cache, SKRect Source, SKRect Target) CachedFramePresentation(SKMatrix view)
+    {
+        if (viewCache == null || publishedFrame is not { } shown || !shown.View.TryInvert(out var inverse))
+            return (null, default, default);
+        return (viewCache, shown.Source, view.MapRect(inverse.MapRect(shown.Target)));
+    }
+
+    private void PrepareSynchronousFrame(bool writing)
+    {
+        if (frameWork != null) { frameEpoch++; frameWork.Cancellation.Cancel(); }
+        if (writing && viewCache != null)
+        {
+            var writable = Pixels.Clone(viewCache);
+            ReleaseViewportImage();
+            viewCache = writable;
+        }
+    }
+
+    private void MarkSynchronousFrame(FramePlan plan, bool conservative = true)
+    {
+        // Specialized synchronous renderers can write complete bands around damage.
+        AcknowledgeFrame(conservative ? plan with { Regions = [new(0, 0, plan.Grid.Width, plan.Grid.Height)] } : plan, frameVersion);
+        publishedFrame = plan;
+        publishedFrameVersion = frameVersion;
+        publishedFrameInputAt = frameInputAt;
+        PublishedFrameAgeMs = Stopwatch.GetElapsedTime(frameInputAt).TotalMilliseconds;
+    }
+
+    private void RecordPresentedFrame(PresentedFrame frame)
+    {
+        frame = frame with { DrawnAt = Stopwatch.GetTimestamp() };
+        var previous = Volatile.Read(ref presentedFrame);
+        while (previous == null || previous.Order < frame.Order)
+        {
+            var observed = Interlocked.CompareExchange(ref presentedFrame, frame, previous);
+            if (ReferenceEquals(observed, previous))
+                return;
+            previous = observed;
+        }
+    }
+}

@@ -191,8 +191,7 @@ public class UiRegressionTests
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(end, RawInputModifiers.LeftMouseButton);
             window.MouseUp(end, MouseButton.Left);
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Screenshots.WaitForCanvas(window);
             using var frame = window.CaptureRenderedFrame()!;
             using var stream = new MemoryStream();
             frame.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
@@ -249,8 +248,7 @@ public class UiRegressionTests
 
         byte[] Frame()
         {
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Screenshots.WaitForCanvas(window);
             using var frame = window.CaptureRenderedFrame()!;
             using var buffer = frame.Lock();
             var bytes = new byte[buffer.RowBytes * buffer.Size.Height];
@@ -288,8 +286,7 @@ public class UiRegressionTests
         {
             byte[] Frame()
             {
-                Dispatcher.UIThread.RunJobs();
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Screenshots.WaitForCanvas(window);
                 using var frame = window.CaptureRenderedFrame()!;
                 using var buffer = frame.Lock();
                 var bytes = new byte[buffer.RowBytes * buffer.Size.Height];

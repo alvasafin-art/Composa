@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using Composa.Model;
 using SkiaSharp;
 using Composa.ColorManagement;
@@ -13,6 +14,12 @@ public static partial class Pixels
 
     /// <summary>The non-transparent source rectangle. Committed pixels are immutable, so scan only once per bitmap.</summary>
     public static SKRectI ContentBounds(SKBitmap bitmap) => extents.GetValue(bitmap, static image => new(ScanContent(image))).Bounds;
+
+    internal static (object Generation, SKRectI Bounds) ContentExtentOf(SKBitmap bitmap)
+    {
+        var extent = extents.GetValue(bitmap, static image => new(ScanContent(image)));
+        return (extent, extent.Bounds);
+    }
 
     private sealed record CoverageFlag(bool HasPixels);
     private static readonly ConditionalWeakTable<SKBitmap, CoverageFlag> coverageFlags = new();
@@ -232,6 +239,19 @@ public static partial class Pixels
         return Level(bitmap, ref level);
     }
 
+    internal static bool TryHoldPreparedLevel(SKBitmap bitmap, int level, out (SKImage Image, int Level) ready)
+    {
+        ready = default;
+        if (!Monitor.TryEnter(bitmap)) return false;
+        if (level == 0 || Pyramids.TryGetValue(bitmap, out var p) &&
+            (p.Images.Count > level || p.Bitmaps[^1].Width <= 64 || p.Bitmaps[^1].Height <= 64))
+        {
+            try { var image = Level(bitmap, ref level); ready = (image, level); return true; }
+            catch { Monitor.Exit(bitmap); throw; }
+        }
+        Monitor.Exit(bitmap); return false;
+    }
+
     /// <summary>The image for a reduction level (0 is full size), clamped to the smallest level worth having.</summary>
     internal static SKImage Level(SKBitmap bitmap, ref int level)
     {
@@ -253,7 +273,7 @@ public static partial class Pixels
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
                 var patched = TryPatchLevel(bitmap, previous, pyramid.Bitmaps.Count);
-                var half = patched ?? Halve(previous);
+                var half = patched ?? Halve(previous, pyramidStorage: true);
                 pyramid.Bitmaps.Add(half);
                 pyramid.Images.Add(SKImage.FromPixels(half.PeekPixels()));
 #if CANVAS_PERFORMANCE
@@ -281,9 +301,17 @@ public static partial class Pixels
             var clipped = Geometry.Intersect(area, cached.Info.Rect);
             if ((long)clipped.Width * clipped.Height * 2 > (long)cached.Width * cached.Height) return null;
             area = clipped;
-            half = Clone(cached);
+            half = LayerPixelStorage.CanUsePyramidStorage(cached.Info) ? LayerPixelStorage.CopyForPyramid(cached) : Clone(cached);
         }
-        if (!area.IsEmpty) HalveInto(previous, half, area);
+        try
+        {
+            if (!area.IsEmpty)
+            {
+                HalveInto(previous, half, area);
+                LayerPixelStorage.Changed(half, area);
+            }
+        }
+        catch { half.Dispose(); throw; }
         return half;
     }
 
@@ -326,7 +354,7 @@ public static partial class Pixels
     }
 
     /// <summary>Builds the pyramids a reduced render will read, once, before the render fans out over threads.</summary>
-    internal static void PrepareLevels(IReadOnlyList<Layer> layers, float scale)
+    internal static void PrepareLevels(IReadOnlyList<Layer> layers, float scale, Func<Layer, bool>? skip = null)
     {
         if (scale >= 0.5f) return;
         Visit(layers);
@@ -348,8 +376,11 @@ public static partial class Pixels
                 }
                 if (layerScale >= .5) continue;
                 var level = (int)Math.Floor(Math.Log2(1 / layerScale));
-                Prepare(layer.Pixels, level);
-                Prepare(layer.Mask, level);
+                var pixelsNeeded = NeedsPreparation(layer.Pixels, level);
+                var maskNeeded = NeedsPreparation(layer.Mask, level);
+                if (!pixelsNeeded && !maskNeeded || skip?.Invoke(layer) == true) continue;
+                if (pixelsNeeded) Prepare(layer.Pixels, level);
+                if (maskNeeded) Prepare(layer.Mask, level);
             }
         }
 
@@ -357,15 +388,28 @@ public static partial class Pixels
         {
             if (level > 0 && bitmap != null && !IsLive(bitmap)) Level(bitmap, ref level);
         }
+
+        static bool NeedsPreparation(SKBitmap? bitmap, int level)
+        {
+            if (level <= 0 || bitmap == null || IsLive(bitmap)) return false;
+            lock (bitmap)
+            {
+                if (!Pyramids.TryGetValue(bitmap, out var pyramid)) return true;
+                var last = pyramid.Bitmaps[^1];
+                return pyramid.Images.Count <= level && last.Width > 64 && last.Height > 64;
+            }
+        }
     }
 
     /// <summary>A half-size copy averaging each 2×2 block. Premultiplied pixels average correctly as they are.</summary>
-    internal static unsafe SKBitmap Halve(SKBitmap source)
+    internal static unsafe SKBitmap Halve(SKBitmap source, bool pyramidStorage = false)
     {
         var info = source.Info;
         int width = Math.Max(1, info.Width / 2), height = Math.Max(1, info.Height / 2);
-        var half = new SKBitmap(info.WithSize(width, height));
-        HalveInto(source, half, new(0, 0, width, height));
+        var reduced = info.WithSize(width, height);
+        var half = pyramidStorage ? LayerPixelStorage.AllocatePyramid(reduced) : new SKBitmap(reduced);
+        try { HalveInto(source, half, new(0, 0, width, height)); }
+        catch { half.Dispose(); throw; }
         return half;
     }
 
@@ -380,6 +424,11 @@ public static partial class Pixels
         }
         if (info.ColorType == SKColorType.RgbaF32)
         {
+            if (Vector128.IsHardwareAccelerated && info.Width > 1 && info.Height > 1)
+            {
+                RunRows(y => HalveFloatRow(source.GetPixels(), source.RowBytes, half.GetPixels(), half.RowBytes, area, y));
+                return;
+            }
             var input = new PixelBuffer(source); var output = new PixelBuffer(half);
             int highLastX = info.Width - 1, highLastY = info.Height - 1;
             RunRows(y =>
@@ -430,5 +479,26 @@ public static partial class Pixels
         var even = ((a & lanes) + (b & lanes) + (c & lanes) + (d & lanes) + round) >> 2;
         var odd = (((a >> 8) & lanes) + ((b >> 8) & lanes) + ((c >> 8) & lanes) + ((d >> 8) & lanes) + round) >> 2;
         return (even & lanes) | ((odd & lanes) << 8);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static unsafe void HalveFloatRow(nint source, int sourceStride, nint destination, int destinationStride, SKRectI area, int y)
+    {
+        var top = (float*)((byte*)source + (long)y * 2 * sourceStride) + area.Left * 8;
+        var bottom = (float*)((byte*)source + ((long)y * 2 + 1) * sourceStride) + area.Left * 8;
+        var output = (float*)((byte*)destination + (long)y * destinationStride) + area.Left * 4;
+        var quarter = Vector128.Create(.25f);
+        for (var x = area.Left; x < area.Right; x++, top += 8, bottom += 8, output += 4)
+        {
+            // Keep the original left-associative sum and clamp semantics, including
+            // NaNs and signed zero. Min/Max intrinsics have different NaN behavior.
+            var value = ((Vector128.Load(top) + Vector128.Load(top + 4)) + Vector128.Load(bottom)) + Vector128.Load(bottom + 4);
+            value *= quarter;
+            var alpha = Math.Clamp(value.GetElement(3), 0, 1);
+            var upper = Vector128.Create(alpha, alpha, alpha, 1f);
+            value = Vector128.ConditionalSelect(Vector128.LessThan(value, Vector128<float>.Zero), Vector128<float>.Zero, value);
+            value = Vector128.ConditionalSelect(Vector128.GreaterThan(value, upper), upper, value);
+            value.Store(output);
+        }
     }
 }

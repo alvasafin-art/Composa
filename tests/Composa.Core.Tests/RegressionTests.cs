@@ -99,6 +99,8 @@ public class RegressionTests
 
     [Theory]
     [InlineData(ColorDepth.Eight, false)]
+    [InlineData(ColorDepth.Eight, true)]
+    [InlineData(ColorDepth.Sixteen, false)]
     [InlineData(ColorDepth.Sixteen, true)]
     public void Moving_pixels_through_multiple_positions_matches_directly_moving_to_the_destination(ColorDepth depth, bool duplicate)
     {
@@ -113,6 +115,7 @@ public class RegressionTests
         var swept = Start();
         var direct = Start();
         swept.MovePixelsBy(-20, 3);
+        swept.MovePixelsBy(-200, -200);
         swept.MovePixelsBy(4, 19);
         swept.MovePixelsBy(0, 0);
         swept.MovePixelsBy(80, -8);
@@ -124,6 +127,34 @@ public class RegressionTests
         swept.Undo();
         swept.Redo();
         Assert.True(swept.ActiveLayer!.Pixels!.GetPixelSpan().SequenceEqual(direct.ActiveLayer!.Pixels!.GetPixelSpan()));
+        Assert.True(swept.Selection!.GetPixelSpan().SequenceEqual(direct.Selection!.GetPixelSpan()));
+        Assert.True(swept.Composite().GetPixelSpan().SequenceEqual(direct.Composite().GetPixelSpan()));
+    }
+
+    [Theory]
+    [InlineData(ColorDepth.Eight, false)]
+    [InlineData(ColorDepth.Eight, true)]
+    [InlineData(ColorDepth.Sixteen, false)]
+    [InlineData(ColorDepth.Sixteen, true)]
+    public void Cancelling_a_pixel_move_across_canvas_edges_restores_full_pixels_and_mask(ColorDepth depth, bool duplicate)
+    {
+        var session = EditorSession.NewCanvas(101, 79, new SKColor(194, 81, 160, 181), depth);
+        session.Feather = 3;
+        session.SelectRect(new(8, 9, 36, 48));
+        var pixels = session.ActiveLayer!.Pixels!.Bytes;
+        var selection = session.Selection!.Bytes;
+        var frame = session.Composite().Bytes;
+        var history = session.History.Count;
+        Assert.True(session.BeginMovePixels(duplicate));
+        session.MovePixelsBy(-20, 3);
+        session.MovePixelsBy(200, -200);
+        session.MovePixelsBy(0, 0);
+        session.MovePixelsBy(80, -8);
+        session.EndMovePixels(keep: false);
+        Assert.Equal(pixels, session.ActiveLayer!.Pixels!.Bytes);
+        Assert.Equal(selection, session.Selection!.Bytes);
+        Assert.Equal(frame, session.Composite().Bytes);
+        Assert.Equal(history, session.History.Count);
     }
 
     [Fact]

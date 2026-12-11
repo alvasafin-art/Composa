@@ -409,8 +409,23 @@ public sealed partial class MainWindow
             }
         }
         toolOptionsHost.Child = wrap;
+#if CANVAS_PERFORMANCE
+        var propertiesStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         BuildObjectProperties();
-        if (updateLayout) UpdateLayout();
+#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Options properties build", propertiesStarted);
+#endif
+        if (updateLayout)
+        {
+#if CANVAS_PERFORMANCE
+            var layoutStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+            UpdateLayout();
+#if CANVAS_PERFORMANCE
+            Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Options forced layout", layoutStarted);
+#endif
+        }
     }
 
     /// <summary>The selected live shape's properties, alongside the tool's controls.</summary>

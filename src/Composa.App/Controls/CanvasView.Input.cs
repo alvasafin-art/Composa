@@ -1300,6 +1300,13 @@ public sealed partial class CanvasView
     private void UpdateMoveHover(Point position, KeyModifiers modifiers)
     {
         if (session == null) return;
+        // Warp owns pointer picking and draws its own overlay. Picking a Move
+        // target here would synchronously rasterize the material on release.
+        if (session.WarpEdit != null)
+        {
+            if (moveHover != null) { moveHover = null; InvalidateCanvas(); }
+            return;
+        }
         var frame = ShowTransformControls && CurrentFrame() is { } current
             ? HitFrame(current, position, allowRotate: true) : TransformHandle.None;
         bool direct = modifiers.HasFlag(KeyModifiers.Control), extend = modifiers.HasFlag(KeyModifiers.Shift);
@@ -1417,6 +1424,8 @@ public sealed partial class CanvasView
         UpdateCursor();
     }
 
+    internal bool SelectingMoveTarget { get; private set; }
+
     private void BeginMove(bool control, int clicks, TransformHandle moveHandle)
     {
         if (session == null) return;
@@ -1439,11 +1448,17 @@ public sealed partial class CanvasView
             }
             if (hit != null && (AutoSelect || control || clicks >= 2))
             {
-                if (!session.Document.SelectedLayerIds.Contains(hit.Id) || extend)
-                    session.SelectLayer(hit.Id, extend: extend);
-                else if (!control && clicks == 1 && !dragModifiers.HasFlag(KeyModifiers.Alt) && session.AlignableObjectCount > 1)
-                    pendingAlignmentAnchor = hit.Id;
-                else if (hit.Id == session.Document.ActiveLayerId) session.RevealActiveLayer();
+                var previous = SelectingMoveTarget;
+                SelectingMoveTarget = session.Tool == Tool.Move && clicks == 1 && !control && !extend && !dragModifiers.HasFlag(KeyModifiers.Alt);
+                try
+                {
+                    if (!session.Document.SelectedLayerIds.Contains(hit.Id) || extend)
+                        session.SelectLayer(hit.Id, extend: extend);
+                    else if (!control && clicks == 1 && !dragModifiers.HasFlag(KeyModifiers.Alt) && session.AlignableObjectCount > 1)
+                        pendingAlignmentAnchor = hit.Id;
+                    else if (hit.Id == session.Document.ActiveLayerId) session.RevealActiveLayer();
+                }
+                finally { SelectingMoveTarget = previous; }
             }
             if (control && dragModifiers == KeyModifiers.Control && BeginLayoutReorder()) return;
             handle = TransformHandle.Move;

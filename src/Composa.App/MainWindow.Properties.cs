@@ -13,6 +13,16 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    // A local function inside BuildObjectProperties shares its compiler-generated closure
+    // with callbacks that capture Layer. Detached Avalonia controls can retain that closure.
+    // Give the resolver its own scope and borrow the session while its tab is live.
+    private Func<Layer?> InspectorLayerTarget(EditorSession target, Guid layerId)
+    {
+        var owner = new WeakReference<EditorSession>(target);
+        return () => owner.TryGetTarget(out var liveSession) && session == liveSession &&
+            liveSession.ActiveLayer is { } live && live.Id == layerId ? live : null;
+    }
+
     private void SetPropertiesHeading(string title, Control? actions = null)
     {
         var section = dock.Section("Properties");
@@ -209,32 +219,10 @@ public sealed partial class MainWindow
         var layerId = layer.Id;
         // Avalonia can retain detached controls. Resolve their target on demand so an
         // old inspector cannot keep a closed layer's bitmap alive.
-        Layer? CurrentLayer() => session == s && s.ActiveLayer is { } live && live.Id == layerId ? live : null;
+        var CurrentLayer = InspectorLayerTarget(s, layerId);
         if (s.Tool == Tool.Brush && layer is { IsLive: false, Pixels: not null })
         {
-            var color = new WorkingColorPicker(s.Foreground, s.Document.Profile, DisplayProfile, compact: true,
-                colorMode: s.Document.ColorMode, showSampleHint: false, showOriginal: false);
-            var foreground = Ui.Column(8, Ui.Label(Locale.T("Foreground Color"), weight: Avalonia.Media.FontWeight.SemiBold), color);
-            var section = dock.Section("Properties");
-            var paletteExpanded = false;
-            void Sync()
-            {
-                foreground.IsVisible = CurrentLayer() != null && s.CanEditPixels && !s.IsEditingMask && !s.IsEditingComponent;
-                if (foreground.IsVisible) color.ShowColor(s.Foreground);
-                var height = foreground.IsVisible ? (paletteExpanded ? 460 : 252) + (s.Document.ColorMode == CanvasColorMode.CMYK ? 29 : 0) : 0;
-                dock.SetExtraHeight(section, Math.Max(0, height - section.State.Height));
-            }
-            color.PaletteExpandedChanged += expanded => { paletteExpanded = expanded; Sync(); };
-            color.Changed += value =>
-            {
-                if (CurrentLayer() == null || !foreground.IsVisible) return;
-                s.Foreground = value;
-                UpdateColors();
-            };
-            body.Children.Add(foreground);
-            syncBrushColor = Sync;
-            refreshOptions += Sync;
-            Sync();
+            BuildBrushColorProperties(body, s, CurrentLayer);
         }
         if (s.IsEditingMask)
         {
@@ -261,6 +249,35 @@ public sealed partial class MainWindow
         }
         if (optionsLayoutInspector == LayoutInspector.Child) AddChildLayoutProperties(body, s, CurrentLayer);
         refreshOptions?.Invoke();
+    }
+
+    private void BuildBrushColorProperties(StackPanel body, EditorSession source, Func<Layer?> CurrentLayer)
+    {
+        var owner = new WeakReference<EditorSession>(source);
+        var color = new WorkingColorPicker(source.Foreground, source.Document.Profile, DisplayProfile, compact: true,
+            colorMode: source.Document.ColorMode, showSampleHint: false, showOriginal: false);
+        var foreground = Ui.Column(8, Ui.Label(Locale.T("Foreground Color"), weight: Avalonia.Media.FontWeight.SemiBold), color);
+        var section = dock.Section("Properties");
+        var paletteExpanded = false;
+        void Sync()
+        {
+            if (!owner.TryGetTarget(out var s)) return;
+            foreground.IsVisible = CurrentLayer() != null && s.CanEditPixels && !s.IsEditingMask && !s.IsEditingComponent;
+            if (foreground.IsVisible) color.ShowColor(s.Foreground);
+            var height = foreground.IsVisible ? (paletteExpanded ? 460 : 252) + (s.Document.ColorMode == CanvasColorMode.CMYK ? 29 : 0) : 0;
+            dock.SetExtraHeight(section, Math.Max(0, height - section.State.Height));
+        }
+        color.PaletteExpandedChanged += expanded => { paletteExpanded = expanded; Sync(); };
+        color.Changed += value =>
+        {
+            if (!owner.TryGetTarget(out var s) || CurrentLayer() == null || !foreground.IsVisible) return;
+            s.Foreground = value;
+            UpdateColors();
+        };
+        body.Children.Add(foreground);
+        syncBrushColor = Sync;
+        refreshOptions += Sync;
+        Sync();
     }
 
     private readonly HashSet<string> expandedTypeGroups = new();

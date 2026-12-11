@@ -599,8 +599,20 @@ public sealed partial class MainWindow
 #endif
         if (session == null) return;
         ClearStaleLayoutProposal();
-        if (session.ActiveLayerIdOrNull() != optionsLayer || InspectorShapeKind(session.ActiveLayer?.Shape) != optionsShapeKind || (session.WarpEdit != null) != optionsHaveWarp || session.IsEditingText != optionsEditingText || session.IsEditingMask != optionsEditingMask || LayoutInspectorFor(session) != optionsLayoutInspector) RebuildOptions();
+        var rebuild = session.ActiveLayerIdOrNull() != optionsLayer || InspectorShapeKind(session.ActiveLayer?.Shape) != optionsShapeKind || (session.WarpEdit != null) != optionsHaveWarp || session.IsEditingText != optionsEditingText || session.IsEditingMask != optionsEditingMask || LayoutInspectorFor(session) != optionsLayoutInspector;
+#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Options decision", part);
+        var optionsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+        // A plain Move press already owns canvas focus. Coalesce layout with the
+        // layers-panel selection update and the next frame, rather than arranging
+        // the whole window midway through the selection notification. Move deltas
+        // are measured in stable window coordinates by DragTransform.
+        if (rebuild) RebuildOptions(updateLayout: !canvas.SelectingMoveTarget);
         else refreshOptions?.Invoke();
+#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted(rebuild ? "Options rebuild" : "Options refresh", optionsStarted);
+#endif
         optionsLayer = session.ActiveLayerIdOrNull();
 #if CANVAS_PERFORMANCE
         Stage("options");
@@ -761,6 +773,7 @@ public sealed partial class MainWindow
     /// </summary>
     private static readonly StringComparer FileNames = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly Dictionary<string, Task<EditorSession?>> opening = new(FileNames);
+    private readonly CancellationTokenSource projectOpeningCancellation = new();
     private EditorSession? DocumentAt(string path) => sessions.FirstOrDefault(s => s.FilePath != null && FileNames.Equals(Path.GetFullPath(s.FilePath), path));
 
     private readonly SemaphoreSlim photoshopTransfers = new(1);
@@ -781,6 +794,7 @@ public sealed partial class MainWindow
 
     private async Task<EditorSession?> OpenPath(string path, bool photoshopTransfer)
     {
+        if (projectOpeningCancellation.IsCancellationRequested) return null;
         path = Path.GetFullPath(path);
         if (DocumentAt(path) is { } open) { SetSession(open); return open; }
         if (opening.TryGetValue(path, out var pending)) return await pending;
@@ -790,13 +804,13 @@ public sealed partial class MainWindow
         try
         {
             var result = await load;
-            if (result != null) ShowNote("Opened " + Path.GetFileName(path));
+            if (result != null && !projectOpeningCancellation.IsCancellationRequested) ShowNote("Opened " + Path.GetFileName(path));
             return result;
         }
         finally
         {
             opening.Remove(path);
-            if (opening.Count == 0 && note == "Opening " + Path.GetFileName(path) + "…") { note = null; UpdateStatus(); }
+            if (!projectOpeningCancellation.IsCancellationRequested && opening.Count == 0 && note == "Opening " + Path.GetFileName(path) + "…") { note = null; UpdateStatus(); }
         }
     }
 
@@ -814,9 +828,16 @@ public sealed partial class MainWindow
         }
         else if (Path.GetExtension(path).Equals(ProjectFile.Extension, StringComparison.OrdinalIgnoreCase))
         {
-            opened = new EditorSession(await Task.Run(() => ProjectFile.Load(path)));
+            if (await LoadPreparedProject(path) is not { } document) return null;
+            opened = new EditorSession(document);
+#if CANVAS_PERFORMANCE
+            var publicationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             opened.MarkSaved(path);
             AddSession(opened);
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("CMPS UI publication", publicationStarted);
+#endif
         }
         else
         {
@@ -836,6 +857,53 @@ public sealed partial class MainWindow
         settings.AddRecent(Path.GetFullPath(path));
         _ = RefreshRecentPaths();
         return opened;
+    }
+
+    private async Task<Document?> LoadPreparedProject(string path)
+    {
+        var cancellation = projectOpeningCancellation.Token;
+        Document? loaded = null;
+        try
+        {
+            loaded = await Task.Run(() =>
+            {
+                var document = ProjectFile.Load(path);
+                try
+                {
+#if CANVAS_PERFORMANCE
+                    var preparationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+                    LayerEffectsRenderer.PrepareForOpen(document, cancellation);
+#if CANVAS_PERFORMANCE
+                    CanvasPerformanceTrace.StageCompleted("CMPS effect preparation", preparationStarted);
+#endif
+                    return document;
+                }
+                catch { new EditorSession(document).ReleaseClosedResources([]); throw; }
+            }, cancellation);
+            // The window may have closed after preparation finished but before this continuation.
+            cancellation.ThrowIfCancellationRequested();
+            return loaded;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (loaded != null) new EditorSession(loaded).ReleaseClosedResources([]);
+            return null;
+        }
+    }
+
+    private void CancelProjectOpening()
+    {
+        if (projectOpeningCancellation.IsCancellationRequested) return;
+        projectOpeningCancellation.Cancel();
+        _ = DisposeAfterOpening(opening.Values.ToArray());
+
+        async Task DisposeAfterOpening(Task<EditorSession?>[] pending)
+        {
+            try { await Task.WhenAll(pending).ConfigureAwait(false); }
+            catch { /* Opening callers retain their normal error handling. */ }
+            finally { projectOpeningCancellation.Dispose(); }
+        }
     }
 
     private async Task PlaceImages()

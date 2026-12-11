@@ -5,6 +5,10 @@ using SkiaSharp;
 
 namespace Composa.Core.Tests;
 
+[CollectionDefinition("Warp raster native lifetime", DisableParallelization = true)]
+public sealed class WarpRasterNativeLifetimeCollection { }
+
+[Collection("Warp raster native lifetime")]
 public class WarpRendererTests
 {
     [Fact]
@@ -147,8 +151,12 @@ public class WarpRendererTests
         var actual = layer.WarpAppearance(); using var reference = WarpRenderer.Render(expectedSource, mesh);
         Assert.Equal(reference.Bitmap.Info.Size, actual.Pixels!.Info.Size);
         var a = new PixelBuffer(actual.Pixels); var b = new PixelBuffer(reference.Bitmap);
+        // PixelBuffer is a non-owning native pointer. Keep the borrowed appearance
+        // alive through the reads, even when Release JIT drops other layer locals.
+        GC.Collect(); GC.WaitForPendingFinalizers();
         for (var y = 0; y < a.Height; y++) for (var x = 0; x < a.Width; x++) for (var c = 0; c < 4; c++)
             Assert.InRange(Math.Abs(a.Read(x, y)[c] - b.Read(x, y)[c]), 0, .000004);
+        GC.KeepAlive(actual);
         Assert.Equal(bytes, source.Bytes);
     }
 }

@@ -13,6 +13,44 @@ namespace Composa.App.Tests;
 public class CanvasPresentationTests
 {
     [AvaloniaTheory]
+    [InlineData(ColorDepth.Eight, .25)]
+    [InlineData(ColorDepth.Eight, .43)]
+    [InlineData(ColorDepth.Eight, .61)]
+    [InlineData(ColorDepth.Sixteen, .25)]
+    [InlineData(ColorDepth.Sixteen, .43)]
+    [InlineData(ColorDepth.Sixteen, .61)]
+    public void Released_brush_actual_display_equals_full_reference_including_small_zoom(ColorDepth depth, double zoom)
+    {
+        var s = Scene(); s.ChangeColorDepth(depth);
+        var w = new MainWindow { Width = 1280, Height = 850 }; w.Show(); w.AddSession(s);
+        try
+        {
+            w.SelectTool(Tool.Brush); s.Brush = new() { Size = 53, Opacity = .37, Hardness = .51 }; s.Foreground = SKColors.Coral;
+            w.Canvas.ZoomTo(zoom); w.Canvas.CenterOn(new(1230, 900));
+            Point At(float x, float y) => w.Canvas.TranslatePoint(w.Canvas.ToScreen(new(x, y)), w)!.Value;
+            windowReady();
+            w.MouseDown(At(1160, 850), MouseButton.Left);
+            for (var i = 1; i <= 24; i++) w.MouseMove(At(1160 + i * 7, 850 + i * 3), RawInputModifiers.LeftMouseButton);
+            w.MouseUp(At(1328, 922), MouseButton.Left); Assert.False(s.IsStroking);
+            using var released = CaptureReleased($"released-{depth}-{zoom}-actual");
+            var source = s.ActiveLayer!.Pixels!.Bytes;
+            s.InvalidateAll(); using var full = CaptureReleased($"released-{depth}-{zoom}-reference");
+            AssertCanvasPixels(w, full, released); Assert.Equal(source, s.ActiveLayer.Pixels.Bytes);
+            s.Undo(); s.Redo(); s.InvalidateAll(); using var redone = CaptureReleased($"released-{depth}-{zoom}-redo"); AssertCanvasPixels(w, full, redone);
+            void windowReady()
+            {
+                if (w.Canvas.GetType().GetProperty("FramePending", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) != null) Screenshots.WaitForCanvas(w);
+                for (var i = 0; i < 4; i++) { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+            }
+            SKBitmap CaptureReleased(string name)
+            {
+                windowReady(); Assert.True(Screenshots.Save(w, name, recording: true));
+                return SKBitmap.Decode(Path.Combine(Screenshots.Folder, name + ".png"));
+            }
+        }
+        finally { s.CancelStroke(); s.MarkSaved("released-pixels.cmps", s.History.CurrentId); w.Close(); }
+    }
+    [AvaloniaTheory]
     [InlineData(Tool.Brush, .65)]
     [InlineData(Tool.Eraser, 1)]
     [InlineData(Tool.SpotHealing, .65)]
