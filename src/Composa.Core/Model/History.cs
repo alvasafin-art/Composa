@@ -29,6 +29,7 @@ public sealed class History
     // Count each shared bitmap once across the undo side. A multi-step scrub drops this index
     // and rebuilds it on the next edit, keeping scrubbing independent of the layer-tree size.
     private Dictionary<SKBitmap, int>? bitmapUses;
+    private Dictionary<Document, int>? artboardUses;
     private readonly HashSet<SKBitmap> stateBitmaps = new(ReferenceEqualityComparer.Instance);
     private long heldBytes;
 
@@ -72,6 +73,7 @@ public sealed class History
         if (bitmapUses == null)
         {
             bitmapUses = new(ReferenceEqualityComparer.Instance);
+            artboardUses = null;
             heldBytes = 0;
             foreach (var entry in undo) CountBitmaps(entry.State, adding: true);
         }
@@ -109,7 +111,11 @@ public sealed class History
     public Document? GoTo(int index, Document current)
     {
         if (index < 0 || index > undo.Count + redo.Count || index == undo.Count) return null;
-        if (Math.Abs(undo.Count - index) > 1) bitmapUses = null;
+        if (Math.Abs(undo.Count - index) > 1)
+        {
+            bitmapUses = null;
+            artboardUses = null;
+        }
         var state = current;
         while (undo.Count > index) state = Undo(state)!;
         while (undo.Count < index) state = Redo(state)!;
@@ -139,6 +145,7 @@ public sealed class History
     {
         baseId = CurrentId;
         bitmapUses = null;
+        artboardUses = null;
         undo.Clear();
         redo.Clear();
     }
@@ -172,21 +179,47 @@ public sealed class History
     private void CountBitmaps(Document snapshot, bool adding)
     {
         if (bitmapUses == null) return;
+        if (snapshot.Artboards.Count == 0) CountCanvasBitmaps(snapshot, adding);
+        else
+        {
+            artboardUses ??= new(ReferenceEqualityComparer.Instance);
+            foreach (var board in snapshot.Artboards)
+            {
+                var canvas = board.Contents;
+                var used = artboardUses.GetValueOrDefault(canvas);
+                if (adding)
+                {
+                    artboardUses[canvas] = used + 1;
+                    if (used == 0) CountCanvasBitmaps(canvas, adding: true);
+                }
+                else if (used == 1)
+                {
+                    artboardUses.Remove(canvas);
+                    CountCanvasBitmaps(canvas, adding: false);
+                }
+                else if (used > 1) artboardUses[canvas] = used - 1;
+            }
+        }
+    }
+
+    private void CountCanvasBitmaps(Document snapshot, bool adding)
+    {
         snapshot.CollectBitmaps(stateBitmaps);
+        var uses = bitmapUses!;
         foreach (var bitmap in stateBitmaps)
         {
-            var count = bitmapUses.GetValueOrDefault(bitmap);
+            var count = uses.GetValueOrDefault(bitmap);
             if (adding)
             {
                 if (count == 0) heldBytes += bitmap.ByteCount;
-                bitmapUses[bitmap] = count + 1;
+                uses[bitmap] = count + 1;
             }
             else if (count == 1)
             {
                 heldBytes -= bitmap.ByteCount;
-                bitmapUses.Remove(bitmap);
+                uses.Remove(bitmap);
             }
-            else bitmapUses[bitmap] = count - 1;
+            else uses[bitmap] = count - 1;
         }
         stateBitmaps.Clear();
     }

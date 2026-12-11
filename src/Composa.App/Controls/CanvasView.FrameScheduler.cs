@@ -158,13 +158,16 @@ public sealed partial class CanvasView
         frameWork?.Cancellation.Cancel();
     }
 
-    private void RequestFramePreparation()
+    private void RequestFramePreparation(bool prioritizeInput = false)
     {
         if (framePreparationQueued || frameDetached || session?.CanCaptureCanvasFrame != true) return;
         framePreparationQueued = true;
         // Start composition between input and the compositor's next frame, instead of
         // waiting for Render to submit work and necessarily missing that frame's deadline.
-        this.Dispatcher.Post(PrepareRequestedFrame, DispatcherPriority.Render);
+        // A reduced RGB16 zoom can synchronously composite a warm frame. Let
+        // pending input coalesce first so that path cannot drain a zoom burst one
+        // expensive frame at a time ahead of every queued pointer event.
+        this.Dispatcher.Post(PrepareRequestedFrame, prioritizeInput ? DispatcherPriority.Background : DispatcherPriority.Render);
     }
 
     private void PrepareRequestedFrame()

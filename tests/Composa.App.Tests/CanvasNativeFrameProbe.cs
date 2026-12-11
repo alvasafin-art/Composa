@@ -22,6 +22,46 @@ internal sealed class CanvasNativeFrameProbe(MainWindow window) : Control
     internal Action<long, string>? Presented;
     internal int Frames;
     internal long LastAt;
+    internal long ReadbackTicks;
+    private readonly object readbackGate = new();
+    private bool reuseReadback = Environment.GetEnvironmentVariable("COMPOSA_TIMED_READBACK") == "reuse";
+    private SKBitmap? readback;
+
+    internal void ReleaseReadback()
+    {
+        lock (readbackGate)
+        {
+            reuseReadback = false;
+            readback?.Dispose();
+            readback = null;
+        }
+    }
+
+    private string HashFrame(SKSurface surface, SKRectI crop)
+    {
+        var info = new SKImageInfo(crop.Width, crop.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        lock (readbackGate)
+        {
+            if (reuseReadback)
+            {
+                if (readback == null || readback.Width != info.Width || readback.Height != info.Height)
+                {
+                    readback?.Dispose();
+                    readback = new SKBitmap(info);
+                }
+                return Read(readback);
+            }
+            using var bitmap = new SKBitmap(info);
+            return Read(bitmap);
+        }
+
+        string Read(SKBitmap bitmap)
+        {
+            if (!surface.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, crop.Left, crop.Top))
+                throw new InvalidOperationException("Native canvas readback failed");
+            return Convert.ToHexString(SHA256.HashData(bitmap.GetPixelSpan()));
+        }
+    }
     public override void Render(DrawingContext context)
     {
         var p = window.Canvas.TranslatePoint(default, window)!.Value; var scaling = window.RenderScaling;
@@ -44,9 +84,8 @@ internal sealed class CanvasNativeFrameProbe(MainWindow window) : Control
                 using var lease = feature.Lease();
                 var surface = lease.SkCanvas.Surface ?? throw new InvalidOperationException("The final probe needs a raster surface");
                 var at = Stopwatch.GetTimestamp();
-                using var bitmap = new SKBitmap(new SKImageInfo(crop.Width, crop.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
-                if (!surface.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, crop.Left, crop.Top)) throw new InvalidOperationException("Native canvas readback failed");
-                var hash = Convert.ToHexString(SHA256.HashData(bitmap.GetPixelSpan()));
+                var hash = owner.HashFrame(surface, crop);
+                Interlocked.Add(ref owner.ReadbackTicks, Stopwatch.GetTimestamp() - at);
                 Volatile.Write(ref owner.latest, hash); Interlocked.Exchange(ref owner.LastAt, at); Interlocked.Increment(ref owner.Frames);
                 Volatile.Read(ref owner.Presented)?.Invoke(at, hash);
             }

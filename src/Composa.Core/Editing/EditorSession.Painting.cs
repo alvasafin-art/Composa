@@ -97,6 +97,7 @@ public sealed partial class EditorSession
 
     public void SetCloneSource(SKPoint documentPoint)
     {
+        if (ActiveArtboard != null && !document.Bounds.Contains((int)MathF.Floor(documentPoint.X), (int)MathF.Floor(documentPoint.Y))) return;
         cloneSource = documentPoint;
         cloneOffset = null;
     }
@@ -249,6 +250,7 @@ public sealed partial class EditorSession
         stroke = new BrushStroke(target, Brush, mode.Value, color, scale, prepared?.Bitmap ?? LayerPixelStorage.CopyForStroke(target))
         {
             Selection = document.Selection, ToDocument = matrix, CloneSource = source, CloneOffset = offset, CloneFraction = fraction,
+            DocumentClip = ActiveArtboard != null ? document.Bounds : null,
             LockTransparency = !IsEditingMask && (IsEditingComponent || EffectiveLocks(layer).HasFlag(LayerLocks.Transparency))
         };
 #if CANVAS_PERFORMANCE

@@ -65,7 +65,7 @@ public sealed partial class EditorSession
                 var style = layer.Shape! with { FillGradient = gradient };
                 layer.Pixels = RenderWorkingShape(style, pixels.Width, pixels.Height);
                 layer.Shape = style;
-                if (preview && !ReferenceEquals(pixels, pendingBefore?.Find(layer.Id)?.Pixels))
+                if (preview && !ReferenceEquals(pixels, PendingCanvas?.Find(layer.Id)?.Pixels))
                 {
                     Pixels.Invalidate(pixels);
                     pixels.Dispose();

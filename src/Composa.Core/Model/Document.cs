@@ -19,6 +19,10 @@ public sealed class Document
     public Dictionary<Guid, LayerStyleDefinition> Styles { get; init; } = [];
     /// <summary>Root layers, bottom to top.</summary>
     public List<Layer> Layers { get; init; } = [];
+    private List<Artboard>? artboardItems;
+    internal List<Artboard> ArtboardItems => artboardItems ??= [];
+    public IReadOnlyList<Artboard> Artboards => artboardItems ?? (IReadOnlyList<Artboard>)Array.Empty<Artboard>();
+    public Guid? ActiveArtboardId { get; internal set; }
     public Guid? ActiveLayerId { get; set; }
     public HashSet<Guid> SelectedLayerIds { get; init; } = [];
     /// <summary>The first object selected, retained while extending the selection.</summary>
@@ -67,6 +71,10 @@ public sealed class Document
         copy.PromptRegions.AddRange(PromptRegions);
         foreach (var pair in Styles) copy.Styles.Add(pair.Key, pair.Value);
         foreach (var pair in AlphaChannels) copy.AlphaChannels.Add(pair.Key, pair.Value);
+        copy.ActiveArtboardId = ActiveArtboardId;
+        if (artboardItems != null)
+            foreach (var artboard in artboardItems)
+                copy.ArtboardItems.Add(artboard with { Contents = artboard.Contents.Clone() });
         return copy;
     }
 
@@ -181,6 +189,9 @@ public sealed class Document
             layer.SmartObject?.CollectBitmaps(into, visited);
             if (layer.SceneModel is { } model) foreach (var texture in model.Asset.Bitmaps) into.Add(texture);
         }
+        if (artboardItems != null)
+            foreach (var artboard in artboardItems)
+                artboard.Contents.CollectBitmaps(into, visited, includeSelection, replacingRaster);
         if (SceneCamera?.SubjectSelection is { } cameraMask) into.Add(cameraMask);
         if (SceneCamera?.Fill is { } cameraFill) into.Add(cameraFill);
         if (includeSelection && Selection != null) into.Add(Selection);

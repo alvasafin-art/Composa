@@ -120,7 +120,7 @@ public static class ImageFiles
     }
 
     public static void Save(SKBitmap bitmap, string path, ExportFormat format, int quality = 90, double? resolution = 72,
-        CancellationToken cancellationToken = default, CanvasColorMode colorMode = CanvasColorMode.RGB)
+        CancellationToken cancellationToken = default, CanvasColorMode colorMode = CanvasColorMode.RGB, bool overwrite = true)
     {
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
         try
@@ -142,7 +142,7 @@ public static class ImageFiles
             }
             else File.WriteAllBytes(temp, Encode(bitmap, format, quality, resolution: resolution));
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temp, path, overwrite: true);
+            File.Move(temp, path, overwrite);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

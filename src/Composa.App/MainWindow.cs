@@ -226,6 +226,7 @@ public sealed partial class MainWindow : Window
         // Opening text from the canvas with another tool switches to the Type tool, so the toolbar has to follow.
         canvas.TextEditingChanged += () => { if (session != null) ShowTool(session.Tool); RebuildOptions(); UpdateStatus(); };
         canvas.ContextRequested += CanvasContextRequested;
+        layers.LayerPicked += canvas.EnterSelectedLayerGroup;
         layers.EditTextRequested += BeginTextEdit;
         layers.AutoLayoutRequested += () => _ = PrepareAutoLayout();
         layers.EditShapeRequested += layer =>

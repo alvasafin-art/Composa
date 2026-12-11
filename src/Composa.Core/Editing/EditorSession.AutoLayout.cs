@@ -152,7 +152,7 @@ public sealed partial class EditorSession
     public void FinishLayoutGap(Layer group, bool keep)
     {
         if (pendingBefore == null || pendingName != "Change Layout Gap") return;
-        if (keep && group.AutoLayout != pendingBefore.Find(group.Id)?.AutoLayout) Commit(); else Cancel();
+        if (keep && group.AutoLayout != PendingCanvas?.Find(group.Id)?.AutoLayout) Commit(); else Cancel();
         LayersChanged?.Invoke();
     }
 
