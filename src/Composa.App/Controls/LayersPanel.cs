@@ -30,7 +30,8 @@ public sealed partial class LayersPanel : UserControl
 
     private readonly Border dropLine = new() { Height = 2, Background = Palette.Accent, IsVisible = false, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
     private readonly Dictionary<Guid, Border> rowFor = [];
-    private readonly ComboBox artboardPicker = new() { IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly Grid layerBody;
+    private ComboBox? artboardPicker;
     private bool updatingArtboards;
     private bool updating;
     private bool opacityDragging;
@@ -201,16 +202,7 @@ public sealed partial class LayersPanel : UserControl
         var scroll = new ScrollViewer { Content = list, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         scroll.PointerPressed += (_, e) => { if (e.Source == scroll || e.Source == list) Focus(); };
 
-        artboardPicker.Margin = new Thickness(8, 0, 8, 4);
-        artboardPicker.SelectionChanged += (_, _) =>
-        {
-            if (updatingArtboards || session == null || artboardPicker.SelectedIndex < 0) return;
-            var board = session.Artboards[artboardPicker.SelectedIndex];
-            session.SelectArtboard(board.Id);
-            session.ClearLayerSelection();
-        };
-        var layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
-        Grid.SetRow(artboardPicker, 1); layerBody.Children.Add(artboardPicker);
+        layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
         Grid.SetRow(scroll, 2); layerBody.Children.Add(scroll);
         Grid.SetRow(footer, 3); layerBody.Children.Add(footer);
         Content = layerBody;
@@ -250,15 +242,31 @@ public sealed partial class LayersPanel : UserControl
 
     private void RefreshArtboards(SKPointI _)
     {
-        var active = session?.ActiveArtboard;
-        artboardPicker.IsVisible = active != null;
-        if (active == null && artboardPicker.ItemsSource == null) return;
+        if (session?.ActiveArtboard is not { } active)
+        {
+            if (artboardPicker != null) layerBody.Children.Remove(artboardPicker);
+            artboardPicker = null;
+            return;
+        }
+        if (artboardPicker == null)
+        {
+            var picker = new ComboBox { Margin = new Thickness(8, 0, 8, 4), HorizontalAlignment = HorizontalAlignment.Stretch };
+            Avalonia.Automation.AutomationProperties.SetName(picker, Locale.T("Artboards"));
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (updatingArtboards || session == null || picker.SelectedIndex < 0 || picker.SelectedIndex >= session.Artboards.Count) return;
+                if (session.SelectArtboard(session.Artboards[picker.SelectedIndex].Id)) session.ClearLayerSelection();
+            };
+            Grid.SetRow(picker, 1);
+            layerBody.Children.Add(picker);
+            artboardPicker = picker;
+        }
         updatingArtboards = true;
         try
         {
-            var boards = session?.Artboards ?? [];
-            artboardPicker.ItemsSource = active == null ? null : boards.Select(board => board.Name).ToArray();
-            artboardPicker.SelectedIndex = active == null ? -1 : boards.ToList().FindIndex(board => board.Id == active.Id);
+            var boards = session.Artboards;
+            artboardPicker.ItemsSource = boards.Select(board => board.Name).ToArray();
+            artboardPicker.SelectedIndex = boards.ToList().FindIndex(board => board.Id == active.Id);
         }
         finally { updatingArtboards = false; }
     }
