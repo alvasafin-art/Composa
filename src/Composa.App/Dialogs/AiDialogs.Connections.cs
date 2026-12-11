@@ -468,8 +468,13 @@ public static partial class AiDialogs
 
             void RefreshFamily()
             {
-                if (modelFamily == ImageModelFamily.NanoBanana3 && DefaultApiModel() == NanoBanana.Model3)
-                    catalog.AddKnownModel(NanoBanana.Model3, "Nano Banana 3");
+                if (modelFamily == ImageModelFamily.NanoBanana3 && NanoBananaModelForConnection() is { } familyModel)
+                {
+                    foreach (var operation in modelOverrides.Where(item => item.Value != familyModel &&
+                        item.Value is NanoBanana.Model3 or GeminiImageProfile.GatewayModel).Select(item => item.Key).ToArray())
+                        modelOverrides[operation] = familyModel;
+                    catalog.AddKnownModel(familyModel, "Nano Banana 3");
+                }
                 RouteChanged?.Invoke();
             }
 
@@ -689,11 +694,25 @@ public static partial class AiDialogs
 
         private string DefaultApiModel()
         {
-            if ((apiProvider is ImageApiProvider.Automatic or ImageApiProvider.Gemini) &&
-                GeminiImageProfile.Matches(url.Text?.Trim() ?? "", NanoBanana.Model3) &&
-                (modelFamily == ImageModelFamily.NanoBanana3 || catalog.Models.Any(item => item.Id == NanoBanana.Model3)))
-                return NanoBanana.Model3;
+            var known = NanoBananaModelForConnection();
+            if (known != null && (modelFamily == ImageModelFamily.NanoBanana3 ||
+                known == NanoBanana.Model3 && catalog.Models.Any(item => item.Id == known)))
+                return known;
             return catalog.LegacySelection;
+        }
+
+        private string? NanoBananaModelForConnection()
+        {
+            try
+            {
+                return DirectImageApi.Parse(url.Text?.Trim() ?? "", apiProvider).Provider switch
+                {
+                    ImageApiProvider.Gemini => NanoBanana.Model3,
+                    ImageApiProvider.OpenRouter or ImageApiProvider.Polza => GeminiImageProfile.GatewayModel,
+                    _ => null
+                };
+            }
+            catch (FormatException) { return null; }
         }
 
         private static string? ProviderAddress(ImageApiProvider provider) => provider switch

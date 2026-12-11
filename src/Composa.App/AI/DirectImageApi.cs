@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Composa.IO;
 using SkiaSharp;
 
@@ -18,6 +19,8 @@ internal sealed class DirectImageApi
     private const string EditPath = "/images/edits";
     private const string PngPrefix = "data:image/png;base64,";
     internal const int MaximumResponseBytes = 64 * 1024 * 1024;
+    private const int MaximumLargeImageResponseBytes = 256 * 1024 * 1024;
+    internal ImageApiProvider Provider => format;
     internal bool UsesNativeMask => format == ImageApiProvider.OpenAiImages;
 
     internal static bool SupportsNativeImageRequest(string address, ImageApiProvider provider = ImageApiProvider.Automatic)
@@ -92,8 +95,11 @@ internal sealed class DirectImageApi
             images = new[] { new { type = "base64", data = DataUrl(png) } } }
     });
 
-    internal HttpContent CreateBody(string model, string prompt, int width, int height, DirectImageFiles? files)
+    internal HttpContent CreateBody(string model, string prompt, int width, int height, DirectImageFiles? files,
+        IReadOnlyDictionary<string, object?>? nanoBananaSettings = null)
     {
+        if (nanoBananaSettings != null && GeminiImageProfile.GatewayEngineId(format) != null)
+            return CreateNanoBananaBody(model, prompt, width, height, files, nanoBananaSettings);
         var size = $"{width}x{height}";
         var aspect = width == height ? "1:1" : width > height ? "3:2" : "2:3";
         if (format == ImageApiProvider.OpenRouter)
@@ -131,11 +137,40 @@ internal sealed class DirectImageApi
         }
     }
 
-    internal async Task<SKBitmap> GenerateAsync(string key, string model, string prompt, int width, int height, DirectImageFiles? files,
-        CancellationToken token, Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null)
+    private HttpContent CreateNanoBananaBody(string model, string prompt, int width, int height, DirectImageFiles? files,
+        IReadOnlyDictionary<string, object?> settings)
     {
-        var edit = files is { Images.Count: > 0 };
-        return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files), token, onCharge, progress);
+        var resolution = NanoBanana.Resolution(settings.GetValueOrDefault("apiQuality") as string, NanoBanana.Model3);
+        var input = new JsonObject
+        {
+            ["prompt"] = prompt,
+            [format == ImageApiProvider.Polza ? "image_resolution" : "resolution"] = resolution
+        };
+        if (width > 0 && height > 0) input["aspect_ratio"] = NanoBanana.Aspect(width, height);
+        var background = settings.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) as string;
+        if (GeminiImageProfile.Backgrounds.Contains(background)) input["background"] = background;
+        if (files is { Images.Count: > 0 })
+        {
+            var images = new JsonArray();
+            foreach (var bytes in files.Images)
+                images.Add(format == ImageApiProvider.Polza
+                    ? new JsonObject { ["type"] = "base64", ["data"] = DataUrl(bytes) }
+                    : new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = DataUrl(bytes) } });
+            input[format == ImageApiProvider.Polza ? "images" : "input_references"] = images;
+        }
+        if (format == ImageApiProvider.Polza)
+            return JsonContent.Create(new JsonObject { ["model"] = model, ["async"] = true, ["input"] = input });
+        input["model"] = model;
+        return JsonContent.Create(input);
+    }
+
+    internal async Task<SKBitmap> GenerateAsync(string key, string model, string prompt, int width, int height, DirectImageFiles? files,
+        CancellationToken token, Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
+        IReadOnlyDictionary<string, object?>? nanoBananaSettings = null)
+    {
+        var edit = files is { Images.Count: > 0 } || format == ImageApiProvider.Polza && nanoBananaSettings != null;
+        return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, nanoBananaSettings),
+            token, onCharge, progress, nanoBananaSettings != null ? MaximumLargeImageResponseBytes : MaximumResponseBytes);
     }
 
     internal Task<SKBitmap> UpscaleAsync(string key, byte[] png, int factor, CancellationToken token, IProgress<TransferProgress>? progress = null) =>
@@ -151,7 +186,8 @@ internal sealed class DirectImageApi
     }
 
     private async Task<SKBitmap> GenerateAsync(string key, bool edit, HttpContent body, CancellationToken token,
-        Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null)
+        Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
+        int maximumBytes = MaximumResponseBytes)
     {
         var endpoint = Endpoint(edit);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -160,17 +196,17 @@ internal sealed class DirectImageApi
         };
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(endpoint) })
         {
-            MaxResponseContentBufferSize = MaximumResponseBytes,
+            MaxResponseContentBufferSize = maximumBytes,
             Timeout = Timeout.InfiniteTimeSpan
         };
         try
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
-            using var json = await SendAsync(client, request, token, progress);
+            using var json = await SendAsync(client, request, token, progress, maximumBytes);
             if (format == ImageApiProvider.Polza && edit)
-                return await ReadPolzaMediaAsync(client, json.RootElement, key, token, onCharge, progress);
+                return await ReadPolzaMediaAsync(client, json.RootElement, key, token, onCharge, progress, maximumBytes);
             ReportCharge(json.RootElement, onCharge);
-            return await ReadImageAsync(client, json.RootElement, token, progress);
+            return await ReadImageAsync(client, json.RootElement, token, progress, maximumBytes);
         }
         catch (HttpRequestException) { throw new InvalidOperationException("Could not reach the image API or read its response."); }
         catch (JsonException) { throw new InvalidDataException("The image API returned an invalid image response."); }
@@ -184,7 +220,7 @@ internal sealed class DirectImageApi
     }
 
     private static async Task<JsonDocument> SendAsync(HttpClient client, HttpRequestMessage request, CancellationToken token,
-        IProgress<TransferProgress>? progress = null)
+        IProgress<TransferProgress>? progress = null, int maximumBytes = MaximumResponseBytes)
     {
         using var response = await client.SendAsync(request, progress == null
             ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, token);
@@ -194,17 +230,17 @@ internal sealed class DirectImageApi
             throw new InvalidOperationException("The image provider does not offer this endpoint or model at the configured address.");
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException($"Image API request failed (HTTP {(int)response.StatusCode}).");
-        await using var body = await MeasuredHttpContent.ReadResultAsync(response.Content, progress, MaximumResponseBytes, token);
+        await using var body = await MeasuredHttpContent.ReadResultAsync(response.Content, progress, maximumBytes, token);
         return await JsonDocument.ParseAsync(body, cancellationToken: token);
     }
 
     private async Task<SKBitmap> ReadPolzaMediaAsync(HttpClient client, JsonElement reply, string key, CancellationToken token,
-        Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress)
+        Action<ImageApiRate>? onCharge, IProgress<TransferProgress>? progress, int maximumBytes)
     {
         if (TryProperty(reply, "data", out var ready) && ready.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
         {
             ReportCharge(reply, onCharge);
-            return await ReadImageAsync(client, reply, token, progress);
+            return await ReadImageAsync(client, reply, token, progress, maximumBytes);
         }
         if (!TryProperty(reply, "id", out var idNode) || idNode.ValueKind != JsonValueKind.String || idNode.GetString() is not { Length: > 0 and <= 128 } id
             || id.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_')))
@@ -216,21 +252,21 @@ internal sealed class DirectImageApi
             await Task.Delay(TimeSpan.FromSeconds(3), token);
             using var request = new HttpRequestMessage(HttpMethod.Get, statusUrl);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
-            using var detail = await SendAsync(client, request, token);
+            using var detail = await SendAsync(client, request, token, maximumBytes: maximumBytes);
             if (!TryProperty(detail.RootElement, "status", out var state) || state.ValueKind != JsonValueKind.String)
                 throw new InvalidDataException("The image API returned no generation status.");
             if (state.GetString() is "pending" or "processing" or "queued" or "running") continue;
             if (state.GetString() is "completed" or "succeeded" or "success")
             {
                 ReportCharge(detail.RootElement, onCharge);
-                return await ReadImageAsync(client, detail.RootElement, token, progress);
+                return await ReadImageAsync(client, detail.RootElement, token, progress, maximumBytes);
             }
             throw new InvalidOperationException("The image provider did not complete the request.");
         }
     }
 
     private async Task<SKBitmap> ReadImageAsync(HttpClient client, JsonElement response, CancellationToken token,
-        IProgress<TransferProgress>? progress)
+        IProgress<TransferProgress>? progress, int maximumBytes)
     {
         if (!TryProperty(response, "data", out var entry)) throw new InvalidDataException("The image API returned no image.");
         if (entry.ValueKind == JsonValueKind.Array)
@@ -241,7 +277,7 @@ internal sealed class DirectImageApi
         if (TryProperty(entry, "b64_json", out var encoded) && encoded.ValueKind == JsonValueKind.String && encoded.GetString() is { Length: > 0 } base64)
         {
             using var stream = new MemoryStream(Convert.FromBase64String(base64));
-            return DirectImageGenerator.Decode(stream, pngOnly: false);
+            return DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes);
         }
         if (TryProperty(entry, "url", out var raw) && raw.ValueKind == JsonValueKind.String
             && Uri.TryCreate(raw.GetString(), UriKind.Absolute, out var link) && IsResultAddress(link))
@@ -249,8 +285,8 @@ internal sealed class DirectImageApi
             using var result = await client.GetAsync(link, progress == null
                 ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, token);
             if (!result.IsSuccessStatusCode) throw new InvalidDataException("The generated image could not be downloaded.");
-            using var stream = await MeasuredHttpContent.ReadResultAsync(result.Content, progress, MaximumResponseBytes, token);
-            return DirectImageGenerator.Decode(stream, pngOnly: false);
+            using var stream = await MeasuredHttpContent.ReadResultAsync(result.Content, progress, maximumBytes, token);
+            return DirectImageGenerator.Decode(stream, pngOnly: false, maximumBytes: maximumBytes);
         }
         throw new InvalidDataException("The image API returned no supported image data.");
     }

@@ -56,14 +56,15 @@ public static partial class AiDialogs
         var thinking = profile.NanoBananaThinkingLevel;
         var maskMode = profile.NanoBananaMaskMode;
         var magicPrompt = profile.IdeogramMagicPrompt;
-        var background = GeminiImageProfile.Backgrounds.Contains(profile.NanoBananaBackground) ? profile.NanoBananaBackground :
-            task == AiTaskKind.GenerateImage ? "auto" : "opaque";
         var webSearch = profile.GeminiWebSearch;
         var imageSearch = profile.GeminiImageSearch;
         var scene = profile.Scene.Normalized();
         var model = engine?.ApiModel;
-        var nano = NanoBanana.IsModel(model);
         var gemini = engine?.Id == GeminiImageProfile.EngineId;
+        var gateway = GeminiImageProfile.IsGatewayEngine(engine?.Id);
+        var nano = NanoBanana.IsModel(model) || gateway;
+        var background = GeminiImageProfile.Backgrounds.Contains(profile.NanoBananaBackground) ? profile.NanoBananaBackground :
+            gateway || task == AiTaskKind.GenerateImage ? "auto" : "opaque";
         var rows = new List<(string, Control)>();
         var sections = Ui.Column(0);
 
@@ -75,12 +76,13 @@ public static partial class AiDialogs
                 if (value is { } size) mp = size;
             }, double.NaN)));
         }
-        if ((paid || gemini) && model != PartnerNodes.Seedream)
+        if ((paid || gemini || gateway) && model != PartnerNodes.Seedream)
         {
             var options = gemini && task == AiTaskKind.Upscale ? GeminiImageProfile.UpscaleSizes :
                 gemini && task == AiTaskKind.GenerativeFill ? GeminiImageProfile.MaskSizes :
                 PartnerPricing.Choices(service?.ServerCapabilities, model ?? "gpt-image-2.5-sunburst", nano ? "resolution" : "quality");
-            if (options.Count == 0) options = nano ? NanoBanana.Resolutions(model) : ["low", "medium", "high", "xhigh", "max"];
+            if (options.Count == 0) options = nano ? NanoBanana.Resolutions(gateway ? NanoBanana.Model3 : model) :
+                ["low", "medium", "high", "xhigh", "max"];
             if (!options.Contains(quality)) quality = options[0];
             rows.Add((nano ? "Resolution" : "GPT quality", Ui.Combo(options, quality, value => value, value => quality = value, double.NaN)));
         }
@@ -92,11 +94,12 @@ public static partial class AiDialogs
             rows.Add(("Thinking level", Ui.Combo(levels, thinking, value => value, value => thinking = value, double.NaN)));
             if (!gemini && task == AiTaskKind.GenerativeFill)
                 rows.Add(("Mask input", MaskModePicker(maskMode, value => maskMode = value)));
-            if (task is not (AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg))
-                rows.Add(("Background", Ui.Combo(GeminiImageProfile.Backgrounds, background,
-                    value => Locale.T(value switch { "transparent" => "Transparent", "opaque" => "Opaque", _ => "Auto" }),
-                    value => background = value, double.NaN)));
         }
+        if ((gateway || (paid || gemini) && model == NanoBanana.Model3) &&
+            task is not (AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg or AiTaskKind.Upscale))
+            rows.Add(("Background", Ui.Combo(GeminiImageProfile.Backgrounds, background,
+                value => Locale.T(value switch { "transparent" => "Transparent", "opaque" => "Opaque", _ => "Auto" }),
+                value => background = value, double.NaN)));
         if (gemini && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit)
         {
             rows.Add(("Google web search", Ui.Switch("", webSearch, value => webSearch = value)));

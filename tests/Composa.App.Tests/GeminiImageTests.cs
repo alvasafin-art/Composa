@@ -22,6 +22,69 @@ public class GeminiImageTests
     private static DirectImageGenerator Model(AiTaskKind task) =>
         new(ImageGenerationRoute.DirectApi, "", Address, NanoBanana.Model3) { Task = task };
 
+    [Theory]
+    [InlineData("https://openrouter.ai/api/v1", ImageApiProvider.OpenRouter, "resolution", "input_references")]
+    [InlineData("https://polza.ai/api/v1", ImageApiProvider.Polza, "image_resolution", "images")]
+    public async Task The_same_model_uses_each_gateways_documented_image_parameters(string address, ImageApiProvider provider,
+        string resolutionField, string referenceField)
+    {
+        var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", address, GeminiImageProfile.GatewayModel);
+        Assert.Equal(provider, generator.Api.Provider);
+        Assert.NotNull(generator.GatewayProfileId);
+        Assert.False(generator.HasGeminiProfile);
+        Assert.Null((generator with { ModelFamily = ImageModelFamily.Basic }).GatewayProfileId);
+        Assert.Equal(14, generator.ReferenceLimit(AiTaskKind.GenerateImage));
+        Assert.Equal(12, generator.ReferenceLimit(AiTaskKind.GenerativeFill));
+        var settings = new Dictionary<string, object?>
+        {
+            ["apiQuality"] = "8K", [GeminiImageProfile.BackgroundSetting] = "transparent",
+            [NanoBanana.ThinkingSetting] = "HIGH", [GeminiImageProfile.WebSearchSetting] = true
+        };
+        using var body = generator.Api.CreateBody(generator.Model, "A leaf", 900, 1600, new([[1]]), settings);
+        using var json = JsonDocument.Parse(await body.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        var input = provider == ImageApiProvider.Polza ? json.RootElement.GetProperty("input") : json.RootElement;
+        Assert.Equal("8K", input.GetProperty(resolutionField).GetString());
+        Assert.Equal("transparent", input.GetProperty("background").GetString());
+        Assert.Equal("9:16", input.GetProperty("aspect_ratio").GetString());
+        Assert.Single(input.GetProperty(referenceField).EnumerateArray());
+        Assert.False(input.TryGetProperty("thinking_level", out _));
+        Assert.False(input.TryGetProperty("tools", out _));
+    }
+
+    [AvaloniaTheory]
+    [InlineData("https://openrouter.ai/api/v1", "openrouter")]
+    [InlineData("https://polza.ai/api/v1", "polza")]
+    public async Task Gateway_model_settings_show_resolution_and_background_without_native_gemini_controls(string address, string name)
+    {
+        var previousLanguage = Locale.Language;
+        var window = new MainWindow { Width = 850, Height = 670 };
+        window.Settings.CheckForUpdates = false;
+        window.Show();
+        try
+        {
+            Locale.Language = "ru";
+            var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", address, GeminiImageProfile.GatewayModel);
+            var profile = new AiOperationSettings { ApiQuality = "2K", NanoBananaBackground = "transparent" };
+            var pending = AiDialogs.Advanced(window, window.Settings, task: AiTaskKind.GenerateImage,
+                initialProfile: profile, deferSave: true, directEngine: generator.PromptProfile());
+            Dispatcher.UIThread.RunJobs();
+            var dialog = Assert.Single(window.OwnedWindows);
+            var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
+            Assert.Contains(combos, field => field.Items.OfType<string>().Contains("8K"));
+            Assert.Contains(combos, field => field.Items.OfType<string>().Contains(Locale.T("Transparent")));
+            Assert.DoesNotContain(combos, field => field.Items.OfType<string>().Contains("HIGH"));
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), field => field.Text == Locale.T("Google web search"));
+            Assert.True(Screenshots.Save(dialog, "nano-banana-3-" + name + "-settings"));
+            dialog.Close(false);
+            Assert.False(await pending);
+        }
+        finally
+        {
+            Locale.Language = previousLanguage;
+            window.Close();
+        }
+    }
+
     [Fact]
     public void Models_expose_operations_only_on_the_supported_connection()
     {
@@ -39,10 +102,13 @@ public class GeminiImageTests
     }
 
     [AvaloniaTheory]
-    [InlineData("ru", EditorTheme.DarkNeutral, 1120)]
-    [InlineData("en", EditorTheme.Classic, 900)]
-    [InlineData("en", EditorTheme.LightNeutral, 1024)]
-    public async Task Provider_and_family_are_selected_in_the_real_connection_settings(string language, EditorTheme theme, int width)
+    [InlineData("ru", EditorTheme.DarkNeutral, 1120, ImageApiProvider.Gemini, "Google Gemini", Address)]
+    [InlineData("en", EditorTheme.Classic, 900, ImageApiProvider.Gemini, "Google Gemini", Address)]
+    [InlineData("en", EditorTheme.LightNeutral, 1024, ImageApiProvider.Gemini, "Google Gemini", Address)]
+    [InlineData("ru", EditorTheme.DarkNeutral, 1120, ImageApiProvider.Polza, "Polza AI", "https://polza.ai/api/v1")]
+    [InlineData("ru", EditorTheme.DarkNeutral, 1120, ImageApiProvider.OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1")]
+    public async Task Provider_and_family_are_selected_in_the_real_connection_settings(string language, EditorTheme theme, int width,
+        ImageApiProvider providerSetting, string providerLabel, string address)
     {
         var previousLanguage = Locale.Language;
         var app = Assert.IsType<App>(Application.Current);
@@ -50,6 +116,7 @@ public class GeminiImageTests
         var owner = new Window { Width = width, Height = 830 };
         owner.Show();
         var settings = new Settings { ImageGenerationRoute = ImageGenerationRoute.DirectApi };
+        settings.ImageOperationApiModels[AiTaskKind.GenerateImage] = NanoBanana.Model3;
         var engine = new AiTaskService(() => settings.ComfyServerUrl, Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
         try
         {
@@ -63,14 +130,16 @@ public class GeminiImageTests
             var family = Assert.Single(combos, field => field.Name == "ImageApiModelFamily");
             Assert.Equal(Locale.T("Auto"), provider.SelectedItem);
             Assert.Equal(Locale.T("Auto"), family.SelectedItem);
-            provider.SelectedItem = "Google Gemini";
+            provider.SelectedItem = providerLabel;
             family.SelectedItem = "Nano Banana 3";
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal(Address, Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(),
+            var model = providerSetting == ImageApiProvider.Gemini ? NanoBanana.Model3 : GeminiImageProfile.GatewayModel;
+            Assert.Equal(address, Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(),
                 field => field.Name == "ImageGenerationApiUrl").Text);
-            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Text == NanoBanana.Model3);
-            Assert.True(Screenshots.Save(dialog, $"gemini-{language}-{theme}-connection"));
-            if (language == "ru")
+            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Text == model);
+            if (providerSetting == ImageApiProvider.Gemini)
+                Assert.True(Screenshots.Save(dialog, $"gemini-{language}-{theme}-connection"));
+            if (language == "ru" && providerSetting == ImageApiProvider.Gemini)
             {
                 provider.IsDropDownOpen = true;
                 Assert.True(Screenshots.Save(dialog, "gemini-ru-connection-providers"));
@@ -81,10 +150,13 @@ public class GeminiImageTests
             }
             dialog.Close(true);
             Assert.True(await pending);
-            Assert.Equal(ImageApiProvider.Gemini, settings.ImageApiProvider);
+            Assert.Equal(providerSetting, settings.ImageApiProvider);
             Assert.Equal(ImageModelFamily.NanoBanana3, settings.ImageModelFamily);
-            Assert.Equal(NanoBanana.Model3, settings.ImageGenerationApiModel);
-            Assert.True(DirectImageGenerator.For(settings, AiTaskKind.GenerateImage).HasGeminiProfile);
+            Assert.Equal(model, settings.ImageGenerationApiModel);
+            var generator = DirectImageGenerator.For(settings, AiTaskKind.GenerateImage);
+            Assert.Equal(model, generator.Model);
+            Assert.Equal(providerSetting == ImageApiProvider.Gemini, generator.HasGeminiProfile);
+            Assert.Equal(GeminiImageProfile.GatewayEngineId(providerSetting), generator.GatewayProfileId);
         }
         finally
         {

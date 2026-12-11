@@ -11,6 +11,9 @@ internal static class GeminiImageProfile
 {
     internal const string Host = "generativelanguage.googleapis.com";
     internal const string EngineId = "gemini-direct-nano-banana-3";
+    internal const string OpenRouterEngineId = "openrouter-nano-banana-3";
+    internal const string PolzaEngineId = "polza-nano-banana-3";
+    internal const string GatewayModel = "google/" + NanoBanana.Model3;
     internal const string BackgroundSetting = "nanoBananaBackground";
     internal const string WebSearchSetting = "geminiWebSearch";
     internal const string ImageSearchSetting = "geminiImageSearch";
@@ -28,6 +31,15 @@ internal static class GeminiImageProfile
 
     internal static bool IsLayered(AiTaskKind task) =>
         task is AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg;
+
+    internal static string? GatewayEngineId(ImageApiProvider provider) => provider switch
+    {
+        ImageApiProvider.OpenRouter => OpenRouterEngineId,
+        ImageApiProvider.Polza => PolzaEngineId,
+        _ => null
+    };
+
+    internal static bool IsGatewayEngine(string? engineId) => engineId is OpenRouterEngineId or PolzaEngineId;
 }
 
 internal sealed class GeminiImageResult : IDisposable

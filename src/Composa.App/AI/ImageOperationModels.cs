@@ -108,16 +108,20 @@ internal static class ImageOperationModels
                 foreach (var (id, label) in availableApiModels)
                 {
                     var candidate = api with { ApiModel = id };
-                    if (candidate.HasGeminiProfile || !candidate.IsGemini && upscalers?.Contains(id) == true)
+                    if (candidate.HasGeminiProfile || !candidate.IsGemini && candidate.GatewayProfileId == null && upscalers?.Contains(id) == true)
                         yield return DirectChoice(candidate, label, apiName);
                 }
             yield break;
         }
         if (!apiEnabled) yield break;
-        foreach (var (id, label) in apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0 &&
-                     upscalers?.Contains(item.Id) != true &&
-                     (draft.Task == AiTaskKind.GenerateImage || generationOnly?.Contains(item.Id) != true)).DistinctBy(item => item.Id))
-            yield return DirectChoice(api with { ApiModel = id }, label, apiName);
+        foreach (var (id, label) in availableApiModels)
+        {
+            var candidate = api with { ApiModel = id };
+            if (candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
+                draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
+                continue;
+            yield return DirectChoice(candidate, label, apiName);
+        }
     }
 
     internal static ImageModelChoice? ComfyDefault(EngineCatalog catalog, AiTaskKind task, EngineProfile? engine,

@@ -30,7 +30,7 @@ internal sealed class DirectImageEdit : IDisposable
         var source = inputs.Images["apiSource"];
         var (width, height) = generator?.GenerationSize(inputs.DesiredSize.Width, inputs.DesiredSize.Height)
             ?? DirectImageGenerator.RequestSize(source.Width, source.Height);
-        if (gemini)
+        if (gemini || generator?.GatewayProfileId != null)
         {
             var ratio = NanoBanana.Ratio(source.Width, source.Height);
             var minimum = (int)Math.Ceiling(512.0 / Math.Min(ratio.W, ratio.H));

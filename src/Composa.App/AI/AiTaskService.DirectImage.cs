@@ -173,7 +173,8 @@ public sealed partial class AiTaskService
                 else
                 {
                     image = await TrackTransfer(linked, progress => generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
-                        editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit, progress: progress));
+                        editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit,
+                        progress: progress, settings: request.Settings.Values));
                     if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image));
                     if (remove && prepared!.SelectionMask is { } removal)
                     {
