@@ -4,6 +4,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -32,11 +34,6 @@ internal static class PdfImportDialog
             CornerRadius = Palette.Capsule, Height = 34, MinWidth = 0, Padding = new Thickness(12, 0),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0)
-        };
-        allPages.Click += (_, _) =>
-        {
-            if (allPages.IsChecked == true) list.SelectAll();
-            else list.SelectedItems!.Clear();
         };
         var pagePicker = new Grid
         {
@@ -119,7 +116,8 @@ internal static class PdfImportDialog
         };
         Grid.SetRow(footer, 1);
 
-        bool CanImport() => list.SelectedItems?.Count > 0 && dpi.Value is >= 24 and <= 1200 && mode.SelectedIndex >= 0;
+        int ImportPageCount() => allPages.IsChecked == true ? count : list.SelectedItems?.Count ?? 0;
+        bool CanImport() => ImportPageCount() > 0 && dpi.Value is >= 24 and <= 1200 && mode.SelectedIndex >= 0;
         dialog.ValidateAccept = CanImport;
         (double Width, double Height)? points = null;
         void UpdateResolution()
@@ -141,12 +139,12 @@ internal static class PdfImportDialog
         Bitmap? current = null;
         var generation = 0;
         var requestedPage = -2;
+        var changingSelectionMode = false;
         AutomationProperties.SetName(selectedCount, Locale.T("Selected pages"));
 
         async Task UpdatePreview(int page)
         {
-            selectedCount.Text = $"{list.SelectedItems?.Count ?? 0} / {count}";
-            allPages.IsChecked = list.SelectedItems?.Count == count;
+            selectedCount.Text = $"{ImportPageCount()} / {count}";
             dialog.CanAccept = CanImport();
             if (page == requestedPage) return;
             requestedPage = page;
@@ -188,15 +186,49 @@ internal static class PdfImportDialog
 
         list.SelectionChanged += (_, args) =>
         {
+            if (changingSelectionMode) return;
             var previous = list.SelectedItems?.Contains(requestedPage) == true ? requestedPage : list.SelectedIndex;
             var page = args.AddedItems.Count > 1 ? Math.Max(0, previous) : args.AddedItems.OfType<int>().LastOrDefault(previous);
             _ = UpdatePreview(page);
         };
-        dialog.Opened += (_, _) => _ = UpdatePreview(list.SelectedIndex);
+        allPages.Click += (_, _) =>
+        {
+            var page = Math.Max(0, requestedPage);
+            var all = allPages.IsChecked == true;
+            changingSelectionMode = true;
+            try
+            {
+                list.SelectionMode = all ? SelectionMode.Single : SelectionMode.Multiple;
+                if (all) list.SelectedIndex = page;
+            }
+            finally { changingSelectionMode = false; }
+            _ = UpdatePreview(list.SelectedIndex);
+        };
+        pagePicker.AddHandler(InputElement.KeyDownEvent, (_, args) =>
+        {
+            if (args.KeyModifiers != KeyModifiers.None) return;
+            var step = args.Key switch
+            {
+                Key.Up or Key.Left => -1,
+                Key.Down or Key.Right => 1,
+                _ => 0
+            };
+            if (step == 0) return;
+            var page = requestedPage < 0 ? 0 : Math.Clamp(requestedPage + step, 0, count - 1);
+            list.SelectedIndex = page;
+            list.ScrollIntoView(page);
+            args.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        dialog.Opened += (_, _) =>
+        {
+            list.Focus();
+            _ = UpdatePreview(list.SelectedIndex);
+        };
         try
         {
             if (!await dialog.Ask(owner)) return null;
-            var pages = list.SelectedItems!.Cast<int>().Order().ToArray();
+            var pages = allPages.IsChecked == true ? Enumerable.Range(0, count).ToArray()
+                : list.SelectedItems!.Cast<int>().Order().ToArray();
             return new(pages, (PdfImportMode)mode.SelectedIndex, (int)dpi.Value!.Value);
         }
         finally
