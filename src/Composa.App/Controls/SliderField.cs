@@ -288,6 +288,13 @@ public sealed class SliderField : Control
 
     public override void Render(DrawingContext context)
     {
+        if (editing)
+        {
+            var editBounds = new Rect(Bounds.Size);
+            var editRadius = editBounds.Height / 2;
+            context.DrawRectangle(Palette.FieldEditing, null, editBounds, editRadius, editRadius);
+            return;
+        }
         if (!UseModernControls)
         {
             RenderFilledField(context);
@@ -483,9 +490,11 @@ public sealed class SliderField : Control
         var box = new TextBox
         {
             IsVisible = false, TextAlignment = TextAlignment.Right, MinHeight = 0, Padding = new Thickness(UseModernControls ? 2 : 6, 0), FontSize = UseModernControls ? 12 : 12.5,
-            VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(UseModernControls ? 3 : 4),
-            BorderThickness = UseModernControls ? new Thickness(0, 0, 0, 1) : new Thickness(1)
+            VerticalContentAlignment = VerticalAlignment.Center, Background = Brushes.Transparent,
+            BorderThickness = default
         };
+        box.Resources["TextControlBackgroundFocused"] = Brushes.Transparent;
+        box.Resources["TextControlBackgroundPointerOver"] = Brushes.Transparent;
         box.KeyDown += OnEditorKeyDown;
         box.LostFocus += (_, _) => { if (editing) CommitEdit(); };
         VisualChildren.Add(box);

@@ -4,6 +4,8 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Composa.AI;
+using Composa.App.AI;
 using Composa.App.Automation;
 using Composa.App.Dialogs;
 using Composa.Editing;
@@ -63,11 +65,24 @@ public class SmartObjectUiTests
         Assert.DoesNotContain(combos, combo => combo.Items.Cast<string>().SequenceEqual(new[] { "1", "2", "3" }));
         Assert.True(Screenshots.Save(dialog, "ai-advanced-variants"));
         dialog.Close(false); Assert.False(await asking); Assert.Equal(1, settings.AiVariants); Assert.Equal(Composa.AI.AiVariantMode.List, settings.AiVariantMode);
-        var upscaling = AiDialogs.Upscale(window, settings, 57, 43, false); Dispatcher.UIThread.RunJobs();
-        dialog = Assert.Single(window.OwnedWindows); var scale = dialog.GetVisualDescendants().OfType<ComboBox>().Single();
+        var first = new ImageModelChoice("First upscaler", "first.pth", new EngineProfile { Id = "first" });
+        var second = new ImageModelChoice("Second upscaler", "second.pth", new EngineProfile { Id = "second" });
+        var upscaling = AiDialogs.Upscale(window, settings, 57, 43, false, first, [first, second]);
+        Dispatcher.UIThread.RunJobs();
+        dialog = Assert.Single(window.OwnedWindows);
+        var picker = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "UpscaleModelPicker");
+        var scale = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c != picker);
+        Assert.Same(first, picker.SelectedItem);
+        Assert.Equal(new[] { first, second }, picker.Items.OfType<ImageModelChoice>());
         Assert.Equal(new[] { "×2", "×4" }, scale.Items.Cast<string>());
+        picker.SelectedItem = second;
+        scale.SelectedIndex = 1;
         Assert.True(Screenshots.Save(dialog, "ai-upscale-two-factors"));
-        dialog.Close(false); Assert.False(await upscaling); window.Close();
+        dialog.Close(true);
+        Assert.Same(second, await upscaling);
+        Assert.Equal(4, settings.OperationFor(second.Engine.Id, AiTaskKind.Upscale).UpscaleFactor);
+        Assert.Equal(2, settings.OperationFor(first.Engine.Id, AiTaskKind.Upscale).UpscaleFactor);
+        window.Close();
     }
 
     [AvaloniaFact]

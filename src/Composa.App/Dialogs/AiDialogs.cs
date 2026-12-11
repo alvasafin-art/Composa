@@ -1731,25 +1731,38 @@ public static partial class AiDialogs
         return value;
     }
 
-    public static async Task<bool> Upscale(Window owner, Settings settings, int width, int height, bool selection, EngineProfile? engine = null, AiTaskService? service = null, string? directModel = null)
+    internal static async Task<ImageModelChoice?> Upscale(Window owner, Settings settings, int width, int height, bool selection,
+        ImageModelChoice? current = null, ImageModelChoice[]? models = null)
     {
-        var profile = settings.OperationFor(engine?.Id, AiTaskKind.Upscale, engine?.PaidApi == true);
+        models ??= [];
+        var model = models.FirstOrDefault(candidate => candidate.SelectionKey == current?.SelectionKey)
+            ?? models.FirstOrDefault() ?? current;
+        AiOperationSettings Profile() => settings.OperationFor(model?.Engine.Id, AiTaskKind.Upscale, model?.Engine.PaidApi == true);
+        var profile = Profile();
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
         void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas"));
         var scale = Ui.Combo(new[] { 2, 4 }, factor, value => "×" + value, value => { factor = value; Refresh(); }, 100);
         Refresh();
-        var model = directModel ?? (engine != null
-            ? service?.Engines.ModelFor(engine, AiTaskKind.Upscale, settings.ComfyModelsFor(settings.ComfyServerUrl)).Name ?? engine.DisplayName
-            : Locale.T("Choose an upscaler in Operations."));
-        var label = Ui.Label(model);
-        Locale.Tip(label, "Choose installed weights in Model files.");
-        var dialog = new DialogWindow("AI Upscale", Ui.Column(12, CanvasDialogs.Form(("Model", label), ("Scale", scale)), dimensions), "Upscale")
-        { CanAccept = directModel != null || engine?.Binding(AiTaskKind.Upscale) != null };
-        if (!await dialog.Ask(owner)) return false;
-        settings.SetOperation(engine?.Id, AiTaskKind.Upscale, profile with { UpscaleFactor = factor });
+        Control modelField = Ui.Label(model?.Name ?? Locale.T("Choose an upscaler in Operations."));
+        if (models.Length > 0)
+        {
+            var picker = new ComboBox { Name = "UpscaleModelPicker", Width = 270 };
+            AiGenerationControls.PresentImageModels(picker, models);
+            picker.SelectedItem = model;
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (picker.SelectedItem is ImageModelChoice selected) model = selected;
+            };
+            modelField = picker;
+        }
+        var dialog = new DialogWindow("AI Upscale", Ui.Column(12,
+            CanvasDialogs.Form(("Model", modelField), ("Scale", scale)), dimensions), "Upscale")
+        { CanAccept = model?.Available == true };
+        if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
+        settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with { UpscaleFactor = factor });
         settings.Save();
-        return true;
+        return model;
     }
 
     public static async Task<AiPromptResult?> Prompt(Window owner, AiTaskKind task, Settings settings, int documentWidth, int documentHeight, string initialPrompt = "", AiTaskService? service = null, int referenceCount = 0, bool hasSelection = false, AiReferenceEditor? references = null,

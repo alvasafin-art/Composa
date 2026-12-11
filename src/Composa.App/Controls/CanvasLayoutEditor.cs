@@ -348,8 +348,9 @@ internal sealed class CanvasLayoutEditor : StackPanel
             };
         }
         Put(row, suffix, 1);
-        return new Border { Height = 30, CornerRadius = Palette.Capsule, Background = Palette.Field,
+        var surface = new Border { Height = 30, CornerRadius = Palette.Capsule, Background = Palette.Field,
             Padding = hideUnitWhileEditing ? Palette.CompactCapsulePadding : Palette.CapsuleTextPadding, Child = row };
+        return field is NumericUpDown ? Ui.EditableSurface(surface, field) : surface;
     }
     internal static Grid Row(string columns, double gap = 7) => new() { ColumnDefinitions = new ColumnDefinitions(columns), ColumnSpacing = gap };
 

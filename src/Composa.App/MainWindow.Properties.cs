@@ -88,11 +88,11 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(number, name);
         AddAt(field, number, 1);
         AddAt(field, unit, 2);
-        return new Border
+        return Ui.EditableSurface(new Border
         {
             Height = 30, Padding = Palette.CompactCapsulePadding, CornerRadius = Palette.Capsule,
-            Background = Palette.Field, Child = field, ClipToBounds = true
-        };
+            Child = field, ClipToBounds = true
+        }, number);
     }
 
     private Action? syncBrushColor;
@@ -117,6 +117,8 @@ public sealed partial class MainWindow
         if (s.Tool == Tool.Gradient || placedGradient != null && s.Tool is Tool.Move or Tool.Shape)
         {
             BuildGradientProperties(body, s, placedGradient);
+            if (s.Tool == Tool.Move && placedGradient != null && s.Document.SelectedLayerIds.Count == 1)
+                AddMoveDimensions(body, InspectorLayerTarget(s, placedGradient.Id));
             return;
         }
         if (optionsLayoutInspector is LayoutInspector.Offer or LayoutInspector.Preview)
@@ -234,6 +236,8 @@ public sealed partial class MainWindow
             else body.Children.Add(Ui.Label(Locale.T("Channel"), Palette.Secondary));
             return;
         }
+        if (s.Tool == Tool.Move && s.Document.SelectedLayerIds.Count == 1 && !s.IsEditingComponent)
+            AddMoveDimensions(body, CurrentLayer);
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
         if (optionsLayoutInspector != LayoutInspector.Group && s.Tool == Tool.Move && s.CanWrapSingleInAutoLayout)
@@ -254,6 +258,39 @@ public sealed partial class MainWindow
         }
         if (optionsLayoutInspector == LayoutInspector.Child) AddChildLayoutProperties(body, s, CurrentLayer);
         refreshOptions?.Invoke();
+    }
+
+    private void AddMoveDimensions(StackPanel body, Func<Layer?> current)
+    {
+        var size = Ui.Label("");
+        size.Name = "MoveLayerSize";
+        var scale = Ui.Label("");
+        scale.Name = "MoveLayerScale";
+        var sizeField = CanvasLayoutEditor.Field("Layer size", size);
+        var scaleField = CanvasLayoutEditor.Field("Scale", scale);
+        var rows = PropertyPair(sizeField, scaleField);
+        body.Children.Add(rows);
+
+        void Update()
+        {
+            if (current() is not { } layer) return;
+            var frame = layer.ControlTransform;
+            var bounds = layer.IsGroup ? EditorSession.LayoutBounds(layer) : default;
+            rows.IsVisible = layer.Pixels != null || !bounds.IsEmpty;
+            size.Text = layer.IsGroup
+                ? $"{bounds.Width:0.##} × {bounds.Height:0.##}{Locale.Unit(" px")}"
+                : $"{frame.Width:0.##} × {frame.Height:0.##}{Locale.Unit(" px")}";
+            scaleField.IsVisible = layer.Pixels != null;
+            if (layer.Pixels is not { } pixels) return;
+            var x = layer.Transform.Width / pixels.Width;
+            var y = layer.Transform.Height / pixels.Height;
+            var width = $"{x * 100:0.##}%";
+            var height = $"{y * 100:0.##}%";
+            scale.Text = width == height ? width : $"{width} × {height}";
+        }
+
+        refreshOptions += Update;
+        Update();
     }
 
     private void BuildBrushColorProperties(StackPanel body, EditorSession source, Func<Layer?> CurrentLayer)

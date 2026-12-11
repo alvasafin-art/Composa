@@ -1101,8 +1101,16 @@ public sealed partial class MainWindow
         if (task == AiTaskKind.Upscale && session is { } upscaleSession)
         {
             var area = upscaleSession.Selection == null ? upscaleSession.Document.Bounds : SelectionMask.Bounds(upscaleSession.Selection);
-            if (!await AiDialogs.Upscale(this, settings, area.Width, area.Height, upscaleSession.Selection != null,
-                panelEngine, direct == null ? aiTasks : null, PanelChoice(task)?.Name ?? direct?.Label)) return;
+            var models = PanelModels(task);
+            if (await AiDialogs.Upscale(this, settings, area.Width, area.Height, upscaleSession.Selection != null,
+                PanelChoice(task), models) is not { } selected || session != target ||
+                aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return;
+            chosenModel = modelDrafts[modelTask] = selected;
+            automaticModelDrafts.Remove(modelTask);
+            panelEngine = selected.Engine;
+            direct = selected.Direct;
+            useAssigned = selected.AssignedWorkflow;
+            RefreshEditorModels();
         }
         var aspect = AiAspect(task);
         var profile = AiOptions(task, panelEngine);

@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -19,6 +20,20 @@ public static class Ui
     };
 
     internal const int OverlayScrollBarGutter = 22;
+
+    internal static Border EditableSurface(Border surface, Control field)
+    {
+        void Refresh() => surface.Background = field.IsKeyboardFocusWithin ? Palette.FieldEditing :
+            surface.IsPointerOver && field.IsEffectivelyEnabled ? Palette.Hover : Palette.Field;
+        field.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == InputElement.IsKeyboardFocusWithinProperty || e.Property == InputElement.IsEffectivelyEnabledProperty) Refresh();
+        };
+        surface.PointerEntered += (_, _) => Refresh();
+        surface.PointerExited += (_, _) => Refresh();
+        Refresh();
+        return surface;
+    }
 
     public static TextBlock Label(string text, IBrush? brush = null, double? size = null, FontWeight weight = FontWeight.Normal)
     {

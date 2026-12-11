@@ -33,9 +33,6 @@ internal static class AiGenerationControls
             Padding = inlinePanel ? new Thickness(11, 7) : new Thickness(9, 5),
             CornerRadius = new CornerRadius(inlinePanel ? 10 : 4), PlaceholderText = placeholder
         };
-        field.Resources["TextControlBackgroundFocused"] = Palette.Window;
-        field.Resources["TextControlBorderBrushFocused"] = Palette.Accent;
-        field.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
         return field;
     }
 

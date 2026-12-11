@@ -180,8 +180,12 @@ public static partial class CanvasDialogs
     public static async Task<(int Width, int Height, double Resolution)?> ImageSize(Window owner, int currentWidth, int currentHeight, double resolution)
     {
         int width = currentWidth, height = currentHeight;
-        var printSize = Ui.Label("", Palette.Secondary);
-        void RefreshSize() => printSize.Text = Locale.Message($"{width * 25.4 / resolution:0.#} × {height * 25.4 / resolution:0.#} mm");
+        string PrintSize(int w, int h, double dpi) => Locale.Message($"{w * 25.4 / dpi:0.#} × {h * 25.4 / dpi:0.#} mm");
+        // Reserve the widest readout before ShowDialog measures the size-to-content window.
+        var printSize = Ui.Label(PrintSize(DocumentLimits.MaxSide, DocumentLimits.MaxSide, 1), Palette.Secondary, 12.5);
+        printSize.Measure(Size.Infinity);
+        printSize.Width = printSize.DesiredSize.Width + 4;
+        void RefreshSize() => printSize.Text = PrintSize(width, height, resolution);
         RefreshSize();
         var constrain = true;
         var syncing = false;
@@ -190,13 +194,17 @@ public static partial class CanvasDialogs
         {
             width = (int)v; RefreshSize();
             if (!constrain || syncing) return;
-            syncing = true; heightBox.Value = Math.Max(1, (int)Math.Round(v * currentHeight / currentWidth)); syncing = false;
+            syncing = true;
+            heightBox.Value = Math.Clamp((long)Math.Round(v * currentHeight / currentWidth), 1, DocumentLimits.MaxSide);
+            syncing = false;
         }, width: 120);
         heightBox = Ui.Number(height, 1, DocumentLimits.MaxSide, v =>
         {
             height = (int)v; RefreshSize();
             if (!constrain || syncing) return;
-            syncing = true; widthBox.Value = Math.Max(1, (int)Math.Round(v * currentWidth / currentHeight)); syncing = false;
+            syncing = true;
+            widthBox.Value = Math.Clamp((long)Math.Round(v * currentWidth / currentHeight), 1, DocumentLimits.MaxSide);
+            syncing = false;
         }, width: 120);
         var resolutionBox = Ui.Number(resolution, 1, 9600, v => { resolution = v; RefreshSize(); }, width: 120);
         var body = Ui.Column(12,

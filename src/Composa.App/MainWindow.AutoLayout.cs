@@ -150,6 +150,7 @@ public sealed partial class MainWindow
         var direction = Ui.Segments(row, column);
         direction.Name = "AutoLayoutDirection";
         var alignment = new Border { Name = "AutoLayoutAlignment" };
+        alignment.Resources[Icons.StyleResource] = IconStyle.Filled;
         RadioButton[] alignmentButtons = [];
         LayoutDirection? alignmentDirection = null;
 

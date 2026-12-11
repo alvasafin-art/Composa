@@ -14,7 +14,6 @@ namespace Composa.App.AI;
 internal sealed class AiInlineRun
 {
     private enum Phase { Ready, Queue, Wait, Progress, Apply, Cancel, Done, Charge, Failed, Cancelled }
-    private static readonly Icons.Icon Clock = new("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18Z M12 7v5l3 2");
     private static readonly Icons.Icon Check = new("M5 12l4 4L19 6");
     private const double Width = 84;
     private const double Height = 28;
@@ -48,7 +47,6 @@ internal sealed class AiInlineRun
     private readonly TextBlock caption = Ui.Label("", size: AiGenerationControls.ToolbarLabelSize, weight: FontWeight.SemiBold);
     private StackPanel? label;
     private Control? outgoing;
-    private TranslateTransform? enter;
     private Phase phase;
     private long entered;
     private long colorStarted;
@@ -61,7 +59,6 @@ internal sealed class AiInlineRun
     private int seconds;
     private bool supportsVariants;
     private bool canStart;
-    private double captionWidth;
     private int shownSecond = -1;
     internal static string RunLabel => Locale.Language == "ru" ? Locale.T("Generation start") : "Run";
 
@@ -72,6 +69,8 @@ internal sealed class AiInlineRun
         this.stop = stop;
         this.ready = ready;
         caption.VerticalAlignment = VerticalAlignment.Center;
+        caption.TextTrimming = TextTrimming.CharacterEllipsis;
+        caption.FontFeatures = FontFeatureCollection.Parse("tnum");
         run.Name = "AiRun";
         run.Classes.Remove("accent");
         run.Width = run.MinWidth = Width;
@@ -204,7 +203,12 @@ internal sealed class AiInlineRun
         {
             // Snapshot the previous row's text so timer ticks never modify a fading label.
             label!.Children.Remove(caption);
-            label.Children.Add(Ui.Label(caption.Text ?? "", caption.Foreground, caption.FontSize, FontWeight.SemiBold));
+            var previous = Ui.Label(caption.Text ?? "", caption.Foreground, caption.FontSize, FontWeight.SemiBold);
+            previous.MaxWidth = caption.MaxWidth;
+            previous.Width = caption.Width;
+            previous.TextTrimming = caption.TextTrimming;
+            previous.FontFeatures = caption.FontFeatures;
+            label.Children.Add(previous);
         }
         entered = Stopwatch.GetTimestamp();
         if (ColorsMoving(next) && !ColorsMoving(phase) && colors.Opacity < .001)
@@ -222,15 +226,14 @@ internal sealed class AiInlineRun
         caption.Foreground = phase == Phase.Ready ? Palette.ActionText : Brushes.White;
         Icons.Icon? glyph = phase switch
         {
-            Phase.Ready => Icons.Run, Phase.Queue or Phase.Wait or Phase.Progress or Phase.Apply => Clock,
+            Phase.Ready => Icons.Run,
             Phase.Done => Check, Phase.Charge when operation?.CreditsUsed != null => Icons.Coin, _ => null
         };
         label = glyph is { } icon ? Ui.Row(4, Icons.Create(icon, 13, caption.Foreground), caption) : Ui.Row(0, caption);
-        captionWidth = Width - 8 - (glyph != null ? 17 : 0);
+        caption.MaxWidth = Width - 8 - (glyph != null ? 17 : 0);
+        caption.Width = phase == Phase.Progress ? caption.MaxWidth : double.NaN;
         label.HorizontalAlignment = HorizontalAlignment.Center;
         label.IsHitTestVisible = false;
-        enter = new TranslateTransform(0, outgoing == null ? 0 : 3);
-        label.RenderTransform = enter;
         label.Opacity = outgoing == null ? 1 : 0;
         face.Children.Add(label);
         progress.IsVisible = phase == Phase.Progress;
@@ -258,14 +261,7 @@ internal sealed class AiInlineRun
             Phase.Cancelled => Locale.T("Canceled"),
             _ => RunLabel
         };
-        if (caption.Text != text)
-        {
-            const double fontSize = AiGenerationControls.ToolbarLabelSize;
-            var typeface = new Typeface(caption.FontFamily, caption.FontStyle, caption.FontWeight);
-            var measured = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, fontSize, caption.Foreground);
-            caption.FontSize = fontSize * Math.Min(1, captionWidth / Math.Max(1, measured.Width));
-            caption.Text = text;
-        }
+        if (caption.Text != text) caption.Text = text;
         var hint = phase switch
         {
             Phase.Wait => operation?.Stage == null ? Locale.T("Waiting for the model") : Locale.T(operation.Stage),
@@ -286,7 +282,6 @@ internal sealed class AiInlineRun
             var blend = SmoothStep(age / 180);
             outgoing.Opacity = 1 - blend;
             label!.Opacity = blend;
-            enter!.Y = 3 * (1 - blend);
             if (blend >= 1) { face.Children.Remove(outgoing); outgoing = null; }
         }
         if (ColorsMoving(phase))
