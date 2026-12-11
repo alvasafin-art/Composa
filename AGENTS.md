@@ -13,7 +13,7 @@ Composa is a from-scratch implementation of the macOS image editor [Compositor](
 
 ## Interface design
 
-- Before designing or changing UI, read the [Composa interface style guide](docs/design/ui-style/README.md). Identify the closest equivalent control in the current editor and reuse its component, theme resources, spacing and states. If existing variants disagree, follow the pattern and code reference named in the guide. Apply this to mockups, new screens and changes to existing controls.
+- Before designing or changing UI, read the [Composa interface style guide](docs/design/ui-style/README.md) and use the [surface map](docs/design/ui-style/surfaces.md) for screen layout. Identify the closest equivalent in the current editor and reuse its component, theme resources, spacing and states. If existing variants disagree, follow the pattern and code reference named in the guide. Apply this to mockups, new screens and changes to existing controls.
 - Check the affected surfaces in the supported themes, in Russian and English, and at the narrowest supported layout. Use the existing headless screenshot tests for visual comparisons. When a change establishes a new shared pattern or an intentional exception, update the style guide in the same PR.
 
 ## Rules that keep the editor correct
