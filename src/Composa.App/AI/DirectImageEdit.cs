@@ -12,6 +12,7 @@ internal sealed class DirectImageEdit : IDisposable
     private readonly PartnerImageInputs inputs;
     private readonly SKRectI frame;
     private readonly SKRectI content;
+    private readonly bool gemini;
 
     internal int Width => frame.Width;
     internal int Height => frame.Height;
@@ -19,14 +20,25 @@ internal sealed class DirectImageEdit : IDisposable
     internal SKBitmap? OutputMask() => inputs.OutputMask();
 
     internal string RegionPromptFor(string prompt, AiTaskRequest request) =>
-        RegionPrompt.MaskedPrompt(prompt, request, inputs.SourceBounds, content, new SKSizeI(Width, Height));
+        RegionPrompt.MaskedPrompt(prompt, request, inputs.ModelBounds, content, new SKSizeI(Width, Height));
 
     internal DirectImageEdit(AiTaskInputs prepared, AiTaskRequest request, DirectImageGenerator? generator = null)
     {
-        inputs = new PartnerImageInputs(prepared, request, planPartnerOutput: false);
+        gemini = generator?.IsGemini == true;
+        inputs = new PartnerImageInputs(prepared, request, planPartnerOutput: false,
+            fullMaskInput: gemini && request.Task == AiTaskKind.GenerativeFill);
         var source = inputs.Images["apiSource"];
         var (width, height) = generator?.GenerationSize(inputs.DesiredSize.Width, inputs.DesiredSize.Height)
             ?? DirectImageGenerator.RequestSize(source.Width, source.Height);
+        if (gemini)
+        {
+            var ratio = NanoBanana.Ratio(source.Width, source.Height);
+            var minimum = (int)Math.Ceiling(512.0 / Math.Min(ratio.W, ratio.H));
+            var maximum = (int)Math.Floor(Math.Sqrt(2048.0 * 2048 / ratio.W / ratio.H));
+            var fit = (int)Math.Ceiling(Math.Max((double)source.Width / ratio.W, (double)source.Height / ratio.H));
+            var units = Math.Clamp(fit, minimum, maximum);
+            (width, height) = (ratio.W * units, ratio.H * units);
+        }
         frame = SKRectI.Create(width, height);
         var scale = Math.Min((double)width / source.Width, (double)height / source.Height);
         var w = Math.Max(1, (int)Math.Round(source.Width * scale));
@@ -56,9 +68,27 @@ internal sealed class DirectImageEdit : IDisposable
         using (var canvas = new SKCanvas(coverage))
         {
             canvas.Clear(SKColors.Transparent);
-            canvas.DrawImage(Pixels.ImageOf(selection), inputs.SourceBounds, content, new SKSamplingOptions(SKFilterMode.Nearest));
+            canvas.DrawImage(Pixels.ImageOf(selection), inputs.ModelBounds, content, new SKSamplingOptions(SKFilterMode.Nearest));
         }
         using var mask = Pixels.NewColor(Width, Height);
+        if (gemini && nativeMask)
+        {
+            var alpha = coverage.GetPixelSpan();
+            var rgba = mask.GetPixelSpan();
+            for (var y = 0; y < Height; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (var x = 0; x < Width; x++)
+                {
+                    var offset = y * mask.RowBytes + x * 4;
+                    var value = (byte)(alpha[y * coverage.RowBytes + x] > 0 ? 255 : 0);
+                    rgba[offset] = rgba[offset + 1] = rgba[offset + 2] = value;
+                    rgba[offset + 3] = 255;
+                }
+            }
+            Pixels.Invalidate(mask);
+            return new(images, EncodePng(mask));
+        }
         using (var canvas = new SKCanvas(mask))
         {
             canvas.Clear(SKColors.Black);
@@ -78,7 +108,7 @@ internal sealed class DirectImageEdit : IDisposable
             var ratioError = Math.Abs((double)generated.Width / generated.Height / ((double)Width / Height) - 1);
             if (ratioError > 0.025)
                 throw new InvalidDataException("The model returned a different aspect ratio. The edit was discarded.");
-            var crop = inputs.SourceBounds;
+            var crop = inputs.ModelBounds;
             var fitted = Pixels.NewColor(crop.Width, crop.Height);
             try
             {

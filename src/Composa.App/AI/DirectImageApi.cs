@@ -9,7 +9,7 @@ namespace Composa.App.AI;
 
 internal sealed class DirectImageApi
 {
-    private enum Format { OpenAiImages, OpenRouter, Polza }
+    private enum Format { OpenAiImages, OpenRouter, Polza, Gemini }
     private readonly Format format;
     private readonly Uri baseAddress;
     private const string GenerationPath = "/images/generations";
@@ -24,11 +24,13 @@ internal sealed class DirectImageApi
         catch (FormatException) { return false; }
     }
     internal Uri CredentialEndpoint => Endpoint(edit: false);
-    internal Uri CatalogEndpoint => new(baseAddress.AbsoluteUri.TrimEnd('/') + (format == Format.OpenRouter ? "/models?output_modalities=image" : "/models"));
+    internal Uri CatalogEndpoint => format == Format.Gemini ? GeminiImageApi.Models :
+        new(baseAddress.AbsoluteUri.TrimEnd('/') + (format == Format.OpenRouter ? "/models?output_modalities=image" : "/models"));
     internal string Protocol => format switch
     {
         Format.Polza => "Polza Images",
         Format.OpenRouter => "OpenRouter Images",
+        Format.Gemini => "Google Gemini",
         _ => "OpenAI Images"
     };
 
@@ -44,6 +46,8 @@ internal sealed class DirectImageApi
             || uri.Scheme == "http" && !uri.IsLoopback || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
             throw new FormatException("Enter an HTTPS image API address, or an HTTP loopback address, without credentials or query parameters.");
         var path = uri.AbsolutePath.TrimEnd('/');
+        if (GeminiImageProfile.IsNativeAddress(uri))
+            return new(new Uri(uri.GetLeftPart(UriPartial.Authority)), Format.Gemini);
         var format = uri.IdnHost.Equals("polza.ai", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/media", StringComparison.OrdinalIgnoreCase)
             ? Format.Polza : uri.IdnHost.Equals("openrouter.ai", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/images", StringComparison.OrdinalIgnoreCase)
                 ? Format.OpenRouter : Format.OpenAiImages;
@@ -64,6 +68,7 @@ internal sealed class DirectImageApi
         var prefix = baseAddress.AbsoluteUri.TrimEnd('/');
         return format switch
         {
+            Format.Gemini => GeminiImageApi.Endpoint,
             Format.OpenRouter => new(prefix + "/images"),
             Format.Polza when edit => new(prefix + "/media"),
             Format.Polza => new((prefix.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? prefix[..^1] + "2" : prefix) + GenerationPath),

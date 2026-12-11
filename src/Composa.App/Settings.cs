@@ -485,6 +485,9 @@ public sealed record AiOperationSettings
     public bool IdeogramMagicPrompt { get; init; }
     public List<AiLoraSetting> Loras { get; init; } = [];
     public string ApiQuality { get; init; } = "low";
+    public string NanoBananaBackground { get; init; } = "";
+    public bool GeminiWebSearch { get; init; }
+    public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
     public string NanoBananaMaskMode { get; init; } = "contextCrop";
     public int UpscaleFactor { get; init; } = 2;

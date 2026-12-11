@@ -20,7 +20,9 @@ public enum AiTaskKind
     Relight,
     Upscale,
     SelectSubject,
-    ObjectSelection
+    ObjectSelection,
+    DecomposeImage,
+    GenerateSvg
 }
 
 public static class AiTasks
@@ -36,6 +38,8 @@ public static class AiTasks
         AiTaskKind.MatchToScene => "Match to Scene",
         AiTaskKind.SelectSubject => "Select Subject",
         AiTaskKind.ObjectSelection => "Object Selection",
+        AiTaskKind.DecomposeImage => "Decompose into layers",
+        AiTaskKind.GenerateSvg => "Generate editable SVG",
         _ => Regex.Replace(task.ToString(), "([a-z])([A-Z])", "$1 $2")
     };
 

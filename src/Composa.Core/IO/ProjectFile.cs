@@ -76,6 +76,7 @@ public static class ProjectFile
     {
         public Guid Id { get; set; }
         public SmartObjectLink? Link { get; set; }
+        public bool HasOriginalSvg { get; set; }
         public Manifest Content { get; set; } = new();
     }
 
@@ -255,6 +256,12 @@ public static class ProjectFile
             var key = "object-" + sources.Count;
             sources.Add(source, key);
             var record = new SmartRecord { Id = source.Id, Link = source.Link }; objects.Add(key, record);
+            if (!source.OriginalSvg.IsEmpty)
+            {
+                using var svg = Entry("objects/" + key + ".svg").Open();
+                svg.Write(source.OriginalSvg.Span);
+                record.HasOriginalSvg = true;
+            }
             record.Content = RecordDocument(source.OpenDocument());
             return key;
         }
@@ -532,7 +539,20 @@ public static class ProjectFile
 #if CANVAS_PERFORMANCE
             var previewStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            var source = SmartObjectSource.Create(value, record.Id == Guid.Empty ? null : record.Id, record.Link);
+            byte[] originalSvg = [];
+            if (record.HasOriginalSvg)
+            {
+                var svgEntry = zip.GetEntry("objects/" + key + ".svg");
+                if (svgEntry == null || svgEntry.Length is < 1 or > SmartObjectSource.MaxOriginalSvgBytes)
+                    throw new InvalidDataException("The embedded SVG source is missing or too large.");
+                allocatedPixels += (svgEntry.Length + 3) / 4;
+                if (allocatedPixels > DocumentLimits.DocumentPixelBudget)
+                    throw new InvalidDataException("The project exceeds the document raster budget.");
+                originalSvg = new byte[(int)svgEntry.Length];
+                using var svg = svgEntry.Open();
+                svg.ReadExactly(originalSvg);
+            }
+            var source = SmartObjectSource.Create(value, record.Id == Guid.Empty ? null : record.Id, record.Link, originalSvg);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("CMPS materialize embedded preview", previewStart);
 #endif

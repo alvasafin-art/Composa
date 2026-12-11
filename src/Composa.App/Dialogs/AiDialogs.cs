@@ -1734,6 +1734,16 @@ public static partial class AiDialogs
     public static async Task<bool> Upscale(Window owner, Settings settings, int width, int height, bool selection, EngineProfile? engine = null, AiTaskService? service = null, string? directModel = null)
     {
         var profile = settings.OperationFor(engine?.Id, AiTaskKind.Upscale, engine?.PaidApi == true);
+        if (engine?.Id == GeminiImageProfile.EngineId)
+        {
+            var resolution = GeminiImageProfile.UpscaleSizes.Contains(profile.ApiQuality) ? profile.ApiQuality : "2K";
+            var pick = Ui.Combo(GeminiImageProfile.UpscaleSizes, resolution, value => value, value => resolution = value, 100);
+            var fields = CanvasDialogs.Form(("Model", Ui.Label(directModel ?? "Nano Banana 3")), ("Resolution", pick));
+            if (!await new DialogWindow("AI Upscale", fields, "Upscale").Ask(owner)) return false;
+            settings.SetOperation(engine.Id, AiTaskKind.Upscale, profile with { ApiQuality = resolution });
+            settings.Save();
+            return true;
+        }
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
         void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas"));

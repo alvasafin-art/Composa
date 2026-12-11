@@ -1,6 +1,7 @@
 using Composa.AI;
 using Composa.Editing;
 using Composa.Model;
+using Composa.IO;
 using Composa.Rendering;
 using Composa.Selections;
 using SkiaSharp;
@@ -22,6 +23,8 @@ public sealed partial class AiTaskService
         }
         var selectionTask = request.Task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject;
         var upscale = request.Task == AiTaskKind.Upscale;
+        var decompose = request.Task == AiTaskKind.DecomposeImage;
+        var svg = request.Task == AiTaskKind.GenerateSvg;
         var utility = selectionTask || upscale;
         if (utility)
         {
@@ -50,6 +53,7 @@ public sealed partial class AiTaskService
             LastDirectImageCharge = (generator, charge);
         }
         var remaining = new List<SKBitmap>();
+        byte[]? svgSource = null;
         try
         {
             if (request.Task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground)
@@ -67,7 +71,9 @@ public sealed partial class AiTaskService
             var hasReferences = request.ReferenceImages.Count > 0 || request.ReferenceImage != null;
             Operation = new() { Status = AiOperationStatus.Queued, Stage = "Preparing inputs" };
             StateChanged?.Invoke();
-            using var prepared = edit || utility || hasReferences ? await PrepareInputsAsync(target, request, 6, linked.Token) : null;
+            var inputRequest = decompose ? request with { Task = AiTaskKind.ImageEdit } : request;
+            using var prepared = edit || utility || hasReferences || decompose
+                ? await PrepareInputsAsync(target, inputRequest, generator.ReferenceLimit(request.Task), linked.Token) : null;
             if (expand && request.ExpansionMode == AiExpansionMode.MaskedRegion && SelectionMask.IsEmpty(prepared!.PreprocessedMask!))
                 throw new InvalidOperationException("No empty canvas in the target area. Extend Crop, expose transparent space, or choose Whole image.");
             var modelMask = expand && request.ExpansionMode == AiExpansionMode.MaskedRegion ? prepared!.PreprocessedMask
@@ -80,7 +86,7 @@ public sealed partial class AiTaskService
             if (editInputs != null)
             {
                 prompt = editInputs.RegionPromptFor(prompt, request);
-                var nativeMask = modelMask != null && generator.UsesNativeMask;
+                var nativeMask = modelMask != null && (generator.UsesNativeMask || generator.IsGemini && fill);
                 files = await Task.Run(() => editInputs.Encode(prepared!, modelMask, nativeMask, linked.Token), linked.Token);
                 prompt = "Edit the first image. Preserve its framing, proportions and unchanged details. "
                     + (hasReferences ? "Use the following reference images as guidance. " : "")
@@ -96,7 +102,12 @@ public sealed partial class AiTaskService
                 }).ToArray()), linked.Token);
                 prompt = "Use the attached images as visual references for the new image. " + prompt;
             }
-            var variants = request.Settings.Variants;
+            if (decompose)
+            {
+                files = new([await Task.Run(() => DirectImageEdit.EncodePng(prepared!.SourceImage), linked.Token)]);
+                prompt = "Decompose this image into 3 to 6 separate full-canvas PNG layers. Return the reconstructed background first, then isolated foreground elements on transparent layers in stacking order. Preserve the position, scale and framing of every element. " + request.Prompt;
+            }
+            var variants = decompose || svg ? 1 : request.Settings.Variants;
             var stage = utility ? generator.Label : generator.Route switch
             {
                 ImageGenerationRoute.LocalCodex => "Generating through Codex CLI…",
@@ -110,6 +121,33 @@ public sealed partial class AiTaskService
                 EnsureTargetAvailable(targetAvailable, linked.Token);
                 Operation = new() { Status = AiOperationStatus.Running, Stage = variants == 1 ? stage : $"{i + 1}/{variants} · {stage}" };
                 StateChanged?.Invoke();
+                if (generator.IsGemini && !selectionTask)
+                {
+                    if (upscale) files = new([await Task.Run(() => DirectImageEdit.EncodePng(prepared!.SourceImage), linked.Token)]);
+                    var width = editInputs?.Width ?? (decompose ? prepared!.SourceImage.Width : request.Settings.Width);
+                    var height = editInputs?.Height ?? (decompose ? prepared!.SourceImage.Height : request.Settings.Height);
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+                    timeout.CancelAfter(TimeSpan.FromMinutes(6));
+                    using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
+                        width, height, files, request.Settings.Values, timeout.Token, progress));
+                    svgSource = output.Svg;
+                    if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
+                    while (output.Images.Count != 0)
+                    {
+                        var generated = output.TakeFirst();
+                        if (editInputs != null) generated = await Task.Run(() => editInputs.Finish(generated));
+                        if (remove && prepared!.SelectionMask is { } geminiRemoval)
+                        {
+                            using var unmatched = generated;
+                            generated = await Task.Run(() => AiResultPostprocessor.MatchRemoval(unmatched, prepared.ContextImage, geminiRemoval, prepared.Seed));
+                        }
+                        remaining.Add(generated);
+                        outputPixels += (long)generated.Width * generated.Height;
+                    }
+                    if (!utility && outputPixels + maskPixels * remaining.Count > DocumentLimits.DocumentPixelBudget)
+                        throw new InvalidOperationException("These variants exceed the document's raster budget.");
+                    continue;
+                }
                 SKBitmap image;
                 if (utility)
                 {
@@ -141,7 +179,9 @@ public sealed partial class AiTaskService
                     throw new InvalidOperationException("These variants exceed the document's raster budget.");
             }
             var mode = selectionTask ? AiOutputMode.Selection : outputMask != null ? AiOutputMode.NewLayerWithMask : AiOutputMode.NewLayer;
-            var placement = upscale ? prepared!.TargetBounds : edit || selectionTask ? bounds : Fit(remaining[0], bounds);
+            if (decompose && remaining.Count < 2)
+                throw new InvalidDataException("Gemini returned a single image instead of separate layers.");
+            var placement = svg ? bounds : upscale ? prepared!.TargetBounds : edit || selectionTask ? bounds : Fit(remaining[0], bounds);
             Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null, TransferBytes = null };
             StateChanged?.Invoke();
             await WaitForResultTargetAsync(target, targetAvailable, linked.Token);
@@ -151,9 +191,47 @@ public sealed partial class AiTaskService
             var layerOnly = ResultNeedsSeparateLayer(target, initialState, initialLayer, mode);
             var hasExpansionFrame = expand && prepared?.ExpansionBounds != null;
             layerOnly |= hasExpansionFrame && expansionFrameUnchanged?.Invoke() == false;
-            Insert(editor, request.Task, mode, remaining, placement, inputs: prepared, variants: variants > 1,
-                localOutputMask: outputMask, layerOnly: layerOnly);
-            remaining.Clear(); // The document and Undo now own these pixels.
+            if (svg)
+            {
+                using var source = new MemoryStream(svgSource!, writable: false);
+                var content = SvgImporter.ReadVectors(source, DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels());
+                if (content == null)
+                {
+                    if (remaining.Count == 0) throw new InvalidDataException("Gemini returned an SVG without a usable preview.");
+                    var preview = remaining[0];
+                    content = new Document(preview.Width, preview.Height);
+                    content.Layers.Add(Layer.Raster("SVG preview", preview));
+                }
+                else
+                {
+                    foreach (var image in remaining) image.Dispose();
+                    remaining.Clear();
+                }
+                try { target.PlaceSmartObject(content, "Nano Banana 3 SVG", originalSvg: svgSource); }
+                catch
+                {
+                    if (remaining.Count == 0)
+                        foreach (var pixels in content.AllLayers().Select(layer => layer.Pixels).OfType<SKBitmap>()) pixels.Dispose();
+                    throw;
+                }
+                remaining.Clear();
+            }
+            else if (decompose)
+            {
+                var frame = Fit(remaining[0], bounds);
+                var layerBounds = new SKRect(frame.Left, frame.Top, frame.Right, frame.Bottom);
+                if (remaining.Any(image => image.Width != remaining[0].Width || image.Height != remaining[0].Height))
+                    throw new InvalidDataException("Gemini returned layers with different canvas sizes.");
+                target.InsertAiOutput(request.Task, remaining.Select((image, index) =>
+                    new AiOutput(index == 0 ? "Background" : $"Layer {index}", image, Bounds: layerBounds)).ToList(), group: true);
+                remaining.Clear();
+            }
+            else
+            {
+                Insert(editor, request.Task, mode, remaining, placement, inputs: prepared, variants: remaining.Count > 1,
+                    localOutputMask: outputMask, layerOnly: layerOnly, preserveUpscalePixels: upscale && generator.IsGemini);
+                remaining.Clear();
+            }
             var total = charges.Count == variants && charges.All(rate => rate.Currency == charges[0].Currency)
                 ? new ImageApiRate(charges.Sum(rate => rate.Minimum), charges.Sum(rate => rate.Maximum), charges[0].Currency).Label : null;
             Operation = new() { Status = AiOperationStatus.Completed, Stage = "Completed", DirectCharge = total };

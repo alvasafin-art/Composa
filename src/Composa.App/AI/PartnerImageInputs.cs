@@ -26,9 +26,11 @@ internal sealed class PartnerImageInputs : IDisposable
     internal const int MaximumContextPadding = 1024;
     internal SKBitmap SourceReference => original.ContextImage;
     internal SKRectI SourceBounds => crop;
+    internal SKRectI ModelBounds => modelBounds;
     internal (int Width, int Height) DesiredSize { get; }
 
-    public PartnerImageInputs(AiTaskInputs inputs, AiTaskRequest request, string? apiModel = null, bool planPartnerOutput = true)
+    public PartnerImageInputs(AiTaskInputs inputs, AiTaskRequest request, string? apiModel = null, bool planPartnerOutput = true,
+        bool fullMaskInput = false)
     {
         original = inputs; this.request = request; nano = NanoBanana.IsModel(apiModel);
         nano3 = apiModel == NanoBanana.Model3;
@@ -56,7 +58,8 @@ internal sealed class PartnerImageInputs : IDisposable
             }
         }
         var nanoMask = nano3 && request.Task == AiTaskKind.GenerativeFill ? mask : null;
-        modelBounds = nanoMask != null && Equals(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting), NanoBanana.FullImage)
+        modelBounds = fullMaskInput && mask != null ||
+            nanoMask != null && Equals(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting), NanoBanana.FullImage)
             ? source.Info.Rect : crop;
         if (request.Task != AiTaskKind.GenerateImage) Images["apiSource"] = Own(Crop(source, modelBounds));
         for (var i = 0; i < inputs.ReferenceImages.Count; i++) Images[$"referenceImage{i + 1}"] = inputs.ReferenceImages[i];
@@ -123,7 +126,9 @@ internal sealed class PartnerImageInputs : IDisposable
                 node["resolution"] = resolution;
                 node["resolution.aspect_ratio"] = aspect;
                 node["thinking_level"] = NanoBanana.ThinkingLevel(request.Settings.Values.GetValueOrDefault(NanoBanana.ThinkingSetting)?.ToString());
-                node["background"] = request.Task == AiTaskKind.GenerateImage ? "auto" : "opaque";
+                var background = request.Settings.Values.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) as string;
+                node["background"] = GeminiImageProfile.Backgrounds.Contains(background)
+                    ? background : request.Task == AiTaskKind.GenerateImage ? "auto" : "opaque";
             }
             else
             {
@@ -209,7 +214,11 @@ internal sealed class PartnerImageInputs : IDisposable
     internal SKBitmap FinishUnmasked(SKBitmap generated)
     {
         if(nano) generated=NanoBanana.Unpad(generated,nanoContent,nanoPadded);
-        if (request.Task == AiTaskKind.GenerateImage) { using(generated) return Resize(generated,original.CanvasWidth,original.CanvasHeight); }
+        if (request.Task == AiTaskKind.GenerateImage)
+        {
+            if (nano3) return generated;
+            using (generated) return Resize(generated, original.CanvasWidth, original.CanvasHeight);
+        }
         using (generated)
         {
             if (AlignsFullEdit) return FitCrop(generated);

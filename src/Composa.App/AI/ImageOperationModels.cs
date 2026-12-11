@@ -88,12 +88,22 @@ internal static class ImageOperationModels
         var remote = draft with { Route = ImageGenerationRoute.RemoteCodex };
         if (remote.Availability(draft.Task) == null) yield return DirectChoice(remote);
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
+        var availableApiModels = apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0)
+            .DistinctBy(item => item.Id).ToArray();
+        if (GeminiImageProfile.IsLayered(draft.Task))
+        {
+            if (apiEnabled)
+                foreach (var (id, label) in availableApiModels.Where(item => GeminiImageProfile.Matches(api.ApiAddress, item.Id)))
+                    yield return DirectChoice(api with { ApiModel = id }, label, apiName);
+            yield break;
+        }
         if (IsUtility(draft.Task))
         {
             var legacy = api with { ApiModel = "" };
             if (legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
             if (apiEnabled && draft.Task == AiTaskKind.Upscale)
-                foreach (var (id, label) in apiModels.Where(item => upscalers?.Contains(item.Id) == true))
+                foreach (var (id, label) in availableApiModels.Where(item => upscalers?.Contains(item.Id) == true ||
+                    GeminiImageProfile.Matches(api.ApiAddress, item.Id)))
                     yield return DirectChoice(api with { ApiModel = id }, label, apiName);
             yield break;
         }
