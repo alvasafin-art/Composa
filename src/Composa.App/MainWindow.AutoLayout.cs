@@ -120,10 +120,16 @@ public sealed partial class MainWindow
         {
             body.Children.Add(Ui.Label(target.Document.SelectedLayerIds.Count == 1 ? target.ActiveLayer!.Name :
                 $"{Locale.T("Selected Layers")} · {target.Document.SelectedLayerIds.Count}", weight: FontWeight.SemiBold));
-            var button = LayoutButton("Auto Layout", () => _ = PrepareAutoLayout());
-            button.Name = "CreateAutoLayout";
-            body.Children.Add(button);
+            body.Children.Add(CreateAutoLayoutButton());
         }
+    }
+
+    private Button CreateAutoLayoutButton()
+    {
+        // Avalonia can retain detached controls. Keep this handler outside closures that capture the session.
+        var button = LayoutButton("Auto Layout", () => _ = PrepareAutoLayout());
+        button.Name = "CreateAutoLayout";
+        return button;
     }
 
     private void AddGroupLayoutProperties(StackPanel body, EditorSession target, Func<Layer?> current)

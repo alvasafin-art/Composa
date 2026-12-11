@@ -237,11 +237,7 @@ public sealed partial class MainWindow
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
         if (optionsLayoutInspector != LayoutInspector.Group && s.Tool == Tool.Move && s.CanWrapSingleInAutoLayout)
-        {
-            var wrapLayer = LayoutButton("Auto Layout", () => _ = PrepareAutoLayout());
-            wrapLayer.Name = "CreateAutoLayout";
-            body.Children.Add(wrapLayer);
-        }
+            body.Children.Add(CreateAutoLayoutButton());
         if (layer.Text != null)
         {
             AddStylePicker(body, s, CurrentLayer, LayerStyleKind.Text);
