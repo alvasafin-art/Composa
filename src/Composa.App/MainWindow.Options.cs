@@ -82,6 +82,10 @@ public sealed partial class MainWindow
             _ when session is { ActiveLayer: null, IsEditingAlphaChannel: false } => 455,
             _ => 0
         };
+        if (session is { } editor && CanShowMoveDimensions(editor) &&
+            VisibleSceneModel == null && VisibleHarmonize == null && VisibleCamera == null && VisibleDepthEdit == null && VisibleMockup == null &&
+            optionsLayoutInspector is not (LayoutInspector.Offer or LayoutInspector.Preview))
+            inspectorHeight = Math.Max(232, inspectorHeight) + 44;
         dock.SetExtraHeight(propertiesPanel, Math.Max(0, inspectorHeight - propertiesPanel.State.Height));
         if (session == null) { toolOptionsHost.Child = null; SetPropertiesHeading("Canvas"); return; }
         var s = session;
@@ -305,7 +309,7 @@ public sealed partial class MainWindow
                         Add(ObjectSelectionModelMenu());
                         var edge = Ui.Number(s.ObjectEdgeOffset, -10, 10, v => s.ObjectEdgeOffset = (int)v, 1, "0", 52);
                         Locale.Tip(edge, "Positive values tighten the detected outline inward; negative values loosen it outward");
-                        Add(Ui.Row(5, Ui.Scrub(Ui.Label(Locale.T("Edge"), Palette.Secondary), edge), edge, Ui.Label(Locale.T("px"), Palette.Secondary)));
+                        Add(Ui.Row(5, Ui.Label(Locale.T("Edge"), Palette.Secondary), edge, Ui.Label(Locale.T("px"), Palette.Secondary)));
                     }
                     Add(Ui.Switch("Sample all layers", s.SampleAllLayers, v => { s.SampleAllLayers = v; RememberToolSettings(); }));
                     if (s.WandMode == WandMode.Object)
@@ -854,7 +858,7 @@ public sealed partial class MainWindow
             row.Children.Add(font);
             var sizeUnit = PropertyUnit("Font size", out _);
             sizeUnit.Background = Brushes.Transparent;
-            row.Children.Add(PropertyPair(faceMenu, PropertyNumber(size, Icons.FontSize, "Font size", Ui.Scrub(sizeUnit, size))));
+            row.Children.Add(PropertyPair(faceMenu, PropertyNumber(size, Icons.FontSize, "Font size", sizeUnit)));
             var lineUnit = PropertyUnit("Line height", out leadingUnit, () => Change(st =>
             {
                 bool percent = !st.Type.PercentLeading;
@@ -903,9 +907,9 @@ public sealed partial class MainWindow
         }
         else
         {
-            row.Children.AddRange([font, faceMenu, Ui.Row(4, size, Ui.Scrub(Ui.Label(Locale.T("px"), Palette.Secondary), size)), swatch, alignmentGroup,
-                Ui.Row(5, Ui.Scrub(Ui.Label(Locale.T("Tracking"), Palette.Secondary), tracking), tracking),
-                Ui.Row(5, Ui.Scrub(Ui.Label(Locale.T("Leading"), Palette.Secondary), leading), leading), Ui.Separator()]);
+            row.Children.AddRange([font, faceMenu, Ui.Row(4, size, Ui.Label(Locale.T("px"), Palette.Secondary)), swatch, alignmentGroup,
+                Ui.Row(5, Ui.Label(Locale.T("Tracking"), Palette.Secondary), tracking),
+                Ui.Row(5, Ui.Label(Locale.T("Leading"), Palette.Secondary), leading), Ui.Separator()]);
             row.Children.Add(pathControls);
             if (s.IsEditingText) row.Children.AddRange([done, cancel]);
             else { edit.IsEnabled = s.ActiveLayer?.Text != null; row.Children.Add(edit); }
@@ -1042,17 +1046,12 @@ public sealed partial class MainWindow
                 Locale.Tip(box, label);
                 caption = new Border
                 {
-                    Name = "TransformRotationScrub", Background = Brushes.Transparent,
+                    Name = "TransformRotationIcon", Background = Brushes.Transparent,
                     Child = Icons.Create(Icons.Angle, 17, Palette.Secondary)
                 };
-                Locale.Tip(caption, "Drag to change the rotation angle (Alt: finer)");
+                Locale.Tip(caption, label);
             }
-            var scrub = Ui.Scrub(caption, box);
-            scrub.AddHandler(PointerPressedEvent, (_, e) => { if (s.IsEditingChannel && e.GetCurrentPoint(scrub).Properties.IsLeftButtonPressed) { channelInspectorDragging = true; channelInspectorPointer = e.Pointer; } }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
-            void EndScrub() { if (!channelInspectorDragging) return; channelInspectorDragging = false; channelInspectorPointer = null; if (!transformFields.IsKeyboardFocusWithin) FinishChannelInspector(keep: true); }
-            scrub.AddHandler(PointerReleasedEvent, (_, _) => EndScrub(), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
-            scrub.PointerCaptureLost += (_, _) => EndScrub();
-            transformFields.Children.Add(Ui.Row(5, scrub, box));
+            transformFields.Children.Add(Ui.Row(5, caption, box));
             return box;
         }
         var x = Field("X", t => t.X, (t, v) => t with { X = v }, -100000, 100000, "0.#");

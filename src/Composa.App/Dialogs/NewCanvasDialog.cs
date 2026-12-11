@@ -190,7 +190,7 @@ internal sealed class NewCanvasView : Grid
         swap.Name = "SwapCanvasDimensions";
         swap.Background = Palette.Field;
         swap.VerticalAlignment = VerticalAlignment.Bottom;
-        var dimensions = Dimensions(width, height, swap, scrubLabels: true);
+        var dimensions = Dimensions(width, height, swap);
 
         var backgroundMenu = new MenuFlyout();
         var editBackground = new Button

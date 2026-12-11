@@ -115,7 +115,7 @@ public static class Prompts
     {
         var result = value;
         var box = Ui.Number(value, min, max, v => result = v, width: 120);
-        var dialog = new DialogWindow(title, Ui.Row(10, Ui.Scrub(Ui.Label(label), box), box, Ui.Label(unit, Palette.Secondary)));
+        var dialog = new DialogWindow(title, Ui.Row(10, Ui.Label(label), box, Ui.Label(unit, Palette.Secondary)));
         dialog.Opened += (_, _) => box.Focus();
         return await dialog.Ask(owner) ? result : null;
     }
@@ -180,8 +180,12 @@ public static partial class CanvasDialogs
     public static async Task<(int Width, int Height, double Resolution)?> ImageSize(Window owner, int currentWidth, int currentHeight, double resolution)
     {
         int width = currentWidth, height = currentHeight;
-        var printSize = Ui.Label("", Palette.Secondary);
-        void RefreshSize() => printSize.Text = Locale.Message($"{width * 25.4 / resolution:0.#} × {height * 25.4 / resolution:0.#} mm");
+        string PrintSize(int w, int h, double dpi) => Locale.Message($"{w * 25.4 / dpi:0.#} × {h * 25.4 / dpi:0.#} mm");
+        // Reserve the widest readout before ShowDialog measures the size-to-content window.
+        var printSize = Ui.Label(PrintSize(DocumentLimits.MaxSide, DocumentLimits.MaxSide, 1), Palette.Secondary, 12.5);
+        printSize.Measure(Size.Infinity);
+        printSize.Width = printSize.DesiredSize.Width + 4;
+        void RefreshSize() => printSize.Text = PrintSize(width, height, resolution);
         RefreshSize();
         var constrain = true;
         var syncing = false;
@@ -190,13 +194,17 @@ public static partial class CanvasDialogs
         {
             width = (int)v; RefreshSize();
             if (!constrain || syncing) return;
-            syncing = true; heightBox.Value = Math.Max(1, (int)Math.Round(v * currentHeight / currentWidth)); syncing = false;
+            syncing = true;
+            heightBox.Value = Math.Clamp((long)Math.Round(v * currentHeight / currentWidth), 1, DocumentLimits.MaxSide);
+            syncing = false;
         }, width: 120);
         heightBox = Ui.Number(height, 1, DocumentLimits.MaxSide, v =>
         {
             height = (int)v; RefreshSize();
             if (!constrain || syncing) return;
-            syncing = true; widthBox.Value = Math.Max(1, (int)Math.Round(v * currentWidth / currentHeight)); syncing = false;
+            syncing = true;
+            widthBox.Value = Math.Clamp((long)Math.Round(v * currentWidth / currentHeight), 1, DocumentLimits.MaxSide);
+            syncing = false;
         }, width: 120);
         var resolutionBox = Ui.Number(resolution, 1, 9600, v => { resolution = v; RefreshSize(); }, width: 120);
         var body = Ui.Column(12,
@@ -207,7 +215,7 @@ public static partial class CanvasDialogs
         return (width, height, resolution);
     }
 
-    /// <summary>Labelled rows. The label of a number field, or of a row that starts with one, drags the field's value.</summary>
+    /// <summary>Labelled rows for dialog controls.</summary>
     public static Grid Form(params (string Label, Control Field)[] rows)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,12,*") };
@@ -215,7 +223,6 @@ public static partial class CanvasDialogs
         {
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             var label = Ui.Label(Locale.T(rows[i].Label), Palette.Secondary);
-            if ((rows[i].Field as NumericUpDown ?? (rows[i].Field as Panel)?.Children.FirstOrDefault() as NumericUpDown) is { } number) Ui.Scrub(label, number);
             label.Margin = new Thickness(0, 6);
             Grid.SetRow(label, i);
             grid.Children.Add(label);

@@ -51,7 +51,7 @@ public sealed class EngineCatalog
                 {
                     var graph = ReadWorkflow(engine, WorkflowFor(engine, task));
                     var slots = WorkflowModels.Slots(graph, engine.Id);
-                    slot = slots.FirstOrDefault(s => s.Kind == EngineAssetKind.DiffusionModel)
+                    slot = slots.FirstOrDefault(s => s.Kind is EngineAssetKind.DiffusionModel or EngineAssetKind.Checkpoint)
                         ?? slots.FirstOrDefault(s => s.Kind is EngineAssetKind.Upscaler or EngineAssetKind.BackgroundRemoval);
                     primarySlots[key] = slot;
                 }
@@ -64,13 +64,9 @@ public sealed class EngineCatalog
             {
                 if (task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection) fileSlot = slot;
                 asset = choices.GetValueOrDefault(slot.Key) ?? slot.Default;
-                var filename = asset.Replace('\\', '/').Split('/').Last();
-                var defaultFilename = slot.Default.Replace('\\', '/').Split('/').Last();
-                // Keep the server's exact identifier while retaining the title across variants of the same model.
-                var defaultModel = filename == defaultFilename || engine.Id == "flux2-klein-intel-xpu"
-                    && WorkflowModels.IsKlein9BVariant(filename);
-                if (title == null || slot.Kind != EngineAssetKind.DiffusionModel || !defaultModel)
-                    title = Path.GetFileNameWithoutExtension(filename);
+                if (slot.Kind is EngineAssetKind.DiffusionModel or EngineAssetKind.Checkpoint)
+                    title ??= engine.DisplayName;
+                else title = Path.GetFileNameWithoutExtension(asset.Replace('\\', '/'));
             }
         }
         return new ImageModelChoice(title ?? asset ?? engine.DisplayName, asset ?? engine.Id, engine, FileSlot: fileSlot);
@@ -103,7 +99,8 @@ public sealed class EngineCatalog
 }
 
 internal sealed record ImageModelChoice(string Name, string Identifier, EngineProfile Engine, DirectImageGenerator? Direct = null,
-    string? Connection = null, bool AssignedWorkflow = false, bool BuiltIn = false, bool Available = true, WorkflowModelSlot? FileSlot = null)
+    string? Connection = null, bool AssignedWorkflow = false, bool BuiltIn = false, bool Available = true,
+    WorkflowModelSlot? FileSlot = null)
 {
     public string ModelKey => (Engine.PaidApi ? "api:" : "server:") + Identifier.Replace('\\', '/');
     internal ImageGenerationRoute Route => Direct?.Route ?? (BuiltIn ? ImageGenerationRoute.BuiltIn : ImageGenerationRoute.ComfyWorkflow);

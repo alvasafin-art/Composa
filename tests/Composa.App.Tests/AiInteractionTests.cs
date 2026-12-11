@@ -157,8 +157,15 @@ public class AiInteractionTests
     [InlineData(true)]
     public async Task Task_assignment_dialog_saves_only_on_accept_and_pickers_filter_unsupported_packs(bool accept)
     {
-        var w=new MainWindow{Width=1280,Height=900};w.Settings.CheckForUpdates=false;w.Show();
-        var settings=new Settings();var pending=AiDialogs.SettingsDialog(w,settings,w.AiTasks);Dispatcher.UIThread.RunJobs();
+        var connection = new AiVariantsTests.Connection();
+        var w = new MainWindow(null, _ => connection) { Width = 1280, Height = 900 };
+        w.Settings.CheckForUpdates = false;
+        w.Settings.ComfyServerUrl = connection.Address.ToString();
+        w.Show();
+        await w.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
+        var settings = new Settings { ComfyServerUrl = connection.Address.ToString() };
+        var pending = AiDialogs.SettingsDialog(w, settings, w.AiTasks);
+        Dispatcher.UIThread.RunJobs();
         var dialog=Assert.Single(w.OwnedWindows);
         var pages = dialog.GetVisualDescendants().OfType<StudioSettingsPages>().Single();
         pages.SelectedIndex = 6;

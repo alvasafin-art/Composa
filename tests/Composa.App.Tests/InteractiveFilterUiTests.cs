@@ -302,7 +302,7 @@ public sealed class InteractiveFilterUiTests
                 var field = section.GetVisualDescendants().OfType<SliderField>().Single(slider => slider.Label == label);
                 field.BringIntoView();
                 Pump();
-                var start = field.TranslatePoint(new Avalonia.Point(130, field.Bounds.Height / 2), window)!.Value;
+                var start = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
                 var end = start + new Avalonia.Vector(delta, 0);
                 window.KeyPressQwerty(PhysicalKey.AltLeft, RawInputModifiers.Alt);
                 window.MouseDown(start, MouseButton.Left, RawInputModifiers.Alt);

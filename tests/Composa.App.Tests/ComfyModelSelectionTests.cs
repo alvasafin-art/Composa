@@ -75,6 +75,145 @@ public class ComfyModelSelectionTests
         finally { owner.Close(); }
     }
 
+    [AvaloniaFact]
+    public async Task Workflow_visibility_and_file_selection_do_not_depend_on_weight_names()
+    {
+        const string main = "image/weights-a.safetensors";
+        const string encoder = "Encoders/renamed-encoder.safetensors";
+        const string int8 = "other-comfy/ideogram_4.6_int8_convrot.safetensors";
+        const string lora = "Flux/Klein/lighting.safetensors";
+        using var handler = new Server();
+        handler.Objects["UNETLoader"]!["input"]!["required"]!["unet_name"] = new JsonArray(new JsonArray(int8), new JsonObject());
+        handler.Folders["diffusion_models"] = [main];
+        handler.Folders["text_encoders"] = [encoder];
+        handler.Folders["vae"] = ["shared/flux2-vae.safetensors"];
+        handler.Folders["loras"] = [lora, "Flux/Other/lighting.safetensors"];
+        handler.Objects["LoraLoaderModelOnly"] = JsonNode.Parse("""{"input":{"required":{"lora_name":[["old-lighting.safetensors"],{}]}}}""");
+        using var http = new HttpClient(handler);
+        var service = Service(http);
+        var ideogram = service.Engines.Find(IdeogramWorkflow.EngineId)!;
+        foreach (var node in ideogram.RequiredNodeTypes)
+            if (!handler.Objects.ContainsKey(node)) handler.Objects[node] = new JsonObject();
+        await service.TestConnectionAsync(TestContext.Current.CancellationToken);
+        var capabilities = service.ServerCapabilities!;
+        Assert.Contains(lora, capabilities.ModelChoices["LoraLoaderModelOnly.lora_name"]);
+        Assert.Contains("old-lighting.safetensors", capabilities.ModelChoices["LoraLoaderModelOnly.lora_name"]);
+        Assert.Null(WorkflowModels.Resolve("lighting.safetensors", capabilities.ModelChoices["LoraLoaderModelOnly.lora_name"]));
+        var flux = service.Engines.Find("flux2-klein-intel-xpu")!;
+        var withLora = service.Engines.ReadWorkflow(flux, EngineCatalog.WorkflowFor(flux, AiTaskKind.GenerateImage));
+        WorkflowExecution.Loras(withLora, flux, [new(lora)], capabilities);
+        Assert.Equal(lora, withLora["composa_lora"]!["inputs"]!["lora_name"]!.GetValue<string>());
+
+        var graph = service.Engines.ReadWorkflow(ideogram, ideogram.Workflow("image"));
+        Assert.Contains(int8, capabilities.ModelChoices["UNETLoader.unet_name"]);
+        Assert.Contains(main, capabilities.ModelChoices["UNETLoader.unet_name"]);
+        WorkflowModels.ResolvePaths(graph, capabilities);
+        Assert.Equal(int8, graph["unet"]!["inputs"]!["unet_name"]!.GetValue<string>());
+        Assert.Equal("shared/flux2-vae.safetensors", graph["vae"]!["inputs"]!["vae_name"]!.GetValue<string>());
+
+        var task = AiTaskKind.GenerateImage;
+        var encoderSlot = Assert.Single(WorkflowModels.Slots(
+            service.Engines.ReadWorkflow(ideogram, ideogram.Workflow("image")), ideogram.Id),
+            slot => slot.Kind == EngineAssetKind.TextEncoder);
+        var readyWithInt8 = service.OperationCompatibility(ideogram, task,
+            new Dictionary<string, string> { [encoderSlot.Key] = encoder }, new());
+        Assert.True(readyWithInt8.IsCompatible, string.Join(", ", readyWithInt8.Missing));
+
+        var settings = new Settings { ComfyServerUrl = Lan };
+        var int8Files = new Dictionary<string, string> { [encoderSlot.Key] = encoder };
+        var int8Choice = ImageOperationModels.ComfyDefault(service.Engines, task, ideogram, int8Files, settings.Workflows, capabilities);
+        Assert.Contains(ImageOperationModels.Choices(service, task, ideogram, int8Files, settings.Workflows, settings,
+            connected: true, hasCredits: false, direct: [], current: int8Choice),
+            choice => choice.Engine.Id == ideogram.Id && choice.SelectionKey == int8Choice!.SelectionKey);
+        Assert.Empty(ImageOperationModels.Choices(service, task, ideogram, int8Files, settings.Workflows, settings,
+            connected: false, hasCredits: false, direct: [], current: int8Choice));
+
+        settings.AiTaskEngineIds[task.ToString()] = ideogram.Id;
+        var owner = new Window { Width = 1280, Height = 900 };
+        owner.Show();
+        try
+        {
+            var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 6, initialOperation: task);
+            var dialog = Assert.Single(owner.OwnedWindows);
+            Dispatcher.UIThread.RunJobs();
+            ComboBox DefaultPicker() => Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(),
+                box => box.Name == "DefaultModel" + task);
+            var picker = DefaultPicker();
+            var choices = picker.Items.OfType<ImageModelChoice>().ToArray();
+            Assert.DoesNotContain(choices, choice => choice.Engine.Id == ideogram.Id);
+            Assert.Null(picker.SelectedItem);
+            Assert.DoesNotContain(choices, choice => choice.Route is ImageGenerationRoute.LocalCodex or ImageGenerationRoute.RemoteCodex);
+
+            var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
+            pages.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            var catalog = Assert.Single(dialog.GetVisualDescendants().OfType<StackPanel>(), panel => panel.Name == "ModelCatalog");
+            Assert.Equal(new[] { "Image generation and editing models", "Upscaling models", "Background removal and object selection" }
+                .Select(Locale.T), catalog.Children.OfType<TextBlock>().Select(label => label.Text));
+            var ideogramButton = Assert.Single(catalog.Children.OfType<Button>(), button =>
+                button.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == ideogram.DisplayName));
+            ideogramButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            SelectFile("Main model", main);
+            SelectFile("Text encoder", encoder);
+            Assert.True(Screenshots.Save(dialog, "studio-settings-model-groups"));
+
+            void SelectFile(string label, string name)
+            {
+                var field = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(),
+                    combo => AutomationProperties.GetName(combo) == Locale.T(label));
+                field.SelectedItem = Assert.Single(field.Items, item => item?.ToString() == name);
+                Dispatcher.UIThread.RunJobs();
+            }
+            pages.SelectedIndex = 6;
+            Dispatcher.UIThread.RunJobs();
+            picker = DefaultPicker();
+            var available = Assert.Single(picker.Items.OfType<ImageModelChoice>(), choice => choice.Engine.Id == ideogram.Id);
+            Assert.Equal(main, available.Identifier);
+            Assert.True(available.Available);
+            Assert.Same(available, picker.SelectedItem);
+            dialog.Close(true);
+            Assert.True(await pending);
+            Assert.Equal(ideogram.Id, settings.EngineForTask(task));
+        }
+        finally { owner.Close(); }
+
+        var savedFiles = settings.ComfyModelsFor(Lan);
+        graph = service.Engines.ReadWorkflow(ideogram, ideogram.Workflow("image"));
+        WorkflowModels.ApplyChoices(graph, ideogram.Id, savedFiles);
+        WorkflowModels.ResolvePaths(graph, capabilities);
+        Assert.Equal(main, graph["unet"]!["inputs"]!["unet_name"]!.GetValue<string>());
+        Assert.Equal(encoder, graph["clip"]!["inputs"]!["clip_name"]!.GetValue<string>());
+
+        var window = new MainWindow(null, url => new ComfyClient(url, http)) { Width = 1280, Height = 900 };
+        window.Settings.ComfyServerUrl = Lan;
+        window.Settings.AiTaskEngineIds[task.ToString()] = ideogram.Id;
+        window.Settings.SetComfyModels(Lan, savedFiles);
+        window.Show();
+        try
+        {
+            window.AddSession(EditorSession.NewCanvas(160, 120));
+            await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+            var dock = Assert.Single(window.GetVisualDescendants().OfType<Composa.App.Controls.SideDock>());
+            var generation = dock.Section("AI Generation");
+            dock.SetVisible(generation, true);
+            Dispatcher.UIThread.RunJobs();
+            var picker = Assert.Single(generation.Content.GetVisualDescendants().OfType<ComboBox>(),
+                box => box.Name == "AiModelPicker" && box.IsEffectivelyVisible);
+            Assert.Contains(picker.Items.OfType<ImageModelChoice>(), choice => choice.Available && choice.Engine.Id == ideogram.Id);
+
+            handler.Objects.Remove("Ideogram4Scheduler");
+            await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(picker.Items.OfType<ImageModelChoice>(), choice => choice.Engine.Id == ideogram.Id);
+            Assert.Null(picker.SelectedItem);
+            Assert.False(picker.IsEffectivelyVisible);
+            Assert.Equal(ideogram.Id, window.Settings.EngineForTask(task));
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
@@ -165,7 +304,7 @@ public class ComfyModelSelectionTests
     }
 
     [Fact]
-    public void Klein_filename_alias_uses_the_model_title_and_keeps_the_exact_server_key()
+    public void The_workflow_title_stays_visible_with_any_selected_filename()
     {
         var catalog = new EngineCatalog(Engines);
         var engine = Assert.Single(catalog.Profiles, profile => profile.Id == "flux2-klein-intel-xpu");
@@ -181,7 +320,7 @@ public class ComfyModelSelectionTests
         }
 
         choices[slot.Key] = "shared/flux-2-klein-4b-fp8.safetensors";
-        Assert.Equal("flux-2-klein-4b-fp8", catalog.ModelFor(engine, AiTaskKind.GenerateImage, choices).Name);
+        Assert.Equal("FLUX 2 Image Klein 9B", catalog.ModelFor(engine, AiTaskKind.GenerateImage, choices).Name);
     }
 
     [Fact]
@@ -379,7 +518,7 @@ public class ComfyModelSelectionTests
         var graph = service.Engines.ReadWorkflow(pack, EngineCatalog.WorkflowFor(pack, task));
         var slot = Assert.Single(WorkflowModels.Slots(graph, pack.Id), item => item.Kind == EngineAssetKind.DiffusionModel);
         const string alternate = "local/flux-2-klein-9b-fp8.safetensors";
-        Assert.Equal(alternate, WorkflowModels.ResolveSlot(slot, slot.Default, [alternate, "flux-2-klein-4b-fp8.safetensors"]));
+        Assert.Null(WorkflowModels.ResolveSlot(slot, slot.Default, [alternate, "flux-2-klein-4b-fp8.safetensors"]));
         Assert.Null(WorkflowModels.ResolveSlot(slot, slot.Default, [alternate, "flux-2-klein-9b-fp16.safetensors"]));
         service.EngineIdForTask = _ => pack.Id;
         service.ModelKeyForTask = _ => service.Engines.ModelFor(pack, task, new Dictionary<string, string>()).ModelKey;
@@ -503,7 +642,7 @@ public class ComfyModelSelectionTests
             Assert.Equal(3, combos.Length);
             Assert.All(combos, combo => Assert.True(combo.IsEnabled));
             Assert.StartsWith("shared/flux-2-klein-9b_int8_convrot.safetensors", combos[0].SelectedItem?.ToString());
-            Assert.DoesNotContain(combos[0].Items, item => item?.ToString() == "flux-2-klein-4b-fp8.safetensors");
+            Assert.Contains(combos[0].Items, item => item?.ToString() == "flux-2-klein-4b-fp8.safetensors");
             var selected = combos[0].Items.Cast<object>().Single(item => item.ToString() == "shared/my-klein.safetensors");
             combos[0].SelectedItem = selected;
             Assert.Empty(settings.ComfyModelSelections); // Closing without Save is Cancel.
@@ -568,6 +707,7 @@ public class ComfyModelSelectionTests
     private sealed class Server : HttpMessageHandler
     {
         public JsonObject Objects { get; } = new();
+        public Dictionary<string, string[]> Folders { get; } = [];
         public List<(string Host, string Path)> Requests { get; } = [];
         public JsonObject? Submitted { get; private set; }
         public bool Fail { get; set; }
@@ -606,7 +746,12 @@ public class ComfyModelSelectionTests
                 case "/prompt":
                     Submitted = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!["prompt"]!.AsObject();
                     body = """{"prompt_id":"test-prompt"}"""; break;
-                default: body = "{}"; break;
+                default:
+                    const string models = "/models/";
+                    var path = request.RequestUri.AbsolutePath;
+                    body = path.StartsWith(models, StringComparison.Ordinal) && Folders.TryGetValue(path[models.Length..], out var files)
+                        ? JsonSerializer.Serialize(files) : "{}";
+                    break;
             }
             return new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         }

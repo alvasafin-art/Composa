@@ -33,9 +33,6 @@ internal static class AiGenerationControls
             Padding = inlinePanel ? new Thickness(11, 7) : new Thickness(9, 5),
             CornerRadius = new CornerRadius(inlinePanel ? 10 : 4), PlaceholderText = placeholder
         };
-        field.Resources["TextControlBackgroundFocused"] = Palette.Window;
-        field.Resources["TextControlBorderBrushFocused"] = Palette.Accent;
-        field.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
         return field;
     }
 
@@ -88,7 +85,8 @@ internal static class AiGenerationControls
             if (!model.Available) description += " · " + Locale.T("Unavailable");
             var name = Ui.Label(description, details ? Palette.Foreground : Palette.Secondary, size: details ? null : ToolbarLabelSize);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
-            Locale.Tip(name, $"{Locale.T(model.ConnectionLabel)}\n{Locale.T(model.Name)}\n{model.Identifier}");
+            var descriptionTip = $"{Locale.T(model.ConnectionLabel)}\n{Locale.T(model.Name)}\n{model.Identifier}";
+            Locale.Tip(name, descriptionTip);
             if (details) return name;
             name.VerticalAlignment = VerticalAlignment.Center;
             var icon = Icons.Create(Icons.AiMark, 15, Palette.Secondary);

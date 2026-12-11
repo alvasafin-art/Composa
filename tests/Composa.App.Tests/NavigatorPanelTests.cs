@@ -59,7 +59,8 @@ public class NavigatorPanelTests
         try
         {
             var panel = Panel(window); var field = panel.GetVisualDescendants().OfType<SliderField>().Single(f => f.Name == "NavigatorZoom"); window.Canvas.ZoomTo(1); Pump(); var state = session.History.CurrentId;
-            var at = field.TranslatePoint(new Point(50, 12), window)!.Value;
+            field.BringIntoView(); Pump();
+            var at = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
             window.MouseDown(at, MouseButton.Left); window.MouseMove(at + new Vector(12, 0), RawInputModifiers.LeftMouseButton); window.MouseUp(at + new Vector(12, 0), MouseButton.Left); Pump();
             var percent = Math.Round(100 * Math.Pow(6400, 12 / field.Bounds.Width), 1); Assert.InRange(Math.Abs(window.Canvas.Zoom * 100 - percent), 0, .001);
             window.MouseDown(at, MouseButton.Left); window.MouseMove(at + new Vector(-12, 0), RawInputModifiers.LeftMouseButton | RawInputModifiers.Alt); window.MouseUp(at + new Vector(-12, 0), MouseButton.Left, RawInputModifiers.Alt); Pump();

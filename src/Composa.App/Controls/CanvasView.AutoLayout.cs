@@ -166,7 +166,7 @@ public sealed partial class CanvasView
         var input = new TextBox { Text = layout.Gap.ToString("0.##"), Width = editorWidth, Height = 26, MinHeight = 0,
             Padding = new Thickness(8, 0), VerticalContentAlignment = VerticalAlignment.Center,
             Margin = new Thickness(anchor.X, anchor.Y, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-            BorderBrush = Palette.Accent, CornerRadius = Palette.Capsule, Name = "CanvasLayoutGapInput" };
+            CornerRadius = Palette.Capsule, Name = "CanvasLayoutGapInput" };
         Avalonia.Automation.AutomationProperties.SetName(input, Locale.T("Between elements"));
         var host = new Panel { Children = { input } };
         layoutGapEditor = (overlay, host);

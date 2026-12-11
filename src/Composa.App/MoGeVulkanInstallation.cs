@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Composa.IO;
@@ -48,6 +49,8 @@ internal static class MoGeVulkanInstallation
                 using var response = await http.GetAsync(
                     $"https://github.com/alvasafin-art/Composa/releases/download/{Version}/{ArchiveName}",
                     HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                    throw new FileNotFoundException(Locale.Message($"The Vulkan archive is unavailable. Place {ArchiveName} beside the application and retry."));
                 response.EnsureSuccessStatusCode();
                 await using var input = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
                 await TransferProgress.CopyAsync(input, bytes, "Downloading the Vulkan runtime…", response.Content.Headers.ContentLength,

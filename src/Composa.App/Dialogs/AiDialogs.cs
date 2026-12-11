@@ -846,6 +846,7 @@ public static partial class AiDialogs
         var performancePage = Page("Performance", PerformanceSections(owner, settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices, lifetime.Token,
             out var applyGeometry));
         var modelMaster = Ui.Column(2);
+        modelMaster.Name = "ModelCatalog";
         var modelUsage = Ui.Column(6);
         var modelHeading = Heading("", 15);
         var modelList = Card(modelMaster, 6);
@@ -1218,9 +1219,9 @@ public static partial class AiDialogs
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             { return false; }
         }
-        ImageModelChoice[] OperationChoices(AiTaskKind task, ImageModelChoice? current) => ImageOperationModels.Choices(service, task,
-            EngineForOperation(task), CurrentFiles(), workflowDraft, settings, ComfyAddress() != null, ServerMatchesDraft(),
-            HasCredits(), imageConnection.ModelOptions(task), current);
+        ImageModelChoice[] OperationChoices(AiTaskKind task, ImageModelChoice? current, bool onlyCurrent = false) =>
+            ImageOperationModels.Choices(service, task, EngineForOperation(task), CurrentFiles(), workflowDraft, settings,
+                ServerMatchesDraft(), HasCredits(), imageConnection.ModelOptions(task), current, onlyCurrent);
         Border OperationConnection(ImageModelChoice? choice)
         {
             if (choice == null) return ConnectionLight("Choose a model", null);
@@ -1258,11 +1259,13 @@ public static partial class AiDialogs
                 () => openPrompt?.Invoke(null, null)));
             foreach (var task in AiGenerationControls.VisibleOperations)
             {
-                var current = OperationDefault(task);
+                var saved = OperationDefault(task);
                 var expanded = expandedOperation == task;
+                bool withLocalModel = saved?.BuiltIn == true && !firstRun && task == AiTaskKind.ObjectSelection;
+                var options = OperationChoices(task, saved, onlyCurrent: !expanded && !withLocalModel);
+                var current = options.FirstOrDefault(choice => choice.SelectionKey == saved?.SelectionKey);
                 var name = current == null ? Locale.T("Choose a model") :
                     $"{Locale.T(current.Name)} · {Locale.T(current.ConnectionLabel)}";
-                bool withLocalModel = current?.BuiltIn == true && !firstRun && task == AiTaskKind.ObjectSelection;
                 if (!withLocalModel) operationTable.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
                     Caption(name), OperationConnection(current), Chevron(expanded ? Icons.ChevronDown : Icons.ChevronRight)), () =>
                     {
@@ -1272,15 +1275,14 @@ public static partial class AiDialogs
                     }, expanded, AiGenerationControls.IsOperationEnabled(task), "Operation" + task));
                 if (!expanded && !withLocalModel) continue;
 
-                var options = OperationChoices(task, current);
                 var picker = new ComboBox { Name = "DefaultModel" + task, PlaceholderText = Locale.T("Choose a model") };
                 AiGenerationControls.PresentImageModels(picker, options);
                 SetupInput(picker);
-                picker.SelectedItem = options.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey);
-                picker.IsEnabled = options.Any(choice => choice.Available);
+                picker.SelectedItem = current;
+                picker.IsEnabled = options.Length > 0;
                 picker.SelectionChanged += (_, _) =>
                 {
-                    if (picker.SelectedItem is not ImageModelChoice { Available: true } chosen) return;
+                    if (picker.SelectedItem is not ImageModelChoice chosen) return;
                     if (workflowDraft.Assignments.ContainsKey(task) && EngineForOperation(task) is { } previous)
                         workflowDraft.AssignedEngines.TryAdd(task, previous.Id);
                     if (chosen.Route == ImageGenerationRoute.ComfyWorkflow)
@@ -1341,11 +1343,13 @@ public static partial class AiDialogs
             modelUsage.Children.Clear();
             var files = CurrentFiles();
             var catalog = ServerMatchesDraft() ? service.ServerCapabilities : null;
-            var directProfiles = imageConnection.ModelOptions(AiTaskKind.ImageEdit)
-                .Concat(imageConnection.ModelOptions(AiTaskKind.GenerateImage))
-                .Where(choice => choice.Direct != null).DistinctBy(choice => choice.SelectionKey)
-                .Select(choice => new ModelFileProfile(choice.Engine, null, choice.Name + " · " + Locale.T(choice.ConnectionLabel),
-                    DeliveryKey: choice.SelectionKey)).ToArray();
+            var directProfiles = AiGenerationControls.VisibleOperations.Where(AiGenerationControls.IsOperationEnabled)
+                .SelectMany(imageConnection.ModelOptions)
+                .Where(choice => choice.Direct != null).DistinctBy(choice => (choice.SelectionKey,
+                    ImageOperationModels.IsUtility(choice.Direct!.Task)))
+                .Select(choice => new ModelFileProfile(choice.Engine,
+                    ImageOperationModels.IsUtility(choice.Direct!.Task) ? choice.Direct.Task : null,
+                    choice.Name + " · " + Locale.T(choice.ConnectionLabel), DeliveryKey: choice.SelectionKey));
             var profiles = fileProfiles.SelectMany(pack =>
             {
                 if (pack.Tool is not { } tool || catalog == null || pack.Engine.Id == "seedvr2-native") return [pack];
@@ -1359,7 +1363,8 @@ public static partial class AiDialogs
                 profile.Tool == currentPack.Tool && (profile.File is not { FileSlot: { } slot } file ||
                     WorkflowModels.ResolveSlot(slot, files.GetValueOrDefault(slot.Key) ?? slot.Default,
                         catalog!.ModelChoices[slot.LoaderKey]) == file.Identifier))
-                ?? profiles.FirstOrDefault(profile => profile.Engine.Id == currentPack.Engine.Id && profile.DeliveryKey == currentPack.DeliveryKey && profile.Tool == currentPack.Tool);
+                ?? profiles.FirstOrDefault(profile => profile.Engine.Id == currentPack.Engine.Id && profile.DeliveryKey == currentPack.DeliveryKey && profile.Tool == currentPack.Tool)
+                ?? profiles.FirstOrDefault();
             var selected = selectedFileProfile;
             models.IsVisible = selected != null && !selected.Engine.PaidApi && selected.DeliveryKey == null;
             regionOptions.Children.Clear();
@@ -1403,25 +1408,29 @@ public static partial class AiDialogs
                 }
                 else regionOptions.Children.Add(Caption("Draw an AI region to preview the request."));
             }
-            if (previous == null && selected is { DeliveryKey: null, Engine.PaidApi: false } first) models.ShowFilesFor(first.Engine, first.Tool);
+            if (selected != previous && selected is { DeliveryKey: null, Engine.PaidApi: false } first)
+                models.ShowFilesFor(first.Engine, first.Tool);
             modelHeading.Text = selected?.Name ?? Locale.T("No configurable model files");
-            bool? lastPaid = null;
-            foreach (var pack in profiles.OrderBy(p => p.Engine.PaidApi || p.DeliveryKey != null))
+            foreach (var group in profiles.GroupBy(pack => pack.Tool).OrderBy(group => group.Key))
             {
-                bool paid = pack.Engine.PaidApi || pack.DeliveryKey != null;
-                if (paid != lastPaid)
+                modelMaster.Children.Add(Caption(group.Key switch
                 {
-                    modelMaster.Children.Add(Caption(paid ? "API and subscription" : "Local models"));
-                    lastPaid = paid;
+                    AiTaskKind.Upscale => "Upscaling models",
+                    AiTaskKind.ObjectSelection => "Background removal and object selection",
+                    _ => "Image generation and editing models"
+                }));
+                foreach (var pack in group.OrderBy(pack => pack.Engine.PaidApi || pack.DeliveryKey != null)
+                    .ThenBy(pack => pack.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var button = RowButton(Heading(pack.Name, 12), () =>
+                    {
+                        if (pack.File is { FileSlot: { } slot } file) models.UseFile(slot, file.Identifier);
+                        SelectFileProfile(pack);
+                    });
+                    if (pack.File is { } file) Locale.Tip(button, file.Identifier);
+                    if (pack == selected) button.Background = Palette.SettingsSelection;
+                    modelMaster.Children.Add(button);
                 }
-                var button = RowButton(Heading(pack.Name, 12), () =>
-                {
-                    if (pack.File is { FileSlot: { } slot } file) models.UseFile(slot, file.Identifier);
-                    SelectFileProfile(pack);
-                });
-                if (pack.File is { } file) Locale.Tip(button, file.Identifier);
-                if (pack == selected) button.Background = Palette.SettingsSelection;
-                modelMaster.Children.Add(button);
             }
             if (selected == null) return;
             var compatible = AiGenerationControls.VisibleOperations.Where(task =>
@@ -1731,25 +1740,38 @@ public static partial class AiDialogs
         return value;
     }
 
-    public static async Task<bool> Upscale(Window owner, Settings settings, int width, int height, bool selection, EngineProfile? engine = null, AiTaskService? service = null, string? directModel = null)
+    internal static async Task<ImageModelChoice?> Upscale(Window owner, Settings settings, int width, int height, bool selection,
+        ImageModelChoice? current = null, ImageModelChoice[]? models = null)
     {
-        var profile = settings.OperationFor(engine?.Id, AiTaskKind.Upscale, engine?.PaidApi == true);
+        models ??= [];
+        var model = models.FirstOrDefault(candidate => candidate.SelectionKey == current?.SelectionKey)
+            ?? models.FirstOrDefault() ?? current;
+        AiOperationSettings Profile() => settings.OperationFor(model?.Engine.Id, AiTaskKind.Upscale, model?.Engine.PaidApi == true);
+        var profile = Profile();
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
         void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas"));
         var scale = Ui.Combo(new[] { 2, 4 }, factor, value => "×" + value, value => { factor = value; Refresh(); }, 100);
         Refresh();
-        var model = directModel ?? (engine != null
-            ? service?.Engines.ModelFor(engine, AiTaskKind.Upscale, settings.ComfyModelsFor(settings.ComfyServerUrl)).Name ?? engine.DisplayName
-            : Locale.T("Choose an upscaler in Operations."));
-        var label = Ui.Label(model);
-        Locale.Tip(label, "Choose installed weights in Model files.");
-        var dialog = new DialogWindow("AI Upscale", Ui.Column(12, CanvasDialogs.Form(("Model", label), ("Scale", scale)), dimensions), "Upscale")
-        { CanAccept = directModel != null || engine?.Binding(AiTaskKind.Upscale) != null };
-        if (!await dialog.Ask(owner)) return false;
-        settings.SetOperation(engine?.Id, AiTaskKind.Upscale, profile with { UpscaleFactor = factor });
+        Control modelField = Ui.Label(model?.Name ?? Locale.T("Choose an upscaler in Operations."));
+        if (models.Length > 0)
+        {
+            var picker = new ComboBox { Name = "UpscaleModelPicker", Width = 270 };
+            AiGenerationControls.PresentImageModels(picker, models);
+            picker.SelectedItem = model;
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (picker.SelectedItem is ImageModelChoice selected) model = selected;
+            };
+            modelField = picker;
+        }
+        var dialog = new DialogWindow("AI Upscale", Ui.Column(12,
+            CanvasDialogs.Form(("Model", modelField), ("Scale", scale)), dimensions), "Upscale")
+        { CanAccept = model?.Available == true };
+        if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
+        settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with { UpscaleFactor = factor });
         settings.Save();
-        return true;
+        return model;
     }
 
     public static async Task<AiPromptResult?> Prompt(Window owner, AiTaskKind task, Settings settings, int documentWidth, int documentHeight, string initialPrompt = "", AiTaskService? service = null, int referenceCount = 0, bool hasSelection = false, AiReferenceEditor? references = null,

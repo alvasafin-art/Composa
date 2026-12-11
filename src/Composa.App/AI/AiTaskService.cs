@@ -35,19 +35,14 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var id = overrideId ?? EngineIdForTask(task);
         if (id == "seedvr2") id = "seedvr2-native";
         var engine = id == null ? SelectedEngine : Engines.Profiles.FirstOrDefault(pack => pack.Id == id);
+        var savedOperation = ImageOperationModels.ModelTask(task);
+        // The selected workflow stays selected when a different server or file is configured.
         if (overrideId == null && ModelKeyForTask(task) is { } key)
         {
-            var choices = ModelSelections(serverUrl());
-            var bindingTask = task == AiTaskKind.SelectSubject ? AiTaskKind.ObjectSelection : task;
-            var matched = Engines.ImageModels(bindingTask, engine, choices, PreferredModelRoutes()).FirstOrDefault(model => model.ModelKey == key);
-            if (engine?.Id == "flux2-klein-intel-xpu" && engine.Binding(bindingTask) != null &&
-                key.StartsWith("server:", StringComparison.Ordinal) && WorkflowModels.IsKlein9BVariant(key["server:".Length..]) &&
-                WorkflowModels.IsKlein9BVariant(Engines.ModelFor(engine, bindingTask, choices).Identifier))
-                return engine;
-            if (task == AiTaskKind.MatchToScene && engine != null && ImageOperationModels.Supports(engine, task) &&
-                Engines.ModelFor(engine, task, choices).ModelKey == key)
-                return engine;
-            return matched?.Engine;
+            var matched = Engines.ImageModels(savedOperation, engine, ModelSelections(serverUrl()), PreferredModelRoutes())
+                .FirstOrDefault(model => model.ModelKey == key);
+            if (matched != null) return matched.Engine;
+            return id != null && engine != null && ImageOperationModels.Supports(engine, savedOperation) ? engine : null;
         }
         var operation = ImageOperationModels.ModelTask(task);
         if (overrideId == null && operation is AiTaskKind.ObjectSelection or AiTaskKind.Upscale && engine?.Binding(operation) == null)
@@ -707,7 +702,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (task != operation) binding = engine.Binding(task)!;
         var graph = Engines.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, operation));
         WorkflowModels.ApplyChoices(graph, engine.Id, choices);
-        var missing = EngineCompatibility.Check(engine with { RequiredAssets = [], RequiredNodeTypes = [] }, capabilities with { Version = capabilities.Version ?? ServerInfo?.Version }).Missing.ToList();
+        var missing = new List<string>();
         var nano = NanoBanana.IsModel(engine.ApiModel);
         if (engine.PaidApi)
         {

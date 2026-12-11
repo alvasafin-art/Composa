@@ -492,7 +492,6 @@ public sealed partial class MainWindow
         aiEngineCombo.SelectionChanged += (_, _) =>
         {
             if (refreshingAiEngine || aiEngineCombo.SelectedItem is not ImageModelChoice model) return;
-            if (!model.Available) { RefreshEditorModels(); return; }
             var task = ImageOperationModels.ModelTask(EditorTask);
             automaticModelDrafts.Remove(task);
             modelDrafts[task] = model;
@@ -545,7 +544,7 @@ public sealed partial class MainWindow
         finally { refreshingAiEngine = false; }
     }
 
-    private bool HasPanelModels(AiTaskKind task) => PanelModels(ImageOperationModels.ModelTask(task)).Length != 0;
+    private bool HasPanelModels(AiTaskKind task) => PanelModels(ImageOperationModels.ModelTask(task)).Length > 0;
 
     private ImageModelChoice[] PanelModels(AiTaskKind task)
     {
@@ -565,20 +564,15 @@ public sealed partial class MainWindow
         }
         catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         { apiEnabled = false; }
-        var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null;
-        var choices = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
-            settings.Workflows, settings, connected, connected, credits,
+        var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null &&
+            (aiTasks.ConnectedServerUrl == null || aiTasks.ConnectedServerUrl == ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString());
+        var localPath = ImageOperationModels.IsUtility(task) ? direct.UtilityPath : direct.CodexPath;
+        return panelModelChoices[task] = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
+            settings.Workflows, settings, connected, credits,
             ImageOperationModels.DirectChoices(direct, ImageOperationModels.ApiCatalog(settings).Select(pair => (pair.Key, pair.Value)),
-                settings.ImageApiDisplayName, apiEnabled, ImageOperationModels.GenerationOnly(settings), ImageOperationModels.ApiUpscalers(settings)), selected);
-        return panelModelChoices[task] = choices.Where(choice => choice.Available &&
-            (choice.Route != ImageGenerationRoute.LocalCodex || ImageOperationModels.IsUtility(task) ||
-                !string.IsNullOrWhiteSpace(direct.CodexPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex) &&
-            (choice.Route != ImageGenerationRoute.RemoteCodex || connected && aiTasks.RemoteImageCatalog is { } catalog &&
-                catalog.Models.Any(model => (string.IsNullOrWhiteSpace(direct.RemoteLanguageModel)
-                    ? model.IsDefault : model.Id == direct.RemoteLanguageModel) &&
-                    (direct.RemoteReasoningEffort == "default" || model.Reasoning.Contains(direct.RemoteReasoningEffort)))) &&
-            (choice.Route != ImageGenerationRoute.ComfyWorkflow || credits ||
-                !choice.Engine.PaidApi && choice.ConnectionLabel != "Comfy credits")).ToArray();
+                settings.ImageApiDisplayName, apiEnabled, ImageOperationModels.GenerationOnly(settings), ImageOperationModels.ApiUpscalers(settings),
+                localConfigured: !string.IsNullOrWhiteSpace(localPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex,
+                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected);
     }
 
     private MenuFlyout BuildAiFloatingTaskMenu()
@@ -649,8 +643,9 @@ public sealed partial class MainWindow
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
         if (aiEnhance != null) aiEnhance.IsVisible = EditorTask != AiTaskKind.GenerativeExpand;
         if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded && (hasModels || aiInlineRun?.Holding == true);
-        if (aiConnectModels != null) aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
-        if (aiEngineCombo != null) aiEngineCombo.IsVisible = expanded && hasModels;
+        if (aiConnectModels != null)
+            aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
+        if (aiEngineCombo != null) aiEngineCombo.IsVisible = expanded && aiEngineCombo.ItemCount > 0;
 
         if (aiFloatingHeader != null) aiFloatingHeader.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingMore != null) aiFloatingMore.IsVisible = !settings.AiFloatingCollapsed;
@@ -1075,7 +1070,7 @@ public sealed partial class MainWindow
         }
         aiTasks.SelectedEngine = PanelEngine(task);
         try { await AiDialogs.Advanced(this, settings, aiTasks, task, useAssigned: PanelUsesAssignedWorkflow(task)); }
-        finally { aiTasks.SelectedEngine = previous; RefreshAiUi(); }
+        finally { aiTasks.SelectedEngine = previous; RefreshEditorModels(); RefreshAiUi(); }
     }
 
     private async Task EditLayerTags(Composa.Model.Layer layer)
@@ -1101,8 +1096,16 @@ public sealed partial class MainWindow
         if (task == AiTaskKind.Upscale && session is { } upscaleSession)
         {
             var area = upscaleSession.Selection == null ? upscaleSession.Document.Bounds : SelectionMask.Bounds(upscaleSession.Selection);
-            if (!await AiDialogs.Upscale(this, settings, area.Width, area.Height, upscaleSession.Selection != null,
-                panelEngine, direct == null ? aiTasks : null, PanelChoice(task)?.Name ?? direct?.Label)) return;
+            var models = PanelModels(task).Where(model => model.Available).ToArray();
+            if (await AiDialogs.Upscale(this, settings, area.Width, area.Height, upscaleSession.Selection != null,
+                PanelChoice(task), models) is not { } selected || session != target ||
+                aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return;
+            chosenModel = modelDrafts[modelTask] = selected;
+            automaticModelDrafts.Remove(modelTask);
+            panelEngine = selected.Engine;
+            direct = selected.Direct;
+            useAssigned = selected.AssignedWorkflow;
+            RefreshEditorModels();
         }
         var aspect = AiAspect(task);
         var profile = AiOptions(task, panelEngine);

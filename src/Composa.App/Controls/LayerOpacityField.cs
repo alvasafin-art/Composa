@@ -19,8 +19,7 @@ internal sealed class LayerOpacityField : Grid
     private readonly NumericUpDown number = new()
     {
         Width = 36, Minimum = 0, Maximum = 100, Increment = 1, ShowButtonSpinner = false, ClipValueToMinMax = true,
-        FormatString = "0", Padding = new Thickness(3, 0), VerticalContentAlignment = VerticalAlignment.Center,
-        Background = Brushes.Transparent
+        FormatString = "0", Padding = new Thickness(3, 0), VerticalContentAlignment = VerticalAlignment.Center
     };
     private bool updating;
 
@@ -41,8 +40,7 @@ internal sealed class LayerOpacityField : Grid
             slider.Resources["SliderTrackValueFill" + state] = Palette.Foreground;
             slider.Resources["SliderThumbBackground" + state] = Palette.Foreground;
         }
-        foreach (var state in new[] { "", "PointerOver", "Disabled" })
-            number.Resources["TextControlBackground" + state] = Brushes.Transparent;
+        number.Resources["TextControlBackground"] = Brushes.Transparent;
         foreach (var control in new Control[] { slider, number })
         {
             AutomationProperties.SetName(control, Locale.T("Layer Opacity"));

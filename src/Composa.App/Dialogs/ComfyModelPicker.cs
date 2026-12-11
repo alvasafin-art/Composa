@@ -92,8 +92,6 @@ public sealed class ComfyModelPicker : StackPanel
         {
             var slot = group.First();
             var available = connected ? service.ServerCapabilities?.ModelChoices.GetValueOrDefault(slot.LoaderKey) : null;
-            if (available != null) available = new HashSet<string>(UpscaleModels.Available(slot, available)
-                .Where(name => !WorkflowModels.IsKnownIncompatible(slot, name)), StringComparer.Ordinal);
             var workflowValue = available == null ? null : WorkflowModels.ResolveSlot(slot, slot.Default, available);
             var saved = group.Select(item => choices.GetValueOrDefault(item.Key)).FirstOrDefault(value => value != null);
             var options = new List<Option> { new(null, workflowValue ?? slot.Default) };
@@ -103,7 +101,7 @@ public sealed class ComfyModelPicker : StackPanel
             var backendAvailable = !slot.EngineId.StartsWith("seedvr2", StringComparison.Ordinal)
                 || service.Engines.Find(slot.EngineId)!.RequiredNodeTypes.All(type => service.ServerCapabilities?.NodeTypes.Contains(type) == true);
             var combo = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-                ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 && backendAvailable };
+                ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 };
             StudioSettingsLayout.SetupInput(combo);
             combo.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) =>
                 FileLabel(option?.Name == null && option != null ? option.Label + " · " + Locale.T("Automatic") : option?.Label));
@@ -112,7 +110,7 @@ public sealed class ComfyModelPicker : StackPanel
             var hint = Note("");
             void Hint()
             {
-                var selected = (combo.SelectedItem as Option)?.Name ?? slot.Default;
+                var selected = (combo.SelectedItem as Option)?.Name ?? workflowValue ?? slot.Default;
                 var resolved = available == null ? null : WorkflowModels.ResolveSlot(slot, selected, available);
                 hint.Text = Locale.Message(!connected ? "Not connected to this server." : !backendAvailable ? "This SeedVR2 backend is not installed on the server." : available == null
                     ? (service.ServerCapabilities!.NodeTypes.Contains(slot.NodeType) ? "This loader does not report a model list." : "Missing node: " + slot.NodeType)

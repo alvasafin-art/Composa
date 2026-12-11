@@ -306,6 +306,7 @@ public static partial class AiDialogs
         private readonly Dictionary<AiTaskKind, ImageGenerationRoute> routes;
         private readonly Dictionary<AiTaskKind, string> modelOverrides;
         private readonly ConnectionModelCatalog catalog;
+        private readonly AiTaskService service;
         private bool forgetKey;
         internal StackPanel View { get; }
         internal Control ApiUrl => url;
@@ -354,7 +355,22 @@ public static partial class AiDialogs
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception)
             { enabled = false; }
-            return ImageOperationModels.DirectChoices(direct, catalog.Models, displayName.Text?.Trim(), enabled, catalog.GenerationOnly, catalog.Upscalers);
+            var localPath = ImageOperationModels.IsUtility(task) ? direct.UtilityPath : direct.CodexPath;
+            var localConfigured = (!string.IsNullOrWhiteSpace(localPath) || routes[task] == ImageGenerationRoute.LocalCodex ||
+                !ImageOperationModels.IsUtility(task) && CliCheck.Passed) &&
+                (ImageOperationModels.IsUtility(task) || !CliCheck.Failed);
+            var remoteReady = RemoteCliCheck.Passed;
+            if (!remoteReady && service.ConnectionState == ComfyConnectionState.Connected && service.RemoteImageCatalog is { } remote)
+            {
+                try
+                {
+                    remoteReady = service.ConnectedServerUrl == ComfyServerAddress.Parse(direct.ComfyServer).ToString() &&
+                        ImageOperationModels.RemoteReady(direct, remote);
+                }
+                catch (FormatException) { }
+            }
+            return ImageOperationModels.DirectChoices(direct, catalog.Models, displayName.Text?.Trim(), enabled, catalog.GenerationOnly,
+                catalog.Upscalers, localConfigured, remoteReady);
         }
 
         internal void SetDefault(AiTaskKind task, ImageModelChoice choice)
@@ -383,6 +399,7 @@ public static partial class AiDialogs
 
         internal ImageConnectionFields(Settings settings, AiTaskService service, TextBox server, CancellationToken lifetime, bool firstRun)
         {
+            this.service = service;
             routes = DirectImageGenerator.Operations.ToDictionary(task => task, settings.ImageRouteFor);
             comfyServer = server;
             remoteLanguageModel = settings.ImageRemoteCodexModel;
