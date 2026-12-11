@@ -412,7 +412,11 @@ public sealed partial class CanvasView : Decorator
         ClampOrigin();
         PreviewDuringNavigation(rescale);
         NoteFrameViewChange();
-        if (!rescale && session.CanCaptureCanvasFrame) { frameViewDeferred = true; RequestFramePreparation(); }
+        if (!rescale && session.CanCaptureCanvasFrame)
+        {
+            frameViewDeferred = true;
+            RequestFramePreparation(prioritizeInput: zoom < 1 && session.Document.WorkingDepth == ColorDepth.Sixteen);
+        }
         else InvalidateCanvas();
         ViewChanged?.Invoke();
     }

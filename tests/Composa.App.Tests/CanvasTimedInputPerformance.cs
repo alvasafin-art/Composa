@@ -72,6 +72,7 @@ public class CanvasTimedInputPerformance
         return hash;
     }
     private sealed record Draw(int Index, double AtMs, string Hash);
+    private sealed record SlowPump(double AtMs, double DurationMs, double ReadbackMs, double GcPauseMs, int Processed);
 
     private static async Task<object> Measure(MainWindow w, string name, string mode, Func<Task> reset, Action<int> apply,
         int count = 36, double period = 16, bool warp = false)
@@ -80,9 +81,28 @@ public class CanvasTimedInputPerformance
         var hook = typeof(CanvasView).GetProperty("FramePresentedForDiagnostics", Private);
         Func<string> capture = warp && hook != null ? () => Front(w.Canvas) : () => Visible(w);
         await reset(); oracle[0] = capture(); visibleOracle[0] = Visible(w);
-        for (var i = 1; i <= count; i++) { apply(i); await Ready(w.Canvas); oracle[i] = capture(); visibleOracle[i] = Visible(w); }
+        CanvasPerformanceTrace.Reset();
+        var settledMs = new double[count];
+        for (var i = 1; i <= count; i++)
+        {
+            var at = Stopwatch.GetTimestamp();
+            apply(i);
+            await Ready(w.Canvas);
+            settledMs[i - 1] = Stopwatch.GetElapsedTime(at).TotalMilliseconds;
+            oracle[i] = capture();
+            visibleOracle[i] = Visible(w);
+        }
+        var settledTrace = CanvasPerformanceTrace.Snapshot();
         if (mode is not ("pan" or "zoom")) Assert.True(oracle.Values.Distinct().Count() > 1, "The frame observer did not see the changing canvas");
         await reset(); Assert.Equal(oracle[0], capture());
+        var probe = nativeProbe!;
+        CanvasPerformanceTrace.Reset();
+        var readbackStart = Interlocked.Read(ref probe.ReadbackTicks);
+        var readbackFramesStart = Volatile.Read(ref probe.Frames);
+        var gcPauseStart = GC.GetTotalPauseDuration();
+        var countsAtStart = Enumerable.Range(0, GC.MaxGeneration + 1).Select(GC.CollectionCount).ToArray();
+        var renderedStart = Metric(w.Canvas, "FrameRenderedPixels") as long? ?? 0;
+        var copiedStart = Metric(w.Canvas, "FrameCopiedPixels") as long? ?? 0;
         var frames = new ConcurrentQueue<Draw>(); var processed = 0; var delivered = 0; var recording = 1;
         var received = new double[count + 1]; var inputs = new double[count + 1]; var posts = new double[count + 1];
         var origin = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 20;
@@ -151,15 +171,24 @@ public class CanvasTimedInputPerformance
             catch (Exception error) { producerDone.TrySetException(error); }
         }) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "Composa fixed input producer" };
         var pumps = new List<double>(); var samples = new List<Draw>();
+        var slowPumps = new List<SlowPump>();
         producer.Start();
         try
         {
             var timeout = Stopwatch.StartNew();
             do
             {
-                var pumpAt = Stopwatch.GetTimestamp(); Dispatcher.UIThread.RunJobs();
+                var readbackAt = Interlocked.Read(ref probe.ReadbackTicks);
+                var gcPauseAt = GC.GetTotalPauseDuration();
+                var pumpAt = Stopwatch.GetTimestamp();
+                Dispatcher.UIThread.RunJobs();
                 var shownAt = Stopwatch.GetTimestamp();
-                pumps.Add(Stopwatch.GetElapsedTime(pumpAt).TotalMilliseconds);
+                var pumpDuration = Stopwatch.GetElapsedTime(pumpAt, shownAt).TotalMilliseconds;
+                pumps.Add(pumpDuration);
+                if (pumpDuration >= 30)
+                    slowPumps.Add(new(Ms(pumpAt), pumpDuration,
+                        Stopwatch.GetElapsedTime(readbackAt, Interlocked.Read(ref probe.ReadbackTicks)).TotalMilliseconds,
+                        (GC.GetTotalPauseDuration() - gcPauseAt).TotalMilliseconds, processed));
                 if (Ms(shownAt) >= 0)
                 {
                     while (frames.TryDequeue(out var frame)) samples.Add(frame);
@@ -194,6 +223,13 @@ public class CanvasTimedInputPerformance
             File.WriteAllText(Environment.GetEnvironmentVariable("COMPOSA_TIMED_INPUT_PERF") + ".failure.json", JsonSerializer.Serialize(new { name, mode, samples, oracle, received, diagnostics }, new JsonSerializerOptions { WriteIndented = true }));
             Assert.Fail($"A shown frame has no exact prefix oracle: {name}/{mode}");
         }
+        var trace = CanvasPerformanceTrace.Snapshot();
+        var readbackMs = Stopwatch.GetElapsedTime(readbackStart, Interlocked.Read(ref probe.ReadbackTicks)).TotalMilliseconds;
+        var readbackFrames = Volatile.Read(ref probe.Frames) - readbackFramesStart;
+        var gcPauseMs = (GC.GetTotalPauseDuration() - gcPauseStart).TotalMilliseconds;
+        var gcCounts = countsAtStart.Select((value, generation) => GC.CollectionCount(generation) - value).ToArray();
+        var renderedPixels = (Metric(w.Canvas, "FrameRenderedPixels") as long? ?? 0) - renderedStart;
+        var copiedPixels = (Metric(w.Canvas, "FrameCopiedPixels") as long? ?? 0) - copiedStart;
         var shown = samples.Where(f => f.Index >= 0).OrderBy(f => f.AtMs).ToArray();
         Assert.All(shown.Where(f => f.Index > 0), f => Assert.True(f.AtMs + 1 >= received[f.Index], "A frame cannot precede handling its input"));
         var finalAt = shown.First(f => f.Index == count).AtMs;
@@ -210,6 +246,7 @@ public class CanvasTimedInputPerformance
         return new { name, mode, count, delivered, periodMs = period, displayHz = 60, finalAtMs = finalAt, tailMs = finalAt - (count - 1) * period,
             receivedMs = received.Skip(1), queueDelayMs = received.Skip(1).Select((t, i) => t - i * period), inputsMs = inputs.Skip(1), postJitterMs = posts.Skip(1), pumpsMs = pumps,
             displayPosted, displaySkipped, displayCostsMs = displayCosts,
+            readbackMs, readbackFrames, gcPauseMs, gcCounts, renderedPixels, copiedPixels, slowPumps, trace, settledMs, settledTrace,
             latencyMs = latency, displayAgeMs = age, behindEvents = behind, shown, provisional = samples.Count(f => f.Index < 0),
             // A ContinueStroke resamples a segment into several dabs. A native
             // frame can show a valid partial segment before the input call ends.
@@ -230,6 +267,7 @@ public class CanvasTimedInputPerformance
         {
             foreach (var name in new[] { "card", "banner", "photo" })
             {
+                if (Environment.GetEnvironmentVariable("COMPOSA_TIMED_DOCUMENT") is { } document && name != document) continue;
                 if (!new[] { "global", "local", "pan", "zoom" }.Any(cases.Contains)) break;
                 var s = new EditorSession(ProjectFile.Load(Path.Combine(Environment.GetEnvironmentVariable("COMPOSA_SCHEDULER_FIXTURES")!, name + ".cmps")));
                 w.AddSession(s); await Ready(w.Canvas); var layer = s.ActiveLayer ?? s.Document.AllLayers().Last(); s.SelectLayer(layer.Id);
@@ -280,7 +318,14 @@ public class CanvasTimedInputPerformance
             }
             File.WriteAllText(output, JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = true }));
         }
-        finally { foreach (var s in w.Sessions) { s.CancelWarp(); s.MarkSaved("timed-test.cmps", s.History.CurrentId); } w.Close(); Pump(); nativeProbe = null; }
+        finally
+        {
+            foreach (var s in w.Sessions) { s.CancelWarp(); s.MarkSaved("timed-test.cmps", s.History.CurrentId); }
+            w.Close();
+            Pump();
+            nativeProbe?.ReleaseReadback();
+            nativeProbe = null;
+        }
     }
 }
 #endif
