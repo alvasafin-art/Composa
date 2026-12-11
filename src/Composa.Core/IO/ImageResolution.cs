@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace Composa.IO;
 
-/// <summary>Physical pixel density in PNG, JPEG (JFIF or Exif) and TIFF headers.</summary>
+/// <summary>Physical pixel density in PNG, JPEG, WebP and TIFF headers.</summary>
 public static class ImageResolution
 {
     public static double Read(string path)
@@ -56,11 +56,62 @@ public static class ImageResolution
                     else input.Position += length;
                 }
             }
+            else if (header[..4].SequenceEqual("RIFF"u8))
+            {
+                input.ReadExactly(header[..4]);
+                if (!header[..4].SequenceEqual("WEBP"u8)) return 72;
+                while (input.Length - input.Position >= 8)
+                {
+                    input.ReadExactly(header);
+                    var size = BinaryPrimitives.ReadUInt32LittleEndian(header[4..]);
+                    if (size > input.Length - input.Position) break;
+                    if (header[..4].SequenceEqual("EXIF"u8) && size is >= 8 and <= 1024 * 1024)
+                    {
+                        var data = new byte[size];
+                        input.ReadExactly(data);
+                        var start = data.AsSpan().StartsWith("Exif\0\0"u8) ? 6 : 0;
+                        using var exif = new MemoryStream(data, start, data.Length - start);
+                        value = Tiff(exif);
+                        break;
+                    }
+                    input.Position += (long)size + (size & 1);
+                }
+            }
             else if (header[..2].SequenceEqual("II"u8) || header[..2].SequenceEqual("MM"u8))
             { input.Position = 0; value = Tiff(input); }
             return value is >= 1 and <= 9600 ? Math.Round(value.Value, 2) : 72;
         }
         catch (EndOfStreamException) { return 72; }
+    }
+
+    // Minimal little-endian Exif TIFF directory with physical pixel density.
+    internal static byte[] WriteExif(double resolution)
+    {
+        using var output = new MemoryStream();
+        using var writer = new BinaryWriter(output);
+        writer.Write((ushort)0x4949);
+        writer.Write((ushort)42);
+        writer.Write(8u);
+        writer.Write((ushort)3);
+        const uint rational = 8 + 2 + 3 * 12 + 4;
+        Entry(282, 5, rational);
+        Entry(283, 5, rational + 8);
+        Entry(296, 3, 2);
+        writer.Write(0u);
+        for (var i = 0; i < 2; i++)
+        {
+            writer.Write((uint)Math.Round(resolution * 1000));
+            writer.Write(1000u);
+        }
+        return output.ToArray();
+
+        void Entry(ushort tag, ushort type, uint value)
+        {
+            writer.Write(tag);
+            writer.Write(type);
+            writer.Write(1u);
+            writer.Write(value);
+        }
     }
 
     private static double? Tiff(Stream input)

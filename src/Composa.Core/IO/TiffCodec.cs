@@ -11,18 +11,18 @@ namespace Composa.IO;
 /// Original writer from TIFF 6.0 and the ICC profile embedding specification. Rows stream to the output.</summary>
 internal static class TiffCodec
 {
-    public static void Write(SKBitmap bitmap, Stream output, double resolution = 72, bool cmyk = false)
+    public static void Write(SKBitmap bitmap, Stream output, double? resolution = 72, bool cmyk = false)
     {
         if (!output.CanWrite || !output.CanSeek) throw new ArgumentException("TIFF needs a writable, seekable stream.", nameof(output));
         if (!DocumentLimits.FitsSurface(bitmap.Width, bitmap.Height) || bitmap.ByteCount > DocumentLimits.MaxSurfaceBytes)
             throw new InvalidDataException("The TIFF exceeds the supported surface size.");
         var depth = (int)Pixels.DepthOf(bitmap);
-        ushort entries = cmyk ? (ushort)14 : (ushort)15;
+        ushort entries = (ushort)((cmyk ? 11 : 12) + (resolution.HasValue ? 3 : 0));
         uint bitsOffset = (uint)(8 + 2 + entries * 12 + 4);
         uint formatOffset = bitsOffset + 8;
         uint xResolutionOffset = formatOffset + 8;
         uint yResolutionOffset = xResolutionOffset + 8;
-        uint profileOffset = yResolutionOffset + 8;
+        uint profileOffset = resolution.HasValue ? yResolutionOffset + 8 : xResolutionOffset;
         var profile = cmyk ? [] : Pixels.ProfileOf(bitmap).Icc;
         var pixelOffset = profileOffset + (uint)((profile.Length + 1) & ~1);
         var start = output.Position;
@@ -41,9 +41,12 @@ internal static class TiffCodec
         Entry(278, 4, 1, (uint)bitmap.Height);
         var byteCountPosition = output.Position + 8;
         Entry(279, 4, 1, 0);
-        Entry(282, 5, 1, xResolutionOffset);
-        Entry(283, 5, 1, yResolutionOffset);
-        Entry(296, 3, 1, 2); // Pixels per inch.
+        if (resolution.HasValue)
+        {
+            Entry(282, 5, 1, xResolutionOffset);
+            Entry(283, 5, 1, yResolutionOffset);
+            Entry(296, 3, 1, 2); // Pixels per inch.
+        }
         if (cmyk) Entry(332, 3, 1, 1); // InkSet = CMYK.
         else Entry(338, 3, 1, 2); // Unassociated alpha: stored RGB is straight.
         Entry(339, 3, 4, formatOffset);
@@ -51,8 +54,11 @@ internal static class TiffCodec
         writer.Write((uint)0); // No next page.
         for (var c = 0; c < 4; c++) writer.Write((ushort)depth);
         for (var c = 0; c < 4; c++) writer.Write((ushort)1); // Unsigned integer samples.
-        var dpi = double.IsFinite(resolution) ? Math.Clamp(resolution, 1, 9600) : 72;
-        for (var axis = 0; axis < 2; axis++) { writer.Write((uint)Math.Round(dpi * 1000)); writer.Write((uint)1000); }
+        if (resolution is { } density)
+        {
+            var dpi = double.IsFinite(density) ? Math.Clamp(density, 1, 9600) : 72;
+            for (var axis = 0; axis < 2; axis++) { writer.Write((uint)Math.Round(dpi * 1000)); writer.Write((uint)1000); }
+        }
         writer.Write(profile);
         if (profile.Length % 2 != 0) writer.Write((byte)0);
         using var srgb = cmyk && !Pixels.ProfileOf(bitmap).Equals(RgbProfile.Srgb)

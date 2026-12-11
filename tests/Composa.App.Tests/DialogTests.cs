@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Composa.IO;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -161,12 +163,12 @@ public class DialogTests
     }
 }
 
-public class JpegDialogTests
+public class RasterExportDialogTests
 {
     [AvaloniaFact]
-    public async Task Jpeg_dialog_previews_and_reports_the_size()
+    public async Task Export_previews_encoded_pixels_and_reuses_the_approved_dimensions()
     {
-        var window = new MainWindow { Width = 1000, Height = 700 };
+        var window = new MainWindow { Width = 1100, Height = 750 };
         window.Show();
         using var picture = new SKBitmap(new SKImageInfo(640, 420, SKColorType.Rgba8888, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(picture))
@@ -175,13 +177,37 @@ public class JpegDialogTests
             using var paint = new SKPaint { Shader = shader };
             canvas.DrawPaint(paint);
         }
-        var task = CanvasDialogs.JpegQuality(window, 60, picture);
+        var task = RasterExportDialog.Show(window, picture, new Document(640, 420), "Export test", ExportFormat.Webp, 26);
         Dispatcher.UIThread.RunJobs();
         var dialog = Assert.Single(window.OwnedWindows);
-        for (var i = 0; i < 40; i++) { await Task.Delay(25); Dispatcher.UIThread.RunJobs(); }
-        Screenshots.Save(dialog, "21-jpeg-export");
+        var controls = dialog.GetVisualDescendants().OfType<Control>().ToArray();
+        var width = Assert.IsType<NumericUpDown>(Assert.Single(controls, item => item.Name == "ExportWidth"));
+        var height = Assert.IsType<NumericUpDown>(Assert.Single(controls, item => item.Name == "ExportHeight"));
+        var link = Assert.IsType<ToggleButton>(Assert.Single(controls, item => item.Name == "LinkExportDimensions"));
+        var preview = Assert.IsType<Image>(Assert.Single(controls, item => item.Name == "ExportPreview"));
+        var scale = Assert.IsType<ComboBox>(Assert.Single(controls, item => item.Name == "ExportScale"));
+        scale.SelectedIndex = 1;
+        Assert.Equal(320m, width.Value);
+        Assert.Equal(210m, height.Value);
+        width.Value = 400;
+        Assert.Equal(263m, height.Value);
+        link.IsChecked = false;
+        width.Value = 440;
+        Assert.Equal(263m, height.Value);
+        for (var i = 0; i < 80 && preview.Source == null; i++)
+        {
+            await Task.Delay(25);
+            Dispatcher.UIThread.RunJobs();
+        }
+        var bitmap = Assert.IsType<Avalonia.Media.Imaging.Bitmap>(preview.Source);
+        Assert.Equal(new PixelSize(440, 263), bitmap.PixelSize);
+        Assert.True(Screenshots.Save(dialog, "21-raster-export"));
         dialog.Close(true);
-        Assert.Equal(60, await task);
+        var result = (await task)!.Value;
+        Assert.Equal(ExportFormat.Webp, result.Format);
+        Assert.Equal((440, 263, 26), (result.Width, result.Height, result.Quality));
+        Assert.Equal(ExportBackground.Transparent, result.Background);
+        window.Close();
     }
 }
 
