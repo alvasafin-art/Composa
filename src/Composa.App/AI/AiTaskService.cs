@@ -252,6 +252,10 @@ public sealed partial class AiTaskService : IAiTaskRunner
         }
         engine ??= saved != null ? new EngineProfile { Id = "custom-workflow", DisplayName = saved.Name }
             : throw new InvalidOperationException("The workflow pack assigned to this task is unavailable. Choose one in ComfyUI Settings.");
+        // Native workflows serialize regions once their input image frame is known.
+        var nativeRegions = saved == null && (engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId or QwenImageWorkflow.EngineId ||
+            engine.PaidApi && engine.ApiModel == PartnerNodes.Seedream && request.Task == AiTaskKind.ImageEdit);
+        if (!nativeRegions) request = PrepareGenericCoordinates(editor.Session, request);
         var binding = saved != null
             ? new EngineTaskBinding { Task = request.Task, Inputs = saved.Bindings, OutputIsComposited = saved.OutputIsComposited,
                 OutputMode = request.Task == AiTaskKind.GenerateImage ? AiOutputMode.NewLayer : AiOutputMode.NewLayerWithMask }
@@ -581,7 +585,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { foreach (var handle in handles) handle.Dispose(); }
     }
 
-    private AiTaskRequest PrepareRequest(EditorSession session, AiTaskRequest request, bool direct = false)
+    private AiTaskRequest PrepareRequest(EditorSession session, AiTaskRequest request)
     {
         if (request.Regions.Length > 0)
         {
@@ -603,19 +607,19 @@ public sealed partial class AiTaskService : IAiTaskRunner
         {
             SelectionContextPercent = SelectionContextPercent?.Invoke() ?? request.SelectionContextPercent
         };
-        // Other workflows receive an explicit reference-frame convention for textual coordinates.
-        // The native FLUX/Qwen binders convert the boxes after their final padding is known.
-        if (request.Task != AiTaskKind.GenerativeFill && request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates &&
-            (direct || request.EngineId is not (Flux3Workflow.EngineId or IdeogramWorkflow.EngineId or QwenImageWorkflow.EngineId) ||
-             WorkflowSettings().Active(request.Task, request.EngineId, request.UseAssignedWorkflow) != null))
-        {
-            var prompt = RegionPrompt.Coordinates(request.Prompt, request.Regions, session.Document.Bounds, 1, 1, request.Task == AiTaskKind.ImageEdit, fluxCaption: false);
-            request = request with { Prompt = prompt, Regions = [] };
-        }
         // Crop bounds take precedence over a selection on the old canvas.
         if (request.Task != AiTaskKind.GenerativeExpand || request.ExpansionBounds != null || session.Selection == null) return request;
         return request with { Task = AiTaskKind.GenerativeFill, Prompt = AiPromptDefaults.Expand, BlackEditRegion = true, ExpansionMode = AiExpansionMode.MaskedRegion,
             Settings = request.Settings with { Values = new(request.Settings.Values) { ["imageOriginalSize"] = request.ExpansionMinimumSide == 0 } } };
+    }
+
+    private static AiTaskRequest PrepareGenericCoordinates(EditorSession session, AiTaskRequest request)
+    {
+        if (request.Task == AiTaskKind.GenerativeFill || request.Regions.Length == 0 || request.RegionDelivery != RegionDelivery.Coordinates)
+            return request;
+        var prompt = RegionPrompt.Coordinates(request.Prompt, request.Regions, session.Document.Bounds, 1, 1,
+            request.Task == AiTaskKind.ImageEdit, fluxCaption: false);
+        return request with { Prompt = prompt, Regions = [] };
     }
 
     private JsonObject BuildExecutionGraph(JsonObject graph, EngineProfile engine, EngineTaskBinding binding, AiTaskInputs inputs,

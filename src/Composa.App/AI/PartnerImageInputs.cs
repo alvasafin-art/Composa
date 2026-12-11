@@ -18,6 +18,7 @@ internal sealed class PartnerImageInputs : IDisposable
     private readonly SKBitmap? blendMask;
     private readonly AiMaskPlan? plan;
     private readonly (int Width, int Height) generationSize;
+    private readonly bool seedream;
     private readonly bool nano;
     private readonly bool nano3;
     private readonly SKRectI nanoContent;
@@ -31,6 +32,7 @@ internal sealed class PartnerImageInputs : IDisposable
     public PartnerImageInputs(AiTaskInputs inputs, AiTaskRequest request, string? apiModel = null, bool planPartnerOutput = true)
     {
         original = inputs; this.request = request; nano = NanoBanana.IsModel(apiModel);
+        seedream = apiModel == PartnerNodes.Seedream;
         nano3 = apiModel == NanoBanana.Model3;
         var source = request.Task is AiTaskKind.RemoveObject or AiTaskKind.ChangeBackground or AiTaskKind.GenerativeExpand
             ? inputs.PreprocessedImage ?? inputs.SourceImage : inputs.SourceImage;
@@ -100,7 +102,7 @@ internal sealed class PartnerImageInputs : IDisposable
                     nanoContent=new(x,y,x+desired.Width,y+desired.Height);
                 }
             }
-            else if (apiModel == PartnerNodes.Seedream) generationSize = PartnerNodes.SeedreamSize(desired.Width, desired.Height);
+            else if (seedream) generationSize = PartnerNodes.SeedreamSize(desired.Width, desired.Height);
             else generationSize = PartnerImageSize.Plan(desired.Width, desired.Height,
                 originalSize ? Composa.Model.DocumentLimits.MinimumGenerationPixels : PartnerImageSize.MinimumPixels);
         }
@@ -183,6 +185,9 @@ internal sealed class PartnerImageInputs : IDisposable
             : string.Join("\n\n", new[] { instruction, request.AdditionalPrompt.Trim() }.Where(value => value.Length > 0));
         if (Images.ContainsKey("apiMask"))
             prompt += "\n\nImage 2 is a black-and-white mask aligned with image 1. Edit image 1 in the white area. Keep the black area as context and return the whole edited image 1 with the same framing. Any later images are references.";
+        if (seedream && request.RegionDelivery == RegionDelivery.Coordinates && request.Regions.Length > 0 &&
+            request.Task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill)
+            return PartnerNodes.SeedreamRegionPrompt(prompt, request.Regions, modelBounds);
         if (request.Task != AiTaskKind.GenerativeFill || request.Regions.Length == 0) return prompt;
         var source = Images["apiSource"];
         return RegionPrompt.MaskedPrompt(prompt, request, modelBounds, nano ? nanoContent : source.Info.Rect,
