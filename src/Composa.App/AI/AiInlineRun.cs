@@ -247,12 +247,14 @@ internal sealed class AiInlineRun
         var passed = Math.Max(clock.Elapsed.TotalSeconds, operation?.ElapsedSeconds ?? 0);
         shownSecond = (int)passed;
         var time = FormatTime((int)passed);
+        var progressTime = passed < 3600 ? time : $"{Math.Floor(passed / 360) / 10:0.#}{Locale.T("h")}";
+        var percent = Math.Round(nextProgress * 100);
         var text = phase switch
         {
             Phase.Queue => Locale.T("Queued"),
             Phase.Wait => operation?.TransferBytes is { } bytes
                 ? string.Format(Locale.T("{0:0.0} MB"), bytes / 1_000_000d) : time,
-            Phase.Progress => $"{time} · {Math.Round(nextProgress * 100)}%",
+            Phase.Progress => $"{progressTime} · {percent}%",
             Phase.Apply => Locale.T("Inserting"),
             Phase.Cancel => Locale.T("Stopping"),
             Phase.Done => $"{Locale.T("Done")} · {FormatTime(seconds)}",
@@ -265,6 +267,7 @@ internal sealed class AiInlineRun
         var hint = phase switch
         {
             Phase.Wait => operation?.Stage == null ? Locale.T("Waiting for the model") : Locale.T(operation.Stage),
+            Phase.Progress => $"{time} · {percent}%",
             Phase.Failed => operation?.Error ?? text,
             Phase.Charge when operation?.CreditsUsed != null => $"{Locale.T("Credits spent")}: {charge}",
             _ => text

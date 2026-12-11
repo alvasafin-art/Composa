@@ -82,6 +82,10 @@ public sealed partial class MainWindow
             _ when session is { ActiveLayer: null, IsEditingAlphaChannel: false } => 455,
             _ => 0
         };
+        if (session is { } editor && CanShowMoveDimensions(editor) &&
+            VisibleSceneModel == null && VisibleHarmonize == null && VisibleCamera == null && VisibleDepthEdit == null && VisibleMockup == null &&
+            optionsLayoutInspector is not (LayoutInspector.Offer or LayoutInspector.Preview))
+            inspectorHeight = Math.Max(232, inspectorHeight) + 44;
         dock.SetExtraHeight(propertiesPanel, Math.Max(0, inspectorHeight - propertiesPanel.State.Height));
         if (session == null) { toolOptionsHost.Child = null; SetPropertiesHeading("Canvas"); return; }
         var s = session;

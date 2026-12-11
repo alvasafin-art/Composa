@@ -117,7 +117,7 @@ public sealed partial class MainWindow
         if (s.Tool == Tool.Gradient || placedGradient != null && s.Tool is Tool.Move or Tool.Shape)
         {
             BuildGradientProperties(body, s, placedGradient);
-            if (s.Tool == Tool.Move && placedGradient != null && s.Document.SelectedLayerIds.Count == 1)
+            if (placedGradient != null && CanShowMoveDimensions(s))
                 AddMoveDimensions(body, InspectorLayerTarget(s, placedGradient.Id));
             return;
         }
@@ -236,7 +236,7 @@ public sealed partial class MainWindow
             else body.Children.Add(Ui.Label(Locale.T("Channel"), Palette.Secondary));
             return;
         }
-        if (s.Tool == Tool.Move && s.Document.SelectedLayerIds.Count == 1 && !s.IsEditingComponent)
+        if (CanShowMoveDimensions(s))
             AddMoveDimensions(body, CurrentLayer);
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
@@ -259,6 +259,10 @@ public sealed partial class MainWindow
         if (optionsLayoutInspector == LayoutInspector.Child) AddChildLayoutProperties(body, s, CurrentLayer);
         refreshOptions?.Invoke();
     }
+
+    private static bool CanShowMoveDimensions(EditorSession editor) =>
+        editor is { Tool: Tool.Move, IsEditingMask: false, IsEditingComponent: false } &&
+        editor.Document.SelectedLayerIds.Count == 1 && editor.ActiveLayer is { HasPixels: true } or { IsGroup: true };
 
     private void AddMoveDimensions(StackPanel body, Func<Layer?> current)
     {
