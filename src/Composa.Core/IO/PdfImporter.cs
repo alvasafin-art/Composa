@@ -21,10 +21,13 @@ public static partial class PdfImporter
         return Conversion.GetPageCount(stream);
     }
 
-    public static SKBitmap Preview(string path, int page)
+    public static SKBitmap Preview(string path, int page) => Preview(path, page, out _);
+
+    public static SKBitmap Preview(string path, int page, out (double Width, double Height) points)
     {
         using var stream = File.OpenRead(path);
         var size = Conversion.GetPageSizes(stream, leaveOpen: true)[page];
+        points = (size.Width, size.Height);
         var scale = 360 / (double)Math.Max(size.Width, size.Height);
         return Render(stream, page, Math.Max(1, (int)(size.Width * scale)), Math.Max(1, (int)(size.Height * scale)), SKColors.White);
     }

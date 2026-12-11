@@ -26,15 +26,39 @@ internal static class PdfImportDialog
         if (count < 1) throw new InvalidDataException("The PDF contains no pages.");
         var list = PageList(count);
         var selectedCount = Caption("");
-        var pageName = Caption("");
+        var allPages = new ToggleButton
+        {
+            Name = "PdfAllPages", Content = Locale.T("All pages"), Classes = { "segment" },
+            CornerRadius = Palette.Capsule, Height = 34, MinWidth = 0, Padding = new Thickness(12, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0)
+        };
+        allPages.Click += (_, _) =>
+        {
+            if (allPages.IsChecked == true) list.SelectAll();
+            else list.SelectedItems!.Clear();
+        };
+        var pagePicker = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*"), Children = { allPages, list }
+        };
+        Grid.SetRow(list, 1);
         var preview = new Image { Stretch = Stretch.Uniform };
         var previewStatus = Caption("");
         previewStatus.HorizontalAlignment = HorizontalAlignment.Center;
         previewStatus.VerticalAlignment = VerticalAlignment.Center;
-        var previewSurface = new Grid
+        var previewError = Caption("");
+        previewError.Foreground = Palette.SettingsWarningText;
+        var errorBadge = new Border
         {
-            Margin = new Thickness(16),
-            Children = { preview, previewStatus }
+            Child = previewError, CornerRadius = Palette.Capsule, Background = Palette.SettingsWarning,
+            Padding = new Thickness(14, 7), HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, IsVisible = false
+        };
+        var previewSurface = new Border
+        {
+            Background = Palette.Pasteboard, Padding = new Thickness(16),
+            Child = new Grid { Children = { preview, previewStatus, errorBadge } }
         };
 
         var mode = SetupInput(new ComboBox
@@ -57,11 +81,10 @@ internal static class PdfImportDialog
         var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
         var screenWidth = screen == null ? 1024 : screen.WorkingArea.Width / screen.Scaling;
         var screenHeight = screen == null ? 800 : screen.WorkingArea.Height / screen.Scaling;
-        var columns = PaintLayout.Columns(screenWidth < 820 ? "130,*,196" : "174,*,236", 1,
-            Pane("Pages", list, Palette.Panel, selectedCount),
-            Pane("Preview", previewSurface, Palette.Pasteboard, pageName),
-            Pane("Import settings", settings, Palette.Panel));
-        columns.Background = Palette.Divider;
+        var columns = PaintLayout.Columns(screenWidth < 820 ? "130,*,196" : "174,*,236", 0,
+            Pane("Pages", pagePicker, selectedCount),
+            previewSurface,
+            Pane("Import settings", settings));
 
         var dialog = new DialogWindow("Import PDF", columns, "Import")
         {
@@ -82,10 +105,13 @@ internal static class PdfImportDialog
         file.TextTrimming = TextTrimming.CharacterEllipsis;
         file.VerticalAlignment = VerticalAlignment.Center;
         ToolTip.SetTip(file, file.Text);
+        var outputSize = Ui.Label("", Palette.Secondary, 11);
+        outputSize.Name = "PdfOutputResolution";
+        outputSize.VerticalAlignment = VerticalAlignment.Center;
         var footer = new Border
         {
-            BorderBrush = Palette.Divider, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(14, 9),
-            Child = PaintLayout.Columns("*,Auto", 12, file, buttons)
+            Padding = new Thickness(14, 9),
+            Child = PaintLayout.Columns("*,Auto,Auto", 14, file, outputSize, buttons)
         };
         dialog.Content = new Grid
         {
@@ -95,7 +121,20 @@ internal static class PdfImportDialog
 
         bool CanImport() => list.SelectedItems?.Count > 0 && dpi.Value is >= 24 and <= 1200 && mode.SelectedIndex >= 0;
         dialog.ValidateAccept = CanImport;
-        dpi.ValueChanged += (_, _) => dialog.CanAccept = CanImport();
+        (double Width, double Height)? points = null;
+        void UpdateResolution()
+        {
+            if (dpi.Value is not (>= 24 and <= 1200))
+            {
+                outputSize.Text = "";
+                return;
+            }
+            var resolution = (int)dpi.Value.Value;
+            outputSize.Text = points is { } size
+                ? $"{Math.Ceiling(size.Width * resolution / 72):0} × {Math.Ceiling(size.Height * resolution / 72):0} {Locale.T("px")} · {resolution:0} ppi"
+                : $"{resolution:0} ppi";
+        }
+        dpi.ValueChanged += (_, _) => { dialog.CanAccept = CanImport(); UpdateResolution(); };
         mode.SelectionChanged += (_, _) => dialog.CanAccept = CanImport();
 
         using var closed = new CancellationTokenSource();
@@ -107,6 +146,7 @@ internal static class PdfImportDialog
         async Task UpdatePreview(int page)
         {
             selectedCount.Text = $"{list.SelectedItems?.Count ?? 0} / {count}";
+            allPages.IsChecked = list.SelectedItems?.Count == count;
             dialog.CanAccept = CanImport();
             if (page == requestedPage) return;
             requestedPage = page;
@@ -114,33 +154,43 @@ internal static class PdfImportDialog
             preview.Source = null;
             current?.Dispose();
             current = null;
-            pageName.Text = page < 0 ? "" : PageLabel(page);
-            previewStatus.Foreground = Palette.Secondary;
+            points = null;
+            UpdateResolution();
+            errorBadge.IsVisible = false;
             previewStatus.Text = Locale.T(page < 0 ? "Select at least one page." : "Loading page preview…");
             if (page < 0) return;
             try
             {
-                using var pixels = await Task.Run(() => PdfImporter.Preview(path, page), closed.Token);
+                var rendered = await Task.Run(() =>
+                {
+                    var bitmap = PdfImporter.Preview(path, page, out var size);
+                    return (bitmap, size);
+                }, closed.Token);
+                using var pixels = rendered.bitmap;
                 if (closed.IsCancellationRequested || revision != generation) return;
                 using var png = pixels.Encode(SKEncodedImageFormat.Png, 100);
                 using var stream = png.AsStream();
                 current = new Bitmap(stream);
                 preview.Source = current;
                 previewStatus.Text = "";
+                points = rendered.size;
+                UpdateResolution();
             }
             catch (OperationCanceledException) { }
             catch (Exception error)
             {
                 if (closed.IsCancellationRequested || revision != generation) return;
-                previewStatus.Text = Locale.Message(error.Message);
-                previewStatus.Foreground = Palette.SettingsWarningText;
+                previewStatus.Text = "";
+                previewError.Text = Locale.Message(error.Message);
+                errorBadge.IsVisible = true;
             }
         }
 
         list.SelectionChanged += (_, args) =>
         {
             var previous = list.SelectedItems?.Contains(requestedPage) == true ? requestedPage : list.SelectedIndex;
-            _ = UpdatePreview(args.AddedItems.OfType<int>().LastOrDefault(previous));
+            var page = args.AddedItems.Count > 1 ? Math.Max(0, previous) : args.AddedItems.OfType<int>().LastOrDefault(previous);
+            _ = UpdatePreview(page);
         };
         dialog.Opened += (_, _) => _ = UpdatePreview(list.SelectedIndex);
         try
@@ -193,21 +243,20 @@ internal static class PdfImportDialog
         return list;
     }
 
-    private static Control Pane(string title, Control body, IBrush background, TextBlock? detail = null)
+    private static Control Pane(string title, Control body, TextBlock? detail = null)
     {
         var heading = Heading(title, 13);
         heading.VerticalAlignment = VerticalAlignment.Center;
         if (detail != null) detail.VerticalAlignment = VerticalAlignment.Center;
         var header = new Border
         {
-            MinHeight = 40, Padding = new Thickness(14, 0), Background = Palette.Panel,
-            BorderBrush = Palette.Divider, BorderThickness = new Thickness(0, 0, 0, 1),
+            MinHeight = 40, Padding = new Thickness(14, 0),
             Child = detail == null ? heading : PaintLayout.Columns("*,Auto", 8, heading, detail)
         };
         Grid.SetRow(body, 1);
         return new Grid
         {
-            RowDefinitions = new RowDefinitions("Auto,*"), Background = background, Children = { header, body }
+            RowDefinitions = new RowDefinitions("Auto,*"), Background = Palette.Panel, Children = { header, body }
         };
     }
 }
