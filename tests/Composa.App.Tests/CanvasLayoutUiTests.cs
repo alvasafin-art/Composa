@@ -235,8 +235,7 @@ public sealed class CanvasLayoutUiTests
             Find<NumericUpDown>(dialog, "LayoutCount").Value = 12;
             Click(dialog, "LayoutRows");
             Assert.Null(Find<NumericUpDown>(dialog, "LayoutCount").Value);
-            var save = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Save preset"));
-            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Click(dialog, "NewCanvasSavePreset");
             var prompt = dialog.OwnedWindows.Single();
             prompt.GetVisualDescendants().OfType<TextBox>().Single().Text = "Editorial card";
             prompt.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);

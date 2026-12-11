@@ -61,8 +61,9 @@ public static partial class CanvasDialogs
         var actions = Row("Auto,Auto,*");
         actions.Name = "NewCanvasActions";
         actions.Margin = new Thickness(NewCanvasView.PanelInset, 9, Ui.OverlayScrollBarGutter, 9);
-        var buttons = createButtons.Children.OfType<Button>().Prepend(
-            Ui.TextButton("Save", () => _ = design.SavePreset(dialog))).ToArray();
+        var savePreset = Ui.TextButton("Save", () => _ = design.SavePreset(dialog));
+        savePreset.Name = "NewCanvasSavePreset";
+        var buttons = createButtons.Children.OfType<Button>().Prepend(savePreset).ToArray();
         createButtons.Children.Clear();
         for (var column = 0; column < buttons.Length; column++)
         {

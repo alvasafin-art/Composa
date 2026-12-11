@@ -174,7 +174,9 @@ public class AiEditingRegressionTests
             var text = dialog.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToArray();
             Assert.DoesNotContain("Seed", text); Assert.DoesNotContain("Variants", text);
             Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), button => button.Name == "AiRun");
-            Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), button => button.Name == "AiVariants3");
+            var variants = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "AiRunVariants");
+            var variantMenu = Assert.IsType<MenuFlyout>(variants.Flyout);
+            Assert.Equal(new[] { 2, 3 }, variantMenu.Items.OfType<MenuItem>().Select(item => Assert.IsType<int>(item.Tag)));
             var packs = dialog.GetVisualDescendants().OfType<ComboBox>().Single(combo => combo.Items.OfType<ImageModelChoice>().Any());
             Assert.Equal(window.AiTasks.Engines.Profiles.Where(pack=>pack.Binding(task)!=null).Select(pack=>pack.Id),packs.Items.OfType<ImageModelChoice>().Select(m => m.Engine.Id));
             Assert.Contains("Qwen Image 2.1 Turbo",packs.Items.OfType<ImageModelChoice>().Select(m => m.Name));

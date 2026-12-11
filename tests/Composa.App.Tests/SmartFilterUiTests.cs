@@ -80,8 +80,10 @@ public class SmartFilterUiTests
             Dispatcher.UIThread.RunJobs(); Assert.Equal(.35, layer.SmartFilters[^1].Opacity);
             Assert.True(Screenshots.Save(window, "smart-filter-blending")); await Finish(panel, "Apply");
             Assert.False(session.HasPendingEdit); Assert.Equal("Smart Filter Blending", session.History.UndoName);
-            var row = BlendingButton().GetVisualAncestors().OfType<Border>().First(b => b.ContextMenu != null);
-            row.ContextMenu!.Items.OfType<MenuItem>().Single(i => i.Header as string == "Move Filter Down").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var row = BlendingButton().GetVisualAncestors().OfType<Border>().First(b => b.ContextFlyout is MenuFlyout);
+            var menu = Assert.IsType<MenuFlyout>(row.ContextFlyout);
+            menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Locale.T("Move Filter Down")))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Dispatcher.UIThread.RunJobs(); Assert.Equal(noise.Id, layer.SmartFilters[^1].Id);
             Assert.True(Screenshots.Save(window, "smart-filter-order"));
             session.Undo(); layer = session.ActiveLayer!; Assert.Equal(noise.Id, layer.SmartFilters[0].Id); Assert.Equal(.35, layer.SmartFilters[^1].Opacity);
