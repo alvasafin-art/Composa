@@ -80,7 +80,8 @@ public sealed partial class CanvasView
         if (frameBuffers == null)
         {
             var owner = new WeakReference<CanvasView>(this);
-            frameBuffers = new(() => Dispatcher.UIThread.Post(() =>
+            var dispatcher = this.Dispatcher;
+            frameBuffers = new(() => dispatcher.Post(() =>
             { if (owner.TryGetTarget(out var canvas)) canvas.RequestFramePreparation(); }, DispatcherPriority.Render));
         }
         return frameBuffers.Rent(plan.Info, plan.ViewStamp.Profile);
@@ -93,7 +94,7 @@ public sealed partial class CanvasView
         // Avalonia can retain a recorded native image until the next presentation.
         // Retire that scene without allocating a fourth buffer or composing on UI.
         // Post separately: this path can also be reached from Render itself.
-        Dispatcher.UIThread.Post(() =>
+        this.Dispatcher.Post(() =>
         {
             frameReaderRefreshQueued = false;
             if (!frameDetached && session != null && frameWork == null && FramePending) InvalidateVisual();
@@ -163,7 +164,7 @@ public sealed partial class CanvasView
         framePreparationQueued = true;
         // Start composition between input and the compositor's next frame, instead of
         // waiting for Render to submit work and necessarily missing that frame's deadline.
-        Dispatcher.UIThread.Post(PrepareRequestedFrame, DispatcherPriority.Render);
+        this.Dispatcher.Post(PrepareRequestedFrame, DispatcherPriority.Render);
     }
 
     private void PrepareRequestedFrame()
@@ -280,7 +281,7 @@ public sealed partial class CanvasView
             frameWork = work;
             var gate = BeforeFrameRender;
             var owner = new WeakReference<CanvasView>(this);
-            _ = CompleteCanvasFrame(owner, work, Task.Run(() => RenderCanvasFrame(work, gate)));
+            _ = CompleteCanvasFrame(owner, this.Dispatcher, work, Task.Run(() => RenderCanvasFrame(work, gate)));
         }
         else if (failedFrame != (frameVersion, plan.ViewStamp)) RefreshFrameReaders();
         return CachedFramePresentation(plan.View);
@@ -398,7 +399,7 @@ public sealed partial class CanvasView
         viewHasFullBands = fullBands;
     }
 
-    private static async Task CompleteCanvasFrame(WeakReference<CanvasView> owner, FrameWork work, Task<FrameOutput> rendering)
+    private static async Task CompleteCanvasFrame(WeakReference<CanvasView> owner, Dispatcher dispatcher, FrameWork work, Task<FrameOutput> rendering)
     {
         FrameOutput? output = null;
         Exception? error = null;
@@ -407,7 +408,9 @@ public sealed partial class CanvasView
         catch (Exception exception) { error = exception; }
         if (!owner.TryGetTarget(out var canvas))
         { output?.Dispose(); work.Cancellation.Dispose(); return; }
-        Dispatcher.UIThread.Post(() => canvas.FinishCanvasFrame(work, output, error), DispatcherPriority.Render);
+        // The application can have torn down its global dispatcher while this worker
+        // was finishing. Never initialize another global UIThread from this thread.
+        dispatcher.Post(() => canvas.FinishCanvasFrame(work, output, error), DispatcherPriority.Render);
     }
 
     private void FinishCanvasFrame(FrameWork work, FrameOutput? output, Exception? error)
