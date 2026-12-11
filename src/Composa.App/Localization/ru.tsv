@@ -3032,3 +3032,17 @@ Reinstall Vulkan	Переустановить Vulkan
 Installing MoGe 3 Vulkan…	Устанавливаем Vulkan для MoGe 3…
 MoGe 3 Vulkan installed	Vulkan для MoGe 3 установлен
 Could not install MoGe 3 Vulkan.	Не удалось установить Vulkan для MoGe 3.
+Export Image	Экспорт изображения
+Rendering export preview…	Подготовка изображения к экспорту…
+Width, px	Ширина, px
+Height, px	Высота, px
+Link proportions	Связать пропорции
+Unlink proportions	Разъединить пропорции
+Convert to sRGB	Преобразовать в sRGB
+Keep metadata	Сохранить метаданные
+Include the document resolution (PPI). Camera metadata is not stored in the project.	Сохраняет разрешение документа (PPI). Метаданные камеры в проекте не хранятся.
+The image exceeds the size limit for this format.	Размер изображения превышает предел для этого формата.
+Reduced preview	Уменьшенный предпросмотр
+≈ {0} MB	≈ {0} МБ
+≈ {0} KB	≈ {0} КБ
+Format	Формат

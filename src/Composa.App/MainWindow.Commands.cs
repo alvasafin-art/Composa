@@ -1191,29 +1191,29 @@ public sealed partial class MainWindow
     {
         if (session is not { } target) return;
         var snapshot = target.Document.Clone();
-        var extension = format switch { ExportFormat.Jpeg => "jpg", ExportFormat.Webp => "webp", ExportFormat.Tiff => "tif", _ => "png" };
+        var name = target.Title;
         SKBitmap? flattened = null;
         try
         {
-            if (format == ExportFormat.Jpeg)
-            {
-                if (!await ExportStep("Rendering JPEG preview…", _ => { flattened = DocumentRenderer.Flatten(snapshot); })) return;
-                if (await CanvasDialogs.JpegQuality(this, jpegQuality, flattened!) is not { } quality) return;
-                jpegQuality = quality;
-            }
+            if (!await ExportStep("Rendering export preview…", _ => { flattened = DocumentRenderer.Flatten(snapshot); })) return;
+            if (await RasterExportDialog.Show(this, flattened!, snapshot, name, format, jpegQuality) is not { } options) return;
+            var extension = options.Extension;
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = format == ExportFormat.Tiff && snapshot.ColorMode == CanvasColorMode.CMYK ? Locale.T("Export CMYK TIFF") : "Export " + extension.ToUpperInvariant(),
-                SuggestedFileName = target.Title + "." + extension, DefaultExtension = extension,
-                FileTypeChoices = [new FilePickerFileType(extension.ToUpperInvariant() + " image") { Patterns = ["*." + extension] }]
+                Title = Locale.T("Export Image"),
+                SuggestedFileName = name + "." + extension,
+                DefaultExtension = extension,
+                FileTypeChoices = [new FilePickerFileType(extension.ToUpperInvariant() + " image")
+                    { Patterns = options.Format switch { ExportFormat.Jpeg => ["*.jpg", "*.jpeg"], ExportFormat.Tiff => ["*.tif", "*.tiff"], _ => ["*." + extension] } }]
             });
             if (file?.TryGetLocalPath() is not { } path) return;
-            var encodeQuality = format == ExportFormat.Png ? 100 : jpegQuality;
+            if (options.Format is ExportFormat.Jpeg or ExportFormat.Webp) jpegQuality = options.Quality;
             if (await ExportStep($"Exporting {Path.GetFileName(path)}…", token =>
             {
-                flattened ??= DocumentRenderer.Flatten(snapshot);
                 token.ThrowIfCancellationRequested();
-                ImageFiles.Save(flattened, path, format, encodeQuality, snapshot.Resolution, token, snapshot.ColorMode);
+                using var prepared = options.Prepare(flattened!);
+                ImageFiles.Save(prepared ?? flattened!, path, options.Format, options.Quality,
+                    options.KeepMetadata ? snapshot.Resolution : null, token, options.OutputMode(snapshot.ColorMode));
             })) ShowNote($"Exported {Path.GetFileName(path)}");
         }
         catch (Exception error) { await Prompts.Alert(this, "Couldn't export", error.Message); }

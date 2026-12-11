@@ -9,6 +9,8 @@ public enum ExportFormat { Png, Jpeg, Webp, Tiff }
 
 public static class ImageFiles
 {
+    // libwebp limits both dimensions to 14 bits, excluding zero.
+    public const int MaxWebpSide = 16383;
     /// <summary>What Open and Place accept. Photoshop files take the <c>Psd.PsdImport</c> route and SVG files <see cref="SvgImporter"/> rather than <see cref="Load(string)"/>.</summary>
     public static readonly string[] ImportExtensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".ico", ".heic", ".heif", ".avif", ".tif", ".tiff", ".svg", ".psd", ".psb"];
 
@@ -86,11 +88,11 @@ public static class ImageFiles
         return result;
     }
 
-    public static byte[] Encode(SKBitmap bitmap, ExportFormat format, int quality = 90, SKColor? matte = null, double resolution = 72)
+    public static byte[] Encode(SKBitmap bitmap, ExportFormat format, int quality = 90, SKColor? matte = null, double? resolution = 72, CanvasColorMode colorMode = CanvasColorMode.RGB)
     {
         if (format == ExportFormat.Tiff)
         {
-            using var tiff = new MemoryStream(); TiffCodec.Write(bitmap, tiff); return tiff.ToArray();
+            using var tiff = new MemoryStream(); TiffCodec.Write(bitmap, tiff, resolution, cmyk: colorMode == CanvasColorMode.CMYK); return tiff.ToArray();
         }
         var source = bitmap;
         SKBitmap? flattened = null;
@@ -117,7 +119,7 @@ public static class ImageFiles
         finally { flattened?.Dispose(); }
     }
 
-    public static void Save(SKBitmap bitmap, string path, ExportFormat format, int quality = 90, double resolution = 72,
+    public static void Save(SKBitmap bitmap, string path, ExportFormat format, int quality = 90, double? resolution = 72,
         CancellationToken cancellationToken = default, CanvasColorMode colorMode = CanvasColorMode.RGB)
     {
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];

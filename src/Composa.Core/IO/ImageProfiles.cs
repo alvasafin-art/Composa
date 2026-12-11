@@ -10,16 +10,16 @@ namespace Composa.IO;
 /// <summary>Explicit output profiles, including formats whose native encoder omits an sRGB ICC chunk.</summary>
 internal static class ImageProfiles
 {
-    internal static byte[] Embed(byte[] encoded, ExportFormat format, int width, int height, RgbProfile colorProfile, double resolution = 72)
+    internal static byte[] Embed(byte[] encoded, ExportFormat format, int width, int height, RgbProfile colorProfile, double? resolution = 72)
     {
-        resolution = double.IsFinite(resolution) ? Math.Clamp(resolution, 1, 9600) : 72;
+        if (resolution is { } dpi) resolution = double.IsFinite(dpi) ? Math.Clamp(dpi, 1, 9600) : 72;
         var profile = colorProfile.IccBytes();
         using var output = new MemoryStream();
         switch (format)
         {
             case ExportFormat.Png: WritePng(output, encoded, profile, resolution); break;
             case ExportFormat.Jpeg: WriteJpeg(output, encoded, profile, resolution); break;
-            case ExportFormat.Webp: WriteWebp(output, encoded, profile, width, height); break;
+            case ExportFormat.Webp: WriteWebp(output, encoded, profile, width, height, resolution); break;
             default: return encoded;
         }
         return output.ToArray();
@@ -111,9 +111,9 @@ internal static class ImageProfiles
         finally { input.Position = start; }
     }
 
-    internal static void WritePng(Stream output, ReadOnlySpan<byte> encoded, byte[] profile, double resolution)
+    internal static void WritePng(Stream output, ReadOnlySpan<byte> encoded, byte[] profile, double? resolution)
     {
-        resolution = double.IsFinite(resolution) ? Math.Clamp(resolution, 1, 9600) : 72;
+        if (resolution is { } dpi) resolution = double.IsFinite(dpi) ? Math.Clamp(dpi, 1, 9600) : 72;
         output.Write(encoded[..8]);
         for (var offset = 8; offset + 12 <= encoded.Length;)
         {
@@ -123,12 +123,15 @@ internal static class ImageProfiles
                 output.Write(encoded.Slice(offset, length + 12));
             if (kind.SequenceEqual("IHDR"u8))
             {
-                var density = new byte[9];
-                uint ppm = (uint)Math.Round(resolution / 0.0254);
-                BinaryPrimitives.WriteUInt32BigEndian(density, ppm);
-                BinaryPrimitives.WriteUInt32BigEndian(density.AsSpan(4), ppm);
-                density[8] = 1;
-                WritePngChunk(output, "pHYs", density);
+                if (resolution is { } densityDpi)
+                {
+                    var density = new byte[9];
+                    uint ppm = (uint)Math.Round(densityDpi / 0.0254);
+                    BinaryPrimitives.WriteUInt32BigEndian(density, ppm);
+                    BinaryPrimitives.WriteUInt32BigEndian(density.AsSpan(4), ppm);
+                    density[8] = 1;
+                    WritePngChunk(output, "pHYs", density);
+                }
                 using var payload = new MemoryStream();
                 payload.Write("Composa RGB\0\0"u8);
                 using (var zipped = new ZLibStream(payload, CompressionLevel.Optimal, leaveOpen: true)) zipped.Write(profile);
@@ -138,12 +141,13 @@ internal static class ImageProfiles
         }
     }
 
-    private static void WriteJpeg(Stream output, byte[] encoded, byte[] profile, double resolution)
+    private static void WriteJpeg(Stream output, byte[] encoded, byte[] profile, double? resolution)
     {
         output.Write(encoded.AsSpan(0, 2));
         byte[] jfif = [255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0];
-        BinaryPrimitives.WriteUInt16BigEndian(jfif.AsSpan(12), (ushort)Math.Round(resolution));
-        BinaryPrimitives.WriteUInt16BigEndian(jfif.AsSpan(14), (ushort)Math.Round(resolution));
+        jfif[11] = resolution.HasValue ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteUInt16BigEndian(jfif.AsSpan(12), (ushort)Math.Round(resolution ?? 1));
+        BinaryPrimitives.WriteUInt16BigEndian(jfif.AsSpan(14), (ushort)Math.Round(resolution ?? 1));
         output.Write(jfif);
         // A segment includes its two length bytes and a 14-byte ICC marker/sequence header.
         const int maximum = 65519;
@@ -176,15 +180,16 @@ internal static class ImageProfiles
         output.Write(encoded.AsSpan(offset));
     }
 
-    private static void WriteWebp(MemoryStream output, byte[] encoded, byte[] profile, int width, int height)
+    private static void WriteWebp(MemoryStream output, byte[] encoded, byte[] profile, int width, int height, double? resolution)
     {
         output.Write("RIFF"u8); output.Write(new byte[4]); output.Write("WEBP"u8);
         var offset = 12;
+        var flags = (byte)(32 | (resolution.HasValue ? 8 : 0));
         if (encoded.AsSpan(12, 4).SequenceEqual("VP8X"u8))
         {
             var size = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(encoded.AsSpan(16, 4)));
             var extended = encoded.AsSpan(20, size).ToArray();
-            extended[0] |= 32;
+            extended[0] = (byte)((extended[0] & ~8) | flags);
             WriteRiffChunk(output, "VP8X", extended);
             offset += 8 + size + (size & 1);
         }
@@ -193,7 +198,7 @@ internal static class ImageProfiles
             // VP8L records actual alpha use. Premultiplied input can still encode as opaque VP8.
             var alpha = encoded.AsSpan(12, 4).SequenceEqual("VP8L"u8) && (encoded[24] & 16) != 0;
             var extended = new byte[10];
-            extended[0] = (byte)(32 | (alpha ? 16 : 0));
+            extended[0] = (byte)(flags | (alpha ? 16 : 0));
             for (var i = 0; i < 3; i++)
             {
                 extended[4 + i] = (byte)((width - 1) >> (i * 8));
@@ -206,9 +211,11 @@ internal static class ImageProfiles
         {
             var size = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(encoded.AsSpan(offset + 4, 4)));
             var total = 8 + size + (size & 1);
-            if (!encoded.AsSpan(offset, 4).SequenceEqual("ICCP"u8)) output.Write(encoded.AsSpan(offset, total));
+            var kind = encoded.AsSpan(offset, 4);
+            if (!kind.SequenceEqual("ICCP"u8) && !kind.SequenceEqual("EXIF"u8)) output.Write(encoded.AsSpan(offset, total));
             offset += total;
         }
+        if (resolution is { } dpi) WriteRiffChunk(output, "EXIF", ImageResolution.WriteExif(dpi));
         var buffer = output.GetBuffer();
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(4, 4), checked((uint)(output.Length - 8)));
     }

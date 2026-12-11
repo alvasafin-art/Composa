@@ -194,67 +194,6 @@ public static partial class CanvasDialogs
         return (width, height, resolution);
     }
 
-    /// <summary>Picks the JPEG quality while showing what the compression does to the picture and how large the file gets.</summary>
-    public static async Task<int?> JpegQuality(Window owner, int initial, SKBitmap flattened)
-    {
-        var display = Ui.DisplayProfile(owner);
-        var quality = initial;
-        var preview = new Image { Width = 520, Height = 340, Stretch = Stretch.Uniform };
-        var info = Ui.Label(Locale.T("Measuring…"), Palette.Secondary);
-        var generation = 0;
-        var closed = false;
-        Task inFlight = Task.CompletedTask;
-        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-
-        async Task EncodeLatest()
-        {
-            int mine;
-            do
-            {
-                mine = generation;
-                var q = quality;
-                try
-                {
-                    var (bytes, shown) = await Task.Run(() =>
-                    {
-                        var encoded = Composa.IO.ImageFiles.Encode(flattened, Composa.IO.ExportFormat.Jpeg, q);
-                        using var decoded = SKBitmap.Decode(encoded);
-                        return (encoded.LongLength, decoded == null ? null : Ui.ToAvaloniaBitmap(decoded, 1040, display));
-                    });
-                    if (closed || mine != generation) { shown?.Dispose(); continue; }
-                    (preview.Source as IDisposable)?.Dispose();
-                    preview.Source = shown;
-                    info.Text = Locale.Message($"{flattened.Width} × {flattened.Height} px · {(bytes >= 1024 * 1024 ? $"{bytes / 1048576.0:0.0} MB" : $"{bytes / 1024.0:0} KB")}");
-                }
-                catch (Exception) { if (!closed) info.Text = Locale.Message("Preview unavailable"); }
-            } while (!closed && mine != generation);
-        }
-
-        void Refresh()
-        {
-            timer.Stop();
-            if (!closed && inFlight.IsCompleted) inFlight = EncodeLatest();
-        }
-        timer.Tick += (_, _) => Refresh();
-        var row = Ui.SliderField("Quality", initial, 1, 100, v =>
-        {
-            quality = (int)v;
-            generation++;
-            info.Text = Locale.Message("Measuring…");
-            timer.Stop(); timer.Start();
-        }, width: 380);
-        var frame = new Border { Child = preview, Background = new SolidColorBrush(Color.Parse("#1A1A1A")), Padding = new Thickness(1) };
-        var dialog = new DialogWindow("Export JPEG", Ui.Column(12, frame, row, info), "Export…");
-        dialog.Opened += (_, _) => Refresh();
-        var accepted = await dialog.Ask(owner);
-        closed = true;
-        timer.Stop();
-        // The caller disposes the flattened bitmap next; no encode may still be reading it.
-        await inFlight;
-        (preview.Source as IDisposable)?.Dispose();
-        return accepted ? quality : null;
-    }
-
     /// <summary>Labelled rows. The label of a number field, or of a row that starts with one, drags the field's value.</summary>
     public static Grid Form(params (string Label, Control Field)[] rows)
     {
