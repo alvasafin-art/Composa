@@ -120,6 +120,15 @@ public class ComfyModelSelectionTests
         Assert.True(readyWithInt8.IsCompatible, string.Join(", ", readyWithInt8.Missing));
 
         var settings = new Settings { ComfyServerUrl = Lan };
+        var int8Files = new Dictionary<string, string> { [encoderSlot.Key] = encoder };
+        var int8Choice = ImageOperationModels.ComfyDefault(service.Engines, task, ideogram, int8Files, settings.Workflows, capabilities);
+        Assert.Contains(ImageOperationModels.Choices(service, task, ideogram, int8Files, settings.Workflows, settings,
+            connected: true, hasCredits: false, direct: [], current: int8Choice),
+            choice => choice.Engine.Id == ideogram.Id && choice.SelectionKey == int8Choice!.SelectionKey);
+        Assert.Empty(ImageOperationModels.Choices(service, task, ideogram, int8Files, settings.Workflows, settings,
+            connected: false, hasCredits: false, direct: [], current: int8Choice));
+
+        settings.AiTaskEngineIds[task.ToString()] = ideogram.Id;
         var owner = new Window { Width = 1280, Height = 900 };
         owner.Show();
         try
@@ -127,16 +136,16 @@ public class ComfyModelSelectionTests
             var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 6, initialOperation: task);
             var dialog = Assert.Single(owner.OwnedWindows);
             Dispatcher.UIThread.RunJobs();
-            var picker = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), box => box.Name == "DefaultModel" + task);
+            ComboBox DefaultPicker() => Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(),
+                box => box.Name == "DefaultModel" + task);
+            var picker = DefaultPicker();
             var choices = picker.Items.OfType<ImageModelChoice>().ToArray();
-            var available = Assert.Single(choices, choice => choice.Engine.Id == ideogram.Id);
-            Assert.False(available.Available);
-            Assert.True(available.CanSelect);
-            Assert.Contains("CLIPLoader.clip_name", available.UnavailableReason);
+            Assert.DoesNotContain(choices, choice => choice.Engine.Id == ideogram.Id);
+            Assert.Null(picker.SelectedItem);
             Assert.DoesNotContain(choices, choice => choice.Route is ImageGenerationRoute.LocalCodex or ImageGenerationRoute.RemoteCodex);
-            picker.SelectedItem = available;
 
-            Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>()).SelectedIndex = 1;
+            var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
+            pages.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
             var catalog = Assert.Single(dialog.GetVisualDescendants().OfType<StackPanel>(), panel => panel.Name == "ModelCatalog");
             Assert.Equal(new[] { "Image generation and editing models", "Upscaling models", "Background removal and object selection" }
@@ -156,6 +165,13 @@ public class ComfyModelSelectionTests
                 field.SelectedItem = Assert.Single(field.Items, item => item?.ToString() == name);
                 Dispatcher.UIThread.RunJobs();
             }
+            pages.SelectedIndex = 6;
+            Dispatcher.UIThread.RunJobs();
+            picker = DefaultPicker();
+            var available = Assert.Single(picker.Items.OfType<ImageModelChoice>(), choice => choice.Engine.Id == ideogram.Id);
+            Assert.Equal(main, available.Identifier);
+            Assert.True(available.Available);
+            Assert.Same(available, picker.SelectedItem);
             dialog.Close(true);
             Assert.True(await pending);
             Assert.Equal(ideogram.Id, settings.EngineForTask(task));
@@ -190,11 +206,10 @@ public class ComfyModelSelectionTests
             handler.Objects.Remove("Ideogram4Scheduler");
             await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
             Dispatcher.UIThread.RunJobs();
-            var unavailable = Assert.IsType<ImageModelChoice>(picker.SelectedItem);
-            Assert.True(picker.IsEffectivelyVisible);
-            Assert.Equal(ideogram.Id, unavailable.Engine.Id);
-            Assert.False(unavailable.Available);
-            Assert.Contains("Ideogram4Scheduler", unavailable.UnavailableReason);
+            Assert.DoesNotContain(picker.Items.OfType<ImageModelChoice>(), choice => choice.Engine.Id == ideogram.Id);
+            Assert.Null(picker.SelectedItem);
+            Assert.False(picker.IsEffectivelyVisible);
+            Assert.Equal(ideogram.Id, window.Settings.EngineForTask(task));
         }
         finally { window.Close(); }
     }

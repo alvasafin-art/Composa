@@ -1219,9 +1219,9 @@ public static partial class AiDialogs
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             { return false; }
         }
-        ImageModelChoice[] OperationChoices(AiTaskKind task, ImageModelChoice? current) => ImageOperationModels.Choices(service, task,
-            EngineForOperation(task), CurrentFiles(), workflowDraft, settings, ComfyAddress() != null, ServerMatchesDraft(),
-            HasCredits(), imageConnection.ModelOptions(task), current);
+        ImageModelChoice[] OperationChoices(AiTaskKind task, ImageModelChoice? current, bool onlyCurrent = false) =>
+            ImageOperationModels.Choices(service, task, EngineForOperation(task), CurrentFiles(), workflowDraft, settings,
+                ServerMatchesDraft(), HasCredits(), imageConnection.ModelOptions(task), current, onlyCurrent);
         Border OperationConnection(ImageModelChoice? choice)
         {
             if (choice == null) return ConnectionLight("Choose a model", null);
@@ -1259,11 +1259,13 @@ public static partial class AiDialogs
                 () => openPrompt?.Invoke(null, null)));
             foreach (var task in AiGenerationControls.VisibleOperations)
             {
-                var current = OperationDefault(task);
+                var saved = OperationDefault(task);
                 var expanded = expandedOperation == task;
+                bool withLocalModel = saved?.BuiltIn == true && !firstRun && task == AiTaskKind.ObjectSelection;
+                var options = OperationChoices(task, saved, onlyCurrent: !expanded && !withLocalModel);
+                var current = options.FirstOrDefault(choice => choice.SelectionKey == saved?.SelectionKey);
                 var name = current == null ? Locale.T("Choose a model") :
                     $"{Locale.T(current.Name)} · {Locale.T(current.ConnectionLabel)}";
-                bool withLocalModel = current?.BuiltIn == true && !firstRun && task == AiTaskKind.ObjectSelection;
                 if (!withLocalModel) operationTable.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
                     Caption(name), OperationConnection(current), Chevron(expanded ? Icons.ChevronDown : Icons.ChevronRight)), () =>
                     {
@@ -1273,20 +1275,19 @@ public static partial class AiDialogs
                     }, expanded, AiGenerationControls.IsOperationEnabled(task), "Operation" + task));
                 if (!expanded && !withLocalModel) continue;
 
-                var options = OperationChoices(task, current);
                 var picker = new ComboBox { Name = "DefaultModel" + task, PlaceholderText = Locale.T("Choose a model") };
                 AiGenerationControls.PresentImageModels(picker, options);
                 SetupInput(picker);
-                picker.SelectedItem = options.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey);
-                picker.IsEnabled = options.Any(choice => choice.CanSelect);
+                picker.SelectedItem = current;
+                picker.IsEnabled = options.Length > 0;
                 picker.SelectionChanged += (_, _) =>
                 {
-                    if (picker.SelectedItem is not ImageModelChoice { CanSelect: true } chosen) return;
+                    if (picker.SelectedItem is not ImageModelChoice chosen) return;
                     if (workflowDraft.Assignments.ContainsKey(task) && EngineForOperation(task) is { } previous)
                         workflowDraft.AssignedEngines.TryAdd(task, previous.Id);
                     if (chosen.Route == ImageGenerationRoute.ComfyWorkflow)
                     {
-                        if (chosen.Available && !chosen.AssignedWorkflow && chosen.FileSlot is { } slot) models.UseFile(slot, chosen.Identifier);
+                        if (!chosen.AssignedWorkflow && chosen.FileSlot is { } slot) models.UseFile(slot, chosen.Identifier);
                         taskDrafts[task.ToString()] = chosen.Engine.Id;
                         changedAssignments.Add(task.ToString());
                         routeDrafts[chosen.ModelKey] = chosen.Engine.Id;
@@ -1297,9 +1298,7 @@ public static partial class AiDialogs
                 };
                 var field = SetupField("Default model", picker);
                 var detail = Ui.Column(7, field);
-                if (picker.SelectedItem is ImageModelChoice { UnavailableReason: { } reason })
-                    detail.Children.Add(Caption(Locale.Message(reason)));
-                else if (!picker.IsEnabled) detail.Children.Add(Caption("No compatible model is available on the configured connections."));
+                if (!picker.IsEnabled) detail.Children.Add(Caption("No compatible model is available on the configured connections."));
                 if (withLocalModel) objectRoute.Content = detail;
                 else operationTable.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
             }

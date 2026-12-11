@@ -100,10 +100,9 @@ public sealed class EngineCatalog
 
 internal sealed record ImageModelChoice(string Name, string Identifier, EngineProfile Engine, DirectImageGenerator? Direct = null,
     string? Connection = null, bool AssignedWorkflow = false, bool BuiltIn = false, bool Available = true,
-    WorkflowModelSlot? FileSlot = null, string? UnavailableReason = null)
+    WorkflowModelSlot? FileSlot = null)
 {
     public string ModelKey => (Engine.PaidApi ? "api:" : "server:") + Identifier.Replace('\\', '/');
-    internal bool CanSelect => Available || Route == ImageGenerationRoute.ComfyWorkflow && UnavailableReason != null;
     internal ImageGenerationRoute Route => Direct?.Route ?? (BuiltIn ? ImageGenerationRoute.BuiltIn : ImageGenerationRoute.ComfyWorkflow);
     internal string ConnectionLabel => Connection ?? (Engine.PaidApi ? "Comfy credits" : "ComfyUI server");
     internal string SelectionKey => Direct != null ? $"{Route}:{Identifier}" : FileSlot != null

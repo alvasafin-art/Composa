@@ -163,8 +163,6 @@ public sealed partial class MainWindow
     private AiTaskAvailability AiAvailability(AiTaskKind task)
     {
         if (!AiGenerationControls.IsOperationEnabled(task)) return new(task, false, "Unavailable");
-        if (PanelChoice(task) is { Available: false, UnavailableReason: { } workflowProblem })
-            return new(task, false, workflowProblem);
         if (task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && PanelRoute(task) == ImageGenerationRoute.BuiltIn)
             return new(task, session != null && !localSelectionBusy, session == null ? "Open a document first." : null);
         if (DirectImageFor(task) is { } direct)
@@ -470,13 +468,7 @@ public sealed partial class MainWindow
         aiFloatingMore.Flyout = BuildAiFloatingTaskMenu();
         aiInlineRun = new AiInlineRun(aiFloatingGenerate, Launch, aiTasks.Cancel, RefreshAiFloatingUi);
         var run = aiInlineRun.View;
-        aiConnectModels = Ui.TextButton("Connect models", () =>
-        {
-            var model = PanelChoice(EditorTask);
-            if (model is { Available: false, UnavailableReason: not null })
-                _ = ShowAiSettings(1, "model:" + model.Engine.Id, operation: EditorTask);
-            else _ = ShowAiSettings(0, operation: EditorTask);
-        }, accent: true);
+        aiConnectModels = Ui.TextButton("Connect models", () => _ = ShowAiSettings(0, operation: EditorTask), accent: true);
         aiConnectModels.Name = "ConnectAiModels";
         aiConnectModels.HorizontalAlignment = HorizontalAlignment.Stretch;
         aiConnectModels.Height = 28;
@@ -500,7 +492,6 @@ public sealed partial class MainWindow
         aiEngineCombo.SelectionChanged += (_, _) =>
         {
             if (refreshingAiEngine || aiEngineCombo.SelectedItem is not ImageModelChoice model) return;
-            if (!model.CanSelect) { RefreshEditorModels(); return; }
             var task = ImageOperationModels.ModelTask(EditorTask);
             automaticModelDrafts.Remove(task);
             modelDrafts[task] = model;
@@ -537,10 +528,7 @@ public sealed partial class MainWindow
         if (automaticModelDrafts.Remove(task)) modelDrafts.Remove(task);
         var selected = PanelChoice(task);
         var choices = PanelModels(task);
-        var requested = choices.FirstOrDefault(candidate => candidate.CanSelect && candidate.SelectionKey == selected?.SelectionKey);
-        var explicitModel = modelDrafts.ContainsKey(task) || settings.AiTaskEngineIds.ContainsKey(task.ToString());
-        var choice = requested != null && (requested.Available || explicitModel) ? requested
-            : choices.FirstOrDefault(candidate => candidate.Available) ?? requested ?? choices.FirstOrDefault(candidate => candidate.CanSelect);
+        var choice = choices.FirstOrDefault(candidate => candidate.SelectionKey == selected?.SelectionKey) ?? choices.FirstOrDefault();
         if (choice != null)
         {
             if (choice.SelectionKey != selected?.SelectionKey) automaticModelDrafts.Add(task);
@@ -556,7 +544,7 @@ public sealed partial class MainWindow
         finally { refreshingAiEngine = false; }
     }
 
-    private bool HasPanelModels(AiTaskKind task) => PanelModels(ImageOperationModels.ModelTask(task)).Any(choice => choice.CanSelect);
+    private bool HasPanelModels(AiTaskKind task) => PanelModels(ImageOperationModels.ModelTask(task)).Length > 0;
 
     private ImageModelChoice[] PanelModels(AiTaskKind task)
     {
@@ -579,15 +567,12 @@ public sealed partial class MainWindow
         var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null &&
             (aiTasks.ConnectedServerUrl == null || aiTasks.ConnectedServerUrl == ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString());
         var localPath = ImageOperationModels.IsUtility(task) ? direct.UtilityPath : direct.CodexPath;
-        var choices = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
-            settings.Workflows, settings, connected, connected, credits,
+        return panelModelChoices[task] = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
+            settings.Workflows, settings, connected, credits,
             ImageOperationModels.DirectChoices(direct, ImageOperationModels.ApiCatalog(settings).Select(pair => (pair.Key, pair.Value)),
                 settings.ImageApiDisplayName, apiEnabled, ImageOperationModels.GenerationOnly(settings), ImageOperationModels.ApiUpscalers(settings),
                 localConfigured: !string.IsNullOrWhiteSpace(localPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex,
                 remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected);
-        return panelModelChoices[task] = choices.Where(choice => (choice.Available || choice.UnavailableReason != null) &&
-            (choice.Route != ImageGenerationRoute.ComfyWorkflow || credits ||
-                !choice.Engine.PaidApi && choice.ConnectionLabel != "Comfy credits")).ToArray();
     }
 
     private MenuFlyout BuildAiFloatingTaskMenu()
@@ -643,8 +628,7 @@ public sealed partial class MainWindow
         if (lastAiEditor != null && AiEditorContaining(lastAiEditor) == null) TrackAiEditorInput(null);
         var expanded = DockEditorVisible || !settings.AiFloatingCollapsed;
         var task = EditorTask;
-        var selectedModel = aiEngineCombo?.SelectedItem as ImageModelChoice;
-        var hasModels = selectedModel?.Available == true;
+        var hasModels = aiEngineCombo?.SelectedItem is ImageModelChoice;
         var fillEngine = PanelEngine(task);
         var acceptsReferences = aiTasks.SupportsReferenceImages(task, fillEngine, PanelUsesAssignedWorkflow(task));
         if (aiHeaderReference != null)
@@ -660,10 +644,7 @@ public sealed partial class MainWindow
         if (aiEnhance != null) aiEnhance.IsVisible = EditorTask != AiTaskKind.GenerativeExpand;
         if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded && (hasModels || aiInlineRun?.Holding == true);
         if (aiConnectModels != null)
-        {
-            aiConnectModels.Content = Locale.T(selectedModel?.UnavailableReason != null ? "Model files" : "Connect models");
             aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
-        }
         if (aiEngineCombo != null) aiEngineCombo.IsVisible = expanded && aiEngineCombo.ItemCount > 0;
 
         if (aiFloatingHeader != null) aiFloatingHeader.IsVisible = !settings.AiFloatingCollapsed;
@@ -674,7 +655,7 @@ public sealed partial class MainWindow
         aiPixelAlignment.IsEnabled = hasModels && !busy;
         aiFloatingPrompt.IsEnabled = hasModels && !busy;
         if (aiEnhance != null) aiEnhance.IsEnabled = hasModels && !busy;
-        aiAdvanced.IsEnabled = selectedModel != null && !busy;
+        aiAdvanced.IsEnabled = hasModels && !busy;
         aiWorkflowLink.IsEnabled = hasModels && !busy;
         aiReferenceHost.IsEnabled = hasModels && !busy;
         promptRegionList.IsEnabled = hasModels && !busy;

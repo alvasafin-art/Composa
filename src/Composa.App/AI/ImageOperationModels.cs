@@ -120,25 +120,29 @@ internal static class ImageOperationModels
         if (id != null && id == workflows.Assignments.GetValueOrDefault(task) && workflows.Workflows.TryGetValue(id, out var assigned))
             return Assigned(catalog, task, workflows.AssignedEngine(catalog, task, engine) ?? CustomEngine(assigned), files, assigned);
         if (engine == null || !Supports(engine, task)) return null;
-        var model = catalog.ModelFor(engine, task, files);
-        return model.FileSlot is { } slot && server?.ModelChoices.GetValueOrDefault(slot.LoaderKey) is { } choices &&
-            WorkflowModels.ResolveSlot(slot, model.Identifier, choices) is { } path ? model with { Identifier = path } : model;
+        return ResolveModelPath(catalog.ModelFor(engine, task, files), server);
     }
 
+    private static ImageModelChoice ResolveModelPath(ImageModelChoice model, ComfyServerCapabilities? server) =>
+        model.FileSlot is { } slot && server?.ModelChoices.GetValueOrDefault(slot.LoaderKey) is { } choices &&
+            WorkflowModels.ResolveSlot(slot, model.Identifier, choices) is { } path ? model with { Identifier = path } : model;
+
     internal static ImageModelChoice[] Choices(AiTaskService service, AiTaskKind task, EngineProfile? preferred,
-        IReadOnlyDictionary<string, string> files, WorkflowPreferences workflows, Settings settings, bool comfyConfigured,
-        bool serverResponded, bool hasCredits, IEnumerable<ImageModelChoice> direct, ImageModelChoice? current)
+        IReadOnlyDictionary<string, string> files, WorkflowPreferences workflows, Settings settings, bool connected,
+        bool hasCredits, IEnumerable<ImageModelChoice> direct, ImageModelChoice? current, bool onlyCurrent = false)
     {
+        if (onlyCurrent && current == null) return [];
         var result = new List<ImageModelChoice>();
         if (task == AiTaskKind.ObjectSelection) result.Add(LocalSelection(settings));
-        result.AddRange(direct);
-        if (comfyConfigured)
+        result.AddRange(direct.Where(choice => choice.Available));
+        if (connected && service.ServerCapabilities is { } capabilities)
         {
             foreach (var engine in service.Engines.Profiles)
             {
-                if (!Supports(engine, task) || engine.PaidApi && !hasCredits && !serverResponded) continue;
-                var model = service.Engines.ModelFor(engine, task, files);
-                if (IsUtility(task) && !engine.PaidApi && serverResponded && service.ServerCapabilities is { } capabilities)
+                if (onlyCurrent && (current!.Route != ImageGenerationRoute.ComfyWorkflow ||
+                    current.AssignedWorkflow || current.Engine.Id != engine.Id)) continue;
+                if (!Supports(engine, task) || engine.PaidApi && !hasCredits) continue;
+                if (IsUtility(task) && !engine.PaidApi)
                 {
                     var variants = InstalledUtilityModels(service.Engines, engine, task, capabilities, files).ToArray();
                     if (variants.Length > 0)
@@ -148,51 +152,41 @@ internal static class ImageOperationModels
                         continue;
                     }
                 }
-                AddFactory(model);
+                AddFactory(ResolveModelPath(service.Engines.ModelFor(engine, task, files), capabilities));
             }
-            if (workflows.Assignments.TryGetValue(task, out var id) && workflows.Workflows.TryGetValue(id, out var assigned))
+            if ((!onlyCurrent || current is { Route: ImageGenerationRoute.ComfyWorkflow, AssignedWorkflow: true }) &&
+                workflows.Assignments.TryGetValue(task, out var id) && workflows.Workflows.TryGetValue(id, out var assigned))
             {
                 var engine = workflows.AssignedEngine(service.Engines, task, preferred) ?? CustomEngine(assigned);
-                if ((!ComfyClient.UsesApiCredits(assigned.Graph) || hasCredits || serverResponded) && Compatible(engine, true, out _))
+                if ((!ComfyClient.UsesApiCredits(assigned.Graph) || hasCredits) && Compatible(engine, true, files, capabilities))
                     result.Add(Assigned(service.Engines, task, engine, files, assigned));
+            }
+
+            void AddFactory(ImageModelChoice model, IReadOnlyDictionary<string, string>? overrides = null)
+            {
+                if (onlyCurrent && model.SelectionKey != current!.SelectionKey) return;
+                if (Compatible(model.Engine, false, overrides ?? files, capabilities)) result.Add(model);
             }
         }
         // Different packs can expose the same model on the same connection. Keep the currently preferred route for it.
-        var available = result.GroupBy(choice => (choice.Route, choice.ModelKey, choice.ConnectionLabel, choice.AssignedWorkflow))
-            .Select(group =>
-            {
-                var eligible = group.Any(choice => choice.Available) ? group.Where(choice => choice.Available) : group;
-                return eligible.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey)
-                    ?? eligible.FirstOrDefault(choice => choice.Engine.Id == preferred?.Id) ?? eligible.First();
-            }).ToArray();
-        return current is { Direct: null } && !available.Any(choice => choice.SelectionKey == current.SelectionKey)
-            ? [current with { Available = false }, .. available] : available;
+        return result.Where(choice => !onlyCurrent || choice.SelectionKey == current!.SelectionKey)
+            .GroupBy(choice => (choice.Route, choice.ModelKey, choice.ConnectionLabel, choice.AssignedWorkflow))
+            .Select(group => group.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey)
+                ?? group.FirstOrDefault(choice => choice.Engine.Id == preferred?.Id) ?? group.First()).ToArray();
 
-        void AddFactory(ImageModelChoice model, IReadOnlyDictionary<string, string>? overrides = null)
+        bool Compatible(EngineProfile engine, bool useAssigned, IReadOnlyDictionary<string, string> selectedFiles,
+            ComfyServerCapabilities capabilities)
         {
-            if (Compatible(model.Engine, false, out var reason, overrides)) result.Add(model);
-            else if (!model.Engine.PaidApi && reason != null)
-                result.Add(model with { Available = false, UnavailableReason = reason });
-        }
-
-        bool Compatible(EngineProfile engine, bool useAssigned, out string? reason, IReadOnlyDictionary<string, string>? overrides = null)
-        {
-            reason = null;
-            if (!serverResponded) return true;
             if (engine.PaidApi && !useAssigned)
-                return service.ServerCapabilities is { } capabilities && engine.ApiModel is { } apiModel &&
-                    PartnerPricing.SupportsModel(capabilities, apiModel);
+                return engine.ApiModel is { } apiModel && PartnerPricing.SupportsModel(capabilities, apiModel);
             try
             {
-                var compatibility = service.OperationCompatibility(engine, task, overrides ?? files,
-                    settings.OperationFor(engine.Id, task, engine.PaidApi), useAssigned);
-                if (!compatibility.IsCompatible) reason = string.Join("\n", compatibility.Missing);
-                return compatibility.IsCompatible;
+                return service.OperationCompatibility(engine, task, selectedFiles,
+                    settings.OperationFor(engine.Id, task, engine.PaidApi), useAssigned).IsCompatible;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                 or ArgumentException or KeyNotFoundException or System.Text.Json.JsonException)
             {
-                reason = error.Message;
                 return false;
             }
         }
