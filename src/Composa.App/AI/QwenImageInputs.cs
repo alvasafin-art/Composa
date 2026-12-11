@@ -82,6 +82,8 @@ internal sealed class QwenImageInputs : IDisposable
                 }
                 prompt = request.Task switch
                 {
+                    AiTaskKind.ImageEdit when request.EngineId == IdeogramWorkflow.EngineId && request.Regions.Length == 0
+                        && IdeogramWorkflow.IsStructuredCaption(request.Prompt, instructionOnly: true) => request.Prompt,
                     AiTaskKind.GenerativeFill when request.BlackEditRegion => AiPromptDefaults.Expand,
                     AiTaskKind.GenerativeFill => request.Prompt.Trim() + "\nApply only the requested change in the selected region. Preserve the original geometry, details, lighting and texture unless the request changes them.",
                     AiTaskKind.RemoveObject when mask != null => "Remove the object marked in black and reconstruct the surrounding background naturally. " + request.Prompt,
