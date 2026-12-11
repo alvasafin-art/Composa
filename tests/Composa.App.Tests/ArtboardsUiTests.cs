@@ -164,7 +164,7 @@ public class ArtboardsUiTests
         })
         {
             if (Environment.GetEnvironmentVariable("COMPOSA_ARTBOARD_SCENARIO") is { } only && scenario != only) continue;
-            var editor = Setup(count, spread || count > 7); 
+            var editor = Setup(count, spread || count > 7);
             if (count > 7 && !spread)
                 for (var i = 1; i < editor.Artboards.Count; i++)
                 {
