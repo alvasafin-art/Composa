@@ -91,39 +91,6 @@ public class IdeogramWorkflowTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Image_edit_keeps_a_handwritten_instruction_caption_verbatim(bool magicPrompt)
-    {
-        const string caption = """
-            {
-              "instruction_caption": {
-                "high_level_instruction": "Remove the chair from image 1.",
-                "content_change_instructions": [{"type":"object_remove","desc":"Remove the chair from image 1."}],
-                "content_that_stay_the_same": [],
-                "style_change_instructions": [],
-                "style_that_stay_the_same": []
-              }
-            }
-            """;
-        var session = EditorSession.NewCanvas(300, 240, SKColors.White);
-        var request = new AiTaskRequest
-        {
-            EngineId = IdeogramWorkflow.EngineId, Task = AiTaskKind.ImageEdit, Prompt = caption,
-            AdditionalPrompt = AiPromptDefaults.PreserveAppearance,
-            Settings = new() { IdeogramMagicPrompt = magicPrompt }
-        };
-        using var inputs = AiTaskInputPreparer.Prepare(session, request);
-        Assert.EndsWith(AiPromptDefaults.PreserveAppearance, inputs.Prompt);
-        using var edit = new QwenImageInputs(inputs, request);
-        var graph = edit.Bind(Graph(), new Dictionary<string, string> { ["sourceImage"] = "source.png" }, 73);
-
-        Assert.Equal(caption, graph["prompt"]!["inputs"]!["text"]!.GetValue<string>());
-        Assert.False(graph.ContainsKey("magicPrompt"));
-        Assert.False(graph.ContainsKey("magicPromptLora"));
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
     public void Magic_prompt_switch_routes_the_caption_through_the_local_rewriter_only_when_enabled(bool enabled)
     {
         var graph = Graph();

@@ -51,14 +51,14 @@ internal static class IdeogramWorkflow
         graph["save"]!["inputs"]!["images"] = new JsonArray("snapback", 0);
     }
 
-    internal static bool IsStructuredCaption(string prompt, bool instructionOnly = false)
+    private static bool IsStructuredCaption(string prompt)
     {
         if (!prompt.AsSpan().TrimStart().StartsWith("{")) return false;
         try
         {
             using var json = JsonDocument.Parse(prompt);
-            return json.RootElement.TryGetProperty("instruction_caption", out _)
-                || !instructionOnly && json.RootElement.TryGetProperty("compositional_deconstruction", out _);
+            return json.RootElement.TryGetProperty("compositional_deconstruction", out _)
+                || json.RootElement.TryGetProperty("instruction_caption", out _);
         }
         catch (JsonException) { return false; }
     }
