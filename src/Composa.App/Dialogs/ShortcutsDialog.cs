@@ -58,9 +58,10 @@ public static class ShortcutsDialog
         var draft = listed.ToDictionary(s => s.Id, s => s.Gesture);
         Shortcut? recording = null;
         var buttons = new Dictionary<string, Button>();
-        var problem = Ui.Label("", Palette.SettingsConnectionError);
+        var problem = Ui.Label("", Palette.SettingsWarningText);
         problem.TextWrapping = TextWrapping.Wrap;
         problem.MaxWidth = 560;
+        var warning = Ui.Warning(problem);
         var search = new TextBox { PlaceholderText = Locale.T("Search shortcuts"), Width = 300 };
         var rows = new StackPanel { Spacing = 2 };
         DialogWindow? dialog = null;
@@ -88,8 +89,8 @@ public static class ShortcutsDialog
                 button.Classes.Set("accent", recording == shortcut);
             }
             var text = Problem();
-            problem.Text = text ?? "";
-            problem.IsVisible = text != null;
+            problem.Text = Locale.Message(text ?? "");
+            warning.IsVisible = text != null;
             if (dialog != null) dialog.CanAccept = text == null && recording == null;
         }
 
@@ -128,7 +129,7 @@ public static class ShortcutsDialog
             Text = Locale.T("Click a shortcut, then press its new key combination; Escape stops recording and Backspace clears it. Brush size and hardness ([ ] and { }), the opacity digits, Space to pan and the modifier-and-mouse gestures are fixed."),
             Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap, MaxWidth = 590
         };
-        var body = Ui.Column(10, notes, Ui.Row(10, search, restore), scroll, problem);
+        var body = Ui.Column(10, notes, Ui.Row(10, search, restore), scroll, warning);
         Build();
         dialog = new DialogWindow("Keyboard Shortcuts", body, "Save");
         dialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>

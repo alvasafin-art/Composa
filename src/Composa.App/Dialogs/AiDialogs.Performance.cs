@@ -56,7 +56,12 @@ public static partial class AiDialogs
         {
             var value = Caption("Not loaded");
             value.Name = name;
-            deviceRows.Children.Add(InsetRow(Columns("*,130", Caption(module), value), vertical: 9));
+            value.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+            var badge = Ui.Warning(value);
+            badge.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+            badge.Padding = new Avalonia.Thickness(8, 2);
+            badge.Background = Avalonia.Media.Brushes.Transparent;
+            deviceRows.Children.Add(InsetRow(Columns("*,130", Caption(module), badge), vertical: 9));
             return value;
         }
 
@@ -107,5 +112,7 @@ public static partial class AiDialogs
         var text = Locale.T(device ?? "Not loaded");
         if (value.Text != text) value.Text = text;
         value.Foreground = device == "CPU" ? Palette.SettingsWarningText : device == null ? Palette.Secondary : Palette.SettingsSuccessText;
+        if (value.Parent is Border badge)
+            badge.Background = device == "CPU" ? Palette.SettingsWarning : Avalonia.Media.Brushes.Transparent;
     }
 }

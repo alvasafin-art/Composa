@@ -218,7 +218,7 @@ internal sealed class SettingsStatus : Border
         HorizontalAlignment = HorizontalAlignment.Right;
         VerticalAlignment = VerticalAlignment.Center;
         CornerRadius = new CornerRadius(10);
-        Background = ready ? Palette.SettingsSuccess : warning ? Palette.SettingsWarningLine : Palette.Field;
+        Background = ready ? Palette.SettingsSuccess : warning ? Palette.SettingsWarning : Palette.Field;
         Child = new TextBlock
         {
             Text = ready ? "✓" : warning ? "!" : "·", FontSize = 11, FontWeight = FontWeight.SemiBold,
