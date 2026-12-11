@@ -245,6 +245,12 @@ public sealed partial class MainWindow
         }
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
+        if (optionsLayoutInspector != LayoutInspector.Group && s.Tool == Tool.Move && s.CanWrapSingleInAutoLayout)
+        {
+            var wrapLayer = LayoutButton("Auto Layout", () => _ = PrepareAutoLayout());
+            wrapLayer.Name = "CreateAutoLayout";
+            body.Children.Add(wrapLayer);
+        }
         if (layer.Text != null)
         {
             AddStylePicker(body, s, CurrentLayer, LayerStyleKind.Text);
@@ -392,7 +398,15 @@ public sealed partial class MainWindow
             Flag("Trim height", "Trim vertical font metrics", t => t.Trim, (t, v) => t with { Trim = v }));
         var indentFlags = PropertyPair(Flag("Punctuation", "Hanging punctuation", t => t.HangingPunctuation, (t, v) => t with { HangingPunctuation = v }),
             Flag("List markers", "Hanging list indent", t => t.HangingList, (t, v) => t with { HangingList = v }));
-        var paragraph = Ui.Column(12, PropertyPair(vertical, list), Ui.Column(4, wrap, flowFlags),
+        var compactFrame = PropertySwitch("Compact text frame");
+        compactFrame.Name = "CompactTextFrame";
+        compactFrame.IsCheckedChanged += (_, _) =>
+        {
+            if (!updating) s.ChangeTextStyle(style => style with { CompactFrame = compactFrame.IsChecked == true });
+        };
+        var overflow = Ui.Label(Locale.T("Text exceeds the frame"), Palette.Secondary);
+        body.Children.Add(overflow);
+        var paragraph = Ui.Column(12, compactFrame, PropertyPair(vertical, list), Ui.Column(4, wrap, flowFlags),
             PropertyPair(Number("Paragraph gap", t => t.ParagraphSpacing, (t, v) => t with { ParagraphSpacing = v }),
                 Number("First-line indent", t => t.Indent, (t, v) => t with { Indent = v })),
             Ui.Column(3, Ui.Label(Locale.T("Hanging indent"), Palette.Secondary, 11), indentFlags));
@@ -420,6 +434,10 @@ public sealed partial class MainWindow
             updating = true;
             try
             {
+                var style = s.CurrentTextStyle;
+                compactFrame.IsVisible = !style.IsVertical && style.Path == null;
+                compactFrame.IsChecked = style.CompactFrame;
+                overflow.IsVisible = style.UsesCompactFrame && style.IsBox && TextLayout.OverflowsFrame(style);
                 var type = s.InspectedTextStyle.Type;
                 foreach (var update in refresh) update(type);
                 var face = s.CurrentTextFace;

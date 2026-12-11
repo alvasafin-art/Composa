@@ -103,7 +103,8 @@ public static partial class PsdExport
         private static Dictionary<string, object> SimpleFrame(TextStyle style, TextLayout layout)
         {
             if (!style.IsBox) return Dict(("2", Dict(("6", new object[] { -1, -1 }), ("11", Dict(("4", -1), ("18", -1))))));
-            double w = layout.Width - 2 * TextLayout.Padding, h = layout.Height - 2 * TextLayout.Padding;
+            var padding = style.UsesCompactFrame ? 0 : TextLayout.Padding;
+            double w = layout.Width - 2 * padding, h = layout.Height - 2 * padding;
             return Dict(("1", Dict(("0", new object[] {
                 0.0, 0.0, 0.0, 0.0, w, 0.0, w, 0.0, w, 0.0, w, 0.0, w, h, w, h,
                 w, h, w, h, 0.0, h, 0.0, h, 0.0, h, 0.0, h, 0.0, 0.0, 0.0, 0.0

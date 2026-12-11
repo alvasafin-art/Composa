@@ -39,8 +39,8 @@ public sealed class AutoLayoutUiTests
             window.Show();
             window.AddSession(s);
             var photo = s.AddImageLayer("Фотография", pixels, new(320, 118), fit: false);
-            var title = s.AddText(new(192, 230), new TextStyle { Text = "Дрип-кофе", Size = 32, Color = 0xff302219 });
-            var price = s.AddText(new(192, 305), new TextStyle { Text = "690 ₽", Size = 21, Color = 0xff674627 });
+            var title = s.AddText(new(192, 230), new TextStyle { Text = "Дрип-кофе", Size = 32, Color = 0xff302219, CompactFrame = true });
+            var price = s.AddText(new(192, 305), new TextStyle { Text = "690 ₽", Size = 21, Color = 0xff674627, CompactFrame = true });
             window.SelectTool(Tool.Move);
             s.SelectLayer(photo.Id);
             s.SelectLayer(title.Id, extend: true);
@@ -56,9 +56,11 @@ public sealed class AutoLayoutUiTests
             var group = Assert.IsType<Layer>(s.ActiveLayer);
             Assert.Equal(LayoutDirection.Column, group.AutoLayout!.Direction);
             var field = Find<NumericUpDown>("AutoLayoutGap");
-            field.Value = 20;
-            Assert.Equal(20, group.AutoLayout.Gap);
+            field.Value = 0;
+            Assert.Equal(0, group.AutoLayout.Gap);
+            Assert.Equal(title.ControlBounds.Bottom, price.ControlBounds.Top);
             var gap = GapLabel();
+            Assert.True(Screenshots.Save(window, "auto-layout-compact-zero-gap"));
             window.MouseMove(gap);
             window.MouseDown(gap, MouseButton.Left);
             Assert.True(window.Canvas.IsDragging);

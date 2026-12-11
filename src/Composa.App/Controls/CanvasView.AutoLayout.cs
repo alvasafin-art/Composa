@@ -44,6 +44,9 @@ public sealed partial class CanvasView
         var band = row
             ? ScreenRect(new(first.Right, frame.Top, next.Left, frame.Bottom))
             : ScreenRect(new(frame.Left, first.Bottom, frame.Right, next.Top));
+        // A zero gap still needs a target on the boundary at every zoom level.
+        if (row && band.Width < 2) band = new Rect(band.Center.X - 1, band.Y, 2, band.Height);
+        if (!row && band.Height < 2) band = new Rect(band.X, band.Center.Y - 1, band.Width, 2);
         var width = Math.Max(42, $"{group.AutoLayout.Gap:0.##} px".Length * 7 + 8);
         var label = row
             ? new Rect(band.Center.X - width / 2, Math.Max(0, band.Top - 23), width, 20)

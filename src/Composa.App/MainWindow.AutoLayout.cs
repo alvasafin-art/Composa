@@ -26,7 +26,7 @@ public sealed partial class MainWindow
         if (layoutProposal is { } pending && pending.Session == target && pending.Proposal.Revision == target.Revision
             && target.SelectedRoots().Select(layer => layer.Id).SequenceEqual(pending.Proposal.Selection)) return LayoutInspector.Preview;
         if (target.Document.SelectedLayerIds.Count == 1 && target.ActiveLayer?.AutoLayout != null) return LayoutInspector.Group;
-        if (target.CanOfferAutoLayout) return LayoutInspector.Offer;
+        if (target.CanOfferAutoLayout && !target.CanWrapSingleInAutoLayout) return LayoutInspector.Offer;
         if (target.ActiveLayer is { } child && !child.Clipped && target.CanSetLayoutSize(child) && target.AutoLayoutParent(child) != null)
             return LayoutInspector.Child;
         return LayoutInspector.None;
@@ -43,6 +43,11 @@ public sealed partial class MainWindow
             return;
         }
         if (target.Tool != Tool.Move) SelectTool(Tool.Move);
+        if (proposal.Boxes.Count == 1 && !proposal.ChangesPositions)
+        {
+            target.CreateAutoLayout(proposal, Locale.T("Auto Layout"));
+            return;
+        }
         layoutProposal = (target, proposal);
         canvas.SetLayoutProposal(proposal);
         RebuildOptions();
@@ -134,10 +139,13 @@ public sealed partial class MainWindow
         var direction = Ui.Combo(Enum.GetValues<LayoutDirection>(), layout.Direction, value => value.ToString(),
             value => Change(old => old with { Direction = value }), double.NaN);
         direction.Name = "AutoLayoutDirection";
-        var alignment = Ui.Combo(Enum.GetValues<LayoutAlignment>(), layout.Alignment, value => value switch
+        var alignment = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var labels = new[] { "Align Start", "Center", "Align End", "Align Text Baselines" }.Select(Locale.T).ToArray();
+        LayoutDirection? alignmentDirection = null;
+        alignment.SelectionChanged += (_, _) =>
         {
-            LayoutAlignment.Center => "Center", LayoutAlignment.End => "Align End", _ => "Align Start"
-        }, value => Change(old => old with { Alignment = value }), double.NaN);
+            if (alignment.SelectedIndex >= 0) Change(old => old with { Alignment = (LayoutAlignment)alignment.SelectedIndex });
+        };
         alignment.Name = "AutoLayoutAlignment";
         controls.Children.Add(PropertyPair(CanvasLayoutEditor.Field("Direction", direction), CanvasLayoutEditor.Field("Alignment", alignment)));
         var gap = LayoutNumber("AutoLayoutGap", layout.Gap, value => Change(old => old with { Gap = value }));
@@ -188,6 +196,11 @@ public sealed partial class MainWindow
             syncing = true;
             controls.IsEnabled = target.CanEditAutoLayout(group);
             direction.SelectedIndex = (int)value.Direction;
+            if (alignmentDirection != value.Direction)
+            {
+                alignmentDirection = value.Direction;
+                alignment.ItemsSource = value.Direction == LayoutDirection.Row ? labels : labels[..3];
+            }
             alignment.SelectedIndex = (int)value.Alignment;
             gap.Value = (decimal)value.Gap;
             inset.Value = value.Padding == new LayoutInsets(value.Padding.Top, value.Padding.Top, value.Padding.Top, value.Padding.Top)

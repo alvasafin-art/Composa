@@ -1,5 +1,6 @@
 using Composa.Model;
 using Composa.Rendering;
+using Composa.Text;
 using SkiaSharp;
 
 namespace Composa.Editing;
@@ -11,7 +12,11 @@ public sealed record AutoLayoutProposal(int Revision, Guid[] Selection, Guid? Ex
 public sealed partial class EditorSession
 {
     public bool CanOfferAutoLayout => !IsEditingMask && !IsEditingChannel &&
-        (document.SelectedLayerIds.Count > 1 || ActiveLayer is { IsGroup: true, AutoLayout: null, Children.Count: > 1 });
+        (document.SelectedLayerIds.Count > 1 || ActiveLayer is { IsGroup: true, AutoLayout: null, Children.Count: > 0 }
+            || CanWrapSingleInAutoLayout);
+
+    public bool CanWrapSingleInAutoLayout => !IsEditingMask && !IsEditingChannel && document.SelectedLayerIds.Count == 1
+        && ActiveLayer is { IsGroup: false, Clipped: false, Pixels: not null, Visible: true };
 
     public AutoLayoutProposal? ProposeAutoLayout(out string? problem)
     {
@@ -32,9 +37,10 @@ public sealed partial class EditorSession
             problem = "Select each clipping base together with all layers clipped to it.";
             return null;
         }
-        if (units.Length < 2 || units.Any(unit => unit.Bounds.IsEmpty))
+        units = units.Where(unit => unit.Layer.Visible).ToArray();
+        if (units.Length == 0 || units.Any(unit => unit.Bounds.IsEmpty))
         {
-            problem = "Select at least two elements with measurable bounds.";
+            problem = "Select visible elements with measurable bounds.";
             return null;
         }
         if (selected.SelectMany(layer => Document.Flatten([layer])).Any(PositionLocked))
@@ -55,10 +61,10 @@ public sealed partial class EditorSession
             var ordered = units.OrderBy(unit => MainStart(unit.Bounds, row)).ThenBy(unit => CrossStart(unit.Bounds, row)).ToArray();
             var distances = ordered.Skip(1).Select((unit, i) => MainStart(unit.Bounds, row) - MainEnd(ordered[i].Bounds, row)).Order().ToArray();
             var middle = distances.Length / 2;
-            var gap = distances.Length % 2 == 0 ? (distances[middle - 1] + distances[middle]) / 2 : distances[middle];
+            var gap = distances.Length == 0 ? 0 : distances.Length % 2 == 0 ? (distances[middle - 1] + distances[middle]) / 2 : distances[middle];
             var settings = new AutoLayout(units.Min(unit => unit.Bounds.Left), units.Min(unit => unit.Bounds.Top),
                 direction, LayoutAlignment.Start, Math.Max(0, gap), new());
-            var choices = Enum.GetValues<LayoutAlignment>().Select(alignment =>
+            var choices = Enum.GetValues<LayoutAlignment>().Where(alignment => alignment != LayoutAlignment.Baseline).Select(alignment =>
             {
                 var layout = settings with { Alignment = alignment };
                 var boxes = PlaceUnits(ordered, layout).Select(pair => (Original: pair.Unit.Bounds, Proposed: pair.Target)).ToArray();
@@ -257,17 +263,20 @@ public sealed partial class EditorSession
     }
 
     public IReadOnlyList<LayoutElement> LayoutElements(Layer group) =>
-        LayoutUnits(group.Children).Where(unit => !unit.Bounds.IsEmpty).Reverse().ToArray();
+        LayoutUnits(group.Children).Where(unit => unit.Layer.Visible && !unit.Bounds.IsEmpty).Reverse().ToArray();
 
     public static SKRect LayoutBounds(Layer layer)
     {
         if (layer.LayoutFrame is { } frame) return frame.Bounds;
-        if (!layer.IsGroup) return layer.Text != null && !layer.HasWarp ? layer.Bounds : layer.ControlBounds;
+        if (!layer.IsGroup) return layer.Text is { UsesCompactFrame: false } && !layer.HasWarp ? layer.Bounds : layer.ControlBounds;
         var bounds = SKRect.Empty;
+        var layout = layer.AutoLayout;
         foreach (var unit in LayoutUnits(layer.Children))
-            if (!unit.Bounds.IsEmpty) bounds = UnionLayout(bounds, unit.Bounds);
-        if (bounds.IsEmpty || layer.AutoLayout is not { } layout) return bounds;
+            if ((layout == null || unit.Layer.Visible) && !unit.Bounds.IsEmpty) bounds = UnionLayout(bounds, unit.Bounds);
+        if (layout == null) return bounds;
         var padding = layout.Padding;
+        if (bounds.IsEmpty) return SKRect.Create((float)layout.X, (float)layout.Y,
+            (float)(padding.Left + padding.Right), (float)(padding.Top + padding.Bottom));
         return new((float)layout.X, (float)layout.Y, (float)(bounds.Right + padding.Right), (float)(bounds.Bottom + padding.Bottom));
     }
 
@@ -453,14 +462,28 @@ public sealed partial class EditorSession
         var main = row ? layout.X + padding.Left : layout.Y + padding.Top;
         var cross = row ? layout.Y + padding.Top : layout.X + padding.Left;
         var max = units.Max(unit => CrossSize(unit.Bounds, row));
+        var useBaseline = row && layout.Alignment == LayoutAlignment.Baseline;
+        var baseline = useBaseline ? units.Max(BaselineOffset) : 0;
         foreach (var unit in units)
         {
             var remaining = max - CrossSize(unit.Bounds, row);
-            var offset = layout.Alignment switch { LayoutAlignment.Center => remaining / 2, LayoutAlignment.End => remaining, _ => 0 };
+            var offset = layout.Alignment switch { LayoutAlignment.Center => remaining / 2, LayoutAlignment.End => remaining,
+                LayoutAlignment.Baseline when useBaseline => baseline - BaselineOffset(unit), _ => 0 };
             var bounds = unit.Bounds;
             yield return (unit, SKRect.Create((float)(row ? main : cross + offset), (float)(row ? cross + offset : main), bounds.Width, bounds.Height));
             main += (row ? bounds.Width : bounds.Height) + layout.Gap;
         }
+    }
+
+    private static float BaselineOffset(LayoutElement unit) => LayoutBaseline(unit.Layer) is { } baseline
+        ? Math.Clamp(baseline - unit.Bounds.Top, 0, unit.Bounds.Height) : unit.Bounds.Height;
+
+    private static float? LayoutBaseline(Layer layer)
+    {
+        if (layer.Text is { IsVertical: false, Path: null } text && !layer.HasWarp && layer.Transform.Rotation == 0
+            && layer.Transform.Distort == null && !layer.Transform.FlipVertical)
+            return layer.Matrix.MapPoint(0, TextLayout.FirstBaselineFor(text)).Y;
+        return null;
     }
 
     private static float MainStart(SKRect bounds, bool row) => row ? bounds.Left : bounds.Top;

@@ -1652,6 +1652,8 @@ Transformed text cannot fit inside the canvas. Reduce its size or explicitly dis
 Transparent	Прозрачный
 Trim	Тримминг
 Trim Away	Обрезать края
+Compact text frame	Компактная рамка текста
+Text exceeds the frame	Текст не помещается в рамку
 Trim height	Обрезать высоту
 Trim vertical font metrics	Убрать вертикальные поля шрифта
 Trimap	Карта трёх областей
@@ -1894,7 +1896,7 @@ Review the proposed positions on the canvas.	Проверьте располож
 The original positions will be preserved.	Исходное расположение сохранится.
 Select layers in the same folder.	Выберите слои в одной группе.
 Select each clipping base together with all layers clipped to it.	Выберите каждый базовый слой вместе со всеми обтравленными слоями над ним.
-Select at least two elements with measurable bounds.	Выберите минимум два элемента с видимыми границами.
+Select visible elements with measurable bounds.	Выберите видимые элементы с измеримыми границами.
 Unlock the positions of the selected layers first.	Сначала снимите блокировку позиции с выделенных слоёв.
 Selected Layers	Выбранные слои
 Direction	Направление
@@ -1902,6 +1904,7 @@ Row	Ряд
 Column	Колонка
 Center	По центру
 Align Start	К началу
+Align Text Baselines	По базовой линии
 Align End	К концу
 Between elements	Между элементами
 Inside group	Внутри группы

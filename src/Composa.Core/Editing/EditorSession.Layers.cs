@@ -286,9 +286,16 @@ public sealed partial class EditorSession
     public void SetVisible(Layer layer, bool visible, bool undoable = true)
     {
         if (layer.Visible == visible) return;
-        if (undoable) Apply(visible ? "Show Layer" : "Hide Layer", () => layer.Visible = visible);
-        else layer.Visible = visible;
-        InvalidateAll(ViewportInvalidated != null && CanUseRegularViewport && ReferenceEquals(document.Find(layer.Id), layer)
+        var parent = document.ParentOf(layer.Id);
+        var changesLayout = !layer.Clipped && parent?.AutoLayout != null;
+        void Change()
+        {
+            layer.Visible = visible;
+            if (changesLayout) ReflowLayoutParents(parent);
+        }
+        if (undoable) Apply(visible ? "Show Layer" : "Hide Layer", Change);
+        else Change();
+        InvalidateAll(!changesLayout && ViewportInvalidated != null && CanUseRegularViewport && ReferenceEquals(document.Find(layer.Id), layer)
             ? new VisibilityChange(layer.Id, visible, DocumentRenderer.VisibilityBounds(document, layer)) : null);
         LayersChanged?.Invoke();
     }

@@ -180,7 +180,7 @@ public sealed partial class EditorSession
     /// <summary>A Line shape's thickness in document pixels.</summary>
     public double ShapeLineWidth { get; set; } = 4;
     /// <summary>The settings new text starts with; the color follows the foreground color.</summary>
-    public TextStyle TextDefaults { get; set; } = new();
+    public TextStyle TextDefaults { get; set; } = new() { CompactFrame = true };
     public bool GradientToTransparent { get; set; }
     public bool GradientRadial { get; set; }
     public double GradientOpacity { get; set; } = 1;

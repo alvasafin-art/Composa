@@ -164,6 +164,67 @@ public sealed class AutoLayoutTests
         Assert.Equal(group.Children.IndexOf(photo) + 1, group.Children.IndexOf(clip));
     }
 
+    [Fact]
+    public void Compact_text_uses_the_selection_frame_for_zero_gap_and_keeps_layout_through_save_and_undo()
+    {
+        var s = Session();
+        var style = new TextStyle { FontFamily = "Arial", Size = 36, CompactFrame = true };
+        var title = s.AddText(new(40, 35), style with { Text = "СОФТ" });
+        s.ClearLayerSelection();
+        var caption = s.AddText(new(40, 150), style with { Text = "Йду в рай" });
+        Select(s, title, caption);
+        var group = ApplyProposal(s);
+        Assert.Equal(LayoutDirection.Column, group.AutoLayout!.Direction);
+        s.SetAutoLayout(group, group.AutoLayout with { Gap = 0 });
+        Assert.Equal(title.ControlBounds.Bottom, caption.ControlBounds.Top);
+        Assert.Equal(title.ControlBounds, EditorSession.LayoutBounds(title));
+        var pixelsBetween = Ink(caption).Top - Ink(title).Bottom;
+        Assert.InRange(pixelsBetween, 0, 8);
+
+        s.SetVisible(title, false);
+        Assert.Single(s.LayoutElements(group));
+        Assert.Equal(title.ControlBounds.Top, caption.ControlBounds.Top);
+        s.Undo();
+        group = s.Document.Find(group.Id)!;
+        Assert.Equal(2, s.LayoutElements(group).Count);
+        Assert.Equal(s.Document.Find(title.Id)!.ControlBounds.Bottom, s.Document.Find(caption.Id)!.ControlBounds.Top);
+
+        using var data = new MemoryStream();
+        ProjectFile.Write(s.Document, data);
+        data.Position = 0;
+        var loaded = ProjectFile.Read(data);
+        Assert.True(loaded.Find(title.Id)!.Text!.CompactFrame);
+        Assert.Equal(EditorSession.LayoutBounds(group), EditorSession.LayoutBounds(loaded.Find(group.Id)!));
+
+        static SKRect Ink(Layer layer)
+        {
+            var bounds = Pixels.ContentBounds(layer.Pixels!);
+            return layer.Matrix.MapRect(new SKRect(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
+        }
+    }
+
+    [Fact]
+    public void One_item_can_be_wrapped_and_a_horizontal_row_aligns_mixed_sizes_to_baseline()
+    {
+        var s = Session();
+        var title = s.AddText(new(40, 35), new TextStyle { Text = "590", Size = 36, CompactFrame = true });
+        var card = ApplyProposal(s);
+        s.SetAutoLayout(card, card.AutoLayout! with { Padding = new(5, 9, 5, 9) });
+        Assert.Equal(title.ControlBounds.Width + 18, EditorSession.LayoutBounds(card).Width);
+        Assert.Equal(title.ControlBounds.Height + 10, EditorSession.LayoutBounds(card).Height);
+        s.DisableAutoLayout(card);
+        s.Ungroup(card);
+        s.ClearLayerSelection();
+        var unit = s.AddText(new(135, 35), title.Text! with { Text = "₽", Size = 15 });
+        Select(s, title, unit);
+        var row = ApplyProposal(s);
+        Assert.Equal(LayoutDirection.Row, row.AutoLayout!.Direction);
+        s.SetAutoLayout(row, row.AutoLayout with { Alignment = LayoutAlignment.Baseline });
+        Assert.Equal(Baseline(title), Baseline(unit), 3);
+
+        static float Baseline(Layer layer) => layer.Matrix.MapPoint(0, new Composa.Text.TextLayout(layer.Text!).Lines[0].Baseline).Y;
+    }
+
     private static Layer ApplyProposal(EditorSession s)
     {
         var proposal = Assert.IsType<AutoLayoutProposal>(s.ProposeAutoLayout(out var problem));

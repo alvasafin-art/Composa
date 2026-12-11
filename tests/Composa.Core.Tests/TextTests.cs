@@ -2,6 +2,7 @@ using Composa.Editing;
 using Composa.Filters;
 using Composa.IO;
 using Composa.Model;
+using Composa.Rendering;
 using Composa.Text;
 using SkiaSharp;
 using static Composa.Core.Tests.TestImages;
@@ -144,6 +145,44 @@ public class TextLayoutTests
         Assert.Equal("Text", new TextStyle { Text = "  \n " }.LayerName());
         Assert.Equal("Hello World", new TextStyle { Text = "Hello\n\nWorld  " }.LayerName());
         Assert.Equal(40, new TextStyle { Text = new string('x', 100) }.LayerName().Length);
+    }
+
+    [Fact]
+    public void Compact_text_keeps_every_pixel_of_italic_accents_overshoots_and_descenders()
+    {
+        var style = new TextStyle { Text = "ƒСОФТ ЁЙу \u0041\u0301р", FontFamily = "Arial", Size = 68, Italic = true,
+            Type = new() { Underline = true } };
+        var legacy = new TextLayout(style);
+        var compact = new TextLayout(style with { CompactFrame = true });
+        Assert.True(compact.Height + 20 < legacy.Height);
+        using var before = legacy.Render();
+        using var after = compact.Render();
+        var expected = Pixels.ContentBounds(before);
+        var observed = Pixels.ContentBounds(after);
+        Assert.Equal(expected.Size, observed.Size);
+        using var beforeInk = new SKBitmap();
+        using var afterInk = new SKBitmap();
+        Assert.True(before.ExtractSubset(beforeInk, expected));
+        Assert.True(after.ExtractSubset(afterInk, observed));
+        Assert.Equal(beforeInk.Pixels, afterInk.Pixels);
+    }
+
+    [Fact]
+    public void A_compact_fixed_box_hides_whole_lines_and_keeps_explicit_baseline_spacing()
+    {
+        var style = new TextStyle { Text = "ÉЙур\nЁруп\nСОФТ", FontFamily = "Arial", Size = 25, Leading = 40,
+            CompactFrame = true, BoxWidth = 100, BoxHeight = 42 };
+        var clipped = new TextLayout(style);
+        var first = new TextLayout(style with { Text = "ÉЙур" });
+        Assert.True(clipped.Overflows);
+        Assert.Equal(40, clipped.Lines[1].Baseline - clipped.Lines[0].Baseline);
+        using var clippedPixels = clipped.Render();
+        using var firstPixels = first.Render();
+        Assert.Equal(firstPixels.Bytes, clippedPixels.Bytes);
+        var compact = new TextLayout(style with { Text = "WW", BoxWidth = 53, AutoBoxHeight = true });
+        var legacy = new TextLayout(style with { Text = "WW", BoxWidth = 53, AutoBoxHeight = true, CompactFrame = false });
+        Assert.Single(compact.Lines);
+        Assert.Equal(2, legacy.Lines.Count);
     }
 }
 

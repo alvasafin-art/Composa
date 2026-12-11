@@ -28,11 +28,11 @@ public static partial class PsdExport
         if (!new[] { m.ScaleX, m.ScaleY, m.SkewX, m.SkewY, m.TransX, m.TransY }.All(float.IsFinite)
             || Math.Abs(m.ScaleX * m.ScaleY - m.SkewX * m.SkewY) < 1e-8) return "The live layer has a degenerate transform.";
         if (m.Persp0 != 0 || m.Persp1 != 0 || m.Persp2 != 1) return "Perspective distortion cannot be represented by the native text or shape transform.";
-        if (layer.Text is { IsBox: true } boxed && (boxed.BoxWidth <= TextLayout.Padding * 2
+        if (layer.Text is { IsBox: true, UsesCompactFrame: false } boxed && (boxed.BoxWidth <= TextLayout.Padding * 2
             || (boxed.AutoBoxHeight ? layer.Pixels.Height : boxed.BoxHeight) <= TextLayout.Padding * 2))
             return "The paragraph frame is too small for a portable Photoshop text box.";
         if (layer.Text is { } text && Segments(text).Count > MaxNativeStyleRuns) return "The text has too many separate style runs for a portable Photoshop text block.";
-        if (layer.Text is { } styled && (NeedsTypeAppearance(styled.Type) || styled.FormatRuns?.Any(r => NeedsTypeAppearance(r.Format.Type)) == true))
+        if (layer.Text is { } styled && (styled.UsesCompactFrame && styled.IsBox || NeedsTypeAppearance(styled.Type) || styled.FormatRuns?.Any(r => NeedsTypeAppearance(r.Format.Type)) == true))
             return TypeAppearanceNote;
         if (layer.Shape is { } shape)
         {
@@ -119,16 +119,17 @@ public static partial class PsdExport
         var style = layer.Text!.Clamped();
         var layout = new TextLayout(style);
         var first = layout.Lines[0];
-        var anchor = style.IsBox ? new SKPoint(TextLayout.Padding, TextLayout.Padding)
+        var padding = style.UsesCompactFrame ? 0 : TextLayout.Padding;
+        var anchor = style.IsBox ? new SKPoint(padding, padding)
             : new SKPoint(first.X + first.VisibleWidth * (style.FormatAt(0).Alignment == TextAlignment.Right ? 1 : style.FormatAt(0).Alignment == TextAlignment.Center ? .5f : 0), first.Baseline);
         var m = layer.Matrix;
         var pathFrame = style.Path == null ? null : new NativePathFrame(style.Path);
         if (pathFrame != null) anchor = pathFrame.Origin - layout.PathOrigin;
         var position = m.MapPoint(anchor);
-        var frame = style.IsBox ? new SKRect(0, 0, layout.Width - TextLayout.Padding * 2, layout.Height - TextLayout.Padding * 2)
+        var frame = style.IsBox ? new SKRect(0, 0, layout.Width - padding * 2, layout.Height - padding * 2)
             : new SKRect(-anchor.X, -anchor.Y, layout.Width - anchor.X, layout.Height - anchor.Y);
-        var glyphs = new SKRect(TextLayout.Padding - anchor.X, TextLayout.Padding - anchor.Y,
-            layout.Width - TextLayout.Padding - anchor.X, layout.Height - TextLayout.Padding - anchor.Y);
+        var glyphs = new SKRect(padding - anchor.X, padding - anchor.Y,
+            layout.Width - padding - anchor.X, layout.Height - padding - anchor.Y);
         if (pathFrame != null)
         {
             frame = pathFrame.LocalBounds;

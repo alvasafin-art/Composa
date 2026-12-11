@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Composa.Model;
 
 public enum LayoutDirection { Column, Row }
-public enum LayoutAlignment { Start, Center, End }
+public enum LayoutAlignment { Start, Center, End, Baseline }
 public enum LayoutSizeMode { Content, Fixed, Fill }
 public enum LayoutImageFit { Fit, Crop }
 
@@ -22,7 +22,8 @@ public sealed record AutoLayout(double X, double Y, LayoutDirection Direction, L
     {
         X = float.IsFinite((float)X) ? X : 0, Y = float.IsFinite((float)Y) ? Y : 0,
         Direction = Enum.IsDefined(Direction) ? Direction : LayoutDirection.Column,
-        Alignment = Enum.IsDefined(Alignment) ? Alignment : LayoutAlignment.Start,
+        Alignment = Enum.IsDefined(Alignment) && (Alignment != LayoutAlignment.Baseline || Direction == LayoutDirection.Row)
+            ? Alignment : LayoutAlignment.Start,
         Gap = LayoutInsets.Size(Gap), Padding = Padding?.Normalized() ?? new(),
         FillReference = LayoutInsets.Size(FillReference)
     };

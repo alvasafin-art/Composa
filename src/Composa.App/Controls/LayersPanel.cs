@@ -987,7 +987,7 @@ public sealed partial class LayersPanel : UserControl
             }
         }
         if (!several) Add("Group Selected Layers", current.GroupSelectedLayers, gesture: "Group Selected Layers");
-        if (several || layer is { IsGroup: true, AutoLayout: null, Children.Count: > 1 })
+        if (current.CanOfferAutoLayout)
             Add("Auto Layout", () => AutoLayoutRequested?.Invoke());
         if (layer.AutoLayout != null)
             Add("Disable Auto Layout", () => current.DisableAutoLayout(layer), current.CanEditAutoLayout(layer));

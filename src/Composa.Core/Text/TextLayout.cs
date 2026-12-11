@@ -17,7 +17,7 @@ public sealed partial class TextLayout
     /// <summary>The gap between the text and the edge of its bitmap, in layer pixels.</summary>
     public const float Padding = 12;
 
-    public sealed class Line
+    public sealed record Line
     {
         /// <summary>Character range, end exclusive. A hard line break's newline is not part of any line.</summary>
         public int Start { get; init; }
@@ -48,13 +48,24 @@ public sealed partial class TextLayout
     /// <summary>Paragraph text that does not fit its box; the lines beyond it are laid out but clipped.</summary>
     public bool Overflows { get; }
 
-    private sealed record Frame(SKRectI Bounds);
+    private sealed record Frame(SKRectI Bounds, SKPoint Origin, float Advance, bool Overflows);
     private static readonly ConditionalWeakTable<TextStyle, Frame> frames = new();
     private readonly SKRectI selectionFrame;
+    private readonly TextStyle sourceStyle;
 
     /// <summary>The typographic frame in source pixels, independent of the rendered glyph outline.</summary>
     internal static SKRectI SelectionFrameFor(TextStyle style) =>
-        frames.GetValue(style, static value => new Frame(new TextLayout(value).selectionFrame)).Bounds;
+        GetFrame(style).Bounds;
+
+    internal static SKPoint PointOriginFor(TextStyle style, float alignment = 0)
+    {
+        var frame = GetFrame(style);
+        return new(frame.Origin.X + alignment * frame.Advance, frame.Origin.Y);
+    }
+    internal static float FirstBaselineFor(TextStyle style) => GetFrame(style).Origin.Y;
+    public static bool OverflowsFrame(TextStyle style) => GetFrame(style).Overflows;
+    private static Frame GetFrame(TextStyle style) => frames.GetValue(style, static value => new TextLayout(value).FrameGeometry());
+    private Frame FrameGeometry() => new(selectionFrame, new(Lines[0].X, Lines[0].Baseline), Lines[0].VisibleWidth, Overflows);
 
     /// <summary>Faces looked up once per process: matching a family through the font manager is slow, and a layout asks for every stretch it draws.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<TextFace, SKTypeface> typefaces = new();
@@ -109,6 +120,7 @@ public sealed partial class TextLayout
 
     public TextLayout(TextStyle style)
     {
+        sourceStyle = style;
         Style = style = style.Clamped();
         Text = DisplayText(style);
         using var fonts = new Fonts(this);
@@ -118,18 +130,26 @@ public sealed partial class TextLayout
         Descent = metrics.Descent;
         PathBaselineOffset = PathOffset(style.Path?.Alignment ?? TextPathAlignment.Baseline, Ascent, Descent);
         LineHeight = (float)style.LineHeight;
-        var advances = Advances(fonts, Text);
+        var wrapInk = style.UsesCompactFrame && style.IsBox ? new SKRect[Text.Length] : null;
+        var advances = Advances(fonts, Text, wrapInk);
+        var wrapBreaks = wrapInk != null ? new bool[Text.Length + 1] : null;
+        if (wrapBreaks != null)
+        {
+            foreach (var index in System.Globalization.StringInfo.ParseCombiningCharacters(Text)) wrapBreaks[index] = true;
+            wrapBreaks[^1] = true;
+        }
         using var curve = style.Path?.Build();
         using var measure = curve == null ? null : new SKPathMeasure(curve, false, 2);
         pathLength = measure?.Length ?? 0;
 
-        var available = style.IsBox ? (float)Math.Max(1, (style.IsVertical ? style.BoxHeight!.Value : style.BoxWidth!.Value) - 2 * Padding) : float.PositiveInfinity;
+        var insetPadding = style.UsesCompactFrame ? 0 : Padding;
+        var available = style.IsBox ? (float)Math.Max(1, (style.IsVertical ? style.BoxHeight!.Value : style.BoxWidth!.Value) - 2 * insetPadding) : float.PositiveInfinity;
         var ranges = new List<(int Start, int End)>();
         var paragraphStart = 0;
         for (var i = 0; i <= Text.Length; i++)
         {
             if (i < Text.Length && Text[i] is not ('\n' or '\u2028')) continue;
-            Wrap(paragraphStart, i, advances, available, ranges);
+            Wrap(paragraphStart, i, advances, available, ranges, wrapInk, wrapBreaks);
             paragraphStart = i + 1;
         }
 
@@ -209,8 +229,8 @@ public sealed partial class TextLayout
                 style.IsBox ? Width : Math.Max(1, contentWidth), contentHeight));
 
         var lines = new List<Line>(ranges.Count);
-        var free = style.IsBox ? Math.Max(0, BlockSize - 2 * Padding - blockHeight) : 0;
-        var origin = Padding + (style.Type.Vertical switch { TextVertical.Center => free / 2, TextVertical.Bottom => free, _ => 0 });
+        var free = style.IsBox && !style.UsesCompactFrame ? Math.Max(0, BlockSize - 2 * Padding - blockHeight) : 0;
+        var origin = insetPadding + (style.Type.Vertical switch { TextVertical.Center => free / 2, TextVertical.Bottom => free, _ => 0 });
         float top = origin, gapBefore = 0;
         int paragraph = 0;
         for (var i = 0; i < ranges.Count; i++)
@@ -235,7 +255,7 @@ public sealed partial class TextLayout
                     positions[k] += offset;
                 }
             }
-            var x = Padding + inset + (paragraphFormat.Alignment switch
+            var x = insetPadding + inset + (paragraphFormat.Alignment switch
             {
                 TextAlignment.Center => (contentWidth - inset - visible[i]) / 2,
                 TextAlignment.Right => contentWidth - inset - visible[i],
@@ -249,6 +269,16 @@ public sealed partial class TextLayout
             top += lm.Height;
         }
         Lines = lines;
+        if (style.UsesCompactFrame)
+        {
+            var geometry = CompactLines(lines, fonts, contentWidth);
+            compactPaint = geometry.Paint;
+            Width = geometry.Width;
+            Height = geometry.Height;
+            selectionFrame = new(0, 0, Width, Height);
+            Overflows = geometry.Overflows;
+            return;
+        }
         Overflows = curve != null ? lines[0].VisibleWidth > pathLength
             : style.IsBox && lines.Any(l => l.Baseline + l.Descent > BlockSize - Padding + 0.5f || l.X + l.VisibleWidth > InlineSize - Padding + .5f);
     }
@@ -291,7 +321,7 @@ public sealed partial class TextLayout
             (type.List != TextList.None && (first || type.HangingList) ? Style.Size * 1.8 : 0));
     }
 
-    private float[] Advances(Fonts fonts, string text)
+    private float[] Advances(Fonts fonts, string text, SKRect[]? ink)
     {
         var advances = new float[text.Length];
         for (var start = 0; start < text.Length;)
@@ -324,14 +354,27 @@ public sealed partial class TextLayout
                     var rune = Rune.TryGetRuneAt(segment,k,out var r) ? r : Rune.ReplacementChar;
                     var shaped = features.Get(font.Typeface,rune.Value);
                     advances[start+k] = shaped.Sum(g=>g.Advance) * (float)size + (format.Type.PercentTracking ? tracking*(float)size/100 : tracking);
+                    if (ink != null)
+                    {
+                        foreach (var shapedGlyph in shaped)
+                        {
+                            font.GetGlyphWidths([shapedGlyph.Id], out var bounds);
+                            var rect = bounds[0];
+                            rect.Offset(shapedGlyph.X * (float)size, shapedGlyph.Y * (float)size);
+                            ink[start + k] = UnionInk(ink[start + k], rect);
+                        }
+                    }
                     k+=rune.Utf16SequenceLength;
                 }
                 start=end; continue;
             }
-            var widths = font.GetGlyphWidths(font.GetGlyphs(segment));
+            var glyphs = font.GetGlyphs(segment);
+            SKRect[]? glyphBounds = null;
+            var widths = ink == null ? font.GetGlyphWidths(glyphs) : font.GetGlyphWidths(glyphs, out glyphBounds);
             var glyph = 0;
             for (var i = 0; i < segment.Length && glyph < widths.Length; i++)
             {
+                if (ink != null) ink[start + i] = glyphBounds![glyph];
                 advances[start + i] = widths[glyph++] + (format.Type.PercentTracking ? tracking * (float)size / 100 : tracking);
                 if (char.IsHighSurrogate(segment[i]) && i + 1 < segment.Length && char.IsLowSurrogate(segment[i + 1])) i++;
             }
@@ -348,7 +391,7 @@ public sealed partial class TextLayout
     }
 
     /// <summary>Greedy word wrap of one paragraph; a word wider than the box breaks between characters.</summary>
-    private void Wrap(int start, int end, float[] advances, float available, List<(int, int)> lines)
+    private void Wrap(int start, int end, float[] advances, float available, List<(int, int)> lines, SKRect[]? ink, bool[]? breaks)
     {
         if (start == end || Style.FormatAt(start).Type.Wrap == TextWrap.None) { lines.Add((start, end)); return; }
         var position = start;
@@ -356,11 +399,30 @@ public sealed partial class TextLayout
         {
             float width = LineInset(position);
             int k = position, lastSpace = -1;
-            for (; k < end; k++)
+            var span = SKRect.Empty;
+            while (k < end)
             {
-                if (width + advances[k] > available && k > position && !char.IsLowSurrogate(Text[k])) break;
-                width += advances[k];
+                var next = k + 1;
+                if (breaks != null)
+                    while (next < end && !breaks[next]) next++;
+                var advance = width;
+                var nextSpan = span;
+                for (int i = k; i < next; i++)
+                {
+                    if (ink != null && !ink[i].IsEmpty)
+                    {
+                        var glyph = ink[i];
+                        glyph.Offset(advance, 0);
+                        nextSpan = UnionInk(nextSpan, glyph);
+                    }
+                    advance += advances[i];
+                }
+                var inkWidth = nextSpan.IsEmpty ? 0 : MathF.Ceiling(nextSpan.Right) - MathF.Floor(nextSpan.Left);
+                if (Math.Max(advance, inkWidth) > available && k > position && !char.IsLowSurrogate(Text[k])) break;
                 if (Text[k] == ' ') lastSpace = k;
+                width = advance;
+                span = nextSpan;
+                k = next;
             }
             var lineEnd = k;
             if (k < end)
@@ -368,7 +430,11 @@ public sealed partial class TextLayout
                 // Spaces at the break stay on this line (they take no visible width); mid-word, go back to the last
                 // space so the next line starts with a letter.
                 if (Text[k] == ' ') { while (lineEnd < end && Text[lineEnd] == ' ') lineEnd++; }
-                else if (Style.FormatAt(start).Type.Wrap == TextWrap.Word && lastSpace >= position) lineEnd = lastSpace + 1;
+                else if (Style.FormatAt(start).Type.Wrap == TextWrap.Word && lastSpace >= position)
+                {
+                    lineEnd = lastSpace + 1;
+                    if (breaks != null) while (lineEnd < end && !breaks[lineEnd]) lineEnd++;
+                }
             }
             lines.Add((position, lineEnd));
             position = lineEnd;
@@ -380,6 +446,7 @@ public sealed partial class TextLayout
     /// <summary>Draws the text into a fresh bitmap of exactly the layout's size.</summary>
     public SKBitmap Render(ColorDepth depth = ColorDepth.Eight, Composa.ColorManagement.RgbProfile? profile = null)
     {
+        frames.TryAdd(sourceStyle, FrameGeometry());
         var bitmap = Pixels.NewWorkingColor(Width, Height, depth, profile ?? Composa.ColorManagement.RgbProfile.Srgb);
         using var canvas = new SKCanvas(bitmap);
         Draw(canvas, bitmap.ColorSpace);
@@ -403,89 +470,140 @@ public sealed partial class TextLayout
         for (int lineIndex = 0; lineIndex < Lines.Count; lineIndex++)
         {
             var line = Lines[lineIndex];
+            if (compactPaint is { } compact)
+            {
+                if (lineIndex >= compact.Count) break;
+                var entry = compact[lineIndex];
+                if (entry.Visible) PaintLine(line, entry.Length, entry.Ellipsis, fonts, canvas, paint, workingSpace);
+                continue;
+            }
             if (Style.Type.Ellipsis && Style.IsBox && lineIndex > 0 && line.Baseline + line.Descent > BlockSize - Padding) break;
-            var baseFont = fonts.For(Style.FaceAt(line.Start), Style.SizeAt(line.Start));
-            paint.SetColor((SKColorF)new SKColor(Style.ColorAt(line.Start)), workingSpace);
-            if (line.Marker.Length > 0 && measure == null)
-                canvas.DrawText(line.Marker, line.X - (float)Style.Size * .3f, line.Baseline, SKTextAlign.Right, baseFont, paint);
             int drawLength = line.Length;
             bool ellipsis = Style.Type.Ellipsis && Style.IsBox &&
                 (line.X + line.VisibleWidth > InlineSize - Padding || lineIndex + 1 < Lines.Count &&
                  Lines[lineIndex+1].Baseline + Lines[lineIndex+1].Descent > BlockSize - Padding);
             if (ellipsis)
             {
-                float dots = baseFont.MeasureText("…");
+                float dots = fonts.For(Style.FaceAt(line.Start), Style.SizeAt(line.Start)).MeasureText("…");
                 while (drawLength > 0 && line.X + line.Positions[drawLength] + dots > InlineSize - Padding) drawLength--;
                 if (drawLength > 0 && char.IsHighSurrogate(Text[line.Start + drawLength - 1])) drawLength--;
-                canvas.DrawText("…", line.X + line.Positions[drawLength], line.Baseline, SKTextAlign.Left, baseFont, paint);
             }
             if (Style.Type.Ellipsis && Style.IsBox && line.Top >= BlockSize - Padding) break;
-            for (var k = 0; k < drawLength;)
-            {
-                var format = Style.FormatAt(line.Start + k);
-                var face = Style.FaceAt(line.Start + k);
-                var size = Style.SizeAt(line.Start + k);
-                var color = Style.ColorAt(line.Start + k);
-                var end = k + 1;
-                while (end < drawLength && Style.FaceAt(line.Start + end) == face && Style.SizeAt(line.Start + end) == size && Style.ColorAt(line.Start + end) == color && Style.FormatAt(line.Start + end) == format) end++;
-                var font = fonts.For(face, size, format.Type.Axes);
-                var segment = Text.Substring(line.Start + k, end - k);
-                ushort[] glyphs;
-                SKPoint[] positions;
-                var features = fonts.Features(format.Type);
-                if (features.Enabled)
-                {
-                    var ids=new List<ushort>(); var points=new List<SKPoint>();
-                    for(int i=0;i<segment.Length;)
-                    {
-                        var rune=Rune.TryGetRuneAt(segment,i,out var r)?r:Rune.ReplacementChar;
-                        foreach(var g in features.Get(font.Typeface,rune.Value))
-                        {
-                            ids.Add(g.Id); points.Add(new(line.X+line.Positions[k+i]+g.X*(float)size,line.Baseline+g.Y*(float)size));
-                        }
-                        i+=rune.Utf16SequenceLength;
-                    }
-                    glyphs=ids.ToArray();positions=points.ToArray();
-                }
-                else
-                {
-                    glyphs = font.GetGlyphs(segment);
-                    positions = new SKPoint[glyphs.Length];
-                    var glyph = 0;
-                    for (var i = 0; i < segment.Length && glyph < glyphs.Length; i++)
-                    {
-                        positions[glyph++] = new SKPoint(line.X + line.Positions[k + i], line.Baseline);
-                        if (char.IsHighSurrogate(segment[i]) && i + 1 < segment.Length && char.IsLowSurrogate(segment[i + 1])) i++;
-                    }
-                }
-                if (glyphs.Length > 0)
-                {
-                    using var builder = new SKTextBlobBuilder();
-                    if (Style.IsVertical)
-                        AddVerticalRun(builder, font, glyphs, positions, (float)size);
-                    else if (measure == null)
-                    {
-                        var run = builder.AllocatePositionedRun(font, glyphs.Length);
-                        run.SetGlyphs(glyphs);
-                        run.SetPositions(positions);
-                    }
-                    else AddPathRun(builder, measure, font, line, glyphs, positions);
-                    using var blob = builder.Build();
-                    paint.SetColor((SKColorF)new SKColor(color), workingSpace);
-                    if (blob != null) canvas.DrawText(blob, 0, 0, paint);
-                    paint.StrokeWidth = Math.Max(1, (float)size / 18);
-                    void Rule(float y)
-                    {
-                        if (measure == null) canvas.DrawLine(line.X + line.Positions[k], y, line.X + line.Positions[end], y, paint);
-                        else DrawPathRule(canvas, paint, measure, line, k, end, y - line.Baseline);
-                    }
-                    if (format.Type.Underline) Rule(line.Baseline + (float)size * .09f);
-                    if (format.Type.Strike) Rule(line.Baseline - (float)size * .3f);
-                }
-                k = end;
-            }
+            PaintLine(line, drawLength, ellipsis, fonts, canvas, paint, workingSpace, measure);
         }
         canvas.Restore();
+    }
+
+    // Measure the same positioned glyphs and rules that the renderer will paint.
+    private SKRect PaintLine(Line line, int drawLength, bool ellipsis, Fonts fonts, SKCanvas? canvas = null,
+        SKPaint? paint = null, SKColorSpace? workingSpace = null, SKPathMeasure? measure = null)
+    {
+        var bounds = SKRect.Empty;
+        var formatAtStart = Style.FormatAt(line.Start);
+        var baseFont = fonts.For(Style.FaceAt(line.Start), Style.SizeAt(line.Start), Style.UsesCompactFrame ? formatAtStart.Type.Axes : null);
+        paint?.SetColor((SKColorF)new SKColor(Style.ColorAt(line.Start)), workingSpace);
+        void PaintSimple(string text, float x, SKTextAlign align)
+        {
+            if (canvas != null) canvas.DrawText(text, x, line.Baseline, align, baseFont, paint!);
+            else
+            {
+                var advance = baseFont.MeasureText(text, out var ink);
+                ink.Offset(align == SKTextAlign.Right ? x - advance : x, line.Baseline);
+                if (!ink.IsEmpty) bounds = UnionInk(bounds, ink);
+            }
+        }
+        if (line.Marker.Length > 0 && measure == null)
+            PaintSimple(line.Marker, line.X - (float)Style.Size * .3f, SKTextAlign.Right);
+        if (ellipsis) PaintSimple("…", line.X + line.Positions[drawLength], SKTextAlign.Left);
+        for (var k = 0; k < drawLength;)
+        {
+            var format = Style.FormatAt(line.Start + k);
+            var face = Style.FaceAt(line.Start + k);
+            var size = Style.SizeAt(line.Start + k);
+            var color = Style.ColorAt(line.Start + k);
+            var end = k + 1;
+            while (end < drawLength && Style.FaceAt(line.Start + end) == face && Style.SizeAt(line.Start + end) == size && Style.ColorAt(line.Start + end) == color && Style.FormatAt(line.Start + end) == format) end++;
+            var font = fonts.For(face, size, format.Type.Axes);
+            var segment = Text.Substring(line.Start + k, end - k);
+            ushort[] glyphs;
+            SKPoint[] positions;
+            var features = fonts.Features(format.Type);
+            if (features.Enabled)
+            {
+                var ids = new List<ushort>();
+                var points = new List<SKPoint>();
+                for (int i = 0; i < segment.Length;)
+                {
+                    var rune = Rune.TryGetRuneAt(segment, i, out var r) ? r : Rune.ReplacementChar;
+                    foreach (var glyph in features.Get(font.Typeface, rune.Value))
+                    {
+                        ids.Add(glyph.Id);
+                        points.Add(new(line.X + line.Positions[k + i] + glyph.X * (float)size, line.Baseline + glyph.Y * (float)size));
+                    }
+                    i += rune.Utf16SequenceLength;
+                }
+                glyphs = ids.ToArray();
+                positions = points.ToArray();
+            }
+            else
+            {
+                glyphs = font.GetGlyphs(segment);
+                positions = new SKPoint[glyphs.Length];
+                var glyph = 0;
+                for (var i = 0; i < segment.Length && glyph < glyphs.Length; i++)
+                {
+                    positions[glyph++] = new SKPoint(line.X + line.Positions[k + i], line.Baseline);
+                    if (char.IsHighSurrogate(segment[i]) && i + 1 < segment.Length && char.IsLowSurrogate(segment[i + 1])) i++;
+                }
+            }
+            if (glyphs.Length > 0 && canvas == null)
+            {
+                font.GetGlyphWidths(glyphs, out var glyphBounds);
+                for (int i = 0; i < glyphBounds.Length; i++)
+                {
+                    var glyph = glyphBounds[i];
+                    glyph.Offset(positions[i].X, positions[i].Y);
+                    if (!glyph.IsEmpty) bounds = UnionInk(bounds, glyph);
+                }
+            }
+            else if (glyphs.Length > 0)
+            {
+                using var builder = new SKTextBlobBuilder();
+                if (Style.IsVertical)
+                    AddVerticalRun(builder, font, glyphs, positions, (float)size);
+                else if (measure == null)
+                {
+                    var run = builder.AllocatePositionedRun(font, glyphs.Length);
+                    run.SetGlyphs(glyphs);
+                    run.SetPositions(positions);
+                }
+                else AddPathRun(builder, measure, font, line, glyphs, positions);
+                using var blob = builder.Build();
+                paint!.SetColor((SKColorF)new SKColor(color), workingSpace);
+                if (blob != null) canvas!.DrawText(blob, 0, 0, paint);
+            }
+            if (format.Type.Underline || format.Type.Strike)
+            {
+                var thickness = Math.Max(1, (float)size / 18);
+                void Rule(float y)
+                {
+                    var left = line.X + line.Positions[k];
+                    var right = line.X + line.Positions[end];
+                    if (canvas == null)
+                        bounds = UnionInk(bounds, new(Math.Min(left, right), y - thickness / 2, Math.Max(left, right), y + thickness / 2));
+                    else
+                    {
+                        paint!.StrokeWidth = thickness;
+                        if (measure == null) canvas.DrawLine(left, y, right, y, paint);
+                        else DrawPathRule(canvas, paint, measure, line, k, end, y - line.Baseline);
+                    }
+                }
+                if (format.Type.Underline) Rule(line.Baseline + (float)size * .09f);
+                if (format.Type.Strike) Rule(line.Baseline - (float)size * .3f);
+            }
+            k = end;
+        }
+        return bounds;
     }
 
     private static void AddVerticalRun(SKTextBlobBuilder builder, SKFont font, ushort[] glyphs, SKPoint[] positions, float size)

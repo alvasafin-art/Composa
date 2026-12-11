@@ -142,6 +142,10 @@ public sealed partial record TextStyle
     public bool IsVertical { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool AutoBoxHeight { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CompactFrame { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesCompactFrame => CompactFrame && Path == null && !IsVertical;
     /// <summary>
     /// Letters in a color other than <see cref="Color"/>, as character indices into <see cref="Text"/>, sorted and not
     /// overlapping. Null when the whole text is one color, which is what every style starts as.
@@ -440,14 +444,14 @@ public sealed partial record TextStyle
     public bool Equals(TextStyle? other) =>
         other is not null && Text == other.Text && FontFamily == other.FontFamily && Size == other.Size && Color == other.Color
         && Bold == other.Bold && Italic == other.Italic && FontStyle == other.FontStyle && Alignment == other.Alignment && Tracking == other.Tracking && Leading == other.Leading
-        && Type == other.Type && BoxWidth == other.BoxWidth && BoxHeight == other.BoxHeight && Path == other.Path && IsVertical == other.IsVertical && AutoBoxHeight == other.AutoBoxHeight
+        && Type == other.Type && BoxWidth == other.BoxWidth && BoxHeight == other.BoxHeight && Path == other.Path && IsVertical == other.IsVertical && AutoBoxHeight == other.AutoBoxHeight && CompactFrame == other.CompactFrame
         && (ColorRuns == null ? other.ColorRuns == null : other.ColorRuns != null && ColorRuns.SequenceEqual(other.ColorRuns))
         && (FontRuns == null ? other.FontRuns == null : other.FontRuns != null && FontRuns.SequenceEqual(other.FontRuns))
         && (FormatRuns == null ? other.FormatRuns == null : other.FormatRuns != null && FormatRuns.SequenceEqual(other.FormatRuns))
         && (SizeRuns == null ? other.SizeRuns == null : other.SizeRuns != null && SizeRuns.SequenceEqual(other.SizeRuns));
 
     public override int GetHashCode() =>
-        HashCode.Combine(HashCode.Combine(Text, Type, AutoBoxHeight, Path, IsVertical), FontFamily, Size, Color, Bold, Italic, Alignment, HashCode.Combine(Tracking, Leading, BoxWidth, BoxHeight, ColorRuns?.Count ?? 0, FontRuns?.Count ?? 0, FontStyle, SizeRuns?.Count ?? 0));
+        HashCode.Combine(HashCode.Combine(Text, Type, AutoBoxHeight, Path, IsVertical, CompactFrame), FontFamily, Size, Color, Bold, Italic, Alignment, HashCode.Combine(Tracking, Leading, BoxWidth, BoxHeight, ColorRuns?.Count ?? 0, FontRuns?.Count ?? 0, FontStyle, SizeRuns?.Count ?? 0));
 
     /// <summary>The same text drawn <paramref name="factor"/> times as large: size, spacing and box together.</summary>
     public TextStyle Scaled(double factor) => Scaled(factor, factor);
@@ -598,6 +602,7 @@ public sealed partial class Layer
             if (Pixels == null) return SKRectI.Empty;
             if (HasWarp) return Geometry.RoundOut(WarpBounds);
             var source = new SKRectI(0, 0, Pixels.Width, Pixels.Height);
+            if (Text is { UsesCompactFrame: true }) return source;
             if (Text is { IsVertical: false, Path: null } text && (!text.IsBox || text.AutoBoxHeight))
             {
                 var frame = SKRectI.Intersect(TextLayout.SelectionFrameFor(text), source);
