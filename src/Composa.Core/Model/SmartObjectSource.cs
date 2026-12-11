@@ -7,6 +7,7 @@ namespace Composa.Model;
 public sealed class SmartObjectSource
 {
     public const int MaxDepth = 16;
+    public const int MaxOriginalSvgBytes = 8 * 1024 * 1024;
     private readonly Document content;
     public Guid Id { get; }
     public SKBitmap Preview { get; }
@@ -14,14 +15,17 @@ public sealed class SmartObjectSource
     private readonly Lazy<bool> portablePsdSource;
     internal bool IsPortablePsdSource => portablePsdSource.Value;
     public SmartObjectLink? Link { get; }
+    public ReadOnlyMemory<byte> OriginalSvg { get; }
     public int Width => content.Width;
     public int Height => content.Height;
     internal double Resolution => content.Resolution;
     public Document OpenDocument() => content.Clone();
 
-    private SmartObjectSource(Guid id, Document content, SKBitmap preview, SmartObjectLink? link = null)
+    private SmartObjectSource(Guid id, Document content, SKBitmap preview, SmartObjectLink? link = null,
+        ReadOnlyMemory<byte> originalSvg = default)
     {
         Id = id; this.content = content; Preview = preview; Link = link?.Validated();
+        OriginalSvg = originalSvg;
         portablePsdSource = new(() => IO.Psd.PsdExport.PortablePsdSource(content));
         CanDrawVectors = content.SceneCamera is not { HasMotion: true } && content.Layers.All(InterchangeVectors.CanDraw);
     }
@@ -39,20 +43,22 @@ public sealed class SmartObjectSource
         finally { canvas.RestoreToCount(state); }
     }
 
-    public static SmartObjectSource Create(Document document, Guid? id = null, SmartObjectLink? link = null)
+    public static SmartObjectSource Create(Document document, Guid? id = null, SmartObjectLink? link = null,
+        ReadOnlyMemory<byte> originalSvg = default)
     {
         link = link?.Validated();
         if (!DocumentLimits.FitsSurface(document.Width, document.Height)) throw new ArgumentException("Invalid smart object size.");
+        if (originalSvg.Length > MaxOriginalSvgBytes) throw new InvalidDataException("The original SVG exceeds the embedded source size limit.");
         var identity = id ?? Guid.NewGuid();
         Validate(document, identity, 0);
         if (document.RasterPixels() + (long)document.Width * document.Height * (document.WorkingDepth == ColorDepth.Sixteen ? 4 : 1) > DocumentLimits.DocumentPixelBudget)
             throw new InvalidOperationException($"The smart object exceeds the {DocumentLimits.DocumentBudgetMegapixels} MP document budget.");
         var snapshot = document.Clone(); snapshot.Selection = null;
         var preview = DocumentRenderer.Flatten(snapshot);
-        return new(identity, snapshot, preview, link);
+        return new(identity, snapshot, preview, link, originalSvg.ToArray());
     }
 
-    public SmartObjectSource WithLink(SmartObjectLink? link) => new(Id, content, Preview, link);
+    public SmartObjectSource WithLink(SmartObjectLink? link) => new(Id, content, Preview, link, OriginalSvg);
 
     /// <summary>Copies the document tree while keeping the immutable rendered appearance and source pixels.</summary>
     internal SmartObjectSource CopyEmbedded(bool newIdentity, Func<SmartObjectSource, SmartObjectSource> copyChild)
@@ -60,7 +66,7 @@ public sealed class SmartObjectSource
         var copy = OpenDocument();
         foreach (var layer in copy.AllLayers())
             if (layer.SmartObject is { } child) layer.SmartObject = copyChild(child);
-        return new(newIdentity ? Guid.NewGuid() : Id, copy, Preview);
+        return new(newIdentity ? Guid.NewGuid() : Id, copy, Preview, originalSvg: OriginalSvg);
     }
 
     private static void Validate(Document document, Guid identity, int depth)

@@ -162,7 +162,12 @@ internal sealed class ConnectionModelCatalog
                 Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024
             };
             using var request = new HttpRequestMessage(HttpMethod.Get, list);
-            if (credential(scope) is { Length: > 0 } key) request.Headers.Authorization = new("Bearer", key);
+            var gemini = images && list == GeminiImageApi.Models;
+            if (credential(scope) is { Length: > 0 } key)
+            {
+                if (gemini) request.Headers.Add("x-goog-api-key", key);
+                else request.Headers.Authorization = new("Bearer", key);
+            }
             using var response = await client.SendAsync(request, token);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new InvalidOperationException("The API refused authorization. Check the key.");
@@ -170,7 +175,7 @@ internal sealed class ConnectionModelCatalog
             using var payload = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
             token.ThrowIfCancellationRequested();
             if (version != revision) return 0;
-            if (payload == null || !payload.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            if (payload == null || !payload.RootElement.TryGetProperty(gemini ? "models" : "data", out var data) || data.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("The API returned an invalid model catalog.");
             var entries = Entries();
             var known = entries.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
@@ -180,6 +185,16 @@ internal sealed class ConnectionModelCatalog
             var found = 0;
             foreach (var model in data.EnumerateArray())
             {
+                if (gemini)
+                {
+                    if (model.TryGetProperty("name", out var resource) && resource.GetString() == "models/" + NanoBanana.Model3)
+                    {
+                        found++;
+                        if (import && known.Add(NanoBanana.Model3) && entries.Count < 500)
+                            entries.Add(new(NanoBanana.Model3, "Nano Banana 3"));
+                    }
+                    continue;
+                }
                 if (model.ValueKind != JsonValueKind.Object || !model.TryGetProperty("id", out var idValue) ||
                     idValue.ValueKind != JsonValueKind.String || idValue.GetString() is not { Length: > 0 } id) continue;
                 if (images && model.TryGetProperty("architecture", out var architecture) && architecture.ValueKind == JsonValueKind.Object)
@@ -241,12 +256,19 @@ internal sealed class ConnectionModelCatalog
 
     internal Dictionary<string, Dictionary<string, ImageApiRate>> SaveRates() => new(rates, StringComparer.Ordinal);
 
-    private void SelectEndpoint()
+    internal void SelectEndpoint()
     {
         InvalidateCheck();
         try { current = address().Credential.AbsoluteUri; }
         catch (FormatException) { current = null; }
         fetch.IsEnabled = add.IsEnabled = reset.IsEnabled = current != null;
+        Render();
+    }
+
+    internal void AddKnownModel(string id, string name)
+    {
+        if (current == null || Entries().Any(entry => entry.Id == id)) return;
+        Entries().Add(new(id, name));
         Render();
     }
 

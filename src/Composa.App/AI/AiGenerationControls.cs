@@ -76,7 +76,8 @@ internal static class AiGenerationControls
     }
 
     internal static bool SupportsVariants(AiTaskKind task) =>
-        task is not (AiTaskKind.Upscale or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection);
+        task is not (AiTaskKind.Upscale or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection
+            or AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg);
 
     internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models, bool compactSelection = false)
     {

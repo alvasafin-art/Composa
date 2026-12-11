@@ -162,6 +162,8 @@ public sealed class Settings
     public string ImageGenerationCodexPath { get; set; } = "";
     public string ImageGenerationApiUrl { get; set; } = "";
     public string ImageGenerationApiModel { get; set; } = "";
+    public AI.ImageApiProvider ImageApiProvider { get; set; }
+    public AI.ImageModelFamily ImageModelFamily { get; set; }
     public string ImageApiDisplayName { get; set; } = "";
     public string ImageCodexDisplayName { get; set; } = "";
     public string ImageCodexLanguageModel { get; set; } = "";
@@ -485,6 +487,9 @@ public sealed record AiOperationSettings
     public bool IdeogramMagicPrompt { get; init; }
     public List<AiLoraSetting> Loras { get; init; } = [];
     public string ApiQuality { get; init; } = "low";
+    public string NanoBananaBackground { get; init; } = "";
+    public bool GeminiWebSearch { get; init; }
+    public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
     public string NanoBananaMaskMode { get; init; } = "contextCrop";
     public int UpscaleFactor { get; init; } = 2;

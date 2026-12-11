@@ -75,7 +75,7 @@ internal static class ImageOperationModels
 
     private static string? ApiScope(Settings settings)
     {
-        try { return DirectImageGenerator.Endpoint(settings.ImageGenerationApiUrl).AbsoluteUri; }
+        try { return DirectImageGenerator.From(settings).Api.CredentialEndpoint.AbsoluteUri; }
         catch (FormatException) { return null; }
     }
 
@@ -88,20 +88,40 @@ internal static class ImageOperationModels
         var remote = draft with { Route = ImageGenerationRoute.RemoteCodex };
         if (remote.Availability(draft.Task) == null) yield return DirectChoice(remote);
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
+        var availableApiModels = apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0)
+            .DistinctBy(item => item.Id).ToArray();
+        if (GeminiImageProfile.IsLayered(draft.Task))
+        {
+            if (apiEnabled)
+                foreach (var (id, label) in availableApiModels)
+                {
+                    var candidate = api with { ApiModel = id };
+                    if (candidate.HasGeminiProfile) yield return DirectChoice(candidate, label, apiName);
+                }
+            yield break;
+        }
         if (IsUtility(draft.Task))
         {
             var legacy = api with { ApiModel = "" };
             if (legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
             if (apiEnabled && draft.Task == AiTaskKind.Upscale)
-                foreach (var (id, label) in apiModels.Where(item => upscalers?.Contains(item.Id) == true))
-                    yield return DirectChoice(api with { ApiModel = id }, label, apiName);
+                foreach (var (id, label) in availableApiModels)
+                {
+                    var candidate = api with { ApiModel = id };
+                    if (candidate.HasGeminiProfile || !candidate.IsGemini && candidate.GatewayProfileId == null && upscalers?.Contains(id) == true)
+                        yield return DirectChoice(candidate, label, apiName);
+                }
             yield break;
         }
         if (!apiEnabled) yield break;
-        foreach (var (id, label) in apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0 &&
-                     upscalers?.Contains(item.Id) != true &&
-                     (draft.Task == AiTaskKind.GenerateImage || generationOnly?.Contains(item.Id) != true)).DistinctBy(item => item.Id))
-            yield return DirectChoice(api with { ApiModel = id }, label, apiName);
+        foreach (var (id, label) in availableApiModels)
+        {
+            var candidate = api with { ApiModel = id };
+            if (candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
+                draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
+                continue;
+            yield return DirectChoice(candidate, label, apiName);
+        }
     }
 
     internal static ImageModelChoice? ComfyDefault(EngineCatalog catalog, AiTaskKind task, EngineProfile? engine,

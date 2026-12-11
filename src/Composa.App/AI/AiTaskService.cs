@@ -814,7 +814,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { listening = false; }
     }
 
-    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false)
+    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false, bool preserveUpscalePixels = false)
     {
         var session = editor.Session;
         if (task == AiTaskKind.GenerativeExpand && inputs?.PreprocessedImage is { } expanded)
@@ -862,6 +862,15 @@ public sealed partial class AiTaskService : IAiTaskRunner
         }
         if (task == AiTaskKind.Upscale)
         {
+            if (preserveUpscalePixels && (layerOnly || inputs?.SelectionMask != null))
+            {
+                var image = images[0];
+                var frame = inputs?.UpscaleSourceBounds ?? targetBounds;
+                var mask = inputs?.SelectionMask is { } captured ? MaskForBounds(captured, frame, image.Width, image.Height) : null;
+                session.InsertAiOutput(task, [new("AI Upscale", image, mask,
+                    Bounds: new SKRect(frame.Left, frame.Top, frame.Right, frame.Bottom))], atTop: layerOnly);
+                return;
+            }
             if (layerOnly)
             {
                 var image = images[0];

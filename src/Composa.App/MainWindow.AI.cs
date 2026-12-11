@@ -203,7 +203,8 @@ public sealed partial class MainWindow
             dock.SetVisible(generationSection, true);
             dock.Activate(generationSection);
         }
-        if (DockEditorVisible && (IsPanelEdit(task) || immediate || task == AiTaskKind.GenerateImage))
+        if (DockEditorVisible && (IsPanelEdit(task) || immediate || task == AiTaskKind.GenerateImage ||
+            fromModelPanel && task == AiTaskKind.Upscale && HasGeminiUpscale()))
         {
             manualDockTask = task;
             RefreshAiUi();
@@ -215,7 +216,8 @@ public sealed partial class MainWindow
     }
 
     private static bool IsPanelEdit(AiTaskKind task) => task is AiTaskKind.GenerativeFill or AiTaskKind.ImageEdit
-        or AiTaskKind.Harmonize or AiTaskKind.ChangeBackground;
+        or AiTaskKind.Harmonize or AiTaskKind.ChangeBackground or AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg;
+    private bool HasGeminiUpscale() => PanelModels(AiTaskKind.Upscale).Any(choice => choice.Direct?.HasGeminiProfile == true);
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, Bitmap> variantPreviews = new();
     private Composa.ColorManagement.RgbProfile? variantDisplay;
@@ -561,7 +563,7 @@ public sealed partial class MainWindow
         { credits = false; }
         try
         {
-            apiEnabled = !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(DirectImageGenerator.Endpoint(direct.ApiAddress)));
+            apiEnabled = !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(direct.Api.CredentialEndpoint));
         }
         catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         { apiEnabled = false; }
@@ -608,7 +610,8 @@ public sealed partial class MainWindow
     {
         if (aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return false;
         // Selectable editor modes can be chosen before the user supplies a selection or prompt.
-        return session != null && (IsPanelEdit(task) || task == AiTaskKind.GenerateImage) || CanRunAi(task);
+        return session != null && (IsPanelEdit(task) || task == AiTaskKind.GenerateImage ||
+            task == AiTaskKind.Upscale && HasGeminiUpscale()) || CanRunAi(task);
     }
 
     private void SetFloatingCollapsed(bool collapsed)
@@ -644,7 +647,7 @@ public sealed partial class MainWindow
         }
         aiReferenceHost.IsVisible = expanded && acceptsReferences && aiReferences.Count > 0;
         aiFloatingPrompt.SetImages(acceptsReferences ? AiImageMentions(task, aiReferences.Count) : []);
-        aiFloatingPrompt.IsVisible = expanded && EditorTask != AiTaskKind.GenerativeExpand;
+        aiFloatingPrompt.IsVisible = expanded && EditorTask is not (AiTaskKind.GenerativeExpand or AiTaskKind.Upscale);
         aiPixelAlignment.IsChecked = settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
         if (aiEnhance != null) aiEnhance.IsVisible = EditorTask != AiTaskKind.GenerativeExpand;
@@ -1069,7 +1072,7 @@ public sealed partial class MainWindow
                     settings.SetOperation(direct.Id, task, profile);
                     if (profile.AlignPixels is { } align) settings.AiAlignMaskedEdits = align;
                     settings.Save();
-                }, showImageSize: direct.SupportsCustomSize);
+                }, showImageSize: direct.SupportsCustomSize, directEngine: direct.PromptProfile());
             RefreshAiUi();
             return;
         }
@@ -1110,7 +1113,7 @@ public sealed partial class MainWindow
             ? task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject ? aspect : AiDimensions.OriginalGenerationSize(aspect.Width, aspect.Height)
             : AiDimensions.FromMegapixels(profile.Megapixels, aspect.Width, aspect.Height);
         AiPromptResult? options = null;
-        if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale)
+        if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale or AiTaskKind.DecomposeImage)
             options = new(initialPrompt, fallback.Width, fallback.Height, profile.Seed, Variants: runCount);
         else
         {
@@ -1170,7 +1173,10 @@ public sealed partial class MainWindow
             {
                 ["apiQuality"] = profile.ApiQuality,
                 ["apiSize"] = "Custom", ["imageOriginalSize"] = profile.OriginalSize,
-                [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode
+                [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode,
+                [GeminiImageProfile.BackgroundSetting] = profile.NanoBananaBackground,
+                [GeminiImageProfile.WebSearchSetting] = profile.GeminiWebSearch,
+                [GeminiImageProfile.ImageSearchSetting] = profile.GeminiImageSearch
             };
             if (aiTasks.ActiveWorkflow(task, engine, useAssigned) != null)
             {

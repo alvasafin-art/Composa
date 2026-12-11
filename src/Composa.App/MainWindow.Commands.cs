@@ -275,6 +275,7 @@ public sealed partial class MainWindow
             Item("Rasterize Layer", () => session!.RasterizeShape(session.ActiveLayer!), enabled: () => session!.ActiveLayer?.IsLive == true),
             Sub("Smart Objects", Item("Convert to Smart Object", () => session!.ConvertToSmartObject(), enabled: () => session!.SelectedRoots().Count > 0),
             Item("Edit Smart Object Contents…", () => OpenSmartObject(session!.ActiveLayer!), enabled: () => session!.ActiveLayer?.IsSmartObject == true),
+            Item("Save Original SVG…", () => _ = SaveOriginalSvg(session!.ActiveLayer!), enabled: () => session?.ActiveLayer?.SmartObject is { OriginalSvg.IsEmpty: false }),
             Item("New Smart Object via Copy", () => session!.DuplicateSmartObjectIndependent(session.ActiveLayer!), enabled: () => session!.ActiveLayer?.IsSmartObject == true),
             Item("Replace Smart Object Contents…", () => _ = ChooseSmartObjectFile(false, session!.ActiveLayer!), enabled: () => session!.ActiveLayer?.IsSmartObject == true),
             Item("Relink Smart Object…", () => _ = ChooseSmartObjectFile(true, session!.ActiveLayer!, relink: true), enabled: () => session!.ActiveLayer?.IsSmartObject == true),

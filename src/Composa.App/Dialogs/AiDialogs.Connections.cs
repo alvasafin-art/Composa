@@ -298,6 +298,8 @@ public static partial class AiDialogs
     private sealed class ImageConnectionFields
     {
         private ImageGenerationRoute route;
+        private ImageApiProvider apiProvider;
+        private ImageModelFamily modelFamily;
         private readonly TextBox path, url, key, displayName, codexName;
         private readonly TextBox comfyServer;
         private string codexLanguageModel, codexReasoningEffort;
@@ -332,7 +334,7 @@ public static partial class AiDialogs
         internal DirectImageGenerator ModelFor(AiTaskKind task) => Draft() with
         {
             Route = routes[task], Task = task, ApiModel = modelOverrides.GetValueOrDefault(task) ??
-                (ImageOperationModels.IsUtility(task) ? "" : catalog.LegacySelection),
+                (ImageOperationModels.IsUtility(task) ? "" : DefaultApiModel()),
             UtilityPath = task == AiTaskKind.Upscale ? upscalePath : segmentationPath,
             UtilityModel = segmentationModel
         };
@@ -350,7 +352,7 @@ public static partial class AiDialogs
             try
             {
                 enabled = catalog.CanFetch && (!string.IsNullOrWhiteSpace(key.Text) || !forgetKey &&
-                    !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(DirectImageGenerator.Endpoint(direct.ApiAddress))));
+                    !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(direct.Api.CredentialEndpoint)));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception)
             { enabled = false; }
@@ -389,6 +391,8 @@ public static partial class AiDialogs
             remoteReasoningEffort = settings.ImageRemoteCodexEffort;
             modelOverrides = new(settings.ImageOperationApiModels);
             route = routes[AiTaskKind.GenerateImage];
+            apiProvider = settings.ImageApiProvider;
+            modelFamily = settings.ImageModelFamily;
             var codex = new CodexConnectionFields(settings.ImageGenerationCodexPath, "gpt-image-2", showModel: false, firstRun: firstRun);
             path = codex.Path;
             url = new TextBox { Text = settings.ImageGenerationApiUrl, Name = "ImageGenerationApiUrl" };
@@ -400,7 +404,7 @@ public static partial class AiDialogs
             key = new TextBox { Name = "ImageApiKey", PasswordChar = '●', PlaceholderText = Locale.T("Enter a new key to save or replace it") };
             catalog = new ConnectionModelCatalog(settings.ImageApiCatalogs, url, key, model, () =>
             {
-                var api = DirectImageApi.Parse(url.Text ?? "");
+                var api = DirectImageApi.Parse(url.Text ?? "", apiProvider);
                 return (api.CredentialEndpoint, api.CatalogEndpoint);
             }, endpoint => !string.IsNullOrWhiteSpace(key.Text) ? key.Text.Trim()
                 : forgetKey ? Environment.GetEnvironmentVariable("COMPOSA_IMAGE_API_KEY") : DirectImageGenerator.ReadKey(endpoint),
@@ -425,10 +429,60 @@ public static partial class AiDialogs
             codexName.TextChanged += (_, _) => RouteChanged?.Invoke();
             var nameField = firstRun ? StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)) : null;
             var protocol = new TextBox { IsReadOnly = true };
-            var api = firstRun ? Ui.Column(9, StudioSettingsLayout.SetupColumns(
+            var providerPicker = Ui.Combo(Enum.GetValues<ImageApiProvider>(), apiProvider, value => Locale.T(value switch
+            {
+                ImageApiProvider.Gemini => "Google Gemini", ImageApiProvider.OpenRouter => "OpenRouter",
+                ImageApiProvider.Polza => "Polza AI", ImageApiProvider.OpenAiImages => "OpenAI-compatible", _ => "Auto"
+            }), selected =>
+            {
+                var previousAddress = ProviderAddress(apiProvider);
+                apiProvider = selected;
+                var suggested = ProviderAddress(selected);
+                if (suggested != null && (string.IsNullOrWhiteSpace(url.Text) || url.Text.TrimEnd('/') == previousAddress) &&
+                    url.Text != suggested)
+                {
+                    key.Text = "";
+                    url.Text = suggested;
+                }
+                catalog.SelectEndpoint();
+                RefreshFamily();
+                RefreshProtocol();
+            }, double.NaN);
+            providerPicker.Name = "ImageApiProvider";
+            var familyPicker = Ui.Combo(Enum.GetValues<ImageModelFamily>(), modelFamily, value => Locale.T(value switch
+            {
+                ImageModelFamily.NanoBanana3 => "Nano Banana 3", ImageModelFamily.Basic => "Basic profile", _ => "Auto"
+            }), selected =>
+            {
+                modelFamily = selected;
+                RefreshFamily();
+            }, double.NaN);
+            familyPicker.Name = "ImageApiModelFamily";
+            var connectionProfile = StudioSettingsLayout.SetupColumns(
+                StudioSettingsLayout.SetupField("API provider", StudioSettingsLayout.SetupInput(providerPicker)),
+                StudioSettingsLayout.SetupField("Model family", StudioSettingsLayout.SetupInput(familyPicker)));
+            var api = firstRun ? Ui.Column(9, connectionProfile, StudioSettingsLayout.SetupColumns(
                     StudioSettingsLayout.SetupField("Base URL", StudioSettingsLayout.SetupInput(url)),
                     StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))), catalog.View)
-                : StudioSettingsLayout.ApiConnectionForm(displayName, protocol, url, key, forget, catalog.View);
+                : Ui.Column(10, connectionProfile, StudioSettingsLayout.ApiConnectionForm(displayName, protocol, url, key, forget, catalog.View));
+
+            void RefreshFamily()
+            {
+                if (modelFamily == ImageModelFamily.NanoBanana3 && NanoBananaModelForConnection() is { } familyModel)
+                {
+                    foreach (var operation in modelOverrides.Where(item => item.Value != familyModel &&
+                        item.Value is NanoBanana.Model3 or GeminiImageProfile.GatewayModel).Select(item => item.Key).ToArray())
+                        modelOverrides[operation] = familyModel;
+                    catalog.AddKnownModel(familyModel, "Nano Banana 3");
+                }
+                RouteChanged?.Invoke();
+            }
+
+            void RefreshProtocol()
+            {
+                try { protocol.Text = DirectImageApi.Parse(url.Text ?? "", apiProvider).Protocol; }
+                catch (FormatException) { protocol.Text = ""; }
+            }
             var serverAddress = new TextBox { Text = server.Text, Name = "ImageComfyServer" };
             serverAddress.PropertyChanged += (_, args) =>
             {
@@ -593,8 +647,7 @@ public static partial class AiDialogs
                 if (nameField != null) api.IsVisible = nameField.IsVisible = route == ImageGenerationRoute.DirectApi;
                 check.View.IsVisible = !firstRun || route != ImageGenerationRoute.DirectApi;
                 codex.View.IsVisible = !firstRun || route == ImageGenerationRoute.LocalCodex;
-                try { protocol.Text = DirectImageApi.Parse(url.Text ?? "").Protocol; }
-                catch (FormatException) { protocol.Text = ""; }
+                RefreshProtocol();
                 if (methodField != null) methodField.IsVisible = firstRun || route != ImageGenerationRoute.DirectApi;
                 if (firstRun) RefreshIndicator();
             }
@@ -631,16 +684,51 @@ public static partial class AiDialogs
                 catalog.CheckChanged += RefreshIndicator;
             }
             foreach (var input in new[] { model, url, key, path }) input.TextChanged += (_, _) => Refresh();
+            url.TextChanged += (_, _) => RefreshFamily();
             server.TextChanged += (_, _) => { check.Reset(); ResetRemoteCli(); };
             forget.Click += (_, _) => Refresh();
             View.AttachedToVisualTree += (_, _) => Refresh();
+            RefreshFamily();
             Refresh();
         }
 
-        private DirectImageGenerator Draft() => new(route, path.Text?.Trim() ?? "", url.Text?.Trim() ?? "", catalog.LegacySelection)
+        private string DefaultApiModel()
+        {
+            var known = NanoBananaModelForConnection();
+            if (known != null && (modelFamily == ImageModelFamily.NanoBanana3 ||
+                known == NanoBanana.Model3 && catalog.Models.Any(item => item.Id == known)))
+                return known;
+            return catalog.LegacySelection;
+        }
+
+        private string? NanoBananaModelForConnection()
+        {
+            try
+            {
+                return DirectImageApi.Parse(url.Text?.Trim() ?? "", apiProvider).Provider switch
+                {
+                    ImageApiProvider.Gemini => NanoBanana.Model3,
+                    ImageApiProvider.OpenRouter or ImageApiProvider.Polza => GeminiImageProfile.GatewayModel,
+                    _ => null
+                };
+            }
+            catch (FormatException) { return null; }
+        }
+
+        private static string? ProviderAddress(ImageApiProvider provider) => provider switch
+        {
+            ImageApiProvider.Gemini => "https://" + GeminiImageProfile.Host + "/v1beta",
+            ImageApiProvider.Polza => DirectImageUtilities.PolzaAddress,
+            ImageApiProvider.OpenRouter => "https://openrouter.ai/api/v1",
+            ImageApiProvider.OpenAiImages => "https://api.openai.com/v1",
+            _ => null
+        };
+
+        private DirectImageGenerator Draft() => new(route, path.Text?.Trim() ?? "", url.Text?.Trim() ?? "", DefaultApiModel())
         { CodexDisplayName = codexName.Text?.Trim() ?? "", CodexLanguageModel = codexLanguageModel,
             CodexReasoningEffort = codexReasoningEffort, ComfyServer = comfyServer.Text?.Trim() ?? "",
-            RemoteLanguageModel = remoteLanguageModel, RemoteReasoningEffort = remoteReasoningEffort };
+            RemoteLanguageModel = remoteLanguageModel, RemoteReasoningEffort = remoteReasoningEffort,
+            ApiProvider = apiProvider, ModelFamily = modelFamily };
 
         internal void Validate(out Control field, Dictionary<string, string?> changes)
         {
@@ -650,7 +738,7 @@ public static partial class AiDialogs
                 (!ImageOperationModels.IsUtility(item.Key) || item.Key == AiTaskKind.Upscale && modelOverrides.ContainsKey(item.Key)));
             if (hasImageApi && draft.ApiAddress.Length > 0 || forgetKey || !string.IsNullOrWhiteSpace(key.Text))
             {
-                var endpoint = DirectImageGenerator.Endpoint(draft.ApiAddress);
+                var endpoint = draft.Api.CredentialEndpoint;
                 CollectKey(UserApiKeys.Target("ImageApi", endpoint), key, forgetKey);
             }
             void CollectKey(string target, TextBox entry, bool forget)
@@ -669,6 +757,8 @@ public static partial class AiDialogs
             settings.ImageGenerationCodexPath = draft.CodexPath;
             settings.ImageGenerationApiUrl = draft.ApiAddress;
             settings.ImageGenerationApiModel = draft.ApiModel;
+            settings.ImageApiProvider = draft.ApiProvider;
+            settings.ImageModelFamily = draft.ModelFamily;
             settings.ImageApiDisplayName = displayName.Text?.Trim() ?? "";
             settings.ImageCodexDisplayName = draft.CodexDisplayName;
             settings.ImageCodexLanguageModel = draft.CodexLanguageModel;

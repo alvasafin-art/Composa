@@ -79,7 +79,8 @@ public sealed partial class AiTaskService
                 var prompt = mask == null || native ? source.Prompt : "The final image is the mask. Edit only its white area. " + source.Prompt;
                 EnsureTargetAvailable(targetAvailable, token);
                 var image = await TrackTransfer(operation, progress =>
-                    generator.GenerateAsync(prompt, frame.Width, frame.Height, token, files: files, onCharge: onCharge, edit: true, progress: progress));
+                    generator.GenerateAsync(prompt, frame.Width, frame.Height, token, files: files, onCharge: onCharge, edit: true,
+                        progress: progress, settings: request.Settings.Values));
                 return await Task.Run(() => frame.Finish(image));
             }
         }
