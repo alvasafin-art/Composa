@@ -9,6 +9,8 @@
     <PackageReference Include="SkiaSharp" Version="$(SkiaSharpVersion)" />
     <PackageReference Include="PDFtoImage" Version="5.2.0" />
     <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <!-- PDFsharp 6.2.4 resolves PKCS 8.0.1 without this override (CVE-2026-70162, CVE-2026-84008). -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="$(SkiaSharpVersion)" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.30.0" Condition="'$(UseDirectML)' != 'true'" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" Condition="'$(UseDirectML)' == 'true'" />
