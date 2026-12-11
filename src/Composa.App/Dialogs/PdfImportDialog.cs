@@ -16,7 +16,7 @@ internal static class PdfImportDialog
         var list = new ListBox
         {
             ItemsSource = Enumerable.Range(1, count).Select(page => $"{Locale.T("Page")} {page}").ToArray(),
-            SelectionMode = SelectionMode.Multiple | SelectionMode.Toggle,
+            SelectionMode = SelectionMode.Multiple,
             Height = 260,
             Width = 144,
             SelectedIndex = 0

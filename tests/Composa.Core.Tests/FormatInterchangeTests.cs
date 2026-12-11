@@ -83,7 +83,13 @@ public sealed class FormatInterchangeTests
         document.Layers.AddRange([first, second]);
         using var stream = new MemoryStream();
         PsdExport.Write(document, stream);
-        var restored = PsdImport.Load(stream.ToArray());
+        var exported = stream.ToArray();
+        if (Environment.GetEnvironmentVariable("COMPOSA_PSD_FIXTURE_DIRECTORY") is { } folder)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(Path.Combine(folder, "vector-smart-object.psd"), exported);
+        }
+        var restored = PsdImport.Load(exported);
         try
         {
             Assert.Same(restored.Layers[0].SmartObject, restored.Layers[1].SmartObject);

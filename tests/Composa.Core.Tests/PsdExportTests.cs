@@ -132,7 +132,13 @@ public class PsdExportTests
         editor.ApplySceneDepth(draft);
         var document = editor.Document;
         document.Layers.Add(Layer.Raster("Top", Solid(8, 8, SKColors.Red), 6, 2));
-        var imported = PsdImport.Load(Write(document));
+        var exported = Write(document);
+        if (Environment.GetEnvironmentVariable("COMPOSA_PSD_FIXTURE_DIRECTORY") is { } folder)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(Path.Combine(folder, "depth-effect.psd"), exported);
+        }
+        var imported = PsdImport.Load(exported);
         try
         {
             Assert.Equal(3, imported.Layers.Count);

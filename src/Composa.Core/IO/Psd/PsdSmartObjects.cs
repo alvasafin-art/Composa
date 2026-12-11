@@ -24,7 +24,7 @@ internal static class PsdSmartObjects
                     var type = record.Ascii(4); var version = record.U32();
                     var padding = (int)((4 - size % 4) % 4);
                     if (padding > 0 && c.Remaining >= padding) c.Skip(padding);
-                    if (version is < 1 or > 7) continue;
+                    if (version is < 1 or > 8) continue;
                     var id = Encoding.ASCII.GetString(record.Bytes(record.U8()));
                     _ = record.Unicode(); record.Skip(8);
                     var bytes = record.U64(); var open = record.U8() != 0;

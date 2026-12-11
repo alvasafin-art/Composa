@@ -149,7 +149,9 @@ public static partial class PsdExport
     }
 
     /// <summary>Writes at the stream's current position, leaving it open. A seekable output is needed to patch lengths.</summary>
-    public static void Write(Document document, Stream stream)
+    public static void Write(Document document, Stream stream) => Write(document, stream, largeDocument: false);
+
+    private static void Write(Document document, Stream stream, bool largeDocument)
     {
         if (!stream.CanWrite || !stream.CanSeek) throw new ArgumentException("Photoshop export needs a writable, seekable stream.", nameof(stream));
         if (!DocumentLimits.FitsSurface(document.Width, document.Height)) throw PsdException.TooLarge();
@@ -157,9 +159,9 @@ public static partial class PsdExport
         var depth = (int)document.WorkingDepth;
         if ((long)document.Width * document.Height * (depth == 16 ? 16 : 4) > DocumentLimits.MaxSurfaceBytes) throw PsdException.TooLarge();
         if (records.Any(r => (long)r.Bounds.Width * r.Bounds.Height * (depth == 16 ? 16 : 4) > DocumentLimits.MaxSurfaceBytes)) throw PsdException.TooLarge();
-        var output = new Output(stream);
+        var output = new Output(stream, largeDocument);
         using var merged = new MergedImage(document);
-        output.Id("8BPS"); output.U16(1); output.Zeros(6); output.U16(4);
+        output.Id("8BPS"); output.U16(largeDocument ? (ushort)2 : (ushort)1); output.Zeros(6); output.U16(4);
         output.I32(document.Height); output.I32(document.Width); output.U16((ushort)depth); output.U16(3); output.U32(0);
         output.Block(() => Resources(output, document));
         var type = new NativeTypeTable(records, document);
@@ -176,19 +178,20 @@ public static partial class PsdExport
                     var bitmap = id == -2 ? prepared.Mask : prepared.Image;
                     if (bitmap == null) output.U16(0);
                     else WritePlanes(output, bitmap, [id], depth: depth);
-                    output.Patch(position, output.Position - start);
+                    if (largeDocument) output.Patch64(position, output.Position - start);
+                    else output.Patch(position, output.Position - start);
                 }
             }
         }
         output.Block(() =>
         {
-            if (depth == 16) output.U32(0); // High-depth records live in the Lr16 additional-info block.
-            else output.Block(LayerInfo, even: true);
+            if (depth == 16) output.Length(0); // High-depth records live in the Lr16 additional-info block.
+            else output.Block(LayerInfo, even: true, wide: largeDocument);
             output.U32(0); // global layer mask
             if (depth == 16) output.Additional("Lr16", LayerInfo);
             type.Write(output);
             WriteEmbeddedSmartObjects(output, records);
-        });
+        }, wide: largeDocument);
         WritePlanes(output, merged.Image, [0, 1, 2, -1], matte: true, depth: depth);
         output.CheckSize();
     }
@@ -233,7 +236,7 @@ public static partial class PsdExport
         output.U16((ushort)(ids.Length + (record.HasMask ? 1 : 0)));
         foreach (var id in ids.Concat(record.HasMask ? new short[] { -2 } : []))
         {
-            output.U16(unchecked((ushort)id)); record.Channels.Add((id, output.Position)); output.U32(0);
+            output.U16(unchecked((ushort)id)); record.Channels.Add((id, output.Position)); output.Length(0);
         }
         var blend = PsdImport.BlendKey(layer.Blend);
         // Photoshop keeps the folder blend in lsct. The merged appearance is a pixel record.
@@ -376,10 +379,10 @@ public static partial class PsdExport
     {
         output.U16(1);
         var counts = output.Position;
-        output.Zeros(checked(ids.Length * bitmap.Height * 2));
+        output.Zeros(checked(ids.Length * bitmap.Height * (output.LargeDocument ? 4 : 2)));
         var row = new byte[bitmap.Width * (depth / 8)];
         var packed = new byte[row.Length + (row.Length + 127) / 128 + 1];
-        var rowCounts = new ushort[ids.Length * bitmap.Height];
+        var rowCounts = new int[ids.Length * bitmap.Height];
         var index = 0;
         var color = bitmap.ColorType == SKColorType.Alpha8 ? default : new PixelBuffer(bitmap);
         foreach (var id in ids)
@@ -407,7 +410,7 @@ public static partial class PsdExport
             }
             var length = PackBits(row, packed);
             output.Bytes(packed.AsSpan(0, length));
-            rowCounts[index] = checked((ushort)length);
+            rowCounts[index] = length;
             output.CheckSize();
         }
         output.RowCounts(counts, rowCounts);
@@ -432,10 +435,12 @@ public static partial class PsdExport
         return p;
     }
 
-    private sealed class Output(Stream stream)
+    private sealed class Output(Stream stream, bool largeDocument)
     {
         public long Position => stream.Position;
         public Stream Stream => stream;
+        public bool LargeDocument => largeDocument;
+        public void Length(uint value) { if (largeDocument) U64(value); else U32(value); }
         public void U64(ulong value) { Span<byte> b = stackalloc byte[8]; BinaryPrimitives.WriteUInt64BigEndian(b, value); Bytes(b); }
         public void Patch64(long position, long value)
         {
@@ -463,19 +468,25 @@ public static partial class PsdExport
             if (shortForm) U16(checked((ushort)value)); else U32(checked((uint)value));
             stream.Position = end;
         }
-        public void RowCounts(long position, ushort[] values)
+        public void RowCounts(long position, int[] values)
         {
             var end = Position; stream.Position = position;
-            foreach (var value in values) U16(value);
+            foreach (var value in values)
+                if (largeDocument) U32((uint)value); else U16(checked((ushort)value));
             stream.Position = end;
         }
-        public void Block(Action body, bool even = false)
+        public void Block(Action body, bool even = false, bool wide = false)
         {
-            var start = Position; U32(0); body();
-            if (even && (Position - start - 4) % 2 != 0) U8(0);
-            CheckSize(); Patch(start, Position - start - 4);
+            var start = Position;
+            if (wide) U64(0); else U32(0);
+            var payload = Position;
+            body();
+            if (even && (Position - payload) % 2 != 0) U8(0);
+            CheckSize();
+            if (wide) Patch64(start, Position - payload);
+            else Patch(start, Position - payload);
         }
         public void Resource(ushort id, Action body) { Id("8BIM"); U16(id); U16(0); var start = Position; Block(body); if ((Position - start - 4) % 2 != 0) U8(0); }
-        public void Additional(string key, Action body) { Id("8BIM"); Id(key); Block(body, even: true); }
+        public void Additional(string key, Action body) { Id("8BIM"); Id(key); Block(body, even: true, wide: largeDocument && key is ("Lr16" or "lnk2")); }
     }
 }

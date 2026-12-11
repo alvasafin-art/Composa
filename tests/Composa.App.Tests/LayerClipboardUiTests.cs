@@ -128,6 +128,47 @@ public class LayerClipboardUiTests
         finally { window.Close(); }
     }
 
+    [AvaloniaFact]
+    public async Task Windows_clipboard_pastes_svg_as_an_editable_object_and_copies_it_as_pdf_and_png()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var window = new MainWindow { Width = 900, Height = 700 };
+        var session = EditorSession.NewCanvas(160, 100, SKColors.White);
+        window.Show();
+        window.AddSession(session);
+        try
+        {
+            var svgFormat = DataFormat.CreateBytesPlatformFormat("image/svg+xml");
+            var pngFormat = DataFormat.CreateBytesPlatformFormat("PNG");
+            var pdfFormat = DataFormat.CreateBytesPlatformFormat("PDF");
+            byte[] svg = """
+                <svg xmlns="http://www.w3.org/2000/svg" width="28" height="18">
+                    <path d="M2 2H20V14H2Z" fill="#ff0000"/>
+                </svg>
+                """u8.ToArray();
+            var transfer = new DataTransfer();
+            transfer.Add(DataTransferItem.Create(svgFormat, svg));
+            await window.Clipboard!.SetDataAsync(transfer);
+            window.SelectTool(Tool.Move);
+            window.Canvas.Focus();
+            Key(window, PhysicalKey.V);
+            await Until(() => session.ActiveLayer?.SmartObject != null);
+            var pasted = session.ActiveLayer!;
+            Assert.NotNull(Assert.Single(pasted.SmartObject!.OpenDocument().Layers).Shape?.Path);
+            Assert.Equal((28, 18), (pasted.Pixels!.Width, pasted.Pixels.Height));
+
+            Key(window, PhysicalKey.C);
+            using var copied = await window.Clipboard.TryGetDataAsync();
+            var pdf = await copied!.TryGetValueAsync(pdfFormat);
+            Assert.NotNull(pdf);
+            Assert.True(pdf.AsSpan().StartsWith("%PDF-"u8));
+            var png = await copied.TryGetValueAsync(pngFormat);
+            Assert.NotNull(png);
+            using var bitmap = SKBitmap.Decode(png);
+            Assert.Equal(0, bitmap.GetPixel(0, 0).Alpha);
+        }
+        finally { window.Close(); }
+    }
     private static (Layer Photo, Layer Text, Layer Badge) CheckCopies(EditorSession session, Layer originalGroup,
         Layer originalPhoto, Layer originalText, Layer originalBadge)
     {

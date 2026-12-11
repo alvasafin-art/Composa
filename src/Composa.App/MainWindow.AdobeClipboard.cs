@@ -21,14 +21,22 @@ public partial class MainWindow
     {
         if (!OperatingSystem.IsWindows()) return;
         if (image != null)
-        {
-            using var png = image.Pixels.Encode(SKEncodedImageFormat.Png, 100);
-            if (png is { Size: > 0 and <= MaxClipboardArtworkBytes }) item.Set(PngClipboardFormat, png.ToArray());
-        }
-        if (layers != null && InterchangeVectors.ClipboardPdf(layers.Layers) is { Length: <= MaxClipboardArtworkBytes } pdf)
-            foreach (var format in PdfClipboardFormats) item.Set(format, pdf);
+            item.Set(PngClipboardFormat, () => Encode(() =>
+            {
+                using var png = image.Pixels.Encode(SKEncodedImageFormat.Png, 100);
+                return png is { Size: > 0 and <= MaxClipboardArtworkBytes } ? png.ToArray() : null;
+            }));
+
+        if (layers?.Layers is not { } roots || !InterchangeVectors.CanWrite(roots)) return;
+        var pdf = new Lazy<byte[]?>(() => Encode(() => InterchangeVectors.ClipboardPdf(roots)));
+        foreach (var format in PdfClipboardFormats) item.Set(format, () => pdf.Value);
     }
 
+    private static byte[]? Encode(Func<byte[]?> encode)
+    {
+        try { return encode() is { Length: > 0 and <= MaxClipboardArtworkBytes } bytes ? bytes : null; }
+        catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException) { return null; }
+    }
     private async Task<Document?> ExternalClipboardArtwork(long budget)
     {
         if (!OperatingSystem.IsWindows() || Clipboard is not { } clipboard) return null;

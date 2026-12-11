@@ -9,7 +9,7 @@ public static class InterchangeVectors
     internal static bool CanDraw(Layer layer) => !layer.Visible ||
         layer.Mask == null && layer.VectorMask == null && layer.FilterSource == null && !layer.HasWarp
         && layer.Effects?.Visible() is not { IsEmpty: false } && !layer.Clipped && layer.LayoutFrame == null
-        && layer.FillOpacity == 1 && layer.BlendIf == new BlendIfSettings()
+        && layer.FillOpacity == 1 && layer.BlendIf.IsIdentity
         && (layer.IsGroup ? (layer.Blend == BlendMode.Normal || layer.Blend == BlendMode.PassThrough) && layer.Children.All(CanDraw)
             : layer.Blend == BlendMode.Normal && layer.Matrix.Persp0 == 0 && layer.Matrix.Persp1 == 0
                 && (layer.SmartObject?.CanDrawVectors == true
@@ -55,9 +55,11 @@ public static class InterchangeVectors
         }
     }
 
+    public static bool CanWrite(IReadOnlyList<Layer> layers) => layers.Count > 0 && layers.All(CanDraw);
+
     public static byte[]? ClipboardPdf(IReadOnlyList<Layer> layers)
     {
-        if (layers.Count == 0 || !layers.All(CanDraw)) return null;
+        if (!CanWrite(layers)) return null;
         var bounds = SKRect.Empty;
         foreach (var layer in Document.Flatten(layers).Where(layer => layer.Visible && layer.Pixels != null))
             bounds = bounds.IsEmpty ? layer.Bounds : SKRect.Union(bounds, layer.Bounds);
