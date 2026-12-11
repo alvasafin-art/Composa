@@ -26,7 +26,8 @@ public static partial class PsdExport
         var notes = new List<PsdConversion>();
         if (document.Styles.Count > 0) notes.Add(new("Document", "PSD preserves the current appearance. Shared style links stay in the Composa project."));
         if (document.AlphaChannels.Count > 0) notes.Add(new("Saved selections", "Saved alpha channels stay in the Composa project and are not exported to PSD yet."));
-        if (NeedsAppearance(document)) notes.Add(new("Document", "Adjustments are applied to a merged appearance layer. Source layers are kept in a hidden folder; adjustment settings stay in the Composa project."));
+        if (DepthBackdropCount(document) > 0) notes.Add(new("Depth effects", "Depth effects and their backdrop are exported in a separate raster layer. The affected source layers are kept in a hidden folder."));
+        else if (NeedsAppearance(document)) notes.Add(new("Document", "Adjustments are applied to a merged appearance layer. Source layers are kept in a hidden folder; adjustment settings stay in the Composa project."));
         foreach (var layer in document.AllLayers())
         {
             if (layer.AutoLayout != null) notes.Add(new(layer.Name, "PSD preserves the placed layers. The auto layout rules stay in the Composa project."));
@@ -49,6 +50,17 @@ public static partial class PsdExport
         return notes;
     }
 
+    // Depth adjustments read their backdrop. Keep the unaffected layers above the adjustment as PSD layers.
+    private static int DepthBackdropCount(Document document)
+    {
+        if (document.SceneCamera is { HasMotion: true }) return 0;
+        var last = document.Layers.FindLastIndex(layer => layer.IsAdjustment && layer.SceneDepth != null && layer.Visible);
+        if (last < 0 || document.AllLayers().Any(layer => layer.IsAdjustment && layer.Visible &&
+            (layer.SceneDepth == null || !document.Layers.Contains(layer)))) return 0;
+        if (document.Layers.Skip(last + 1).Any(layer => layer.Visible && layer.Clipped)) return 0;
+        return last + 1;
+    }
+
     private static bool NeedsAppearance(Document document) => document.SceneCamera is { HasMotion: true } || document.AllLayers().Any(l => l.IsAdjustment);
 
     /// <summary>Writes beside the destination and replaces it only after a complete, flushed file exists.</summary>
@@ -68,7 +80,7 @@ public static partial class PsdExport
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private sealed record Record(Layer Layer, SKRectI Bounds, int Section = 0, bool Appearance = false)
+    private sealed record Record(Layer Layer, SKRectI Bounds, int Section = 0, bool Appearance = false, int DepthBackdrop = 0)
     {
         public bool HasEffects => Layer.HasWarp || Layer.Effects?.Visible() is { IsEmpty: false } || Layer.VectorMask != null && Layer.VectorMaskEnabled;
         public bool HasMask => !Layer.HasWarp && Layer.Mask != null && !(HasEffects && Layer.MaskEnabled);
@@ -105,11 +117,13 @@ public static partial class PsdExport
         }
         if (NeedsAppearance(document))
         {
+            var depthBackdrop = DepthBackdropCount(document);
             records.Add(new(Layer.Group("</Layer group>"), SKRectI.Empty, 3));
-            Add(document.Layers);
+            Add(depthBackdrop > 0 ? document.Layers.Take(depthBackdrop) : document.Layers);
             var sources = Layer.Group(SourceFolder); sources.Visible = false;
             records.Add(new(sources, SKRectI.Empty, 2));
-            records.Add(new(Layer.Group(AppearanceLayer), document.Bounds, Appearance: true));
+            records.Add(new(Layer.Group(depthBackdrop > 0 ? "Depth effects" : AppearanceLayer), document.Bounds, Appearance: true, DepthBackdrop: depthBackdrop));
+            if (depthBackdrop > 0) Add(document.Layers.Skip(depthBackdrop));
         }
         else Add(document.Layers);
         var typeSources = document.AllLayers().Where(layer => layer.Text != null && NativeProblem(layer, document) == TypeAppearanceNote)
@@ -284,7 +298,14 @@ public static partial class PsdExport
         var result = new Prepared();
         try
         {
-            if (record.Appearance) { result.Image = merged.Image; return result; }
+            if (record.Appearance)
+            {
+                result.Image = record.DepthBackdrop > 0
+                    ? DocumentRenderer.RenderLayers(document, document.Layers.Take(record.DepthBackdrop), record.Bounds)
+                    : merged.Image;
+                result.OwnImage = record.DepthBackdrop > 0;
+                return result;
+            }
             if (record.HasMask && layer.MaskTransform != null)
             {
                 var bounds = record.MaskBounds;

@@ -3032,3 +3032,10 @@ Reinstall Vulkan	Переустановить Vulkan
 Installing MoGe 3 Vulkan…	Устанавливаем Vulkan для MoGe 3…
 MoGe 3 Vulkan installed	Vulkan для MoGe 3 установлен
 Could not install MoGe 3 Vulkan.	Не удалось установить Vulkan для MoGe 3.
+Import PDF	Импорт PDF
+Page as one layer	Страница одним слоем
+Preserve PDF layers	Сохранить слои PDF
+Import mode	Режим импорта
+Select at least one page.	Выберите хотя бы одну страницу.
+The PDF layers could not be separated with the same appearance. The page was imported as one layer.	Разделение слоёв меняет вид PDF. Страница импортирована одним слоем.
+This PDF has no optional content layers. The page was imported as one layer.	В PDF нет отдельных слоёв. Страница импортирована одним слоем.

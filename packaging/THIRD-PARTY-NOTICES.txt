@@ -13,6 +13,17 @@ Several of those components are licensed under the GNU Lesser General Public Lic
 
 and each component's own upstream source is linked from ImageMagick-NOTICE.txt.
 
+PDF import
+
+PDFtoImage, Copyright sungaila and contributors, MIT license.
+https://github.com/sungaila/PDFtoImage
+PDFsharp 6.2.4, Copyright (c) 2005-2026 empira Software GmbH, MIT license.
+https://github.com/empira/PDFsharp/tree/v6.2.4
+PDFium, Copyright The PDFium Authors, BSD 3-Clause license and third-party notices.
+https://pdfium.googlesource.com/pdfium/+/refs/heads/main/LICENSE
+https://github.com/bblanchon/pdfium-binaries
+
+
 On-device subject selection
 
 Release packages include ONNX Runtime and licence texts in model-licenses/. The optional SAM Quality (EfficientSAM S encoder/decoder) and ViTMatte Small models run locally. The user can download their pinned weights in Settings > Models.

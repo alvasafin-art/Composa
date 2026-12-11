@@ -167,13 +167,14 @@ public sealed partial class EditorSession
         InvalidateAll(); LayersChanged?.Invoke();
     }
 
-    public Layer PlaceSmartObject(Document content, string name, SmartObjectLink? link = null, SKPoint? center = null, bool fit = true)
+    public Layer PlaceSmartObject(Document content, string name, SmartObjectLink? link = null, SKPoint? center = null, bool fit = true, bool enlargeToFit = false)
     {
         FinishText();
         var source = SmartObjectSource.Create(content, link: link); SKBitmap preview;
         try { preview = WorkingPreview(source.Preview); }
         catch { source.Preview.Dispose(); throw; }
-        var scale = fit ? Math.Min(1, Math.Min((double)document.Width / source.Width, (double)document.Height / source.Height)) : 1;
+        var scale = fit ? Math.Min((double)document.Width / source.Width, (double)document.Height / source.Height) : 1;
+        if (!enlargeToFit) scale = Math.Min(1, scale);
         var point = center ?? new SKPoint(document.Width / 2f, document.Height / 2f);
         var width = source.Width * scale; var height = source.Height * scale;
         var layer = Layer.Raster(name, preview); layer.SmartObject = source;

@@ -82,7 +82,6 @@ public class PsdImportUiTests
     [AvaloniaFact]
     public async Task An_svg_opens_at_its_declared_size_and_is_placed_fitted_to_the_canvas()
     {
-        if (!Composa.IO.ImageMagick.IsAvailable) return; // SVG goes through ImageMagick, like HEIC and TIFF.
         var window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
         var path = Path.Combine(Path.GetTempPath(), "composa-" + Guid.NewGuid().ToString("N") + ".svg");
@@ -101,15 +100,16 @@ public class PsdImportUiTests
             Assert.Equal(2, session.Document.Layers.Count);
             Assert.Equal((100d, 50d), (placed.Transform.Width, placed.Transform.Height));
             Assert.Equal((100, 50), (placed.Pixels!.Width, placed.Pixels.Height));
-            Assert.Equal("Add Image", session.History.UndoName);
+            Assert.Equal("Place Embedded Smart Object", session.History.UndoName);
+            Assert.NotNull(Assert.Single(placed.SmartObject!.OpenDocument().Layers).Shape);
 
-            // On a larger canvas the placed copy is drawn at the fitted size, not enlarged from 100 x 50 pixels.
+            // On a larger canvas the placed copy is rendered from editable paths at the fitted size.
             var large = Composa.Editing.EditorSession.NewCanvas(800, 600, SKColors.White);
             window.AddSession(large);
             placing = window.PlacePaths([path], new SKPoint(400, 300));
             await Pump(() => placing.IsCompleted);
             var fitted = large.ActiveLayer!;
-            Assert.Equal((800, 400), (fitted.Pixels!.Width, fitted.Pixels.Height));
+            Assert.Equal((100, 50), (fitted.Pixels!.Width, fitted.Pixels.Height));
             Assert.Equal((0d, 100d, 800d, 400d), (fitted.Transform.X, fitted.Transform.Y, fitted.Transform.Width, fitted.Transform.Height));
         }
         finally { TempFiles.Delete(path); }

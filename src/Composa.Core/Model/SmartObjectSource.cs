@@ -10,13 +10,30 @@ public sealed class SmartObjectSource
     private readonly Document content;
     public Guid Id { get; }
     public SKBitmap Preview { get; }
+    internal bool CanDrawVectors { get; }
     public SmartObjectLink? Link { get; }
     public int Width => content.Width;
     public int Height => content.Height;
     public Document OpenDocument() => content.Clone();
 
     private SmartObjectSource(Guid id, Document content, SKBitmap preview, SmartObjectLink? link = null)
-    { Id = id; this.content = content; Preview = preview; Link = link?.Validated(); }
+    {
+        Id = id; this.content = content; Preview = preview; Link = link?.Validated();
+        CanDrawVectors = content.SceneCamera is not { HasMotion: true } && content.Layers.All(InterchangeVectors.CanDraw);
+    }
+
+    internal void DrawVectors(SKCanvas canvas, SKPaint? paint)
+    {
+        var state = canvas.SaveCount;
+        if (paint == null) canvas.Save();
+        else canvas.SaveLayer(paint);
+        try
+        {
+            canvas.ClipRect(SKRect.Create(Width, Height));
+            InterchangeVectors.Draw(canvas, content.Layers);
+        }
+        finally { canvas.RestoreToCount(state); }
+    }
 
     public static SmartObjectSource Create(Document document, Guid? id = null, SmartObjectLink? link = null)
     {
