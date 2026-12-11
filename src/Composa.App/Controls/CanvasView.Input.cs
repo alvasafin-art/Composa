@@ -11,7 +11,7 @@ namespace Composa.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, LayoutGap, LayoutReorder, Filter }
+    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, LayoutGap, LayoutReorder, Filter, Artboard }
     private bool brushPreparationRequested;
     public Func<bool>? AiToolsAvailable { get; set; }
     public event Action<Composa.AI.AiTaskKind>? AiSelectionCompleted;
@@ -159,6 +159,7 @@ public sealed partial class CanvasView
 
     public void CancelInteraction()
     {
+        artboardDrawing = false;
         ShowLibraryCopyCue(false);
         CloseLayoutGapEditor();
         dragUpdateQueued = false;
@@ -202,6 +203,7 @@ public sealed partial class CanvasView
         if (session != null)
         {
             if (spaceDown || drag == Drag.Pan) type = StandardCursorType.Hand;
+            else if (artboardDrawing || drag == Drag.Artboard) type = StandardCursorType.Cross;
             else if (FilterWorkspaceActive && filterPicker)
             { useEyedropperCursor = true; type = StandardCursorType.Cross; }
             else if (sceneModelDraft != null || geometryHarmonize != null || cameraPose != null || depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
@@ -212,6 +214,7 @@ public sealed partial class CanvasView
             else if (session.ColorRange != null) type = StandardCursorType.Cross; // Every click picks a color while the panel is open.
             else if (session.Tool == Tool.Eyedropper || session.Tool == Tool.Brush && (drag == Drag.Eyedropper || drag == Drag.None && altHover))
             { useEyedropperCursor = true; type = StandardCursorType.Cross; }
+            else if (session.ActiveArtboard != null && IsBrushTool && brushOutsideArtboard) type = StandardCursorType.No;
             else type = session.Tool switch
             {
                 Tool.Hand => StandardCursorType.Hand,
@@ -314,6 +317,27 @@ public sealed partial class CanvasView
         // A press on a ruler drags a new guide out of it; with the Move tool a press on a guide moves it.
         if (BeginGuideDrag(point.Position)) { InvalidateCanvas(); return; }
         if (OverRuler(point.Position)) return;
+        if (artboardDrawing)
+        {
+            drag = Drag.Artboard;
+            artboardDrawing = false;
+            e.Handled = true;
+            InvalidateCanvas();
+            return;
+        }
+        if (session.ActiveArtboard != null && PickArtboard(point.Position, session.Tool == Tool.Move, out var title) is { } board)
+        {
+            session.SelectArtboard(board.Id);
+            if (title)
+            {
+                session.ClearLayerSelection();
+                e.Pointer.Capture(null);
+                e.Handled = true;
+                return;
+            }
+            pressDocument = currentDocument = ToDocument(point.Position);
+            snapFrom = snapTo = pressDocument;
+        }
 
         // Ctrl-drag moves the current layers whatever tool is chosen, as Photoshop's temporary Move tool does. Two
         // Ctrl presses already mean something and keep it: the Marquee's Ctrl-drag inside a selection moves its
@@ -538,6 +562,7 @@ public sealed partial class CanvasView
         brushCursorPointer = e.Pointer.Type;
         if (session == null) return;
         currentDocument = ToDocument(position);
+        if (drag == Drag.Artboard) { InvalidateCanvas(); e.Handled = true; return; }
         if (FilterWorkspaceActive && drag != Drag.Pan)
         {
             FilterPointerAlt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
@@ -630,7 +655,18 @@ public sealed partial class CanvasView
         dragModifiers = e.KeyModifiers;
         // Pixel damage from ContinueStroke already invalidates the canvas. When a
         // sample only moves the cursor, keep the document frame that is on screen.
-        if (IsBrushTool && drag is Drag.None or Drag.Stroke) InvalidateBrushCursor();
+        if (IsBrushTool && drag is Drag.None or Drag.Stroke)
+        {
+            if (session.ActiveArtboard != null)
+            {
+                var radius = session.Brush.CursorRadius(session.BrushPressure);
+                var sx = currentDocument.X - Math.Clamp(currentDocument.X, 0, session.Document.Width);
+                var sy = currentDocument.Y - Math.Clamp(currentDocument.Y, 0, session.Document.Height);
+                var outside = sx * sx + sy * sy > radius * radius;
+                if (outside != brushOutsideArtboard) { brushOutsideArtboard = outside; UpdateCursor(); }
+            }
+            InvalidateBrushCursor();
+        }
         // Idle cursor changes are handled by the cursor itself. The canvas only
         // needs a new overlay while a gesture or a polygonal outline is changing.
         else if (drag is not (Drag.None or Drag.Pan) || drag == Drag.None && polygon.Count > 0)
@@ -741,6 +777,7 @@ public sealed partial class CanvasView
 
         switch (finished)
         {
+            case Drag.Artboard: FinishArtboardDraw(ToDocument(releasePosition)); break;
             case Drag.LayoutGap or Drag.LayoutReorder:
                 EndLayoutGesture(keep: !copyToLibrary);
                 if (copyToLibrary) LibraryCopyRequested?.Invoke(session);
@@ -1234,6 +1271,8 @@ public sealed partial class CanvasView
     private Layer? MoveLayerAt(SKPoint point, bool pickChild)
     {
         if (session == null) return null;
+        if (session.ActiveArtboard != null && !(point.X >= 0 && point.Y >= 0 &&
+            point.X < session.Document.Width && point.Y < session.Document.Height)) return null;
         var scope = pickChild ? null : MoveGroupScope;
         if (scope != null && !EditorSession.LayoutBounds(scope).Contains(point)) scope = null;
         if (scope == null) return PickLayer(session.Document.Layers, point, (float)zoom, pickChild, [], 0);
@@ -1418,10 +1457,13 @@ public sealed partial class CanvasView
         handle = TransformHandle.Move;
         distortCorner = -1;
         distortEdge = false;
-        var frame = CurrentFrame();
-        var hit = MoveLayerAt(pressDocument, pickChild: false);
-        if (hit != null && !session.Document.SelectedLayerIds.Contains(hit.Id) && (frame == null || HitFrame(frame, pressScreen, allowRotate: false) == TransformHandle.None))
-            session.SelectLayer(hit.Id, extend: false);
+        var hit = MoveLayerAt(pressDocument, pickChild: true);
+        if (hit != null)
+        {
+            if (session.Document.SelectedLayerIds.Count != 1 || session.Document.ActiveLayerId != hit.Id)
+                session.SelectLayer(hit.Id);
+            EnterSelectedLayerGroup(hit.Id);
+        }
         if (session.BeginTransform("Move", duplicate: dragModifiers.HasFlag(KeyModifiers.Alt)) == null)
         {
             Problem?.Invoke("Select a layer with pixels to move.");
@@ -1449,12 +1491,13 @@ public sealed partial class CanvasView
         {
             bool extend = dragModifiers.HasFlag(KeyModifiers.Shift);
             var hit = MoveTarget(pressDocument, handle, control, extend);
-            if (hit == null && (outsideCanvas || AutoSelect || control || clicks >= 2))
+            var pick = AutoSelect || control || clicks >= 2 || MoveGroupScope != null;
+            if (hit == null && (outsideCanvas || pick))
             {
                 session.ClearLayerSelection();
                 return;
             }
-            if (hit != null && (AutoSelect || control || clicks >= 2))
+            if (hit != null && pick)
             {
                 var previous = SelectingMoveTarget;
                 SelectingMoveTarget = session.Tool == Tool.Move && clicks == 1 && !control && !extend && !dragModifiers.HasFlag(KeyModifiers.Alt);
@@ -1624,6 +1667,7 @@ public sealed partial class CanvasView
                 if (!spaceDown) { spaceDown = true; UpdateCursor(); }
                 return true;
             case Key.Escape:
+                if (artboardDrawing) { artboardDrawing = false; return true; }
                 if (drag != Drag.None || polygon.Count > 0) { CancelInteraction(); return true; }
                 if (cropRect != null) { CancelCrop(); return true; }
                 if (session.Tool == Tool.Move && MoveGroupScope is { } scope)

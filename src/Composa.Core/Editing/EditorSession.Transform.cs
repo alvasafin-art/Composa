@@ -849,7 +849,7 @@ public sealed partial class EditorSession
                 }
             }
             if (changed && !IsEditingMask && !IsEditingChannel)
-                ReflowAfterTransform(Transform.Layers, pendingBefore);
+                ReflowAfterTransform(Transform.Layers, PendingCanvas);
         }
         Transform.ReleaseMoveBackdrop();
         Transform = null;

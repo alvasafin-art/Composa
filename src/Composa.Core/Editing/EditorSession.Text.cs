@@ -76,7 +76,7 @@ public sealed partial class EditorSession
                 : layer.Transform with { X = transform.X, Y = transform.Y, Distort = transform.Distort };
         }
         if (mask is { } placement && layer.MaskMatrix != placement) layer.PlaceMask(placement);
-        if (pendingBefore != null && !ReferenceEquals(old, pendingBefore.Find(layer.Id)?.Pixels)) { Pixels.Invalidate(old); old.Dispose(); }
+        if (pendingBefore != null && !ReferenceEquals(old, PendingCanvas?.Find(layer.Id)?.Pixels)) { Pixels.Invalidate(old); old.Dispose(); }
         Invalidate(Geometry.Union(before, AffectedArea(layer)));
     }
 

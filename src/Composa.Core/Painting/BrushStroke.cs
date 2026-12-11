@@ -122,6 +122,14 @@ public sealed unsafe partial class BrushStroke : IDisposable
         }
     } = SKMatrix.Identity;
     public bool LockTransparency { get; init; }
+    internal SKRectI? DocumentClip { get; init; }
+    private bool HasMappedClip => DocumentClip.HasValue && !selectionTranslationOnly;
+
+    private bool InsideMappedClip(int x, int y)
+    {
+        var point = ToDocument.MapPoint(x + .5f, y + .5f);
+        return DocumentClip!.Value.Contains((int)MathF.Floor(point.X), (int)MathF.Floor(point.Y));
+    }
 
     /// <summary>Clone source pixels (same format as the target) and the offset from target to source coordinates.</summary>
     public SKBitmap? CloneSource { get; init; }
@@ -291,9 +299,12 @@ public sealed unsafe partial class BrushStroke : IDisposable
     {
         var x = radius * (ellipse?.ExtentX ?? 1);
         var y = radius * (ellipse?.ExtentY ?? 1);
-        return Geometry.Intersect(new SKRectI(
+        var bounds = Geometry.Intersect(new SKRectI(
             (int)MathF.Floor(center.X - x - 1), (int)MathF.Floor(center.Y - y - 1),
             (int)MathF.Ceiling(center.X + x + 1), (int)MathF.Ceiling(center.Y + y + 1)), new SKRectI(0, 0, width, height));
+        if (DocumentClip is not { } clip || !selectionTranslationOnly) return bounds;
+        clip.Offset(-(int)MathF.Floor(ToDocument.TransX + .5f), -(int)MathF.Floor(ToDocument.TransY + .5f));
+        return Geometry.Intersect(bounds, clip);
     }
 
     private float DabFlow() => (float)Math.Clamp(settings.Flow, 0, 1) * (settings.PressureFlow ? dabPressure : 1);
@@ -332,7 +343,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
             });
             return any != 0 ? rect : SKRectI.Empty;
         }
-        if (ellipse == null && GpuAcceleration.EditorEnabled && !useCpuCoverage
+        if (ellipse == null && !HasMappedClip && GpuAcceleration.EditorEnabled && !useCpuCoverage
             && (painting || mode is BrushMode.Clone or BrushMode.Healing))
         {
             GpuBrushPixels? gpuPixels = !deferColor && painting && selectionPixels == null && !LockTransparency
@@ -393,7 +404,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
                 if (tip == null && closest * closest + dy * dy >= outer * outer) continue;
 
                 var row = coverage.WritableRowSegment(left, y, end - left);
-                if (hardInterior > 0)
+                if (hardInterior > 0 && !HasMappedClip)
                 {
                     var farthest = Math.Max(MathF.Abs(left + .5f - center.X), MathF.Abs(end - .5f - center.X));
                     if (farthest * farthest + dy * dy <= hardInterior)
@@ -403,13 +414,13 @@ public sealed unsafe partial class BrushStroke : IDisposable
                     }
                 }
                 var offset = 0;
-                if (vectorize && row.Length >= 16)
+                if (vectorize && !HasMappedClip && row.Length >= 16)
                     changed |= AccumulateVectors(row, left, center.X, dy, radius, flow, saturated, out offset);
 
                 for (; offset < row.Length; offset++)
                 {
                     var old = row[offset];
-                    if (old >= saturated) continue;
+                    if (old >= saturated || HasMappedClip && !InsideMappedClip(left + offset, y)) continue;
                     var dx = left + offset + .5f - center.X;
                     var amount = tip is { } shaped ? OvalCoverage(shaped, dx, dy, radius) : CoverageAt(dx, dy, radius);
                     if (amount <= 0) continue;
@@ -535,6 +546,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
 
     private float SelectionAt(int x, int y)
     {
+        if (HasMappedClip && !InsideMappedClip(x, y)) return 0;
         if (selectionPixels == null) return 1;
         if (selectionTranslationOnly)
         {

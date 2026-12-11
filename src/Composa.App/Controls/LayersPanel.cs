@@ -30,6 +30,8 @@ public sealed partial class LayersPanel : UserControl
 
     private readonly Border dropLine = new() { Height = 2, Background = Palette.Accent, IsVisible = false, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
     private readonly Dictionary<Guid, Border> rowFor = [];
+    private readonly ComboBox artboardPicker = new() { IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private bool updatingArtboards;
     private bool updating;
     private bool opacityDragging;
     private double opacityStart;
@@ -199,9 +201,18 @@ public sealed partial class LayersPanel : UserControl
         var scroll = new ScrollViewer { Content = list, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         scroll.PointerPressed += (_, e) => { if (e.Source == scroll || e.Source == list) Focus(); };
 
-        var layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
-        Grid.SetRow(scroll, 1); layerBody.Children.Add(scroll);
-        Grid.SetRow(footer, 2); layerBody.Children.Add(footer);
+        artboardPicker.Margin = new Thickness(8, 0, 8, 4);
+        artboardPicker.SelectionChanged += (_, _) =>
+        {
+            if (updatingArtboards || session == null || artboardPicker.SelectedIndex < 0) return;
+            var board = session.Artboards[artboardPicker.SelectedIndex];
+            session.SelectArtboard(board.Id);
+            session.ClearLayerSelection();
+        };
+        var layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
+        Grid.SetRow(artboardPicker, 1); layerBody.Children.Add(artboardPicker);
+        Grid.SetRow(scroll, 2); layerBody.Children.Add(scroll);
+        Grid.SetRow(footer, 3); layerBody.Children.Add(footer);
         Content = layerBody;
     }
 
@@ -211,7 +222,11 @@ public sealed partial class LayersPanel : UserControl
         set
         {
             if (ReferenceEquals(session, value)) return;
-            if (session != null) session.LayersChanged -= ModelChanged;
+            if (session != null)
+            {
+                session.LayersChanged -= ModelChanged;
+                session.ArtboardsChanged -= RefreshArtboards;
+            }
             ClearDropHighlight();
             ClearEffectDrop();
             pressed = null; dragPress = null; dragging = false; effectDrag = null; dropTarget = null; eyeSwipe = null;
@@ -222,10 +237,30 @@ public sealed partial class LayersPanel : UserControl
             warpThumbnailRequests.Clear(); warpThumbnails.Clear();
             session = value;
             observedActiveLayer = session?.Document.ActiveLayerId;
-            if (session != null) session.LayersChanged += ModelChanged;
+            if (session != null)
+            {
+                session.LayersChanged += ModelChanged;
+                session.ArtboardsChanged += RefreshArtboards;
+            }
+            RefreshArtboards(default);
             Rebuild();
             RevealActiveLayer();
         }
+    }
+
+    private void RefreshArtboards(SKPointI _)
+    {
+        var active = session?.ActiveArtboard;
+        artboardPicker.IsVisible = active != null;
+        if (active == null && artboardPicker.ItemsSource == null) return;
+        updatingArtboards = true;
+        try
+        {
+            var boards = session?.Artboards ?? [];
+            artboardPicker.ItemsSource = active == null ? null : boards.Select(board => board.Name).ToArray();
+            artboardPicker.SelectedIndex = active == null ? -1 : boards.ToList().FindIndex(board => board.Id == active.Id);
+        }
+        finally { updatingArtboards = false; }
     }
 
     /// <summary>The trash button and Delete: a highlighted effect goes first, then the targeted mask, then the layers.</summary>

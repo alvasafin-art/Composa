@@ -47,7 +47,7 @@ public sealed class Recovery
             if (!session.IsModified || session.IsInteracting) continue;
             if (!saved.TryGetValue(session, out var state)) saved[session] = state = new Copy(Guid.NewGuid());
             if (state.Revision == session.Revision) continue;
-            work.Add((state, session.Revision, session.Document.Clone(), Path.Combine(directory, state.Id + ProjectFile.Extension),
+            work.Add((state, session.Revision, session.CaptureProject(), Path.Combine(directory, state.Id + ProjectFile.Extension),
                 new Info(session.Title, session.FilePath, DateTime.Now, Environment.ProcessId)));
         }
         if (work.Count == 0) return Task.CompletedTask;

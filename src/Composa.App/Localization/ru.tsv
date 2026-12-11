@@ -3247,3 +3247,28 @@ Downloading result…	Скачивание результата…
 Waiting for image provider…	Ожидание результата…
 {0:0.0} / {1:0.0} MB	{0:0.0} / {1:0.0} МБ
 {0:0.0} MB	{0:0.0} МБ
+Artboard	Монтажная область
+Artboards	Монтажные области
+Artboard {0}	Монтажная область {0}
+Artboard Name	Название монтажной области
+Artboard Background (#RRGGBB)	Фон области (#RRGGBB)
+Artboard Properties	Свойства монтажной области
+Active Artboard	Активная область
+Convert to Artboard	Преобразовать холст в монтажную область
+Draw Artboard	Нарисовать монтажную область
+Drag on the canvas to create an artboard.	Протяните указатель по холсту, чтобы создать монтажную область.
+Duplicate Artboard	Дублировать монтажную область
+Delete Artboard	Удалить монтажную область
+Delete “{0}” and all its layers?	Удалить «{0}» и все её слои?
+Move Layers to Artboard	Переместить слои в монтажную область
+Fit Active Artboard	Показать активную область
+Fit All Artboards	Показать все области
+Export Artboards	Экспорт монтажных областей
+Exporting artboards…	Экспорт монтажных областей…
+Exported {0} artboards.	Экспортировано областей: {0}.
+Enter a background color in #RRGGBB format.	Введите цвет фона в формате #RRGGBB.
+Enter an artboard name between 1 and 200 characters.	Введите название области длиной от 1 до 200 символов.
+The project has too many artboards.	Слишком много монтажных областей в проекте.
+The artboard position is outside the supported range.	Положение области выходит за допустимые пределы.
+Export artboards to images or save the project as .cmps.	Экспортируйте области в изображения или сохраните проект в .cmps.
+Set both artboards to the same color profile, mode and precision before moving layers.	Перед переносом слоёв задайте для обеих областей одинаковый профиль, цветовой режим и глубину цвета.

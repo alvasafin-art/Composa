@@ -87,8 +87,9 @@ public sealed partial class MainWindow
             Line(),
             Item("Save", () => _ = Save(session!, false), Key.S, ctrl),
             Item("Save As…", () => _ = Save(session!, true), Key.S, ctrl | shift),
-            Item("Save as PSD…", () => _ = Save(session!, true, photoshop: true)),
+            Item("Save as PSD…", () => _ = Save(session!, true, photoshop: true), enabled: () => session?.ActiveArtboard == null),
             Line(),
+            Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.ActiveArtboard != null),
             Item("Export PNG…", () => _ = Export(ExportFormat.Png), Key.E, ctrl | shift),
             Item("Export JPEG…", () => _ = Export(ExportFormat.Jpeg), Key.S, ctrl | shift | alt),
             Item("Export WebP…", () => _ = Export(ExportFormat.Webp)),
@@ -166,6 +167,15 @@ public sealed partial class MainWindow
             Item("Invert", () => session!.Adjust(new InvertAdjustment()), Key.I, ctrl, () => session!.CanEditPixels, unavailableReason: "Select an unlocked pixel layer or mask."),
             Item("Auto Levels", AutoLevels, Key.L, ctrl | shift, () => session!.CanEditPixels, unavailableReason: "Select an unlocked pixel layer or mask."),
             Line(),
+            Sub("Artboards",
+                Item("Convert to Artboard", () => session!.ConvertToArtboards(session.Title[..Math.Min(session.Title.Length, 200)]),
+                    enabled: () => session != null && session.ActiveArtboard == null && !embeddedTabs.ContainsKey(session)),
+                Item("Draw Artboard", () => { canvas.ArmArtboardDrawing(); ShowNote("Drag on the canvas to create an artboard."); },
+                    enabled: () => session != null && !embeddedTabs.ContainsKey(session)),
+                Item("Artboard Properties…", () => _ = EditArtboard(), enabled: () => session?.ActiveArtboard != null),
+                Item("Duplicate Artboard", DuplicateArtboard, enabled: () => session?.ActiveArtboard != null),
+                Item("Delete Artboard…", () => _ = DeleteArtboard(), enabled: () => session?.Artboards.Count > 1),
+                Item("Move Layers to Artboard…", () => _ = MoveLayersToArtboard(), enabled: () => session?.Artboards.Count > 1 && session?.ActiveLayer != null)),
             Item("Canvas Size…", () => _ = CanvasSize(), Key.C, ctrl | alt),
             Item("Upscale image…", () => _ = UpscaleLocal(null)),
             Item("Image Size…", () => _ = ImageSize(), Key.I, ctrl | alt),
@@ -313,6 +323,8 @@ public sealed partial class MainWindow
             canvasOnlyItem,
             Line(),
             Item("Fit Canvas", canvas.Fit, Key.D0, ctrl, viewOnly: true),
+            Item("Fit Active Artboard", canvas.Fit, enabled: () => session?.ActiveArtboard != null, viewOnly: true),
+            Item("Fit All Artboards", canvas.FitAllArtboards, enabled: () => session?.ActiveArtboard != null, viewOnly: true),
             Item("Actual Pixels", () => canvas.ZoomTo(1), Key.D1, ctrl, viewOnly: true),
             Item("Zoom In", canvas.ZoomIn, Key.OemPlus, ctrl, viewOnly: true),
             Item("Zoom Out", canvas.ZoomOut, Key.OemMinus, ctrl, viewOnly: true),
@@ -1087,6 +1099,8 @@ public sealed partial class MainWindow
             catch (Exception updateError) { await Prompts.Alert(this, "Couldn't update smart object", updateError.Message); return false; }
         }
         var path = target.FilePath;
+        if (target.ActiveArtboard != null && path?.EndsWith(PsdExport.Extension, StringComparison.OrdinalIgnoreCase) == true)
+            saveAs = true;
         if (!saveAs && path != null && ChangedExternally(target, Path.GetFullPath(path)))
         {
             if (!await Prompts.Confirm(this, "File changed on disk", "Save your edits under a different name to keep both versions.", "Save a copy…")) return false;
@@ -1098,7 +1112,7 @@ public sealed partial class MainWindow
             {
                 Title = photoshop ? Locale.T("Save as PSD") : Locale.T("Save Document"), SuggestedFileName = target.Title + (photoshop ? PsdExport.Extension : ProjectFile.Extension),
                 DefaultExtension = (photoshop ? PsdExport.Extension : ProjectFile.Extension).TrimStart('.'),
-                FileTypeChoices = photoshop ? [PhotoshopType] : [ProjectType, PhotoshopType]
+                FileTypeChoices = target.ActiveArtboard != null ? [ProjectType] : photoshop ? [PhotoshopType] : [ProjectType, PhotoshopType]
             });
             path = file?.TryGetLocalPath();
             if (path == null) return false;
@@ -1187,7 +1201,10 @@ public sealed partial class MainWindow
         target.CommitChannelControlEdit();
         if (!CommitWarp(target)) return new InvalidOperationException("Couldn't apply Warp before saving.");
         target.FinishText();
-        var snapshot = target.Document.Clone();
+        var photoshop = extension.Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase);
+        if (photoshop && target.ActiveArtboard != null)
+            return new IOException("Export artboards to images or save the project as .cmps.");
+        var snapshot = target.CaptureProject();
         var state = target.History.CurrentId;
         // Also protect Save As targets that another program changes during the encode.
         var destination = new FileInfo(path);
@@ -1209,7 +1226,8 @@ public sealed partial class MainWindow
             target.MarkSaved(path, state);
             RecordFileVersion(target, path);
         }
-        if (Settings.Persist) _ = RecentPreviews.Remember(path, snapshot);
+        if (Settings.Persist) _ = RecentPreviews.Remember(path,
+            snapshot.Artboards.FirstOrDefault(board => board.Id == snapshot.ActiveArtboardId)?.Contents ?? snapshot);
         if (!target.IsModified) recovery?.Forget(target);
         settings.AddRecent(Path.GetFullPath(path));
         _ = RefreshRecentPaths();
