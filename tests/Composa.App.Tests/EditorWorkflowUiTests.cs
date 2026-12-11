@@ -367,7 +367,7 @@ public sealed class EditorWorkflowUiTests
             Save(w,"workflow-ai-models" + suffix);
             Assert.InRange(Math.Abs(popup.Child!.TranslatePoint(default,w)!.Value.X - picker.TranslatePoint(default,w)!.Value.X), 0, 1);
             picker.IsDropDownOpen = false;
-            var operation = Find<Button>(section.Content,"AiDockOperation");
+            var operation = Find<Button>(Assert.IsType<DockGroup>(section.Frame),"AiDockOperation");
             var operations = Assert.IsType<MenuFlyout>(operation.Flyout);
             operations.ShowAt(operation); Pump();
             Assert.Contains(operations.Items.OfType<MenuItem>(),item => !item.IsEnabled);

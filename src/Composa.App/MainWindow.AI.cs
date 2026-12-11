@@ -38,7 +38,6 @@ public sealed partial class MainWindow
     private readonly HashSet<AiTaskKind> automaticModelDrafts = [];
     private Button aiEnhance = null!, aiAdvanced = null!;
     private ToggleButton aiPixelAlignment = null!;
-    private readonly TextBlock aiFloatingOperation = new() { Name = "AiFloatingOperation", FontWeight = FontWeight.SemiBold };
     private ImageGenerationRoute PanelRoute(AiTaskKind task) =>
         modelDrafts.GetValueOrDefault(ImageOperationModels.ModelTask(task))?.Route ?? settings.ImageRouteFor(task);
     private DirectImageGenerator? DirectImageFor(AiTaskKind task)
@@ -80,12 +79,12 @@ public sealed partial class MainWindow
     private readonly Canvas aiFloatingLayer = new();
     private readonly Border aiFloatingHost = new()
     {
-        IsVisible = false, Width = 520, Padding = new Thickness(AiGenerationControls.EditorSpacing), CornerRadius = new CornerRadius(5),
+        IsVisible = false, Width = 520, Padding = new Thickness(AiGenerationControls.EditorSpacing), CornerRadius = new CornerRadius(14),
         Background = Palette.Panel, BorderBrush = Palette.Edge,
         BoxShadow = BoxShadows.Parse("0 3 12 0 #44000000"),
         BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
     };
-    private readonly AiPromptField aiFloatingPrompt = AiGenerationControls.PromptField("Describe the edit…");
+    private readonly AiPromptField aiFloatingPrompt = AiGenerationControls.PromptField("Describe the edit…", inlinePanel: true);
     private readonly StackPanel aiReferenceHost = new() { Spacing = 5 };
     private Button aiWorkflowLink = null!;
     private readonly Dictionary<EditorSession, List<AiReferenceItem>> documentAiReferences = [];
@@ -101,8 +100,10 @@ public sealed partial class MainWindow
     {
         if (!settings.CanvasOnly && source != null)
         {
-            var visible = DockEditorVisible ? dockAiEditor : aiFloatingHost.IsVisible ? aiFloatingHost : null;
-            if (visible != null && source.GetSelfAndVisualAncestors().Contains(visible)) return visible;
+            var docked = DockEditorVisible;
+            var visible = docked ? dockAiEditor : aiFloatingHost.IsVisible ? aiFloatingHost : null;
+            if (visible != null && source.GetSelfAndVisualAncestors().Any(control => control == visible || docked && control == dockOperation))
+                return visible;
         }
         return null;
     }
@@ -120,7 +121,7 @@ public sealed partial class MainWindow
     private AiInlineRun? aiInlineRun;
     private Button aiConnectModels = null!;
     private readonly Dictionary<AiTaskKind, ImageModelChoice[]> panelModelChoices = [];
-    private WrapPanel? aiFloatingTools;
+    private Grid? aiFloatingHeader;
     private Button? aiFloatingCollapse, aiHeaderReference;
     private AiTaskKind aiDialogReferenceTask;
     private string? aiLastError;
@@ -271,7 +272,7 @@ public sealed partial class MainWindow
                     button.Content = new Image { Source = variantPreviews.GetValue(pixels, p => Ui.ToAvaloniaBitmap(p, 54, DisplayProfile)),
                         Width = 30, Height = 22, Stretch = Stretch.Uniform };
                 Locale.Tip(button, $"Variant {i + 1}");
-                Avalonia.Automation.AutomationProperties.SetName(button, $"Variant {i + 1}");
+                Avalonia.Automation.AutomationProperties.SetName(button, Locale.Message($"Variant {i + 1}"));
                 button.Padding = new Thickness(2);
                 button.MinWidth = 28; button.IsEnabled = aiTasks.Operation?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
                 aiVariantStrip.Children.Add(button);
@@ -315,9 +316,11 @@ public sealed partial class MainWindow
     private void AddProgress(AiOperationState operation, bool active)
     {
         var stage = operation.Error ?? operation.Stage ?? operation.Status.ToString();
-        var detail = operation is { Value: { } step, Maximum: > 0 } ? $" · {step}/{operation.Maximum}"
+        var detail = operation.TransferBytes is { } bytes
+            ? " · " + (operation.Value is { } percent ? $"{percent}%" : string.Format(Locale.T("{0:0.0} MB"), bytes / 1_000_000d))
+            : operation is { Value: { } step, Maximum: > 0 } ? $" · {step}/{operation.Maximum}"
             : operation.ElapsedSeconds is { } seconds ? $" · {TimeSpan.FromSeconds(seconds):m\\:ss}" : "";
-        var label = Ui.Label(stage + (active ? detail : ""), operation.Status == AiOperationStatus.Failed ? Brushes.Orange : Palette.Secondary);
+        var label = Ui.Label(Locale.Message(stage) + (active ? detail : ""), operation.Status == AiOperationStatus.Failed ? Brushes.Orange : Palette.Secondary);
         label.MaxWidth = 190;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         aiProgressHost.Children.Add(label);
@@ -325,7 +328,8 @@ public sealed partial class MainWindow
         {
             aiProgressHost.Children.Add(new ProgressBar
             {
-                Width = 110, Height = 6, IsIndeterminate = operation.IsIndeterminate,
+                Width = 110, IsIndeterminate = operation.IsIndeterminate,
+                IsVisible = operation.TransferBytes == null || operation.Maximum > 0,
                 Minimum = 0, Maximum = operation.Maximum ?? 1, Value = operation.Value ?? 0
             });
             var cancel = Ui.TextButton("Cancel", aiTasks.Cancel);
@@ -394,23 +398,25 @@ public sealed partial class MainWindow
 
     private Control BuildAiFloatingMenu()
     {
-        var grip = AiGenerationControls.DragHandle();
-        grip.PointerPressed += (_, e) =>
+        aiFloatingHost.PointerPressed += (_, e) =>
         {
-            if (!e.GetCurrentPoint(aiFloatingLayer).Properties.IsLeftButtonPressed) return;
+            var point = e.GetCurrentPoint(aiFloatingHost);
+            var inner = new Rect(aiFloatingHost.Bounds.Size).Deflate(aiFloatingHost.Padding);
+            if (!point.Properties.IsLeftButtonPressed || inner.Contains(point.Position)) return;
             aiFloatingDragStart = e.GetPosition(aiFloatingLayer);
             aiFloatingDragPosition = new Point(Avalonia.Controls.Canvas.GetLeft(aiFloatingHost), Avalonia.Controls.Canvas.GetTop(aiFloatingHost));
-            e.Pointer.Capture(grip); e.Handled = true;
+            e.Pointer.Capture(aiFloatingHost);
+            e.Handled = true;
         };
-        grip.PointerMoved += (_, e) =>
+        aiFloatingHost.PointerMoved += (_, e) =>
         {
             if (aiFloatingDragStart is not { } start) return;
             aiFloatingPinnedPosition = aiFloatingDragPosition + (e.GetPosition(aiFloatingLayer) - start);
             RefreshAiFloatingPosition(); e.Handled = true;
         };
-        grip.PointerReleased += (_, e) =>
+        aiFloatingHost.PointerReleased += (_, e) =>
         { if (aiFloatingDragStart == null) return; aiFloatingDragStart = null; e.Pointer.Capture(null); e.Handled = true; };
-        grip.PointerCaptureLost += (_, _) => aiFloatingDragStart = null;
+        aiFloatingHost.PointerCaptureLost += (_, _) => aiFloatingDragStart = null;
         aiHeaderReference = AiGenerationControls.IconAction(Icons.Image, "AiAddReference",
             "Add reference image · paste with Ctrl+V or drag files and layers here", () => _ = PickAiReferences());
         aiEnhance = AiDialogs.EnhanceButton(aiFloatingPrompt, settings, aiTasks, () => EditorTask, () => PanelEngine(EditorTask),
@@ -450,7 +456,6 @@ public sealed partial class MainWindow
             ToggleCollapsed();
             e.Handled = true;
         };
-        grip.DoubleTapped += (_, e) => { ToggleCollapsed(); e.Handled = true; };
 
         void Launch(int count)
         {
@@ -477,6 +482,8 @@ public sealed partial class MainWindow
         aiEngineCombo.Resources["ComboBoxDropDownGlyphForegroundDisabled"] = Palette.Secondary;
         aiEngineCombo.TemplateApplied += (_, e) =>
         {
+            if (e.NameScope.Find<PathIcon>("DropDownGlyph") is { } arrow)
+                arrow.Margin += new Thickness(0, 0, 4, 0);
             if (e.NameScope.Find<Popup>("PART_Popup") is not { } popup) return;
             popup.Placement = PlacementMode.BottomEdgeAlignedLeft;
             popup.PlacementTarget = aiEngineCombo;
@@ -493,23 +500,23 @@ public sealed partial class MainWindow
         };
         Locale.Tip(aiEngineCombo, "Image model for this operation");
         RefreshAiReferenceUi();
-        aiFloatingTools = new WrapPanel { Orientation = Orientation.Horizontal };
-        aiPriceBadge = Ui.Row(4, Icons.Create(Icons.Coin, 13, Palette.Secondary), aiApiCost);
+        var coin = Icons.Create(Icons.Coin, 13, Palette.Secondary);
+        coin.VerticalAlignment = aiApiCost.VerticalAlignment = VerticalAlignment.Center;
+        aiPriceBadge = Ui.Row(4, coin, aiApiCost);
         aiApiCost.MaxWidth = 78;
         aiApiCost.TextTrimming = TextTrimming.CharacterEllipsis;
         aiPriceBadge.Name = "AiCreditEstimate";
         aiPriceBadge.Margin = new Thickness(3, 0);
         aiPriceBadge.VerticalAlignment = VerticalAlignment.Center;
         aiPriceBadge.IsVisible = false;
-        aiFloatingTools.Children.AddRange([aiEngineCombo, aiPriceBadge, aiHeaderReference, aiEnhance, aiPixelAlignment, aiAdvanced]);
-        var leading = new DockPanel();
-        DockPanel.SetDock(grip, Dock.Left);
-        leading.Children.Add(grip);
-        leading.Children.Add(aiFloatingTools);
+        aiFloatingHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        aiFloatingHeader.Children.Add(aiPriceBadge);
+        AddAt(aiFloatingHeader, Ui.Row(0, aiHeaderReference, aiEnhance, aiPixelAlignment, aiAdvanced), 1);
         aiFloatingActions = run;
-        var bar = new AiPromptToolbar(leading, Ui.Row(3, aiFloatingMore, close, run));
+        var bar = new AiPromptToolbar(Ui.Row(0, aiEngineCombo), Ui.Row(3, aiFloatingMore, close, run));
         aiFloatingPrompt.HorizontalAlignment = HorizontalAlignment.Stretch;
-        return Ui.Column(AiGenerationControls.EditorSpacing, aiFloatingOperation, aiFloatingPrompt, promptRegionList, bar, aiConnectModels, aiWorkflowLink, aiReferenceHost, aiFloatingVariants);
+        return Ui.Column(AiGenerationControls.EditorSpacing, aiFloatingHeader, aiFloatingPrompt, promptRegionList,
+            bar, aiConnectModels, aiWorkflowLink, aiReferenceHost, aiFloatingVariants);
     }
 
     private void RefreshEditorModels()
@@ -532,7 +539,7 @@ public sealed partial class MainWindow
         refreshingAiEngine = true;
         try
         {
-            AiGenerationControls.PresentImageModels(aiEngineCombo, choices, compactSelection: editorInDock);
+            AiGenerationControls.PresentImageModels(aiEngineCombo, choices, compactSelection: true);
             aiEngineCombo.SelectedItem = choice;
         }
         finally { refreshingAiEngine = false; }
@@ -637,7 +644,6 @@ public sealed partial class MainWindow
         }
         aiReferenceHost.IsVisible = expanded && acceptsReferences && aiReferences.Count > 0;
         aiFloatingPrompt.SetImages(acceptsReferences ? AiImageMentions(task, aiReferences.Count) : []);
-        aiFloatingOperation.IsVisible = visible && expanded;
         aiFloatingPrompt.IsVisible = expanded && EditorTask != AiTaskKind.GenerativeExpand;
         aiPixelAlignment.IsChecked = settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
@@ -646,7 +652,7 @@ public sealed partial class MainWindow
         if (aiConnectModels != null) aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
         if (aiEngineCombo != null) aiEngineCombo.IsVisible = expanded && hasModels;
 
-        if (aiFloatingTools != null) aiFloatingTools.IsVisible = !settings.AiFloatingCollapsed;
+        if (aiFloatingHeader != null) aiFloatingHeader.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingMore != null) aiFloatingMore.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingCollapse != null) aiFloatingCollapse.IsVisible = settings.AiFloatingCollapsed && !DockEditorVisible;
         if (!visible && !DockEditorVisible) return;
@@ -780,7 +786,7 @@ public sealed partial class MainWindow
 
     private void RefreshPanelReferences()
     {
-        BuildAiReferenceUi(aiReferenceHost, EditorTask, session, aiReferences);
+        BuildAiReferenceUi(aiReferenceHost, EditorTask, session, aiReferences, aiFloatingPrompt.CornerRadius);
     }
 
     private void RefreshAiReferenceUi()
@@ -813,10 +819,11 @@ public sealed partial class MainWindow
         RefreshAiReferenceUi();
     }
 
-    private void BuildAiReferenceUi(StackPanel host, AiTaskKind task, EditorSession? owner, IReadOnlyList<AiReferenceItem> references)
+    private void BuildAiReferenceUi(StackPanel host, AiTaskKind task, EditorSession? owner, IReadOnlyList<AiReferenceItem> references,
+        CornerRadius? cornerRadius = null)
     {
         host.Children.Clear();
-        Avalonia.Automation.AutomationProperties.SetName(host, $"Reference images ({references.Count}/{AiReferenceEditor.Capacity})");
+        Avalonia.Automation.AutomationProperties.SetName(host, Locale.Message($"Reference images ({references.Count}/{AiReferenceEditor.Capacity})"));
         var items = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
             ItemSpacing = AiGenerationControls.EditorSpacing, LineSpacing = AiGenerationControls.EditorSpacing,
             IsVisible = references.Count > 0 };
@@ -825,7 +832,7 @@ public sealed partial class MainWindow
         {
             var item = references[index];
             var mention = mentions[index];
-            const double side = ReferenceTileSize, radius = 6;
+            const double side = ReferenceTileSize;
             var preview = new Image { Source = item.Preview, Width = side, Height = side, Stretch = Stretch.UniformToFill };
             var remove = new Button
             {
@@ -836,7 +843,7 @@ public sealed partial class MainWindow
                 CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(0),
                 Background = new SolidColorBrush(Color.Parse("#D9222326")), Foreground = Brushes.White
             };
-            Avalonia.Automation.AutomationProperties.SetName(remove, "Remove reference: " + item.Name);
+            Avalonia.Automation.AutomationProperties.SetName(remove, Locale.Message("Remove reference: " + item.Name));
             remove.Click += (_, e) => { e.Handled = true; RemoveAiReference(owner, item); };
             remove.ZIndex = 1;
             Locale.Tip(remove, "Remove reference");
@@ -853,7 +860,7 @@ public sealed partial class MainWindow
             Avalonia.Automation.AutomationProperties.SetName(show, $"{mention.Label} · {item.Name}");
             show.Click += (_, _) => _ = ShowAiReferencePreview(item, TopLevel.GetTopLevel(host) as Window);
             Locale.Tip(show, $"{mention.Label} · {item.Name}");
-            var cell = new Border { Width = side, Height = side, CornerRadius = new CornerRadius(radius), ClipToBounds = true,
+            var cell = new Border { Width = side, Height = side, CornerRadius = cornerRadius ?? new CornerRadius(6), ClipToBounds = true,
                 Child = new Grid { Children = { show, remove } } };
             items.Children.Add(cell);
         }

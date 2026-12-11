@@ -16,8 +16,9 @@ internal sealed class DockGroup : UserControl
     private readonly Border body = new();
     private readonly Border standaloneActions = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Border tabbedActions = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly Border titleDetail = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel? strip;
+    private readonly Border standaloneHeading = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border tabbedHeading = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly ScrollViewer? stripScroll;
     private readonly Grid contextRow = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"),
         Margin = new Thickness(12, 0, 12, 0), MinHeight = 30 };
     private readonly TextBlock contextLabel = Ui.Label("", size: 13, weight: FontWeight.SemiBold);
@@ -54,7 +55,7 @@ internal sealed class DockGroup : UserControl
             Display(Active);
             return;
         }
-        strip = new StackPanel
+        var strip = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center
         };
@@ -83,12 +84,13 @@ internal sealed class DockGroup : UserControl
             dragHeader(tab, section.Title);
             section.Frame = this;
         }
-        var stripScroll = new ScrollViewer
+        stripScroll = new ScrollViewer
         {
             Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false
         };
         Header.Children.Add(stripScroll);
+        Header.Children.Add(standaloneHeading);
         Grid.SetColumn(standaloneActions, 1);
         Header.Children.Add(standaloneActions);
         var more = Ui.IconButton(Icons.MoreActions, "Panel Menu", () => { }, 14);
@@ -107,6 +109,7 @@ internal sealed class DockGroup : UserControl
         contextLabel.VerticalAlignment = VerticalAlignment.Center;
         contextLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         contextRow.Children.Add(contextLabel);
+        contextRow.Children.Add(tabbedHeading);
         Grid.SetColumn(tabbedActions, 1);
         contextRow.Children.Add(tabbedActions);
         var frame = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Background = Palette.Panel, Children = { Header } };
@@ -134,16 +137,6 @@ internal sealed class DockGroup : UserControl
             AutomationProperties.SetName(tab, Locale.T(caption));
             Locale.Tip(tab, caption);
         }
-        if (strip != null)
-        {
-            strip.Children.Remove(titleDetail);
-            titleDetail.Child = null;
-            if (!Collapsed && section.TitleDetail is { } detail)
-            {
-                titleDetail.Child = detail;
-                strip.Children.Insert(strip.Children.IndexOf(tabs[section]) + 1, titleDetail);
-            }
-        }
         UpdateHeading();
     }
 
@@ -160,7 +153,13 @@ internal sealed class DockGroup : UserControl
             title.TextTrimming = TextTrimming.CharacterEllipsis;
         }
         contextLabel.Text = caption;
-        contextRow.IsVisible = !standalone && !Collapsed && caption != null;
+        var customHeading = Collapsed ? null : Active.HeadingControl;
+        stripScroll!.IsVisible = !standalone || customHeading == null;
+        contextRow.IsVisible = !standalone && !Collapsed && (caption != null || customHeading != null);
+        contextLabel.IsVisible = customHeading == null;
+        standaloneHeading.Child = null;
+        tabbedHeading.Child = null;
+        (standalone ? standaloneHeading : tabbedHeading).Child = customHeading;
         standaloneActions.Child = null;
         tabbedActions.Child = null;
         menu.IsVisible = !Active.IsEditing;
@@ -175,7 +174,8 @@ internal sealed class DockGroup : UserControl
         body.Child = null;
         standaloneActions.Child = null;
         tabbedActions.Child = null;
-        titleDetail.Child = null;
+        standaloneHeading.Child = null;
+        tabbedHeading.Child = null;
     }
 
     private void Navigate(DockSection section, KeyEventArgs e)

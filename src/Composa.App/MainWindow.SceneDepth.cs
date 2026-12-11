@@ -931,7 +931,7 @@ public sealed partial class MainWindow
                 : workspace.Draft.Effect?.Coverage is { IsCurrent: false } ? "Refresh depth coverage" : "Analyze again");
             Avalonia.Automation.AutomationProperties.SetName(analysis, analysisTitle);
             Locale.Tip(analysis, analysisTitle);
-            SceneComparisonState(before, workspace.Before);
+            before.IsChecked = workspace.Before;
             status.IsVisible = !ready || progress.IsVisible || workspace.Status != null;
             status.Text = Locale.T(!draft.IsCurrent ? "The document changed. Reopen the depth edit."
                 : analyzing ? "Analyzing depth…"

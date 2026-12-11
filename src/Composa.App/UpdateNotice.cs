@@ -48,7 +48,7 @@ public sealed class UpdateNotice : Border
 
     public void Show(ReleaseVersion version, bool canInstall = false)
     {
-        message.Text = $"Composa {version} is available. You are running {AppInfo.Version}.";
+        message.Text = Locale.Message($"Composa {version} is available. You are running {AppInfo.Version}.");
         IsVisible = true;
         install.IsVisible = canInstall;
         SetAction("Download changes", true);

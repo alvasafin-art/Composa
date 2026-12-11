@@ -69,12 +69,12 @@ public static partial class AiDialogs
             Step("1. Install the node", "In ComfyUI/custom_nodes/ComfyUI-AVS-Prompt-Helper"),
             Step("2. Restart the server", "Install requirements.txt with ComfyUI’s Python."),
             Step("3. Retry the check", "Composa will send a short text request."));
+        var alert = Ui.Warning(title);
+        alert.HorizontalAlignment = HorizontalAlignment.Left;
         return new Border
         {
-            Name = "AvsPromptHelperWarning",
-            IsVisible = false, Background = Palette.SettingsWarning, BorderBrush = Palette.SettingsWarningLine,
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(13),
-            Child = Ui.Column(8, title,
+            Name = "AvsPromptHelperWarning", IsVisible = false,
+            Child = Ui.Column(8, alert,
                 ConnectionNote("ComfyUI is reachable. The node is missing on the server. Image generation and assigned workflows can still run. This affects prompt enhancement through this server."),
                 steps, link, linkStatus,
                 Ui.Row(8, Ui.TextButton("Retry check", retry), Ui.TextButton("Open instructions", () =>
@@ -84,12 +84,8 @@ public static partial class AiDialogs
                 })), instructions)
         };
 
-        static Control Step(string title, string body) => new Border
-        {
-            BorderBrush = Palette.SettingsWarningLine, BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(0, 7, 0, 0),
-            Child = Ui.Column(3, StudioSettingsLayout.Heading(title, 11), StudioSettingsLayout.Caption(body))
-        };
+        static Control Step(string title, string body) =>
+            Ui.Column(3, StudioSettingsLayout.Heading(title, 11), StudioSettingsLayout.Caption(body));
     }
 
     private sealed class CodexConnectionFields

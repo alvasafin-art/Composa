@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Composa.IO;
 using SkiaSharp;
 
 namespace Composa.Vision;
@@ -14,7 +15,7 @@ public static class MarigoldNormals
         LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend).Python != null && File.Exists(Path.Combine(Root(cache), "ready"));
 
     public static async Task InstallAsync(string cache, bool preferGpu, CancellationToken cancellation,
-        GeometryBackend? backend = null)
+        GeometryBackend? backend = null, IProgress<TransferProgress>? progress = null)
     {
         await Installer.WaitAsync(cancellation).ConfigureAwait(false);
         try
@@ -24,15 +25,15 @@ public static class MarigoldNormals
             if (runtime.Python == null)
             {
                 if (backend is { } selected)
-                    await LocalGeometryRuntime.InstallAsync(cache, selected, cancellation).ConfigureAwait(false);
+                    await LocalGeometryRuntime.InstallAsync(cache, selected, cancellation, progress).ConfigureAwait(false);
                 else
-                    await LocalGeometryRuntime.InstallAsync(cache, preferGpu && LocalGeometryRuntime.SupportsMarigoldGpu, cancellation)
+                    await LocalGeometryRuntime.InstallAsync(cache, preferGpu && LocalGeometryRuntime.SupportsMarigoldGpu, cancellation, progress)
                         .ConfigureAwait(false);
                 runtime = LocalGeometryRuntime.FindMarigold(cache, preferGpu, backend);
             }
             if (runtime.Python == null && preferGpu && backend == null)
             {
-                await LocalGeometryRuntime.InstallAsync(cache, false, cancellation).ConfigureAwait(false);
+                await LocalGeometryRuntime.InstallAsync(cache, false, cancellation, progress).ConfigureAwait(false);
                 runtime = LocalGeometryRuntime.FindMarigold(cache, false);
             }
             if (runtime.Python == null) throw new IOException("A compatible local PyTorch runtime is required for Marigold.");
@@ -41,11 +42,12 @@ public static class MarigoldNormals
             Directory.CreateDirectory(stage);
             try
             {
-                await LocalGeometryRuntime.Check(LocalGeometryRuntime.Launch(runtime.Python,
+                await LocalGeometryRuntime.InstallPackages(LocalGeometryRuntime.Launch(runtime.Python,
                     ["-m", "pip", "--isolated", "--disable-pip-version-check", "install", "--no-input", "--no-cache-dir",
                         "--only-binary=:all:", "--require-hashes", "--no-deps", "--index-url", "https://pypi.org/simple",
                         "--target", stage, "-r", Path.Combine(LocalGeometryRuntime.ScriptDirectory, "requirements-marigold.lock")]),
-                    cancellation).ConfigureAwait(false);
+                    cancellation, progress).ConfigureAwait(false);
+                progress?.Report(new("Checking the installed runtime…"));
                 await LocalGeometryRuntime.Check(LocalGeometryRuntime.Launch(runtime.Python,
                     [Bridge, stage, "--probe"]), cancellation).ConfigureAwait(false);
                 await File.WriteAllTextAsync(Path.Combine(stage, "ready"), Version, cancellation).ConfigureAwait(false);

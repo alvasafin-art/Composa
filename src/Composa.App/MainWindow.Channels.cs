@@ -10,7 +10,7 @@ public sealed partial class MainWindow
         var target = session; if (target == null || canvas.IsDragging) return;
         if (fromSelection && target.Selection == null) { ShowProblem("Make a selection before saving it as a channel."); return; }
         var number = 1; while (target.Document.AlphaChannels.ContainsKey("Alpha " + number)) number++;
-        var name = new TextBox { Text = "Alpha " + number, Width = 280, MaxLength = 200 };
+        var name = new TextBox { Text = Locale.Message("Alpha " + number), Width = 280, MaxLength = 200 };
         var selection = new Controls.EditorSwitch { Content = Locale.T("Use current selection"), IsChecked = fromSelection, IsEnabled = target.Selection != null };
         var white = new Controls.EditorSwitch { Content = Locale.T("Start with white (reveal all)"), IsEnabled = !fromSelection };
         selection.IsCheckedChanged += (_, _) => white.IsEnabled = selection.IsChecked != true;
@@ -37,7 +37,7 @@ public sealed partial class MainWindow
     private async Task SaveSelectionChannel()
     {
         var target = session!;
-        var name = new TextBox { Text = "Selection " + (target.Document.AlphaChannels.Count + 1), Width = 280, MaxLength = 200 };
+        var name = new TextBox { Text = Locale.Message("Selection " + (target.Document.AlphaChannels.Count + 1)), Width = 280, MaxLength = 200 };
         var dialog = new DialogWindow("Save Selection", Ui.Row(10, Ui.Label(Locale.T("Name")), name));
         if (await dialog.Ask(this)) target.SaveSelection(name.Text ?? "");
     }

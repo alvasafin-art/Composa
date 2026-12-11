@@ -23,11 +23,16 @@ internal sealed partial class ResourceLibraryPanel : UserControl
     private readonly TextBox search = new()
     {
         Name = "SearchLibrary", PlaceholderText = Locale.T("Find resources"), Height = 28,
-        MinHeight = 28, MinWidth = 0, FontSize = 12, Padding = new Thickness(8, 0),
+        MinHeight = 28, MinWidth = 0, FontSize = 12, Padding = Palette.CompactCapsulePadding,
         VerticalContentAlignment = VerticalAlignment.Center
     };
     private readonly ItemsControl cards = new() { Name = "LibraryCards" };
     private readonly TextBlock empty = Ui.Label("", Palette.Secondary, 12);
+    private readonly TextBlock warningText = new()
+    {
+        Foreground = Palette.SettingsWarningText, FontSize = 12, TextWrapping = TextWrapping.Wrap
+    };
+    private readonly Border warningBadge;
     private readonly SemaphoreSlim thumbnails = new(2);
     private readonly Dictionary<Guid, Button> realized = [];
     private LibraryEntry[] entries = [];
@@ -92,7 +97,12 @@ internal sealed partial class ResourceLibraryPanel : UserControl
         empty.Margin = new Thickness(10, 2, 10, 0);
         empty.VerticalAlignment = VerticalAlignment.Top;
         empty.TextWrapping = TextWrapping.Wrap;
-        var contents = new Panel { Children = { scroll, empty } };
+        warningBadge = Ui.Warning(warningText);
+        warningBadge.Margin = new Thickness(10, 2, 10, 0);
+        warningBadge.VerticalAlignment = VerticalAlignment.Top;
+        warningBadge.HorizontalAlignment = HorizontalAlignment.Left;
+        warningBadge.IsVisible = false;
+        var contents = new Panel { Children = { scroll, empty, warningBadge } };
 
         var folder = Ui.IconButton(Icons.Folder, "Open Library Folder", () => FolderRequested?.Invoke(), 15);
         folder.Name = "OpenLibraryFolder";
@@ -175,16 +185,14 @@ internal sealed partial class ResourceLibraryPanel : UserControl
             if (selectedIds.Count == 0 && selected is { } first) selectedIds.Add(first);
         }
         RefreshSelection();
-        empty.IsVisible = !saveDrop.IsVisible && filtered.Length == 0;
-        empty.Text = catalogError ?? Locale.T(!loaded ? "Loading resources…" :
+        var showEmpty = !saveDrop.IsVisible && filtered.Length == 0;
+        var unreadableStatus = unreadable > 0 ? Locale.Message($"{unreadable} library entries could not be read.") : null;
+        warningText.Text = catalogError ?? unreadableStatus;
+        warningBadge.IsVisible = showEmpty && !string.IsNullOrEmpty(warningText.Text);
+        empty.IsVisible = showEmpty && !warningBadge.IsVisible;
+        empty.Text = Locale.T(!loaded ? "Loading resources…" :
             entries.Length > 0 ? "No matching resources." : "No resources saved yet.");
-        if (unreadable > 0)
-        {
-            var warning = Locale.Message($"{unreadable} library entries could not be read.");
-            if (empty.IsVisible && catalogError == null) empty.Text = warning;
-            Locale.Tip(search, warning);
-        }
-        else Locale.Tip(search, null);
+        Locale.Tip(search, unreadableStatus);
     }
 
     private Button Tile(LibraryEntry entry)

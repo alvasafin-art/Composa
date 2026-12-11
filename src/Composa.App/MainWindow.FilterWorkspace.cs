@@ -146,7 +146,7 @@ public sealed partial class MainWindow
         {
             button.Height = PanelParameter.ControlHeight;
             button.MinHeight = 0;
-            button.Padding = new Thickness(12, 0);
+            button.Padding = Palette.CapsuleTextPadding;
         }
         apply.IsVisible = !cancelOnly;
         var buttons = Ui.Row(8, cancel, apply);

@@ -136,7 +136,8 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     }
 
     internal async Task<SKBitmap> GenerateAsync(string prompt, int width, int height, CancellationToken token,
-        string? draftKey = null, DirectImageFiles? files = null, Action<ImageApiRate>? onCharge = null, bool edit = false)
+        string? draftKey = null, DirectImageFiles? files = null, Action<ImageApiRate>? onCharge = null, bool edit = false,
+        IProgress<Composa.IO.TransferProgress>? progress = null)
     {
         if (string.IsNullOrWhiteSpace(prompt)) throw new InvalidOperationException("Enter a prompt to generate an image.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -149,13 +150,13 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
                     files?.Images, CodexLanguageModel, CodexReasoningEffort);
             if (Route == ImageGenerationRoute.RemoteCodex)
                 return await RemoteCodexImage.GenerateAsync(ComfyServer, RemoteLanguageModel, RemoteReasoningEffort,
-                    prompt, requestWidth, requestHeight, files, edit, timeout.Token);
+                    prompt, requestWidth, requestHeight, files, edit, timeout.Token, progress);
             if (Route != ImageGenerationRoute.DirectApi) throw new InvalidOperationException("Choose a direct image connection.");
             var api = DirectImageApi.Parse(ApiAddress);
             if (string.IsNullOrWhiteSpace(Model)) throw new InvalidOperationException("Choose the image model in AI Settings → Image generation.");
             var key = draftKey ?? ReadKey(api.CredentialEndpoint);
             if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
-            return await api.GenerateAsync(key, Model, prompt, requestWidth, requestHeight, files, timeout.Token, onCharge);
+            return await api.GenerateAsync(key, Model, prompt, requestWidth, requestHeight, files, timeout.Token, onCharge, progress);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {

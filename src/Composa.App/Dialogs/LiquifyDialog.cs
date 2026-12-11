@@ -58,13 +58,7 @@ internal sealed class LiquifyDialog : DialogWindow, IAsyncDisposable
         current = new(source.Width, source.Height); history = new(current);
         view = new(source.Width, source.Height) { Name = "LiquifyPreview", Focusable = true, MinHeight = 250, BrushSize = 150,
             ShowStrokeOverlay = false, Cursor = new Cursor(StandardCursorType.Cross) };
-        reset = Ui.IconButton(Icons.Packed("rotate-left"), "Restore all distortions", () => Change(current.RestoreAll()), 16);
-        reset.Name = "LiquifyReset";
-        reset.Width = reset.Height = PanelParameter.ControlHeight;
-        reset.MinWidth = reset.MinHeight = 0;
-        reset.Padding = default;
-        reset.HorizontalContentAlignment = HorizontalAlignment.Center;
-        reset.VerticalContentAlignment = VerticalAlignment.Center;
+        reset = PanelParameter.ResetButton("LiquifyReset", "Restore all distortions", () => Change(current.RestoreAll()));
         var original = PanelParameter.OriginalComparison("LiquifyOriginal");
         original.IsCheckedChanged += (_, _) => { showOriginal = original.IsChecked == true; RequestPreview(); };
         HeaderActions = Ui.Row(3, reset, original);

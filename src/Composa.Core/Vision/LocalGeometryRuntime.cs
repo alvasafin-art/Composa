@@ -141,11 +141,12 @@ public static class LocalGeometryRuntime
         SupportsBackend(backend) && backend != GeometryBackend.OnnxDirectMl
             ? InstalledExecutable(Root(cacheDirectory, DeviceKey(backend))) : null;
 
-    public static Task InstallAsync(string cacheDirectory, GeometryBackend backend, CancellationToken cancellation)
+    public static Task InstallAsync(string cacheDirectory, GeometryBackend backend, CancellationToken cancellation,
+        IProgress<Composa.IO.TransferProgress>? progress = null)
     {
         if (!SupportsBackend(backend) || backend == GeometryBackend.OnnxDirectMl)
             throw new IOException("The selected geometry backend is unavailable on this device.");
-        return InstallDevice(cacheDirectory, DeviceKey(backend), cancellation);
+        return InstallDevice(cacheDirectory, DeviceKey(backend), cancellation, progress);
     }
 
     public static bool IsInstalled(string cacheDirectory, bool gpu) => gpu
@@ -192,20 +193,22 @@ public static class LocalGeometryRuntime
     private static string? InstalledExecutable(string root) =>
         File.Exists(Path.Combine(root, "ready")) && File.Exists(Executable(root)) ? Executable(root) : null;
 
-    public static async Task InstallAsync(string cacheDirectory, bool gpu, CancellationToken cancellation)
+    public static async Task InstallAsync(string cacheDirectory, bool gpu, CancellationToken cancellation,
+        IProgress<Composa.IO.TransferProgress>? progress = null)
     {
         _ = Platform ?? throw new IOException("The local geometry runtime is unavailable on this platform.");
         if (gpu && !SupportsGpu) throw new IOException("The GPU runtime requires a compatible GPU and graphics driver.");
         var device = !gpu ? "cpu" : OperatingSystem.IsLinux() ? LinuxDevices.Value[0] : WindowsDevice;
-        try { await InstallDevice(cacheDirectory, device, cancellation).ConfigureAwait(false); }
+        try { await InstallDevice(cacheDirectory, device, cancellation, progress).ConfigureAwait(false); }
         catch (IOException error) when (OperatingSystem.IsWindows() && device is "xpu" or "rocm")
         {
             Trace.TraceWarning("Native {0} runtime unavailable: {1}. Trying DirectML.", device, error.Message);
-            await InstallDevice(cacheDirectory, "directml", cancellation).ConfigureAwait(false);
+            await InstallDevice(cacheDirectory, "directml", cancellation, progress).ConfigureAwait(false);
         }
     }
 
-    private static async Task InstallDevice(string cacheDirectory, string device, CancellationToken cancellation)
+    private static async Task InstallDevice(string cacheDirectory, string device, CancellationToken cancellation,
+        IProgress<Composa.IO.TransferProgress>? progress)
     {
         var platform = Platform!;
         await InstallLock.WaitAsync(cancellation).ConfigureAwait(false);
@@ -222,11 +225,15 @@ public static class LocalGeometryRuntime
             {
                 var archive = Path.Combine(stage, "python.tar.gz");
                 var url = $"https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-{PythonBuild}-{platform.Platform}-install_only_stripped.tar.gz";
+                progress?.Report(new("Downloading the Python runtime…"));
                 using (var response = await Download.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false))
                 {
                     response.EnsureSuccessStatusCode();
                     await using var file = File.Create(archive);
-                    await response.Content.CopyToAsync(file, cancellation).ConfigureAwait(false);
+                    await using var input = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
+                    await Composa.IO.TransferProgress.CopyAsync(input, file, "Downloading the Python runtime…",
+                        response.Content.Headers.ContentLength, progress, cancellation).ConfigureAwait(false);
+                    progress?.Report(new("Verifying and unpacking the runtime…"));
                     file.Position = 0;
                     var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(file, cancellation).ConfigureAwait(false));
                     if (hash != platform.PythonHash) throw new InvalidDataException("The local runtime archive failed verification.");
@@ -263,8 +270,9 @@ public static class LocalGeometryRuntime
                     "--index-url", "https://pypi.org/simple", "--no-input", "--no-cache-dir", "--only-binary=:all:",
                     "--require-hashes", "--no-deps" }.Concat(locks));
                 launch.Environment["TMP"] = launch.Environment["TEMP"] = launch.Environment["TMPDIR"] = stage;
-                await Check(launch, cancellation).ConfigureAwait(false);
+                await InstallPackages(launch, cancellation, progress).ConfigureAwait(false);
                 var executable = Executable(stage);
+                progress?.Report(new("Checking the installed runtime…"));
                 if (OperatingSystem.IsLinux() && device != "cpu")
                     await Check(Launch(executable, ["-m", "pip", "--isolated", "check"]), cancellation).ConfigureAwait(false);
                 await Check(Launch(executable, [Bridge, "--device", device, "probe"]), cancellation).ConfigureAwait(false);
@@ -314,11 +322,23 @@ public static class LocalGeometryRuntime
         return launch;
     }
 
-    internal static async Task Check(ProcessStartInfo launch, CancellationToken cancellation)
+    internal static Task InstallPackages(ProcessStartInfo launch, CancellationToken cancellation, IProgress<Composa.IO.TransferProgress>? progress)
+    {
+        progress?.Report(new("Downloading runtime dependencies…"));
+        if (progress != null)
+        {
+            launch.ArgumentList.Add("--progress-bar");
+            launch.ArgumentList.Add("raw");
+        }
+        return Check(launch, cancellation, progress);
+    }
+
+    internal static async Task Check(ProcessStartInfo launch, CancellationToken cancellation,
+        IProgress<Composa.IO.TransferProgress>? progress = null)
     {
         using var process = Process.Start(launch) ?? throw new IOException("The local geometry runtime could not start.");
         var errors = process.StandardError.ReadToEndAsync();
-        var output = process.StandardOutput.ReadToEndAsync();
+        var output = progress == null ? process.StandardOutput.ReadToEndAsync() : ReadInstallOutput(process.StandardOutput, progress);
         try { await process.WaitForExitAsync(cancellation).ConfigureAwait(false); }
         catch (OperationCanceledException)
         {
@@ -332,5 +352,27 @@ public static class LocalGeometryRuntime
             "PyTorch could not initialize the selected GPU. Check the graphics driver and the GPU runtime requirements. " + standardError.Trim());
         if (process.ExitCode != 0)
             throw new IOException("The local geometry runtime did not start. " + (standardError.Length > 0 ? standardError : standardOutput).Trim());
+    }
+
+    private static async Task<string> ReadInstallOutput(StreamReader output, IProgress<Composa.IO.TransferProgress> progress)
+    {
+        var log = new System.Text.StringBuilder();
+        while (await output.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            var text = line.Trim();
+            if (text.StartsWith("Progress ", StringComparison.Ordinal))
+            {
+                var parts = text.Split(' ');
+                if (parts.Length == 4 && parts[2] == "of" && long.TryParse(parts[1], out var bytes) && long.TryParse(parts[3], out var total))
+                    progress.Report(new("Downloading runtime dependencies…", bytes, total > 0 ? total : null, Measuring: true));
+            }
+            else
+            {
+                log.AppendLine(line);
+                if (text.StartsWith("Installing collected packages:", StringComparison.Ordinal))
+                    progress.Report(new("Installing runtime dependencies…"));
+            }
+        }
+        return log.ToString();
     }
 }

@@ -26,7 +26,7 @@ public static class RawDevelopDialog
             Width = PreviewWidth, Height = PreviewHeight, CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Color.Parse("#1C1C1C")),
             Child = image, ClipToBounds = true
         };
-        var info = Ui.Label($"{raw.Width} × {raw.Height} pixels · 16-bit source", Palette.Secondary);
+        var info = Ui.Label(Locale.Message($"{raw.Width} × {raw.Height} pixels · 16-bit source"), Palette.Secondary);
 
         // Each slider move develops a preview on a worker; only the newest request is shown, older ones are dropped.
         var revision = 0;

@@ -32,6 +32,7 @@ public sealed partial class MainWindow
         public string? Status { get; set; }
         public string? RepairModelKey { get; set; }
         public CancellationTokenSource? Repair { get; set; }
+        public TransferProgress? RepairTransfer { get; set; }
         public string? RepairStatus { get; set; }
         public SceneCameraEffect? RestoredEffect { get; set; }
         public SKBitmap? RestoredFrame { get; set; }
@@ -691,17 +692,24 @@ public sealed partial class MainWindow
             SelectSceneButton(rotate, camera.OrbitMode);
             translations.IsVisible = !camera.OrbitMode;
             rotation.IsVisible = camera.OrbitMode;
-            SceneComparisonState(before, camera.Before);
+            before.IsChecked = camera.Before;
             Locale.Tip(analysis, camera.Analysis == null ? "Analyze again" : "Cancel analysis");
             var rendering = !camera.Gesture && camera.LatestFrame is { IsCompleted: false };
-            progress.IsVisible = camera.Analysis != null || camera.Repair != null || rendering;
+            var transfer = camera.RepairTransfer;
+            progress.IsIndeterminate = transfer == null;
+            progress.Maximum = 1;
+            progress.Value = transfer is { Total: > 0 } measured
+                ? Math.Clamp((double)measured.Bytes / measured.Total!.Value, 0, 1) : 0;
+            progress.IsVisible = camera.Analysis != null || rendering || camera.Repair != null && (transfer == null || transfer.Value.Total > 0);
             canvas.CameraEditBusy = !draft.Ready || camera.Analysis != null || camera.Repair != null;
             reset.IsEnabled = draft.IsCurrent;
             status.Text = Locale.T(!draft.IsCurrent ? "The document changed. Reopen the camera edit."
                 : target == SceneCameraTarget.Subject && !draft.HasObject ? "Choose an object layer or select its pixels."
                 : camera.Analysis != null || !draft.Ready ? camera.Status ?? "Analyze depth to preview the camera."
-                : camera.Repair != null ? "Restoring viewpoint…"
+                : camera.Repair != null ? transfer?.Stage ?? "Restoring viewpoint…"
                 : rendering ? "Updating preview…" : "");
+            if (transfer is { Measuring: true } downloading)
+                status.Text += " · " + string.Format(Locale.T("{0:0.0} MB"), downloading.Bytes / 1_000_000d);
             status.IsVisible = status.Text.Length > 0;
             repairStatus.Text = Locale.T(camera.RestoredEffect == (draft.Ready ? draft.Effect : null) ? camera.RepairStatus ?? "" : "");
             repairStatus.IsVisible = repairStatus.Text.Length > 0;

@@ -31,7 +31,8 @@ public sealed record AiOperationState
     public string? Error { get; init; }
     public double? CreditsUsed { get; init; }
     internal string? DirectCharge { get; init; }
-    public bool IsIndeterminate => Status == AiOperationStatus.Running && (Value == null || Maximum is null or <= 0);
+    internal long? TransferBytes { get; init; }
+    public bool IsIndeterminate => TransferBytes == null && Status == AiOperationStatus.Running && (Value == null || Maximum is null or <= 0);
 }
 
 public sealed record ComfyExecutionResult(string PromptId, JsonDocument History, IReadOnlyList<ComfyImageReference> Images)

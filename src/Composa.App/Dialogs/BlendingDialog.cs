@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Composa.Editing;
 using Composa.Model;
 
@@ -26,7 +27,7 @@ public static class BlendingDialog
             rows.Children.Clear();
             foreach (var underlying in new[] { false, true })
             {
-                rows.Children.Add(Ui.Label(underlying ? "Underlying Layer" : "This Layer"));
+                rows.Children.Add(Ui.Label(underlying ? Locale.T("Underlying Layer") : Locale.T("This Layer")));
                 var fields = new Controls.SliderField[4];
                 var names = new[] { "Black", "Black fade end", "White fade start", "White" };
                 void Refresh()
@@ -63,7 +64,11 @@ public static class BlendingDialog
         fillField.IsEnabled = layer.Pixels != null;
         controls.Children.Add(fillField);
         controls.Children.Add(Ui.Combo(new[] { "Gray", "Red", "Green", "Blue" }, "Gray", Locale.T, value => { channel = Array.IndexOf(new[] { "Gray", "Red", "Green", "Blue" }, value); Build(); }, 150));
-        controls.Children.Add(new TextBlock { Text = "Separate fade handles soften the black and white cutoffs.\nGray and RGB ranges combine; edits remain reversible.", Foreground = Palette.Secondary });
+        controls.Children.Add(new TextBlock
+        {
+            Text = Locale.Message("Separate fade handles soften the black and white cutoffs.\nGray and RGB ranges combine; edits remain reversible."),
+            Foreground = Palette.Secondary, MaxWidth = 330, TextWrapping = TextWrapping.Wrap
+        });
         controls.Children.Add(rows);
         var reset = new Button { Content = Locale.T("Reset Blend If") };
         reset.Click += (_, _) => { ranges = new(); Build(); Preview(); };

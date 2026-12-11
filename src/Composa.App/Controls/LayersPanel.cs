@@ -23,11 +23,10 @@ public sealed partial class LayersPanel : UserControl
 {
     private EditorSession? session;
     private readonly ItemsControl rows = new();
-    private const double HeaderFieldHeight = 28;
+    private const double HeaderFieldHeight = LayerOpacityField.FieldHeight;
+    private const double VisibilityButtonSize = 28;
     private readonly ComboBox blend;
-    private readonly Slider opacity;
-    private readonly NumericUpDown opacityNumber = new() { Name="LayerOpacity", Width=36, Minimum=0, Maximum=100, Increment=1,
-        ShowButtonSpinner=false, ClipValueToMinMax=true, FormatString="0", Padding=new Thickness(3,0), VerticalContentAlignment=VerticalAlignment.Center };
+    private readonly LayerOpacityField opacity = new("LayerOpacity");
 
     private readonly Border dropLine = new() { Height = 2, Background = Palette.Accent, IsVisible = false, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
     private readonly Dictionary<Guid, Border> rowFor = [];
@@ -122,74 +121,34 @@ public sealed partial class LayersPanel : UserControl
         }
         blend = new ComboBox { ItemsSource = items, HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-            MinWidth = 0, Height = HeaderFieldHeight, Padding = new Thickness(8, 0) };
+            MinWidth = 0, Height = HeaderFieldHeight, Padding = Palette.CompactCapsulePadding };
         blend.SelectionChanged += (_, _) =>
         {
             if (updating || session?.ActiveLayer is not { } layer || blend.SelectedIndex < 0 || blendAt[blend.SelectedIndex] is not { } mode) return;
             foreach (var target in session.SelectedRoots()) session.SetBlend(target, mode);
         };
-        opacity = new Slider { Minimum = 0, Maximum = 100, Value = 100, MinHeight = 0, Height = HeaderFieldHeight, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
-        // The stock slider reserves two fixed tick rows even when ticks are hidden.
-        // Share the spare space around its track so the thumb stays on the label's centre line.
-        opacity.Resources["SliderPreContentMargin"] = GridLength.Star;
-        opacity.Resources["SliderPostContentMargin"] = GridLength.Star;
-        opacity.Resources["SliderHorizontalHeight"] = HeaderFieldHeight;
-        opacity.Resources["SliderHorizontalThumbHeight"] = 9d;
-        opacity.Resources["SliderHorizontalThumbWidth"] = 9d;
-        foreach (var state in new[] { "", "PointerOver", "Pressed" })
-        {
-            opacity.Resources["SliderTrackFill" + state] = Palette.Edge;
-            opacity.Resources["SliderTrackValueFill" + state] = Palette.Foreground;
-            opacity.Resources["SliderThumbBackground" + state] = Palette.Foreground;
-        }
-        opacity.IsSnapToTickEnabled = true;
-        opacity.TickFrequency = 1;
-        opacity.ValueChanged += (_, e) =>
+        opacity.Changed += value =>
         {
             if (updating || session?.ActiveLayer is not { } layer) return;
-            updating = true;
-            try { opacityNumber.SetCurrentValue(NumericUpDown.ValueProperty, (decimal)Math.Round(e.NewValue)); }
-            finally { updating = false; }
+            if (layer.Opacity == value / 100) return;
             if (!opacityDragging) { opacityDragging = true; opacityStart = layer.Opacity; session.Begin("Opacity"); }
-            session.SetOpacity(layer, Math.Round(e.NewValue) / 100);
+            session.SetOpacity(layer, value / 100);
+            if (!opacity.IsPointerEditing) EndOpacityDrag();
         };
-        opacity.AddHandler(PointerReleasedEvent, (_, _) => EndOpacityDrag(), Avalonia.Interactivity.RoutingStrategies.Tunnel | Avalonia.Interactivity.RoutingStrategies.Bubble, true);
-        opacity.LostFocus += (_, _) => EndOpacityDrag();
-        opacity.KeyUp += (_, _) => EndOpacityDrag();
+        opacity.EditEnded += EndOpacityDrag;
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1.06*"), ColumnSpacing = 8,
             RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"), Margin = new Thickness(10, 4, 10, 6) };
         Grid.SetRow(blend, 1);
         header.Children.Add(blend);
 
-        opacityNumber.Background = Brushes.Transparent;
-        opacityNumber.Resources["TextControlBackground"] = Brushes.Transparent;
-        opacityNumber.Resources["TextControlBackgroundPointerOver"] = Brushes.Transparent;
-        opacityNumber.Resources["TextControlBackgroundDisabled"] = Brushes.Transparent;
-        opacityNumber.ValueChanged += (_, e) =>
-        {
-            if (updating || e.NewValue is not {} value || opacity.Value == (double)value) return;
-            opacity.Value = (double)value;
-            EndOpacityDrag();
-        };
-        opacityNumber.LostFocus += (_, _) => EndOpacityDrag();
-        var opacityRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 3, Height = HeaderFieldHeight };
-        opacityRow.Children.Add(opacity);
-        Grid.SetColumn(opacityNumber, 1); opacityRow.Children.Add(opacityNumber);
-        var percent = Ui.Label("%", Palette.Secondary, 11); percent.VerticalAlignment=VerticalAlignment.Center;
-        Grid.SetColumn(percent, 2); opacityRow.Children.Add(percent);
-        foreach (var control in new Control[] { opacity, opacityNumber })
-        {
-            Avalonia.Automation.AutomationProperties.SetName(control, Locale.T("Layer Opacity"));
-            Locale.Tip(control, "Layer Opacity");
-        }
-        Grid.SetColumn(opacityRow, 1); Grid.SetRow(opacityRow, 1); header.Children.Add(opacityRow);
+        Grid.SetColumn(opacity, 1); Grid.SetRow(opacity, 1); header.Children.Add(opacity);
         AddSearchHeader(header);
 
         var adjustmentMenu = new ContextMenu();
         foreach (var kind in Enum.GetValues<AdjustmentKind>())
         {
-            var item = new MenuItem { Header = Adjustment.Create(kind).DisplayName + "…" };
+            var item = new MenuItem { Header = Locale.T(Adjustment.Create(kind).DisplayName + "…") };
             item.Click += (_, _) => NewAdjustmentRequested?.Invoke(kind);
             adjustmentMenu.Items.Add(item);
         }
@@ -198,7 +157,7 @@ public sealed partial class LayersPanel : UserControl
         var effectsMenu = new ContextMenu();
         foreach (var kind in Enum.GetValues<LayerEffectKind>())
         {
-            var item = new MenuItem { Header = LayerEffects.DisplayName(kind) + "…" };
+            var item = new MenuItem { Header = Locale.T(LayerEffects.DisplayName(kind) + "…") };
             item.Click += (_, _) => NewEffectRequested?.Invoke(kind);
             effectsMenu.Items.Add(item);
         }
@@ -355,17 +314,22 @@ public sealed partial class LayersPanel : UserControl
     {
         updating = true;
         var active = session?.ActiveLayer;
-        blend.IsEnabled = opacityNumber.IsEnabled = opacity.IsEnabled = active != null;
+        blend.IsEnabled = opacity.IsEnabled = active != null;
         blend.SelectedIndex = blendAt.IndexOf(active?.Blend ?? BlendMode.Normal);
         if(blend.Items[blendAt.IndexOf(BlendMode.PassThrough)] is ComboBoxItem passThrough)passThrough.IsEnabled=active?.IsGroup==true;
         if (!opacityDragging) opacity.Value = (active?.Opacity ?? 1) * 100;
-        opacityNumber.Value = (decimal)Math.Round(opacity.Value);
         updating = false;
         RefreshRows();
     }
 
     private static Control EyeIcon(bool visible) =>
         Icons.Create(visible ? Icons.Eye : Icons.EyeOff, 15, visible ? null : Palette.Secondary);
+
+    private static Button VisibilityButton(bool visible) => new()
+    {
+        Classes = { "flat" }, Width = VisibilityButtonSize, Height = VisibilityButtonSize,
+        MinWidth = 0, MinHeight = 0, Padding = default, Content = EyeIcon(visible)
+    };
 
     private Border BuildRow(Entry entry, Appearance state, RowHost host)
     {
@@ -374,7 +338,7 @@ public sealed partial class LayersPanel : UserControl
         var selected = state.Selected;
         var dim = !layer.Visible || !entry.ParentVisible;
 
-        var eye = new Button { Classes = { "flat" }, Width = 28, Height = 28, Padding = new Thickness(0), Content = EyeIcon(!dim) };
+        var eye = VisibilityButton(!dim);
         host.Eye = eye;
         Locale.Tip(eye, "Show or hide (drag down the column to swipe, Alt-click to show only this layer)");
         eye.AddHandler(PointerPressedEvent, (_, e) =>
@@ -483,11 +447,17 @@ public sealed partial class LayersPanel : UserControl
         else
         {
             var name = Ui.Label(layer.Name);
-            if (layer.Locks != LayerLocks.None) { name.Text += "  [locked]"; Locale.Tip(name, "Locked: " + layer.Locks); }
-            if (layer.VectorMask != null) { name.Text += "  [vector mask]"; }
+            if (layer.Locks != LayerLocks.None) name.Text += "  " + Locale.T("[locked]");
+            if (layer.VectorMask != null) name.Text += "  " + Locale.T("[vector mask]");
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             name.MaxWidth = 150;
-            ToolTip.SetTip(name, state.Tags == null ? layer.Name : layer.Name + "\n" + Locale.T("Tags") + ": " + state.Tags);
+            var layerTip = state.Tags == null ? layer.Name : layer.Name + "\n" + Locale.T("Tags") + ": " + state.Tags;
+            if (layer.Locks != LayerLocks.None)
+            {
+                var locks = string.Join(", ", layer.Locks.ToString().Split(", ").Select(Locale.T));
+                layerTip += "\n" + string.Format(Locale.T("Locked: {0}"), locks);
+            }
+            ToolTip.SetTip(name, layerTip);
             if (layer.IsLive) name.FontStyle = FontStyle.Italic;
             content.Children.Add(name);
         }
@@ -498,7 +468,7 @@ public sealed partial class LayersPanel : UserControl
         grid.Children.Add(content);
         var row = new Border
         {
-            Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(8, 3), MinHeight = 40,
+            Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(Palette.CompactCapsulePadding.Left, 3), MinHeight = 40,
             CornerRadius = Palette.Capsule, Margin = new Thickness(4, 0), Tag = layer, Focusable = true
         };
         row.PointerPressed += (_, e) => RowPressed(entry.Layer, row, e);
@@ -515,20 +485,21 @@ public sealed partial class LayersPanel : UserControl
         var current = session!;
         var enabled = layer.Effects!.IsEnabled(kind);
         var selected = current.SelectedEffect is { } s && s.LayerId == layer.Id && s.Kind == kind;
-        var eye = new Button { Classes = { "flat" }, Width = 24, Height = 22, Padding = new Thickness(0), Content = Icons.Create(enabled ? Icons.Eye : Icons.EyeOff, 12, enabled ? Palette.Secondary : new SolidColorBrush(Color.Parse("#555555"))) };
-        Locale.Tip(eye, enabled ? "Hide " + LayerEffects.DisplayName(kind).ToLowerInvariant() : "Show " + LayerEffects.DisplayName(kind).ToLowerInvariant());
+        var eye = VisibilityButton(enabled);
+        var effectName = Locale.T(LayerEffects.DisplayName(kind));
+        Locale.Tip(eye, string.Format(Locale.T(enabled ? "Hide {0}" : "Show {0}"), effectName));
         eye.Click += (_, _) => current.ToggleEffect(layer, kind);
-        var name = Ui.Label(Locale.T(LayerEffects.DisplayName(kind)), enabled ? Palette.Foreground : Palette.Secondary, 11.5);
+        var name = Ui.Label(effectName, enabled ? Palette.Foreground : Palette.Secondary, 11.5);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
-        var content = PaintLayout.Columns("24,*", 6, eye, name);
+        var content = PaintLayout.Columns("Auto,*", 6, eye, name);
         content.Margin = new Thickness(depth * 14 + 46, 0, 0, 0);
         content.Opacity = parentVisible ? 1 : 0.45;
         var row = new Border
         {
-            Child = content, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(4, 1), Height = 24,
+            Child = content, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(Palette.CompactCapsulePadding.Left, 1), MinHeight = VisibilityButtonSize + 2,
             CornerRadius = Palette.Capsule, Margin = new Thickness(4, 0), Tag = (layer, kind)
         };
-        Locale.Tip(row, "Click to select, double-click to edit, Alt-drag onto another layer to copy the " + LayerEffects.DisplayName(kind).ToLowerInvariant());
+        Locale.Tip(row, "Click to select, double-click to edit, Alt-drag to copy the effect to another layer");
         row.PointerPressed += (_, e) =>
         {
             if (e.Source == eye || (e.Source as Control)?.FindAncestorOfType<Button>() == eye) return;
@@ -546,17 +517,17 @@ public sealed partial class LayersPanel : UserControl
             }
             e.Handled = true;
         };
-        var menu = new ContextMenu();
+        var menu = RowMenu();
         void Add(string header, Action action)
         {
-            var item = new MenuItem { Header = Locale.T(header) };
+            var item = new MenuItem { Header = Locale.Message(header) };
             item.Click += (_, _) => action();
             menu.Items.Add(item);
         }
-        Add("Edit " + LayerEffects.DisplayName(kind) + "…", () => EditEffectRequested?.Invoke(layer, kind));
+        Add(string.Format(Locale.T("Edit: {0}…"), effectName), () => EditEffectRequested?.Invoke(layer, kind));
         Add(enabled ? "Hide" : "Show", () => current.ToggleEffect(layer, kind));
         Add("Delete", () => current.RemoveEffect(layer, kind));
-        row.ContextMenu = menu;
+        row.ContextFlyout = menu;
         return row;
     }
 
@@ -568,18 +539,18 @@ public sealed partial class LayersPanel : UserControl
         var title = FilterSettings.DisplayName(filter.Settings.Kind) + "…";
         var edit = Ui.TextButton(title, () => EditSmartFilterRequested?.Invoke(layer, filter));
         edit.MinWidth = 0;
-        edit.Padding = new Thickness(8, 0);
+        edit.Padding = Palette.CompactCapsulePadding;
         var caption = Ui.Label(Locale.T(title));
         caption.TextTrimming = TextTrimming.CharacterEllipsis;
         edit.Content = caption;
         Locale.Tip(edit, FilterSettings.DisplayName(filter.Settings.Kind));
         var blending = Ui.TextButton($"{filter.Opacity:P0}", () => EditSmartFilterBlendingRequested?.Invoke(layer, filter));
         blending.MinWidth = 0;
-        blending.Padding = new Thickness(8, 0);
+        blending.Padding = Palette.CompactCapsulePadding;
         Locale.Tip(blending, $"Smart filter blending: {filter.Blend.DisplayName()}, {filter.Opacity:P0}");
         var delete = Ui.IconButton(Icons.Trash, "Delete smart filter", () => current.ChangeSmartFilter(layer, filter.Id, remove: true));
         var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = PaintLayout.Columns("Auto,*,Auto,Auto", 5, toggle, edit, blending, delete) };
-        var menu = new ContextMenu();
+        var menu = RowMenu();
         void Add(string name, Action action, bool enabled = true)
         {
             var item = new MenuItem { Header = Locale.T(name), IsEnabled = enabled }; item.Click += (_, _) => action(); menu.Items.Add(item);
@@ -588,7 +559,7 @@ public sealed partial class LayersPanel : UserControl
         Add("Blending Options…", () => EditSmartFilterBlendingRequested?.Invoke(layer, filter));
         Add("Move Filter Up", () => current.MoveSmartFilter(layer, filter.Id, 1), index < layer.SmartFilters.Length - 1);
         Add("Move Filter Down", () => current.MoveSmartFilter(layer, filter.Id, -1), index > 0);
-        row.ContextMenu = menu; return row;
+        row.ContextFlyout = menu; return row;
     }
 
     private Control BuildSmartFilterMaskRow(Layer layer, int depth)
@@ -616,7 +587,7 @@ public sealed partial class LayersPanel : UserControl
         content.Children.Add(Ui.Label(Locale.T("Smart Filters"), Palette.Secondary));
         var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = content };
         row.SetValue(Palette.UpdatedControlsProperty, false);
-        var menu = new ContextMenu();
+        var menu = RowMenu();
         void Add(string title, Action action, bool enabled = true)
         {
             var item = new MenuItem { Header = Locale.T(title), IsEnabled = enabled }; item.Click += (_, _) => action(); menu.Items.Add(item);
@@ -625,7 +596,7 @@ public sealed partial class LayersPanel : UserControl
         Add("Hide All Filters", () => { current.SelectLayer(layer.Id); current.AddSmartFilterMask(layer, true); }, layer.SmartFilterMask == null);
         Add(layer.SmartFilterMaskEnabled ? "Disable Filter Mask" : "Enable Filter Mask", () => current.SetSmartFilterMaskEnabled(layer, !layer.SmartFilterMaskEnabled), layer.SmartFilterMask != null);
         Add("Delete Filter Mask", () => current.DeleteSmartFilterMask(layer), layer.SmartFilterMask != null);
-        row.ContextMenu = menu; return row;
+        row.ContextFlyout = menu; return row;
     }
 
     private void EffectDragMoved(PointerEventArgs e)
@@ -780,10 +751,16 @@ public sealed partial class LayersPanel : UserControl
 
     internal bool IsRowContextOpen { get; private set; }
 
-    private void SetRowContext(Control host, Entry entry, bool maskOnly)
+    private static MenuFlyout RowMenu()
     {
         var menu = new MenuFlyout { OverlayDismissEventPassThrough = false };
         menu.FlyoutPresenterClasses.Add("editor-context");
+        return menu;
+    }
+
+    private void SetRowContext(Control host, Entry entry, bool maskOnly)
+    {
+        var menu = RowMenu();
         IInputElement? previous = null;
         void Prepare()
         {

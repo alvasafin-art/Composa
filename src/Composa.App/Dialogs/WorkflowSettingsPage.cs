@@ -197,7 +197,7 @@ internal sealed class WorkflowSettingsPage
         return panel;
     }
 
-    internal static string SourceName(string source) => Locale.T(source switch
+    internal static string SourceName(string source) => Locale.Message(source switch
     {
         "prompt" => "Prompt", "negativePrompt" => "Negative prompt", "sourceImage" => "Source image",
         "contextImage" => "Context image", "activeLayerImage" => "Active layer image", "selectionMask" => "Selection mask",

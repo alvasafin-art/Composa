@@ -734,7 +734,7 @@ public sealed partial class MainWindow
             apply.IsEnabled = !progress.IsVisible && draft.CanApply && (manual || shape?.Photo != null);
             message.Text = Locale.T(state.Status ?? "");
             message.IsVisible = message.Text.Length > 0;
-            SceneComparisonState(before, state.Before);
+            before.IsChecked = state.Before;
             syncing = false;
         };
         syncMockupProperties();

@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Composa.AI;
+using Composa.IO;
 using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
@@ -43,7 +44,7 @@ internal static class DirectImageUtilities
     }
 
     internal static async Task<SKBitmap> UpscaleAsync(DirectImageGenerator connection, SKBitmap source, int factor, CancellationToken token,
-        Action<ImageApiRate>? onCharge = null)
+        Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null)
     {
         if (factor is not (2 or 4)) throw new ArgumentException("Choose an upscale factor of ×2 or ×4.");
         var width = checked(source.Width * factor);
@@ -60,23 +61,24 @@ internal static class DirectImageUtilities
             var api = DirectImageApi.Parse(connection.ApiAddress);
             var key = DirectImageGenerator.ReadKey(api.CredentialEndpoint)
                 ?? throw new InvalidOperationException("Add the image API key in Connections.");
-            result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge);
+            result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge, progress);
         }
         else
-            result = await DirectImageApi.Parse(PolzaAddress).UpscaleAsync(ApiKey(upscale: true)!, png, factor, token);
+            result = await DirectImageApi.Parse(PolzaAddress).UpscaleAsync(ApiKey(upscale: true)!, png, factor, token, progress);
         if (result.Width == width && result.Height == height) return result;
         result.Dispose();
         throw new InvalidDataException("The upscaler returned dimensions that do not match the requested scale.");
     }
 
-    internal static async Task<SKBitmap> SelectAsync(DirectImageGenerator connection, SKBitmap source, CancellationToken token)
+    internal static async Task<SKBitmap> SelectAsync(DirectImageGenerator connection, SKBitmap source, CancellationToken token,
+        IProgress<TransferProgress>? progress = null)
     {
         var png = DirectImageEdit.EncodePng(source);
         using var result = connection.Route == ImageGenerationRoute.LocalCodex
             ? await RunCliAsync("rembg", connection.UtilityPath, png, (input, output) =>
                 string.IsNullOrWhiteSpace(connection.UtilityModel) ? ["i", "-om", input, output]
                     : ["i", "-m", connection.UtilityModel, "-om", input, output], token)
-            : await SelectThroughApiAsync(png, ApiKey(upscale: false)!, token);
+            : await SelectThroughApiAsync(png, ApiKey(upscale: false)!, token, progress);
         if (Math.Abs((double)result.Width / result.Height / ((double)source.Width / source.Height) - 1) > 0.025)
             throw new InvalidDataException("The segmentation model returned a mask with a different aspect ratio.");
         return MaskCoverage(result, token);
@@ -108,17 +110,22 @@ internal static class DirectImageUtilities
         image_url = DirectImageApi.DataUrl(png), mask_only = true, sync_mode = true, output_format = "png"
     });
 
-    private static async Task<SKBitmap> SelectThroughApiAsync(byte[] png, string key, CancellationToken token)
+    private static async Task<SKBitmap> SelectThroughApiAsync(byte[] png, string key, CancellationToken token, IProgress<TransferProgress>? progress)
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(FalEndpoint) })
             { MaxResponseContentBufferSize = DirectImageApi.MaximumResponseBytes, Timeout = Timeout.InfiniteTimeSpan };
-        using var request = new HttpRequestMessage(HttpMethod.Post, FalEndpoint) { Content = CreateSegmentationBody(png) };
+        var bodyContent = CreateSegmentationBody(png);
+        using var request = new HttpRequestMessage(HttpMethod.Post, FalEndpoint)
+        {
+            Content = progress == null ? bodyContent : new MeasuredHttpContent(bodyContent, progress, "Waiting for image provider…")
+        };
         request.Headers.Authorization = new AuthenticationHeaderValue("Key", key.Trim());
         request.Headers.Add("X-Fal-Store-IO", "0");
-        using var response = await client.SendAsync(request, token);
+        using var response = await client.SendAsync(request, progress == null
+            ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException($"The segmentation API request failed (HTTP {(int)response.StatusCode}).");
-        await using var body = await response.Content.ReadAsStreamAsync(token);
+        await using var body = await MeasuredHttpContent.ReadResultAsync(response.Content, progress, DirectImageApi.MaximumResponseBytes, token);
         using var json = await JsonDocument.ParseAsync(body, cancellationToken: token);
         if (!json.RootElement.TryGetProperty("image", out var image) || !image.TryGetProperty("url", out var url)
             || url.GetString() is not { } data || !data.StartsWith(DataPrefix, StringComparison.Ordinal))

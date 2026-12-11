@@ -55,6 +55,7 @@ public static class Ui
         var button = new Button
         {
             Content = translate ? Locale.T(text) : text, MinWidth = 72,
+            Classes = { "text-action" },
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
         };
         if (accent) button.Classes.Add("accent");

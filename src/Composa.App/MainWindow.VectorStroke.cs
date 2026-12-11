@@ -90,7 +90,7 @@ public sealed partial class MainWindow
             var box = Ui.Number(value, min, max, v => { if (!update) set(v); }, .5, "0.##", double.NaN);
             box.Height = 27;
             box.MinHeight = 0;
-            box.Padding = new Thickness(10, 0);
+            box.Padding = Palette.CompactCapsulePadding;
             box.VerticalContentAlignment = VerticalAlignment.Center;
             AutomationProperties.SetName(box, Locale.T(name));
             return box;

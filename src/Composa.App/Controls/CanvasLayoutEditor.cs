@@ -66,7 +66,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
         var safeRow = Row("*,*,*,*,Auto");
         for (var i = 0; i < safeFields.Length; i++)
         {
-            var cell = Field(captions[i], safeFields[i], "px");
+            var cell = Field(captions[i], safeFields[i], "px", hideUnitWhileEditing: true);
             safeFields[i].PlaceholderText = "0";
             ((TextBlock)cell.Children[0]).TextTrimming = TextTrimming.CharacterEllipsis;
             Put(safeRow, cell, i);
@@ -268,7 +268,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
         field.MinWidth = 0;
         field.Height = field.MinHeight = 30;
         field.FontSize = 12;
-        field.Padding = new Thickness(7, 0);
+        field.Padding = Palette.CompactCapsulePadding;
         field.HorizontalAlignment = HorizontalAlignment.Stretch;
         field.VerticalContentAlignment = VerticalAlignment.Center;
         if (blankIsZero)
@@ -289,19 +289,19 @@ internal sealed class CanvasLayoutEditor : StackPanel
     }
 
     internal static TextBlock Heading(string title) => Ui.Label(Locale.T(title), weight: FontWeight.SemiBold);
-    internal static StackPanel Field(string label, Control field, string? unit = null, bool scrubLabel = false)
+    internal static StackPanel Field(string label, Control field, string? unit = null, bool scrubLabel = false, bool hideUnitWhileEditing = false)
     {
         if (field is ComboBox choice)
         {
             choice.HorizontalAlignment = HorizontalAlignment.Stretch;
             choice.VerticalContentAlignment = VerticalAlignment.Center;
             choice.Height = choice.MinHeight = 30;
-            choice.Padding = new Thickness(8, 0);
+            choice.Padding = Palette.CompactCapsulePadding;
             choice.FontSize = 12;
         }
         var caption = Ui.Label(Locale.T(label), Palette.Secondary, 11);
         if (scrubLabel && field is NumericUpDown number) Ui.Scrub(caption, number);
-        return Ui.Column(5, caption, unit == null ? field : UnitSurface(field, unit));
+        return Ui.Column(5, caption, unit == null ? field : UnitSurface(field, unit, hideUnitWhileEditing));
     }
 
     internal static Grid Dimensions(NumericUpDown width, NumericUpDown height, Button swap, bool scrubLabels = false)
@@ -323,20 +323,33 @@ internal sealed class CanvasLayoutEditor : StackPanel
         button.HorizontalContentAlignment = HorizontalAlignment.Center;
     }
 
-    private static Border UnitSurface(Control field, string unit)
+    private static Border UnitSurface(Control field, string unit, bool hideUnitWhileEditing = false)
     {
         if (field is NumericUpDown number)
         {
             number.Background = Brushes.Transparent;
             number.BorderThickness = default;
+            number.Padding = default;
+            number.TemplateApplied += (_, e) =>
+            {
+                if (e.NameScope.Find("PART_TextBox") is TextBox text) text.Padding = default;
+            };
         }
-        else field.Margin = new Thickness(8, 0, 0, 0);
-        var row = Row("*,Auto", 1);
+        var row = Row("*,Auto", hideUnitWhileEditing ? 2 : 4);
         Put(row, field, 0);
-        var suffix = Ui.Label(Locale.T(unit), Palette.Secondary, 10);
-        suffix.Margin = new Thickness(0, 0, 7, 0);
+        var suffix = Ui.Label(hideUnitWhileEditing ? unit : Locale.T(unit), Palette.Secondary, 10);
+        if (hideUnitWhileEditing) Locale.Tip(suffix, unit);
+        if (hideUnitWhileEditing)
+        {
+            suffix.IsVisible = !field.IsKeyboardFocusWithin;
+            field.PropertyChanged += (_, args) =>
+            {
+                if (args.Property == IsKeyboardFocusWithinProperty) suffix.IsVisible = !field.IsKeyboardFocusWithin;
+            };
+        }
         Put(row, suffix, 1);
-        return new Border { Height = 30, CornerRadius = Palette.Capsule, Background = Palette.Field, Child = row };
+        return new Border { Height = 30, CornerRadius = Palette.Capsule, Background = Palette.Field,
+            Padding = hideUnitWhileEditing ? Palette.CompactCapsulePadding : Palette.CapsuleTextPadding, Child = row };
     }
     internal static Grid Row(string columns, double gap = 7) => new() { ColumnDefinitions = new ColumnDefinitions(columns), ColumnSpacing = gap };
 

@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Composa.App.Controls;
 using Composa.App.Dialogs;
 using Composa.Editing;
 using Avalonia;
@@ -18,7 +19,7 @@ public sealed partial class MainWindow
         var flyout = new Flyout();
         var button = new Button
         {
-            Name = "BrushDynamics", Flyout = flyout, MinHeight = 28, Padding = new Thickness(12, 0),
+            Name = "BrushDynamics", Flyout = flyout, MinHeight = 28, Padding = Palette.CapsuleTextPadding,
             Content = Ui.Row(7, Ui.Label(Locale.T("Advanced settings")), Ui.DropArrow())
         };
         flyout.Opening += (_, _) =>
@@ -110,7 +111,7 @@ public sealed partial class MainWindow
         bool eraser = target.Tool == Tool.Eraser;
         var custom = eraser ? settings.EraserPresets : settings.BrushPresets;
         var title = eraser ? "Eraser presets" : "Brush presets";
-        var sample = new TipSample(target.Brush, 22);
+        var sample = new TipSample(target.Brush, 16);
         var flyout = new Flyout();
         var button = new Button
         {
@@ -159,13 +160,7 @@ public sealed partial class MainWindow
 
             void Entry(BrushPreset preset, bool saved)
             {
-                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("32,*,Auto"), ColumnSpacing = 8 };
-                grid.Children.Add(new TipSample(preset.Settings, 27));
-                AddAt(grid, Ui.Label(saved ? preset.Name : Locale.T(preset.Name)), 1);
-                var status = Ui.Label("", Palette.Secondary, 11);
-                AddAt(grid, status, 2);
-                var entry = new Button { Classes = { "flat" }, Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(8, 4) };
+                var (entry, status) = BrushPresetRow(preset, saved);
                 entry.Click += (_, _) =>
                 {
                     target.Brush = preset.Settings.ForEditor();
@@ -191,9 +186,7 @@ public sealed partial class MainWindow
                 preview.Update(target.Brush);
                 foreach (var (preset, entry, status) in entries)
                 {
-                    var selected = preset == target.Brush;
-                    entry.Background = selected ? Palette.Selected : Brushes.Transparent;
-                    status.Text = selected ? "✓" : $"{preset.Hardness:P0}";
+                    UpdateBrushPresetRow(entry, status, preset, target.Brush);
                 }
             };
             Refresh();
@@ -217,27 +210,19 @@ public sealed partial class MainWindow
     {
         var eraser = target.Tool == Tool.Eraser;
         var saved = eraser ? settings.EraserPresets : settings.BrushPresets;
-        var list = Ui.Column(2);
-        var entries = new List<(BrushSettings Settings, Button Button)>();
+        var list = Ui.Column(4);
+        var entries = new List<(BrushSettings Settings, Button Button, TextBlock Status)>();
         void Add(BrushPreset preset, bool userPreset)
         {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("31,*,Auto"), ColumnSpacing = 7 };
-            grid.Children.Add(new TipSample(preset.Settings, 25));
-            AddAt(grid, Ui.Label(userPreset ? preset.Name : Locale.T(preset.Name)), 1);
-            AddAt(grid, Ui.Label($"{preset.Settings.Hardness:P0}", Palette.Secondary), 2);
-            var button = new Button
-            {
-                Classes = { "flat" }, Content = grid, Padding = new Thickness(5, 2),
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
-            };
+            var (button, status) = BrushPresetRow(preset, userPreset);
             button.Click += (_, _) =>
             {
                 apply(preset.Settings);
                 foreach (var entry in entries)
-                    entry.Button.Background = entry.Settings == target.Brush ? Palette.Selected : Brushes.Transparent;
+                    UpdateBrushPresetRow(entry.Button, entry.Status, entry.Settings, target.Brush);
             };
-            if (preset.Settings == target.Brush) button.Background = Palette.Selected;
-            entries.Add((preset.Settings, button));
+            UpdateBrushPresetRow(button, status, preset.Settings, target.Brush);
+            entries.Add((preset.Settings, button, status));
             list.Children.Add(button);
         }
         foreach (var preset in BrushPresets.All) Add(preset, false);
@@ -245,6 +230,29 @@ public sealed partial class MainWindow
         foreach (var (name, brush) in saved.OrderBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase))
             Add(new BrushPreset(name, brush), true);
         return new ScrollViewer { Content = list, MaxHeight = 190 };
+    }
+
+    private static (Button Button, TextBlock Status) BrushPresetRow(BrushPreset preset, bool userPreset)
+    {
+        var name = userPreset ? preset.Name : Locale.T(preset.Name);
+        var label = Ui.Label(name);
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        var status = Ui.Label("", Palette.Secondary, 11);
+        var row = new Button
+        {
+            Classes = { "flat" }, CornerRadius = Palette.Capsule, Padding = new Thickness(12, 5),
+            Content = PaintLayout.Columns("22,*,Auto", 8, new TipSample(preset.Settings, 20), label, status),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        ToolTip.SetTip(row, name);
+        return (row, status);
+    }
+
+    private static void UpdateBrushPresetRow(Button button, TextBlock status, BrushSettings preset, BrushSettings current)
+    {
+        var selected = preset == current;
+        button.Background = selected ? Palette.Selected : Brushes.Transparent;
+        status.Text = selected ? "✓" : $"{preset.Hardness:P0}";
     }
 
     private async Task SaveBrushPreset(BrushSettings brush, bool eraser)

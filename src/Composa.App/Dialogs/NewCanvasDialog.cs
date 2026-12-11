@@ -58,27 +58,26 @@ public static partial class CanvasDialogs
             Background = Palette.Window
         };
         dialog.Content = root;
-        var actions = Row("1.35*,*,*");
+        var actions = Row("Auto,Auto,*");
         actions.Name = "NewCanvasActions";
         actions.Margin = new Thickness(NewCanvasView.PanelInset, 9, Ui.OverlayScrollBarGutter, 9);
         var buttons = createButtons.Children.OfType<Button>().Prepend(
-            Ui.TextButton("Save preset", () => _ = design.SavePreset(dialog))).ToArray();
+            Ui.TextButton("Save", () => _ = design.SavePreset(dialog))).ToArray();
         createButtons.Children.Clear();
         for (var column = 0; column < buttons.Length; column++)
         {
             var button = buttons[column];
             button.Height = 32;
-            button.MinWidth = 0;
-            button.Padding = new Thickness(6, 0);
+            button.MinWidth = column == buttons.Length - 1 ? 0 : 72;
+            button.Padding = Palette.CapsuleTextPadding;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.VerticalContentAlignment = VerticalAlignment.Center;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             Put(actions, button, column);
         }
         var create = buttons.Single(button => button.IsDefault);
-        create.ContentTemplate = new FuncDataTemplate<string>((caption, _) => Ui.Row(8, Ui.Label(caption),
-            new Border { Background = Palette.ActionHover, CornerRadius = new CornerRadius(3), Padding = new Thickness(4, 0),
-                Child = Ui.Label("↵", Palette.OnActive, 11) }));
+        create.ContentTemplate = new FuncDataTemplate<string>((caption, _) => Ui.Row(7, Ui.Label(caption),
+            Ui.Label("↵", Brushes.White, 11)));
         var footer = Row("*,Auto", 0);
         footer.ColumnDefinitions[1].Width = design.ColumnDefinitions[2].Width;
         design.Status.Margin = new Thickness(12, 9, 0, 9);
@@ -168,7 +167,7 @@ internal sealed class NewCanvasView : Grid
         void AddLegend(string name, SKColor color, bool stroke = false)
         {
             var brush = new SolidColorBrush(color.ToAvalonia());
-            var mark = new Border { Width = 9, Height = 8, BorderBrush = brush, BorderThickness = new Thickness(1),
+            var mark = new Border { Width = 8, Height = 8, CornerRadius = Palette.Capsule, BorderBrush = brush, BorderThickness = new Thickness(1),
                 Background = stroke ? null : brush, VerticalAlignment = VerticalAlignment.Center };
             var entry = Ui.Row(4, mark, Ui.Label(Locale.T(name), Palette.Secondary, 11));
             previewFooter.Children.Add(entry);
@@ -195,7 +194,7 @@ internal sealed class NewCanvasView : Grid
         var backgroundMenu = new MenuFlyout();
         var editBackground = new Button
         {
-            Name = "NewCanvasBackground", Content = Ui.Row(7, swatch, backgroundText), Padding = new Thickness(8, 0),
+            Name = "NewCanvasBackground", Content = Ui.Row(7, swatch, backgroundText), Padding = Palette.CompactCapsulePadding,
             MinWidth = 0, Height = 30, MinHeight = 0, Flyout = backgroundMenu,
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -298,15 +297,15 @@ internal sealed class NewCanvasView : Grid
         var shape = new Border { Width = Math.Max(5, w * scale), Height = Math.Max(5, h * scale),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(1), BorderBrush = Palette.Secondary,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var icon = new Border { Width = 27, Height = 27, Background = Palette.RaisedIconWell, CornerRadius = new CornerRadius(4), Child = shape };
+        var icon = new Border { Width = 27, Height = 27, Child = shape };
         var title = Ui.Label(label, size: 12);
         title.TextWrapping = TextWrapping.Wrap;
         var meta = Ui.Label(preset.Options.Resolution == 300
-            ? $"{w * 25.4 / 300:0} × {h * 25.4 / 300:0} mm" : $"{w} × {h} px", Palette.Secondary, 11);
+            ? Locale.Message($"{w * 25.4 / 300:0} × {h * 25.4 / 300:0} mm") : Locale.Message($"{w} × {h} px"), Palette.Secondary, 11);
         var content = Row("27,*", 7);
         Put(content, icon, 0);
         Put(content, Ui.Column(1, title, meta), 1);
-        var tile = new Button { Content = content, Tag = preset.Name, Padding = new Thickness(6, 5), MinHeight = 41,
+        var tile = new Button { Content = content, Tag = preset.Name, Padding = new Thickness(Palette.CompactCapsulePadding.Left, 5), MinHeight = 41,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(tile, $"{label} {w} × {h}");
         ToolTip.SetTip(tile, label);
@@ -343,7 +342,7 @@ internal sealed class NewCanvasView : Grid
         var ratio = Math.Max(w, h) / divisor <= 32 ? $"{w / divisor}:{h / divisor}" :
             w >= h ? $"{(double)w / h:0.##}:1" : $"1:{(double)h / w:0.##}";
         orientation.Text = $"{Locale.T(w == h ? "Square" : w > h ? "Landscape" : "Portrait")} · {ratio}";
-        printSize.Text = $"{w * 25.4 / Options.Resolution:0.#} × {h * 25.4 / Options.Resolution:0.#} mm";
+        printSize.Text = Locale.Message($"{w * 25.4 / Options.Resolution:0.#} × {h * 25.4 / Options.Resolution:0.#} mm");
         printSize.IsVisible = Options.Resolution >= 150 || Options.Layout.BleedMm > 0;
         cmykNote.IsVisible = Options.ColorMode == CanvasColorMode.CMYK;
         swatch.Background = Options.Background is { } color ? new SolidColorBrush(color.ToAvalonia()) : Palette.Edge;
@@ -363,7 +362,7 @@ internal sealed class NewCanvasView : Grid
         legend["Squares"].IsVisible = Options.Layout.SquareSize > 0;
         legend["Bleed"].IsVisible = Options.Layout.BleedMm > 0;
         Status.Text = Options.Fits
-            ? $"{w} × {h} px · {Options.ColorMode} / {(int)Options.Depth}"
+            ? Locale.Message($"{w} × {h} px · {Options.ColorMode} / {(int)Options.Depth}")
             : Locale.T("Choose a smaller canvas for this bit depth.");
         Changed?.Invoke();
 

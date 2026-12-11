@@ -99,7 +99,7 @@ public sealed class ComfyModelPicker : StackPanel
             var options = new List<Option> { new(null, workflowValue ?? slot.Default) };
             options.AddRange((available ?? []).Order(StringComparer.OrdinalIgnoreCase).Select(name => new Option(name, name)));
             if (saved != null && !options.Any(option => option.Name == saved))
-                options.Add(new(saved, (available != null && WorkflowModels.Resolve(saved, available) != null ? "Saved · " : "Unavailable · ") + saved));
+                options.Add(new(saved, Locale.T(available != null && WorkflowModels.Resolve(saved, available) != null ? "Saved" : "Unavailable") + " · " + saved));
             var backendAvailable = !slot.EngineId.StartsWith("seedvr2", StringComparison.Ordinal)
                 || service.Engines.Find(slot.EngineId)!.RequiredNodeTypes.All(type => service.ServerCapabilities?.NodeTypes.Contains(type) == true);
             var combo = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
@@ -108,7 +108,7 @@ public sealed class ComfyModelPicker : StackPanel
             combo.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) =>
                 FileLabel(option?.Name == null && option != null ? option.Label + " · " + Locale.T("Automatic") : option?.Label));
             combo.SelectionBoxItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) => FileLabel(option?.Label));
-            Locale.Tip(combo, slot.NodeType + "." + slot.Input + " · node " + slot.NodeId);
+            Locale.Tip(combo, string.Format(Locale.T("{0}.{1} · node {2}"), slot.NodeType, slot.Input, slot.NodeId));
             var hint = Note("");
             void Hint()
             {

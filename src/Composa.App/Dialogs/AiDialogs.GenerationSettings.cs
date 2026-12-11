@@ -11,7 +11,7 @@ namespace Composa.App.Dialogs;
 
 public static partial class AiDialogs
 {
-    private static readonly Thickness GenerationCapsulePadding = new(12, 0);
+    private static readonly Thickness GenerationCapsulePadding = Palette.CapsuleTextPadding;
 
     public static async Task<bool> Advanced(Window owner, Settings settings, AiTaskService? service = null, AiTaskKind task = AiTaskKind.GenerativeFill,
         AiOperationSettings? initialProfile = null, Action<AiOperationSettings>? acceptDraft = null, bool deferSave = false,

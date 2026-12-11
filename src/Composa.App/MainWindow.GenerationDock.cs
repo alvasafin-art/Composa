@@ -63,23 +63,27 @@ public sealed partial class MainWindow
         return docked;
     }
 
-    private Control BuildGenerationDock(out Border titleDetail)
+    private Control BuildGenerationDock()
     {
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
         PopulateDockOperations(menu);
         dockOperation = new Button { Flyout = menu };
         dockOperation.Name = "AiDockOperation";
-        dockOperation.Content = Ui.Row(7, dockOperationName, Ui.DropArrow(Palette.Secondary));
+        dockOperationName.FontSize = 13;
+        dockOperationName.TextTrimming = TextTrimming.CharacterEllipsis;
+        dockOperationName.VerticalAlignment = VerticalAlignment.Center;
+        dockOperation.Content = PaintLayout.Columns("*,Auto", 7, dockOperationName, Ui.DropArrow(Palette.Secondary));
         dockOperation.Classes.Add("flat");
         dockOperation.Classes.Add("ai-panel-control");
         dockOperation.MinWidth = 0;
-        dockOperation.Padding = new Thickness(2, 0);
+        dockOperation.Padding = new Thickness(4, 0, 8, 0);
+        dockOperation.Height = 30;
         dockOperation.HorizontalAlignment = HorizontalAlignment.Left;
         Locale.Tip(dockOperation, "Choose AI operation");
+        AttachPanelDrag(dockOperation, "AI Generation");
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        header.Children.Add(dockOperation);
+        header.Children.Add(DockSlot(aiPriceBadge));
         AddAt(header, Ui.Row(0, DockSlot(aiHeaderReference!), DockSlot(aiEnhance), DockSlot(aiPixelAlignment), DockSlot(aiAdvanced)), 1);
-        titleDetail = DockSlot(aiPriceBadge);
         var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 5 };
         actions.Children.Add(DockSlot(aiEngineCombo!));
         AddAt(actions, DockSlot(aiFloatingActions!), 1);
@@ -149,8 +153,8 @@ public sealed partial class MainWindow
         RefreshPanelReferences();
         aiFloatingPrompt.Text = DocumentAiPrompt(session, task);
         dockOperationName.Text = Locale.T(DockTaskName(task));
-        aiFloatingOperation.Text = Locale.T(task.DisplayName());
-        AutomationProperties.SetName(dockOperation, "Choose AI operation · " + dockOperationName.Text);
+        ToolTip.SetTip(aiFloatingMore!, $"{Locale.T("More AI operations")} · {Locale.T(task.DisplayName())}");
+        AutomationProperties.SetName(dockOperation, Locale.Message("Choose AI operation · " + dockOperationName.Text));
         aiFloatingPrompt.PlaceholderText = Locale.T(task switch
         {
             AiTaskKind.GenerateImage => "Describe the image you want to create…",

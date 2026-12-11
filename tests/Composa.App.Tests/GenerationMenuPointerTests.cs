@@ -46,7 +46,8 @@ public class GenerationMenuPointerTests
                 dock.Activate(section);
                 Pump();
             }
-            var chooser = section.Content.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiDockOperation");
+            var chooser = Assert.IsType<DockGroup>(section.Frame).GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Name == "AiDockOperation");
             Assert.True(chooser.IsEffectivelyEnabled);
             var text = chooser.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Gen Fill");
             var menu = Assert.IsType<MenuFlyout>(chooser.Flyout);

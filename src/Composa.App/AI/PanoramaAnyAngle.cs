@@ -46,6 +46,7 @@ internal static class PanoramaAnyAngle
             throw new InvalidOperationException("Qwen 2.1 AnyAngle requires: " + string.Join(", ", check.Missing));
         var originalName = await client.UploadPngAsync("panorama-original", original, token);
         var shotName = await client.UploadPngAsync("panorama-shot", shot, token);
+        if (client is ComfyClient transport) transport.Transfer?.Report(new("Waiting for image provider…"));
         graph["1"]!["inputs"]!["image"] = originalName;
         graph["2"]!["inputs"]!["image"] = shotName;
         var result = await client.ExecuteAsync(graph, cancellationToken: token);

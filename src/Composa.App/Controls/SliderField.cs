@@ -66,17 +66,15 @@ public sealed class SliderField : Control
     internal bool AbsoluteTrack { get; set; }
     internal bool TrackStartsAtZero { get; set; }
     internal string Unit { get; set; } = "";
-    internal bool PanelParameter { get; set; }
     internal double? PanelLabelWidth { get; set; }
     internal double? TrackCeiling { get; set; }
     // Narrow toolbar fields keep their full scrub area and put the track under the label and value.
-    private bool IsStacked(double width) => !PanelParameter && width < 212;
+    private bool IsStacked(double width) => width < 212;
     private double ValueColumn(double width) => IsStacked(width) ? Math.Min(56, width * .36) : 57;
     private bool UseModernControls => GetValue(Palette.UpdatedControlsProperty);
-    private bool ShowThinTrack => PanelParameter || UseModernControls;
     private bool Stacked => IsStacked(Bounds.Width);
     private double ValueWidth => ValueColumn(Bounds.Width);
-    private double TrackLeft => Stacked ? 4 : Math.Min(PanelLabelWidth ?? 160, Bounds.Width * (PanelParameter ? .46 : .5));
+    private double TrackLeft => Stacked ? 4 : Math.Min(PanelLabelWidth ?? 160, Bounds.Width * .5);
     private double TrackRight => Stacked ? Bounds.Width - 4 : Bounds.Width - ValueWidth - 8;
     private double TextCenter => Stacked ? (Bounds.Height - 9) / 2 : Bounds.Height / 2;
     private double TrackCenter => Stacked ? Bounds.Height - 5 : Bounds.Height / 2;
@@ -212,7 +210,7 @@ public sealed class SliderField : Control
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        if (!ShowThinTrack)
+        if (!UseModernControls)
         {
             var editorLeft = IsResetVisible ? ResetWidth + ResetMargin * 2 : 0;
             resetButton?.Arrange(new Rect(ResetMargin, ResetMargin, ResetWidth, Math.Max(0, finalSize.Height - ResetMargin * 2)));
@@ -290,7 +288,7 @@ public sealed class SliderField : Control
 
     public override void Render(DrawingContext context)
     {
-        if (!ShowThinTrack)
+        if (!UseModernControls)
         {
             RenderFilledField(context);
             return;
@@ -307,9 +305,7 @@ public sealed class SliderField : Control
         var filled = new Rect(Math.Min(x, origin), rail.Y, Math.Abs(x - origin), rail.Height);
         using var opacity = context.PushOpacity(IsEnabled ? 1 : .45);
         context.DrawRectangle(Palette.Edge, null, rail, 1, 1);
-        if (PanelParameter && trackBrush is { } panelColors)
-            context.DrawRectangle(panelColors, null, new Rect(rail.X, TrackCenter - 1.5, rail.Width, 3), 1.5, 1.5);
-        else if (trackBrush is { } colors)
+        if (trackBrush is { } colors)
         {
             using (context.PushOpacity(TrackRestOpacity))
                 context.DrawRectangle(colors, null, rail, 1, 1);
@@ -320,7 +316,7 @@ public sealed class SliderField : Control
         }
         else if (filled.Width > 0)
             context.DrawRectangle(Palette.Foreground, null, filled, 1, 1);
-        var radius = PanelParameter ? 5 : Stacked ? 3.5 : 4.5;
+        var radius = Stacked ? 3.5 : 4.5;
         context.DrawEllipse(Palette.Foreground, null, new Point(x, TrackCenter), radius, radius);
 
         var culture = System.Globalization.CultureInfo.CurrentCulture;
@@ -329,7 +325,7 @@ public sealed class SliderField : Control
         {
             var right = Stacked ? Bounds.Width - ValueWidth : TrackLeft;
             var caption = new FormattedText(Locale.T(label), culture, FlowDirection.LeftToRight, typeface,
-                PanelParameter ? 12 : 11, PanelParameter ? Palette.Foreground : Palette.Secondary)
+                11, Palette.Secondary)
             {
                 MaxTextWidth = Math.Max(1, right - 10),
                 MaxLineCount = 1,
@@ -339,11 +335,8 @@ public sealed class SliderField : Control
         }
         if (!editing)
         {
-            var number = new FormattedText(Text + Unit, culture, FlowDirection.LeftToRight,
-                PanelParameter ? new Typeface("monospace") : typeface, 12, Palette.Foreground);
-            if (PanelParameter)
-                context.DrawRectangle(Palette.Field, null, new Rect(Bounds.Width - ValueWidth, 2, ValueWidth, Bounds.Height - 4), 3, 3);
-            context.DrawText(number, new Point(Bounds.Width - number.Width - (PanelParameter ? 5 : 2), TextCenter - number.Height / 2));
+            var number = new FormattedText(Text + Locale.Unit(Unit), culture, FlowDirection.LeftToRight, typeface, 12, Palette.Foreground);
+            context.DrawText(number, new Point(Bounds.Width - number.Width - 2, TextCenter - number.Height / 2));
         }
         if (IsFocused || dragging || hovered)
             context.DrawRectangle(null, IsFocused || dragging ? FocusPen : HoverPen, bounds.Deflate(1), 4, 4);
@@ -372,7 +365,7 @@ public sealed class SliderField : Control
         dragging = false;
         e.Pointer.Capture(this);
         if (AbsoluteTrack && pressAt.X >= TrackLeft && pressAt.X <= TrackRight &&
-            (PanelParameter || Math.Abs(pressAt.Y - TrackCenter) <= 5 && !e.KeyModifiers.HasFlag(KeyModifiers.Alt)))
+            Math.Abs(pressAt.Y - TrackCenter) <= 5 && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
         {
             dragging = true;
             ScrubStateChanged?.Invoke(true);

@@ -245,7 +245,7 @@ public sealed class WorkingColorPicker : StackPanel
             this.profile = profile; this.displayProfile = displayProfile; this.strip = strip; this.pick = pick; this.horizontal=horizontal;
             Width = strip ? 24 : 256; Height = 192; Focusable = true;
             Cursor = new Cursor(StandardCursorType.Cross);
-            Avalonia.Automation.AutomationProperties.SetName(this, strip ? "Hue" : "Saturation and brightness");
+            Avalonia.Automation.AutomationProperties.SetName(this, strip ? Locale.T("Hue") : Locale.T("Saturation and brightness"));
         }
         public void Update(float hue, float saturation, float value)
         {

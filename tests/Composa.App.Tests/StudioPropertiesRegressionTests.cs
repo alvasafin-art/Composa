@@ -206,11 +206,10 @@ public sealed class StudioPropertiesRegressionTests
             var section = dock.Section("AI Generation");
             dock.SetVisible(section, true);
             dock.Activate(section);
-            var header = Assert.IsType<DockGroup>(section.Frame).Header;
-            await Until(() => header.GetVisualDescendants().OfType<StackPanel>()
+            await Until(() => section.Content.GetVisualDescendants().OfType<StackPanel>()
                 .Any(row => row.Name == "AiCreditEstimate" && row.IsEffectivelyVisible));
             var controls = section.Content.GetVisualDescendants().ToArray();
-            var badge = header.GetVisualDescendants().OfType<StackPanel>().Single(row => row.Name == "AiCreditEstimate");
+            var badge = controls.OfType<StackPanel>().Single(row => row.Name == "AiCreditEstimate");
             Assert.Equal("≈15526 RUB", badge.Children.OfType<TextBlock>().Single().Text);
             Assert.Contains("15525", Assert.IsType<string>(ToolTip.GetTip(badge)));
             Assert.True(badge.Children[0].IsEffectivelyVisible);

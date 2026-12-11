@@ -32,24 +32,21 @@ public sealed partial class MainWindow
             else if (layerId == null) target.GradientRadial = radial;
         }, double.NaN);
         kind.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var scrubbingOpacity = false;
         var opacityChanged = false;
-        var opacity = Ui.SliderField("Opacity", (layer?.Opacity ?? target.GradientOpacity) * 100, 0, 100, value =>
+        var opacity = new LayerOpacityField("GradientOpacity");
+        opacity.Changed += value =>
         {
             if (syncing || session != target) return;
             if (CurrentLayer() is { PlacedGradient: { } placed } live)
             {
-                target.ChangeGradientLayer(live, placed, value / 100, merge: scrubbingOpacity && opacityChanged);
-                opacityChanged = scrubbingOpacity;
+                target.ChangeGradientLayer(live, placed, value / 100, merge: opacity.IsPointerEditing && opacityChanged);
+                opacityChanged = opacity.IsPointerEditing;
             }
             else if (layerId == null) target.GradientOpacity = value / 100;
-        });
-        opacity.ScrubStateChanged += active => { scrubbingOpacity = active; opacityChanged = false; };
-        opacity.Width = double.NaN;
-        opacity.PanelParameter = true;
-        opacity.Unit = "%";
+        };
+        opacity.EditEnded += () => opacityChanged = false;
         body.Children.Add(PaintLayout.Columns("*,*", 8, Ui.Label(Locale.T("Gradient type"), Palette.Secondary), kind));
-        body.Children.Add(opacity);
+        body.Children.Add(PaintLayout.Columns("*,*", 8, Ui.Label(Locale.T("Opacity"), Palette.Secondary), opacity));
         body.Children.Add(ramp);
         void Refresh()
         {

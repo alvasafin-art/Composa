@@ -1096,7 +1096,7 @@ public sealed partial class MainWindow
         {
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = photoshop ? "Save as PSD" : "Save Document", SuggestedFileName = target.Title + (photoshop ? PsdExport.Extension : ProjectFile.Extension),
+                Title = photoshop ? Locale.T("Save as PSD") : Locale.T("Save Document"), SuggestedFileName = target.Title + (photoshop ? PsdExport.Extension : ProjectFile.Extension),
                 DefaultExtension = (photoshop ? PsdExport.Extension : ProjectFile.Extension).TrimStart('.'),
                 FileTypeChoices = photoshop ? [PhotoshopType] : [ProjectType, PhotoshopType]
             });

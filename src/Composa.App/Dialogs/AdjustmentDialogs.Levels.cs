@@ -166,7 +166,7 @@ public static partial class AdjustmentDialogs
         field.Name = "Levels" + label.Replace(" ", "");
         field.MinWidth = field.MinHeight = 0;
         field.Height = PanelParameter.ControlHeight;
-        field.Padding = new Thickness(8, 0);
+        field.Padding = Palette.CompactCapsulePadding;
         field.VerticalContentAlignment = VerticalAlignment.Center;
         AutomationProperties.SetName(field, Locale.T(label));
         return field;
@@ -182,7 +182,7 @@ public static partial class AdjustmentDialogs
         var button = Ui.TextButton(text, click);
         button.MinWidth = button.MinHeight = 0;
         button.Height = PanelParameter.ControlHeight;
-        button.Padding = new Thickness(10, 0);
+        button.Padding = Palette.CompactCapsulePadding;
         button.VerticalContentAlignment = VerticalAlignment.Center;
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         return button;

@@ -16,10 +16,10 @@ internal sealed class AiInlineRun
     private enum Phase { Ready, Queue, Wait, Progress, Apply, Cancel, Done, Charge, Failed, Cancelled }
     private static readonly Icons.Icon Clock = new("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18Z M12 7v5l3 2");
     private static readonly Icons.Icon Check = new("M5 12l4 4L19 6");
-    private const double Width = 100;
+    private const double Width = 84;
     private const double Height = 28;
     private const double Radius = Height / 2;
-    private const double VariantWidth = 24;
+    private const double VariantWidth = Height;
     private const double ColorPeriod = 420;
     private const double ColorTravelTime = 6600;
     private const double ColorOverscan = 16;
@@ -45,7 +45,7 @@ internal sealed class AiInlineRun
     private readonly Action stop;
     private readonly Action ready;
     private readonly Action<int> launch;
-    private readonly TextBlock caption = Ui.Label("", size: 11.5, weight: FontWeight.SemiBold);
+    private readonly TextBlock caption = Ui.Label("", size: AiGenerationControls.ToolbarLabelSize, weight: FontWeight.SemiBold);
     private StackPanel? label;
     private Control? outgoing;
     private TranslateTransform? enter;
@@ -71,6 +71,7 @@ internal sealed class AiInlineRun
         this.launch = launch;
         this.stop = stop;
         this.ready = ready;
+        caption.VerticalAlignment = VerticalAlignment.Center;
         run.Name = "AiRun";
         run.Classes.Remove("accent");
         run.Width = run.MinWidth = Width;
@@ -104,7 +105,7 @@ internal sealed class AiInlineRun
         more.Width = VariantWidth;
         more.MinWidth = 0;
         more.Height = more.MinHeight = Height;
-        more.Padding = default;
+        more.Padding = new Thickness(0, 0, 2, 0);
         more.CornerRadius = new CornerRadius(0, Radius, Radius, 0);
         more.HorizontalContentAlignment = HorizontalAlignment.Center;
         more.VerticalContentAlignment = VerticalAlignment.Center;
@@ -246,7 +247,8 @@ internal sealed class AiInlineRun
         var text = phase switch
         {
             Phase.Queue => Locale.T("Queued"),
-            Phase.Wait => time,
+            Phase.Wait => operation?.TransferBytes is { } bytes
+                ? string.Format(Locale.T("{0:0.0} MB"), bytes / 1_000_000d) : time,
             Phase.Progress => $"{time} · {Math.Round(nextProgress * 100)}%",
             Phase.Apply => Locale.T("Inserting"),
             Phase.Cancel => Locale.T("Stopping"),
@@ -258,7 +260,7 @@ internal sealed class AiInlineRun
         };
         if (caption.Text != text)
         {
-            const double fontSize = 11.5;
+            const double fontSize = AiGenerationControls.ToolbarLabelSize;
             var typeface = new Typeface(caption.FontFamily, caption.FontStyle, caption.FontWeight);
             var measured = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, fontSize, caption.Foreground);
             caption.FontSize = fontSize * Math.Min(1, captionWidth / Math.Max(1, measured.Width));

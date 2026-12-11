@@ -1,9 +1,11 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Composa.App.Controls;
+using Composa.App.Dialogs;
 
 namespace Composa.App;
 
@@ -16,7 +18,7 @@ public sealed partial class MainWindow
         button.MinWidth = 0;
         button.MinHeight = 0;
         button.Height = 29;
-        button.Padding = new Thickness(9, 0);
+        button.Padding = Palette.CompactCapsulePadding;
         button.FontSize = 11.5;
         button.VerticalContentAlignment = VerticalAlignment.Center;
         button.CornerRadius = Palette.Capsule;
@@ -59,15 +61,11 @@ public sealed partial class MainWindow
         return button;
     }
 
-    private static Button SceneComparison(string name, Action action) =>
-        SceneIcon(Icons.LayoutColumns, "Show before", name, action);
-
-    private static void SceneComparisonState(Button button, bool before)
+    private static ToggleButton SceneComparison(string name, Action action)
     {
-        var title = Locale.T(before ? "Show result" : "Show before");
-        AutomationProperties.SetName(button, title);
-        Locale.Tip(button, title);
-        button.Background = before ? Palette.Selected : Brushes.Transparent;
+        var button = PanelParameter.OriginalComparison(name);
+        button.Click += (_, _) => action();
+        return button;
     }
 
     private static Control SceneHeading(string title, params Button[] buttons)
@@ -82,11 +80,11 @@ public sealed partial class MainWindow
     }
 
     private static Button SceneReset(string name, Action action) =>
-        SceneIcon(new Icons.Icon("M4 11a8 8 0 1 1 2 6 M4 5v6h6"), "Reset to original", name, action);
+        PanelParameter.ResetButton(name, "Reset to original", action);
 
     private static ProgressBar SceneProgress(string name) => new()
     {
-        Name = name, IsIndeterminate = true, Height = 3, IsVisible = false,
+        Name = name, IsIndeterminate = true, IsVisible = false,
         HorizontalAlignment = HorizontalAlignment.Stretch
     };
 

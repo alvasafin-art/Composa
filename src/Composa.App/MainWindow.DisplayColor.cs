@@ -64,7 +64,7 @@ public sealed partial class MainWindow
         var mode = settings.DisplayColorMode; var path = settings.DisplayProfilePath;
         var choices = new[] { "System display profile", "sRGB / system-managed display", "Custom display ICC" };
         var combo = new ComboBox { ItemsSource = choices, SelectedIndex = Enum.IsDefined(mode) ? (int)mode : 0, Width = 300 };
-        var fileLabel = Ui.Label(path == null ? "No custom profile selected" : Path.GetFileName(path), Palette.Secondary);
+        var fileLabel = Ui.Label(path == null ? Locale.T("No custom profile selected") : Path.GetFileName(path), Palette.Secondary);
         fileLabel.MaxWidth = 250; fileLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         Action validate = () => { };
         var load = Ui.TextButton("Choose display ICC…", async () =>
@@ -79,7 +79,7 @@ public sealed partial class MainWindow
         var description = Ui.Label(displayDescription, Palette.Secondary); description.MaxWidth = 420; description.TextTrimming = TextTrimming.CharacterEllipsis;
         Locale.Tip(description, displayDescription);
         var dialog = new DialogWindow("Display Color", Ui.Column(12, description, combo, Ui.Row(10, load, fileLabel),
-            new TextBlock { MaxWidth = 420, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, TextWrapping = TextWrapping.Wrap, Text = "Display conversion affects previews only. Exports keep the document's profile. On Windows use System; with automatic system color management enabled, keep System or sRGB. Otherwise choose the ICC supplied for your calibrated display." }));
+            new TextBlock { MaxWidth = 420, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, TextWrapping = TextWrapping.Wrap, Text = Locale.T("Display conversion affects previews only. Exports keep the document's profile. On Windows use System; with automatic system color management enabled, keep System or sRGB. Otherwise choose the ICC supplied for your calibrated display.") }));
         validate = () => dialog.CanAccept = combo.SelectedIndex != 2 || path != null && File.Exists(path);
         combo.SelectionChanged += (_, _) => validate(); validate();
         if (!await dialog.Ask(this)) return;

@@ -61,7 +61,7 @@ internal sealed class MockupPreparationWindow : Window
         status = Ui.Label(Locale.T("Preparing the surface for your artwork…"), Palette.Secondary, 12);
         status.TextWrapping = TextWrapping.Wrap;
         status.IsVisible = calculation == null;
-        progress = new ProgressBar { Height = 4, Minimum = 0, Maximum = 3, Value = 0 };
+        progress = new ProgressBar { Minimum = 0, Maximum = 3, Value = 0 };
         Content = new Border
         {
             Background = Palette.Panel, BorderBrush = Palette.Field, BorderThickness = new Thickness(1),

@@ -75,7 +75,7 @@ public sealed class AssistantWindow : Window
         var controls = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 8 };
         controls.Children.Add(attach); At(controls, applyEdits, column: 1); At(controls, cancel, column: 2); At(controls, send, column: 3);
         activityPanel = new Expander { Header = Locale.T("Current operations"), Content = activity, IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        activityTimer.Tick += (_, _) => activityPanel.Header = $"Current operations · {busyClock.Elapsed:mm\\:ss}";
+        activityTimer.Tick += (_, _) => activityPanel.Header = Locale.Message($"Current operations · {busyClock.Elapsed:mm\\:ss}");
         var composer = Ui.Column(8, attachments, mode, activityPanel, prompt, controls, status);
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 8, Margin = new Thickness(12) };
         root.Children.Add(header); At(root, scroll, row: 1); At(root, composer, row: 2);
@@ -275,7 +275,7 @@ public sealed class AssistantWindow : Window
         {
             var index = conversation.Entries.IndexOf(entry);
             if (index >= 0) conversation.Entries[index] = entry with
-            { Text = "The edit was not applied; the document was restored.\n" + error.Message, Outcome = "Not applied. The edit was rolled back." };
+            { Text = Locale.Message("The edit was not applied; the document was restored.\n" + error.Message), Outcome = "Not applied. The edit was rolled back." };
             pending.Remove(entry);
             throw;
         }
@@ -293,7 +293,7 @@ public sealed class AssistantWindow : Window
             });
         foreach (var entry in conversation.Entries)
         {
-            var body = Ui.Column(7, Ui.Label(entry.Role == "user" ? "You" : entry.IsScriptArtifact ? "Assistant · script" : entry.Script.Length > 0 && entry.Outcome == null ? "Assistant · proposed edit" : "Assistant", weight: FontWeight.SemiBold),
+            var body = Ui.Column(7, Ui.Label(entry.Role == "user" ? Locale.T("You") : entry.IsScriptArtifact ? Locale.Message("Assistant · script") : entry.Script.Length > 0 && entry.Outcome == null ? Locale.Message("Assistant · proposed edit") : Locale.T("Assistant"), weight: FontWeight.SemiBold),
                 new SelectableTextBlock { Text = entry.Text, TextWrapping = TextWrapping.Wrap });
             if (entry.ActionLog.Length > 0) body.Children.Add(new Expander { Header = Locale.T("Operations"), HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Content = new TextBox { Text = entry.ActionLog, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 260 } });
@@ -302,8 +302,8 @@ public sealed class AssistantWindow : Window
             {
                 if (entry.IsScriptArtifact && entry.Outcome == null)
                     body.Children.Add(new TextBlock { Text = entry.ScriptTarget == "photoshop"
-                        ? "Script only · not executed. Save as JSX for Photoshop."
-                        : "Script only · not executed. Save it for reuse, or choose Apply edit explicitly.", Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap });
+                        ? Locale.Message("Script only · not executed. Save as JSX for Photoshop.")
+                        : Locale.Message("Script only · not executed. Save it for reuse, or choose Apply edit explicitly."), Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap });
                 var code = new TextBox { Text = entry.Script, AcceptsReturn = true, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
                     FontFamily = FontFamily.Parse("Consolas"), MinHeight = 80, MaxHeight = 220 };
                 var save = Ui.TextButton("Save script…", () => _ = SaveScript(entry.Script, entry.ScriptTarget));

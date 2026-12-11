@@ -54,7 +54,7 @@ public sealed partial class AiTaskService
         {
             if (request.Task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground)
             {
-                await RunDirectSceneAsync(editor, generator, request, targetAvailable, initialState, initialLayer, linked.Token, ReportCharge);
+                await RunDirectSceneAsync(editor, generator, request, targetAvailable, initialState, initialLayer, linked, ReportCharge);
                 return false;
             }
             var expand = request.Task == AiTaskKind.GenerativeExpand;
@@ -117,17 +117,17 @@ public sealed partial class AiTaskService
                     timeout.CancelAfter(TimeSpan.FromMinutes(5));
                     try
                     {
-                        image = await Task.Run(() => upscale
-                            ? DirectImageUtilities.UpscaleAsync(generator, prepared!.SourceImage, request.Settings.UpscaleFactor, timeout.Token, ReportCharge)
-                            : DirectImageUtilities.SelectAsync(generator, prepared!.SourceImage, timeout.Token), timeout.Token);
+                        image = await TrackTransfer(linked, progress => Task.Run(() => upscale
+                            ? DirectImageUtilities.UpscaleAsync(generator, prepared!.SourceImage, request.Settings.UpscaleFactor, timeout.Token, ReportCharge, progress)
+                            : DirectImageUtilities.SelectAsync(generator, prepared!.SourceImage, timeout.Token, progress), timeout.Token));
                     }
                     catch (OperationCanceledException) when (!linked.IsCancellationRequested)
                     { throw new InvalidOperationException("The selected AI operation timed out."); }
                 }
                 else
                 {
-                    image = await generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
-                        editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit);
+                    image = await TrackTransfer(linked, progress => generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
+                        editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit, progress: progress));
                     if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image));
                     if (remove && prepared!.SelectionMask is { } removal)
                     {
@@ -142,7 +142,7 @@ public sealed partial class AiTaskService
             }
             var mode = selectionTask ? AiOutputMode.Selection : outputMask != null ? AiOutputMode.NewLayerWithMask : AiOutputMode.NewLayer;
             var placement = upscale ? prepared!.TargetBounds : edit || selectionTask ? bounds : Fit(remaining[0], bounds);
-            Operation = Operation! with { Stage = "Applying result" };
+            Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null, TransferBytes = null };
             StateChanged?.Invoke();
             await WaitForResultTargetAsync(target, targetAvailable, linked.Token);
             var depthScale = target.Document.Depth == ColorDepth.Sixteen ? 4 : 1;

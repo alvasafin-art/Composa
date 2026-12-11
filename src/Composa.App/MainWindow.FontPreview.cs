@@ -48,8 +48,9 @@ public sealed partial class MainWindow
             row.Children.Add(Ui.Label(family));
             if (Missing(family))
             {
-                var warning = Ui.Label("⚠", Palette.Secondary);
+                var warning = Ui.Warning(Ui.Label("⚠", Palette.SettingsWarningText));
                 warning.Margin = new Thickness(8, 0, 0, 0);
+                warning.Padding = new Thickness(6, 1);
                 const string message = "Some characters in this text are missing from the font";
                 Locale.Tip(warning, message);
                 Avalonia.Automation.AutomationProperties.SetName(warning, message);

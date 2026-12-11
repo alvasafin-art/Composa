@@ -12,8 +12,6 @@ namespace Composa.App.Dialogs;
 /// </summary>
 public static class GridSettingsDialog
 {
-    private static readonly IBrush Warning = new SolidColorBrush(Color.Parse("#E0A040"));
-
     public static async Task<(LayoutGrid Grid, GridAppearance Appearance)?> Show(Window owner, LayoutGrid initialGrid, GridAppearance initialAppearance,
         Action<LayoutGrid, GridAppearance> preview)
     {
@@ -29,6 +27,11 @@ public static class GridSettingsDialog
         NumericUpDown spacingBox = null!, subdivisionsBox = null!;
         var swatch = new Controls.ColorSwatch { Width = 44, Height = 24, CornerRadius = new CornerRadius(3), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
         var note = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 360, FontSize = 12 };
+        var warningText = new TextBlock
+        {
+            Foreground = Palette.SettingsWarningText, TextWrapping = TextWrapping.Wrap, MaxWidth = 360, FontSize = 12
+        };
+        var warning = Ui.Warning(warningText);
 
         void Change(GridAppearance a, LayoutGrid g)
         {
@@ -42,10 +45,12 @@ public static class GridSettingsDialog
             subdivisionsBox.Value = g.Subdivisions;
             updating = false;
             swatch.Background = new SolidColorBrush(a.Color.ToAvalonia());
-            note.Text = g.IsValid
-                ? $"A subdivision every {g.Step:0.##} pixels."
-                : $"Use gridlines every {LayoutGrid.MinSpacing}-{LayoutGrid.MaxSpacing} pixels and {LayoutGrid.MinSubdivisions}-{LayoutGrid.MaxSubdivisions} subdivisions, no more than the pixels between gridlines.";
-            note.Foreground = g.IsValid ? Palette.Secondary : Warning;
+            note.Text = Locale.Message($"A subdivision every {g.Step:0.##} pixels.");
+            note.Foreground = Palette.Secondary;
+            note.IsVisible = g.IsValid;
+            warning.IsVisible = !g.IsValid;
+            if (!g.IsValid)
+                warningText.Text = Locale.Message($"Use gridlines every {LayoutGrid.MinSpacing}-{LayoutGrid.MaxSpacing} pixels and {LayoutGrid.MinSubdivisions}-{LayoutGrid.MaxSubdivisions} subdivisions, no more than the pixels between gridlines.");
             dialog.CanAccept = g.IsValid;
             if (g.IsValid) preview(g, a);
         }
@@ -74,7 +79,7 @@ public static class GridSettingsDialog
             ("Opacity", opacityField),
             ("Gridline every", Ui.Row(6, spacingBox, Ui.Label(Locale.T("pixels"), Palette.Secondary))),
             ("Subdivisions", subdivisionsBox));
-        dialog = new DialogWindow("Grid Settings", Ui.Column(12, form, note, restore));
+        dialog = new DialogWindow("Grid Settings", Ui.Column(12, form, note, warning, restore));
         Change(appearance, grid);
         return await dialog.Ask(owner) ? (grid, appearance) : null;
     }

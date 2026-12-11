@@ -11,6 +11,11 @@ Composa is a from-scratch implementation of the macOS image editor [Compositor](
 - `tests/Composa.Core.Tests`: xUnit tests that drive `EditorSession` directly.
 - `tests/Composa.App.Tests`: Avalonia headless tests with real Skia rendering. They save screenshots to `artifacts/screenshots/` (git-ignored), which is the way to check UI changes visually without a display. Every screenshot goes through `Screenshots.Save`, never `CaptureRenderedFrame().Save`: Avalonia encodes through an image that only points at the frame's pixels, so a frame nothing holds on to can be collected during the encode and the test process dies with a segmentation fault. A zero-byte screenshot in the CI artifact marks the test that was saving when that happened.
 
+## Interface design
+
+- Before designing or changing UI, read the [Composa interface style guide](docs/design/ui-style/README.md) and use the [surface map](docs/design/ui-style/surfaces.md) for screen layout. Identify the closest equivalent in the current editor and reuse its component, theme resources, spacing and states. If existing variants disagree, follow the pattern and code reference named in the guide. Apply this to mockups, new screens and changes to existing controls.
+- Check the affected surfaces in the supported themes, in Russian and English, and at the narrowest supported layout. Use the existing headless screenshot tests for visual comparisons. When a change establishes a new shared pattern or an intentional exception, update the style guide in the same PR.
+
 ## Rules that keep the editor correct
 
 - Bitmaps are immutable once they are part of a committed document. An edit copies the bitmap, changes the copy and swaps it into the layer. Undo snapshots (`Document.Clone()`) share bitmaps with the live document, so mutating or disposing a committed bitmap corrupts history and can crash in native code. Only dispose bitmaps you created during the same uncommitted edit.

@@ -107,7 +107,7 @@ public sealed partial class MainWindow
         {
             var proposal = pending.Proposal;
             var flow = proposal.Settings.Direction == LayoutDirection.Row ? Locale.T("Row") : Locale.T("Column");
-            var details = Ui.Label($"{flow} · {proposal.Settings.Gap:0.##} {Locale.T("px")}", Palette.Secondary);
+            var details = Ui.Label($"{flow} · {proposal.Settings.Gap:0.##}{Locale.Unit(" px")}", Palette.Secondary);
             body.Children.Add(details);
             body.Children.Add(new TextBlock { Text = Locale.T(LayoutPreviewMessage(proposal)), Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap });
             var cancel = LayoutButton("Cancel", () => FinishLayoutProposal(false));
