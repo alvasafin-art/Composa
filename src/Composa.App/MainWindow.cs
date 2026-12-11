@@ -48,6 +48,8 @@ public sealed partial class MainWindow : Window
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false,
         Padding = new Thickness(12,6), Margin = new Thickness(10,8), IsVisible = false };
     private readonly TextBlock hintText = new() { Foreground = Palette.Secondary, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock warningText = new() { Foreground = Palette.SettingsWarningText, TextWrapping = TextWrapping.Wrap };
+    private readonly Border canvasWarning;
     private readonly TextBlock aiText = new() { Foreground = Palette.Accent };
     private readonly Border aiContextHost = new() { Background = Brushes.Transparent, Padding = new Thickness(8, 0, 0, 0), IsVisible = false };
     private readonly AiTaskService aiTasks;
@@ -123,7 +125,15 @@ public sealed partial class MainWindow : Window
         aiFloatingHost.SizeChanged += (_, _) => RefreshAiFloatingPosition();
         aiFloatingLayer.Children.Add(aiFloatingHost);
         commandNotice.Child = hintText;
-        var canvasHost = new Panel { Children = { canvas, welcome, aiFloatingLayer, regionCardLayer, commandNotice } };
+        canvasWarning = Ui.Warning(warningText);
+        canvasWarning.Name = "CanvasWarning";
+        canvasWarning.HorizontalAlignment = HorizontalAlignment.Center;
+        canvasWarning.VerticalAlignment = VerticalAlignment.Top;
+        canvasWarning.Margin = new Thickness(10, 8);
+        canvasWarning.MaxWidth = 560;
+        canvasWarning.IsHitTestVisible = false;
+        canvasWarning.IsVisible = false;
+        var canvasHost = new Panel { Children = { canvas, welcome, aiFloatingLayer, regionCardLayer, commandNotice, canvasWarning } };
         elementLibrary = new ElementLibrary(libraryFolder ?? AppPaths.Library);
         libraryPanel = BuildResourceLibrary();
         workspaceGrid.ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto,Auto,Auto");
@@ -485,7 +495,12 @@ public sealed partial class MainWindow : Window
                 Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiUi);
         };
         added.Problem += message => { if (added == session) ShowProblem(message); };
-        added.LayersChanged += () => { if (added == session) OnSessionLayersChanged(); };
+        added.LayersChanged += () =>
+        {
+            if (added != session) return;
+            OnSessionLayersChanged();
+            UpdateStatus();
+        };
         added.ChannelsChanged += () =>
         {
             if (added != session) return;
@@ -493,7 +508,12 @@ public sealed partial class MainWindow : Window
             if (added.IsEditingMask != optionsEditingMask || added.IsEditingComponent != optionsEditingComponent) RebuildOptions();
             else refreshOptions?.Invoke();
         };
-        added.TextChanged += () => { if (added == session) refreshOptions?.Invoke(); };
+        added.TextChanged += () =>
+        {
+            if (added != session) return;
+            refreshOptions?.Invoke();
+            UpdateStatus();
+        };
         var wasPaintingSelection = false;
         added.SelectionChanged += () =>
         {
@@ -1379,10 +1399,12 @@ public sealed partial class MainWindow : Window
 
     private void UpdateStatus()
     {
-        hintText.Text = Locale.Message(problem ?? recovery?.Warning ?? (saving.Count > 0
+        var warning = problem ?? recovery?.Warning ?? TextFrameWarning();
+        warningText.Text = Locale.Message(warning ?? "");
+        canvasWarning.IsVisible = !string.IsNullOrEmpty(warningText.Text);
+        hintText.Text = Locale.Message((saving.Count > 0
             ? "Saving " + string.Join(", ", saving.Values.Select(w => Path.GetFileName(w.Path))) + "…" : note) ?? "");
-        commandNotice.IsVisible = !string.IsNullOrEmpty(hintText.Text);
-        hintText.Foreground = problem != null ? new SolidColorBrush(Color.Parse("#FFB454")) : Palette.Secondary;
+        commandNotice.IsVisible = !canvasWarning.IsVisible && !string.IsNullOrEmpty(hintText.Text);
         UpdateZoomStatus();
     }
 

@@ -205,7 +205,10 @@ public sealed partial class MainWindow
             return;
         }
         SetPropertiesHeading(s.WarpEdit != null ? "Warp" : RailButton(s.Tool).Current?.Name ?? s.Tool.ToString());
-        body.Children.Add(Ui.Label(layer.Name, weight: Avalonia.Media.FontWeight.SemiBold));
+        var layerTitle = Ui.Label(layer.Name, weight: Avalonia.Media.FontWeight.SemiBold);
+        layerTitle.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(layerTitle, layer.Name);
+        body.Children.Add(layerTitle);
         if (layer.IsAdjustment)
         {
             if (layer.SceneDepth is { } effect)
@@ -233,6 +236,12 @@ public sealed partial class MainWindow
         }
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
+        if (optionsLayoutInspector != LayoutInspector.Group && s.Tool == Tool.Move && s.CanWrapSingleInAutoLayout)
+        {
+            var wrapLayer = LayoutButton("Auto Layout", () => _ = PrepareAutoLayout());
+            wrapLayer.Name = "CreateAutoLayout";
+            body.Children.Add(wrapLayer);
+        }
         if (layer.Text != null)
         {
             AddStylePicker(body, s, CurrentLayer, LayerStyleKind.Text);
@@ -308,6 +317,14 @@ public sealed partial class MainWindow
 
     private static CheckBox PropertySwitch(string label, bool showState = false) =>
         new EditorSwitch(showState) { Content = Locale.T(label), MinHeight = 28, HorizontalAlignment = HorizontalAlignment.Stretch };
+
+    private string? TextFrameWarning()
+    {
+        if (session is not { IsEditingMask: false, IsEditingChannel: false } current ||
+            (!current.IsEditingText && current.ActiveLayer?.Text == null)) return null;
+        var style = current.CurrentTextStyle;
+        return style.UsesCompactFrame && style.IsBox && TextLayout.OverflowsFrame(style) ? "Text exceeds the frame" : null;
+    }
 
     private void BuildTypography(StackPanel body, EditorSession s)
     {
@@ -409,6 +426,13 @@ public sealed partial class MainWindow
             Flag("Trim height", "Trim vertical font metrics", t => t.Trim, (t, v) => t with { Trim = v }));
         var indentFlags = PropertyPair(Flag("Punctuation", "Hanging punctuation", t => t.HangingPunctuation, (t, v) => t with { HangingPunctuation = v }),
             Flag("List markers", "Hanging list indent", t => t.HangingList, (t, v) => t with { HangingList = v }));
+        var compactFrame = PropertySwitch("Compact text frame");
+        compactFrame.Name = "CompactTextFrame";
+        compactFrame.IsCheckedChanged += (_, _) =>
+        {
+            if (!updating) s.ChangeTextStyle(style => style with { CompactFrame = compactFrame.IsChecked == true });
+        };
+        body.Children.Add(compactFrame);
         var paragraph = Ui.Column(12, PropertyPair(vertical, list), Ui.Column(4, wrap, flowFlags),
             PropertyPair(Number("Paragraph gap", t => t.ParagraphSpacing, (t, v) => t with { ParagraphSpacing = v }),
                 Number("First-line indent", t => t.Indent, (t, v) => t with { Indent = v })),
@@ -437,6 +461,9 @@ public sealed partial class MainWindow
             updating = true;
             try
             {
+                var style = s.CurrentTextStyle;
+                compactFrame.IsVisible = !style.IsVertical && style.Path == null;
+                compactFrame.IsChecked = style.CompactFrame;
                 var type = s.InspectedTextStyle.Type;
                 foreach (var update in refresh) update(type);
                 var face = s.CurrentTextFace;

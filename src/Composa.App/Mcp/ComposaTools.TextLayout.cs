@@ -19,6 +19,6 @@ public sealed partial class ComposaTools
         var layout = new TextLayout(s.TextDefaults with { Text = text, Size = size, FontFamily = font ?? s.TextDefaults.FontFamily,
             Bold = bold, Italic = italic, BoxWidth = boxWidth, BoxHeight = boxHeight });
         return JsonSerializer.Serialize(new { width = layout.Width, height = layout.Height, lineCount = layout.Lines.Count, overflow = layout.Overflows,
-            padding = TextLayout.Padding, canvasWidth = s.Document.Width, canvasHeight = s.Document.Height });
+            padding = layout.Style.UsesCompactFrame ? 0 : TextLayout.Padding, canvasWidth = s.Document.Width, canvasHeight = s.Document.Height });
     });
 }

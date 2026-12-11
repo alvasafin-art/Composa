@@ -26,7 +26,7 @@ public sealed partial class MainWindow
         if (layoutProposal is { } pending && pending.Session == target && pending.Proposal.Revision == target.Revision
             && target.SelectedRoots().Select(layer => layer.Id).SequenceEqual(pending.Proposal.Selection)) return LayoutInspector.Preview;
         if (target.Document.SelectedLayerIds.Count == 1 && target.ActiveLayer?.AutoLayout != null) return LayoutInspector.Group;
-        if (target.CanOfferAutoLayout) return LayoutInspector.Offer;
+        if (target.CanOfferAutoLayout && !target.CanWrapSingleInAutoLayout) return LayoutInspector.Offer;
         if (target.ActiveLayer is { } child && !child.Clipped && target.CanSetLayoutSize(child) && target.AutoLayoutParent(child) != null)
             return LayoutInspector.Child;
         return LayoutInspector.None;
@@ -43,6 +43,11 @@ public sealed partial class MainWindow
             return;
         }
         if (target.Tool != Tool.Move) SelectTool(Tool.Move);
+        if (proposal.Boxes.Count == 1 && !proposal.ChangesPositions)
+        {
+            target.CreateAutoLayout(proposal, Locale.T("Auto Layout"));
+            return;
+        }
         layoutProposal = (target, proposal);
         canvas.SetLayoutProposal(proposal);
         RebuildOptions();
@@ -90,7 +95,7 @@ public sealed partial class MainWindow
         field.MinWidth = 0;
         field.Height = field.MinHeight = 30;
         field.FontSize = 12;
-        field.Padding = new Thickness(7, 0);
+        field.Padding = new Thickness(8, 0);
         field.HorizontalAlignment = HorizontalAlignment.Stretch;
         field.VerticalContentAlignment = VerticalAlignment.Center;
         return field;
@@ -102,7 +107,7 @@ public sealed partial class MainWindow
         {
             var proposal = pending.Proposal;
             var flow = proposal.Settings.Direction == LayoutDirection.Row ? Locale.T("Row") : Locale.T("Column");
-            var details = Ui.Label($"{flow}  ·  {proposal.Settings.Gap:0.##} px", Palette.Secondary);
+            var details = Ui.Label($"{flow} · {proposal.Settings.Gap:0.##} {Locale.T("px")}", Palette.Secondary);
             body.Children.Add(details);
             body.Children.Add(new TextBlock { Text = Locale.T(LayoutPreviewMessage(proposal)), Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap });
             var cancel = LayoutButton("Cancel", () => FinishLayoutProposal(false));
@@ -131,18 +136,38 @@ public sealed partial class MainWindow
         {
             if (!syncing && current() is { AutoLayout: { } live } group) target.SetAutoLayout(group, edit(live));
         }
-        var direction = Ui.Combo(Enum.GetValues<LayoutDirection>(), layout.Direction, value => value.ToString(),
-            value => Change(old => old with { Direction = value }), double.NaN);
+        var directionGroup = Guid.NewGuid().ToString();
+        var row = LayoutSegment("AutoLayoutRow", "Row", Icons.LayoutColumns, directionGroup,
+            () => Change(old => old with { Direction = LayoutDirection.Row }));
+        var column = LayoutSegment("AutoLayoutColumn", "Column", Icons.LayoutRows, directionGroup,
+            () => Change(old => old with { Direction = LayoutDirection.Column }));
+        var direction = Ui.Segments(row, column);
         direction.Name = "AutoLayoutDirection";
-        var alignment = Ui.Combo(Enum.GetValues<LayoutAlignment>(), layout.Alignment, value => value switch
+        var alignment = new Border { Name = "AutoLayoutAlignment" };
+        RadioButton[] alignmentButtons = [];
+        LayoutDirection? alignmentDirection = null;
+
+        RadioButton[] AlignmentButtons(LayoutDirection axis)
         {
-            LayoutAlignment.Center => "Center", LayoutAlignment.End => "Align End", _ => "Align Start"
-        }, value => Change(old => old with { Alignment = value }), double.NaN);
-        alignment.Name = "AutoLayoutAlignment";
-        controls.Children.Add(PropertyPair(CanvasLayoutEditor.Field("Direction", direction), CanvasLayoutEditor.Field("Alignment", alignment)));
+            var isRow = axis == LayoutDirection.Row;
+            var groupName = Guid.NewGuid().ToString();
+            var choices = new List<(LayoutAlignment Value, string Label, Icons.Icon Icon)>
+            {
+                (LayoutAlignment.Start, "Align Start", Icons.Packed(isRow ? "align-object-top" : "align-object-left")),
+                (LayoutAlignment.Center, "Center", Icons.Packed(isRow ? "align-object-middle" : "align-object-center")),
+                (LayoutAlignment.End, "Align End", Icons.Packed(isRow ? "align-object-bottom" : "align-object-right"))
+            };
+            if (isRow) choices.Add((LayoutAlignment.Baseline, "Align Text Baselines",
+                new Icons.Icon("M3 19h18 M5 15l4-10 4 10 M6.5 12h5 M17 10h3v5")));
+            return choices.Select(choice => LayoutSegment("AutoLayoutAlign" + choice.Value, choice.Label, choice.Icon,
+                groupName, () => Change(old => old with { Alignment = choice.Value }))).ToArray();
+        }
+        controls.Children.Add(PaintLayout.Columns("2*,4*", 8, CanvasLayoutEditor.Field("Direction", direction),
+            CanvasLayoutEditor.Field("Alignment", alignment)));
         var gap = LayoutNumber("AutoLayoutGap", layout.Gap, value => Change(old => old with { Gap = value }));
         controls.Children.Add(CanvasLayoutEditor.Field("Between elements", gap, "px"));
         var inset = LayoutNumber("AutoLayoutPadding", layout.Padding.Top, value => Change(old => old with { Padding = new(value, value, value, value) }));
+        inset.Watermark = Locale.T("Mixed values");
         var expanded = separateLayoutPadding || layout.Padding != new LayoutInsets(layout.Padding.Top, layout.Padding.Top, layout.Padding.Top, layout.Padding.Top);
         var detailRow = CanvasLayoutEditor.Row("*,*,*,*");
         var separate = new List<NumericUpDown>();
@@ -166,10 +191,13 @@ public sealed partial class MainWindow
             expanded = separateLayoutPadding = !expanded;
             detailRow.IsVisible = expanded;
             inset.IsEnabled = !expanded;
-        });
-        toggle.Width = toggle.Height = 30;
+        }, 14);
+        toggle.Name = "AutoLayoutSeparatePadding";
+        toggle.Width = toggle.Height = 26;
         toggle.MinWidth = toggle.MinHeight = 0;
-        toggle.CornerRadius = new CornerRadius(5);
+        toggle.CornerRadius = Palette.Capsule;
+        toggle.Padding = default;
+        toggle.Margin = new Thickness(0, 0, 0, 2);
         toggle.VerticalAlignment = VerticalAlignment.Bottom;
         var paddingRow = CanvasLayoutEditor.Row("*,Auto");
         CanvasLayoutEditor.Put(paddingRow, CanvasLayoutEditor.Field("Inside group", inset, "px"), 0);
@@ -187,8 +215,16 @@ public sealed partial class MainWindow
             if (current() is not { AutoLayout: { } value } group) return;
             syncing = true;
             controls.IsEnabled = target.CanEditAutoLayout(group);
-            direction.SelectedIndex = (int)value.Direction;
-            alignment.SelectedIndex = (int)value.Alignment;
+            row.IsChecked = value.Direction == LayoutDirection.Row;
+            column.IsChecked = value.Direction == LayoutDirection.Column;
+            if (alignmentDirection != value.Direction)
+            {
+                alignmentDirection = value.Direction;
+                alignmentButtons = AlignmentButtons(value.Direction);
+                alignment.Child = Ui.Segments(alignmentButtons);
+            }
+            for (var i = 0; i < alignmentButtons.Length; i++)
+                alignmentButtons[i].IsChecked = i == (int)value.Alignment;
             gap.Value = (decimal)value.Gap;
             inset.Value = value.Padding == new LayoutInsets(value.Padding.Top, value.Padding.Top, value.Padding.Top, value.Padding.Top)
                 ? (decimal)value.Padding.Top : null;
@@ -200,6 +236,20 @@ public sealed partial class MainWindow
         }
         refreshOptions += Refresh;
         Refresh();
+    }
+
+    private static RadioButton LayoutSegment(string name, string label, Icons.Icon icon, string groupName, Action select)
+    {
+        var button = new RadioButton { Name = name, GroupName = groupName, Content = Icons.Create(icon, 16, Palette.Foreground) };
+        Avalonia.Automation.AutomationProperties.SetName(button, Locale.T(label));
+        Locale.Tip(button, label);
+        button.IsCheckedChanged += (_, _) =>
+        {
+            var selected = button.IsChecked == true;
+            button.Content = Icons.Create(icon, 16, selected ? Palette.SegmentText : Palette.Foreground);
+            if (selected) select();
+        };
+        return button;
     }
 
     private void AddChildLayoutProperties(StackPanel body, EditorSession target, Func<Layer?> current)

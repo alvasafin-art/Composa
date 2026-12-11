@@ -14,8 +14,9 @@ public static class TextFit
         {
             var layout = new TextLayout(candidate);
             return layout.Width <= width && layout.Height <= height && !layout.Overflows
-                && (layout.Lines.Count == 0 || layout.Lines[^1].Baseline + layout.Descent <= layout.Height - TextLayout.Padding + .5)
-                && layout.Lines.All(line => line.VisibleWidth <= layout.Width - 2 * TextLayout.Padding);
+                && (layout.Style.UsesCompactFrame ||
+                    (layout.Lines[^1].Baseline + layout.Descent <= layout.Height - TextLayout.Padding + .5
+                    && layout.Lines.All(line => line.VisibleWidth <= layout.Width - 2 * TextLayout.Padding)));
         }
         if (Fits(style)) return style;
         // Wrap first, before reducing the requested font. Explicit boxes remain bounded by the canvas.

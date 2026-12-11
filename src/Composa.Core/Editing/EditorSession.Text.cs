@@ -30,7 +30,8 @@ public sealed partial class EditorSession
     {
         style = style.Clamped();
         var pixels = RenderWorkingText(style);
-        var layer = Layer.Raster(style.LayerName(), pixels, Math.Round(at.X) - TextLayout.Padding, Math.Round(at.Y) - TextLayout.Padding);
+        var padding = style.UsesCompactFrame ? 0 : TextLayout.Padding;
+        var layer = Layer.Raster(style.LayerName(), pixels, Math.Round(at.X) - padding, Math.Round(at.Y) - padding);
         layer.Text = style;
         Begin("Text");
         InsertAndReflow(layer);
@@ -48,11 +49,13 @@ public sealed partial class EditorSession
     public void SetText(Layer layer, TextStyle style)
     {
         if (layer.Pixels == null || PixelsLocked(layer)) return;
-        var bounds = layer.ControlBounds;
+        var parent = AutoLayoutParent(layer);
+        var bounds = LayoutBounds(layer);
+        var baseline = parent?.AutoLayout?.Alignment == LayoutAlignment.Baseline ? LayoutBaseline(layer) : null;
         bool preservePlacement = style.Path == null && layer.SharedTextStyle != null && layer.Text is { } current && current.Text == style.Text
             && TextStyleDefinition.From(current).Differences(style) != StyleFields.None;
         SetTextCore(layer, style, preservePlacement);
-        if (layer.ControlBounds != bounds) ReflowLayoutAncestors(layer);
+        if (LayoutBounds(layer) != bounds || baseline is not null && LayoutBaseline(layer) != baseline) ReflowLayoutAncestors(layer);
     }
 
     private void SetTextCore(Layer layer, TextStyle style, bool preservePlacement = false)
@@ -62,15 +65,17 @@ public sealed partial class EditorSession
         var before = AffectedArea(layer);
         var old = layer.Pixels;
         var transform = layer.Transform;
-        var mask = preservePlacement && layer.Mask != null ? layer.MaskMatrix : (SKMatrix?)null;
-        if ((style.AutoBoxHeight || style.Path != null || style.IsVertical) && TextEdit is { } editor && textLayer == layer && editor.Style == style)
-            ReplaceTextAppearance(layer, style, editor.Layout.Render(document.WorkingDepth, document.Profile), resizeLegacyMask: !preservePlacement);
-        else ReplaceTextAppearance(layer, style, RenderWorkingText(style), resizeLegacyMask: !preservePlacement);
+        var keepMask = preservePlacement || layer.Text?.UsesCompactFrame != style.UsesCompactFrame;
+        var mask = keepMask && layer.Mask != null ? layer.MaskMatrix : (SKMatrix?)null;
+        if ((style.AutoBoxHeight || style.Path != null || style.IsVertical || style.UsesCompactFrame) && TextEdit is { } editor && textLayer == layer && editor.Style == style)
+            ReplaceTextAppearance(layer, style, editor.Layout.Render(document.WorkingDepth, document.Profile), resizeLegacyMask: !keepMask);
+        else ReplaceTextAppearance(layer, style, RenderWorkingText(style), resizeLegacyMask: !keepMask);
         if (preservePlacement)
         {
-            layer.Transform = layer.Transform with { X = transform.X, Y = transform.Y, Distort = transform.Distort };
-            if (mask is { } placement && layer.MaskMatrix != placement) layer.PlaceMask(placement);
+            layer.Transform = style.UsesCompactFrame ? layer.Transform with { Distort = transform.Distort }
+                : layer.Transform with { X = transform.X, Y = transform.Y, Distort = transform.Distort };
         }
+        if (mask is { } placement && layer.MaskMatrix != placement) layer.PlaceMask(placement);
         if (pendingBefore != null && !ReferenceEquals(old, pendingBefore.Find(layer.Id)?.Pixels)) { Pixels.Invalidate(old); old.Dispose(); }
         Invalidate(Geometry.Union(before, AffectedArea(layer)));
     }
@@ -94,13 +99,17 @@ public sealed partial class EditorSession
         }
         double scaleX = t.Width / old.Width, scaleY = t.Height / old.Height;
         var unit = style.IsBox ? 0f : style.Alignment switch { TextAlignment.Center => 0.5f, TextAlignment.Right => 1f, _ => 0f };
-        var anchorBefore = style.IsVertical && !style.IsBox ? layer.Matrix.MapPoint(old.Width, unit * old.Height) : layer.Matrix.MapPoint(unit * old.Width, 0);
+        var compactPoint = !style.IsBox && originalStyle is { IsBox: false, Path: null, IsVertical: false }
+            && (style.UsesCompactFrame || originalStyle.UsesCompactFrame);
+        SKPoint Anchor(TextStyle pointStyle, int width, int height) => style.IsVertical && !style.IsBox
+            ? new(width, unit * height) : compactPoint ? TextLayout.PointOriginFor(pointStyle, unit) : new(unit * width, 0);
+        var anchorBefore = layer.Matrix.MapPoint(Anchor(originalStyle ?? style, old.Width, old.Height));
         // A text layer is named after its text until someone names it by hand (or it is a copy); that name then stays.
         if (layer.Text == null || layer.Name == layer.Text.LayerName()) layer.Name = style.LayerName();
         layer.Text = style;
         layer.Pixels = pixels;
         layer.Transform = t with { Width = pixels.Width * scaleX, Height = pixels.Height * scaleY, Distort = null };
-        var anchorAfter = style.IsVertical && !style.IsBox ? layer.Matrix.MapPoint(pixels.Width, unit * pixels.Height) : layer.Matrix.MapPoint(unit * pixels.Width, 0);
+        var anchorAfter = layer.Matrix.MapPoint(Anchor(style, pixels.Width, pixels.Height));
         var moved = layer.Transform with { X = layer.Transform.X + anchorBefore.X - anchorAfter.X, Y = layer.Transform.Y + anchorBefore.Y - anchorAfter.Y };
         // Freshly drawn glyphs are only sharp when they sit on the pixel grid at their own size.
         if (moved.Rotation == 0 && Math.Abs(moved.Width - pixels.Width) < 0.01 && Math.Abs(moved.Height - pixels.Height) < 0.01)
@@ -170,9 +179,10 @@ public sealed partial class EditorSession
         FinishText();
         var style = TextDefaults.AsDefaults() with { IsVertical = vertical, Color = (uint)Foreground | 0xFF000000 };
         var layout = new TextLayout(style);
-        SKPoint origin = vertical ? at - layout.LocalPoint(TextLayout.Padding, layout.Lines[0].Baseline)
-            : new(at.X - TextLayout.Padding, at.Y - TextLayout.Padding - layout.Ascent);
-        var layer = AddText(origin + new SKPoint(TextLayout.Padding, TextLayout.Padding), style, commit: false);
+        var anchor = style.UsesCompactFrame ? new SKPoint(at.X, at.Y - layout.Lines[0].Baseline)
+            : vertical ? at - layout.LocalPoint(TextLayout.Padding, layout.Lines[0].Baseline) + new SKPoint(TextLayout.Padding, TextLayout.Padding)
+            : new(at.X, at.Y - layout.Ascent);
+        var layer = AddText(anchor, style, commit: false);
         return OpenTextEditor(layer, isNew: true);
     }
 
@@ -185,7 +195,8 @@ public sealed partial class EditorSession
             IsVertical = vertical, Color = (uint)Foreground | 0xFF000000,
             BoxWidth = Math.Max(TextStyle.MinBox, Math.Round(box.Width)), BoxHeight = Math.Max(TextStyle.MinBox, Math.Round(box.Height))
         }).Clamped();
-        var layer = AddText(new SKPoint(box.Left + TextLayout.Padding, box.Top + TextLayout.Padding), style, commit: false);
+        var padding = style.UsesCompactFrame ? 0 : TextLayout.Padding;
+        var layer = AddText(new SKPoint(box.Left + padding, box.Top + padding), style, commit: false);
         return OpenTextEditor(layer, isNew: true);
     }
 
@@ -289,7 +300,7 @@ public sealed partial class EditorSession
         {
             if (document.Find(layer.Id) == layer && layer.Text != style) SetText(layer, style);
             Commit();
-            TextDefaults = style.AsDefaults();
+            TextDefaults = style.AsDefaults() with { CompactFrame = TextDefaults.CompactFrame };
         }
         InvalidateAll();
         LayersChanged?.Invoke();
@@ -349,7 +360,7 @@ public sealed partial class EditorSession
         // Exactly one revision on: the commit above, with no other edit (or undo) between the two changes.
         if (styleEdit is { } last && last.LayerId == live.Id && last.Revision == Revision - 1) FoldLastStep(StyleEditName);
         styleEdit = (live.Id, Revision);
-        TextDefaults = style.AsDefaults();
+        TextDefaults = style.AsDefaults() with { CompactFrame = TextDefaults.CompactFrame };
         TextChanged?.Invoke();
     }
 

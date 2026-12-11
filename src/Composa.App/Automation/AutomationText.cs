@@ -12,9 +12,10 @@ internal static class AutomationText
         if (!double.IsFinite(x) || !double.IsFinite(y)) throw new ArgumentException("Text coordinates must be finite.");
         if (!fit) return (new SKPoint((float)x, (float)y), style.Clamped());
         if (x < 0 || y < 0 || x >= session.Document.Width || y >= session.Document.Height) throw new ArgumentException("Place the text origin inside the canvas, or explicitly disable fitToCanvas.");
-        var left = Math.Max(0, Math.Round(x) - TextLayout.Padding);
-        var top = Math.Max(0, Math.Round(y) - TextLayout.Padding);
-        return (new SKPoint((float)(left + TextLayout.Padding), (float)(top + TextLayout.Padding)),
+        var padding = style.UsesCompactFrame ? 0 : TextLayout.Padding;
+        var left = Math.Max(0, Math.Round(x) - padding);
+        var top = Math.Max(0, Math.Round(y) - padding);
+        return (new SKPoint((float)(left + padding), (float)(top + padding)),
             TextFit.Within(style, session.Document.Width - left, session.Document.Height - top));
     }
 
