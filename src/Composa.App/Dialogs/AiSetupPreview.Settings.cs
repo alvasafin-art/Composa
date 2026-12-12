@@ -15,6 +15,45 @@ internal sealed partial class AiSetupPreview
 {
     private string apiName = "OpenRouter", endpoint = "https://openrouter.ai/api/v1", apiKey = "preview-only";
     private int protocol;
+    private bool useImageService = true;
+    private int textFormat;
+    private string textAddress = "", textKey = "", textModel = "openai/gpt-4.1-mini";
+    private static readonly string[] TextSamples = ["openai/gpt-4.1-mini", "gpt-4.1-mini", "gemini-2.5-flash"];
+    private string TextEndpoint => !useImageService ? textAddress : protocol == 2 && endpoint == Samples[2].Url
+        ? endpoint.TrimEnd('/') + "/openai" : endpoint;
+    private bool TextConfigured => textFormat == 0 && !string.IsNullOrWhiteSpace(textModel) && !string.IsNullOrWhiteSpace(TextEndpoint);
+    private Action<string, string, string>? applyText;
+
+    private Control TextService(out TextBox model)
+    {
+        var addressField = Input(textAddress, "https://api.example.com/v1", v => textAddress = v);
+        addressField.Name = "PromptServiceUrl";
+        var secret = Input(textKey, "sk-…", v => textKey = v, true);
+        secret.Name = "PromptServiceKey";
+        var credentials = SetupColumns(Field(T("Адрес API для текста", "Text API URL"), addressField),
+            Field(T("Ключ API для текста", "Text API key"), secret));
+        credentials.IsVisible = !useImageService;
+        var shared = Toggle("ShareApi", T("Общий адрес и ключ", "Share URL and key"), useImageService, value =>
+        {
+            useImageService = value;
+            credentials.IsVisible = !value;
+        });
+        var sharedRow = Ui.Row(9, shared, Note(T("Использовать адрес и ключ сервиса изображений", "Use the image service URL and key"), size: 12));
+        model = Input(textModel, "provider/model-id", v => textModel = v.Trim());
+        model.Name = "PromptModelId";
+        var modelField = Field(T("ID языковой модели", "Language model ID"), model);
+        void SetFormat(int value)
+        {
+            textFormat = value;
+            modelField.IsVisible = sharedRow.IsVisible = value == 0;
+            credentials.IsVisible = value == 0 && !useImageService;
+        }
+        var formats = Pick(["Chat Completions", T("Не подключать", "Not connected")], textFormat, SetFormat);
+        formats.Name = "TextApiFormat";
+        SetFormat(textFormat);
+        return Ui.Column(11, Heading(T("Улучшение промптов", "Prompt enhancement"), 15),
+            SetupColumns(Field(T("Формат API для текста", "Text API format"), formats), modelField), sharedRow, credentials);
+    }
     private sealed record Entry(string Id, string Name, int Role);
     private static readonly (string Provider, string Url, Entry Model)[] Samples =
     [
@@ -153,6 +192,7 @@ internal sealed partial class AiSetupPreview
             requestedEdit = null;
             requestedAdd = false;
         }
+        var textService = TextService(out var promptModel);
         var formats = new[] { "OpenRouter Images", "OpenAI Images · GPT Image", "Google Gemini · Nano Banana" };
         var nameInput = Input(apiName, T("Например, Студия", "My studio"), v => apiName = v);
         var urlInput = Input(endpoint, "https://api.example.com/v1", v => { endpoint = v; Refresh(); });
@@ -160,6 +200,8 @@ internal sealed partial class AiSetupPreview
         var protocols = Pick(formats, protocol, v =>
         {
             var previous = Samples[protocol];
+            if (useImageService && promptModel.Text == TextSamples[protocol] && urlInput.Text == previous.Url)
+                promptModel.Text = textModel = TextSamples[v];
             protocol = v;
             if (urlInput.Text != previous.Url || add.IsVisible) return;
             var sample = Samples[v];
@@ -170,20 +212,24 @@ internal sealed partial class AiSetupPreview
             Refresh();
         });
         protocols.Name = "ApiFormat";
-        var format = Field(T("Формат API", "API format"), protocols);
+        var format = Field(T("Формат API для изображений", "Image API format"), protocols);
         var url = Field(T("Базовый адрес API", "API base URL"), urlInput);
         var keyField = Field(T("Ключ API", "API key"), Input(apiKey, "sk-…", v => apiKey = v, true));
-        var catalog = Ui.Column(10, Heading(T("Модели сервиса", "Service models"), 15), models, open, add);
-        if (inSettings) return Ui.Column(13, SetupColumns(name, format), url, keyField, catalog);
+        var catalog = Ui.Column(10, Heading(T("Модели для изображений", "Image models"), 15), models, open, add);
+        if (inSettings)
+        {
+            textService.Margin = new Thickness(0, 20, 0, 0);
+            return Ui.Column(16, SetupColumns(name, format), SetupColumns(url, keyField), catalog, textService);
+        }
         var about = Ui.Column(12, Heading(T("Один ключ для разных задач", "One key for different tasks"), 16),
-            Note(T("Укажите адрес и ключ сервиса. Формат API определяет, как Composa передаёт запросы. Его можно найти в документации сервиса.",
-                "Enter your provider’s URL and key. Check its documentation for the API format.")),
+            Note(T("По одному ключу можно подключить модели для работы с изображениями и улучшения промптов. Адрес и формат API указаны в документации сервиса.",
+                "Use one key for image models and prompt enhancement. See the service documentation for its URL and API format.")),
             Note(T("Для создания и редактирования рекомендуем Nano Banana 3, если она доступна у вашего сервиса. Модель можно добавить по ID.",
                 "We recommend Nano Banana 3 for generation and editing if your provider offers it. Add a model by ID.")),
             Tag(T("Предпросмотр · запросы отключены", "Preview · requests disabled"), true));
         var form = Columns("11*,9*", Card(Ui.Column(12, name, url, keyField, format), 16), about);
         form.ColumnSpacing = 22;
-        return Ui.Column(16, form, Card(catalog, 16));
+        return Ui.Column(16, form, Card(catalog, 16), Card(textService, 16));
     }
     private string DownloadLabel()
     {
@@ -212,7 +258,7 @@ internal sealed partial class AiSetupPreview
         {
             Row("comfy", comfy == "cloud" ? "Comfy Cloud" : "ComfyUI", comfy switch
             {
-                "cloud" => T("Оплата кредитами Comfy", "Comfy credits"), "install" => devices[device] + " · " + folder, _ => address
+                "cloud" => T("Оплата кредитами Comfy", "Comfy credits"), "install" => DeviceName + " · " + folder, _ => address
             }, comfy == "install" ? Units("≈ 1.48 GB") : "");
             var models = SelectedProfiles.Select(p => p.ModelName).ToArray();
             Row("models", T("Создание и редактирование", "Create and edit"),
@@ -221,7 +267,8 @@ internal sealed partial class AiSetupPreview
                 extra.Count > 0 ? string.Join(" · ", Additional.Select(t => t.Title)) : T("Не выбраны", "None selected"),
                 extra.Count == 0 ? "" : ExtraSize());
         }
-        if (source == "api") Row("api", apiName, string.Join(" · ", entries.Select(e => e.Name)));
+        if (source == "api") Row("api", apiName, string.Join(" · ", entries.Select(e => e.Name)) +
+            (TextConfigured ? T(" · Промпты — ", " · Prompts — ") + textModel : ""));
         if (source == "cli") Row("cli", "Codex CLI", T("На этом компьютере", "On this computer"));
         var selected = new List<string> { T("Выделение объектов", "Object selection") };
         if (tools.Contains("4x NMKD Siax 200k")) selected.Add(T("Апскейл", "Upscale"));
@@ -241,6 +288,14 @@ internal sealed partial class AiSetupPreview
         hasApi |= source == "api";
         hasCli |= source == "cli";
         library = source switch { "comfy" => hasComfy ? "ComfyUI" : "Cloud", "api" => "API", "cli" => "CLI", _ => "Composa" };
+        if (source == "api" && TextConfigured)
+        {
+            draft.EnhancerProvider = "direct";
+            draft.EnhancerUseCompatibleApi = true;
+            draft.EnhancerApiUrl = TextEndpoint;
+            draft.EnhancerApiModel = textModel;
+            draft.EnhancerApiDisplayName = useImageService ? apiName : T("API для текста", "Text API");
+        }
         draft.Language = Locale.Language;
         draft.ComfyServerUrl = Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? address : "http://127.0.0.1:8188";
         draft.Theme = ((App)Application.Current!).CurrentTheme;
@@ -256,7 +311,7 @@ internal sealed partial class AiSetupPreview
         settings.FooterButtons.Children.Add(ActionButton("ClosePreview", T("Закрыть", "Close"), () => settings.Close(false)));
         settings.CanAccept = false;
     }
-    internal bool ShowSettings(StudioSettingsPages pages, TextBlock scope, Action<int> navigate, Action modelsPage, Action<string, AiTaskKind?> files)
+    internal bool ShowSettings(StudioSettingsPages pages, TextBlock scope, Action<int> navigate, Action modelsPage, Func<Control> cliEditor, Action<string, string, string> setText, Action<string, AiTaskKind?> files)
     {
         openFiles = (id, task) =>
         {
@@ -264,6 +319,7 @@ internal sealed partial class AiSetupPreview
             files(id, task);
         };
         related = navigate;
+        applyText = setText;
         returnToLibrary = modelsPage;
         if (pages.SelectedIndex != 0) EditingFromLibrary = false;
         refreshInventory = null;
@@ -289,7 +345,7 @@ internal sealed partial class AiSetupPreview
             {
                 1 => Library(Refresh),
                 6 => Operations(() => pages.SelectedIndex = 1),
-                _ => Connections(Refresh)
+                _ => Connections(Refresh, cliEditor)
             });
         }
         if (index is 1 or 6) refreshInventory = Refresh;
@@ -298,7 +354,7 @@ internal sealed partial class AiSetupPreview
     }
 
     private string? activeConnection;
-    private Control Connections(Action render)
+    private Control Connections(Action render, Func<Control> cliEditor)
     {
         var list = Ui.Column(10);
         void Connection(string id, string label, string description, bool connected, Func<Control> form, Action save)
@@ -307,13 +363,6 @@ internal sealed partial class AiSetupPreview
             var button = ActionButton("Connect_" + id, expanded ? T("Свернуть", "Collapse") :
                 connected ? T("Настроить", "Configure") : T("Подключить", "Connect"), () =>
             {
-                if (id == "CLI")
-                {
-                    activeConnection = null;
-                    hasCli = true;
-                    related(11);
-                    return;
-                }
                 if (id == "Comfy" && comfy == "cloud") comfy = "address";
                 activeConnection = expanded ? null : id;
                 render();
@@ -328,7 +377,7 @@ internal sealed partial class AiSetupPreview
                 {
                     save();
                     activeConnection = null;
-                    if (id == "API" && EditingFromLibrary)
+                    if (id is "API" or "CLI" && EditingFromLibrary)
                     {
                         returnToLibrary();
                         return;
@@ -338,16 +387,22 @@ internal sealed partial class AiSetupPreview
                 apply.HorizontalAlignment = HorizontalAlignment.Right;
                 col.Children.Add(apply);
             }
-            list.Children.Add(Card(col, 16));
+            var card = Card(col, 16);
+            if (expanded && id == "CLI") card.Loaded += (_, _) => card.BringIntoView();
+            list.Children.Add(card);
         }
         Connection("Comfy", "ComfyUI", hasComfy ? address : T("Сервер по адресу или установка на этот компьютер", "Connect by URL or install here"),
             hasComfy, () => ComfyForm(render, true), () => hasComfy = true);
         Connection("Cloud", "Comfy Cloud", hasCloud ? T("Подключено", "Connected") : T("Облачный аккаунт Comfy", "Comfy cloud account"),
             hasCloud, () => Field(T("Ключ Comfy Cloud", "Comfy Cloud key"), Input(cloudKey, "comfy-…", v => cloudKey = v, true)), () => hasCloud = true);
-        Connection("API", hasApi ? apiName + " · API" : "API", hasApi ? endpoint : T("Один ключ для всех совместимых моделей сервиса", "One key for compatible models"),
-            hasApi, ApiForm, () => hasApi = true);
+        Connection("API", hasApi ? apiName + " · API" : "API", T("Модели для работы с изображениями и улучшения промптов", "Models for image tasks and prompt enhancement") + (hasApi ? " · " + endpoint : ""),
+            hasApi, ApiForm, () =>
+            {
+                hasApi = true;
+                if (TextConfigured) applyText?.Invoke(TextEndpoint, textModel, useImageService ? apiName : T("API для текста", "Text API"));
+            });
         Connection("CLI", "Codex CLI", hasCli ? T("Подключено", "Connected") : T("Через подписку Codex", "Use your Codex subscription"),
-            hasCli, CliForm, () => hasCli = true);
+            hasCli, cliEditor, () => hasCli = true);
         return list;
     }
     private Control Library(Action render)
@@ -361,7 +416,7 @@ internal sealed partial class AiSetupPreview
         {
             list.Children.Add(Card(Columns("*,Auto,Auto", Ui.Column(4, Heading(CodexLabel), Note("gpt-image-2")),
                 SetupLink(T("Области", "Regions"), () => openFiles("cli", null), 13),
-                ActionButton("CliSettings", T("Настроить", "Configure"), () => related(11)))));
+                ActionButton("CliSettings", T("Настроить", "Configure"), () => { activeConnection = "CLI"; EditingFromLibrary = true; related(0); }))));
         }
         else if (library == "API")
         {

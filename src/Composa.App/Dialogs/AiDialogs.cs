@@ -834,7 +834,6 @@ public static partial class AiDialogs
         var connectionLights = new Dictionary<int, List<Border>>();
         Control ConnectionPage(int index, Control details)
         {
-            if (preview && index == 11) return Page("Codex CLI", details);
             var list = Ui.Column(3);
             foreach (var (target, label, type) in new[]
             {
@@ -968,11 +967,16 @@ public static partial class AiDialogs
         cliRemoteText.Children.Add(Columns("*,*", SetupField("CLI", cliAdapter),
             SetupField("ComfyUI server", SetupInput(new TextBox { IsReadOnly = true, [!TextBox.TextProperty] = url[!TextBox.TextProperty] }))));
         var cliCheck = new ConnectionCheck(checkToken, CheckCliConnection, "", showHelperWarning: true, automatic: true);
-        var cliConnectionPage = firstRun ? new ContentControl() : ConnectionPage(11, Ui.Column(16,
-            Card(Columns("*,*", SetupField("Run CLI on", cliLocation))),
-            ConnectionCard("Language model", Ui.Column(12, cliLocalText, cliRemoteText, SetupField("Selected model", cliModel),
+        Control CliGroup(string label, Control fields, Border light) => preview
+            ? Ui.Column(10, Columns("*,19", Heading(label, 14), light), fields)
+            : ConnectionCard(label, fields, light);
+        var cliLocationRow = Columns("*,*", SetupField("Run CLI on", cliLocation));
+        var cliDetails = firstRun ? null : Ui.Column(16,
+            preview ? cliLocationRow : Card(cliLocationRow),
+            CliGroup("Language model", Ui.Column(12, cliLocalText, cliRemoteText, SetupField("Selected model", cliModel),
                 Columns("*,Auto", cliModelId, addCliModel), cliCheck.View), cliTextLight),
-            ConnectionCard("Image operations", Ui.Column(12, cliLocalImage, cliRemoteImage), cliImageLight)));
+            CliGroup("Image operations", Ui.Column(12, cliLocalImage, cliRemoteImage), cliImageLight));
+        Control cliConnectionPage = preview || cliDetails == null ? new ContentControl() : ConnectionPage(11, cliDetails);
         bool CliIsRemote() => cliLocation.SelectedIndex == 1;
         async Task<string> CheckCliConnection(CancellationToken token)
         {
@@ -1577,7 +1581,7 @@ public static partial class AiDialogs
                 apiFields.IsVisible = selectedProvider == "direct";
                 directPromptHost.Child = apiFields;
             }
-            if (!firstRun && current == 11)
+            if (!firstRun && (current == 11 || preview && current == 0))
             {
                 cliPromptHost.Child = null;
                 localCodex.View.IsVisible = true;
@@ -1607,12 +1611,19 @@ public static partial class AiDialogs
             if (owner.DataContext is AiSetupPreview design)
             {
                 if (current == 0 && design.EditingFromLibrary) back.IsVisible = true;
-                if (current == 11)
+                if (design.ShowSettings(body, scope, index => Navigate(index, true), () => Navigate(1, false), () =>
                 {
-                    back.IsVisible = history.Count > 0;
+                    if (cliDetails!.Parent is Panel previous) previous.Children.Remove(cliDetails);
                     imageConnection.LoadPreviewModels();
-                }
-                if (design.ShowSettings(body, scope, index => Navigate(index, true), () => Navigate(1, false), (id, task) =>
+                    RefreshCliLocation();
+                    return cliDetails;
+                }, (address, modelId, title) =>
+                {
+                    apiUrl.Text = address;
+                    apiModel.Text = modelId;
+                    apiName.Text = title;
+                    provider.SelectedIndex = routes.IndexOf("direct");
+                }, (id, task) =>
                 {
                     var profile = fileProfiles.FirstOrDefault(p => p.Engine.Id == id && p.Tool == task);
                     if (profile == null && design.DirectChoiceFor(id) is { } sample)

@@ -29,10 +29,10 @@ internal sealed partial class AiSetupPreview
 
     private Control Art(string mode, bool square = false)
     {
-        var size = mode == "logo" ? 23 : square ? 110 : 180;
+        var size = mode == "logo" ? 23 : square ? 88 : 180;
         return new Border
         {
-            ClipToBounds = true, CornerRadius = new CornerRadius(mode == "logo" ? 5 : square ? 20 : 9),
+            ClipToBounds = true, CornerRadius = new CornerRadius(mode == "logo" ? 5 : square ? 16 : 9),
             Width = size, Height = square || mode == "logo" ? size : 120,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new Image { Source = Illustration(mode), Stretch = Stretch.Uniform }
@@ -88,6 +88,39 @@ internal sealed partial class AiSetupPreview
         return button;
     }
 
+    // NVIDIA artwork from ComfyUI_frontend/public/assets/images/nvidia-logo.svg.
+    // AMD and Intel marks from Simple Icons 13.21.0. Use the complete SVG viewBox
+    // and parse the relative paths with Skia to preserve curves across subpaths.
+    private Image VendorLogo(string vendor)
+    {
+        var key = "vendor-" + vendor;
+        var width = vendor == "NVIDIA" ? 79 : 46;
+        if (!illustrations.TryGetValue(key, out var bitmap))
+        {
+            using var stream = Asset("AiSetup/" + vendor.ToLowerInvariant() + ".svg");
+            var root = System.Xml.Linq.XElement.Load(stream);
+            var box = root.Attribute("viewBox")!.Value.Split(' ').Select(v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            using var logo = new SKBitmap(width * 4, 32 * 4);
+            using var canvas = new SKCanvas(logo);
+            canvas.Clear(SKColors.Transparent);
+            var scale = (float)logo.Width / box[2];
+            canvas.Translate(0, (logo.Height - box[3] * scale) / 2);
+            canvas.Scale(scale);
+            var fg = Palette.Foreground.Color;
+            using var brush = new SKPaint { IsAntialias = true };
+            foreach (var svg in root.Elements().Where(e => e.Name.LocalName == "path"))
+            {
+                using var path = SKPath.ParseSvgPathData(svg.Attribute("d")!.Value);
+                brush.Color = svg.Attribute("fill")?.Value == "#76B900" ? SKColor.Parse("#76B900") : new SKColor(fg.R, fg.G, fg.B);
+                canvas.DrawPath(path, brush);
+            }
+            illustrations[key] = bitmap = Ui.ToAvaloniaBitmap(logo, logo.Width);
+        }
+        var image = new Image { Source = bitmap, Width = width, Height = 32, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
+        return image;
+    }
+
     private static SKBitmap ConnectionIcon(string mode)
     {
         var output = new SKBitmap(330, 330);
@@ -108,13 +141,15 @@ internal sealed partial class AiSetupPreview
         }
         bool api = mode == "api";
         using var background = SKShader.CreateLinearGradient(new(8,0), new(105,110),
-            api ? [SKColor.Parse("#54CAFF"), SKColor.Parse("#2156DE")] : [SKColor.Parse("#415370"), SKColor.Parse("#111626")],
+            [SKColor.Parse("#292E39"), SKColor.Parse("#15171E")],
             new float[] { 0, 1 }, SKShaderTileMode.Clamp);
         using var p = new SKPaint { IsAntialias = true, Shader = background, StrokeJoin = SKStrokeJoin.Round,
             StrokeCap = SKStrokeCap.Round, StrokeWidth = 3.5f };
         c.DrawRect(0, 0, 110, 110, p);
-        p.Shader = null;
-        p.Color = SKColors.White;
+        using var fill = SKShader.CreateLinearGradient(new(28,27), new(78,87),
+            api ? [SKColor.Parse("#72E2FF"), SKColor.Parse("#4389FF")] : [SKColor.Parse("#A5FFDA"), SKColor.Parse("#40C9BB")],
+            new float[] { 0, 1 }, SKShaderTileMode.Clamp);
+        p.Shader = fill;
         void Draw(string data)
         {
             using var path = SKPath.ParseSvgPathData(data);
@@ -124,22 +159,18 @@ internal sealed partial class AiSetupPreview
         {
             Draw("M34 79 C14 79 11 51 30 46 C33 19 72 17 78 46 C99 48 98 79 77 79Z");
             p.Style = SKPaintStyle.Stroke;
-            p.Color = SKColor.Parse("#316DE7");
+            p.Shader = null;
+            p.Color = SKColor.Parse("#192131");
             Draw("M45 51 L37 58 L45 65 M65 51 L73 58 L65 65 M58 47 L52 69");
         }
         else
         {
-            p.Color = SKColor.Parse("#111927");
-            c.DrawRoundRect(new SKRect(17,24,93,86),10,10,p);
+            c.DrawRoundRect(new SKRect(17,24,93,86),13,13,p);
+            p.Shader = null;
             p.Style = SKPaintStyle.Stroke;
-            p.Color = SKColor.Parse("#93AFCF");
-            p.StrokeWidth = 2.2f;
-            c.DrawRoundRect(new SKRect(17,24,93,86),10,10,p);
-            p.StrokeWidth = 4.5f;
-            p.Color = SKColor.Parse("#80F3D6");
-            Draw("M34 45 L47 56 L34 67");
-            p.Color = SKColors.White;
-            Draw("M56 67 H73");
+            p.Color = SKColor.Parse("#18202C");
+            p.StrokeWidth = 5.5f;
+            Draw("M34 43 L48 55 L34 67 M56 67 H75");
         }
         return output;
     }
@@ -236,27 +267,37 @@ internal sealed partial class AiSetupPreview
     {
         using var stream = Asset("AiSetup/kitten.webp");
         using var cat = SKBitmap.Decode(stream);
-        const int size = 244;
+        const int size = 270;
         using var sticker = cat.Resize(new SKImageInfo(size, size),
             new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         var ink = sticker.Pixels;
         var fabric = layer.Pixels;
-        for (var y = 50; y < 320; y++)
-        for (var x = 80; x < 332; x++)
+        // Map fabric longitude and latitude back into the flat artwork. The lower
+        // panels taper more steeply towards the basket than the crown does.
+        for (var y = 38; y < 352; y++)
         {
-            var dx = x - layer.Width / 2;
-            var u = (int)Math.Round(206 * Math.Asin(dx / 206d)) + size / 2;
-            var v = y - 72 + (int)Math.Round(dx * dx / 920d);
-            if (u < 0 || u >= size || v < 0 || v >= size) continue;
-            var color = ink[v * size + u];
-            if (color.Alpha == 0) continue;
-            var index = y * layer.Width + x;
-            var pixel = fabric[index];
-            var light = .82 + .19 * pixel.Red / 255 - .085 * dx / 122;
-            var opacity = .96 * color.Alpha / 255;
-            byte Tint(byte source, byte paint) => Channel(source * (1 - opacity) + paint * light * opacity);
-            fabric[index] = new SKColor(Tint(pixel.Red, color.Red), Tint(pixel.Green, color.Green),
-                Tint(pixel.Blue, color.Blue), pixel.Alpha);
+            var latitude = Math.Asin((y - 183) / 212d);
+            var radius = 196 * Math.Cos(latitude * (y > 183 ? .92 : 1));
+            for (var x = 26; x < 386; x++)
+            {
+                var dx = x - 206;
+                if (Math.Abs(dx) >= radius) continue;
+                var longitude = Math.Asin(dx / radius);
+                var u = (int)Math.Round(196 * (longitude - .17)) + size / 2;
+                var v = (int)Math.Round(210 * latitude - 14 + 40 * (1 - Math.Cos(longitude))) + size / 2;
+                if (u < 0 || u >= size || v < 0 || v >= size) continue;
+                var color = ink[v * size + u];
+                if (color.Alpha == 0) continue;
+                var index = y * layer.Width + x;
+                var pixel = fabric[index];
+                // Retain the warm backlight, alternating panels, stitching and shadow of the far edge.
+                var luminance = (.65 * pixel.Red + .27 * pixel.Green + .08 * pixel.Blue) / 255;
+                var light = (.56 + .55 * luminance) * (.70 + .40 * Math.Cos(longitude + .78) - .10 * latitude);
+                var opacity = .91 * color.Alpha / 255;
+                byte Tint(byte source, byte paint) => Channel(source * (1 - opacity) + paint * light * opacity);
+                fabric[index] = new SKColor(Tint(pixel.Red, color.Red), Tint(pixel.Green, color.Green),
+                    Tint(pixel.Blue, color.Blue), pixel.Alpha);
+            }
         }
         layer.Pixels = fabric;
     }

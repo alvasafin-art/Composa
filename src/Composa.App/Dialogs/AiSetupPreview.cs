@@ -30,13 +30,54 @@ internal sealed partial class AiSetupPreview
     private StudioSettingsWindow wizard = null!;
     private string source = "", step = "start", comfy = "address", library = "ComfyUI";
     private string address = "http://127.0.0.1:8188", folder = @"D:\Composa\AI\ComfyUI";
-    private int device;
-    private readonly string[] devices = Devices();
-    private static string[] Devices()
+    private readonly string detectedGpu = Composa.Rendering.GpuAcceleration.OpenCl.Device ?? "";
+    private static readonly string[] Vendors = ["NVIDIA", "AMD", "Intel", "CPU"];
+    private static int VendorOf(string name)
     {
-        var name = Composa.Rendering.GpuAcceleration.OpenCl.Device;
-        string[] options = ["NVIDIA", "AMD", "Intel", T("Процессор", "CPU")];
-        return string.IsNullOrEmpty(name) ? options : [name, ..options];
+        if (name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) || name.Contains("GeForce", StringComparison.OrdinalIgnoreCase)) return 0;
+        if (name.Contains("AMD", StringComparison.OrdinalIgnoreCase) || name.Contains("Radeon", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (name.Contains("Intel", StringComparison.OrdinalIgnoreCase)) return 2;
+        return -1;
+    }
+    private int? selectedDevice;
+    private int Device => selectedDevice ?? Math.Max(0, VendorOf(detectedGpu));
+    private string DeviceName => Device == VendorOf(detectedGpu) ? detectedGpu : Device == 3 ? T("Процессор", "CPU") : Vendors[Device];
+
+    private Control DevicePicker()
+    {
+        var buttons = new Grid { ColumnDefinitions = new ColumnDefinitions("1.32*,*,*,.84*"), ColumnSpacing = 7 };
+        var name = Note(DeviceName, size: 12);
+        void Select(int index)
+        {
+            selectedDevice = index;
+            name.Text = DeviceName;
+            foreach (Button child in buttons.Children)
+            {
+                var on = Grid.GetColumn(child) == index;
+                child.Background = on ? Palette.Selected : Palette.Field;
+                child.BorderBrush = on ? Palette.Accent : Palette.SettingsFieldLine;
+                child.BorderThickness = new Thickness(on ? 1.5 : 1);
+                AutomationProperties.SetName(child, Vendors[Grid.GetColumn(child)] + (on ? T(", выбрано", ", selected") : ""));
+            }
+        }
+        foreach (var vendor in Vendors)
+        {
+            var index = buttons.Children.Count;
+            var button = ActionButton("Device_" + vendor, vendor, () => Select(index));
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.VerticalContentAlignment = VerticalAlignment.Center;
+            button.Padding = new Thickness(5, 4);
+            button.MinWidth = 0;
+            button.CornerRadius = new CornerRadius(11);
+            button.Height = 54;
+            Grid.SetColumn(button, index);
+            ToolTip.SetTip(button, vendor);
+            if (vendor != "CPU") button.Content = VendorLogo(vendor);
+            buttons.Children.Add(button);
+        }
+        Select(Device);
+        return Ui.Column(7, buttons, name);
     }
     private bool paid, reviewing, hasComfy, hasCloud, hasApi, hasCli;
     private static string T(string ru, string en) => Locale.Language == "ru" ? ru : en;
@@ -172,8 +213,8 @@ internal sealed partial class AiSetupPreview
     {
         var footer = actions.Children;
         left.Child = null;
-        var height = step switch { "start" => 584, "comfy" => 494, "models" => 850, "api" => 760,
-            "local" => 824, "tools" => 868, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
+        var height = step switch { "start" => 584, "comfy" => 520, "models" => 850, "api" => entries.Count > 1 ? 908 : 846,
+            "local" => 824, "tools" => 955, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
         if (lastHeight == 0 || Math.Abs(wizard.Height - lastHeight) < 2 && wizard.WindowState == WindowState.Normal)
         {
             var screen = wizard.Screens.Primary;
@@ -194,7 +235,7 @@ internal sealed partial class AiSetupPreview
             "comfy" => T("Где запустить ComfyUI?", "Where should ComfyUI run?"),
             "models" => T("Создание и редактирование", "Create and edit"),
             "tools" => T("Дополнительные инструменты ComfyUI", "Additional ComfyUI tools"),
-            "api" => T("Подключите сервис изображений", "Connect an image service"),
+            "api" => T("Подключите сервис по API", "Connect an API service"),
             "cli" => T("Подключение Codex", "Connect Codex"),
             "local" => T("Инструменты на этом компьютере", "On-device tools"),
             "review" => T("Проверьте настройки", "Review settings"),
@@ -223,7 +264,10 @@ internal sealed partial class AiSetupPreview
                 b.BorderThickness = new Thickness(1);
                 b.BorderBrush = Palette.SettingsFieldLine;
                 b.Background = Palette.Panel;
-                var copy = Ui.Column(5, Heading(name, 16), Note(about));
+                var availability = id == "none"
+                    ? Note(T("Без генеративного ИИ", "Without generative AI"), Palette.SettingsWarningText, 12)
+                    : Note(T("С генеративным ИИ", "With generative AI"), Palette.SettingsSuccessText, 12);
+                var copy = Ui.Column(5, Heading(name, 16), availability, Note(about));
                 copy.VerticalAlignment = VerticalAlignment.Center;
                 var row = Columns("Auto,*,Auto", Art(id, true), copy, Chevron(Icons.ChevronRight));
                 row.ColumnSpacing = 14;
@@ -233,10 +277,10 @@ internal sealed partial class AiSetupPreview
             }
             content.Children.Add(SetupColumns(
                 Route("comfy", "ComfyUI", T("Генерация и обработка на своём ПК, сервере или в Comfy Cloud.", "Run models on your PC, a server or Comfy Cloud.")),
-                Route("api", T("Через API", "API"), T("Подключите сервис по ключу. Модели и стоимость зависят от сервиса.", "Connect with a key. Models and pricing depend on the service."))));
+                Route("api", T("Через API", "API"), T("Подключите по ключу модели для работы с изображениями и улучшения промптов.", "Use an API key for image models and prompt enhancement."))));
             content.Children.Add(SetupColumns(
                 Route("cli", T("Через Codex", "Codex"), T("По подписке с доступом к Codex. Меньше операций, возможны задержки.", "Use your Codex subscription. Fewer operations and longer waits.")),
-                Route("none", T("Встроенные инструменты", "Built-in tools"), T("Апскейл, свет, глубина и смарт-мокапы на ПК без внешних сервисов.", "Upscale, lighting, depth and mockups without external services."))));
+                Route("none", T("Только встроенные инструменты", "Built-in tools only"), T("Апскейл, свет, глубина и смарт-мокапы на ПК без внешних сервисов.", "Upscale, lighting, depth and mockups without external services."))));
             var quick = ActionButton("Quick", T("Подключить ComfyUI", "Connect ComfyUI"), () =>
             {
                 comfy = "address";
@@ -315,7 +359,7 @@ internal sealed partial class AiSetupPreview
         if (!settings) Option("cloud", "Comfy Cloud", T("Облачные вычисления за кредиты.", "Run in the cloud using credits."));
         var data = comfy switch
         {
-            "install" => Ui.Column(12, Field(T("Устройство", "Device"), Pick(devices, device, v => device = v)),
+            "install" => Ui.Column(12, Field(T("Устройство", "Device"), DevicePicker()),
                 Field(T("Папка установки", "Installation folder"), Input(folder, @"D:\Composa\AI\ComfyUI", v => folder = v)),
                 Note(T("Подберём совместимую сборку. Существующие установки не изменятся.",
                     "Select a compatible build and keep existing installations."))),

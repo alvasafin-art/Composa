@@ -230,19 +230,19 @@ internal sealed partial class AiSetupPreview
         ? Size(mb * 1000000L) : T("Без загрузки", "No download");
     private Control Utilities()
     {
-        var column = Ui.Column(10);
+        var column = Ui.Column(34);
         void Total() => status.Text = ExtraSize();
         foreach (var group in Equipment.GroupBy(t => t.Background))
         {
             var title = group.Key ? T("Удаление фона", "Background removal") : T("Апскейл", "Upscale");
             var example = Example(group.Key ? "cut" : "Siax", title, 222);
-            var side = Ui.Column(12, Heading(title, 16), example);
-            side.VerticalAlignment = VerticalAlignment.Top;
+            var side = Ui.Column(10, Heading(title, 16));
             var options = Ui.Column(8);
-            var section = Columns("Auto,*", side, options);
+            var section = Columns("Auto,*", example, options);
+            example.VerticalAlignment = VerticalAlignment.Top;
             section.ColumnSpacing = 18;
-            if (!group.Key) section.Margin = new Thickness(0, 12, 0, 0);
-            column.Children.Add(section);
+            side.Children.Add(section);
+            column.Children.Add(side);
             foreach (var tool in group)
                 options.Children.Add(ToolRow(tool.Key, tool.Title, tool.About,
                     Found(tool.Key) ? T("Уже есть", "Installed") : Size(tool.Mb * 1000000L),

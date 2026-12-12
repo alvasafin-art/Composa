@@ -55,7 +55,7 @@ public sealed class AiSetupPreviewTests
         void Shot(string name)
         {
             Pump();
-            if (full || name is "01-start" or "02-address" or "04-models" or "09-tools" or "14-library" or "19-api")
+            if (full || name is "01-start" or "02-address" or "03-install" or "28-cli" or "07-upscale" or "18-settings-api" or "04-models" or "09-tools" or "14-library" or "19-api")
                 Assert.True(Screenshots.Save(view, "native-" + (full ? "" : variant + "-") + name));
         }
         try
@@ -65,6 +65,11 @@ public sealed class AiSetupPreviewTests
             Shot("02-address");
             Click("Tab_install");
             Shot("03-install");
+            foreach (var vendor in new[] { "AMD", "Intel", "CPU", "NVIDIA" })
+            {
+                Click("Device_" + vendor);
+                Assert.Equal(1.5, Find<Button>("Device_" + vendor).BorderThickness.Left);
+            }
             Click("Next");
             Shot("04-models");
             Assert.True(Find<ToggleButton>("Select_ideogram-4.6-dev").IsChecked);
@@ -253,26 +258,53 @@ public sealed class AiSetupPreviewTests
             Assert.Equal(ScrollBarVisibility.Hidden, ScrollViewer.GetVerticalScrollBarVisibility(prompt));
             Assert.Equal(ScrollBarVisibility.Hidden, ScrollViewer.GetVerticalScrollBarVisibility(Find<TextBox>("EnhancerEditInstructions")));
             pages.SelectedIndex = 0;
+            if (full) { view.Height = 1160; view.Width = 1248; }
             Click("Connect_CLI");
-            Assert.Equal(11, pages.SelectedIndex);
+            Assert.Equal(0, pages.SelectedIndex);
             Shot("28-cli");
             Find<ComboBox>("PreviewCliLocation").SelectedIndex = 1;
             Shot("33-cli-server");
             Find<ComboBox>("PreviewCliLocation").SelectedIndex = 0;
+            Click("Apply_CLI");
+            if (full) { view.Height = 800; view.Width = 1090; }
             pages.SelectedIndex = 1;
             Pump();
             Assert.Equal(1, Find<ComboBox>("BuiltIn_Light").SelectedIndex);
             Assert.Equal(2, Find<ComboBox>("BuiltIn_Geometry").SelectedIndex);
             Click("Tab_CLI");
             Shot("29-cli-library");
+            Click("CliSettings");
+            Assert.Equal(0, pages.SelectedIndex);
+            Click("Apply_CLI");
+            Assert.Equal(1, pages.SelectedIndex);
             pages.SelectedIndex = AiDialogs.GenerationsPageIndex;
             Shot("16-generations");
             pages.SelectedIndex = 7;
             Shot("17-performance");
             pages.SelectedIndex = 0;
+            if (full) view.Height = 1000;
             Click("Connect_API");
             Shot("18-settings-api");
+            var promptTitle = view.GetVisualDescendants().OfType<TextBlock>().Last(t =>
+                t.Text == (Locale.Language == "ru" ? "Улучшение промптов" : "Prompt enhancement"));
+            var addById = Find<Button>("AddById");
+            Assert.True(promptTitle.TranslatePoint(default, view)!.Value.Y -
+                addById.TranslatePoint(new Point(0, addById.Bounds.Height), view)!.Value.Y >= 34);
+            var share = Find<CheckBox>("ShareApi");
+            share.IsChecked = false;
+            Assert.True(Find<TextBox>("PromptServiceUrl").IsEffectivelyVisible);
+            Assert.Empty(Find<TextBox>("PromptServiceKey").Text ?? "");
+            Shot("53-separate-api");
+            share.IsChecked = true;
+            Find<ComboBox>("TextApiFormat").SelectedIndex = 1;
+            Assert.False(Find<TextBox>("PromptModelId").IsEffectivelyVisible);
+            Find<ComboBox>("TextApiFormat").SelectedIndex = 0;
             Click("Apply_API");
+            pages.SelectedIndex = 2;
+            Pump();
+            Assert.Equal(0, Find<ComboBox>("TextEnhancerRoute").SelectedIndex);
+            Assert.Contains(view.GetVisualDescendants().OfType<TextBox>(), box => box.Text == "openai/gpt-4.1-mini" && box.IsEffectivelyVisible);
+            if (full) view.Height = 800;
             pages.SelectedIndex = 1;
             Click("Tab_API");
             Shot("30-api-library");
