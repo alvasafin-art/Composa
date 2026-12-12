@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using Composa.IO;
+using Composa.App.AI;
 using Composa.Vision;
 using static Composa.App.Dialogs.StudioSettingsLayout;
 
@@ -32,7 +33,7 @@ public static partial class AiDialogs
             return backend == GeometryBackend.Vulkan ? GeometryBackend.Cpu : backend;
         }
         GeometryBackend UninstalledGpu() => LocalGeometryRuntime.NativeBackends.FirstOrDefault(backend =>
-            LocalGeometryRuntime.SupportsBackend(backend) && LocalGeometryRuntime.FindInstalled(AppPaths.Cache, backend) == null);
+            LocalGeometryRuntime.SupportsBackend(backend) && LocalGeometryRuntime.FindInstalled(AiStorage.Root, backend) == null);
         GeometryBackend MarigoldBackend() => PanoramaSetup.LightBackend(settings);
         var import = Ui.TextButton("Use installed models…", () => { });
         import.Name = "ImportBuiltInModels";
@@ -75,7 +76,7 @@ public static partial class AiDialogs
                 var marigold = light is SceneLightNormalModel.MarigoldInt8 or SceneLightNormalModel.MarigoldW4A16;
                 var selected = version == settings.DepthModel || light == settings.SceneLightModel;
                 var runtimeMissing = (NeedsRuntime(version) && !PanoramaSetup.Runtime(settings, version).IsAvailable)
-                    || (marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, settings.UseSelectionGpu, MarigoldBackend()));
+                    || (marigold && !MarigoldNormals.IsInstalled(AiStorage.Root, settings.UseSelectionGpu, MarigoldBackend(), PanoramaSetup.LightPython(settings)));
                 state.Text = checking ? Locale.T("Checking installed models…") :
                     missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : "Installed") :
                     Locale.Message($"{missing / 1_000_000d:F0} MB");
@@ -89,7 +90,7 @@ public static partial class AiDialogs
                 ? string.Format(Locale.T("Local inference uses {0}."), LocalGeometryRuntime.DeviceName(local.ComputeDevice))
                 : Locale.T("Install once to use MoGe-3 and the Panorama camera locally.");
             cpuRuntime.IsVisible = LocalGeometryRuntime.IsSupported &&
-                LocalGeometryRuntime.FindInstalled(AppPaths.Cache, GeometryBackend.Cpu) == null;
+                LocalGeometryRuntime.FindInstalled(AiStorage.Root, GeometryBackend.Cpu) == null;
             gpuRuntime.IsVisible = optional != GeometryBackend.Cpu;
             cpuRuntime.IsEnabled = gpuRuntime.IsEnabled = !SettingsTransfer.IsBusy;
             import.IsEnabled = !checking && !SettingsTransfer.IsBusy;
@@ -133,7 +134,7 @@ public static partial class AiDialogs
                 var runtimeBackend = version is { } depthVersion ? RuntimeBackend(depthVersion) : GeometryBackend.Cpu;
                 var lightBackend = MarigoldBackend();
                 var preferGpu = settings.UseSelectionGpu;
-                var installMarigold = marigold && !MarigoldNormals.IsInstalled(AppPaths.Cache, preferGpu, lightBackend);
+                var installMarigold = marigold && !MarigoldNormals.IsInstalled(AiStorage.Root, preferGpu, lightBackend, PanoramaSetup.LightPython(settings));
                 if ((files.Length > 0 || installRuntime || installMarigold) && !await SettingsTransfer.Run("Downloading model…", (observer, cancel) =>
                     Task.Run(async () =>
                     {
@@ -147,10 +148,10 @@ public static partial class AiDialogs
                             File.Delete(BuiltInModels.RemovalMarker(model));
                             completed += model.Bytes;
                         }
-                        if (installRuntime)
-                            await LocalGeometryRuntime.InstallAsync(AppPaths.Cache, runtimeBackend, cancel, observer);
-                        if (installMarigold)
-                            await MarigoldNormals.InstallAsync(AppPaths.Cache, preferGpu, cancel, lightBackend, observer);
+                        if (installRuntime && await LocalPython.ResolveAsync(settings, runtimeBackend, cancel) == null)
+                            await LocalGeometryRuntime.InstallAsync(AiStorage.Root, runtimeBackend, cancel, observer);
+                        if (installMarigold && await LocalPython.ResolveAsync(settings, lightBackend, cancel, marigold: true) == null)
+                            await MarigoldNormals.InstallAsync(AiStorage.Root, preferGpu, cancel, lightBackend, observer);
                     }, cancel))) return;
                 if (version is { } selected && !token.IsCancellationRequested)
                     settings.DepthModel = selected;
@@ -272,9 +273,9 @@ public static partial class AiDialogs
         };
 
         cpuRuntime.Click += async (_, _) => await SettingsTransfer.Run("Installing local geometry runtime…", (observer, cancel) =>
-            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, false, cancel, observer), cancel));
+            Task.Run(() => LocalGeometryRuntime.InstallAsync(AiStorage.Root, false, cancel, observer), cancel));
         gpuRuntime.Click += async (_, _) => await SettingsTransfer.Run("Installing local geometry runtime…", (observer, cancel) =>
-            Task.Run(() => LocalGeometryRuntime.InstallAsync(AppPaths.Cache, UninstalledGpu(), cancel, observer), cancel));
+            Task.Run(() => LocalGeometryRuntime.InstallAsync(AiStorage.Root, UninstalledGpu(), cancel, observer), cancel));
         var panel = Ui.Column(9, Card(rows, 0), import,
             runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), SettingsTransfer.View(token), status);
         var scanRevision = 0;

@@ -1,0 +1,107 @@
+using System.Net;
+using System.Text.Json;
+using Composa.AI;
+using Composa.App.AI;
+
+namespace Composa.App.Tests;
+
+public sealed class AiStorageAndComfyInstallationTests
+{
+    [Fact]
+    public async Task Migration_keeps_old_files_until_verified_cleanup()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("composa-storage-test-");
+        try
+        {
+            var old = Path.Combine(temp.FullName, "legacy");
+            var next = Path.Combine(temp.FullName, "AI");
+            var models = Directory.CreateDirectory(Path.Combine(old, "models")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(models, "keep.onnx"), "original", token);
+            await File.WriteAllTextAsync(Path.Combine(models, "change.onnx"), "original", token);
+            await File.WriteAllTextAsync(Path.Combine(models, "incomplete.part"), "unfinished", token);
+            await File.WriteAllTextAsync(Path.Combine(old, "settings.json"), "preferences", token);
+
+            await AiStorage.CopyAsync(old, next, null, token);
+            Assert.True(File.Exists(Path.Combine(models, "keep.onnx")));
+            Assert.False(File.Exists(Path.Combine(next, "models", "incomplete.part")));
+            Assert.False(File.Exists(Path.Combine(next, "settings.json")));
+            Assert.Equal("original", await File.ReadAllTextAsync(Path.Combine(next, "models", "keep.onnx"), token));
+
+            await File.WriteAllTextAsync(Path.Combine(models, "change.onnx"), "modified", token);
+            await AiStorage.RemoveVerifiedCopiesAsync(old, next, null, token);
+            Assert.False(File.Exists(Path.Combine(models, "keep.onnx")));
+            Assert.Equal("modified", await File.ReadAllTextAsync(Path.Combine(models, "change.onnx"), token));
+            Assert.True(File.Exists(Path.Combine(old, "settings.json")));
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Download_catalog_matches_the_workflow_category_and_rejects_paths_outside_the_library()
+    {
+        using var catalog = JsonDocument.Parse("""
+            {"models":[
+              {"name":"Wrong category","type":"lora","save_path":"default","filename":"sample.safetensors","url":"https://huggingface.co/example/a/resolve/main/sample.safetensors"},
+              {"name":"Wrong destination","type":"vae","save_path":"vae/../custom_nodes","filename":"sample.safetensors","url":"https://huggingface.co/example/b/resolve/main/sample.safetensors"},
+              {"name":"Correct","type":"vae","save_path":"vae/family","filename":"sample.safetensors","url":"https://huggingface.co/example/c/resolve/main/sample.safetensors"}
+            ]}
+            """);
+        var slot = new WorkflowModelSlot("test", "1", "VAELoader", "vae_name", "sample.safetensors", EngineAssetKind.Vae);
+        Assert.Equal("family/sample.safetensors", ComfyModelInstallation.Find(catalog.RootElement, slot, slot.Default)!.Identifier);
+        Assert.Null(ComfyModelInstallation.Find(catalog.RootElement, slot, "../sample.safetensors"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Remote_model_installation_uses_the_manager_and_confirms_the_server_has_the_model(bool legacy)
+    {
+        using var handler = new ModelServer(legacy);
+        using var http = new HttpClient(handler);
+        using var client = new ComfyClient("https://comfy.example", http);
+        var model = new ComfyModelDownload("Sample", "vae", "Test", "default", "sample.safetensors",
+            new Uri("https://huggingface.co/example/c/resolve/main/sample.safetensors"));
+        await client.InstallModelAsync(model, "vae", TestContext.Current.CancellationToken);
+        Assert.True(handler.Started);
+        Assert.Equal(2, handler.ModelChecks);
+        Assert.Equal(model.Source.AbsoluteUri, handler.QueuedUrl);
+    }
+
+    private sealed class ModelServer(bool legacy) : HttpMessageHandler
+    {
+        internal bool Started { get; private set; }
+        internal int ModelChecks { get; private set; }
+        internal string? QueuedUrl { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("comfy.example", request.RequestUri!.Host);
+            var path = request.RequestUri.AbsolutePath;
+            if (path == "/models/vae")
+            {
+                ModelChecks++;
+                return Json(Started ? "[\"sample.safetensors\"]" : "[]");
+            }
+            if (legacy && path.StartsWith("/api/v2/", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            if (path.EndsWith("/install_model", StringComparison.Ordinal))
+            {
+                using var requestBody = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                QueuedUrl = requestBody.RootElement.GetProperty("url").GetString();
+                Assert.Equal("sample.safetensors", requestBody.RootElement.GetProperty("filename").GetString());
+                return Json("{}");
+            }
+            if (path.EndsWith("/start", StringComparison.Ordinal))
+            {
+                Started = true;
+                return Json("{}");
+            }
+            Assert.EndsWith("/status", path);
+            return Json("{\"is_processing\":false,\"pending_count\":0}");
+        }
+
+        private static HttpResponseMessage Json(string content) =>
+            new(HttpStatusCode.OK) { Content = new StringContent(content, System.Text.Encoding.UTF8, "application/json") };
+    }
+}

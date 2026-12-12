@@ -37,10 +37,15 @@ def main():
     from optimum.quanto.tensor.weights import qbits
     from safetensors.torch import load_file
 
-    if args.probe:
-        return
     torch.set_num_threads(4)
     device = torch.device("cuda" if args.device == "rocm" else args.device)
+    if args.probe:
+        if args.device in ("cuda", "rocm") and (torch.version.hip is not None) != (args.device == "rocm"):
+            raise SystemExit(23)
+        values = torch.ones((2, 2), device=device)
+        if (values @ values).sum().item() != 8:
+            raise SystemExit(23)
+        return
     dtype = torch.float16
 
     # Use the portable torch unpack operator instead of requiring a native build toolchain.
