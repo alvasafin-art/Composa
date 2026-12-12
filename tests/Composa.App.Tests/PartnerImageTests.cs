@@ -527,7 +527,10 @@ public class PartnerImageTests
             var node = Graphs[^1]["gpt"]!["inputs"]!;
             var aspect = node["resolution.aspect_ratio"] ?? node["model.aspect_ratio"];
             var ratio = aspect?.GetValue<string>().Split(':').Select(int.Parse).ToArray();
-            var bitmap = ratio == null ? Pixels.NewColor(node["model.custom_width"]!.GetValue<int>(),node["model.custom_height"]!.GetValue<int>()) : Pixels.NewColor(ratio[0]*128,ratio[1]*128);
+            var bitmap = ratio == null
+                ? Pixels.NewColor((node["model.custom_width"] ?? node["model.width"])!.GetValue<int>(),
+                    (node["model.custom_height"] ?? node["model.height"])!.GetValue<int>())
+                : Pixels.NewColor(ratio[0]*128,ratio[1]*128);
             if (DrawResult is { } draw) draw(bitmap);
             else bitmap.Erase(SKColors.CornflowerBlue);
             return Task.FromResult(bitmap);
