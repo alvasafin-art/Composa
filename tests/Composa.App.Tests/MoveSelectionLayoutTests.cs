@@ -57,6 +57,55 @@ public class MoveSelectionLayoutTests
         finally{s.MarkEmbeddedSaved();window.Close();}
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Direct_selection_keeps_sibling_picking_until_clicking_outside_the_group(bool fromLayers)
+    {
+        var (window, session, child, group) = Setup();
+        try
+        {
+            var sibling = Layer.Raster("Sibling", Pixels.NewColor(60, 60), 525, 180);
+            sibling.Pixels!.Erase(SKColors.Green);
+            session.Document.Find(group)!.Children.Add(sibling);
+            session.SelectLayer(group);
+            window.Canvas.ShowTransformControls = false;
+            Pump();
+
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, y)), window)!.Value;
+            void Click(Point point, RawInputModifiers modifiers = RawInputModifiers.None)
+            {
+                window.MouseMove(point);
+                window.MouseDown(point, MouseButton.Left, modifiers);
+                window.MouseUp(point, MouseButton.Left, modifiers);
+                Pump();
+            }
+
+            if (fromLayers)
+            {
+                var row = window.GetVisualDescendants().OfType<Border>().Single(border => border.Tag is Layer layer && layer.Id == child);
+                Click(row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value);
+            }
+            else Click(At(260, 200), RawInputModifiers.Control);
+            Assert.Equal(child, session.Document.ActiveLayerId);
+
+            var start = At(550, 205);
+            var end = At(570, 215);
+            window.MouseDown(start, MouseButton.Left);
+            Assert.Equal(sibling.Id, session.Document.ActiveLayerId);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Pump();
+            Assert.InRange(session.Document.Find(sibling.Id)!.Transform.X, 544, 546);
+            Assert.Equal(200, session.Document.Find(child)!.Transform.X);
+
+            Click(At(60, 60));
+            Click(At(260, 200));
+            Assert.Equal(group, session.Document.ActiveLayerId);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task Programmatic_selection_fields_edit_focus_refresh_and_return_to_tab_stay_current()
     {

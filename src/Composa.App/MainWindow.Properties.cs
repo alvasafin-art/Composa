@@ -113,6 +113,14 @@ public sealed partial class MainWindow
         if (VisibleDepthEdit is { } depth) { body.Spacing = 3; BuildDepthProperties(body, depth); return; }
         if (VisibleMockup is { } mockup) { body.Spacing = 3; BuildSmartMockupProperties(body, mockup); return; }
         var layer = s.ActiveLayer;
+        if (layer == null && s.ActiveArtboard is { } board && !s.IsEditingAlphaChannel)
+        {
+            SetPropertiesHeading("Artboard");
+            body.Children.Add(Ui.Label(board.Name));
+            body.Children.Add(Ui.Label($"{board.Contents.Width} × {board.Contents.Height} px", Palette.Secondary));
+            body.Children.Add(Ui.TextButton("Artboard Properties…", () => _ = EditArtboard()));
+            return;
+        }
         var placedGradient = !s.IsEditingMask && !s.IsEditingComponent && layer?.PlacedGradient != null ? layer : null;
         if (s.Tool == Tool.Gradient || placedGradient != null && s.Tool is Tool.Move or Tool.Shape)
         {

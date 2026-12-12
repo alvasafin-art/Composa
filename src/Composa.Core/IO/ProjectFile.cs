@@ -31,7 +31,8 @@ public static class ProjectFile
     /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// </summary>
-    public const int Version = 24;
+    public const int Version = 25;
+    private const int VersionWithModels = 24;
     private const int VersionWithSurfaces = 23;
     private const long MaxProjectGlbBytes = 128L * 1024 * 1024;
     private const int VersionWithSceneLight = 22;
@@ -70,7 +71,11 @@ public static class ProjectFile
         public List<Guide>? Guides { get; set; }
         public Dictionary<string, string>? AlphaChannels { get; set; }
         public Dictionary<string, SmartRecord>? SmartObjects { get; set; }
+        public Guid? ActiveArtboardId { get; set; }
+        public List<ArtboardRecord>? Artboards { get; set; }
     }
+
+    private sealed record ArtboardRecord(Guid Id, string Name, int X, int Y, Manifest Contents, Guid? BackgroundLayerId);
 
     private sealed class SmartRecord
     {
@@ -380,7 +385,15 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (savedModels.Count > 0) manifest.Version = Version;
+        if (document.Artboards.Count > 0)
+        {
+            manifest.ActiveArtboardId = document.ActiveArtboardId;
+            manifest.Artboards = document.Artboards.Select(board =>
+                new ArtboardRecord(board.Id, board.Name, board.X, board.Y, RecordDocument(board.Contents), board.BackgroundLayerId)).ToList();
+            manifest.SmartObjects = objects.Count > 0 ? objects : null;
+            manifest.Version = Version;
+        }
+        else if (savedModels.Count > 0) manifest.Version = VersionWithModels;
         else if (hasMockupSurface) manifest.Version = VersionWithSurfaces;
         else if (hasSceneLight) manifest.Version = VersionWithSceneLight;
         else if (hasGeometricHarmonize) manifest.Version = VersionWithGeometricHarmonize;
@@ -730,7 +743,28 @@ public static class ProjectFile
             var active = value.ActiveLayerId is { } id && result.Find(id) != null ? id : result.Layers.LastOrDefault()?.Id;
             result.SetActive(active); return result;
         }
-        try { return BuildDocument(manifest); }
+        try
+        {
+            if (manifest.Artboards is not { } boards) return BuildDocument(manifest);
+            if (manifest.Version < Version || boards.Count is < 1 or > Artboard.MaxCount || manifest.Layers.Count != 0)
+                throw new InvalidDataException("Invalid artboard project.");
+            var result = new Document(1, 1);
+            var ids = new HashSet<Guid>();
+            foreach (var board in boards)
+            {
+                if (board?.Contents == null || board.Contents.Artboards != null || board.Id == Guid.Empty || !ids.Add(board.Id) ||
+                    board.Name is not { Length: > 0 and <= 200 } || string.IsNullOrWhiteSpace(board.Name) ||
+                    board.X is < -Artboard.MaxPosition or > Artboard.MaxPosition || board.Y is < -Artboard.MaxPosition or > Artboard.MaxPosition)
+                    throw new InvalidDataException("Invalid artboard in project.");
+                var contents = BuildDocument(board.Contents);
+                var bytesPerPixel = contents.WorkingDepth == ColorDepth.Sixteen ? 16 : 4;
+                if (!DocumentLimits.FitsSurface(contents.Width, contents.Height, bytesPerPixel))
+                    throw new InvalidDataException("The artboard dimensions exceed the supported memory limit.");
+                result.ArtboardItems.Add(new Artboard(board.Id, board.Name, board.X, board.Y, contents, board.BackgroundLayerId));
+            }
+            result.ActiveArtboardId = manifest.ActiveArtboardId is { } id && ids.Contains(id) ? id : boards[0].Id;
+            return result;
+        }
         catch
         {
             var allocated = cache.Values.Concat(sources.Values.Select(source => source.Preview)).Distinct();
