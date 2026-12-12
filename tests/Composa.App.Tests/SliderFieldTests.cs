@@ -8,6 +8,7 @@ using Avalonia.VisualTree;
 using Composa.App.Controls;
 using Composa.Editing;
 using Composa.Model;
+using Composa.Selections;
 using SkiaSharp;
 
 namespace Composa.App.Tests;
@@ -39,6 +40,77 @@ public class SliderFieldTests
         Assert.Equal(0, session.Feather);
         Assert.Equal(120, field.Bounds.Width);
         return field;
+    }
+
+    [AvaloniaTheory]
+    [InlineData(Tool.Marquee, "en", "Feather", "Feather Current Selection")]
+    [InlineData(Tool.Lasso, "ru", "Растушёвка", "Растушевать выделение")]
+    public void Feather_radius_is_shared_by_new_and_current_selections(Tool tool, string language, string fieldLabel, string buttonLabel)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var previousTheme = app.CurrentTheme;
+        var previousLanguage = Locale.Language;
+        try
+        {
+            Locale.Language = language;
+            window.Width = window.MinWidth;
+            window.SelectTool(tool);
+            Dispatcher.UIThread.RunJobs();
+            var field = Field("Feather");
+            Assert.Equal(fieldLabel, Locale.T(field.Label));
+            var buttons = window.GetVisualDescendants().OfType<Button>().ToArray();
+            var apply = Assert.Single(buttons, b => Equals(b.Content, buttonLabel));
+            Assert.DoesNotContain(buttons, b => Equals(b.Content, fieldLabel));
+            Assert.False(apply.IsEnabled);
+
+            var rect = new SKRect(80, 80, 240, 200);
+            void SelectOutline()
+            {
+                if (tool == Tool.Marquee) session.SelectRect(rect);
+                else session.SelectPolygon([new(80, 80), new(240, 80), new(240, 200), new(80, 200)]);
+            }
+            SelectOutline();
+            var original = Assert.IsType<SKBitmap>(session.Selection);
+            Assert.Equal(255, original.GetPixel(80, 140).Alpha);
+            Assert.False(apply.IsEnabled);
+
+            var start = Center(field);
+            var end = start + new Vector(field.Bounds.Width / 10, 0);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(10, field.Value);
+            Assert.Same(original, session.Selection);
+            Assert.True(apply.IsEnabled);
+
+            var buttonCenter = Center(apply);
+            window.MouseDown(buttonCenter, MouseButton.Left);
+            window.MouseUp(buttonCenter, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            using var expected = SelectionMask.Feather(original, 10);
+            Assert.Equal("Feather Selection", session.History.UndoName);
+            Assert.True(expected.GetPixelSpan().SequenceEqual(session.Selection!.GetPixelSpan()));
+
+            session.Deselect();
+            Assert.False(apply.IsEnabled);
+            SelectOutline();
+            Assert.InRange(session.Selection!.GetPixel(80, 140).Alpha, 1, 254);
+            Assert.True(apply.IsEnabled);
+
+            foreach (var theme in Enum.GetValues<EditorTheme>())
+            {
+                app.ApplyTheme(theme);
+                Assert.True(Screenshots.Save(window, $"selection-feather-{language}-{theme}"));
+            }
+        }
+        finally
+        {
+            Locale.Language = previousLanguage;
+            app.ApplyTheme(previousTheme);
+            session.MarkSaved("selection-feather.cmps", session.History.CurrentId);
+            window.Close();
+        }
     }
 
     [AvaloniaFact]

@@ -314,10 +314,21 @@ public sealed partial class MainWindow
                         break;
                     }
                 }
-                else Add(Ui.SliderField("Feather", s.Feather, 0, 100, v => s.Feather = v));
+                else
+                {
+                    var featherSelection = Flat("Feather Current Selection", () => s.FeatherSelection((float)s.Feather));
+                    void RefreshFeatherSelection() => featherSelection.IsEnabled = s.Selection != null && s.Feather > 0;
+                    var feather = Ui.SliderField("Feather", s.Feather, 0, 100, v =>
+                    {
+                        s.Feather = v;
+                        RefreshFeatherSelection();
+                    });
+                    refreshOptions += RefreshFeatherSelection;
+                    Add(Ui.Row(6, feather, featherSelection));
+                }
                 AddFindObject();
                 Add(Ui.Separator());
-                // Modify buttons with their amounts, as in the macOS tool bar; both need a selection.
+                // Selection modifications require a current selection.
                 Control Modify(string title, Func<int> get, Action<int> set, int max, Action apply)
                 {
                     var button = Flat(title, apply);
@@ -327,8 +338,9 @@ public sealed partial class MainWindow
                     return pair;
                 }
                 Add(Modify("Expand", () => s.SelectionExpandAmount, v => s.SelectionExpandAmount = v, 500, () => s.ExpandSelection(s.SelectionExpandAmount)),
-                    Modify("Contract", () => s.SelectionContractAmount, v => s.SelectionContractAmount = v, 500, () => s.ContractSelection(s.SelectionContractAmount)),
-                    Modify("Feather", () => s.SelectionFeatherAmount, v => s.SelectionFeatherAmount = v, 250, () => s.FeatherSelection(s.SelectionFeatherAmount)));
+                    Modify("Contract", () => s.SelectionContractAmount, v => s.SelectionContractAmount = v, 500, () => s.ContractSelection(s.SelectionContractAmount)));
+                if (s.Tool == Tool.Wand)
+                    Add(Modify("Feather", () => s.SelectionFeatherAmount, v => s.SelectionFeatherAmount = v, 250, () => s.FeatherSelection(s.SelectionFeatherAmount)));
                 Add(Ui.Separator(), Flat("Select All", s.SelectAll), Flat("Deselect", s.Deselect), Flat("Inverse", s.InvertSelection));
                 refreshOptions?.Invoke();
                 break;

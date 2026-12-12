@@ -527,6 +527,7 @@ FLUX returned {0} × {1}; expected {2} × {3}. No result was applied.	FLUX ве�
 F_ilter	Ф_ильтры
 Fast preview	Быстрый предпросмотр
 Feather	Растушёвка
+Feather Current Selection	Растушевать выделение
 Feather…	Растушевать…
 Field type is number, text or boolean.	Тип поля должен быть number, text или boolean.
 Fill	Заливка
