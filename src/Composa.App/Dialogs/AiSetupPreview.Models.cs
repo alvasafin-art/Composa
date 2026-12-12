@@ -15,17 +15,17 @@ internal sealed partial class AiSetupPreview
     private sealed record Description(string Summary, string License, string Size, bool Restricted = true);
     private static Description Describe(string id) => id switch
     {
-        "flux3-image-klein" => new(T("Можно менять эскиз по частям, например заменить только фон. Если нужны лишь наброски по тексту, хватит более простой модели.",
-            "Start with a sketch and change individual parts. A simpler model is enough for text-only sketches."),
+        "flux3-image-klein" => new(T("Создаёт изображения по описанию и меняет отдельные части кадра. Например, можно заменить фон или убрать лишний предмет.",
+            "Generate images from text and edit parts of a scene. Replace the background or remove an unwanted object."),
             T("Коммерческое использование с ограничениями", "Commercial use subject to conditions"), "13.42 GB"),
-        "qwen-image-2.1-turbo" => new(T("Подходит для сложных правок по описанию. Для работы с крупными сценами потребуется больше памяти.",
-            "Useful for detailed edits from written instructions. Large scenes require more memory."),
+        "qwen-image-2.1-turbo" => new(T("Подходит для сложных правок по описанию. Можно заменить предмет, изменить окружение или расширить кадр.",
+            "Make detailed edits from instructions, replace an object, change its surroundings or extend an image."),
             T("Только для исследований и оценки", "Research and evaluation only"), "29.35 GB"),
-        "ideogram-4.6-dev" => new(T("Удобно делать плакаты и править надписи. Расширить кадр этим способом в Composa пока нельзя.",
-            "Useful for posters and lettering. Composa cannot extend the canvas with this model yet."),
-            T("Только для некоммерческого использования", "Non-commercial use only"), "19.4 GB"),
-        "flux2-klein-intel-xpu" => new(T("Можно заменить предмет или фон, сохранив остальную сцену. Для мелких надписей может понадобиться несколько попыток.",
-            "Replace an item or background while keeping the scene. Small lettering may take a few tries."),
+        "ideogram-4.6-dev" => new(T("Создаёт изображения с нуля и редактирует готовые. Хорошо передаёт мелкие детали, сохраняет стиль при правках и работает с надписями.",
+            "Create images and edit existing ones while preserving style, fine detail and lettering."),
+            T("Коммерческое использование с ограничениями", "Commercial use subject to conditions"), "19.4 GB"),
+        "flux2-klein-intel-xpu" => new(T("Можно заменить предмет или фон, сохранив остальную сцену. Для точной правки выделите область маской.",
+            "Replace an item or background while keeping the scene. Use a mask for precise edits."),
             T("Только для некоммерческого использования", "Non-commercial use only"), "17.8 GB"),
         "krea-2-turbo" => new(T("Подходит для поиска стиля и композиции. Изменить готовое изображение в Composa этой моделью нельзя.",
             "Explore styles and compositions. It cannot edit an existing picture in Composa."),
@@ -33,17 +33,29 @@ internal sealed partial class AiSetupPreview
         "z-image" or "z-image-turbo" => new(id == "z-image-turbo"
             ? T("Быстро набрасывает варианты по описанию. Для точечных правок понадобится другая модель.",
                 "Quickly sketch ideas from a description. Local edits require another model.")
-            : T("Подходит для детальных сцен с нуля. Работает дольше Turbo и не правит готовые изображения.",
-                "Build detailed scenes from scratch. Slower than Turbo and cannot edit existing images."),
+            : T("Подходит для детальных сцен с нуля. Работает с текстовым описанием.",
+                "Build detailed scenes from scratch. Use a text prompt."),
             T("Разрешено коммерческое использование · Apache 2.0", "Commercial use allowed · Apache 2.0"), id == "z-image" ? "" : "20.33 GB", false),
+        "nano-banana-3" => Paid(T("Создаёт и редактирует изображения по тексту и образцам, в том числе по маске. Через прямой API Google также доступны прозрачный фон, разделение на слои, SVG и апскейл.",
+            "Create and edit images using prompts, references and masks. The direct Google API also offers transparent backgrounds, layer separation, SVG and upscaling.")),
+        "nano-banana-2" => Paid(T("Создаёт варианты по тексту и образцам. Можно изменить фон, убрать предмет или продолжить изображение за границами кадра.",
+            "Create variations from prompts and references. Replace the background, remove an object or extend an image.")),
+        "chatgpt-image-2.5" or "chatgpt-image-2.6" => Paid(T("Создаёт изображения и меняет отдельные детали по инструкции. Для точной правки укажите область.",
+            "Create images and change details from instructions. Mark a region for precise edits.")),
+        "seedream-5.5" => Paid(T("Создаёт варианты композиции и стиля по образцу. Можно перенести детали с одного изображения на другое.",
+            "Explore layouts and styles from a reference. Transfer details from one image to another.")),
         _ => new(T("Работает через аккаунт Comfy без загрузки весов. Для каждого запуска нужны интернет и кредиты.",
             "Uses your Comfy account without downloading weights. Each run requires internet and credits."),
             T("Действуют условия сервиса", "Service terms apply"), "", false)
     };
-    private static readonly string[] Order = ["flux3-image-klein", "ideogram-4.6-dev", "qwen-image-2.1-turbo", "z-image-turbo", "flux2-klein-intel-xpu", "krea-2-turbo", "z-image"];
+    private static readonly string[] Order = ["ideogram-4.6-dev", "flux3-image-klein", "qwen-image-2.1-turbo", "z-image-turbo", "flux2-klein-intel-xpu", "krea-2-turbo", "z-image"];
     private IEnumerable<EngineProfile> Generators => service.Engines.Profiles.Where(p => p.ModelName != null &&
-        p.Binding(AiTaskKind.GenerateImage) != null).OrderBy(p => p.PaidApi ? 100 : Array.IndexOf(Order, p.Id));
-    private static IEnumerable<AiTaskKind> Tasks(EngineProfile p) => p.Tasks.Select(b => b.Task).Where(t =>
+        p.Binding(AiTaskKind.GenerateImage) != null).OrderBy(p => p.PaidApi ? p.Id == "nano-banana-3" ? 90 : 100 : Array.IndexOf(Order, p.Id));
+    // Target coverage for the design review. The production manifest still needs the three edit bindings.
+    private static IEnumerable<AiTaskKind> Tasks(EngineProfile p) => p.Id == IdeogramWorkflow.EngineId
+        ? [AiTaskKind.GenerateImage, AiTaskKind.ImageEdit, AiTaskKind.GenerativeFill, AiTaskKind.RemoveObject,
+            AiTaskKind.GenerativeExpand, AiTaskKind.ChangeBackground, AiTaskKind.Harmonize]
+        : p.Tasks.Select(b => b.Task).Where(t =>
         AiGenerationControls.IsOperationEnabled(t) && t is not (AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject or AiTaskKind.Upscale));
     private static string Size(long bytes) => bytes >= 1000000000 ? $"{bytes / 1e9:0.##} " + T("ГБ", "GB") : $"{Math.Ceiling(bytes / 1e6)} " + T("МБ", "MB");
     private static string Units(string size) => Locale.Language == "ru" ? size.Replace(".", ",").Replace("GB", "ГБ").Replace("MB", "МБ") : size;
@@ -74,50 +86,89 @@ internal sealed partial class AiSetupPreview
         return rows;
     }
 
+    private static Description Paid(string text) => new(text, T("Условия сервиса Comfy", "Comfy terms of service"), "", false);
+
+    private Button License(EngineProfile p, Description info)
+    {
+        var url = p.Id switch
+        {
+            "ideogram-4.6-dev" => "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "flux3-image-klein" => "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/blob/main/LICENSE.md",
+            "flux2-klein-intel-xpu" => "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B/blob/main/LICENSE.md",
+            "qwen-image-2.1-turbo" => "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE",
+            "krea-2-turbo" => "https://www.krea.ai/krea-2-licensing",
+            "z-image" or "z-image-turbo" => "https://www.apache.org/licenses/LICENSE-2.0",
+            _ => "https://www.comfy.org/terms-of-service"
+        };
+        var link = SetupLink(info.License + "  ↗", async () =>
+        {
+            if (!await wizard.Launcher.LaunchUriAsync(new Uri(url))) status.Text = url;
+        }, 12);
+        link.Name = "License_" + p.Id;
+        link.HorizontalAlignment = HorizontalAlignment.Left;
+        var orange = new SolidColorBrush(Color.Parse(((App)Application.Current!).CurrentTheme == EditorTheme.LightNeutral ? "#924600" : "#FFBA6D"));
+        link.Foreground = p.PaidApi ? Palette.SettingsLink : !info.Restricted ? Palette.SettingsSuccessText :
+            p.Id is "ideogram-4.6-dev" or "flux3-image-klein" or "krea-2-turbo" ? orange : Palette.SettingsWarningText;
+        ToolTip.SetTip(link, p.Id switch
+        {
+            "ideogram-4.6-dev" => T("Годовая выручка с учётом связанных компаний должна быть ниже 1 млн долларов. Учитывайте также заказчика или работодателя. Для хостинга нужна отдельная лицензия.",
+                "Annual revenue including affiliates must be below $1M. Check your employer or client too. Hosting requires separate terms."),
+            "flux3-image-klein" => T("Для коммерческого использования действует порог выручки в 5 млн долларов и дополнительные условия.", "A $5M revenue threshold and additional conditions apply."),
+            "krea-2-turbo" => T("Для коммерческого использования действует порог выручки в 1 млн долларов и дополнительные условия.", "A $1M revenue threshold and additional conditions apply."),
+            _ => url
+        });
+        return link;
+    }
+
+    private readonly HashSet<string> expandedModels = [];
+
     private Control ModelCard(EngineProfile p, bool compact = false, Action? changed = null)
     {
         var info = Describe(p.Id);
-        var badges = new WrapPanel { ItemSpacing = 6, LineSpacing = 4 };
+        var badges = new WrapPanel { ItemSpacing = 6, LineSpacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         if (Tasks(p).Contains(AiTaskKind.GenerateImage)) badges.Children.Add(Tag(T("Создание изображений", "Image generation")));
         if (Tasks(p).Contains(AiTaskKind.ImageEdit)) badges.Children.Add(Tag(T("Редактирование изображений", "Image editing")));
-        var operations = Tasks(p).Select(t => t == AiTaskKind.GenerativeFill ? T("Правка по маске", "Masked editing") : Locale.T(t.DisplayName())).ToList();
+        var operations = Tasks(p).Where(t => t is not (AiTaskKind.GenerateImage or AiTaskKind.ImageEdit))
+            .Select(t => t == AiTaskKind.GenerativeFill ? T("Правка по маске", "Masked editing") : Locale.T(t.DisplayName())).ToList();
         if (p.Id is "qwen-image-2.1-turbo" or "flux3-image-klein" or "ideogram-4.6-dev")
             operations.Add(T("Области по координатам (BBoxes)", "Coordinate regions (BBoxes)"));
-        var details = new WrapPanel { ItemSpacing = 6, LineSpacing = 7, Margin = new Thickness(0, 3, 0, 3) };
-        foreach (var operation in operations) details.Children.Add(Tag(operation));
-        details.IsVisible = false;
-        var more = Ui.Column(8, Note(info.Summary, Palette.Foreground),
-            Note(info.License, info.Restricted ? Palette.SettingsWarningText : Palette.Secondary, 12), details);
+        var details = new WrapPanel { ItemSpacing = 17, LineSpacing = 6 };
+        foreach (var operation in operations) details.Children.Add(Note(operation, size: 12));
+        var more = Ui.Column(10, Note(info.Summary, Palette.Foreground));
+        if (operations.Count > 0) more.Children.Add(details);
+        more.Children.Add(License(p, info));
         more.IsVisible = !compact;
-        details.IsVisible = compact;
-        var help = ActionButton((compact ? "Details_" : "Help_") + p.Id, "?", () =>
-        {
-            if (compact) more.IsVisible = !more.IsVisible;
-            else details.IsVisible = !details.IsVisible;
-        });
-        help.MinWidth = help.Width = help.MinHeight = help.Height = 23;
-        help.Padding = new Thickness(0);
-        help.Foreground = Palette.SettingsLink;
-        help.CornerRadius = Palette.Capsule;
-        string tip = T("Показать операции", "Show operations");
-        ToolTip.SetTip(help, tip);
-        AutomationProperties.SetName(help, tip + " · " + p.ModelName);
-        var already = comfy == "address" && p.Id == "flux3-image-klein";
-        var name = Ui.Row(8, Heading(p.ModelName!, compact ? 14 : 16), help);
-        var size = Note(already ? T("Уже есть", "Installed") : p.PaidApi ? T("Кредиты Comfy", "Comfy credits") : info.Size.Length == 0 ? T("Уточняется", "Pending") : Units(info.Size), already ? Palette.SettingsSuccessText : Palette.Secondary, 12);
-        var toggle = Toggle("Select_" + p.Id, p.ModelName!, chosen.Contains(p.Id), v => { Set(chosen, p.Id, v); changed?.Invoke(); });
+        bool recommended = p.Id is "ideogram-4.6-dev" or "nano-banana-3";
+        var name = Heading(p.ModelName!, compact ? 14 : 16);
+        name.VerticalAlignment = VerticalAlignment.Center;
+        var toggle = Toggle("Select_" + p.Id, p.ModelName!, chosen.Contains(p.Id), v => Set(chosen, p.Id, v));
         if (compact)
         {
-            var role = Tasks(p).Contains(AiTaskKind.ImageEdit) ? T("Создание и правка", "Generate and edit") : T("Создание", "Generation");
-            var title = Ui.Column(2, name, Note(role, size: 12));
+            more.IsVisible = expandedModels.Contains(p.Id);
+            string DetailsLabel() => more.IsVisible ? T("Свернуть", "Collapse") : T("Подробнее", "Details");
+            Button help = null!;
+            help = SetupLink(DetailsLabel(), () =>
+            {
+                more.IsVisible = !more.IsVisible;
+                Set(expandedModels, p.Id, more.IsVisible);
+                help.Content = DetailsLabel();
+            }, 12);
+            help.Name = "Details_" + p.Id;
             var files = SetupLink(p.PaidApi ? T("Области", "Regions") : T("Файлы и области", "Files and regions"),
                 () => openFiles(p.Id, null), 12);
             files.Name = "Files_" + p.Id;
-            var header = Columns("*,Auto,Auto,Auto", title, files, size, toggle);
-            header.ColumnSpacing = 15;
-            return InsetRow(Ui.Column(10, header, more), vertical: 12);
+            var role = Tasks(p).Contains(AiTaskKind.ImageEdit) ? T("Создание и правка", "Generate and edit") : T("Создание", "Generation");
+            return InventoryRow(p.Id, name, role, info.Size.Length == 0 ? "" : Units(info.Size), toggle, chosen,
+                changed!, p.PaidApi, Ui.Row(15, help, files), more);
         }
-        var row = Card(Ui.Column(7, Columns("*,Auto,Auto", name, size, toggle), badges, more), 14);
+        var title = Ui.Column(3, name);
+        if (recommended) title.Children.Add(Note(T("Рекомендуем", "Recommended"), Palette.SettingsSuccessText, 12));
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var already = comfy == "address" && p.Id == "ideogram-4.6-dev";
+        var size = Note(already ? T("Уже есть", "Installed") : p.PaidApi ? "ComfyUI credits" : info.Size.Length == 0 ? T("Уточняется", "Pending") : Units(info.Size), already ? Palette.SettingsSuccessText : Palette.Secondary, 12);
+        var header = Columns("*,Auto,Auto,Auto", title, badges, size, toggle);
+        header.ColumnSpacing = 14;
+        var row = Card(Ui.Column(9, header, more), 15);
         MarkSelection(row, (Avalonia.Controls.Primitives.ToggleButton)toggle);
         return row;
     }
@@ -140,7 +191,8 @@ internal sealed partial class AiSetupPreview
     {
         var toggle = Toggle(id, title, selected, change, locked);
         var copy = Ui.Column(6, Heading(title, 15), Note(description));
-        var visual = Art(id == "BiRefNet" ? "cut" : id);
+        if (id == "BiRefNet") copy.Children.Insert(1, Note(T("Рекомендуем", "Recommended"), Palette.SettingsSuccessText, 12));
+        var visual = Art(id.StartsWith("BiRefNet", StringComparison.Ordinal) ? "cut" : id);
         var data = Ui.Column(8, copy);
         if (picker != null) data.Children.Add(picker);
         var amount = Note(size, locked ? Palette.Secondary : Palette.Foreground, 12);
@@ -151,23 +203,43 @@ internal sealed partial class AiSetupPreview
         if (!inSettings) MarkSelection(card, (Avalonia.Controls.Primitives.ToggleButton)toggle);
         return card;
     }
+    private sealed record Tool(string Key, string Title, string About, int Mb, string File)
+    {
+        public bool Background => Key.StartsWith("BiRefNet", StringComparison.Ordinal);
+    }
+    private static Tool[] Equipment => [
+        new("BiRefNet", "BiRefNet v2 · DIS5K", T("Для большинства фотографий. Сохраняет тонкие края, волосы и провода при удалении фона.",
+            "General background removal that preserves thin edges, hair and wires."), 625, "birefnet_v2_dis5k_bf16.safetensors"),
+        new("BiRefNetLite", "BiRefNet v2 · Lite", T("Для быстрых вырезок на слабом компьютере. Может пропустить мелкие детали.",
+            "Faster cutouts on smaller devices. Fine detail may be lost."), 71, "birefnet_v2_lite_dis5k_bf16.safetensors"),
+        new("BiRefNetHR", "BiRefNet v2 · HRSOD", T("Отделяет главный объект на снимках высокого разрешения.",
+            "Isolate the main subject in high-resolution photos."), 625, "birefnet_v2_hrsod_bf16.safetensors"),
+        new("BiRefNetCOD", "BiRefNet v2 · COD", T("Находит объект, который сливается с фоном по цвету или фактуре.",
+            "Find a subject that blends into the background."), 625, "birefnet_v2_cod_bf16.safetensors"),
+        new("NMKD", "NMKD Siax · ×4", T("Компактная модель для чётких фотографий и JPEG с небольшими следами сжатия.",
+            "Compact model for clear photos and lightly compressed JPEGs."), 67, "4x_NMKD-Siax_200k.pth"),
+        new("UltraSharp", "UltraSharp V2 · ×4", T("Подчёркивает контуры и мелкие детали. На портретах резкость может оказаться чрезмерной.",
+            "Sharpens edges and fine details. May look too sharp on portraits."), 133, "4x-UltraSharpV2.safetensors"),
+        new("SeedVR2", "SeedVR2 · 7B", T("Восстанавливает размытые детали, но может изменить их. Рекомендуем от 16 ГБ видеопамяти. Размер включает VAE.",
+            "Reconstructs blurred detail but may change it. We suggest 16 GB of VRAM or more. Includes the VAE."), 8831, "seedvr2_7b_int8_convrot.safetensors")
+    ];
+    private bool Found(string id) => comfy == "address" && id is "BiRefNet" or "NMKD" or "ideogram-4.6-dev";
+    private IEnumerable<Tool> Additional => Equipment.Where(t => extra.Contains(t.Key));
+    private string ExtraSize() => Additional.Where(t => !Found(t.Key)).Sum(t => t.Mb) is > 0 and var mb
+        ? Size(mb * 1000000L) : T("Без загрузки", "No download");
     private Control Utilities()
     {
         var column = Ui.Column(10);
-        void Add(string key, string title, string copy, string size) => column.Children.Add(
-            ToolRow(key, title, copy, Units(size), extra.Contains(key), v => Set(extra, key, v), picker: inSettings ?
-                SetupLink(T("Файлы модели", "Model files"), () => openFiles(key == "SeedVR2" ? "seedvr2-native" : "flux2-klein-intel-xpu",
-                    key == "BiRefNet" ? AiTaskKind.ObjectSelection : AiTaskKind.Upscale), 12) : null));
-        column.Children.Add(Heading(T("Работа с фоном", "Background"), 16));
-        Add("BiRefNet", "BiRefNet", T("Выделяет главный объект. Используйте выделение для правок или удалите фон и сохраните прозрачность.",
-            "Select the main subject for editing or remove the background and keep transparency."), "446 MB");
-        column.Children.Add(Heading(T("Апскейл", "Upscale"), 16));
-        Add("NMKD", "NMKD Siax · ×4", T("Самый компактный из трёх. Подходит для чётких фотографий и JPEG с небольшими следами сжатия.",
-            "Smallest of the three. Best for clear photos and lightly compressed JPEGs."), "67 MB");
-        Add("UltraSharp", "UltraSharp V2 · ×4", T("Подчёркивает контуры и мелкие детали. На портретах резкость может оказаться чрезмерной.",
-            "Sharpens edges and fine details. May look too sharp on portraits."), "133 MB");
-        Add("SeedVR2", "SeedVR2 · 7B", T("Для сложных случаев, когда детали размыты или потеряны. Может дорисовать их иначе. Рекомендуем от 16 ГБ видеопамяти.",
-            "For badly blurred or missing detail. It may invent details. We suggest 16 GB of VRAM or more."), T("Зависит от сборки", "Varies by build"));
+        void Total() => status.Text = ExtraSize();
+        foreach (var group in Equipment.GroupBy(t => t.Background))
+        {
+            column.Children.Add(Heading(group.Key ? T("Удаление фона", "Background removal") : T("Апскейл", "Upscale"), 16));
+            foreach (var tool in group)
+                column.Children.Add(ToolRow(tool.Key, tool.Title, tool.About,
+                    Found(tool.Key) ? T("Уже есть", "Installed") : Size(tool.Mb * 1000000L),
+                    extra.Contains(tool.Key), v => { Set(extra, tool.Key, v); Total(); }));
+        }
+        Total();
         return column;
     }
     private static readonly string[] Selection = ["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"];
@@ -185,7 +257,7 @@ internal sealed partial class AiSetupPreview
         void Total()
         {
             total.Text = T("Размер файлов моделей", "Model files") + "  ·  " + Size(Bytes(Selection.Concat(tools)));
-            if (!inSettings) status.Text = total.Text;
+            status.Text = total.Text;
         }
         void Add(string id, string name, string label, string description)
         {
@@ -219,22 +291,21 @@ internal sealed partial class AiSetupPreview
             rows.Children.Clear();
             rows.Children.Add(Note(T("Выделение объектов уже входит в редактор. Остальные инструменты можно добавить сейчас или позже.",
                 "Object selection is included. You can add the other tools now or later.")));
-            Add("Siax", "4x NMKD Siax 200k", T("Апскейл", "Upscale"), T("Подготовьте небольшой снимок к печати или увеличьте детализацию фрагмента без подключения к серверу.",
-                "Prepare a small photo for print or enhance a crop without a server."));
+            Add("Siax", "4x NMKD Siax 200k", T("Апскейл", "Upscale"), T("Увеличьте разрешение и детализацию изображения.",
+                "Increase image resolution and detail."));
             Add("Fog", "Depth Anything V2 Small", T("Туман и размытие", "Fog and depth blur"),
-                T("Размойте дальний план или добавьте туман, который становится гуще по мере удаления от камеры.",
-                    "Blur the background or add fog that thickens with distance from the camera."));
+                T("Размойте любой план или добавьте туман, который становится гуще по мере удаления от камеры.",
+                    "Blur any depth range or add fog that thickens with distance from the camera."));
             Add("Light", Light, T("Изменение освещения", "Change lighting"),
                 T("Добавьте источники света, задайте их цвет и направление. В набор входят туман и размытие по глубине.",
                     "Add light sources and set their colour and direction. Includes fog and depth blur."));
             Add("Geometry", Geometry, T("Смарт-мокап и изменение ракурса сцены", "Smart Mockup and Viewpoint"),
-                T("Нанесите логотип или принт на предмет. Изображение повторит рельеф и ракурс поверхности. Можно также изменить ракурс всей сцены. Чтобы дорисовать скрытые части, нужна генеративная модель.",
-                    "Place a logo or print on an object. It follows the surface and perspective. You can also change the camera angle. Filling newly visible areas requires a generative model."));
+                T("Нанесите логотип или принт на предмет. Изображение повторит рельеф и ракурс поверхности. Для смены ракурса сцены дополнительно нужна генеративная модель через ComfyUI, API или CLI.",
+                    "Place a logo or print on an object. It follows the surface and perspective. Changing the camera angle also requires a generative model via ComfyUI, API or CLI."));
             Total();
             if (tools.Contains(Geometry) && geometryChoice != 0 || tools.Contains(Light) && lightChoice != 0)
                 rows.Children.Add(Note(T("Для выбранной модели может потребоваться дополнительный движок. Выбор движка доступен в «Производительности».",
                     "You may need an additional runtime. Choose the runtime in Performance."), size: 12));
-            if (inSettings) rows.Children.Add(total);
             rows.Children.Add(Disclosure(T("Состав загрузки", "Download details"), Ui.Column(5, Selection.Concat(tools.Where(n => n != "Depth Anything V2 Small" || !tools.Contains(Light))).Select(name =>
                 Columns("*,Auto", Note(name, size: 12), Note(Size(Bytes([name])), size: 12))).ToArray()), out _));
         }

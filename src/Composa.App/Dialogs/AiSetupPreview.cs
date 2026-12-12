@@ -23,7 +23,7 @@ internal sealed partial class AiSetupPreview
         EnhancerCodexModel = "gpt-5.4", ImageCodexLanguageModel = "gpt-5.4", ImageCodexDisplayName = "GPT Image",
         EnhancerCliModels = new() { ["local-codex"] = ["gpt-5.4", "gpt-5.4-mini"] }
     };
-    private readonly HashSet<string> chosen = ["flux3-image-klein"];
+    private readonly HashSet<string> chosen = ["ideogram-4.6-dev"];
     private readonly HashSet<string> tools = [];
     private readonly HashSet<string> extra = [];
     private readonly List<string> steps = [];
@@ -49,6 +49,7 @@ internal sealed partial class AiSetupPreview
     {
         var b = Ui.TextButton(text, click, primary, translate: false);
         b.Name = id;
+        if (id is "Next" or "Skip" or "Settings") b.HorizontalAlignment = HorizontalAlignment.Right;
         b.MinHeight = primary ? 40 : 34;
         b.Padding = new Thickness(primary ? 24 : 16, 6);
         b.FontSize = 14;
@@ -58,7 +59,7 @@ internal sealed partial class AiSetupPreview
     }
     private static Control Tabs(string current, Action<string> change, params (string id, string text, bool enabled)[] items)
     {
-        return Ui.Segments(items.Select(item =>
+        var row = Ui.Segments(items.Select(item =>
         {
             var b = Ui.TextButton(item.text, () => change(item.id), translate: false);
             b.Name = "Tab_" + item.id;
@@ -67,6 +68,9 @@ internal sealed partial class AiSetupPreview
             if (!b.IsEnabled) b.Opacity = .52;
             return b;
         }).ToArray());
+        row.ColumnSpacing = 6;
+        foreach (var button in row.Children.OfType<Button>()) button.CornerRadius = Palette.Capsule;
+        return row;
     }
     private static Control Tag(string text, bool highlight = false)
     {
@@ -118,8 +122,12 @@ internal sealed partial class AiSetupPreview
             DataContext = this, Width = 956, WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         actions.HorizontalAlignment = HorizontalAlignment.Right;
-        var bottom = Columns("Auto,*,Auto", left, status, actions);
-        bottom.ColumnSpacing = 16;
+        actions.Width = 248;
+        actions.Orientation = Orientation.Vertical;
+        DockPanel.SetDock(actions, Dock.Right);
+        DockPanel.SetDock(left, Dock.Left);
+        status.Margin = new Thickness(16, 0);
+        var bottom = new DockPanel { Children = { actions, left, status } };
         var frame = new Border { BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0),
             Background = Palette.SettingsSidebar, Padding = new Thickness(28, 11), Child = bottom };
         DockPanel.SetDock(frame, Dock.Bottom);
@@ -138,6 +146,7 @@ internal sealed partial class AiSetupPreview
             assignments.Clear();
         }
         if (route == "skip") tools.Clear();
+        if (route == "comfy" && source != route && chosen.Count == 0) chosen.Add("ideogram-4.6-dev");
         source = route;
         reviewing = false;
         steps.Clear();
@@ -164,7 +173,7 @@ internal sealed partial class AiSetupPreview
         var footer = actions.Children;
         left.Child = null;
         var height = step switch { "start" => 584, "comfy" => 494, "models" => 850, "api" => 760,
-            "local" => 724, "tools" => 650, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
+            "local" => 724, "tools" => 868, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
         if (lastHeight == 0 || Math.Abs(wizard.Height - lastHeight) < 2 && wizard.WindowState == WindowState.Normal)
         {
             var screen = wizard.Screens.Primary;
@@ -174,6 +183,7 @@ internal sealed partial class AiSetupPreview
                 wizard.Position = new PixelPoint(wizard.Position.X, screen.WorkingArea.Y + Math.Max(0, (screen.WorkingArea.Height - (int)((lastHeight + 35) * screen.Scaling)) / 2));
         }
         footer.Clear();
+        actions.InvalidateMeasure();
         var pos = steps.IndexOf(step);
         var content = Ui.Column(12);
         content.Margin = new Thickness(38, 16, 38, 16);
@@ -183,7 +193,7 @@ internal sealed partial class AiSetupPreview
         {
             "comfy" => T("Где запустить ComfyUI?", "Where should ComfyUI run?"),
             "models" => T("Создание и редактирование", "Create and edit"),
-            "tools" => T("Дополнительные инструменты", "Additional tools"),
+            "tools" => T("Дополнительные инструменты ComfyUI", "Additional ComfyUI tools"),
             "api" => T("Подключите сервис изображений", "Connect an image service"),
             "cli" => T("Подключение Codex", "Connect Codex"),
             "local" => T("Инструменты на этом компьютере", "On-device tools"),
@@ -231,26 +241,21 @@ internal sealed partial class AiSetupPreview
             {
                 comfy = "address";
                 paid = false;
-                chosen.Add("flux3-image-klein");
+                chosen.Add("ideogram-4.6-dev");
                 extra.UnionWith(["BiRefNet", "NMKD"]);
                 Start("comfy");
                 Go("local");
             }, true);
             var found = Columns("Auto,*,Auto", Note("●", Palette.SettingsSuccessText, 12),
-                Ui.Column(4, Heading(T("Найден ComfyUI с FLUX 3", "ComfyUI with FLUX 3 found"), 14),
+                Ui.Column(4, Heading(T("Найден ComfyUI с Ideogram 4.6", "ComfyUI with Ideogram 4.6 found"), 14),
                 Note(T("Генерация, удаление фона и апскейл уже доступны.", "Generation, background removal and upscaling are available."), size: 12)), quick);
-            content.Children.Add(new Border { BorderThickness = new Thickness(0,1,0,0), BorderBrush = Palette.SettingsLine,
-                Margin = new Thickness(0,6,0,0), Padding = new Thickness(4,16,0,0), Child = found });
-            status.Text = T("Выделение объектов уже входит в редактор.", "Object selection is included.");
-            var direct = SetupLink(T("Настройки ИИ", "AI settings"), () => OpenSettings(), 13);
-            direct.Name = "DirectSettings";
-            footer.Add(direct);
+            found.Margin = new Thickness(4, 14, 0, 0);
+            content.Children.Add(found);
             footer.Add(ActionButton("Skip", T("Продолжить без ИИ", "Continue without AI"), () => Start("skip")));
             return;
         }
         if (step == "comfy") content.Children.Add(Note(T("Обычный ComfyUI подключается по адресу. Для Comfy Cloud нужен ключ.",
             "Use a URL for ComfyUI or a key for Comfy Cloud."), size: 14));
-        if (step == "tools") content.Children.Add(Note(T("ComfyUI · Оставьте включёнными только нужные функции.", "ComfyUI · Enable only the tools you need.")));
         content.Children.Add(step switch
         {
             "comfy" => ComfyForm(Render), "api" => ApiForm(), "cli" => CliForm(),
@@ -266,7 +271,7 @@ internal sealed partial class AiSetupPreview
         if (step == "review")
         {
             status.Text = T("Предпросмотр · без установки и списаний", "Preview · no downloads or charges");
-            footer.Add(ActionButton("Settings", T("Посмотреть настройки", "Preview settings"), () => OpenSettings(), true));
+            footer.Add(ActionButton("Settings", T("Установить и продолжить", "Install and continue"), BeginSetup, true));
             return;
         }
         var nextLabel = reviewing ? T("К сводке", "Review") : step == "comfy" ? T("Выбрать модели", "Choose models") : T("Продолжить", "Continue");
@@ -330,10 +335,9 @@ internal sealed partial class AiSetupPreview
 
     private Control CliForm() => Ui.Column(12, Card(Ui.Column(12, Heading("Codex CLI", 16),
         AiDialogs.PreviewExecutable(draft),
-        Note(T("Используется вход в Codex на этом компьютере. Запросы расходуют лимиты подписки.", "Uses your local Codex sign-in and subscription limits."))), 18),
+        Note(T("Используется вход в Codex на этом компьютере. Запросы расходуют лимиты подписки ChatGPT.", "Uses your local Codex sign-in and ChatGPT subscription limits."))), 18),
         Card(Ui.Column(8, Heading(T("Создание и редактирование", "Generate and edit")),
-        Note(T("Можно создать изображение по описанию или отредактировать готовое. Для апскейла выберите отдельный инструмент.",
-            "Generate images from a prompt or edit existing pictures. Choose a separate tool for upscaling.")),
-        SetupLink(T("Параметры Codex CLI", "Codex CLI settings"), () => OpenSettings(11), 13))));
+        Note(T("Можно создавать изображения и править готовые. Через CLI это может занять больше времени, чем через API или ComfyUI. Доступно меньше операций и параметров, поэтому качество результата может отличаться.",
+            "Create and edit images. CLI may take longer than API or ComfyUI. Fewer operations and controls are available, which can affect quality.")))));
 }
 #endif

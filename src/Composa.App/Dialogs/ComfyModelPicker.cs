@@ -16,6 +16,8 @@ public sealed class ComfyModelPicker : StackPanel
     public event Action? ChoicesChanged;
 #if DEBUG
     internal bool PreviewFiles { get; set; }
+    internal string? PreviewUtility { get; set; }
+    private readonly Dictionary<(string Address, string File), Dictionary<string, string>> previewChoices = new();
 #endif
     private AiTaskKind? tool;
     private sealed record Option(string? Name, string Label) { public override string ToString() => Label; }
@@ -69,6 +71,13 @@ public sealed class ComfyModelPicker : StackPanel
         try { address = ComfyServerAddress.Parse(serverUrl()).ToString(); }
         catch (FormatException) { Children.Add(Note("Enter a complete ComfyUI server URL, then refresh models.")); return; }
         var choices = (Dictionary<string, string>)Choices(address);
+#if DEBUG
+        if (PreviewFiles && PreviewUtility is { } file)
+        {
+            var key = (address, file);
+            if (!previewChoices.TryGetValue(key, out choices)) previewChoices[key] = choices = new();
+        }
+#endif
         var connected = service.ConnectedServerUrl == address && service.ConnectionState == ComfyConnectionState.Connected;
         var fields = new List<Control>
         {
@@ -109,7 +118,8 @@ public sealed class ComfyModelPicker : StackPanel
             if (PreviewFiles)
             {
                 // Use the workflow slot and a second simulated location for offline review.
-                options = [new(null, slot.Default), new("custom/" + Path.GetFileName(slot.Default), "custom/" + Path.GetFileName(slot.Default))];
+                var example = slot.EngineId == "seedvr2-native" ? slot.Default : PreviewUtility ?? slot.Default;
+                options = [new(null, example), new("custom/" + Path.GetFileName(example), "custom/" + Path.GetFileName(example))];
                 if (saved != null && options.All(item => item.Name != saved)) options.Add(new(saved, saved));
             }
 #endif

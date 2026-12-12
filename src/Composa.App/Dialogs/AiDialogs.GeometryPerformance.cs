@@ -98,7 +98,7 @@ public static partial class AiDialogs
         {
             var options = Array.Empty<GeometryBackend>();
             var refreshing = false;
-            var combo = new ComboBox { Name = name, MinWidth = 155, Padding = Palette.CapsuleTextPadding };
+            var combo = new ComboBox { Name = name, Width = 220, Padding = Palette.CapsuleTextPadding };
             Avalonia.Automation.AutomationProperties.SetName(combo, Locale.T(title));
             var install = Ui.TextButton("Install runtime", () => { });
             install.Name = "Install" + name;

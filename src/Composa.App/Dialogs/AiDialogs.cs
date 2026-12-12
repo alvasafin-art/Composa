@@ -195,6 +195,9 @@ public static partial class AiDialogs
             Text = service.InstructionsFor(instructionDrafts, promptPack, AiTaskKind.GenerateImage) };
         var otherInstructions = new TextBox { Name = "EnhancerEditInstructions", AcceptsReturn = true, Height = 360, TextWrapping = Avalonia.Media.TextWrapping.Wrap,
             Text = service.InstructionsFor(instructionDrafts, promptPack, AiTaskKind.ImageEdit) };
+        instructions.Padding = otherInstructions.Padding = new Thickness(16, 14);
+        ScrollViewer.SetAllowAutoHide(instructions, false);
+        ScrollViewer.SetAllowAutoHide(otherInstructions, false);
         Action? refreshInstructions = null;
         var model = new ComboBox { ItemsSource = service.ChatModels.Append(settings.EnhancerModel).Distinct().ToArray(),
             SelectedItem = settings.EnhancerModel, MinWidth = 180 };
@@ -617,20 +620,40 @@ public static partial class AiDialogs
         {
             if (!SupportsPromptInstructions(preferred)) preferred = null;
             var profiles = PromptProfiles();
+#if DEBUG
+            if (owner.DataContext is AiSetupPreview session)
+            {
+                profiles = session.PromptModels().ToArray();
+                if (!profiles.Any(p => AiTaskService.InstructionScope(p) == AiTaskService.InstructionScope(preferred)))
+                    preferred = profiles.FirstOrDefault();
+            }
+#endif
             var scope = AiTaskService.InstructionScope(preferred);
             var match = profiles.FirstOrDefault(pack => AiTaskService.InstructionScope(pack) == scope);
             if (match == null && preferred != null) profiles = [.. profiles, preferred];
             promptPicker.ItemsSource = profiles;
             promptPicker.SelectedItem = match ?? preferred ?? profiles.FirstOrDefault();
             promptModelList.Children.Clear();
-            foreach (var pack in profiles)
+            static string Source(EngineProfile pack) => pack.Id switch
             {
-                var title = ModelTitle(pack, pack.Tasks.FirstOrDefault()?.Task ?? AiTaskKind.GenerateImage);
-                var item = RowButton(Ui.Column(2, Heading(title, 11),
-                    Caption(pack.Id.StartsWith("direct", StringComparison.Ordinal) ? pack.DisplayName :
-                        pack.PaidApi ? "Comfy credits" : "ComfyUI server")), () => RefreshPromptProfiles(pack));
-                if (Equals(promptPicker.SelectedItem, pack)) item.Background = Palette.SettingsSelection;
-                promptModelList.Children.Add(item);
+                "direct-codex-image" or "server-codex-image" => "Codex CLI",
+                _ when pack.Id.StartsWith("direct", StringComparison.Ordinal) => "API",
+                _ => pack.PaidApi ? "ComfyUI credits" : "ComfyUI"
+            };
+            foreach (var group in profiles.GroupBy(Source))
+            {
+                var label = Caption(group.Key);
+                label.Margin = new Thickness(10, promptModelList.Children.Count == 0 ? 3 : 14, 0, 5);
+                promptModelList.Children.Add(label);
+                foreach (var pack in group.OrderByDescending(p => p.Id is "ideogram-4.6-dev" or "nano-banana-3"))
+                {
+                    var title = ModelTitle(pack, pack.Tasks.FirstOrDefault()?.Task ?? AiTaskKind.GenerateImage);
+                    var item = RowButton(Heading(title, 12), () => RefreshPromptProfiles(pack));
+                    item.MinHeight = 34;
+                    item.Padding = new Thickness(10, 8);
+                    if (Equals(promptPicker.SelectedItem, pack)) item.Background = Palette.SettingsSelection;
+                    promptModelList.Children.Add(item);
+                }
             }
         }
         RefreshPromptProfiles(promptPack);
@@ -786,7 +809,7 @@ public static partial class AiDialogs
         };
         var promptConfiguration = Ui.Column(firstRun ? 12 : 10,
             firstRun ? SetupColumns(SetupField("Method", provider), SetupField("CLI", setupKind, caption: setupKindLabel))
-                : Columns("1.2*,1.3*,1*,.75*", SetupField("Connection method", provider), SetupField("Language model", textModelField), reasoning!, budget));
+                : Columns("1.45*,1.16*,1*,.7*", SetupField("Connection method", provider), SetupField("Language model", textModelField), reasoning!, budget));
         var promptDetails = Ui.Column(firstRun ? 12 : 10, serverAddress, chatFields, firstRun ? apiFields : directPromptHost,
             remoteFields, serverFields, firstRun ? localCodex.View : cliPromptHost, remoteHelp);
         if (firstRun) promptConfiguration.Children.Insert(1, SetupColumns(
@@ -794,7 +817,8 @@ public static partial class AiDialogs
         var disclosure = Disclosure("Connection details", firstRun ? new Border() : promptDetails, out var promptConnectionDetails);
         promptConfiguration.Children.Add(firstRun ? promptDetails : disclosure);
         var promptInstructions = Ui.Column(12, promptModelTitle, instructionFields, restoreInstructions);
-        var promptList = Card(promptModelList, 14);
+        var promptList = Card(promptModelList);
+        promptList.Padding = new Thickness(4, 14);
         promptList.VerticalAlignment = VerticalAlignment.Top;
         var refreshTextModels = Ui.TextButton("Refresh models", textConnectionCheck.Start);
         var promptLight = new Border();
@@ -1507,8 +1531,8 @@ public static partial class AiDialogs
             (3, NavButton("Editor", Icons.Sliders, 3, Palette.Secondary)),
             (7, NavButton("Performance", Icons.Cpu, 7, Palette.Secondary))
         };
-        Button NavButton(string title, Icons.Icon icon, int target, Avalonia.Media.IBrush? brush = null) => RowButton(
-            Columns("18,*", Icons.Create(icon, 16, brush), Caption(title)), () => Navigate(target, false));
+        Button NavButton(string title, Icons.Icon icon, int target, Avalonia.Media.IBrush? brush = null) =>
+            NavigationButton(title, icon, () => Navigate(target, false), brush);
         foreach (var (destination, item) in destinations)
         {
             if (destination == 2 && !preview) continue;
@@ -1597,13 +1621,18 @@ public static partial class AiDialogs
                     filePageTitle.Text = design.RegionsOnly ? Locale.T("AI regions") :
                         task != null ? Locale.Language == "ru" ? "Файлы модели" : "Model files" :
                         Locale.Language == "ru" ? "Файлы и области" : "Files and regions";
+                    models.PreviewUtility = design.UtilityFile;
                     SelectFileProfile(profile);
                     Navigate(8, true);
                 })) return;
             }
 #endif
             if (current == 1) RenderModels();
-            if (current == 2) RefreshPromptProfiles(promptPack);
+            if (current == 2)
+            {
+                RefreshPromptProfiles(promptPack);
+                promptInstructions.IsVisible = promptModelList.IsVisible = promptPicker.SelectedItem != null;
+            }
             if (!firstRun)
             {
                 if (current is 0 or 1 or 6 && !ServerMatchesDraft()) ScheduleComfyCheck();

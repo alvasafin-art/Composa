@@ -78,6 +78,12 @@ internal static class AiGenerationControls
     internal static bool SupportsVariants(AiTaskKind task) =>
         task is not (AiTaskKind.Upscale or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection);
 
+    internal static ComboBoxItem ModelGroupHeader(string group) => new()
+    {
+        IsEnabled = false, IsHitTestVisible = false, Focusable = false,
+        Content = new TextBlock { Text = group, FontWeight = FontWeight.SemiBold, Foreground = Palette.Secondary, FontSize = 11 }
+    };
+
     internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models, bool compactSelection = false)
     {
         // Items carry the route and server identifier even when two files share a display name.
@@ -98,15 +104,7 @@ internal static class AiGenerationControls
         var items = new List<object>();
         foreach (var group in models.GroupBy(model => model.ConnectionLabel))
         {
-            items.Add(new ComboBoxItem
-            {
-                IsEnabled = false, IsHitTestVisible = false, Focusable = false,
-                Content = new TextBlock
-                {
-                    Text = Locale.T(group.Key), FontWeight = FontWeight.SemiBold,
-                    Foreground = Palette.Secondary, FontSize = 10
-                }
-            });
+            items.Add(ModelGroupHeader(Locale.T(group.Key)));
             items.AddRange(group);
         }
         picker.ItemsSource = items;

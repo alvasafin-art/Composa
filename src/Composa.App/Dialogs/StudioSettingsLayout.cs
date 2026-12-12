@@ -196,6 +196,9 @@ internal static class StudioSettingsLayout
             BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0) };
     }
 
+    internal static Button NavigationButton(string title, Icons.Icon icon, Action open, IBrush? brush = null) =>
+        RowButton(Columns("18,*", Icons.Create(icon, 16, brush), Caption(title)), open);
+
     internal static Button RowButton(Control content, Action open)
     {
         var button = new Button
