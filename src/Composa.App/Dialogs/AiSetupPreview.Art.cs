@@ -72,7 +72,9 @@ internal sealed partial class AiSetupPreview
     // and parse the relative paths with Skia to preserve curves across subpaths.
     private Image VendorLogo(string vendor)
     {
-        var key = "vendor-" + vendor;
+        var fg = Palette.Foreground.Color;
+        var ink = fg.R > 128 ? SKColors.White : new SKColor(fg.R, fg.G, fg.B);
+        var key = $"vendor-{vendor}-{ink}";
         var width = vendor == "NVIDIA" ? 79 : 46;
         if (!illustrations.TryGetValue(key, out var bitmap))
         {
@@ -85,18 +87,10 @@ internal sealed partial class AiSetupPreview
             var scale = (float)logo.Width / box[2];
             canvas.Translate(0, (logo.Height - box[3] * scale) / 2);
             canvas.Scale(scale);
-            var fg = Palette.Foreground.Color;
-            using var brush = new SKPaint { IsAntialias = true };
+            using var brush = new SKPaint { IsAntialias = true, Color = ink };
             foreach (var svg in root.Elements().Where(e => e.Name.LocalName == "path"))
             {
                 using var path = SKPath.ParseSvgPathData(svg.Attribute("d")!.Value);
-                brush.Color = vendor switch
-                {
-                    "AMD" => SKColor.Parse(fg.R > 128 ? "#FF6565" : "#BE1420"),
-                    "Intel" => SKColor.Parse(fg.R > 128 ? "#59BFFF" : "#0068B5"),
-                    _ when svg.Attribute("fill")?.Value == "#76B900" => SKColor.Parse("#76B900"),
-                    _ => new SKColor(fg.R, fg.G, fg.B)
-                };
                 canvas.DrawPath(path, brush);
             }
             illustrations[key] = bitmap = Ui.ToAvaloniaBitmap(logo, logo.Width);
