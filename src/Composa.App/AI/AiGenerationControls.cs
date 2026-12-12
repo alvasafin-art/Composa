@@ -33,9 +33,6 @@ internal static class AiGenerationControls
             Padding = inlinePanel ? new Thickness(11, 7) : new Thickness(9, 5),
             CornerRadius = new CornerRadius(inlinePanel ? 10 : 4), PlaceholderText = placeholder
         };
-        field.Resources["TextControlBackgroundFocused"] = Palette.Window;
-        field.Resources["TextControlBorderBrushFocused"] = Palette.Accent;
-        field.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
         return field;
     }
 
@@ -76,7 +73,14 @@ internal static class AiGenerationControls
     }
 
     internal static bool SupportsVariants(AiTaskKind task) =>
-        task is not (AiTaskKind.Upscale or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection);
+        task is not (AiTaskKind.Upscale or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection
+            or AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg);
+
+    internal static ComboBoxItem ModelGroupHeader(string group) => new()
+    {
+        IsEnabled = false, IsHitTestVisible = false, Focusable = false,
+        Content = new TextBlock { Text = group, FontWeight = FontWeight.SemiBold, Foreground = Palette.Secondary, FontSize = 11 }
+    };
 
     internal static void PresentImageModels(ComboBox picker, ImageModelChoice[] models, bool compactSelection = false)
     {
@@ -88,7 +92,8 @@ internal static class AiGenerationControls
             if (!model.Available) description += " · " + Locale.T("Unavailable");
             var name = Ui.Label(description, details ? Palette.Foreground : Palette.Secondary, size: details ? null : ToolbarLabelSize);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
-            Locale.Tip(name, $"{Locale.T(model.ConnectionLabel)}\n{Locale.T(model.Name)}\n{model.Identifier}");
+            var descriptionTip = $"{Locale.T(model.ConnectionLabel)}\n{Locale.T(model.Name)}\n{model.Identifier}";
+            Locale.Tip(name, descriptionTip);
             if (details) return name;
             name.VerticalAlignment = VerticalAlignment.Center;
             var icon = Icons.Create(Icons.AiMark, 15, Palette.Secondary);
@@ -98,15 +103,7 @@ internal static class AiGenerationControls
         var items = new List<object>();
         foreach (var group in models.GroupBy(model => model.ConnectionLabel))
         {
-            items.Add(new ComboBoxItem
-            {
-                IsEnabled = false, IsHitTestVisible = false, Focusable = false,
-                Content = new TextBlock
-                {
-                    Text = Locale.T(group.Key), FontWeight = FontWeight.SemiBold,
-                    Foreground = Palette.Secondary, FontSize = 10
-                }
-            });
+            items.Add(ModelGroupHeader(Locale.T(group.Key)));
             items.AddRange(group);
         }
         picker.ItemsSource = items;

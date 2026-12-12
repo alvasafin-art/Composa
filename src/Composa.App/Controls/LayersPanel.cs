@@ -30,6 +30,9 @@ public sealed partial class LayersPanel : UserControl
 
     private readonly Border dropLine = new() { Height = 2, Background = Palette.Accent, IsVisible = false, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
     private readonly Dictionary<Guid, Border> rowFor = [];
+    private readonly Grid layerBody;
+    private ComboBox? artboardPicker;
+    private bool updatingArtboards;
     private bool updating;
     private bool opacityDragging;
     private double opacityStart;
@@ -199,9 +202,9 @@ public sealed partial class LayersPanel : UserControl
         var scroll = new ScrollViewer { Content = list, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         scroll.PointerPressed += (_, e) => { if (e.Source == scroll || e.Source == list) Focus(); };
 
-        var layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
-        Grid.SetRow(scroll, 1); layerBody.Children.Add(scroll);
-        Grid.SetRow(footer, 2); layerBody.Children.Add(footer);
+        layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
+        Grid.SetRow(scroll, 2); layerBody.Children.Add(scroll);
+        Grid.SetRow(footer, 3); layerBody.Children.Add(footer);
         Content = layerBody;
     }
 
@@ -211,7 +214,11 @@ public sealed partial class LayersPanel : UserControl
         set
         {
             if (ReferenceEquals(session, value)) return;
-            if (session != null) session.LayersChanged -= ModelChanged;
+            if (session != null)
+            {
+                session.LayersChanged -= ModelChanged;
+                session.ArtboardsChanged -= RefreshArtboards;
+            }
             ClearDropHighlight();
             ClearEffectDrop();
             pressed = null; dragPress = null; dragging = false; effectDrag = null; dropTarget = null; eyeSwipe = null;
@@ -222,10 +229,46 @@ public sealed partial class LayersPanel : UserControl
             warpThumbnailRequests.Clear(); warpThumbnails.Clear();
             session = value;
             observedActiveLayer = session?.Document.ActiveLayerId;
-            if (session != null) session.LayersChanged += ModelChanged;
+            if (session != null)
+            {
+                session.LayersChanged += ModelChanged;
+                session.ArtboardsChanged += RefreshArtboards;
+            }
+            RefreshArtboards(default);
             Rebuild();
             RevealActiveLayer();
         }
+    }
+
+    private void RefreshArtboards(SKPointI _)
+    {
+        if (session?.ActiveArtboard is not { } active)
+        {
+            if (artboardPicker != null) layerBody.Children.Remove(artboardPicker);
+            artboardPicker = null;
+            return;
+        }
+        if (artboardPicker == null)
+        {
+            var picker = new ComboBox { Margin = new Thickness(8, 0, 8, 4), HorizontalAlignment = HorizontalAlignment.Stretch };
+            Avalonia.Automation.AutomationProperties.SetName(picker, Locale.T("Artboards"));
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (updatingArtboards || session == null || picker.SelectedIndex < 0 || picker.SelectedIndex >= session.Artboards.Count) return;
+                if (session.SelectArtboard(session.Artboards[picker.SelectedIndex].Id)) session.ClearLayerSelection();
+            };
+            Grid.SetRow(picker, 1);
+            layerBody.Children.Add(picker);
+            artboardPicker = picker;
+        }
+        updatingArtboards = true;
+        try
+        {
+            var boards = session.Artboards;
+            artboardPicker.ItemsSource = boards.Select(board => board.Name).ToArray();
+            artboardPicker.SelectedIndex = boards.ToList().FindIndex(board => board.Id == active.Id);
+        }
+        finally { updatingArtboards = false; }
     }
 
     /// <summary>The trash button and Delete: a highlighted effect goes first, then the targeted mask, then the layers.</summary>
@@ -1103,6 +1146,8 @@ public sealed partial class LayersPanel : UserControl
         dropLine.IsVisible = false;
     }
 
+    internal event Action<Guid>? LayerPicked;
+
     private void RowReleased(PointerReleasedEventArgs e)
     {
         // Taken before the capture is released: releasing it raises capture-lost, which ends an abandoned drag.
@@ -1119,8 +1164,11 @@ public sealed partial class LayersPanel : UserControl
         if (!dragging)
         {
             // A plain click on one of several selected layers narrows the selection to it.
-            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && session.Document.SelectedLayerIds.Count > 1)
-                session.SelectLayer(layer.Id);
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                if (session.Document.SelectedLayerIds.Count > 1) session.SelectLayer(layer.Id);
+                LayerPicked?.Invoke(layer.Id);
+            }
             return;
         }
         dragging = false;

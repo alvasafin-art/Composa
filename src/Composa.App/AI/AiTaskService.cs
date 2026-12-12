@@ -35,19 +35,14 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var id = overrideId ?? EngineIdForTask(task);
         if (id == "seedvr2") id = "seedvr2-native";
         var engine = id == null ? SelectedEngine : Engines.Profiles.FirstOrDefault(pack => pack.Id == id);
+        var savedOperation = ImageOperationModels.ModelTask(task);
+        // The selected workflow stays selected when a different server or file is configured.
         if (overrideId == null && ModelKeyForTask(task) is { } key)
         {
-            var choices = ModelSelections(serverUrl());
-            var bindingTask = task == AiTaskKind.SelectSubject ? AiTaskKind.ObjectSelection : task;
-            var matched = Engines.ImageModels(bindingTask, engine, choices, PreferredModelRoutes()).FirstOrDefault(model => model.ModelKey == key);
-            if (engine?.Id == "flux2-klein-intel-xpu" && engine.Binding(bindingTask) != null &&
-                key.StartsWith("server:", StringComparison.Ordinal) && WorkflowModels.IsKlein9BVariant(key["server:".Length..]) &&
-                WorkflowModels.IsKlein9BVariant(Engines.ModelFor(engine, bindingTask, choices).Identifier))
-                return engine;
-            if (task == AiTaskKind.MatchToScene && engine != null && ImageOperationModels.Supports(engine, task) &&
-                Engines.ModelFor(engine, task, choices).ModelKey == key)
-                return engine;
-            return matched?.Engine;
+            var matched = Engines.ImageModels(savedOperation, engine, ModelSelections(serverUrl()), PreferredModelRoutes())
+                .FirstOrDefault(model => model.ModelKey == key);
+            if (matched != null) return matched.Engine;
+            return id != null && engine != null && ImageOperationModels.Supports(engine, savedOperation) ? engine : null;
         }
         var operation = ImageOperationModels.ModelTask(task);
         if (overrideId == null && operation is AiTaskKind.ObjectSelection or AiTaskKind.Upscale && engine?.Binding(operation) == null)
@@ -253,6 +248,10 @@ public sealed partial class AiTaskService : IAiTaskRunner
         }
         engine ??= saved != null ? new EngineProfile { Id = "custom-workflow", DisplayName = saved.Name }
             : throw new InvalidOperationException("The workflow pack assigned to this task is unavailable. Choose one in ComfyUI Settings.");
+        // Native workflows serialize regions once their input image frame is known.
+        var nativeRegions = saved == null && (engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId or QwenImageWorkflow.EngineId ||
+            engine.PaidApi && engine.ApiModel == PartnerNodes.Seedream && request.Task == AiTaskKind.ImageEdit);
+        if (!nativeRegions) request = PrepareGenericCoordinates(editor.Session, request);
         var binding = saved != null
             ? new EngineTaskBinding { Task = request.Task, Inputs = saved.Bindings, OutputIsComposited = saved.OutputIsComposited,
                 OutputMode = request.Task == AiTaskKind.GenerateImage ? AiOutputMode.NewLayer : AiOutputMode.NewLayerWithMask }
@@ -582,7 +581,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { foreach (var handle in handles) handle.Dispose(); }
     }
 
-    private AiTaskRequest PrepareRequest(EditorSession session, AiTaskRequest request, bool direct = false)
+    private AiTaskRequest PrepareRequest(EditorSession session, AiTaskRequest request)
     {
         if (request.Regions.Length > 0)
         {
@@ -604,19 +603,19 @@ public sealed partial class AiTaskService : IAiTaskRunner
         {
             SelectionContextPercent = SelectionContextPercent?.Invoke() ?? request.SelectionContextPercent
         };
-        // Other workflows receive an explicit reference-frame convention for textual coordinates.
-        // The native FLUX/Qwen binders convert the boxes after their final padding is known.
-        if (request.Task != AiTaskKind.GenerativeFill && request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates &&
-            (direct || request.EngineId is not (Flux3Workflow.EngineId or IdeogramWorkflow.EngineId or QwenImageWorkflow.EngineId) ||
-             WorkflowSettings().Active(request.Task, request.EngineId, request.UseAssignedWorkflow) != null))
-        {
-            var prompt = RegionPrompt.Coordinates(request.Prompt, request.Regions, session.Document.Bounds, 1, 1, request.Task == AiTaskKind.ImageEdit, fluxCaption: false);
-            request = request with { Prompt = prompt, Regions = [] };
-        }
         // Crop bounds take precedence over a selection on the old canvas.
         if (request.Task != AiTaskKind.GenerativeExpand || request.ExpansionBounds != null || session.Selection == null) return request;
         return request with { Task = AiTaskKind.GenerativeFill, Prompt = AiPromptDefaults.Expand, BlackEditRegion = true, ExpansionMode = AiExpansionMode.MaskedRegion,
             Settings = request.Settings with { Values = new(request.Settings.Values) { ["imageOriginalSize"] = request.ExpansionMinimumSide == 0 } } };
+    }
+
+    private static AiTaskRequest PrepareGenericCoordinates(EditorSession session, AiTaskRequest request)
+    {
+        if (request.Task == AiTaskKind.GenerativeFill || request.Regions.Length == 0 || request.RegionDelivery != RegionDelivery.Coordinates)
+            return request;
+        var prompt = RegionPrompt.Coordinates(request.Prompt, request.Regions, session.Document.Bounds, 1, 1,
+            request.Task == AiTaskKind.ImageEdit, fluxCaption: false);
+        return request with { Prompt = prompt, Regions = [] };
     }
 
     private JsonObject BuildExecutionGraph(JsonObject graph, EngineProfile engine, EngineTaskBinding binding, AiTaskInputs inputs,
@@ -707,7 +706,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (task != operation) binding = engine.Binding(task)!;
         var graph = Engines.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, operation));
         WorkflowModels.ApplyChoices(graph, engine.Id, choices);
-        var missing = EngineCompatibility.Check(engine with { RequiredAssets = [], RequiredNodeTypes = [] }, capabilities with { Version = capabilities.Version ?? ServerInfo?.Version }).Missing.ToList();
+        var missing = new List<string>();
         var nano = NanoBanana.IsModel(engine.ApiModel);
         if (engine.PaidApi)
         {
@@ -814,7 +813,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { listening = false; }
     }
 
-    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false)
+    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false, bool preserveUpscalePixels = false)
     {
         var session = editor.Session;
         if (task == AiTaskKind.GenerativeExpand && inputs?.PreprocessedImage is { } expanded)
@@ -862,6 +861,15 @@ public sealed partial class AiTaskService : IAiTaskRunner
         }
         if (task == AiTaskKind.Upscale)
         {
+            if (preserveUpscalePixels && (layerOnly || inputs?.SelectionMask != null))
+            {
+                var image = images[0];
+                var frame = inputs?.UpscaleSourceBounds ?? targetBounds;
+                var mask = inputs?.SelectionMask is { } captured ? MaskForBounds(captured, frame, image.Width, image.Height) : null;
+                session.InsertAiOutput(task, [new("AI Upscale", image, mask,
+                    Bounds: new SKRect(frame.Left, frame.Top, frame.Right, frame.Bottom))], atTop: layerOnly);
+                return;
+            }
             if (layerOnly)
             {
                 var image = images[0];

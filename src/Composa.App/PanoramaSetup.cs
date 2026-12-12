@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Composa.App.AI;
 using Composa.Vision;
 
 namespace Composa.App;
@@ -25,7 +26,10 @@ internal static class PanoramaSetup
         [GeometryBackend.Cpu, .. LocalGeometryRuntime.NativeBackends.Where(LocalGeometryRuntime.SupportsBackend)];
 
     internal static bool HasVulkan(Settings settings) =>
-        OperatingSystem.IsWindows() && File.Exists(settings.MoGe3VulkanRunner);
+        OperatingSystem.IsWindows() && VulkanRunner(settings) != null;
+
+    private static string? VulkanRunner(Settings settings) => MoGeVulkanInstallation.FindInstalled(AiStorage.Root) ??
+        (File.Exists(settings.MoGe3VulkanRunner) ? settings.MoGe3VulkanRunner : null);
 
     internal static GeometryBackend[] DepthBackends(Settings settings, MoGeVersion model) =>
         model == MoGeVersion.MoGe3 && HasVulkan(settings)
@@ -40,22 +44,34 @@ internal static class PanoramaSetup
             backend is GeometryBackend.Cuda or GeometryBackend.Xpu or GeometryBackend.Rocm && installed(backend), GeometryBackend.Cpu);
     }
 
-    private static bool HasTorch(GeometryBackend backend) =>
-        LocalGeometryRuntime.FindInstalled(AppPaths.Cache, backend) != null;
+    internal static PanoramaRuntime? DetectedDesktop => detected.Value;
+
+    private static bool HasTorch(Settings settings, GeometryBackend backend) => LocalPython.FindOrManaged(settings, backend) != null;
 
     internal static GeometryBackend DepthBackend(Settings settings, MoGeVersion model) =>
-        ChooseTorchBackend(settings.MoGe3Backend, DepthBackends(settings, model), settings.UseSelectionGpu, HasTorch);
+        ChooseTorchBackend(settings.MoGe3Backend, DepthBackends(settings, model), settings.UseSelectionGpu, backend => HasTorch(settings, backend));
 
     internal static GeometryBackend LightBackend(Settings settings) =>
-        ChooseTorchBackend(settings.MarigoldBackend, TorchBackends(), settings.UseSelectionGpu, HasTorch);
+        ChooseTorchBackend(settings.MarigoldBackend, TorchBackends(), settings.UseSelectionGpu,
+            backend => LocalPython.Find(settings, backend, marigold: true) != null ||
+                LocalGeometryRuntime.FindInstalled(AiStorage.Root, backend) != null);
+
+    internal static string? LightPython(Settings settings) => LocalPython.Find(settings, LightBackend(settings), marigold: true);
 
     internal static PanoramaRuntime Runtime(Settings settings, MoGeVersion? model = null)
     {
         var selection = model ?? settings.DepthModel;
         var backend = DepthBackend(settings, MoGeDepth.RequiresGeometryRuntime(selection) ? selection : MoGeVersion.MoGe3);
         var vulkan = backend == GeometryBackend.Vulkan;
-        var python = LocalGeometryRuntime.FindInstalled(AppPaths.Cache, vulkan ? GeometryBackend.Cpu : backend);
+        var python = LocalPython.FindOrManaged(settings, vulkan ? GeometryBackend.Cpu : backend);
         var oldModels = detected.Value?.GeometryModelDirectories() ?? [];
+        try
+        {
+            var address = ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString();
+            if (LocalComfyInstallation.For(settings, address) is { } selected)
+                oldModels = oldModels.Prepend(Path.Combine(selected.Models, "geometry_estimation"));
+        }
+        catch (FormatException) { }
         if (!string.IsNullOrWhiteSpace(settings.PanoramaComfyRoot))
         {
             var root = ComfyRoot(settings.PanoramaComfyRoot.Trim().Trim('"'));
@@ -64,8 +80,8 @@ internal static class PanoramaSetup
         return new(null, null, LocalPython: python, Gpu: backend != GeometryBackend.Cpu)
         {
             ComputeDevice = LocalGeometryRuntime.DeviceKey(backend),
-            VulkanRunner = vulkan ? settings.MoGe3VulkanRunner : null,
-            VulkanCache = vulkan ? Path.Combine(AppPaths.Cache, "geometry-runtime", "vulkan-weights") : null,
+            VulkanRunner = vulkan ? VulkanRunner(settings) : null,
+            VulkanCache = vulkan ? Path.Combine(AiStorage.Root, "geometry-runtime", "vulkan-weights") : null,
             LegacyModelDirectories = oldModels.Distinct().ToArray()
         };
     }
@@ -102,9 +118,9 @@ internal static class PanoramaSetup
             value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
 
-    private static string ComfyRoot(string path) => File.Exists(Path.Combine(path, "main.py")) ? path : Path.Combine(path, "ComfyUI");
+    internal static string ComfyRoot(string path) => File.Exists(Path.Combine(path, "main.py")) ? path : Path.Combine(path, "ComfyUI");
 
-    private static string? FindPython(string? root, string? modelBase)
+    internal static string? FindPython(string? root, string? modelBase)
     {
         var binary = OperatingSystem.IsWindows() ? Path.Combine("Scripts", "python.exe") : Path.Combine("bin", "python");
         var parent = root == null ? null : Path.GetDirectoryName(root);

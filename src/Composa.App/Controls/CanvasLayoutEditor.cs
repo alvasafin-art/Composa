@@ -289,7 +289,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
     }
 
     internal static TextBlock Heading(string title) => Ui.Label(Locale.T(title), weight: FontWeight.SemiBold);
-    internal static StackPanel Field(string label, Control field, string? unit = null, bool scrubLabel = false, bool hideUnitWhileEditing = false)
+    internal static StackPanel Field(string label, Control field, string? unit = null, bool hideUnitWhileEditing = false)
     {
         if (field is ComboBox choice)
         {
@@ -300,17 +300,16 @@ internal sealed class CanvasLayoutEditor : StackPanel
             choice.FontSize = 12;
         }
         var caption = Ui.Label(Locale.T(label), Palette.Secondary, 11);
-        if (scrubLabel && field is NumericUpDown number) Ui.Scrub(caption, number);
         return Ui.Column(5, caption, unit == null ? field : UnitSurface(field, unit, hideUnitWhileEditing));
     }
 
-    internal static Grid Dimensions(NumericUpDown width, NumericUpDown height, Button swap, bool scrubLabels = false)
+    internal static Grid Dimensions(NumericUpDown width, NumericUpDown height, Button swap)
     {
         SizeIconButton(swap);
         var row = Row("*,Auto,*", 7);
-        Put(row, Field("Width", width, "px", scrubLabels), 0);
+        Put(row, Field("Width", width, "px"), 0);
         Put(row, swap, 1);
-        Put(row, Field("Height", height, "px", scrubLabels), 2);
+        Put(row, Field("Height", height, "px"), 2);
         return row;
     }
 
@@ -348,8 +347,9 @@ internal sealed class CanvasLayoutEditor : StackPanel
             };
         }
         Put(row, suffix, 1);
-        return new Border { Height = 30, CornerRadius = Palette.Capsule, Background = Palette.Field,
+        var surface = new Border { Height = 30, CornerRadius = Palette.Capsule, Background = Palette.Field,
             Padding = hideUnitWhileEditing ? Palette.CompactCapsulePadding : Palette.CapsuleTextPadding, Child = row };
+        return field is NumericUpDown ? Ui.EditableSurface(surface, field) : surface;
     }
     internal static Grid Row(string columns, double gap = 7) => new() { ColumnDefinitions = new ColumnDefinitions(columns), ColumnSpacing = gap };
 

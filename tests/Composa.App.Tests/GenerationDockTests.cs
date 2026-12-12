@@ -676,8 +676,11 @@ public class GenerationDockTests
                 Pump();
                 var items = menu.Items.Select(Assert.IsType<MenuItem>).ToArray();
                 Assert.Equal(new[] { "Generate Image", edit, fill, "Remove Object", expand, "Change Background",
-                    "Harmonize", "Relight", "Upscale", "Object Selection" }, items.Select(item => item.Header?.ToString()));
+                    "Harmonize", "Relight", "Upscale", "Object Selection", "Decompose into layers", "Generate editable SVG" },
+                    items.Select(item => item.Header?.ToString()));
                 Assert.False(Assert.Single(items, item => Equals(item.Header, "Relight")).IsEnabled);
+                Assert.False(Assert.Single(items, item => Equals(item.Header, "Decompose into layers")).IsEnabled);
+                Assert.False(Assert.Single(items, item => Equals(item.Header, "Generate editable SVG")).IsEnabled);
                 menu.Hide();
                 Pump();
             }

@@ -168,6 +168,10 @@ The estimate uses each actual styled/source footprint, float depth and faded gro
 mixing, so a small local patch does not count as another full viewport layer;
 the general heavyweight composition and Warp remain asynchronous.
 
+Reduced RGB16 zoom commands queue exact-frame preparation below input priority.
+If a warm composition takes longer than the interval between zoom events, already
+queued events can update the view first and share the next exact frame.
+
 `CanvasPresentationTests.Released_brush_actual_display_equals_full_reference_including_small_zoom`
 compares the actually shown canvas after real pointer release to a full redraw at
 0.25/0.43/0.61 zoom, RGB8 and RGB16, including Undo/Redo. The live reduced brush patch

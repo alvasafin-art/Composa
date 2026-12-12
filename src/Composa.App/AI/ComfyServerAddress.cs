@@ -28,6 +28,8 @@ public sealed record ComfyServerAddress(Uri HttpBase, Uri WebSocket)
             bytes[0] == 192 && bytes[1] == 168 || bytes[0] == 169 && bytes[1] == 254);
     }
 
+    internal const string Cloud = "https://cloud.comfy.org";
+    internal bool IsCloud => HttpBase == new Uri(Cloud);
     public Uri Api(string relative) => new(HttpBase, relative.TrimStart('/'));
     public Uri Socket(Guid clientId) => new UriBuilder(WebSocket) { Query = "clientId=" + clientId.ToString("N") }.Uri;
     public override string ToString() => HttpBase.GetLeftPart(UriPartial.Authority);

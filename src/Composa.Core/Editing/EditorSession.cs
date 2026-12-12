@@ -24,6 +24,8 @@ public sealed partial class EditorSession
 
     private Document document;
     private Document? pendingBefore;
+    private Document? PendingCanvas => pendingBefore?.ActiveArtboardId is { } id
+        ? pendingBefore.Artboards.FirstOrDefault(board => board.Id == id)?.Contents : pendingBefore;
     private string pendingName = "";
     private SKBitmap? composite;
     private SKRectI dirty;
@@ -31,8 +33,8 @@ public sealed partial class EditorSession
 
     public EditorSession(Document document)
     {
-        this.document = document;
-        dirty = document.Bounds;
+        this.document = OpenProjectDocument(document);
+        dirty = this.document.Bounds;
         savedState = History.CurrentId;
     }
 
@@ -214,7 +216,7 @@ public sealed partial class EditorSession
     {
         if (transactionDepth > 0) return; // Scripted strokes/text belong to the enclosing transaction.
         FinishInteraction();
-        pendingBefore = document.Clone();
+        pendingBefore = CaptureProject();
         pendingName = name;
     }
 
@@ -307,7 +309,7 @@ public sealed partial class EditorSession
     public async Task<T> RunSavepointAsync<T>(Func<Task<T>> command)
     {
         if (transactionDepth == 0) throw new InvalidOperationException("A savepoint requires an enclosing transaction.");
-        var before = document.Clone();
+        var before = CaptureProject();
         try { return await command(); }
         catch { FinishInteraction(); Restore(before); throw; }
     }
@@ -318,7 +320,7 @@ public sealed partial class EditorSession
     public void Undo()
     {
         if (!CanUndo) return;
-        if (History.Undo(document.Clone()) is { } state) Restore(state);
+        if (History.Undo(CaptureProject()) is { } state) Restore(state);
         Revision++;
         HistoryChanged?.Invoke();
     }
@@ -326,7 +328,7 @@ public sealed partial class EditorSession
     public void Redo()
     {
         if (!CanRedo) return;
-        if (History.Redo(document.Clone()) is { } state) Restore(state);
+        if (History.Redo(CaptureProject()) is { } state) Restore(state);
         Revision++;
         HistoryChanged?.Invoke();
     }
@@ -348,7 +350,7 @@ public sealed partial class EditorSession
     public void GoToHistory(int index)
     {
         FinishInteraction();
-        if (History.GoTo(index, document.Clone()) is not { } state) return;
+        if (History.GoTo(index, CaptureProject()) is not { } state) return;
         Restore(state);
         Revision++;
         HistoryChanged?.Invoke();
@@ -357,9 +359,14 @@ public sealed partial class EditorSession
     private void Restore(Document state)
     {
         var alpha = EditingAlphaChannel is { } name ? document.AlphaChannels[name] : null;
-        var resized = state.Width != document.Width || state.Height != document.Height;
-        var regionsChanged = !document.PromptRegions.SequenceEqual(state.PromptRegions);
-        document = state;
+        var before = ActiveArtboard;
+        var hadArtboards = project != null;
+        var restored = OpenProjectDocument(state);
+        var resized = restored.Width != document.Width || restored.Height != document.Height;
+        var regionsChanged = !document.PromptRegions.SequenceEqual(restored.PromptRegions);
+        document = restored;
+        if (before?.Id != ActiveArtboard?.Id) ResetArtboardTargets();
+        if (hadArtboards || project != null) NotifyArtboardChange(before);
         channelControls = null;
         if (editingAlphaChannel != null && !document.AlphaChannels.ContainsKey(editingAlphaChannel))
             editingAlphaChannel = alpha == null ? null : document.AlphaChannels.FirstOrDefault(pair => ReferenceEquals(pair.Value, alpha)).Key;
@@ -388,7 +395,7 @@ public sealed partial class EditorSession
     public EditorSession Duplicate()
     {
         if (IsEditingText) FinishText();
-        var copy = new EditorSession(document.Clone()) { SuggestedName = Title + " copy" };
+        var copy = new EditorSession(CaptureProject()) { SuggestedName = Title + " copy" };
         copy.History.BaseName = "Duplicate";
         if (IsModified) copy.MarkModified();
         return copy;
@@ -451,11 +458,11 @@ public sealed partial class EditorSession
         var inUse = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         DiscardPreparedBrushDab();
         Volatile.Write(ref filterPrefix, null);
-        document.CollectBitmaps(closed);
+        (project ?? document).CollectBitmaps(closed);
         History.CollectBitmaps(closed);
         foreach (var other in remaining)
         {
-            other.document.CollectBitmaps(inUse);
+            (other.project ?? other.document).CollectBitmaps(inUse);
             other.History.CollectBitmaps(inUse);
         }
         closed.ExceptWith(inUse);
@@ -466,6 +473,7 @@ public sealed partial class EditorSession
         pendingBefore = null;
         // Asynchronous UI work can still hold the session after the tab is gone.
         // Drop its ownership without changing a document or pixels a reader already captured.
+        project = null;
         document = new Document(document.Width, document.Height)
         {
             Depth = document.Depth,

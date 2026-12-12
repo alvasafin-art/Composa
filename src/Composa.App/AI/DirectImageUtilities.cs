@@ -58,7 +58,7 @@ internal static class DirectImageUtilities
                 ["-i", input, "-o", output, "-s", factor.ToString(System.Globalization.CultureInfo.InvariantCulture), "-f", "png"], token);
         else if (connection.UsesConfiguredUpscaler)
         {
-            var api = DirectImageApi.Parse(connection.ApiAddress);
+            var api = connection.Api;
             var key = DirectImageGenerator.ReadKey(api.CredentialEndpoint)
                 ?? throw new InvalidOperationException("Add the image API key in Connections.");
             result = await api.UpscaleAsync(key, connection.Model, png, factor, width, height, token, onCharge, progress);

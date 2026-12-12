@@ -18,6 +18,7 @@ internal sealed class PartnerImageInputs : IDisposable
     private readonly SKBitmap? blendMask;
     private readonly AiMaskPlan? plan;
     private readonly (int Width, int Height) generationSize;
+    private readonly bool seedream;
     private readonly bool nano;
     private readonly bool nano3;
     private readonly SKRectI nanoContent;
@@ -26,11 +27,14 @@ internal sealed class PartnerImageInputs : IDisposable
     internal const int MaximumContextPadding = 1024;
     internal SKBitmap SourceReference => original.ContextImage;
     internal SKRectI SourceBounds => crop;
+    internal SKRectI ModelBounds => modelBounds;
     internal (int Width, int Height) DesiredSize { get; }
 
-    public PartnerImageInputs(AiTaskInputs inputs, AiTaskRequest request, string? apiModel = null, bool planPartnerOutput = true)
+    public PartnerImageInputs(AiTaskInputs inputs, AiTaskRequest request, string? apiModel = null, bool planPartnerOutput = true,
+        bool fullMaskInput = false)
     {
         original = inputs; this.request = request; nano = NanoBanana.IsModel(apiModel);
+        seedream = apiModel == PartnerNodes.Seedream;
         nano3 = apiModel == NanoBanana.Model3;
         var source = request.Task is AiTaskKind.RemoveObject or AiTaskKind.ChangeBackground or AiTaskKind.GenerativeExpand
             ? inputs.PreprocessedImage ?? inputs.SourceImage : inputs.SourceImage;
@@ -56,7 +60,8 @@ internal sealed class PartnerImageInputs : IDisposable
             }
         }
         var nanoMask = nano3 && request.Task == AiTaskKind.GenerativeFill ? mask : null;
-        modelBounds = nanoMask != null && Equals(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting), NanoBanana.FullImage)
+        modelBounds = fullMaskInput && mask != null ||
+            nanoMask != null && Equals(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting), NanoBanana.FullImage)
             ? source.Info.Rect : crop;
         if (request.Task != AiTaskKind.GenerateImage) Images["apiSource"] = Own(Crop(source, modelBounds));
         for (var i = 0; i < inputs.ReferenceImages.Count; i++) Images[$"referenceImage{i + 1}"] = inputs.ReferenceImages[i];
@@ -100,7 +105,7 @@ internal sealed class PartnerImageInputs : IDisposable
                     nanoContent=new(x,y,x+desired.Width,y+desired.Height);
                 }
             }
-            else if (apiModel == PartnerNodes.Seedream) generationSize = PartnerNodes.SeedreamSize(desired.Width, desired.Height);
+            else if (seedream) generationSize = PartnerNodes.SeedreamSize(desired.Width, desired.Height);
             else generationSize = PartnerImageSize.Plan(desired.Width, desired.Height,
                 originalSize ? Composa.Model.DocumentLimits.MinimumGenerationPixels : PartnerImageSize.MinimumPixels);
         }
@@ -123,7 +128,9 @@ internal sealed class PartnerImageInputs : IDisposable
                 node["resolution"] = resolution;
                 node["resolution.aspect_ratio"] = aspect;
                 node["thinking_level"] = NanoBanana.ThinkingLevel(request.Settings.Values.GetValueOrDefault(NanoBanana.ThinkingSetting)?.ToString());
-                node["background"] = request.Task == AiTaskKind.GenerateImage ? "auto" : "opaque";
+                var background = request.Settings.Values.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) as string;
+                node["background"] = GeminiImageProfile.Backgrounds.Contains(background)
+                    ? background : request.Task == AiTaskKind.GenerateImage ? "auto" : "opaque";
             }
             else
             {
@@ -183,6 +190,9 @@ internal sealed class PartnerImageInputs : IDisposable
             : string.Join("\n\n", new[] { instruction, request.AdditionalPrompt.Trim() }.Where(value => value.Length > 0));
         if (Images.ContainsKey("apiMask"))
             prompt += "\n\nImage 2 is a black-and-white mask aligned with image 1. Edit image 1 in the white area. Keep the black area as context and return the whole edited image 1 with the same framing. Any later images are references.";
+        if (seedream && request.RegionDelivery == RegionDelivery.Coordinates && request.Regions.Length > 0 &&
+            request.Task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill)
+            return PartnerNodes.SeedreamRegionPrompt(prompt, request.Regions, modelBounds);
         if (request.Task != AiTaskKind.GenerativeFill || request.Regions.Length == 0) return prompt;
         var source = Images["apiSource"];
         return RegionPrompt.MaskedPrompt(prompt, request, modelBounds, nano ? nanoContent : source.Info.Rect,
@@ -209,7 +219,11 @@ internal sealed class PartnerImageInputs : IDisposable
     internal SKBitmap FinishUnmasked(SKBitmap generated)
     {
         if(nano) generated=NanoBanana.Unpad(generated,nanoContent,nanoPadded);
-        if (request.Task == AiTaskKind.GenerateImage) { using(generated) return Resize(generated,original.CanvasWidth,original.CanvasHeight); }
+        if (request.Task == AiTaskKind.GenerateImage)
+        {
+            if (nano3) return generated;
+            using (generated) return Resize(generated, original.CanvasWidth, original.CanvasHeight);
+        }
         using (generated)
         {
             if (AlignsFullEdit) return FitCrop(generated);

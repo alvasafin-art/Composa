@@ -15,9 +15,9 @@ public static partial class AiDialogs
 
     public static async Task<bool> Advanced(Window owner, Settings settings, AiTaskService? service = null, AiTaskKind task = AiTaskKind.GenerativeFill,
         AiOperationSettings? initialProfile = null, Action<AiOperationSettings>? acceptDraft = null, bool deferSave = false,
-        bool? useAssigned = null, bool showImageSize = true)
+        bool? useAssigned = null, bool showImageSize = true, EngineProfile? directEngine = null)
     {
-        var engine = service?.SelectedEngine;
+        var engine = directEngine ?? service?.SelectedEngine;
         var workflow = service?.ActiveWorkflow(task, engine, useAssigned);
         var paid = engine?.PaidApi == true && workflow == null;
         var profile = initialProfile ?? settings.OperationFor(engine?.Id, task, paid);
@@ -56,9 +56,15 @@ public static partial class AiDialogs
         var thinking = profile.NanoBananaThinkingLevel;
         var maskMode = profile.NanoBananaMaskMode;
         var magicPrompt = profile.IdeogramMagicPrompt;
+        var webSearch = profile.GeminiWebSearch;
+        var imageSearch = profile.GeminiImageSearch;
         var scene = profile.Scene.Normalized();
         var model = engine?.ApiModel;
-        var nano = NanoBanana.IsModel(model);
+        var gemini = engine?.Id == GeminiImageProfile.EngineId;
+        var gateway = GeminiImageProfile.IsGatewayEngine(engine?.Id);
+        var nano = NanoBanana.IsModel(model) || gateway;
+        var background = GeminiImageProfile.Backgrounds.Contains(profile.NanoBananaBackground) ? profile.NanoBananaBackground :
+            gateway || task == AiTaskKind.GenerateImage ? "auto" : "opaque";
         var rows = new List<(string, Control)>();
         var sections = Ui.Column(0);
 
@@ -70,21 +76,34 @@ public static partial class AiDialogs
                 if (value is { } size) mp = size;
             }, double.NaN)));
         }
-        if (paid && model != PartnerNodes.Seedream)
+        if ((paid || gemini || gateway) && model != PartnerNodes.Seedream)
         {
-            var options = PartnerPricing.Choices(service?.ServerCapabilities, model ?? "gpt-image-2.5-sunburst", nano ? "resolution" : "quality");
-            if (options.Count == 0) options = nano ? NanoBanana.Resolutions(model) : ["low", "medium", "high", "xhigh", "max"];
+            var options = gemini && task == AiTaskKind.Upscale ? GeminiImageProfile.UpscaleSizes :
+                gemini && task == AiTaskKind.GenerativeFill ? GeminiImageProfile.MaskSizes :
+                PartnerPricing.Choices(service?.ServerCapabilities, model ?? "gpt-image-2.5-sunburst", nano ? "resolution" : "quality");
+            if (options.Count == 0) options = nano ? NanoBanana.Resolutions(gateway ? NanoBanana.Model3 : model) :
+                ["low", "medium", "high", "xhigh", "max"];
             if (!options.Contains(quality)) quality = options[0];
             rows.Add((nano ? "Resolution" : "GPT quality", Ui.Combo(options, quality, value => value, value => quality = value, double.NaN)));
         }
-        if (paid && model == NanoBanana.Model3)
+        if ((paid || gemini) && model == NanoBanana.Model3 && task != AiTaskKind.Upscale)
         {
             var levels = PartnerPricing.Choices(service?.ServerCapabilities, NanoBanana.Model3, "thinking_level");
             if (levels.Count == 0) levels = NanoBanana.ThinkingLevels;
             if (!levels.Contains(thinking)) thinking = levels[0];
             rows.Add(("Thinking level", Ui.Combo(levels, thinking, value => value, value => thinking = value, double.NaN)));
-            if (task == AiTaskKind.GenerativeFill)
+            if (!gemini && task == AiTaskKind.GenerativeFill)
                 rows.Add(("Mask input", MaskModePicker(maskMode, value => maskMode = value)));
+        }
+        if ((gateway || (paid || gemini) && model == NanoBanana.Model3) &&
+            task is not (AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg or AiTaskKind.Upscale))
+            rows.Add(("Background", Ui.Combo(GeminiImageProfile.Backgrounds, background,
+                value => Locale.T(value switch { "transparent" => "Transparent", "opaque" => "Opaque", _ => "Auto" }),
+                value => background = value, double.NaN)));
+        if (gemini && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit)
+        {
+            rows.Add(("Google web search", Ui.Switch("", webSearch, value => webSearch = value)));
+            rows.Add(("Google image search", Ui.Switch("", imageSearch, value => imageSearch = value)));
         }
         if (workflow == null && engine?.Id == IdeogramWorkflow.EngineId)
         {
@@ -123,6 +142,7 @@ public static partial class AiDialogs
             Scene = scene.Normalized(), Megapixels = mp, OriginalSize = original, ApiQuality = quality,
             NanoBananaThinkingLevel = thinking, NanoBananaMaskMode = maskMode, LorasEnabled = enabled,
             IdeogramMagicPrompt = magicPrompt,
+            NanoBananaBackground = background, GeminiWebSearch = webSearch, GeminiImageSearch = imageSearch,
             Loras = supportsLoras ? loras.Where(lora => lora.Name.Length > 0).ToList() : profile.Loras
         };
         return sections;
@@ -202,9 +222,10 @@ public static partial class AiDialogs
             var slot = index;
             var name = $"LoRA {index + 1}";
             var draft = loras[slot];
+            var selected = WorkflowModels.Resolve(draft.Name, names) ?? draft.Name;
             var options = new[] { "" }.Concat(names.Order(StringComparer.OrdinalIgnoreCase))
-                .Concat(draft.Name.Length > 0 && !names.Contains(draft.Name) ? [draft.Name] : []).ToArray();
-            var combo = Ui.Combo(options, draft.Name, value => value.Length == 0 ? Locale.T("None") : value,
+                .Concat(selected.Length > 0 && !names.Contains(selected) ? [selected] : []).ToArray();
+            var combo = Ui.Combo(options, selected, value => value.Length == 0 ? Locale.T("None") : value,
                 value => loras[slot] = loras[slot] with { Name = value }, double.NaN);
             combo.IsEnabled = service.ConnectionState == ComfyConnectionState.Connected && names.Count > 0;
             StyleGenerationPicker(combo, name);
@@ -212,7 +233,7 @@ public static partial class AiDialogs
             var toggle = Ui.Switch("", draft.Enabled, value => loras[slot] = loras[slot] with { Enabled = value });
             Avalonia.Automation.AutomationProperties.SetName(toggle, name);
             var strength = Ui.Number(draft.Strength, 0, 3, value => loras[slot] = loras[slot] with { Strength = value },
-                step: 0.01, format: "0.00", width: double.NaN, scrub: false);
+                step: 0.01, format: "0.00", width: double.NaN);
             strength.Name = $"LoraWeight{index + 1}";
             strength.AllowSpin = false;
             strength.Height = combo.Height;

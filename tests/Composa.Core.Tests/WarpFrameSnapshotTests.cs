@@ -7,6 +7,7 @@ using SkiaSharp;
 
 namespace Composa.Core.Tests;
 
+[Collection("Warp raster native lifetime")]
 public class WarpFrameSnapshotTests
 {
     private static EditorSession Scene(ColorDepth depth)

@@ -31,7 +31,8 @@ public static class ProjectFile
     /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// </summary>
-    public const int Version = 24;
+    public const int Version = 25;
+    private const int VersionWithModels = 24;
     private const int VersionWithSurfaces = 23;
     private const long MaxProjectGlbBytes = 128L * 1024 * 1024;
     private const int VersionWithSceneLight = 22;
@@ -70,12 +71,17 @@ public static class ProjectFile
         public List<Guide>? Guides { get; set; }
         public Dictionary<string, string>? AlphaChannels { get; set; }
         public Dictionary<string, SmartRecord>? SmartObjects { get; set; }
+        public Guid? ActiveArtboardId { get; set; }
+        public List<ArtboardRecord>? Artboards { get; set; }
     }
+
+    private sealed record ArtboardRecord(Guid Id, string Name, int X, int Y, Manifest Contents, Guid? BackgroundLayerId);
 
     private sealed class SmartRecord
     {
         public Guid Id { get; set; }
         public SmartObjectLink? Link { get; set; }
+        public bool HasOriginalSvg { get; set; }
         public Manifest Content { get; set; } = new();
     }
 
@@ -255,6 +261,12 @@ public static class ProjectFile
             var key = "object-" + sources.Count;
             sources.Add(source, key);
             var record = new SmartRecord { Id = source.Id, Link = source.Link }; objects.Add(key, record);
+            if (!source.OriginalSvg.IsEmpty)
+            {
+                using var svg = Entry("objects/" + key + ".svg").Open();
+                svg.Write(source.OriginalSvg.Span);
+                record.HasOriginalSvg = true;
+            }
             record.Content = RecordDocument(source.OpenDocument());
             return key;
         }
@@ -380,7 +392,15 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (savedModels.Count > 0) manifest.Version = Version;
+        if (document.Artboards.Count > 0)
+        {
+            manifest.ActiveArtboardId = document.ActiveArtboardId;
+            manifest.Artboards = document.Artboards.Select(board =>
+                new ArtboardRecord(board.Id, board.Name, board.X, board.Y, RecordDocument(board.Contents), board.BackgroundLayerId)).ToList();
+            manifest.SmartObjects = objects.Count > 0 ? objects : null;
+            manifest.Version = Version;
+        }
+        else if (savedModels.Count > 0) manifest.Version = VersionWithModels;
         else if (hasMockupSurface) manifest.Version = VersionWithSurfaces;
         else if (hasSceneLight) manifest.Version = VersionWithSceneLight;
         else if (hasGeometricHarmonize) manifest.Version = VersionWithGeometricHarmonize;
@@ -532,7 +552,20 @@ public static class ProjectFile
 #if CANVAS_PERFORMANCE
             var previewStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            var source = SmartObjectSource.Create(value, record.Id == Guid.Empty ? null : record.Id, record.Link);
+            byte[] originalSvg = [];
+            if (record.HasOriginalSvg)
+            {
+                var svgEntry = zip.GetEntry("objects/" + key + ".svg");
+                if (svgEntry == null || svgEntry.Length is < 1 or > SmartObjectSource.MaxOriginalSvgBytes)
+                    throw new InvalidDataException("The embedded SVG source is missing or too large.");
+                allocatedPixels += (svgEntry.Length + 3) / 4;
+                if (allocatedPixels > DocumentLimits.DocumentPixelBudget)
+                    throw new InvalidDataException("The project exceeds the document raster budget.");
+                originalSvg = new byte[(int)svgEntry.Length];
+                using var svg = svgEntry.Open();
+                svg.ReadExactly(originalSvg);
+            }
+            var source = SmartObjectSource.Create(value, record.Id == Guid.Empty ? null : record.Id, record.Link, originalSvg);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("CMPS materialize embedded preview", previewStart);
 #endif
@@ -730,7 +763,28 @@ public static class ProjectFile
             var active = value.ActiveLayerId is { } id && result.Find(id) != null ? id : result.Layers.LastOrDefault()?.Id;
             result.SetActive(active); return result;
         }
-        try { return BuildDocument(manifest); }
+        try
+        {
+            if (manifest.Artboards is not { } boards) return BuildDocument(manifest);
+            if (manifest.Version < Version || boards.Count is < 1 or > Artboard.MaxCount || manifest.Layers.Count != 0)
+                throw new InvalidDataException("Invalid artboard project.");
+            var result = new Document(1, 1);
+            var ids = new HashSet<Guid>();
+            foreach (var board in boards)
+            {
+                if (board?.Contents == null || board.Contents.Artboards != null || board.Id == Guid.Empty || !ids.Add(board.Id) ||
+                    board.Name is not { Length: > 0 and <= 200 } || string.IsNullOrWhiteSpace(board.Name) ||
+                    board.X is < -Artboard.MaxPosition or > Artboard.MaxPosition || board.Y is < -Artboard.MaxPosition or > Artboard.MaxPosition)
+                    throw new InvalidDataException("Invalid artboard in project.");
+                var contents = BuildDocument(board.Contents);
+                var bytesPerPixel = contents.WorkingDepth == ColorDepth.Sixteen ? 16 : 4;
+                if (!DocumentLimits.FitsSurface(contents.Width, contents.Height, bytesPerPixel))
+                    throw new InvalidDataException("The artboard dimensions exceed the supported memory limit.");
+                result.ArtboardItems.Add(new Artboard(board.Id, board.Name, board.X, board.Y, contents, board.BackgroundLayerId));
+            }
+            result.ActiveArtboardId = manifest.ActiveArtboardId is { } id && ids.Contains(id) ? id : boards[0].Id;
+            return result;
+        }
         catch
         {
             var allocated = cache.Values.Concat(sources.Values.Select(source => source.Preview)).Distinct();

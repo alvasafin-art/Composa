@@ -23,7 +23,6 @@ internal static class BuiltInModels
         new("Marigold v1.1 INT8", "Scene Light · 8-bit UNet and FP16 VAE", SceneLightModels.Files(SceneLightNormalModel.MarigoldInt8)),
         new("EfficientSAM S", "Object selection", [PromptModels.EfficientSamS.Encoder, PromptModels.EfficientSamS.Decoder]),
         new("ViTMatte", "Refine selection and remove backgrounds", [RefinementModels.VitMatte]),
-        new("EfficientSAM Ti", "Object selection and depth edges", [PromptModels.EfficientSamTi.Encoder, PromptModels.EfficientSamTi.Decoder]),
         new("U²-Net lite", "Subject selection and depth edges", [SubjectModels.U2NetP]),
         new("4x NMKD Siax 200k", "Upscale", [SiaxUpscaler.Model]),
         new("MODNet", "Person selection", [SubjectModels.ModNet])
@@ -37,7 +36,7 @@ internal static class BuiltInModels
 
     internal static void Initialize()
     {
-        OnnxModels.UserDirectory = Path.Combine(AppPaths.Cache, "models");
+        OnnxModels.UserDirectory = Path.Combine(AiStorage.Root, "models");
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COMPOSA_MODELS_DIR"))) return;
         var current = AppContext.BaseDirectory;
         // Open cached baselines before the updater clears older packages at launch.
@@ -63,7 +62,7 @@ internal static class BuiltInModels
     internal static void PreserveUpgradeBackup()
     {
         if (!OperatingSystem.IsWindows() || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COMPOSA_MODELS_DIR"))) return;
-        OnnxModels.UserDirectory = Path.Combine(AppPaths.Cache, "models");
+        OnnxModels.UserDirectory = Path.Combine(AiStorage.Root, "models");
         var current = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         var root = Directory.GetParent(current)?.FullName;
         if (root == null) return;

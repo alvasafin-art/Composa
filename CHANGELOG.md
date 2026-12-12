@@ -4,6 +4,16 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.39] - 2026-12-12
+
+- Organize artwork on artboards, select objects inside groups and reuse the feather radius for new and existing selections.
+- Improve layer properties, numeric fields, AI progress indicators and model selection.
+- Set up AI from the native welcome screen, choose built-in tools, connect an existing ComfyUI server, install ComfyUI Portable on Windows, or configure an image API or Codex CLI.
+- Manage local AI storage and install compatible model files into the selected ComfyUI library.
+- Use Nano Banana 3 through the native Gemini API for transparent images, layer separation, SVG and upscaling.
+- Add object removal, canvas expansion and background replacement for Ideogram 4.6 and Nano Banana 3 in ComfyUI, plus harmonization for Nano Banana 3. Separate upscaling and object selection from FLUX 2.
+- Improve rectangular edit regions for Seedream 5.5 using BytePlus bounding box tags.
+
 ## [1.3.0-preview.4.studio.17.38] - 2026-12-11
 
 - Reduce editing and viewport latency when painting, updating selections, moving layers and opening large documents.

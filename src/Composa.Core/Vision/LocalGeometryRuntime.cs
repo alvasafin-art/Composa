@@ -294,6 +294,9 @@ public static class LocalGeometryRuntime
         finally { InstallLock.Release(); }
     }
 
+    public static Task ProbePythonAsync(string python, GeometryBackend backend, CancellationToken cancellation) =>
+        Check(Launch(python, [Bridge, "--device", DeviceKey(backend), "probe"]), cancellation);
+
     internal static ProcessStartInfo Launch(string executable, IEnumerable<string> arguments)
     {
         var launch = new ProcessStartInfo(executable)

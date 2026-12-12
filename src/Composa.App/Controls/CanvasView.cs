@@ -177,7 +177,10 @@ public sealed partial class CanvasView : Decorator
                 session.PromptRegionsChanged -= OnPromptRegionsChanged;
                 session.ColorRangeChanged -= OnColorRangeChanged;
                 session.LayersChanged -= OnLayersChanged;
+                session.ArtboardsChanged -= OnArtboardsChanged;
             }
+            ClearArtboardPreview();
+            artboardDrawing = false;
             transformSelection = null;
             moveGroupScope = moveHover = pendingAlignmentAnchor = null;
             libraryDropPoint = null;
@@ -198,6 +201,7 @@ public sealed partial class CanvasView : Decorator
                 session.PromptRegionsChanged += OnPromptRegionsChanged;
                 session.ColorRangeChanged += OnColorRangeChanged;
                 session.LayersChanged += OnLayersChanged;
+                session.ArtboardsChanged += OnArtboardsChanged;
             }
             // A crop rectangle belongs to the document it was drawn on.
             cropRect = null;
@@ -386,6 +390,7 @@ public sealed partial class CanvasView : Decorator
     {
         if (session == null || Bounds.Width < 10 || Bounds.Height < 10) { fitPending = true; return false; }
         fitPending = false;
+        if (session.ActiveArtboard != null) return FitArtboardBounds(session.Document.Bounds);
         var document = session.Document;
         var inset = RulerInset;
         var available = new Size(Math.Max(50, Bounds.Width - inset - 48), Math.Max(50, Bounds.Height - inset - 48));
@@ -407,7 +412,11 @@ public sealed partial class CanvasView : Decorator
         ClampOrigin();
         PreviewDuringNavigation(rescale);
         NoteFrameViewChange();
-        if (!rescale && session.CanCaptureCanvasFrame) { frameViewDeferred = true; RequestFramePreparation(); }
+        if (!rescale && session.CanCaptureCanvasFrame)
+        {
+            frameViewDeferred = true;
+            RequestFramePreparation(prioritizeInput: zoom < 1 && session.Document.WorkingDepth == ColorDepth.Sixteen);
+        }
         else InvalidateCanvas();
         ViewChanged?.Invoke();
     }
@@ -447,6 +456,7 @@ public sealed partial class CanvasView : Decorator
     private void ClampOrigin()
     {
         if (session == null) return;
+        if (session.ActiveArtboard != null) return;
         // Keep at least a sliver of the canvas in view.
         double w = session.Document.Width * UnitsPerPixel, h = session.Document.Height * UnitsPerPixel;
         origin = new Point(Math.Clamp(origin.X, 40 - w, Math.Max(40 - w, Bounds.Width - 40)), Math.Clamp(origin.Y, 40 - h, Math.Max(40 - h, Bounds.Height - 40)));
@@ -584,6 +594,7 @@ public sealed partial class CanvasView : Decorator
         var displayOrigin = DisplayOrigin;
         var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)displayOrigin.X, (float)displayOrigin.Y));
         var documentRect = new SKRect(0, 0, session.Document.Width, session.Document.Height);
+        var artboardOverlay = session.ActiveArtboard == null && drag != Drag.Artboard ? null : CaptureArtboards(view, size);
         SKRect previewSource = default, previewTarget = default;
         var gestureImage = cameraGestureImage ?? lightGestureImage ?? mockupGestureImage ?? modelGestureImage;
         var gestureSource = cameraGestureImage != null ? cameraGestureSource : lightGestureImage != null
@@ -638,7 +649,8 @@ public sealed partial class CanvasView : Decorator
 #endif
             canvas.Clear(backdrop);
             var screenRect = view.MapRect(documentRect);
-            DrawPageShadow(canvas, screenRect, size);
+            artboardOverlay?.Backdrop(canvas);
+            if (artboardOverlay == null) DrawPageShadow(canvas, screenRect, size);
             DrawCheckerboard(canvas, screenRect);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("canvas backdrop", backdropStarted);
@@ -677,6 +689,7 @@ public sealed partial class CanvasView : Decorator
             if (grid) DrawPixelGrid(canvas, view, documentRect, new SKRect(0, 0, (float)size.Width, (float)size.Height));
             if (outline != null) DrawAnts(canvas, outline, view, phase, scaling, batches);
             overlay?.Invoke(canvas);
+            artboardOverlay?.Labels(canvas);
             rulers?.Invoke(canvas);
             gesturePaint?.Mark();
             shadowPaint?.Mark();
@@ -686,7 +699,12 @@ public sealed partial class CanvasView : Decorator
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.FrameCompleted();
 #endif
-        }, presentation == null ? null : () => { presentation.Release(); pinnedImage?.Release(); }));
+        }, presentation == null && artboardOverlay == null ? null : () =>
+        {
+            presentation?.Release();
+            pinnedImage?.Release();
+            artboardOverlay?.Release();
+        }));
         DrawFilterHandles?.Invoke(context);
     }
 

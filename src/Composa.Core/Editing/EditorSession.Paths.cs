@@ -113,7 +113,7 @@ public sealed partial class EditorSession
     {
         if (!IsInteracting || PixelsLocked(layer) || layer.Pixels == null) return;
         if (mask) { if (layer.VectorMask == null) layer.VectorMaskFollowsWarp = !layer.HasWarp; layer.VectorMask = path; }
-        else if (fitToPath && pendingBefore?.Find(layer.Id) is { Shape: { } initial } basis)
+        else if (fitToPath && PendingCanvas?.Find(layer.Id) is { Shape: { } initial } basis)
         {
             var before = AffectedArea(layer);
             // The pointer supplies nodes in the grid at mouse-down. Grow that grid afresh each frame.

@@ -39,7 +39,7 @@ Composa uses the weights through ONNX Runtime; no upstream Python implementation
 ONNX Runtime 1.30.0, Copyright (c) Microsoft Corporation, MIT licence.
 Source: https://github.com/microsoft/onnxruntime
 
-Local scene geometry uses MoGe-2 ViT-S Normal (MIT) for depth, normals and camera calibration. The export provenance and the MoGe, DINOv2 and utils3d licences are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM Ti. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
+Local scene geometry uses MoGe-2 ViT-S Normal (MIT) for depth, normals and camera calibration. The export provenance and the MoGe, DINOv2 and utils3d licences are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM S. EfficientSAM Ti is a development fixture. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
 
 Distance Fog and Focus Blur use Depth Anything V2 Small (Apache-2.0), Lihe Yang et al.; ONNX conversion by onnx-community.
 Optional model: depth_anything_v2_small.onnx, 99,060,839 bytes.

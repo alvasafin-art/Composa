@@ -43,7 +43,7 @@ AI Matting packing requires matching sRGB8 and Alpha8 inputs.	Для AI Matting 
 AI Matting returned an invalid alpha value.	AI Matting вернул недопустимое значение альфа-канала.
 AI Matting returned an unexpected output grid.	AI Matting вернул неожиданную сетку пикселей.
 AI Settings…	Настройки ИИ…
-AI Upscale	Увеличение с ИИ
+AI Upscale	Апскейл с ИИ
 AI fine detail also examines uncertain areas at their original scale. Useful for fine mesh; slower. Compare the result at 100%.	Уточнение ИИ обрабатывает сложные границы в исходном разрешении. Для мелкой сетки потребуется больше времени. Сравните результат при масштабе 100%.
 AI output must be an RGBA8888 bitmap.	Результат ИИ должен быть изображением RGBA8888.
 AI tasks and settings	Задачи и настройки ИИ
@@ -243,7 +243,7 @@ Choose the documents to recover.	Выберите документы для во
 Choose the model name in Assistant Settings.	Задайте имя модели в настройках ассистента.
 Choose the server model in AI Settings → Prompt enhancer.	Выберите модель сервера в разделе Настройки ИИ → Улучшение промптов.
 Choose the vignette color	Выбрать цвет виньетки
-Choose ×2 or ×4.	Выберите увеличение ×2 или ×4.
+Choose ×2 or ×4.	Выберите апскейл ×2 или ×4.
 Classic blue	Классическая синяя
 Classic layout	Классическая
 Clear	Очистить
@@ -422,7 +422,6 @@ Drag the top edge to dock tools on the left, right or bottom	Перетащит�
 Drag to adjust the inner radius	Перетащите для изменения внутреннего радиуса
 Drag to blur	Потяните для размытия
 Drag to burn	Потяните для затемнения
-Drag to change the value (Alt: finer)	Потяните для изменения значения. Alt уменьшает шаг
 Drag to clone	Потяните для клонирования
 Drag to crop	Потяните рамку кадрирования
 Drag to dodge	Потяните для осветления
@@ -527,6 +526,7 @@ FLUX returned {0} × {1}; expected {2} × {3}. No result was applied.	FLUX ве�
 F_ilter	Ф_ильтры
 Fast preview	Быстрый предпросмотр
 Feather	Растушёвка
+Feather Current Selection	Растушевать выделение
 Feather…	Растушевать…
 Field type is number, text or boolean.	Тип поля должен быть number, text или boolean.
 Fill	Заливка
@@ -1151,7 +1151,7 @@ Refining fine detail {0}/{1}…	Уточнение мелких деталей: 
 Refining full resolution…	Уточнение выделения в полном разрешении…
 Refresh	Обновить
 Refresh ComfyUI models; LoraLoaderModelOnly and its model list are required for LoRAs.	Обновите модели ComfyUI. Для LoRA нужен узел LoraLoaderModelOnly и список его моделей.
-Refresh Models on ComfyUI to read available upscale models.	Обновите список моделей ComfyUI, чтобы выбрать модель увеличения.
+Refresh Models on ComfyUI to read available upscale models.	Обновите список моделей ComfyUI, чтобы выбрать модель апскейла.
 Relative	Относительно
 Release Clipping Mask	Отменить обтравочную маску
 Release notes	Описание обновления
@@ -1697,9 +1697,9 @@ Update Linked Smart Object	Обновить связанный смарт-объ
 Update from File	Обновить из файла
 Updating preview…	Обновление предпросмотра…
 Uppercase	Прописные
-Upscale	Увеличить
-Upscale exceeds the document's {0} MP budget.	Увеличение превышает лимит документа {0} Мп.
-Upscale…	Увеличить изображение…
+Upscale	Апскейл
+Upscale exceeds the document's {0} MP budget.	Апскейл превышает лимит документа {0} Мп.
+Upscale…	Апскейл…
 Use Foreground/Background	Основной и фоновый цвета
 Use Photoshop's merged image instead (one layer)	Использовать сведённое изображение Photoshop (один слой)
 Use a color such as #87CEEB or #FF87CEEB (alpha first).	Укажите цвет в формате #87CEEB или #FF87CEEB (альфа-канал первым).
@@ -2315,7 +2315,7 @@ This API model generates images only. Choose an image editing model.	Эта мо
 Reset catalog	Сбросить каталог
 Compatible operations	Совместимые операции
 Upscaler	Апскейлер
-Use this model for Upscale.	Использовать эту модель для увеличения изображения.
+Use this model for Upscale.	Использовать эту модель для апскейла.
 The API server refused the connection.	Сервер API отклонил подключение.
 Could not connect to the API.	Не удалось подключиться к API.
 The API catalog request timed out.	Истекло время ожидания каталога API.
@@ -2838,7 +2838,7 @@ Download MoGe-3 INT8 Wide in Settings → Operations → Built-in Composa operat
 External services	Через внешние сервисы
 Built-in Composa operations	Встроенные операции Composa
 Scene geometry	Геометрия сцены
-Scene lighting	Освещение сцены
+Scene lighting	Изменение освещения
 Fog and depth blur	Туман и размытие
 Depth mask edges	Края маски глубины
 Delete model?	Удалить модель?
@@ -2887,7 +2887,6 @@ Top edge	Сверху
 Bottom edge	Снизу
 Advanced settings	Дополнительно
 Miter angle (°)	Предел угла (°)
-Drag to change the rotation angle (Alt: finer)	Потяните, чтобы изменить угол поворота (Alt для точности)
 Left	Слева
 Right	Справа
 Aspect	Пропорции
@@ -3079,6 +3078,7 @@ Click the image to add that color to the selection (or Shift-click with any eyed
 Click the image to select that color	Щёлкните по изображению, чтобы выделить этот цвет.
 Click the image to take that color out of the selection (or Alt-click with any eyedropper)	Щёлкните по изображению, чтобы исключить цвет из выделения. С любой пипеткой можно удерживать Alt.
 Collapse	Свернуть
+Configure	Настроить
 A layer-based image editor for compositing and retouching, built with .NET, Avalonia and Skia. It is a from-scratch implementation of the open-source macOS app Compositor by Robbie Tilton (MIT license).	Редактор для композитинга и ретуши с поддержкой слоёв. Создан на .NET, Avalonia и Skia. Функции открытого редактора Compositor для macOS реализованы с нуля. Автор Compositor — Робби Тилтон (лицензия MIT).
 Composa {0} is the latest version.	Установлена последняя версия Composa ({0}).
 Composa {0} was installed through your package manager, which is where updates come from. Use it to upgrade, rather than downloading a build that it does not know about.	Composa {0} установлена через менеджер пакетов. Обновляйте её через этот менеджер.
@@ -3245,5 +3245,100 @@ Loading the Vulkan archive…	Чтение архива Vulkan…
 Downloading the Vulkan runtime…	Скачивание среды Vulkan…
 Downloading result…	Скачивание результата…
 Waiting for image provider…	Ожидание результата…
+Local ComfyUI installation	Установка ComfyUI на этом ПК
+Use detected ComfyUI Desktop	Подключить найденный ComfyUI Desktop
+ComfyUI model folder override	Папка моделей ComfyUI
+Install in local ComfyUI	Установить в локальный ComfyUI
+Install on server	Установить на сервер
+Install model	Установить модель
+Installing the ComfyUI model…	Установка модели ComfyUI…
+Waiting for the server to download the model…	Ожидание загрузки модели на сервере…
+Downloading the ComfyUI model…	Скачивание модели ComfyUI…
+Model installed.	Модель установлена.
+Local AI storage	Хранилище локального ИИ
+Current AI folder	Текущая папка ИИ
+AI folder	Папка ИИ
+Copy AI files to this folder	Скопировать файлы ИИ сюда
+Use this AI folder	Использовать эту папку
+Copying AI files…	Копирование файлов ИИ…
+Remove verified old copies	Удалить проверенные старые копии
+Checking the old AI files…	Проверка старых файлов ИИ…
+Removing verified old copies…	Удаление проверенных старых копий…
+Verified duplicates were removed from the old folder.	Проверенные копии удалены из старой папки.
+Preparing AI storage…	Подготовка хранилища ИИ…
+Save settings and restart Composa to use this folder.	Сохраните настройки и перезапустите Composa, чтобы использовать эту папку.
+Choose an absolute path for the AI folder.	Укажите полный путь к папке ИИ.
+Python executable	Исполняемый файл Python
+Check Python	Проверить Python
+Choose the Python executable to check.	Выберите исполняемый файл Python для проверки.
+Python passed the local inference check.	Python прошёл проверку локального запуска.
+Python could not run local inference on the selected device.	Python не смог выполнить проверку на выбранном устройстве.
+ComfyUI Portable package	Пакет ComfyUI Portable
+Install ComfyUI Portable	Установить ComfyUI Portable
+Installing ComfyUI Portable…	Установка ComfyUI Portable…
+Downloading ComfyUI Portable…	Скачивание ComfyUI Portable…
+Checking the ComfyUI archive…	Проверка архива ComfyUI…
+Extracting ComfyUI Portable…	Распаковка ComfyUI Portable…
+Start on CPU	Использовать CPU
+Start local ComfyUI	Запустить локальный ComfyUI
+Stop local ComfyUI	Остановить локальный ComfyUI
+A ComfyUI server already uses the local port.	Локальный порт уже занят сервером ComfyUI.
+ComfyUI is starting. Test the connection when it is ready.	ComfyUI запускается. Проверьте подключение после запуска.
+AI operation failed.	Операция ИИ завершилась с ошибкой.
+Stop the local ComfyUI before copying its library.	Остановите локальный ComfyUI перед копированием его библиотеки.
+Remove old AI copies?	Удалить старые копии файлов ИИ?
+Composa will remove files from the old folder after verifying their copies in the active AI folder.	Composa удалит файлы из старой папки после проверки их копий в активной папке ИИ.
+Remove verified copies	Удалить проверенные копии
+Stop waiting	Прекратить ожидание
+Stopped waiting. The server may still be downloading the model.	Ожидание остановлено. Сервер ещё может скачивать модель.
 {0:0.0} / {1:0.0} MB	{0:0.0} / {1:0.0} МБ
 {0:0.0} MB	{0:0.0} МБ
+Layer size	Размер слоя
+The Vulkan archive is unavailable. Place Composa-MoGe3-Vulkan-Runner-win-x64.zip beside the application and retry.	Архив Vulkan недоступен. Поместите Composa-MoGe3-Vulkan-Runner-win-x64.zip рядом с приложением и повторите установку.
+h	ч
+Drag the slider track	Потяните дорожку ползунка
+Upscaling models	Модели увеличения
+Background removal and object selection	Удаление фона и выделение объектов
+Image generation and editing models	Генерация и редактирование изображений
+Artboard	Монтажная область
+Artboards	Монтажные области
+Artboard {0}	Монтажная область {0}
+Artboard Name	Название монтажной области
+Artboard Background (#RRGGBB)	Фон области (#RRGGBB)
+Artboard Properties	Свойства монтажной области
+Active Artboard	Активная область
+Convert to Artboard	Преобразовать холст в монтажную область
+Draw Artboard	Нарисовать монтажную область
+Drag on the canvas to create an artboard.	Протяните указатель по холсту, чтобы создать монтажную область.
+Duplicate Artboard	Дублировать монтажную область
+Delete Artboard	Удалить монтажную область
+Delete “{0}” and all its layers?	Удалить «{0}» и все её слои?
+Move Layers to Artboard	Переместить слои в монтажную область
+Fit Active Artboard	Показать активную область
+Fit All Artboards	Показать все области
+Export Artboards	Экспорт монтажных областей
+Exporting artboards…	Экспорт монтажных областей…
+Exported {0} artboards.	Экспортировано областей: {0}.
+Enter a background color in #RRGGBB format.	Введите цвет фона в формате #RRGGBB.
+Enter an artboard name between 1 and 200 characters.	Введите название области длиной от 1 до 200 символов.
+The project has too many artboards.	Слишком много монтажных областей в проекте.
+The artboard position is outside the supported range.	Положение области выходит за допустимые пределы.
+Export artboards to images or save the project as .cmps.	Экспортируйте области в изображения или сохраните проект в .cmps.
+Set both artboards to the same color profile, mode and precision before moving layers.	Перед переносом слоёв задайте для обеих областей одинаковый профиль, цветовой режим и глубину цвета.
+Decompose into layers	Разложить на слои
+Save Original SVG…	Сохранить исходный SVG…
+Generate editable SVG	Создать редактируемый SVG
+Google web search	Поиск Google в интернете
+Google image search	Поиск Google по картинкам
+API provider	Провайдер API
+Model family	Семейство модели
+Basic profile	Базовый профиль
+OpenAI-compatible	Совместимый с OpenAI
+Enter the native Google Gemini API address.	Введите адрес нативного Google Gemini API.
+Select the Nano Banana 3 model family to use Gemini upscale.	Выберите семейство Nano Banana 3 для увеличения через Gemini.
+This API provider offers Nano Banana 3 for generation and editing.	Этот провайдер API предоставляет Nano Banana 3 для генерации и редактирования.
+Opaque	Непрозрачный
+Connect Nano Banana 3 through the Google Gemini API.	Подключите Nano Banana 3 через Google Gemini API.
+Choose Nano Banana 3 for the Google Gemini image connection.	Выберите Nano Banana 3 для подключения Google Gemini.
+Waiting for Gemini…	Ожидание ответа Gemini…
+Gemini returned a single image instead of separate layers.	Gemini вернул одно изображение вместо отдельных слоёв.

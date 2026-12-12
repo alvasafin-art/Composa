@@ -1,0 +1,52 @@
+{
+  "id": "composa-upscale",
+  "modelName": "4x-UltraSharpV2",
+  "displayName": "4x-UltraSharpV2",
+  "manifestVersion": 1,
+  "minimumComfyVersion": "0.37.0",
+  "requiredNodeTypes": [
+    "LoadImage",
+    "UpscaleModelLoader",
+    "ImageUpscaleWithModel",
+    "SaveImage"
+  ],
+  "requiredAssets": [
+    {
+      "kind": "upscaler",
+      "name": "4x-UltraSharpV2.safetensors"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "upscale",
+      "version": 1,
+      "file": "workflows/upscale.json",
+      "outputNodes": [
+        "save"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "task": "upscale",
+      "version": 1,
+      "workflow": "upscale",
+      "outputMode": "newLayer",
+      "inputs": {
+        "sourceImage": {
+          "nodeId": "source",
+          "input": "image"
+        },
+        "upscaleModel": {
+          "nodeId": "model",
+          "input": "model_name"
+        }
+      }
+    }
+  ],
+  "parameters": [],
+  "lora": {
+    "supported": false,
+    "maximum": 0
+  }
+}

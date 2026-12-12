@@ -8,11 +8,12 @@ using Avalonia.VisualTree;
 using Composa.App.Controls;
 using Composa.Editing;
 using Composa.Model;
+using Composa.Selections;
 using SkiaSharp;
 
 namespace Composa.App.Tests;
 
-/// <summary>The options bar's slider fields: drag to change, Alt-drag for fine steps, double-click to type, wheel and arrows step by one.</summary>
+/// <summary>Slider track gestures and exact numeric input.</summary>
 public class SliderFieldTests
 {
     private readonly MainWindow window;
@@ -41,11 +42,82 @@ public class SliderFieldTests
         return field;
     }
 
+    [AvaloniaTheory]
+    [InlineData(Tool.Marquee, "en", "Feather", "Feather Current Selection")]
+    [InlineData(Tool.Lasso, "ru", "Растушёвка", "Растушевать выделение")]
+    public void Feather_radius_is_shared_by_new_and_current_selections(Tool tool, string language, string fieldLabel, string buttonLabel)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var previousTheme = app.CurrentTheme;
+        var previousLanguage = Locale.Language;
+        try
+        {
+            Locale.Language = language;
+            window.Width = window.MinWidth;
+            window.SelectTool(tool);
+            Dispatcher.UIThread.RunJobs();
+            var field = Field("Feather");
+            Assert.Equal(fieldLabel, Locale.T(field.Label));
+            var buttons = window.GetVisualDescendants().OfType<Button>().ToArray();
+            var apply = Assert.Single(buttons, b => Equals(b.Content, buttonLabel));
+            Assert.DoesNotContain(buttons, b => Equals(b.Content, fieldLabel));
+            Assert.False(apply.IsEnabled);
+
+            var rect = new SKRect(80, 80, 240, 200);
+            void SelectOutline()
+            {
+                if (tool == Tool.Marquee) session.SelectRect(rect);
+                else session.SelectPolygon([new(80, 80), new(240, 80), new(240, 200), new(80, 200)]);
+            }
+            SelectOutline();
+            var original = Assert.IsType<SKBitmap>(session.Selection);
+            Assert.Equal(255, original.GetPixel(80, 140).Alpha);
+            Assert.False(apply.IsEnabled);
+
+            var start = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
+            var end = start + new Vector(field.Bounds.Width / 10, 0);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(10, field.Value);
+            Assert.Same(original, session.Selection);
+            Assert.True(apply.IsEnabled);
+
+            var buttonCenter = Center(apply);
+            window.MouseDown(buttonCenter, MouseButton.Left);
+            window.MouseUp(buttonCenter, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            using var expected = SelectionMask.Feather(original, 10);
+            Assert.Equal("Feather Selection", session.History.UndoName);
+            Assert.True(expected.GetPixelSpan().SequenceEqual(session.Selection!.GetPixelSpan()));
+
+            session.Deselect();
+            Assert.False(apply.IsEnabled);
+            SelectOutline();
+            Assert.InRange(session.Selection!.GetPixel(80, 140).Alpha, 1, 254);
+            Assert.True(apply.IsEnabled);
+
+            foreach (var theme in Enum.GetValues<EditorTheme>())
+            {
+                app.ApplyTheme(theme);
+                Assert.True(Screenshots.Save(window, $"selection-feather-{language}-{theme}"));
+            }
+        }
+        finally
+        {
+            Locale.Language = previousLanguage;
+            app.ApplyTheme(previousTheme);
+            session.MarkSaved("selection-feather.cmps", session.History.CurrentId);
+            window.Close();
+        }
+    }
+
     [AvaloniaFact]
     public void Dragging_maps_the_field_width_to_the_range_and_Alt_slows_it_ten_times()
     {
         var field = Feather();
-        var start = Center(field);
+        var start = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
         window.MouseDown(start, MouseButton.Left);
         window.MouseMove(start + new Vector(60, 0), RawInputModifiers.LeftMouseButton);
         window.MouseUp(start + new Vector(60, 0), MouseButton.Left);
@@ -65,7 +137,7 @@ public class SliderFieldTests
     public void A_release_beyond_the_last_pointer_move_updates_the_field_value()
     {
         var field = Feather();
-        var at = Center(field);
+        var at = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
         window.MouseDown(at, MouseButton.Left);
         window.MouseMove(at + new Vector(12, 0), RawInputModifiers.LeftMouseButton);
         Assert.Equal(10, field.Value);
@@ -74,13 +146,14 @@ public class SliderFieldTests
     }
 
     [AvaloniaFact]
-    public void A_press_that_does_not_travel_leaves_the_value_alone()
+    public void Dragging_the_numeric_readout_even_toward_the_track_preserves_the_value()
     {
         var field = Feather();
         var at = Center(field) + new Vector(40, 0);
         window.MouseDown(at, MouseButton.Left);
-        window.MouseMove(at + new Vector(2, 0), RawInputModifiers.LeftMouseButton);
-        window.MouseUp(at + new Vector(2, 0), MouseButton.Left);
+        var end = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        window.MouseUp(end, MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(0, session.Feather);
         Assert.True(field.IsFocused);

@@ -21,12 +21,7 @@
     "ImageToMask",
     "InpaintCropImproved",
     "GetImageSize",
-    "InpaintStitchImproved",
-    "UpscaleModelLoader",
-    "ImageUpscaleWithModel",
-    "LoadBackgroundRemovalModel",
-    "RemoveBackground",
-    "MaskToImage"
+    "InpaintStitchImproved"
   ],
   "requiredAssets": [
     {
@@ -40,15 +35,6 @@
     {
       "kind": "vae",
       "name": "flux2-vae.safetensors"
-    },
-    {
-      "kind": "upscaler",
-      "name": "4x-UltraSharpV2.safetensors"
-    },
-    {
-      "kind": "backgroundRemoval",
-      "name": "birefnet.safetensors",
-      "optional": true
     }
   ],
   "workflows": [
@@ -93,27 +79,12 @@
       ]
     },
     {
-      "id": "upscale",
-      "version": 1,
-      "file": "workflows/upscale.json",
-      "outputNodes": [
-        "save"
-      ]
-    },
-    {
-      "id": "selection",
-      "version": 1,
-      "file": "workflows/selection.json",
-      "outputNodes": [
-        "save"
-      ]
-    },
-    {
       "id": "sceneEdit",
       "version": 4,
       "file": "workflows/scene-edit.json",
       "outputNodes": [
-        "save", "baseline"
+        "save",
+        "baseline"
       ]
     }
   ],
@@ -571,46 +542,6 @@
         },
         "referenceImage6": {
           "nodeId": "ref6load",
-          "input": "image"
-        }
-      }
-    },
-    {
-      "task": "upscale",
-      "version": 1,
-      "workflow": "upscale",
-      "outputMode": "newLayer",
-      "inputs": {
-        "sourceImage": {
-          "nodeId": "source",
-          "input": "image"
-        },
-        "upscaleModel": {
-          "nodeId": "model",
-          "input": "model_name"
-        }
-      }
-    },
-    {
-      "task": "selectSubject",
-      "version": 1,
-      "workflow": "selection",
-      "outputMode": "selection",
-      "inputs": {
-        "sourceImage": {
-          "nodeId": "source",
-          "input": "image"
-        }
-      }
-    },
-    {
-      "task": "objectSelection",
-      "version": 1,
-      "workflow": "selection",
-      "outputMode": "selection",
-      "inputs": {
-        "sourceImage": {
-          "nodeId": "source",
           "input": "image"
         }
       }

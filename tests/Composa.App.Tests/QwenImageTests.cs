@@ -569,7 +569,8 @@ public class QwenImageTests
             Assert.True(Screenshots.Save(dialog, "studio-settings-08-models-ru"));
             ClickText("FLUX 3 Image Klein");
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == Locale.T("Match to Scene"));
-            var sceneRows = new[] { AiTaskKind.ChangeBackground, AiTaskKind.Harmonize, AiTaskKind.Relight };
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == Locale.T(AiTaskKind.Relight.DisplayName()));
+            var sceneRows = new[] { AiTaskKind.ChangeBackground, AiTaskKind.Harmonize };
             foreach (var task in sceneRows)
             {
                 var operation = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(),
@@ -577,9 +578,22 @@ public class QwenImageTests
                 Assert.Single(operation.GetVisualAncestors().OfType<ScrollViewer>());
             }
             Assert.True(Screenshots.Save(dialog, "studio-settings-flux3-operations-ru"));
+            void ClickByName(string name)
+            {
+                dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name)
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+            }
+            ClickByName("Tab_Composa");
+            Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "LocalObjectSelection" && b.IsEffectivelyVisible);
+            ClickByName("Tab_ComfyUI");
             ClickText("Connections");
             Assert.Equal(0, pages.SelectedIndex);
             Assert.True(Screenshots.Save(dialog, "studio-settings-06-connections-ru"));
+            ClickByName("ConfigureConnection5");
+            Assert.Equal(5, pages.SelectedIndex);
+            ClickByName("ConfigureConnection11");
+            Assert.Equal(11, pages.SelectedIndex);
             ClickText("Operations");
             Assert.Equal(6, pages.SelectedIndex);
             ClickText("Language model");
@@ -738,6 +752,50 @@ public class QwenImageTests
             double X(Control control) => control.TranslatePoint(default, dialog)!.Value.X;
         }
         finally { Locale.Language = previousLanguage; owner.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task First_run_uses_the_servers_models_without_running_a_workflow()
+    {
+        var settings = new Settings { ComfyServerUrl = "http://localhost:8188" };
+        // Keep the optional remote CLI discovery out of this in-memory server test.
+        var connection = new Connection { MissingHelper = true };
+        var service = new AiTaskService(() => settings.ComfyServerUrl, Engines, _ => connection);
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            var setup = new AiSetupWizard(settings, service, null);
+            var wizard = setup.CreateWindow(owner);
+            var result = wizard.Ask(owner);
+            Dispatcher.UIThread.RunJobs();
+            void Click(string name)
+            {
+                wizard.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name)
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            }
+            Click("Start_comfy");
+            Click("Next");
+            await setup.PendingStep.WaitAsync(TimeSpan.FromSeconds(5));
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            var toggles = wizard.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
+            Assert.True(toggles.Any(t => t.Name == "Select_" + QwenImageWorkflow.EngineId && t.IsChecked == true),
+                string.Join(" / ", wizard.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text)));
+            Assert.DoesNotContain(toggles, t => t.Name == "Select_" + IdeogramWorkflow.EngineId);
+            Assert.Empty(settings.AiTaskEngineIds);
+            Click("Next");
+            if (!wizard.GetVisualDescendants().OfType<ToggleSwitch>().Any(t => t.Name == "Light")) Click("Next");
+            Click("Next");
+            Click("Finish");
+            Assert.True(await result.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.Equal(QwenImageWorkflow.EngineId, settings.AiEngineId);
+            Assert.Equal(ComfyConnectionState.Connected, service.ConnectionState);
+            Assert.Empty(connection.Graphs);
+        }
+        finally { owner.Close(); }
     }
 
     private sealed class Connection : IComfyConnection

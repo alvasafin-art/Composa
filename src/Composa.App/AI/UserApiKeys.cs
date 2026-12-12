@@ -11,6 +11,21 @@ internal static class UserApiKeys
     internal static string Target(string provider, Uri endpoint) =>
         "Composa/" + provider + "/" + endpoint.AbsoluteUri.TrimEnd('/');
 
+    internal static void Apply(IReadOnlyDictionary<string, string?> changes)
+    {
+        var previous = new Dictionary<string, string?>();
+        try
+        {
+            foreach (var (target, value) in changes)
+            {
+                var old = UserApiKeys.Read(target);
+                UserApiKeys.Write(target, value);
+                previous[target] = old;
+            }
+        }
+        catch { foreach (var (target, value) in previous) UserApiKeys.Write(target, value); throw; }
+    }
+
     private const int NotFound = 1168;
     private const uint Generic = 1, LocalMachine = 2;
 

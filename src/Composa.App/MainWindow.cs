@@ -62,8 +62,6 @@ public sealed partial class MainWindow : Window
     private readonly Panel welcome;
     private readonly UpdateNotice updateNotice = new();
     private Action? refreshOptions;
-    private bool channelInspectorDragging;
-    private IPointer? channelInspectorPointer;
     private readonly Settings settings = Settings.Load();
     private readonly Recovery? recovery = Settings.Persist ? new Recovery() : null;
     // The status bar shows a problem in orange, or a note in the hint's color, in place of the tool hint until the next command.
@@ -226,6 +224,7 @@ public sealed partial class MainWindow : Window
         // Opening text from the canvas with another tool switches to the Type tool, so the toolbar has to follow.
         canvas.TextEditingChanged += () => { if (session != null) ShowTool(session.Tool); RebuildOptions(); UpdateStatus(); };
         canvas.ContextRequested += CanvasContextRequested;
+        layers.LayerPicked += canvas.EnterSelectedLayerGroup;
         layers.EditTextRequested += BeginTextEdit;
         layers.AutoLayoutRequested += () => _ = PrepareAutoLayout();
         layers.EditShapeRequested += layer =>
@@ -427,7 +426,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Every open document, in tab order.</summary>
     public IReadOnlyList<EditorSession> Sessions => sessions;
     /// <summary>Whether a drag on the canvas is mutating a bitmap in place, when nothing else may touch the document.</summary>
-    internal bool IsDragging => canvas.IsDragging || channelInspectorDragging;
+    internal bool IsDragging => canvas.IsDragging;
     /// <summary>The remembered preferences; tests read them back without anything reaching disk.</summary>
     public Settings Settings => settings;
     public CanvasView Canvas => canvas;
@@ -1403,7 +1402,7 @@ public sealed partial class MainWindow : Window
         warningText.Text = Locale.Message(warning ?? "");
         canvasWarning.IsVisible = !string.IsNullOrEmpty(warningText.Text);
         hintText.Text = Locale.Message((saving.Count > 0
-            ? "Saving " + string.Join(", ", saving.Values.Select(w => Path.GetFileName(w.Path))) + "…" : note) ?? "");
+            ? "Saving " + string.Join(", ", saving.Values.Select(w => Path.GetFileName(w.Path))) + "…" : Dialogs.SettingsTransfer.IsBusy ? Dialogs.SettingsTransfer.Status : note) ?? "");
         commandNotice.IsVisible = !canvasWarning.IsVisible && !string.IsNullOrEmpty(hintText.Text);
         UpdateZoomStatus();
     }

@@ -29,6 +29,9 @@ public sealed class Settings
     public bool AcceptedMarigoldTerms { get; set; }
     public string? PanoramaPythonPath { get; set; }
     public string? PanoramaComfyRoot { get; set; }
+    public string? AiStorageDirectory { get; set; }
+    public Dictionary<string, string> ComfyLocalInstallations { get; set; } = [];
+    public Dictionary<string, string> ComfyLocalLibraries { get; set; } = [];
     public bool RememberAiPrompts { get; set; } = true;
     public double WindowWidth { get; set; } = 1280;
     public double WindowHeight { get; set; } = 820;
@@ -88,6 +91,7 @@ public sealed class Settings
     public bool AiFloatingCollapsed { get; set; }
     public int AiDefaultsRevision { get; set; } = 1;
     /// <summary>Server-side loader identifiers per normalized endpoint; never filesystem paths on the client.</summary>
+    public HashSet<string> HiddenImageModels { get; set; } = [];
     public Dictionary<string, Dictionary<string, string>> ComfyModelSelections { get; set; } = [];
 
     public IReadOnlyDictionary<string, string> ComfyModelsFor(string serverUrl)
@@ -162,6 +166,8 @@ public sealed class Settings
     public string ImageGenerationCodexPath { get; set; } = "";
     public string ImageGenerationApiUrl { get; set; } = "";
     public string ImageGenerationApiModel { get; set; } = "";
+    public AI.ImageApiProvider ImageApiProvider { get; set; }
+    public AI.ImageModelFamily ImageModelFamily { get; set; }
     public string ImageApiDisplayName { get; set; } = "";
     public string ImageCodexDisplayName { get; set; } = "";
     public string ImageCodexLanguageModel { get; set; } = "";
@@ -200,7 +206,13 @@ public sealed class Settings
     {
         if (AiTaskEngineIds.TryGetValue((task == Composa.AI.AiTaskKind.SelectSubject ? Composa.AI.AiTaskKind.ObjectSelection : task).ToString(), out var id))
             return string.IsNullOrEmpty(id) ? null : id;
-        return task == Composa.AI.AiTaskKind.GenerateImage ? "chatgpt-image-2.5" : "flux2-klein-intel-xpu";
+        return task switch
+        {
+            Composa.AI.AiTaskKind.GenerateImage => "chatgpt-image-2.5",
+            Composa.AI.AiTaskKind.Upscale => "composa-upscale",
+            Composa.AI.AiTaskKind.ObjectSelection or Composa.AI.AiTaskKind.SelectSubject => "composa-selection",
+            _ => "flux2-klein-intel-xpu"
+        };
     }
     private const string DefaultUpscalerModel = "4x-UltraSharpV2.safetensors";
     public string AiUpscalerModel { get; set; } = DefaultUpscalerModel;
@@ -333,6 +345,7 @@ public sealed class Settings
         value.RecentCanvasPresets ??= [];
         value.UserCanvasPresets ??= [];
         value.DisabledScriptPlugins ??= [];
+        value.HiddenImageModels ??= [];
         if (!Enum.IsDefined(value.Theme)) value.Theme = EditorTheme.Classic;
 
         // Preserve explicit native SeedVR2 choices when adopting the official template defaults.
@@ -374,6 +387,23 @@ public sealed class Settings
                 if (!value.AiTaskEngineIds.TryGetValue(task.ToString(), out var id) || id is "" or "chatgpt-image-2.5" or "flux2-klein-intel-xpu")
                     value.AiTaskEngineIds[task.ToString()] = task == Composa.AI.AiTaskKind.GenerateImage ? "chatgpt-image-2.5" : "flux2-klein-intel-xpu";
             value.AiDefaultsRevision = 1;
+        }
+        // Older releases stored the independent utility graphs in the FLUX 2 pack.
+        foreach (var (loader, engine, task) in new[]
+        {
+            ("UpscaleModelLoader", "composa-upscale", "Upscale"),
+            ("LoadBackgroundRemovalModel", "composa-selection", "ObjectSelection")
+        })
+        {
+            if (value.AiTaskEngineIds.GetValueOrDefault(task) == "flux2-klein-intel-xpu")
+                value.AiTaskEngineIds[task] = engine;
+            var prefix = $"[\"flux2-klein-intel-xpu\",\"{loader}\",";
+            foreach (var files in value.ComfyModelSelections.Values)
+            foreach (var key in files.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            {
+                files.TryAdd($"[\"{engine}\",\"{loader}\"," + key[prefix.Length..], files[key]);
+                files.Remove(key);
+            }
         }
         return value;
     }
@@ -485,6 +515,9 @@ public sealed record AiOperationSettings
     public bool IdeogramMagicPrompt { get; init; }
     public List<AiLoraSetting> Loras { get; init; } = [];
     public string ApiQuality { get; init; } = "low";
+    public string NanoBananaBackground { get; init; } = "";
+    public bool GeminiWebSearch { get; init; }
+    public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
     public string NanoBananaMaskMode { get; init; } = "contextCrop";
     public int UpscaleFactor { get; init; } = 2;

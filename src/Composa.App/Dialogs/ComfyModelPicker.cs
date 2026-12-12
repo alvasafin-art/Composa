@@ -11,9 +11,17 @@ public sealed class ComfyModelPicker : StackPanel
     private readonly Settings settings;
     private readonly AiTaskService service;
     private readonly Func<string> serverUrl;
+#if DEBUG
+    internal bool PreviewFiles { get; set; }
+    internal string? PreviewUtility { get; set; }
+    private readonly Dictionary<(string Address, string File), Dictionary<string, string>> previewChoices = new();
+#endif
     private readonly Dictionary<string, Dictionary<string, string>> drafts = new(StringComparer.Ordinal);
     private readonly HashSet<string> changed = new(StringComparer.Ordinal);
     public event Action? ChoicesChanged;
+    internal Func<string, string>? InstallLabel { get; set; }
+    internal Func<string, WorkflowModelSlot, string, Task>? Install { get; set; }
+    internal bool InstallationBusy { get; set; }
     private AiTaskKind? tool;
     private sealed record Option(string? Name, string Label) { public override string ToString() => Label; }
 
@@ -66,6 +74,13 @@ public sealed class ComfyModelPicker : StackPanel
         try { address = ComfyServerAddress.Parse(serverUrl()).ToString(); }
         catch (FormatException) { Children.Add(Note("Enter a complete ComfyUI server URL, then refresh models.")); return; }
         var choices = (Dictionary<string, string>)Choices(address);
+#if DEBUG
+        if (PreviewFiles && PreviewUtility is { } file)
+        {
+            var key = (address, file);
+            if (!previewChoices.TryGetValue(key, out choices)) previewChoices[key] = choices = new();
+        }
+#endif
         var connected = service.ConnectedServerUrl == address && service.ConnectionState == ComfyConnectionState.Connected;
         var fields = new List<Control>
         {
@@ -92,8 +107,6 @@ public sealed class ComfyModelPicker : StackPanel
         {
             var slot = group.First();
             var available = connected ? service.ServerCapabilities?.ModelChoices.GetValueOrDefault(slot.LoaderKey) : null;
-            if (available != null) available = new HashSet<string>(UpscaleModels.Available(slot, available)
-                .Where(name => !WorkflowModels.IsKnownIncompatible(slot, name)), StringComparer.Ordinal);
             var workflowValue = available == null ? null : WorkflowModels.ResolveSlot(slot, slot.Default, available);
             var saved = group.Select(item => choices.GetValueOrDefault(item.Key)).FirstOrDefault(value => value != null);
             var options = new List<Option> { new(null, workflowValue ?? slot.Default) };
@@ -102,23 +115,51 @@ public sealed class ComfyModelPicker : StackPanel
                 options.Add(new(saved, Locale.T(available != null && WorkflowModels.Resolve(saved, available) != null ? "Saved" : "Unavailable") + " · " + saved));
             var backendAvailable = !slot.EngineId.StartsWith("seedvr2", StringComparison.Ordinal)
                 || service.Engines.Find(slot.EngineId)!.RequiredNodeTypes.All(type => service.ServerCapabilities?.NodeTypes.Contains(type) == true);
+#if DEBUG
+            if (PreviewFiles)
+            {
+                // Use the workflow slot and a second simulated location for offline review.
+                var example = slot.EngineId == "seedvr2-native" ? slot.Default : PreviewUtility ?? slot.Default;
+                options = [new(null, example), new("custom/" + Path.GetFileName(example), "custom/" + Path.GetFileName(example))];
+                if (saved != null && options.All(item => item.Name != saved)) options.Add(new(saved, saved));
+            }
+#endif
             var combo = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-                ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 && backendAvailable };
+                ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 };
             StudioSettingsLayout.SetupInput(combo);
+#if DEBUG
+            if (PreviewFiles)
+            {
+                combo.Name = "File_" + slot.Kind + "_" + slot.NodeId;
+                combo.IsEnabled = true;
+            }
+#endif
             combo.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) =>
                 FileLabel(option?.Name == null && option != null ? option.Label + " · " + Locale.T("Automatic") : option?.Label));
             combo.SelectionBoxItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) => FileLabel(option?.Label));
             Locale.Tip(combo, string.Format(Locale.T("{0}.{1} · node {2}"), slot.NodeType, slot.Input, slot.NodeId));
             var hint = Note("");
+            var install = Ui.TextButton(InstallLabel?.Invoke(address) ?? "Install model", () => { });
+            install.Click += async (_, _) =>
+            {
+                if (Install == null || InstallationBusy) return;
+                await Install(address, slot, (combo.SelectedItem as Option)?.Name ?? slot.Default);
+            };
             void Hint()
             {
-                var selected = (combo.SelectedItem as Option)?.Name ?? slot.Default;
+                var selected = (combo.SelectedItem as Option)?.Name ?? workflowValue ?? slot.Default;
                 var resolved = available == null ? null : WorkflowModels.ResolveSlot(slot, selected, available);
+#if DEBUG
+                if (PreviewFiles) { hint.IsVisible = false; return; }
+#endif
                 hint.Text = Locale.Message(!connected ? "Not connected to this server." : !backendAvailable ? "This SeedVR2 backend is not installed on the server." : available == null
                     ? (service.ServerCapabilities!.NodeTypes.Contains(slot.NodeType) ? "This loader does not report a model list." : "Missing node: " + slot.NodeType)
                     : resolved == null ? $"Unavailable file: {selected} ({slot.LoaderKey})"
                     : "Server model: " + resolved);
                 hint.IsVisible = connected && resolved == null;
+                install.IsVisible = Install != null && connected && backendAvailable && available != null && resolved == null &&
+                    selected.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
+                install.IsEnabled = !InstallationBusy;
                 Locale.Tip(combo, hint.Text);
                 hint.Foreground = connected && resolved == null ? Brushes.Orange : Palette.Secondary;
             }
@@ -135,7 +176,7 @@ public sealed class ComfyModelPicker : StackPanel
             var label = slot.Kind == EngineAssetKind.DiffusionModel ? "Main model" : slot.Label;
             fields.Add(Ui.Column(4, StudioSettingsLayout.SetupField(label +
                 (slots.Count(other => other.Kind == slot.Kind && (other.LoaderKey != slot.LoaderKey || other.Default != slot.Default)) > 0
-                    ? " · " + slot.NodeId : ""), combo), hint));
+                    ? " · " + slot.NodeId : ""), combo), hint, install));
         }
         foreach (var row in fields.Chunk(2)) Children.Add(StudioSettingsLayout.SetupColumns(row));
     }

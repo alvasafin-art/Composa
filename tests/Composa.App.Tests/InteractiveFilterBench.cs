@@ -215,7 +215,7 @@ public class InteractiveFilterBench
                         var offsets = new List<double>();
                         var input = new List<double>();
                         var last = Snapshot();
-                        var start = slider.TranslatePoint(new Point(118, slider.Bounds.Height / 2), window)!.Value;
+                        var start = slider.TranslatePoint(slider.TrackBounds.Center, window)!.Value;
                         window.MouseDown(start, MouseButton.Left);
                         var watch = Stopwatch.StartNew();
                         var pointer = start;

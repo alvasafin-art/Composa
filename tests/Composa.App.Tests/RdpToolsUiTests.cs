@@ -126,7 +126,9 @@ public class RdpToolsUiTests
             ["UpscaleModelLoader.model_name"] = ["4x-UltraSharp.pth"] } };
         var service = new AiTaskService(() => settings.ComfyServerUrl, engineRoot, _ => new PartnerImageTests.Connection { Server = capabilities });
         await service.TestConnectionAsync(TestContext.Current.CancellationToken);
-        var choices = UpscaleModels.Choices(service); Assert.Single(choices); Assert.Contains("seedvr2", choices[0].Model); Assert.DoesNotContain(choices, choice => choice.Model.Contains("flux"));
+        service.ModelSelections = settings.ComfyModelsFor;
+        Assert.Empty(UpscaleModels.Choices(service));
+        const string selectedWeight = "shared/seedvr2_3b_fp16.safetensors";
         var owner = new Window { Width = 1250, Height = 900 }; owner.Show();
         try
         {
@@ -136,13 +138,15 @@ public class RdpToolsUiTests
             Dispatcher.UIThread.RunJobs();
             var picker = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), field =>
                 Avalonia.Automation.AutomationProperties.GetName(field) == Locale.T("Main model"));
-            Assert.DoesNotContain(picker.Items, item => item?.ToString()?.Contains("flux", StringComparison.OrdinalIgnoreCase) == true);
-            picker.SelectedItem = Assert.Single(picker.Items, item => item?.ToString() == choices[0].Model);
+            Assert.Contains(picker.Items, item => item?.ToString() == "flux-2-klein-9b.safetensors");
+            picker.SelectedItem = Assert.Single(picker.Items, item => item?.ToString() == selectedWeight);
             Assert.True(Screenshots.Save(dialog, "studio-settings-model-files-upscale"));
             dialog.Close(true);
             Assert.True(await pending);
             Assert.False(settings.AiTaskEngineIds.ContainsKey(nameof(AiTaskKind.Upscale)));
-            Assert.Equal(choices[0].Model, settings.ComfyModelsFor(settings.ComfyServerUrl)[choices[0].Slot.Key]);
+            var chosen = Assert.Single(UpscaleModels.Choices(service));
+            Assert.Equal(selectedWeight, chosen.Model);
+            Assert.Equal(selectedWeight, settings.ComfyModelsFor(settings.ComfyServerUrl)[chosen.Slot.Key]);
         }
         finally { owner.Close(); }
     }

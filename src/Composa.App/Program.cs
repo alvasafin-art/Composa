@@ -9,8 +9,17 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        AiStorage.Initialize(Settings.Load());
         if (args is ["--siax-worker", "gpu" or "cpu"]) return SiaxWorker.Serve(args[1] == "gpu");
         if (args is ["--batch-cards", ..]) return Automation.CardBatch.RunCommand(args[1..]);
+#if DEBUG
+        if (args is ["--ai-setup-preview"])
+        {
+            Settings.Persist = false;
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            return 0;
+        }
+#endif
         if (args is not ["--mcp", ..] and not ["--exchange", ..] &&
             !args.Any(arg => arg.StartsWith("--veloapp-", StringComparison.Ordinal)))
             BuiltInModels.Initialize();
