@@ -8,10 +8,10 @@ namespace Composa.App.Dialogs;
 /// <summary>Installation owns its cancellation independently of the settings window.</summary>
 internal static class SettingsTransfer
 {
-    private static CancellationTokenSource? running;
-    private static TransferProgress progress;
     internal static string Status => Locale.Message(progress.Stage ?? "") +
         (progress.Total is > 0 ? $"  ·  {Math.Clamp(progress.Bytes * 100 / progress.Total.Value, 0, 100)} %" : "");
+    private static CancellationTokenSource? running;
+    private static TransferProgress progress;
     internal static bool IsBusy => running != null;
     internal static event Action? Changed;
 

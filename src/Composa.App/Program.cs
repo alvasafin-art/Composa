@@ -9,6 +9,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--siax-worker", "gpu" or "cpu"]) return SiaxWorker.Serve(args[1] == "gpu");
+        if (args is ["--batch-cards", ..]) return Automation.CardBatch.RunCommand(args[1..]);
 #if DEBUG
         if (args is ["--ai-setup-preview"])
         {
@@ -17,8 +19,6 @@ internal static class Program
             return 0;
         }
 #endif
-        if (args is ["--siax-worker", "gpu" or "cpu"]) return SiaxWorker.Serve(args[1] == "gpu");
-        if (args is ["--batch-cards", ..]) return Automation.CardBatch.RunCommand(args[1..]);
         if (args is not ["--mcp", ..] and not ["--exchange", ..] &&
             !args.Any(arg => arg.StartsWith("--veloapp-", StringComparison.Ordinal)))
             BuiltInModels.Initialize();

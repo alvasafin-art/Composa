@@ -11,14 +11,14 @@ public sealed class ComfyModelPicker : StackPanel
     private readonly Settings settings;
     private readonly AiTaskService service;
     private readonly Func<string> serverUrl;
-    private readonly Dictionary<string, Dictionary<string, string>> drafts = new(StringComparer.Ordinal);
-    private readonly HashSet<string> changed = new(StringComparer.Ordinal);
-    public event Action? ChoicesChanged;
 #if DEBUG
     internal bool PreviewFiles { get; set; }
     internal string? PreviewUtility { get; set; }
     private readonly Dictionary<(string Address, string File), Dictionary<string, string>> previewChoices = new();
 #endif
+    private readonly Dictionary<string, Dictionary<string, string>> drafts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> changed = new(StringComparer.Ordinal);
+    public event Action? ChoicesChanged;
     private AiTaskKind? tool;
     private sealed record Option(string? Name, string Label) { public override string ToString() => Label; }
 
@@ -140,11 +140,11 @@ public sealed class ComfyModelPicker : StackPanel
             var hint = Note("");
             void Hint()
             {
+                var selected = (combo.SelectedItem as Option)?.Name ?? slot.Default;
+                var resolved = available == null ? null : WorkflowModels.ResolveSlot(slot, selected, available);
 #if DEBUG
                 if (PreviewFiles) { hint.IsVisible = false; return; }
 #endif
-                var selected = (combo.SelectedItem as Option)?.Name ?? slot.Default;
-                var resolved = available == null ? null : WorkflowModels.ResolveSlot(slot, selected, available);
                 hint.Text = Locale.Message(!connected ? "Not connected to this server." : !backendAvailable ? "This SeedVR2 backend is not installed on the server." : available == null
                     ? (service.ServerCapabilities!.NodeTypes.Contains(slot.NodeType) ? "This loader does not report a model list." : "Missing node: " + slot.NodeType)
                     : resolved == null ? $"Unavailable file: {selected} ({slot.LoaderKey})"
