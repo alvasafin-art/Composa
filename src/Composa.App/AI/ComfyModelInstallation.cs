@@ -20,8 +20,31 @@ internal static class ComfyModelInstallation
     private static readonly HttpClient Downloads = new() { Timeout = Timeout.InfiniteTimeSpan };
     private const string ZImageSource = "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/7506e836db5ae7c461e66f153c8aa6aa0058a2c2/split_files/";
 
-    private static ComfyModelDownload? KnownDownload(WorkflowModelSlot slot, string file)
+    internal static ComfyModelDownload? KnownDownload(WorkflowModelSlot slot, string file)
     {
+        const string krea = "Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/";
+        const string ideogram = "ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/";
+        if (slot.EngineId is "ideogram-4.6-dev" or "krea-2-turbo")
+        {
+            var (repo, sha) = (slot.EngineId, slot.Kind, file) switch
+            {
+                ("ideogram-4.6-dev", EngineAssetKind.DiffusionModel, "ideogram_4.6_int8_convrot.safetensors") =>
+                    (ideogram, "065b12b2ccd96cf7a79a89d8bb8bd932e7fd756b24ed249c980d1a712042d5af"),
+                ("ideogram-4.6-dev", EngineAssetKind.TextEncoder, "qwen3vl_8b_int8_convrot.safetensors") =>
+                    ("Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/", "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f"),
+                ("ideogram-4.6-dev", EngineAssetKind.Vae, "flux2-vae.safetensors") =>
+                    ("Comfy-Org/Flux-2-Klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/", "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"),
+                ("krea-2-turbo", EngineAssetKind.DiffusionModel, "krea2_turbo_int8_convrot.safetensors") =>
+                    (krea, "8e4eeda70dd5037ab1ba2bef6b417f9f901e26093117cf397f741fc1fdaaf3f1"),
+                ("krea-2-turbo", EngineAssetKind.TextEncoder, "qwen3vl_4b_fp8_scaled.safetensors") =>
+                    (krea, "54bd5144df0bbc25dd6ccadfcb826b521445a1b06ae5a42570bdd2974ca87094"),
+                ("krea-2-turbo", EngineAssetKind.Vae, "qwen_image_vae.safetensors") =>
+                    (krea, "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"),
+                _ => (null, null)
+            };
+            return repo == null ? null : new(file, Category(slot.Kind), slot.EngineId, "default", file,
+                new Uri("https://huggingface.co/" + repo + Category(slot.Kind) + "/" + file), sha);
+        }
         if (slot.EngineId != "z-image-turbo") return null;
         var (type, hash) = (slot.Kind, file) switch
         {
@@ -93,7 +116,7 @@ internal static class ComfyModelInstallation
     }
 
     internal static async Task InstallLocalAsync(LocalComfyInstallation installation, WorkflowModelSlot slot,
-        ComfyModelDownload model, IProgress<TransferProgress>? progress, CancellationToken token)
+        ComfyModelDownload model, IProgress<TransferProgress>? progress, CancellationToken token, string? readToken = null)
     {
         var folder = await installation.ModelFolderAsync(Category(slot.Kind), token).ConfigureAwait(false);
         var path = Path.Combine(folder, model.Identifier.Replace('/', Path.DirectorySeparatorChar));
@@ -103,7 +126,11 @@ internal static class ComfyModelInstallation
         var stage = path + "." + Guid.NewGuid().ToString("N") + ".part";
         try
         {
-            using var response = await Downloads.GetAsync(model.Source, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, model.Source);
+            if (!string.IsNullOrWhiteSpace(readToken) && model.Source.Scheme == "https" && model.Source.IsDefaultPort
+                && model.Source.IdnHost == "huggingface.co" && model.Source.AbsolutePath.StartsWith("/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/", StringComparison.Ordinal))
+                request.Headers.Authorization = new("Bearer", readToken.Trim());
+            using var response = await Downloads.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var length = response.Content.Headers.ContentLength;
             if (length is { } size && new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace < size)
@@ -119,6 +146,28 @@ internal static class ComfyModelInstallation
             File.Move(stage, path);
         }
         finally { File.Delete(stage); }
+    }
+
+    // Only a pinned primary weight in our own portable tree is eligible. Keep shared encoders and VAEs.
+    internal static string? ManagedWeight(LocalComfyInstallation install, WorkflowModelSlot slot)
+    {
+        if (slot.Kind != EngineAssetKind.DiffusionModel || KnownDownload(slot, slot.Default)?.Sha256 == null ||
+            install != ManagedComfy.Installation || install.ExtraConfig != null) return null;
+        var root = Path.GetFullPath(ManagedComfy.Folder);
+        var path = Path.GetFullPath(Path.Combine(install.Models, Category(slot.Kind), slot.Default));
+        if (!File.Exists(path) || !path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return null;
+        for (string? part = path; part != null && part.Length >= root.Length; part = Path.GetDirectoryName(part))
+            if (File.GetAttributes(part).HasFlag(FileAttributes.ReparsePoint)) return null;
+        return path;
+    }
+
+    internal static async Task RemoveManagedWeight(LocalComfyInstallation install, WorkflowModelSlot slot, CancellationToken token)
+    {
+        var path = ManagedWeight(install, slot) ?? throw new IOException("The managed model path changed.");
+        await VerifyModel(path, KnownDownload(slot, slot.Default)!.Sha256, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (path != ManagedWeight(install, slot)) throw new IOException("The managed model path changed.");
+        File.Delete(path);
     }
 
     private static async Task VerifyModel(string path, string? sha256, CancellationToken token)

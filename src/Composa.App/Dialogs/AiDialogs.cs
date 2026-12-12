@@ -161,6 +161,7 @@ public static partial class AiDialogs
             value => value == AiVariantMode.Batch ? "Batch · grouped" : "List · one variant at a time", value => execution = value, 280);
         executionPicker.Name = "AiExecutionMode";
         executionPicker.HorizontalAlignment = HorizontalAlignment.Left;
+        var hiddenModels = new HashSet<string>(settings.HiddenImageModels);
         var taskDrafts = new Dictionary<string, string>(settings.AiTaskEngineIds);
         var cameraRepairModelKey = settings.SceneCameraRepairModelKey;
         var url = new TextBox { Text = settings.ComfyServerUrl };
@@ -610,6 +611,7 @@ public static partial class AiDialogs
             if (preview) return Locale.Language == "ru" ? "Предпросмотр" : "Preview";
             var address = ComfyServerAddress.Parse(url.Text ?? "").ToString();
             var probe = service.SettingsPreview(() => address);
+            if (address == ComfyServerAddress.Cloud) probe.SessionApiKey = DraftCredential(ComfyServerAddress.Parse(address));
             probe.ConnectionTimeoutSeconds = (int)(timeout.Value ?? 5);
             try { await probe.TestConnectionAsync(token); }
             catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested)
@@ -730,7 +732,20 @@ public static partial class AiDialogs
             try { return service.Engines.ModelFor(pack, task, models.Choices(url.Text ?? "")).Name; }
             catch (FormatException) { return pack.ModelName ?? pack.DisplayName; }
         }
-        var connection = Ui.Column(8,
+        var localServer = url.Text == ComfyServerAddress.Cloud ? ManagedComfy.Endpoint : url.Text;
+        var cloudMode = Ui.Switch(Locale.Language == "ru" ? "Comfy Cloud · платная подписка" : "Comfy Cloud · paid subscription",
+            url.Text == ComfyServerAddress.Cloud, enabled =>
+            {
+                sessionKey.Text = "";
+                clearKey = false;
+                if (enabled) localServer = url.Text;
+                url.Text = enabled ? ComfyServerAddress.Cloud : localServer;
+                url.IsReadOnly = enabled;
+                if (enabled) showComfyKey?.Invoke();
+            });
+        url.IsReadOnly = url.Text == ComfyServerAddress.Cloud;
+        sessionKey.TextChanged += (_, _) => comfyCheck.Reset();
+        var connection = Ui.Column(8, cloudMode,
             Columns("*,146", SetupField("ComfyUI Server URL", SetupInput(url)), SetupField("Connection timeout", SetupInput(timeout))),
             comfyCheck.View, status, localComfy.View, ManagedComfyControls(url, localComfy, lifetime.Token));
         var auth = Ui.Column(8, Columns("*,*", SetupField("Saved API key", SetupInput(sessionKey)),
@@ -1354,7 +1369,7 @@ public static partial class AiDialogs
         }
         ImageModelChoice[] OperationChoices(AiTaskKind task, ImageModelChoice? current, bool onlyCurrent = false) =>
             ImageOperationModels.Choices(service, task, EngineForOperation(task), CurrentFiles(), workflowDraft, settings,
-                ServerMatchesDraft(), HasCredits(), imageConnection.ModelOptions(task), current, onlyCurrent);
+                ServerMatchesDraft(), HasCredits(), imageConnection.ModelOptions(task), current, onlyCurrent, hiddenModels);
         Border OperationConnection(ImageModelChoice? choice)
         {
             if (choice == null) return ConnectionLight("Choose a model", null);
@@ -1496,14 +1511,17 @@ public static partial class AiDialogs
 #endif
             if (!preview && !firstRun)
             {
+                bool isCloud = ComfyAddress()?.IsCloud == true;
+                if (isCloud && library == "ComfyUI") library = "Cloud";
+                if (!isCloud && library == "Cloud") library = "ComfyUI";
                 if (library is "CLI" or "API" && !profiles.Any(p => LibraryFor(p) == library)) library = "ComfyUI";
                 modelTabs.Child = AiSetupWizard.Tabs(library, key =>
                 {
                     library = key;
                     selectedFileProfile = null;
                     RenderModels();
-                }, ("Composa", "Composa", true), ("ComfyUI", "ComfyUI", true),
-                    ("Cloud", "Comfy Cloud", false), ("API", "API", profiles.Any(p => LibraryFor(p) == "API")),
+                }, ("Composa", "Composa", true), ("ComfyUI", "ComfyUI", !isCloud),
+                    ("Cloud", "Comfy Cloud", isCloud), ("API", "API", profiles.Any(p => LibraryFor(p) == "API")),
                     ("CLI", "Codex CLI", profiles.Any(p => LibraryFor(p) == "CLI")));
                 externalLibrary.IsVisible = manageConnection.IsVisible = library != "Composa";
                 builtInLibrary.IsVisible = library == "Composa";
@@ -1513,8 +1531,8 @@ public static partial class AiDialogs
                     builtInLibrary.Child = localModels;
                     return;
                 }
-                profiles = profiles.Where(p => LibraryFor(p) == library).ToArray();
-                categories.IsVisible = library == "ComfyUI";
+                profiles = profiles.Where(p => LibraryFor(p) == (library == "Cloud" ? "ComfyUI" : library)).ToArray();
+                categories.IsVisible = library is "ComfyUI" or "Cloud";
                 if (categories.IsVisible)
                 {
                     if (selectedFileProfile != null) category = Category(selectedFileProfile);
@@ -1626,6 +1644,47 @@ public static partial class AiDialogs
                 imageConnection.RouteFor(task) == ImageGenerationRoute.ComfyWorkflow && EngineForOperation(task)?.Id == selected.Engine.Id &&
                 OperationDefault(task)?.AssignedWorkflow != true).ToHashSet();
             if (compatible.Length == 0) return;
+            if (!preview)
+            {
+                var endpoint = ComfyAddress()?.ToString() ?? "";
+                var modelId = selected.DeliveryKey ?? selected.File?.SelectionKey ??
+                    service.Engines.ModelFor(selected.Engine, selected.Tool ?? AiTaskKind.GenerateImage, files).SelectionKey;
+                var visibility = ImageOperationModels.VisibilityKey(selected.DeliveryKey == null ? endpoint : "", modelId);
+                var visible = Ui.Switch(Locale.Language == "ru" ? "Показывать в списках моделей" : "Show in model lists",
+                    !hiddenModels.Contains(visibility), enabled =>
+                    {
+                        if (enabled) hiddenModels.Remove(visibility); else hiddenModels.Add(visibility);
+                        QueueRefresh();
+                    });
+                visible.Name = "ShowImageModel";
+                modelUsage.Children.Add(visible);
+                if (endpoint == ManagedComfy.Endpoint && selected.DeliveryKey == null && !selected.Engine.PaidApi &&
+                    selected.Tool == null && ManagedComfy.Installation is { } managed &&
+                    service.Engines.ModelSlots(selected.Engine).FirstOrDefault(s => s.Kind == EngineAssetKind.DiffusionModel) is { } primary &&
+                    files.GetValueOrDefault(primary.Key, primary.Default) == primary.Default &&
+                    ComfyModelInstallation.ManagedWeight(managed, primary) is { } weight)
+                {
+                    var remove = Ui.TextButton(Locale.Language == "ru" ? "Удалить модель с диска…" : "Delete model from disk…", () => { });
+                    remove.Name = "DeleteManagedWeight";
+                    remove.Click += async (_, _) =>
+                    {
+                        if (settingsDialog == null || SettingsTransfer.IsBusy || lifetime.IsCancellationRequested) return;
+                        var ru = Locale.Language == "ru";
+                        if (!await Prompts.Confirm(settingsDialog, ru ? "Удалить модель?" : "Delete model?",
+                            (ru ? "Файл будет удалён сразу. Общие компоненты сохранятся.\n" : "Delete this file now and keep shared components.\n") +
+                            weight, ru ? "Удалить" : "Delete") || lifetime.IsCancellationRequested) return;
+                        if (await SettingsTransfer.Run("Checking model…", (_, token) =>
+                            ComfyModelInstallation.RemoveManagedWeight(managed, primary, token)) && !lifetime.IsCancellationRequested)
+                        {
+                            hiddenModels.Add(visibility);
+                            settings.HiddenImageModels.Add(visibility);
+                            settings.Save();
+                            QueueRefresh();
+                        }
+                    };
+                    modelUsage.Children.Add(remove);
+                }
+            }
             modelUsage.Children.Add(Heading("Compatible operations", 13));
             var operationGrid = new Avalonia.Controls.Primitives.UniformGrid { Columns = 3, RowSpacing = 10, ColumnSpacing = 12 };
             operationGrid.Children.AddRange(compatible.Select(task =>
@@ -1900,6 +1959,7 @@ public static partial class AiDialogs
             app?.ApplyIconStyle(chosenIconStyle);
         }
         settings.ComfyServerUrl = ComfyServerAddress.Parse(url.Text ?? "").ToString();
+        settings.HiddenImageModels = hiddenModels;
         settings.ComfyConnectionTimeoutSeconds = (int)(timeout.Value ?? 5);
         service.ConnectionTimeoutSeconds = settings.ComfyConnectionTimeoutSeconds;
         service.SelectedEngine = service.Engines.Find(defaultEngineId);
@@ -1993,13 +2053,14 @@ public static partial class AiDialogs
         var dimensions = Ui.Label("", Palette.Secondary);
         void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas"));
         var scale = Ui.Combo(new[] { 2, 4 }, factor, value => "×" + value, value => { factor = value; Refresh(); }, 100);
+        var resolutionForm = CanvasDialogs.Form(("Resolution", resolution));
+        var scaleForm = CanvasDialogs.Form(("Scale", scale));
         var output = new Border();
         void RefreshOutput()
         {
             var gemini = IsGemini();
             dimensions.IsVisible = !gemini;
-            output.Child = null;
-            output.Child = CanvasDialogs.Form(gemini ? ("Resolution", (Control)resolution) : ("Scale", (Control)scale));
+            output.Child = gemini ? resolutionForm : scaleForm;
             Refresh();
         }
         RefreshOutput();

@@ -43,7 +43,7 @@ public sealed class EditorWelcomeTests
             Assert.True(Screenshots.Save(connections, "studio-settings-03-first-run-ru"));
             Assert.DoesNotContain(connections.GetVisualDescendants().OfType<Button>(), b => b.Name == "Quick");
             Press(connections, "Start_comfy");
-            Assert.DoesNotContain(connections.GetVisualDescendants().OfType<Button>(), b => b.Name == "Tab_install");
+            Assert.Equal(AiSetupWizard.CanInstall, connections.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "Tab_install"));
             Press(connections, "Back");
             Press(connections, "Skip");
             Assert.Contains(connections.GetVisualDescendants().OfType<Button>(), b => b.Name == "Finish");

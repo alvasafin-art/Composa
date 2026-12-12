@@ -68,6 +68,70 @@
           "input": "seed"
         }
       }
+    },
+    {
+      "task": "RemoveObject",
+      "workflow": "image",
+      "outputMode": "newLayerWithMask",
+      "outputIsComposited": true,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "GenerativeExpand",
+      "workflow": "image",
+      "outputMode": "newLayer",
+      "outputIsComposited": false,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "ChangeBackground",
+      "workflow": "image",
+      "outputMode": "layerGroup",
+      "outputIsComposited": false,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
+    },
+    {
+      "task": "Harmonize",
+      "workflow": "image",
+      "outputMode": "newLayerWithMask",
+      "outputIsComposited": true,
+      "inputs": {
+        "prompt": {
+          "nodeId": "gpt",
+          "input": "prompt"
+        },
+        "seed": {
+          "nodeId": "gpt",
+          "input": "seed"
+        }
+      }
     }
   ],
   "lora": {

@@ -74,7 +74,7 @@ public class SliderFieldTests
             Assert.Equal(255, original.GetPixel(80, 140).Alpha);
             Assert.False(apply.IsEnabled);
 
-            var start = Center(field);
+            var start = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
             var end = start + new Vector(field.Bounds.Width / 10, 0);
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(end, RawInputModifiers.LeftMouseButton);

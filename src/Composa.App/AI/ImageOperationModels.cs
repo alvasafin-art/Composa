@@ -146,9 +146,11 @@ internal static class ImageOperationModels
         model.FileSlot is { } slot && server?.ModelChoices.GetValueOrDefault(slot.LoaderKey) is { } choices &&
             WorkflowModels.ResolveSlot(slot, model.Identifier, choices) is { } path ? model with { Identifier = path } : model;
 
+    internal static string VisibilityKey(string address, string key) => address + "\n" + key;
+
     internal static ImageModelChoice[] Choices(AiTaskService service, AiTaskKind task, EngineProfile? preferred,
         IReadOnlyDictionary<string, string> files, WorkflowPreferences workflows, Settings settings, bool connected,
-        bool hasCredits, IEnumerable<ImageModelChoice> direct, ImageModelChoice? current, bool onlyCurrent = false)
+        bool hasCredits, IEnumerable<ImageModelChoice> direct, ImageModelChoice? current, bool onlyCurrent = false, IReadOnlySet<string>? hidden = null)
     {
         if (onlyCurrent && current == null) return [];
         var result = new List<ImageModelChoice>();
@@ -189,6 +191,8 @@ internal static class ImageOperationModels
         }
         // Different packs can expose the same model on the same connection. Keep the currently preferred route for it.
         return result.Where(choice => !onlyCurrent || choice.SelectionKey == current!.SelectionKey)
+            .Where(choice => choice.BuiltIn || choice.AssignedWorkflow || !(hidden ?? settings.HiddenImageModels).Contains(
+                VisibilityKey(choice.Direct == null ? service.ConnectedServerUrl ?? settings.ComfyServerUrl : "", choice.SelectionKey)))
             .GroupBy(choice => (choice.Route, choice.ModelKey, choice.ConnectionLabel, choice.AssignedWorkflow))
             .Select(group => group.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey)
                 ?? group.FirstOrDefault(choice => choice.Engine.Id == preferred?.Id) ?? group.First()).ToArray();

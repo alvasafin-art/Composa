@@ -18,6 +18,60 @@ namespace Composa.App.Tests;
 public class ComfyModelSelectionTests
 {
     private static string Engines => Path.Combine(AppContext.BaseDirectory, "ai", "engines");
+    [Theory]
+    [InlineData("ideogram-4.6-dev")]
+    [InlineData("nano-banana-3")]
+    public void Extended_edit_operations_resolve_to_installed_graphs(string id)
+    {
+        var catalog = new EngineCatalog(Engines);
+        var engine = Assert.Single(catalog.Profiles, p => p.Id == id);
+        foreach (var task in new[] { AiTaskKind.RemoveObject, AiTaskKind.GenerativeExpand, AiTaskKind.ChangeBackground, AiTaskKind.Harmonize })
+        {
+            var binding = engine.Binding(task);
+            Assert.NotNull(binding);
+            Assert.NotEmpty(catalog.ReadWorkflow(engine, engine.Workflow(binding.Workflow)));
+        }
+    }
+
+    [Theory]
+    [InlineData(AiTaskKind.Upscale, "composa-upscale")]
+    [InlineData(AiTaskKind.ObjectSelection, "composa-selection")]
+    public void Migrating_utility_graphs_keeps_custom_files_and_does_not_require_flux(AiTaskKind task, string id)
+    {
+        var catalog = new EngineCatalog(Engines);
+        const string old = "flux2-klein-intel-xpu";
+        Assert.Null(catalog.Find(old)!.Binding(task));
+        var engine = catalog.Find(id)!;
+        Assert.NotNull(engine.Binding(task));
+        var slot = Assert.Single(catalog.ModelSlots(engine));
+        var legacy = slot with { EngineId = old };
+        var prefs = new Settings();
+        prefs.AiTaskEngineIds[task.ToString()] = old;
+        prefs.SetComfyModels(Lan, new Dictionary<string, string> { [legacy.Key] = "custom.safetensors" });
+        var migrated = Settings.FromJson(JsonSerializer.Serialize(prefs));
+        Assert.Equal(id, migrated.EngineForTask(task));
+        Assert.Equal("custom.safetensors", migrated.ComfyModelsFor(Lan)[slot.Key]);
+    }
+
+    [Theory]
+    [InlineData("ideogram-4.6-dev")]
+    [InlineData("z-image-turbo")]
+    [InlineData("krea-2-turbo")]
+    public void Portable_setup_only_offers_complete_hash_pinned_downloads(string id)
+    {
+        var catalog = new EngineCatalog(Engines);
+        var slots = catalog.ModelSlots(catalog.Find(id)!);
+        Assert.NotEmpty(slots);
+        foreach (var slot in slots)
+        {
+            var file = ComfyModelInstallation.KnownDownload(slot, slot.Default);
+            Assert.NotNull(file);
+            Assert.Equal(64, file.Sha256!.Length);
+            Assert.Equal("huggingface.co", file.Source.IdnHost);
+            Assert.Equal(slot.Default, file.Identifier);
+        }
+    }
+
     private static readonly string Lan = "http://192.168.1.50:8188";
 
     [AvaloniaFact]
@@ -160,8 +214,13 @@ public class ComfyModelSelectionTests
             pages.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
             var catalog = Assert.Single(dialog.GetVisualDescendants().OfType<StackPanel>(), panel => panel.Name == "ModelCatalog");
-            Assert.Equal(new[] { "Image generation and editing models", "Upscaling models", "Background removal and object selection" }
-                .Select(Locale.T), catalog.Children.OfType<TextBlock>().Select(label => label.Text));
+            foreach (var (category, label) in new[] { (1, "Upscaling models"), (2, "Background removal and object selection"), (0, "Image generation and editing models") })
+            {
+                dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ModelCategory" + category)
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(Locale.T(label), Assert.Single(catalog.Children.OfType<TextBlock>()).Text);
+            }
             var ideogramButton = Assert.Single(catalog.Children.OfType<Button>(), button =>
                 button.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == ideogram.DisplayName));
             ideogramButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -308,10 +367,10 @@ public class ComfyModelSelectionTests
         var catalog = new EngineCatalog(Engines);
         var engine = Assert.Single(catalog.Profiles, profile => profile.Id == "flux2-klein-intel-xpu");
         var slots = catalog.ModelSlots(engine);
-        Assert.Equal(5, slots.Count);
+        Assert.Equal(3, slots.Count);
         Assert.Single(slots, slot => slot.Kind == EngineAssetKind.DiffusionModel);
         Assert.Single(slots, slot => slot.Kind == EngineAssetKind.TextEncoder);
-        Assert.Equal(3, slots.Count(slot => slot.NodeId == "model"));
+        Assert.Single(slots, slot => slot.NodeId == "model");
         Assert.Equal(slots.Count, slots.Select(slot => slot.Key).Distinct().Count());
     }
 
@@ -352,7 +411,7 @@ public class ComfyModelSelectionTests
     {
         var settings = new Settings { AiUpscalerModel = "4x_NMKD-Siax_200k.pth" };
         var catalog = new EngineCatalog(Engines);
-        var slots = catalog.ModelSlots(Assert.Single(catalog.Profiles, profile => profile.Id == "flux2-klein-intel-xpu"));
+        var slots = catalog.ModelSlots(catalog.Find("composa-upscale")!);
         var slot = Assert.Single(slots, slot => slot.Kind == EngineAssetKind.Upscaler);
         settings.MigrateComfyUpscaler(Lan, slots);
         Assert.Equal("4x_NMKD-Siax_200k.pth", settings.ComfyModelsFor(Lan)[slot.Key]);
@@ -413,7 +472,7 @@ public class ComfyModelSelectionTests
         using var http = new HttpClient(handler);
         var service = Service(http);
         await service.TestConnectionAsync(TestContext.Current.CancellationToken);
-        var engine = service.SelectedEngine!;
+        var engine = service.Engines.Find("composa-upscale")!;
         var binding = engine.Binding(AiTaskKind.Upscale)!;
         var graph = service.Engines.ReadWorkflow(engine, engine.Workflow(binding.Workflow));
         var slot = Assert.Single(WorkflowModels.Slots(graph, engine.Id));
@@ -429,6 +488,7 @@ public class ComfyModelSelectionTests
         using var handler = new Server();
         using var http = new HttpClient(handler);
         var service = Service(http);
+        service.SelectedEngine = service.Engines.Find("composa-upscale");
         var slot = Assert.Single(service.Engines.ModelSlots(service.SelectedEngine!), slot => slot.Kind == EngineAssetKind.Upscaler);
         service.ModelSelections = _ => new Dictionary<string, string> { [slot.Key] = "missing/upscale.pth" };
         var session = EditorSession.NewCanvas(40, 30);
@@ -728,7 +788,7 @@ public class ComfyModelSelectionTests
         public Server()
         {
             var catalog = new EngineCatalog(Engines);
-            var engine = Assert.Single(catalog.Profiles, profile => profile.Id == "flux2-klein-intel-xpu");
+            foreach (var engine in catalog.Profiles.Where(p => p.Id is "flux2-klein-intel-xpu" or "composa-upscale" or "composa-selection"))
             foreach (var workflow in engine.Workflows)
             {
                 var graph = catalog.ReadWorkflow(engine, workflow);

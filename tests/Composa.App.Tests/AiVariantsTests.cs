@@ -268,6 +268,7 @@ public class AiVariantsTests
         var session = EditorSession.NewCanvas(57, 43, SKColors.White);
         var fake = new Connection();
         var service = Service(fake);
+        service.SelectedEngine = service.Engines.Find("composa-upscale");
         var slot = Assert.Single(UpscaleModels.Slots(service.Engines, service.SelectedEngine!));
         fake.ModelChoices[slot.LoaderKey] = [slot.Default, temporary];
         var saved = new Dictionary<string, string> { [slot.Key] = slot.Default };
@@ -313,7 +314,8 @@ public class AiVariantsTests
         public Task<(ComfyServerInfo, ComfyServerCapabilities)> TestConnectionAsync(CancellationToken cancellationToken = default)
         {
             var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
-            var nodes = catalog.Profiles.Single(profile => profile.Id == "flux2-klein-intel-xpu").RequiredNodeTypes.Concat(new[] { "EmptyImage", "ImageCompositeMasked", "ImageFromBatch", "ImageBatch", "InpaintModelConditioning", "SetLatentNoiseMask", "ConditioningZeroOut", "RepeatLatentBatch", "GrowMask", "ThresholdMask", "ImageCrop", "ImageScale", "CropMask", "MaskToImage", "LoadImageMask", "ImageBlur", "ImagePadForOutpaint", "SolidMask", "MaskComposite", "LoraLoaderModelOnly" }).ToHashSet();
+            var nodes = catalog.Profiles.Where(profile => profile.Id is "flux2-klein-intel-xpu" or "composa-selection" or "composa-upscale")
+                .SelectMany(profile => profile.RequiredNodeTypes).Concat(new[] { "EmptyImage", "ImageCompositeMasked", "ImageFromBatch", "ImageBatch", "InpaintModelConditioning", "SetLatentNoiseMask", "ConditioningZeroOut", "RepeatLatentBatch", "GrowMask", "ThresholdMask", "ImageCrop", "ImageScale", "CropMask", "MaskToImage", "LoadImageMask", "ImageBlur", "ImagePadForOutpaint", "SolidMask", "MaskComposite", "LoraLoaderModelOnly" }).ToHashSet();
             return Task.FromResult((new ComfyServerInfo("1.0", "test", "test", []), new ComfyServerCapabilities
                 { Version = "1.0", NodeTypes = nodes, ModelChoices = ModelChoices }));
         }

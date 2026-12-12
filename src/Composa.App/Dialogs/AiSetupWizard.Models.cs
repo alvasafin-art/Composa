@@ -22,19 +22,19 @@ internal sealed partial class AiSetupWizard
             T("Только для исследований и оценки", "Research and evaluation only"), "29.35 GB"),
         "ideogram-4.6-dev" => new(T("Создаёт изображения с нуля и редактирует готовые. Хорошо передаёт мелкие детали, сохраняет стиль при правках и работает с надписями.",
             "Create images and edit existing ones while preserving style, fine detail and lettering."),
-            T("Коммерческое использование с ограничениями", "Commercial use subject to conditions"), "19.4 GB"),
+            T("Коммерческое использование с ограничениями", "Commercial use subject to conditions"), "19.28 GB"),
         "flux2-klein-intel-xpu" => new(T("Можно заменить предмет или фон, сохранив остальную сцену. Для точной правки выделите область маской.",
             "Replace an item or background while keeping the scene. Use a mask for precise edits."),
             T("Только для некоммерческого использования", "Non-commercial use only"), "17.8 GB"),
         "krea-2-turbo" => new(T("Подходит для поиска стиля и композиции. Изменить готовое изображение в Composa этой моделью нельзя.",
             "Explore styles and compositions. It cannot edit an existing picture in Composa."),
-            T("Коммерческое использование с ограничениями", "Commercial use subject to conditions"), "14.53 GB"),
+            T("Коммерческое использование с ограничениями", "Commercial use subject to conditions"), "18.99 GB"),
         "z-image" or "z-image-turbo" => new(id == "z-image-turbo"
             ? T("Быстро набрасывает варианты по описанию. Для точечных правок понадобится другая модель.",
                 "Quickly sketch ideas from a description. Local edits require another model.")
             : T("Подходит для детальных сцен с нуля. Работает с текстовым описанием.",
                 "Build detailed scenes from scratch. Use a text prompt."),
-            T("Разрешено коммерческое использование · Apache 2.0", "Commercial use allowed · Apache 2.0"), id == "z-image" ? "" : "20.33 GB", false),
+            T("Разрешено коммерческое использование · Apache 2.0", "Commercial use allowed · Apache 2.0"), id == "z-image" ? "" : "20.69 GB", false),
         "nano-banana-3" => Paid(T("Создаёт и редактирует изображения по тексту и образцам, в том числе по маске. Через прямой API Google также доступны прозрачный фон, разделение на слои, SVG и апскейл.",
             "Create and edit images using prompts, references and masks. The direct Google API also offers transparent backgrounds, layer separation, SVG and upscaling.")),
         "nano-banana-2" => Paid(T("Создаёт варианты по тексту и образцам. Можно изменить фон, убрать предмет или продолжить изображение за границами кадра.",
@@ -50,12 +50,8 @@ internal sealed partial class AiSetupWizard
     private static readonly string[] Order = ["ideogram-4.6-dev", "flux3-image-klein", "qwen-image-2.1-turbo", "z-image-turbo", "flux2-klein-intel-xpu", "krea-2-turbo", "z-image"];
     private IEnumerable<EngineProfile> Generators => service.Engines.Profiles.Where(p => p.ModelName != null && (demo || Available(AiTaskKind.GenerateImage).Any(c => c.Engine.Id == p.Id)) &&
         p.Binding(AiTaskKind.GenerateImage) != null).OrderBy(p => p.PaidApi ? p.Id == "nano-banana-3" ? 90 : 100 : Array.IndexOf(Order, p.Id));
-    // Target coverage for the design review. The production manifest still needs the three edit bindings.
     private IEnumerable<AiTaskKind> Tasks(EngineProfile p) => !demo
         ? choices.Where(pair => !ImageOperationModels.IsUtility(pair.Key) && pair.Value.Any(c => c.Engine.Id == p.Id)).Select(pair => pair.Key)
-        : p.Id == IdeogramWorkflow.EngineId
-        ? [AiTaskKind.GenerateImage, AiTaskKind.ImageEdit, AiTaskKind.GenerativeFill, AiTaskKind.RemoveObject,
-            AiTaskKind.GenerativeExpand, AiTaskKind.ChangeBackground, AiTaskKind.Harmonize]
         : p.Tasks.Select(b => b.Task).Where(t =>
         AiGenerationControls.IsOperationEnabled(t) && t is not (AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject or AiTaskKind.Upscale));
     private static string Size(long bytes) => bytes >= 1000000000 ? $"{bytes / 1e9:0.##} " + T("ГБ", "GB") : $"{Math.Ceiling(bytes / 1e6)} " + T("МБ", "MB");
@@ -81,7 +77,7 @@ internal sealed partial class AiSetupWizard
             }
             rows.Children.Add(Note(paid ? T("Запросы расходуют кредиты Comfy. Оплата зависит от модели.", "Each run uses Comfy credits. Rates vary by model.")
                 : T("Выберите одну или несколько моделей. Условия лицензий относятся к запуску модели.", "Select one or more models. Licences apply to running the model.")));
-            if (!demo && paid)
+            if (!demo && paid && comfy != "cloud")
                 rows.Children.Add(Field(T("Ключ Comfy.org", "Comfy.org key"), Input(cloudKey, "comfy-…", v => cloudKey = v, true)));
             foreach (var p in Generators.Where(p => p.PaidApi == paid)) rows.Children.Add(ModelCard(p));
             if (!demo && !Generators.Any(p => p.PaidApi == paid))
@@ -171,8 +167,23 @@ internal sealed partial class AiSetupWizard
         var title = Ui.Column(3, name);
         if (recommended) title.Children.Add(Note(T("Рекомендуем", "Recommended"), Palette.SettingsSuccessText, 12));
         title.VerticalAlignment = VerticalAlignment.Center;
-        var already = demo ? comfy == "address" && p.Id == "ideogram-4.6-dev" : !p.PaidApi;
+        var already = demo ? comfy == "address" && p.Id == "ideogram-4.6-dev" : comfy != "install" && !p.PaidApi;
         var size = Note(already ? T("Уже есть", "Installed") : p.PaidApi ? "ComfyUI credits" : info.Size.Length == 0 ? T("Уточняется", "Pending") : Units(info.Size), already ? Palette.SettingsSuccessText : Palette.Secondary, 12);
+        if (!demo && comfy == "install" && p.Id == IdeogramWorkflow.EngineId)
+        {
+            var access = Ui.Column(8, SetupLink(T("Принять условия на Hugging Face ↗", "Accept the terms on Hugging Face ↗"),
+                async () =>
+                {
+                    const string url = "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy";
+                    if (!await wizard.Launcher.LaunchUriAsync(new Uri(url))) status.Text = url;
+                }, 13),
+                Field(T("Токен чтения Hugging Face для этой загрузки", "Hugging Face read token for this download"),
+                    Input(readToken, "hf_…", text => readToken = text, true)));
+            var check = (Avalonia.Controls.Primitives.ToggleButton)toggle;
+            access.IsVisible = check.IsChecked == true;
+            check.IsCheckedChanged += (_, _) => access.IsVisible = check.IsChecked == true;
+            more.Children.Add(access);
+        }
         var header = Columns("*,Auto,Auto,Auto", title, badges, size, toggle);
         header.ColumnSpacing = 14;
         var row = Card(Ui.Column(9, header, more), 15);

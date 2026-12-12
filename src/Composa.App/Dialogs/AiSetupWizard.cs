@@ -59,7 +59,14 @@ internal sealed partial class AiSetupWizard
         return -1;
     }
     private int? selectedDevice;
-    private int Device => selectedDevice ?? Math.Max(0, VendorOf(detectedGpu));
+    private int Device => selectedDevice ?? (VendorOf(detectedGpu) is var index && index >= 0 && (demo || Package(index) != null) ? index : 3);
+    private static ManagedComfy.Package? Package(int index) => ManagedComfy.Packages.FirstOrDefault(p => index switch
+    {
+        0 or 3 => p.File is "nvidia" or "nvidia_arm64",
+        1 => p.File == "amd",
+        2 => p.File == "intel",
+        _ => false
+    });
     private string DeviceName => Device == VendorOf(detectedGpu) ? detectedGpu : Device == 3 ? T("Процессор", "CPU") : Vendors[Device];
 
     private Control DevicePicker()
@@ -69,7 +76,7 @@ internal sealed partial class AiSetupWizard
         void Select(int index)
         {
             selectedDevice = index;
-            name.Text = DeviceName;
+            name.Text = !demo && Package(index) is { } build ? DeviceName + " · " + Size(build.Size) : DeviceName;
             foreach (Button child in buttons.Children)
             {
                 var on = Grid.GetColumn(child) == index;
@@ -90,6 +97,7 @@ internal sealed partial class AiSetupWizard
             button.MinWidth = 0;
             button.CornerRadius = new CornerRadius(11);
             button.Height = 54;
+            button.IsEnabled = demo || Package(index) != null;
             Grid.SetColumn(button, index);
             ToolTip.SetTip(button, vendor);
             if (vendor != "CPU") button.Content = VendorLogo(vendor);
@@ -298,7 +306,7 @@ internal sealed partial class AiSetupWizard
                 return b;
             }
             content.Children.Add(SetupColumns(
-                Route("comfy", "ComfyUI", !demo ? T("Подключите работающий ComfyUI на компьютере или сервере.", "Connect ComfyUI running on this computer or a server.") : T("Генерация и обработка на своём ПК, сервере или в Comfy Cloud.", "Run models on your PC, a server or Comfy Cloud.")),
+                Route("comfy", "ComfyUI", !demo ? T("Подключите ComfyUI по адресу или выберите локальную установку в Windows.", "Connect to ComfyUI by URL or install it locally on Windows.") : T("Генерация и обработка на своём ПК, сервере или в Comfy Cloud.", "Run models on your PC, a server or Comfy Cloud.")),
                 Route("api", T("Через API", "API"), T("Подключите по ключу модели для работы с изображениями и улучшения промптов.", "Use an API key for image models and prompt enhancement."))));
             content.Children.Add(SetupColumns(
                 Route("cli", T("Через Codex", "Codex"), T("По подписке с доступом к Codex. Меньше операций, возможны задержки.", "Use your Codex subscription. Fewer operations and longer waits.")),
@@ -327,7 +335,7 @@ internal sealed partial class AiSetupWizard
             footer.Add(ActionButton("Skip", T("Продолжить без ИИ", "Continue without AI"), () => Start("skip")));
             return;
         }
-        if (demo && step == "comfy") content.Children.Add(Note(T("Обычный ComfyUI подключается по адресу. Для Comfy Cloud нужен ключ.",
+        if (step == "comfy") content.Children.Add(Note(T("Обычный ComfyUI подключается по адресу. Для Comfy Cloud нужен ключ.",
             "Use a URL for ComfyUI or a key for Comfy Cloud."), size: 14));
         content.Children.Add(step switch
         {
@@ -367,16 +375,18 @@ internal sealed partial class AiSetupWizard
     private string cloudKey = "";
     private Control ComfyForm(Action render, bool settings = false)
     {
-        if (!demo) return Card(Ui.Column(12,
-            Field(T("Адрес ComfyUI", "ComfyUI URL"), Input(address, "http://127.0.0.1:8188", v => address = v)),
-            Note(T("Запустите ComfyUI. Проверим подключение и покажем совместимые модели на сервере.",
-                "Start ComfyUI. We’ll check the connection and list compatible models on this server."))), 16);
         var choices = Ui.Column(10);
         void Option(string id, string title, string copy)
         {
             bool on = comfy == id;
             var b = ActionButton("Tab_" + id, title, () =>
             {
+                if (!demo && id == "address" && previousAddress != null)
+                {
+                    address = previousAddress;
+                    previousAddress = null;
+                }
+                if (!demo && id != comfy) cloudKey = "";
                 comfy = id;
                 paid = id == "cloud";
                 if (!settings) Go("comfy"); else render();
@@ -396,16 +406,19 @@ internal sealed partial class AiSetupWizard
             choices.Children.Add(b);
         }
         Option("address", T("Использовать существующий", "Use existing installation"), T("На этом ПК или по адресу сервера.", "On this PC or at a server URL."));
-        Option("install", T("Установить ComfyUI", "Install ComfyUI"), T("Рядом с Composa. Запуск по запросу.", "Next to Composa. Start on demand."));
+        if (demo || CanInstall) Option("install", T("Установить ComfyUI", "Install ComfyUI"), T("В папку ИИ Composa. Существующие установки сохранятся.", "Use Composa’s AI folder and keep existing installations."));
         if (!settings) Option("cloud", "Comfy Cloud", T("Облачные вычисления за кредиты.", "Run in the cloud using credits."));
         var data = comfy switch
         {
             "install" => Ui.Column(12, Field(T("Устройство", "Device"), DevicePicker()),
-                Field(T("Папка установки", "Installation folder"), Input(folder, @"D:\Composa\AI\ComfyUI", v => folder = v)),
+                Field(T("Папка установки", "Installation folder"), !demo ? Note(ManagedComfy.Folder) : Input(folder, @"D:\Composa\AI\ComfyUI", v => folder = v)),
                 Note(T("Подберём совместимую сборку. Существующие установки не изменятся.",
                     "Select a compatible build and keep existing installations."))),
             "cloud" => Ui.Column(12, Field(T("Ключ Comfy Cloud", "Comfy Cloud key"), Input(cloudKey, "comfy-…", v => cloudKey = v, true)),
-                Note(T("Изображения отправляются в облако. Запуск расходует кредиты аккаунта Comfy.", "Images go to the cloud and runs use Comfy credits."))),
+                Note(T("Нужна платная подписка Comfy Cloud. Изображения отправляются в облако, запуск расходует кредиты.", "A paid Comfy Cloud subscription is required. Images go to the cloud and runs use credits."))),
+            "address" when !demo => Ui.Column(12,
+                Field(T("Адрес ComfyUI", "ComfyUI URL"), Input(address, "http://127.0.0.1:8188", v => address = v)),
+                Note(T("Запустите сервер, чтобы проверить подключение и увидеть установленные модели.", "Start the server to check the connection and see installed models."))),
             _ => Ui.Column(11, Tag(T("Найден ComfyUI · пример подключения", "Found ComfyUI · sample connection"), true),
                 Field(T("Адрес ComfyUI", "ComfyUI URL"), Input(address, "http://127.0.0.1:8188", v => address = v)),
                 Note(T("Укажите адрес работающего ComfyUI. Модели останутся там, где запущен сервер.", "Use the running server URL. Models stay on the server.")),

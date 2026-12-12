@@ -202,7 +202,7 @@ internal sealed partial class AiSetupWizard
                     var files = SetupLink(T("Файлы модели", "Model files"), () =>
                     {
                         UtilityFile = item.File;
-                        openFiles(item.Key == "SeedVR2" ? "seedvr2-native" : "flux2-klein-intel-xpu",
+                        openFiles(item.Key == "SeedVR2" ? "seedvr2-native" : item.Background ? "composa-selection" : "composa-upscale",
                             item.Background ? AiTaskKind.ObjectSelection : AiTaskKind.Upscale);
                         UtilityFile = null;
                     }, 12);

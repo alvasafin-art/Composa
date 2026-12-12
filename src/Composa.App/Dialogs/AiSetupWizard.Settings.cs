@@ -19,8 +19,8 @@ internal sealed partial class AiSetupWizard
     private bool enhancePrompts;
     private string textAddress = "", textKey = "", textModel = "";
     private static readonly string[] TextSamples = ["openai/gpt-4.1-mini", "gpt-4.1-mini", "gemini-2.5-flash"];
-    private string TextEndpoint => !useImageService ? textAddress : protocol == 2 && endpoint == Samples[2].Url
-        ? endpoint.TrimEnd('/') + "/openai" : endpoint;
+    private string TextEndpoint => !useImageService ? textAddress : Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) && GeminiImageProfile.IsNativeAddress(uri)
+        ? "https://generativelanguage.googleapis.com/v1beta/openai" : endpoint;
     private bool TextConfigured => enhancePrompts && !string.IsNullOrWhiteSpace(textModel) && !string.IsNullOrWhiteSpace(TextEndpoint);
 #if DEBUG
     private Action<string, string, string>? applyText;
@@ -256,7 +256,7 @@ internal sealed partial class AiSetupWizard
     }
     private string DownloadLabel()
     {
-        if (!demo || comfy == "cloud") return "";
+        if (!demo && comfy != "install" || comfy == "cloud") return "";
         double bytes = 0;
         foreach (var p in SelectedProfiles.Where(p => !p.PaidApi && !(comfy == "address" && p.Id == "ideogram-4.6-dev")))
         {
@@ -282,7 +282,7 @@ internal sealed partial class AiSetupWizard
             Row("comfy", comfy == "cloud" ? "Comfy Cloud" : "ComfyUI", comfy switch
             {
                 "cloud" => T("Оплата кредитами Comfy", "Comfy credits"), "install" => DeviceName + " · " + folder, _ => address
-            }, comfy == "install" ? Units("≈ 1.48 GB") : "");
+            }, comfy == "install" && Package(Device) is { } build ? Size(build.Size) : "");
             var models = SelectedProfiles.Select(p => p.ModelName).ToArray();
             Row("models", T("Создание и редактирование", "Create and edit"),
                 models.Length > 0 ? string.Join(" · ", models) : T("Модели не выбраны", "No models selected"), DownloadLabel());
@@ -301,7 +301,7 @@ internal sealed partial class AiSetupWizard
         if (tools.Contains(Light)) selected.Add(T("Изменение освещения", "Change lighting"));
         if (tools.Contains(Geometry)) selected.Add(T("Смарт-мокап и ракурс", "Mockup and viewpoint"));
         Row("local", T("Инструменты Composa", "Composa tools"), string.Join(" · ", selected), Size(Bytes(Selection.Concat(tools))));
-        if (demo && source == "comfy" && comfy != "cloud") list.Children.Add(Note(T("Сначала установятся инструменты Composa. Редактором можно пользоваться, пока остальные файлы загружаются в фоне.",
+        if (source == "comfy" && comfy == "install") list.Children.Add(Note(T("Сначала установятся инструменты Composa. Редактором можно пользоваться, пока остальные файлы загружаются в фоне.",
             "Composa tools install first. You can use the editor while the remaining files download in the background.")));
         return list;
     }

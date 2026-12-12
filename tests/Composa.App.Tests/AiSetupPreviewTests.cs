@@ -154,7 +154,7 @@ public sealed class AiSetupPreviewTests
             Pump();
             Click("Advanced");
             Shot("12-advanced");
-            Assert.Equal(3, Find<ComboBox>("Operation_GenerativeExpand").ItemCount);
+            Assert.Equal(5, Find<ComboBox>("Operation_GenerativeExpand").ItemCount);
             pages.SelectedIndex = 0;
             Shot("13-connections");
             pages.SelectedIndex = 1;

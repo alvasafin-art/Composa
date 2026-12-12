@@ -65,6 +65,9 @@ public class SeedVr2Tests
                 if (pending.IsFaulted) await pending;
                 var dialog = Assert.Single(owner.OwnedWindows);
                 Dispatcher.UIThread.RunJobs();
+                dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ModelCategory1")
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
                 var buttons = dialog.GetVisualDescendants().OfType<Button>().Where(button =>
                     button.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.StartsWith("SeedVR2", StringComparison.Ordinal) == true));
                 var profile = Assert.Single(buttons);

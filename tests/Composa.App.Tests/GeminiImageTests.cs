@@ -284,7 +284,7 @@ public class GeminiImageTests
             Assert.True(saved.GeminiWebSearch);
 
             var upscale = AiDialogs.Upscale(window, window.Settings, 1024, 1024, false,
-                Model(AiTaskKind.Upscale).PromptProfile());
+                ImageOperationModels.DirectChoice(Model(AiTaskKind.Upscale)));
             Dispatcher.UIThread.RunJobs();
             dialog = Assert.Single(window.OwnedWindows);
             var picker = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>());
@@ -292,7 +292,7 @@ public class GeminiImageTests
             if (language == "ru") Assert.True(Screenshots.Save(dialog, id + "-upscale"));
             picker.SelectedItem = "4K";
             dialog.Close(true);
-            Assert.True(await upscale);
+            Assert.NotNull(await upscale);
             Assert.Equal("4K", window.Settings.OperationFor(GeminiImageProfile.EngineId, AiTaskKind.Upscale).ApiQuality);
         }
         finally
