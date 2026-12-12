@@ -1256,7 +1256,7 @@ public static partial class AiDialogs
                 selectedProvider == "direct" ? ConnectionLight(textCatalog.CheckMessage, textCatalog.Connected) : textConnectionCheck.Light(),
                 Chevron(Icons.ChevronRight)),
                 () => openPrompt?.Invoke(null, null)));
-            foreach (var task in AiGenerationControls.VisibleOperations)
+            foreach (var task in AiGenerationControls.VisibleOperations.Where(AiGenerationControls.IsOperationEnabled))
             {
                 var current = OperationDefault(task);
                 var expanded = expandedOperation == task;
@@ -1424,7 +1424,7 @@ public static partial class AiDialogs
                 modelMaster.Children.Add(button);
             }
             if (selected == null) return;
-            var compatible = AiGenerationControls.VisibleOperations.Where(task =>
+            var compatible = AiGenerationControls.VisibleOperations.Where(task => AiGenerationControls.IsOperationEnabled(task) &&
                 (selected.Tool is { } tool ? task == tool : !ImageOperationModels.IsUtility(task)) &&
                 ImageOperationModels.Supports(selected.Engine, task)).ToArray();
             var assigned = compatible.Where(task =>
@@ -1546,6 +1546,9 @@ public static partial class AiDialogs
                 9 => "You can finish setup later in Settings.",
                 _ => ""
             });
+#if DEBUG
+            if (owner.DataContext is AiSetupPreview design && design.ShowSettings(body, scope)) return;
+#endif
             if (current == 1) RenderModels();
             if (current == 2) RefreshPromptProfiles(promptPack);
             if (!firstRun)
@@ -1561,6 +1564,10 @@ public static partial class AiDialogs
         settingsDialog = new StudioSettingsWindow(owner, settingsBody, validation, scope, firstRun);
         if (firstRunBack != null)
             settingsDialog.AddSecondaryAction("Back", () => { firstRunBack(); settingsDialog.Close(false); });
+#if DEBUG
+        if (owner.DataContext is AiSetupPreview designPreview)
+            designPreview.ConfigureSettings(settingsDialog);
+#endif
         ShowPage();
         settingsDialog.Opened += (_, _) =>
         {

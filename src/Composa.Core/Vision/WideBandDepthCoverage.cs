@@ -13,7 +13,7 @@ internal static class WideBandDepthCoverage
         SKRectI? subjectBounds, CancellationToken cancellation)
     {
         if (!Enabled || !SubjectModels.U2NetP.IsInstalled ||
-            subjectBounds.HasValue && (!PromptModels.EfficientSamTi.Encoder.IsInstalled || !PromptModels.EfficientSamTi.Decoder.IsInstalled))
+            subjectBounds.HasValue && (!PromptModels.EfficientSamS.Encoder.IsInstalled || !PromptModels.EfficientSamS.Decoder.IsInstalled))
             return SceneDepthCoverage.Build(source, map, near, far, cancellation);
         var scale = SceneDepthCoverage.WorkingScale(source.Width, source.Height);
         var width = Math.Max(1, (int)(source.Width * scale));
@@ -39,7 +39,7 @@ internal static class WideBandDepthCoverage
             box = SKRectI.Intersect(box, image.Info.Rect);
             if (box.Width >= 2 && box.Height >= 2)
             {
-                var model = PromptModels.EfficientSamTi;
+                var model = PromptModels.EfficientSamS;
                 var embedding = PromptSegmentation.Encode(image, model, cancellation);
                 return PromptSegmentation.Decode(embedding, model, image.Width, image.Height, null, box, cancellation);
             }

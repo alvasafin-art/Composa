@@ -261,13 +261,13 @@ internal sealed class StudioSettingsPages : ContentControl
 
 internal sealed class StudioSettingsWindow : DialogWindow
 {
-    internal StudioSettingsWindow(Window owner, Control workspace, TextBlock message, TextBlock scope, bool firstRun)
+    internal StudioSettingsWindow(Window? owner, Control workspace, TextBlock message, TextBlock scope, bool firstRun)
         : base(firstRun ? "Initial setup" : "Settings", workspace, firstRun ? "Check and continue" : "Save settings")
     {
         ((Panel)Content!).Children.Clear();
         SizeToContent = SizeToContent.Manual;
         CanResize = true;
-        Icon = owner.Icon;
+        Icon = owner?.Icon;
         Title = Locale.T(AppInfo.Name + (firstRun ? " — Initial setup" : " — Settings"));
         Background = Palette.Window;
         if (OperatingSystem.IsWindows()) FontFamily = new FontFamily("Segoe UI Variable, Segoe UI");
@@ -312,7 +312,7 @@ internal sealed class StudioSettingsWindow : DialogWindow
         layout.Children.Add(footerFrame);
         layout.Children.Add(workspace);
         Content = layout;
-        var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
+        var screen = owner == null ? Screens.Primary : owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
         var scale = screen?.Scaling ?? 1;
         Width = Math.Min(firstRun ? 1158 : 1250, (screen?.WorkingArea.Width ?? 1280) / scale - 18);
         Height = Math.Min(firstRun ? 780 : 1000, (screen?.WorkingArea.Height ?? 960) / scale - 54);

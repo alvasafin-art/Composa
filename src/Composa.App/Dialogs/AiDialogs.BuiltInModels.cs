@@ -200,7 +200,6 @@ public static partial class AiDialogs
             _ when DepthVersion(group).HasValue => "Scene geometry",
             _ when LightVersion(group).HasValue => "Scene lighting",
             "Depth Anything V2 Small" => "Fog and depth blur",
-            "EfficientSAM Ti" => "Depth mask edges",
             "EfficientSAM S" => "Object Selection",
             "ViTMatte" => "Refine edges",
             "MODNet" => "Person selection",

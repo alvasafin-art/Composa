@@ -131,7 +131,7 @@ public sealed partial class MainWindow
             try
             {
                 var model = settings.ObjectSelectionModel switch { ObjectSelectionSource.MobileSam => PromptModels.MobileSam,
-                    ObjectSelectionSource.EfficientSamTi => PromptModels.EfficientSamTi, _ => PromptModels.EfficientSamS };
+                    _ => PromptModels.EfficientSamS };
                 var precise = !settings.ObjectSelectionQuickOutline && TrimapMatting.IsAvailable;
                 var found = await ProgressWindow.Run(this, "Selecting with " + model.Name + "…", async (c, progress) =>
                 {

@@ -39,6 +39,8 @@ public class ComfyModelSelectionTests
             var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 6, initialOperation: AiTaskKind.Upscale);
             var dialog = Assert.Single(owner.OwnedWindows);
             Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(),
+                button => button.Name is "OperationRelight" or "OperationMatchToScene");
             var upscalePicker = Picker(AiTaskKind.Upscale);
             Assert.Contains(upscalePicker.Items.OfType<ComboBoxItem>(), header => !header.IsEnabled &&
                 header.Content is TextBlock { Text: "ComfyUI server" });

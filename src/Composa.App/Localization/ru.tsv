@@ -43,7 +43,7 @@ AI Matting packing requires matching sRGB8 and Alpha8 inputs.	Для AI Matting 
 AI Matting returned an invalid alpha value.	AI Matting вернул недопустимое значение альфа-канала.
 AI Matting returned an unexpected output grid.	AI Matting вернул неожиданную сетку пикселей.
 AI Settings…	Настройки ИИ…
-AI Upscale	Увеличение с ИИ
+AI Upscale	Апскейл с ИИ
 AI fine detail also examines uncertain areas at their original scale. Useful for fine mesh; slower. Compare the result at 100%.	Уточнение ИИ обрабатывает сложные границы в исходном разрешении. Для мелкой сетки потребуется больше времени. Сравните результат при масштабе 100%.
 AI output must be an RGBA8888 bitmap.	Результат ИИ должен быть изображением RGBA8888.
 AI tasks and settings	Задачи и настройки ИИ
@@ -243,7 +243,7 @@ Choose the documents to recover.	Выберите документы для во
 Choose the model name in Assistant Settings.	Задайте имя модели в настройках ассистента.
 Choose the server model in AI Settings → Prompt enhancer.	Выберите модель сервера в разделе Настройки ИИ → Улучшение промптов.
 Choose the vignette color	Выбрать цвет виньетки
-Choose ×2 or ×4.	Выберите увеличение ×2 или ×4.
+Choose ×2 or ×4.	Выберите апскейл ×2 или ×4.
 Classic blue	Классическая синяя
 Classic layout	Классическая
 Clear	Очистить
@@ -1151,7 +1151,7 @@ Refining fine detail {0}/{1}…	Уточнение мелких деталей: 
 Refining full resolution…	Уточнение выделения в полном разрешении…
 Refresh	Обновить
 Refresh ComfyUI models; LoraLoaderModelOnly and its model list are required for LoRAs.	Обновите модели ComfyUI. Для LoRA нужен узел LoraLoaderModelOnly и список его моделей.
-Refresh Models on ComfyUI to read available upscale models.	Обновите список моделей ComfyUI, чтобы выбрать модель увеличения.
+Refresh Models on ComfyUI to read available upscale models.	Обновите список моделей ComfyUI, чтобы выбрать модель апскейла.
 Relative	Относительно
 Release Clipping Mask	Отменить обтравочную маску
 Release notes	Описание обновления
@@ -1697,9 +1697,9 @@ Update Linked Smart Object	Обновить связанный смарт-объ
 Update from File	Обновить из файла
 Updating preview…	Обновление предпросмотра…
 Uppercase	Прописные
-Upscale	Увеличить
-Upscale exceeds the document's {0} MP budget.	Увеличение превышает лимит документа {0} Мп.
-Upscale…	Увеличить изображение…
+Upscale	Апскейл
+Upscale exceeds the document's {0} MP budget.	Апскейл превышает лимит документа {0} Мп.
+Upscale…	Апскейл…
 Use Foreground/Background	Основной и фоновый цвета
 Use Photoshop's merged image instead (one layer)	Использовать сведённое изображение Photoshop (один слой)
 Use a color such as #87CEEB or #FF87CEEB (alpha first).	Укажите цвет в формате #87CEEB или #FF87CEEB (альфа-канал первым).
@@ -2315,7 +2315,7 @@ This API model generates images only. Choose an image editing model.	Эта мо
 Reset catalog	Сбросить каталог
 Compatible operations	Совместимые операции
 Upscaler	Апскейлер
-Use this model for Upscale.	Использовать эту модель для увеличения изображения.
+Use this model for Upscale.	Использовать эту модель для апскейла.
 The API server refused the connection.	Сервер API отклонил подключение.
 Could not connect to the API.	Не удалось подключиться к API.
 The API catalog request timed out.	Истекло время ожидания каталога API.
@@ -2838,7 +2838,7 @@ Download MoGe-3 INT8 Wide in Settings → Operations → Built-in Composa operat
 External services	Через внешние сервисы
 Built-in Composa operations	Встроенные операции Composa
 Scene geometry	Геометрия сцены
-Scene lighting	Освещение сцены
+Scene lighting	Изменение освещения
 Fog and depth blur	Туман и размытие
 Depth mask edges	Края маски глубины
 Delete model?	Удалить модель?

@@ -72,6 +72,15 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+#if DEBUG
+            if (desktop.Args is ["--ai-setup-preview"])
+            {
+                Locale.Language = "ru";
+                desktop.MainWindow = new Dialogs.AiSetupPreview().CreateWindow();
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
+#endif
             var window = new MainWindow();
             desktop.MainWindow = window;
             if (desktop.Args is ["--photoshop-transfer", var path])

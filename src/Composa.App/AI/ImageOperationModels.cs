@@ -53,7 +53,6 @@ internal static class ImageOperationModels
         var name = settings.ObjectSelectionModel switch
         {
             ObjectSelectionSource.MobileSam => "MobileSAM",
-            ObjectSelectionSource.EfficientSamTi => "EfficientSAM Ti",
             ObjectSelectionSource.Person => "Person",
             ObjectSelectionSource.PlainBackdrop => "Plain backdrop",
             _ => "EfficientSAM S"
