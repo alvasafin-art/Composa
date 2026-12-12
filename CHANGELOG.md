@@ -4,6 +4,13 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.40] - 2026-12-12
+
+- Restore the native AI settings layout in the editor. Choose default image generation and editing models and expand individual operation overrides.
+- Browse models by library and category, inspect compatible operations, configure workflow files and regions, and hide models without removing their files.
+- Manage ComfyUI, Comfy Cloud, API and Codex CLI connections inline and access prompt enhancement from the settings sidebar.
+- Reopen initial AI setup from Settings at any time and reuse saved API model catalogs.
+
 ## [1.3.0-preview.4.studio.17.39] - 2026-12-12
 
 - Organize artwork on artboards, select objects inside groups and reuse the feather radius for new and existing selections.

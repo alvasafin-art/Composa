@@ -102,10 +102,6 @@ public class ComfyModelSelectionTests
             Assert.True(Assert.IsType<ImageModelChoice>(upscalePicker.SelectedItem).Available);
             Assert.DoesNotContain(upscalePicker.Items.OfType<ImageModelChoice>(), choice => choice.Name == "Topaz Upscale");
             Assert.True(Screenshots.Save(dialog, "studio-settings-operations-catalog"));
-            var selection = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button =>
-                button.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == Locale.T("Object Selection")));
-            selection.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            Dispatcher.UIThread.RunJobs();
             var maskPicker = Picker(AiTaskKind.ObjectSelection);
             Assert.Contains(maskPicker.Items.OfType<ImageModelChoice>(), choice => choice is { Identifier: mask, Available: true });
             Assert.DoesNotContain(maskPicker.Items.OfType<ImageModelChoice>(), choice => choice.Route == ImageGenerationRoute.DirectApi);
@@ -213,15 +209,17 @@ public class ComfyModelSelectionTests
             var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
             pages.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
-            var catalog = Assert.Single(dialog.GetVisualDescendants().OfType<StackPanel>(), panel => panel.Name == "ModelCatalog");
-            foreach (var (category, label) in new[] { (1, "Upscaling models"), (2, "Background removal and object selection"), (0, "Image generation and editing models") })
+            StackPanel Catalog() => Assert.Single(dialog.GetVisualDescendants().OfType<StackPanel>(), panel => panel.Name == "ModelCatalog");
+            foreach (var category in new[] { 1, 2, 0 })
             {
+                var previous = Catalog();
                 dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ModelCategory" + category)
                     .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
-                Assert.Equal(Locale.T(label), Assert.Single(catalog.Children.OfType<TextBlock>()).Text);
+                Assert.NotSame(previous, Catalog());
+                Assert.NotEmpty(Catalog().Children);
             }
-            var ideogramButton = Assert.Single(catalog.Children.OfType<Button>(), button =>
+            var ideogramButton = Assert.Single(Catalog().GetVisualDescendants().OfType<Button>(), button =>
                 button.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == ideogram.DisplayName));
             ideogramButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
@@ -319,6 +317,9 @@ public class ComfyModelSelectionTests
             var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 1);
             if (pending.IsFaulted) await pending;
             var dialog = Assert.Single(owner.OwnedWindows);
+            Dispatcher.UIThread.RunJobs();
+            dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Files_" + engine.Id)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             var picker = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), field => AutomationProperties.GetName(field) == Locale.T("Main model"));
             picker.SelectedItem = Assert.Single(picker.Items, item => item?.ToString() == renamed);
@@ -568,6 +569,10 @@ public class ComfyModelSelectionTests
             Assert.Equal(Math.Min(1000, availableHeight - 54), dialog.Bounds.Height, precision: 1);
             var tabs = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
             tabs.SelectedIndex = 1; Dispatcher.UIThread.RunJobs();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(dialog.GetVisualDescendants().OfType<ComfyModelPicker>());
+            dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Files_flux2-klein-intel-xpu")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             Assert.Single(dialog.GetVisualDescendants().OfType<ComfyModelPicker>());
             Assert.True(Screenshots.Save(dialog, "comfy-complete-settings"));

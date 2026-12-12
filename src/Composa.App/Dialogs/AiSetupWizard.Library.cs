@@ -216,22 +216,7 @@ internal sealed partial class AiSetupWizard
             }
         }
         if (cloud) return rows;
-        // The first heading sits above both columns so category and card align at any text scale.
-        var heading = rows.Children[0];
-        rows.Children.RemoveAt(0);
-        heading.Margin = rows.Margin;
-        rows.Margin = default;
-        nav.VerticalAlignment = VerticalAlignment.Top;
-        var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("164,*"),
-            RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 16, RowSpacing = rows.Spacing };
-        Grid.SetColumn(heading, 1);
-        Grid.SetColumn(rows, 1);
-        Grid.SetRow(nav, 1);
-        Grid.SetRow(rows, 1);
-        columns.Children.Add(heading);
-        columns.Children.Add(nav);
-        columns.Children.Add(rows);
-        return columns;
+        return CategoryColumns(nav, rows);
     }
 
     private Control BuiltInLibrary(Action render)

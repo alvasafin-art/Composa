@@ -207,7 +207,8 @@ public sealed class ImageConnectionTests
                 (Equals(button.Content, Locale.T("Check connection")) || Equals(button.Content, Locale.T("Add"))));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label =>
                 label.IsEffectivelyVisible && label.Text == Locale.T("Selected model"));
-            var protocols = Fields("API protocol");
+            var protocols = Fields(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format")
+                .Concat(Fields(Locale.Language == "ru" ? "Формат API для текста" : "Text API format")).ToArray();
             var modelIds = Fields("Model ID");
             var modelNames = Fields("Display name").Where(box => string.IsNullOrEmpty(box.PlaceholderText)).ToArray();
             var keys = Fields("API key");
@@ -215,13 +216,13 @@ public sealed class ImageConnectionTests
             Assert.Equal(2, modelNames.Length);
             for (var i = 0; i < protocols.Length; i++)
             {
-                Assert.Equal(Position(protocols[i]).X, Position(modelNames[i]).X, precision: 2);
-                Assert.Equal(Position(keys[i]).X, Position(modelIds[i]).X, precision: 2);
+                Assert.Equal(Position(protocols[i]).X, Position(keys[i]).X, precision: 2);
+                Assert.True(Position(keys[i]).X > Position(modelIds[i]).X);
+                Assert.True(Position(modelIds[i]).Y > Position(keys[i]).Y);
                 Assert.Equal(Position(modelIds[i]).Y, Position(modelNames[i]).Y, precision: 2);
                 Assert.Equal(34, modelIds[i].Bounds.Height, precision: 2);
             }
-            Assert.Equal(Position(modelIds[0]).Y - Position(protocols[0]).Y,
-                Position(modelIds[1]).Y - Position(protocols[1]).Y, precision: 2);
+            Assert.Equal(Position(protocols[0]).X, Position(protocols[1]).X, precision: 2);
             Assert.True(Screenshots.Save(dialog, "studio-settings-followup-api"));
             var imageKey = dialog.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "ImageApiKey");
             imageKey.Text = "rejected";

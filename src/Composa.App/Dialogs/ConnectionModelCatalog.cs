@@ -132,7 +132,10 @@ internal sealed class ConnectionModelCatalog
             {
                 BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0),
                 Padding = new Thickness(0, 8, 0, 0),
-                Child = Ui.Column(7, Columns("*,Auto", Heading("Models", 12), toolbar), status, new ScrollViewer { MaxHeight = 240, Content = rows }, add)
+                Margin = new Thickness(0, 16, 0, 0),
+                Child = Ui.Column(7, Columns("*,Auto", Heading(images
+                    ? Locale.Language == "ru" ? "Модели для изображений" : "Image models"
+                    : Locale.Language == "ru" ? "Языковые модели" : "Language models", 15), toolbar), status, new ScrollViewer { MaxHeight = 240, Content = rows }, add)
             };
         }
         endpoint.TextChanged += (_, _) => SelectEndpoint();

@@ -13,7 +13,9 @@ public static partial class AiDialogs
 {
     private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token, ContentControl objectRoute)
     {
-        var rows = Ui.Column(1);
+        var rows = Ui.Column(12);
+        var inventory = Ui.Column(0);
+        string L(string ru, string en) => Locale.Language == "ru" ? ru : en;
         var refreshRows = new List<Action>();
         var actions = new Dictionary<BuiltInModels.Group, Control>();
         var status = Caption("");
@@ -194,7 +196,13 @@ public static partial class AiDialogs
                 remove.IsEnabled = !SettingsTransfer.IsBusy;
                 state.IsVisible = checking || !group.MissingFiles(installed).Any();
             });
-            actions.Add(group, Ui.Row(8, state, button, remove));
+            actions.Add(group, Ui.Row(8, state, button));
+            var locked = AiSetupWizard.IsBaseSelection(group.Name);
+            var entry = InsetRow(Columns("*,Auto,Auto", Caption(group.Name),
+                Caption(string.Format(Locale.T("{0:N0} MB"), group.Files.Sum(f => f.Bytes) / 1e6)),
+                locked ? Caption(L("Встроена", "Included")) : remove), vertical: 10);
+            inventory.Children.Add(entry);
+            refreshRows.Add(() => entry.IsVisible = !checking && !group.MissingFiles(installed).Any());
         }
 
         string Operation(BuiltInModels.Group group) => group.Name switch
@@ -218,8 +226,8 @@ public static partial class AiDialogs
             return group.Name + (profile.Length == 0 ? "" : " · " + Locale.T(profile))
                 + " · " + string.Format(Locale.T("{0:N0} MB"), group.Files.Sum(file => file.Bytes) / 1e6);
         }
-        rows.Children.Add(InsetRow(Columns("1.15*,1.7*,19,13", Caption("Operation"), Caption("Model")), Palette.SettingsSidebar));
-        foreach (var section in BuiltInModels.Groups.GroupBy(Operation))
+        foreach (var section in BuiltInModels.Groups.Where(g => !AiSetupWizard.IsBaseSelection(g.Name))
+            .GroupBy(Operation).OrderBy(g => g.Key switch { "Upscale" => 0, "Fog and depth blur" => 1, "Scene lighting" => 2, _ => 3 }))
         {
             var variants = section.ToArray();
             BuiltInModels.Group Selected() => variants.FirstOrDefault(group => DepthVersion(group) == settings.DepthModel ||
@@ -228,30 +236,20 @@ public static partial class AiDialogs
             var picker = new ComboBox { ItemsSource = variants.Select(Label).ToArray(), SelectedIndex = Array.IndexOf(variants, chosen),
                 HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = variants.Length > 1 };
             var actionHost = new ContentControl { Content = actions[chosen] };
-            var fields = Ui.Column(8, Columns("*,Auto", picker, actionHost));
-            if (section.Key == "Object Selection") fields.Children.Add(objectRoute);
-            if (section.Key == "Scene lighting") fields.Children.Add(marigoldLicence);
-            var detail = InsetRow(fields, Palette.PanelRaised);
-            detail.IsVisible = false;
-            Border? header = null;
-            void RefreshRow()
+            var title = section.Key switch
             {
-                var selected = Selected();
-                var complete = !selected.MissingFiles(installed).Any();
-                picker.IsEnabled = variants.Length > 1 && !SettingsTransfer.IsBusy && !checking;
-                ((Button)header!.Child!).Content = Columns("1.15*,1.7*,19,13", Heading(section.Key, 12), Caption(selected.Name),
-                    ConnectionLight(complete ? "Installed" : "Not installed", checking ? null : complete),
-                    Chevron(detail.IsVisible ? Icons.ChevronDown : Icons.ChevronRight));
-            }
-            header = OperationRow(new Border(), () =>
-            {
-                detail.IsVisible = !detail.IsVisible;
-                header!.Background = detail.IsVisible ? Palette.PanelRaised : null;
-                RefreshRow();
-            }, name: section.Key == "Object Selection" ? "LocalObjectSelection" : "LocalModel-" + variants[0].Files[0].Id);
-            rows.Children.Add(header);
-            rows.Children.Add(detail);
-            refreshRows.Add(RefreshRow);
+                "Scene geometry" => L("Смарт-мокап и изменение ракурса", "Smart Mockup and viewpoint"),
+                "Scene lighting" => L("Изменение освещения", "Change lighting"),
+                "Fog and depth blur" => L("Туман и размытие", "Fog and depth blur"),
+                _ => L("Апскейл", "Upscale")
+            };
+            picker.Name = "LocalModel-" + variants[0].Files[0].Id;
+            var content = Ui.Column(8, Columns("*,Auto", Heading(title, 15), actionHost));
+            if (variants.Length > 1) content.Children.Add(SetupInput(picker));
+            else content.Children.Add(Caption(Label(chosen)));
+            if (section.Key == "Scene lighting") content.Children.Add(marigoldLicence);
+            rows.Children.Add(Card(content, 14));
+            refreshRows.Add(() => picker.IsEnabled = variants.Length > 1 && !SettingsTransfer.IsBusy && !checking);
             picker.SelectionChanged += (_, _) =>
             {
                 if (picker.SelectedIndex < 0) return;
@@ -276,8 +274,17 @@ public static partial class AiDialogs
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AiStorage.Root, false, cancel, observer), cancel));
         gpuRuntime.Click += async (_, _) => await SettingsTransfer.Run("Installing local geometry runtime…", (observer, cancel) =>
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AiStorage.Root, UninstalledGpu(), cancel, observer), cancel));
-        var panel = Ui.Column(9, Card(rows, 0), import,
-            runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime), SettingsTransfer.View(token), status);
+        var basic = Ui.Column(10, objectRoute);
+        foreach (var group in BuiltInModels.Groups.Where(g => AiSetupWizard.IsBaseSelection(g.Name)))
+            basic.Children.Add(Columns("*,Auto", Caption(group.Name), actions[group]));
+        var baseDetails = Disclosure(L("Встроенное выделение и удаление фона", "Built-in selection and background removal"), basic, out var showBase);
+        showBase.Name = "LocalObjectSelection";
+        var inventoryCard = Card(inventory, 0);
+        var installedTitle = Heading(L("Установленные модели", "Installed models"), 16);
+        refreshRows.Add(() => inventoryCard.IsVisible = installedTitle.IsVisible = inventory.Children.Any(item => item.IsVisible));
+        var panel = Ui.Column(14, rows, SettingsTransfer.View(token), status, installedTitle, inventoryCard, baseDetails,
+            Disclosure(L("Импорт и движки моделей", "Import and model runtimes"),
+                Ui.Column(10, import, runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime)), out _));
         var scanRevision = 0;
         async Task RefreshInstalled()
         {

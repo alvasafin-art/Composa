@@ -92,6 +92,25 @@ internal sealed partial class AiSetupWizard
         this.back = back;
         draft = new Settings { ImageGenerationCodexPath = settings.ImageGenerationCodexPath };
         address = settings.ComfyServerUrl;
+        if (!string.IsNullOrWhiteSpace(settings.ImageGenerationApiUrl))
+        {
+            endpoint = settings.ImageGenerationApiUrl;
+            apiName = settings.ImageApiDisplayName;
+            var generation = ImageOperationModels.GenerationOnly(settings);
+            var upscalers = ImageOperationModels.ApiUpscalers(settings);
+            foreach (var (id, name) in ImageOperationModels.ApiCatalog(settings))
+                entries.Add(new Entry(id, string.IsNullOrWhiteSpace(name) ? id : name,
+                    upscalers?.Contains(id) == true ? 2 : generation?.Contains(id) == true ? 1 : 0));
+            if (entries.Count == 0 && !string.IsNullOrWhiteSpace(settings.ImageGenerationApiModel))
+                entries.Add(new Entry(settings.ImageGenerationApiModel, settings.ImageGenerationApiModel, 0));
+            if (settings.EffectiveEnhancerProvider() == "direct")
+            {
+                textAddress = settings.EnhancerApiUrl;
+                textModel = settings.EnhancerApiModel;
+                useImageService = TextEndpoint == textAddress;
+                enhancePrompts = !string.IsNullOrWhiteSpace(textModel);
+            }
+        }
         if (address == ComfyServerAddress.Cloud) comfy = "cloud";
         service = live.SettingsPreview(() => address);
     }
@@ -156,19 +175,30 @@ internal sealed partial class AiSetupWizard
         finally { if (!cancel.IsCancellationRequested) host.IsEnabled = actions.IsEnabled = left.IsEnabled = true; }
     }
 
+    private bool ReusingApi => endpoint.Trim() == destination.ImageGenerationApiUrl && !string.IsNullOrWhiteSpace(endpoint);
+    private DirectImageApi ImageApi() => DirectImageApi.Parse(endpoint.Trim(),
+        ReusingApi ? destination.ImageApiProvider : ImageApiProvider.Automatic);
+
     private Dictionary<string, string?> ValidateApi()
     {
         if (editingEntry) throw new FormatException(T("Сохраните модель или отмените правку.", "Save or cancel the model edit."));
-        if (string.IsNullOrWhiteSpace(apiName) || string.IsNullOrWhiteSpace(apiKey) || entries.Count == 0)
+        if (string.IsNullOrWhiteSpace(apiName) || entries.Count == 0)
             throw new FormatException(T("Введите название и ключ сервиса. Добавьте модель по ID.", "Enter the service name and key and add a model by ID."));
-        var uri = DirectImageGenerator.Endpoint(endpoint);
-        var changes = new Dictionary<string, string?> { [UserApiKeys.Target("ImageApi", uri)] = apiKey.Trim() };
+        var changes = new Dictionary<string, string?>();
+        void Credential(string type, Uri uri, string value, bool sameEndpoint)
+        {
+            var target = UserApiKeys.Target(type, uri);
+            if (!string.IsNullOrWhiteSpace(value)) changes[target] = value.Trim();
+            else if (!sameEndpoint || !Settings.Persist || string.IsNullOrWhiteSpace(UserApiKeys.Read(target)))
+                throw new FormatException(T("Введите ключ API.", "Enter an API key."));
+        }
+        Credential("ImageApi", ImageApi().CredentialEndpoint, apiKey, ReusingApi);
         if (enhancePrompts)
         {
-            if (!TextConfigured || !useImageService && string.IsNullOrWhiteSpace(textKey))
+            if (!TextConfigured)
                 throw new FormatException(T("Проверьте ID модели, адрес и ключ для текста.", "Check the text model ID, URL and key."));
             var chat = Assistant.ChatCompletionAssistantProvider.Endpoint(TextEndpoint);
-            changes[UserApiKeys.Target("Direct", chat)] = (useImageService ? apiKey : textKey).Trim();
+            Credential("Direct", chat, useImageService ? apiKey : textKey, TextEndpoint.Trim() == destination.EnhancerApiUrl);
         }
         return changes;
     }
@@ -194,11 +224,15 @@ internal sealed partial class AiSetupWizard
         var s = destination;
         if (source == "api")
         {
+            var api = ImageApi();
+            if (!ReusingApi)
+            {
+                s.ImageApiProvider = api.Provider;
+                s.ImageModelFamily = ImageModelFamily.Automatic;
+            }
             s.ImageGenerationApiUrl = endpoint.Trim();
-            s.ImageApiProvider = DirectImageApi.Parse(s.ImageGenerationApiUrl).Provider;
-            s.ImageModelFamily = ImageModelFamily.Automatic;
             s.ImageApiDisplayName = apiName.Trim();
-            var scope = DirectImageGenerator.Endpoint(endpoint).AbsoluteUri;
+            var scope = api.CredentialEndpoint.AbsoluteUri;
             s.ImageApiCatalogs[scope] = entries.ToDictionary(e => e.Id, e => e.Name);
             s.ImageApiGenerationOnly[scope] = entries.Where(e => e.Role == 1).Select(e => e.Id).ToHashSet();
             s.ImageApiUpscalers[scope] = entries.Where(e => e.Role == 2).Select(e => e.Id).ToHashSet();
@@ -219,9 +253,10 @@ internal sealed partial class AiSetupWizard
             if (source == "api")
             {
                 var native = entries.FirstOrDefault(e => e.Role == 0 && GeminiImageProfile.Matches(s.ImageGenerationApiUrl, e.Id));
+                var prior = s.ImageOperationApiModels.GetValueOrDefault(task);
                 var entry = GeminiImageProfile.IsLayered(task) ? native :
                     task == AiTaskKind.Upscale ? entries.FirstOrDefault(e => e.Role == 2) ?? native :
-                    entries.FirstOrDefault(e => e.Role == 0 || task == AiTaskKind.GenerateImage && e.Role == 1);
+                    entries.OrderByDescending(e => e.Id == prior).FirstOrDefault(e => e.Role == 0 || task == AiTaskKind.GenerateImage && e.Role == 1);
                 if (entry == null) continue;
                 s.ImageOperationApiModels[task] = entry.Id;
                 if (task == AiTaskKind.GenerateImage) s.ImageGenerationApiModel = entry.Id;

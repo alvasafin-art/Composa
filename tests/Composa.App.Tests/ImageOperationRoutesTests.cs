@@ -79,14 +79,22 @@ public sealed class ImageOperationRoutesTests
             var dialog = Assert.Single(owner.OwnedWindows);
             Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(dialog, "image-operation-connections"));
-            var geometry = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "LocalModel-moge2-vits-normal");
-            geometry.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            geometry.BringIntoView();
+            var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
+            pages.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
-            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), text =>
-                text.IsEffectivelyVisible && text.Text?.Contains("Settings → Operations") == true);
+            void Click(string name)
+            {
+                dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Name == name)
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+            }
+            Click("Tab_Composa");
+            var geometry = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.Name == "LocalModel-moge2-vits-normal");
+            Assert.True(geometry.IsEffectivelyVisible);
             Assert.True(Screenshots.Save(dialog, "built-in-operation-table"));
-            geometry.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            pages.SelectedIndex = 6;
+            Dispatcher.UIThread.RunJobs();
+            Click("Advanced");
             SelectRoute(AiTaskKind.GenerativeExpand, ImageGenerationRoute.DirectApi);
             SelectRoute(AiTaskKind.Upscale, ImageGenerationRoute.LocalCodex);
             SelectRoute(AiTaskKind.ObjectSelection, ImageGenerationRoute.DirectApi);
@@ -108,11 +116,8 @@ public sealed class ImageOperationRoutesTests
 
             void SelectRoute(AiTaskKind task, ImageGenerationRoute route)
             {
-                (dialog.GetVisualDescendants().OfType<Button>().SingleOrDefault(button => button.Name == "Operation" + task && button.IsEffectivelyVisible)
-                    ?? dialog.GetVisualDescendants().OfType<Button>().Single(button => task == AiTaskKind.ObjectSelection && button.Name == "LocalObjectSelection" && button.IsEffectivelyVisible))
-                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-                Dispatcher.UIThread.RunJobs();
                 var field = dialog.GetVisualDescendants().OfType<ComboBox>().Single(combo => combo.Name == "DefaultModel" + task);
+                Assert.True(field.IsEffectivelyVisible);
                 field.SelectedItem = Assert.Single(field.Items.OfType<ImageModelChoice>(), choice => choice.Route == route);
                 Dispatcher.UIThread.RunJobs();
             }

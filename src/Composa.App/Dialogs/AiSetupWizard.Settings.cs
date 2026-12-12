@@ -231,7 +231,7 @@ internal sealed partial class AiSetupWizard
             detected.IsReadOnly = true;
             void Detect()
             {
-                try { detected.Text = DirectImageApi.Parse(urlInput.Text ?? "").Protocol; }
+                try { detected.Text = ImageApi().Protocol; }
                 catch (FormatException) { detected.Text = T("По адресу API", "Based on API URL"); }
             }
             urlInput.TextChanged += (_, _) => Detect();
@@ -240,7 +240,7 @@ internal sealed partial class AiSetupWizard
         }
         var format = Field(T("Формат API для изображений", "Image API format"), formatControl);
         var url = Field(T("Базовый адрес API", "API base URL"), urlInput);
-        var keyInput = Input(apiKey, "sk-…", v => apiKey = v, true);
+        var keyInput = Input(apiKey, !demo && ReusingApi ? T("Сохранённый ключ можно оставить", "Keep the saved key or enter a new one") : "sk-…", v => apiKey = v, true);
         keyInput.Name = "ImageServiceKey";
         var keyField = Field(T("Ключ API", "API key"), keyInput);
         var catalog = Ui.Column(10, Heading(T("Модели для изображений", "Image models"), 15), models, open, add);
@@ -494,25 +494,11 @@ internal sealed partial class AiSetupWizard
         void Populate()
         {
             advanced.Children.Clear();
-            foreach (var task in new[] { AiTaskKind.GenerativeFill, AiTaskKind.RemoveObject, AiTaskKind.GenerativeExpand, AiTaskKind.ChangeBackground, AiTaskKind.Harmonize })
+            foreach (var task in EditTasks)
                 advanced.Children.Add(Row(task, Locale.T(task.DisplayName())));
         }
         Populate();
-        advanced.IsVisible = false;
-        var expand = SetupLink(T("Выбрать модели для отдельных операций", "Choose models per operation"), () =>
-        {
-            advanced.IsVisible = !advanced.IsVisible;
-        }, 13);
-        expand.Name = "Advanced";
-        expand.HorizontalAlignment = HorizontalAlignment.Left;
-        return Ui.Column(16, Heading(T("Модели по умолчанию", "Default models"), 16),
-            Card(Ui.Column(13, Row(AiTaskKind.GenerateImage, T("Создание изображений", "Image generation")),
-                Row(AiTaskKind.ImageEdit, T("Редактирование изображений", "Image editing")),
-                expand, advanced), 18),
-            Heading(T("Другие инструменты", "Other tools"), 16),
-            Card(Ui.Column(13, Row(AiTaskKind.ObjectSelection, T("Удаление фона", "Background removal")),
-                Row(AiTaskKind.Upscale, T("Апскейл", "Upscale"))), 18),
-            Columns("*,Auto", Heading("Prompt enhancer", 15), ActionButton("PromptSettings", T("Настроить", "Configure"), () => related(2))));
+        return OperationLayout(Row, advanced, () => related(2));
     }
 #endif
 }

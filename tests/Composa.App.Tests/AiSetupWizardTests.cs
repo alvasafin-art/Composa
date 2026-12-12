@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -25,6 +26,81 @@ public class AiSetupWizardTests
         Find<Button>(window, id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+    }
+
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.LightNeutral)]
+    [InlineData("ru", EditorTheme.DarkNeutral)]
+    [InlineData("en", EditorTheme.Classic)]
+    public async Task Narrow_settings_keep_categories_aligned_and_disabled_models_in_place(string language, EditorTheme theme)
+    {
+        var app = Assert.IsType<App>(Avalonia.Application.Current);
+        var previousTheme = app.CurrentTheme;
+        var previousLanguage = Locale.Language;
+        var owner = new Window();
+        owner.Show();
+        var settings = new Settings();
+        var engine = new AiTaskService(() => settings.ComfyServerUrl, Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+        try
+        {
+            Locale.Language = language;
+            app.ApplyTheme(theme);
+            var pending = AiDialogs.SettingsDialog(owner, settings, engine, page: 1);
+            var dialog = Assert.Single(owner.OwnedWindows);
+            dialog.Width = 820;
+            dialog.Height = 640;
+            Dispatcher.UIThread.RunJobs();
+            Press(dialog, "Details_ideogram-4.6-dev");
+            var category = Find<Button>(dialog, "ModelCategory0");
+            var title = Find<Button>(dialog, "Files_ideogram-4.6-dev");
+            var card = title.GetVisualAncestors().OfType<Border>().First(b => b.Child is StackPanel);
+            Assert.Equal(category.TranslatePoint(default, dialog)!.Value.Y, card.TranslatePoint(default, dialog)!.Value.Y, 1);
+            var toggle = card.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "ShowImageModel");
+            Assert.True(toggle.TranslatePoint(default, dialog)!.Value.X + toggle.Bounds.Width < dialog.Width);
+            toggle.IsChecked = false;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(Find<Button>(dialog, "Files_ideogram-4.6-dev").GetVisualAncestors().OfType<Border>()
+                .First(b => b.Child is StackPanel).GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "ShowImageModel").IsChecked);
+            Assert.True(Screenshots.Save(dialog, "studio-narrow-models-" + theme));
+            Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>()).SelectedIndex = 6;
+            Dispatcher.UIThread.RunJobs();
+            Press(dialog, "Advanced");
+            Assert.True(Screenshots.Save(dialog, "studio-narrow-operations-" + theme));
+            dialog.Close(true);
+            Assert.True(await pending);
+            Assert.Single(settings.HiddenImageModels);
+        }
+        finally { owner.Close(); Locale.Language = previousLanguage; app.ApplyTheme(previousTheme); }
+    }
+
+    [AvaloniaFact]
+    public async Task Reopening_api_retains_catalog_roles_and_keeps_credentials_out_of_fields()
+    {
+        var settings = new Settings { ImageGenerationApiUrl = "https://example.org/v1", ImageApiDisplayName = "Studio" };
+        var scope = DirectImageGenerator.From(settings).Api.CredentialEndpoint.AbsoluteUri;
+        settings.ImageApiCatalogs[scope] = new() { ["art"] = "Art", ["detail"] = "Detail" };
+        settings.ImageApiUpscalers[scope] = ["detail"];
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            var dialog = Wizard(settings).CreateWindow(owner);
+            var result = dialog.Ask(owner);
+            Dispatcher.UIThread.RunJobs();
+            Press(dialog, "Start_api");
+            Assert.Equal("Studio", Find<TextBox>(dialog, "ImageServiceName").Text);
+            Assert.True(string.IsNullOrEmpty(Find<TextBox>(dialog, "ImageServiceKey").Text));
+            Find<TextBox>(dialog, "ImageServiceKey").Text = "test-secret";
+            Dispatcher.UIThread.RunJobs();
+            Press(dialog, "Next");
+            Press(dialog, "Next");
+            Press(dialog, "Finish");
+            Assert.True(await result.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.Equal(2, settings.ImageApiCatalogs[scope].Count);
+            Assert.Contains("detail", settings.ImageApiUpscalers[scope]);
+            Assert.Equal("detail", settings.ImageOperationApiModels[AiTaskKind.Upscale]);
+        }
+        finally { owner.Close(); }
     }
 
     [AvaloniaFact]

@@ -139,6 +139,7 @@ public static partial class AiDialogs
         service = live.SettingsPreview();
         using var lifetime = new CancellationTokenSource();
         DialogWindow? settingsDialog = null;
+        bool restartSetup = false, launchSetup = false;
         var showContext = new Controls.EditorSwitch { Content = Locale.T("Show AI context bounds after selection"), IsChecked = settings.AiShowContextBounds };
         var contextPercent = Ui.Number(settings.AiSelectionContextPercent, AutomaticAiMask.MinimumContextPercent,
             AutomaticAiMask.MaximumContextPercent, _ => { }, step: 5, width: 130);
@@ -662,9 +663,11 @@ public static partial class AiDialogs
                     ? pack.ModelName ?? pack.DisplayName : service.Engines.ModelFor(pack, task.Value, new Dictionary<string, string>()).Name);
             }
         }
+        bool filesExpanded = false;
         void SelectFileProfile(ModelFileProfile pack)
         {
             library = LibraryFor(pack);
+            filesExpanded = true;
             selectedFileProfile = pack;
             if (!pack.Engine.PaidApi && pack.DeliveryKey == null) models.ShowFilesFor(pack.Engine, pack.Tool);
             RenderModels();
@@ -741,7 +744,7 @@ public static partial class AiDialogs
                 if (enabled) localServer = url.Text;
                 url.Text = enabled ? ComfyServerAddress.Cloud : localServer;
                 url.IsReadOnly = enabled;
-                if (enabled) showComfyKey?.Invoke();
+                if (enabled && firstRun) showComfyKey?.Invoke();
             });
         url.IsReadOnly = url.Text == ComfyServerAddress.Cloud;
         sessionKey.TextChanged += (_, _) => comfyCheck.Reset();
@@ -905,41 +908,67 @@ public static partial class AiDialogs
         var promptPage = firstRun ? new ContentControl() : PageWithAction("Prompt enhancer", refreshTextModels,
             Card(Ui.Column(12, Columns("*,19", Heading("Language model", 15), promptLight), promptConfiguration, textConnectionCheck.View)),
             MasterDetail(promptList, Card(promptInstructions), 250));
-        var serverPanel = Card(Ui.Column(9, Heading("ComfyUI server"), connection, credentials));
+        cloudMode.IsVisible = firstRun;
+        var serverPanel = Ui.Column(12, connection, credentials,
+            SetupLink(Locale.T("Workflows"), () => openRelated?.Invoke(4), 13));
+        var revealConnection = new Dictionary<int, Action<bool>>();
+        string Translated(string ru, string en) => Locale.Language == "ru" ? ru : en;
         var connectionLights = new Dictionary<int, List<Border>>();
         Control ConnectionPage(int index, Control details)
         {
-            var list = Ui.Column(12);
+            var list = Ui.Column(11);
+            var cards = new Dictionary<int, (Button Button, Border Host)>();
+            void Display(bool expanded)
+            {
+                var active = index == 0 && cloudMode.IsChecked == true ? 10 : index;
+                foreach (var item in cards.Values) item.Host.Child = null;
+                foreach (var (key, (button, host)) in cards)
+                {
+                    bool show = expanded && key == active;
+                    host.IsVisible = show;
+                    button.Content = show ? Translated("Свернуть", "Collapse") : Translated("Настроить", "Configure");
+                    if (show) host.Child = details;
+                }
+            }
+            revealConnection[index] = Display;
             foreach (var (target, label, type) in new[]
             {
-                (0, "ComfyUI", "Workflows and Comfy credits"),
-                (5, "API", "Language model and image operations"),
-                (11, "Codex CLI", "This computer or ComfyUI server")
+                (0, "ComfyUI", Translated("На этом компьютере или по адресу сервера", "This computer or a server URL")),
+                (10, "Comfy Cloud", Translated("Облачный аккаунт Comfy", "Comfy cloud account")),
+                (5, "API", Translated("Модели для работы с изображениями и улучшения промптов", "Image models and prompt enhancement")),
+                (11, "Codex CLI", Translated("На этом компьютере или на сервере ComfyUI", "This computer or a ComfyUI server"))
             })
             {
                 var light = new Border();
                 if (!connectionLights.TryGetValue(target, out var slots)) connectionLights[target] = slots = [];
                 slots.Add(light);
-                var button = Ui.TextButton("Configure", () => openRelated?.Invoke(target));
+                var host = new Border();
+                var button = Ui.TextButton("Configure", () =>
+                {
+                    if (host.IsVisible) { Display(false); return; }
+                    var tab = target == 10 ? 0 : target;
+                    if (tab == 0)
+                    {
+                        cloudMode.IsChecked = target == 10;
+                        credentials.IsExpanded = target == 10;
+                    }
+                    if (tab != index) openRelated?.Invoke(tab);
+                    revealConnection[tab](true);
+                });
+                cards.Add(target, (button, host));
                 button.Name = "ConfigureConnection" + target;
                 button.MinWidth = 120;
                 button.MinHeight = 34;
                 button.FontWeight = Avalonia.Media.FontWeight.SemiBold;
                 var row = Columns("*,19,Auto", Ui.Column(4, Heading(label, 15), Caption(type)), light, button);
-                if (target != index) { list.Children.Add(Card(row, 16)); continue; }
-                var panel = Ui.Column(14, row, details);
-                button.Content = Locale.T("Collapse");
-                button.Click += (_, _) =>
-                {
-                    details.IsVisible = !details.IsVisible;
-                    button.Content = Locale.T(details.IsVisible ? "Collapse" : "Configure");
-                };
-                list.Children.Add(Card(panel, 16));
+                list.Children.Add(Card(Ui.Column(14, row, host), 16));
             }
+            Display(index != 0 || page == 0);
             return Page("Connections", list);
         }
         void RefreshConnectionLights(int index, Func<Border> light)
         {
+            if (index == 0 && cloudMode.IsChecked == true) index = 10;
             if (connectionLights.TryGetValue(index, out var slots))
                 foreach (var slot in slots) slot.Child = light();
         }
@@ -959,24 +988,21 @@ public static partial class AiDialogs
         StyleGenerationPicker(executionPicker, "Execution mode");
         var performancePage = Page("Performance", PerformanceSections(owner, settings, editor?.Canvas, editorGpu, rasterGpu, selectionGpu, devices, lifetime.Token,
             out var applyGeometry));
-        var modelMaster = Ui.Column(2);
-        modelMaster.Name = "ModelCatalog";
+        var expandedModels = new HashSet<string>();
+        Border? openModelHost = null;
         var modelUsage = Ui.Column(6);
         var modelHeading = Heading("", 15);
-        var categories = Ui.Column(4);
         int category = 0;
         static int Category(ModelFileProfile p) => p.Engine.PaidApi ? 3 : p.Tool switch
         {
             AiTaskKind.Upscale => 1, AiTaskKind.ObjectSelection => 2, _ => 0
         };
-        var modelList = Ui.Column(16, categories, modelMaster);
-        modelList.VerticalAlignment = VerticalAlignment.Top;
         var regionOptions = Ui.Column(6);
         var modelDetails = Card(Ui.Column(14, modelHeading, models, installStatus, SettingsTransfer.View(lifetime.Token), regionOptions, modelUsage));
         modelDetails.VerticalAlignment = VerticalAlignment.Top;
         var modelTabs = new Border();
         var builtInLibrary = new Border();
-        var externalLibrary = firstRun || preview ? new Grid() : MasterDetail(modelList, modelDetails, 240);
+        var externalLibrary = new Border();
         var manageConnection = SetupLink(Locale.Language == "ru" ? "Добавить модели" : "Add models",
             () => openRelated?.Invoke(library == "API" ? 5 : library == "CLI" ? 11 : 0), 13);
         manageConnection.HorizontalAlignment = HorizontalAlignment.Left;
@@ -984,6 +1010,8 @@ public static partial class AiDialogs
         var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token, objectRoute);
         var aiStorage = AiStorageSettings(owner, settings, () => localComfy.Resolve(ComfyServerAddress.Parse(url.Text ?? "").ToString()),
             lifetime.Token, out var saveAiStorage);
+        if (!firstRun && !preview) builtInLibrary.Child = Ui.Column(16, localModels, aiStorage);
+        modelTabs.Margin = new Thickness(0, 0, 0, 10);
         var modelPage = Page("Models", firstRun ? new Border() :
             Ui.Column(16, modelTabs, builtInLibrary, externalLibrary, manageConnection));
         Control previewFiles = new ContentControl();
@@ -999,23 +1027,18 @@ public static partial class AiDialogs
                 if (button.Name == "FetchTextApiModels") button.IsEnabled = false;
         }
 #endif
-        var promptTable = Ui.Column(0);
-        var operationTable = Ui.Column(1);
-        var repairExpanded = false;
-        AiTaskKind? expandedOperation = initialOperation;
+        var operationTable = new Border();
+        bool advancedOpen = initialOperation is { } initial && AiSetupWizard.EditTasks.Contains(initial);
         bool refreshQueued = false;
-        var operationsPage = Page("Operations",
-            Ui.Column(8, Heading("Prompt enhancer", 13), Card(promptTable, 0)),
-            Ui.Column(8, Heading("Image operations", 13), Heading("External services", 12), Card(operationTable, 0)),
-            firstRun ? new Border() : Ui.Column(8, Heading("Built-in Composa operations", 13), localModels, aiStorage));
+        var operationsPage = Page("Operations", operationTable);
         var apiTextLight = new Border();
-        var localHome = localModels.Parent as Panel;
         var apiImageLight = new Border();
         Control ConnectionCard(string title, Control content, Border light) =>
             Card(Ui.Column(12, Columns("*,19", Heading(title, 14), light), content));
-        var imagePage = firstRun ? new ContentControl() : ConnectionPage(5, Ui.Column(16,
-            ConnectionCard("Language model", textConnectionHost, apiTextLight),
-            ConnectionCard("Image operations", imageConnection.View, apiImageLight)));
+        var imagePage = firstRun ? new ContentControl() : ConnectionPage(5, Ui.Column(28,
+            Ui.Column(10, Columns("*,19", Heading("Image operations", 14), apiImageLight), imageConnection.View),
+            Ui.Column(10, Columns("*,19", Heading(Translated("Улучшение промптов", "Prompt enhancement"), 15), apiTextLight),
+                textConnectionHost, SetupLink(Locale.T("Prompt enhancer"), () => openPrompt?.Invoke(null, null), 13))));
         var cliLocation = SetupInput(Ui.Combo(new[] { "local", "remote" }, remoteHelp.IsVisible ||
             initialOperation is { } op && settings.ImageRouteFor(op) == ImageGenerationRoute.RemoteCodex ||
             initialOperation == null && settings.ImageRouteFor(AiTaskKind.GenerateImage) == ImageGenerationRoute.RemoteCodex ? "remote" : "local",
@@ -1273,6 +1296,7 @@ public static partial class AiDialogs
             var entry = anchors[index];
             search.Text = "";
             Navigate(entry.Page, false);
+            if (revealConnection.TryGetValue(entry.Page, out var reveal)) reveal(true);
             if (entry.Section != null) entry.Section.IsExpanded = true;
             entry.Select?.Invoke();
             Avalonia.Threading.Dispatcher.UIThread.Post(() => { entry.Target.BringIntoView(); entry.Target.Focus(); });
@@ -1315,7 +1339,11 @@ public static partial class AiDialogs
             else history.Clear();
             body.SelectedIndex = index;
         }
-        openRelated = index => Navigate(index, true);
+        openRelated = index =>
+        {
+            Navigate(index, true);
+            if (revealConnection.TryGetValue(index, out var reveal)) reveal(true);
+        };
         back.Click += (_, _) =>
         {
             if (!history.TryPop(out var route)) return;
@@ -1370,87 +1398,81 @@ public static partial class AiDialogs
         ImageModelChoice[] OperationChoices(AiTaskKind task, ImageModelChoice? current, bool onlyCurrent = false) =>
             ImageOperationModels.Choices(service, task, EngineForOperation(task), CurrentFiles(), workflowDraft, settings,
                 ServerMatchesDraft(), HasCredits(), imageConnection.ModelOptions(task), current, onlyCurrent, hiddenModels);
-        Border OperationConnection(ImageModelChoice? choice)
+        void Assign(AiTaskKind task, ImageModelChoice chosen)
         {
-            if (choice == null) return ConnectionLight("Choose a model", null);
-            if (choice.BuiltIn) return ConnectionLight("Built-in", true);
-            if (choice.Direct is { } direct)
+            if (workflowDraft.Assignments.ContainsKey(task) && EngineForOperation(task) is { } previous)
+                workflowDraft.AssignedEngines.TryAdd(task, previous.Id);
+            if (chosen.Route == ImageGenerationRoute.ComfyWorkflow)
             {
-                if (direct.Route == ImageGenerationRoute.DirectApi && (!ImageOperationModels.IsUtility(direct.Task) || direct.UsesConfiguredUpscaler))
-                    return ConnectionLight(imageConnection.ApiCheckMessage, imageConnection.ApiConnected);
-                if (direct.Route == ImageGenerationRoute.RemoteCodex) return imageConnection.RemoteCliCheck.Light();
-                var problem = direct.Availability(direct.Task);
-                return ConnectionLight(problem ?? (direct.Route == ImageGenerationRoute.LocalCodex
-                    ? "CLI executable found." : "Connection has not been checked"),
-                    problem != null ? false : direct.Route == ImageGenerationRoute.LocalCodex ? true : null);
+                if (!chosen.AssignedWorkflow && chosen.FileSlot is { } slot) models.UseFile(slot, chosen.Identifier);
+                taskDrafts[task.ToString()] = chosen.Engine.Id;
+                changedAssignments.Add(task.ToString());
+                routeDrafts[chosen.ModelKey] = chosen.Engine.Id;
+                if (chosen.AssignedWorkflow) workflowDraft.FactoryDefaults.Remove(task);
+                else if (workflowDraft.Assignments.ContainsKey(task)) workflowDraft.FactoryDefaults.Add(task);
             }
-            return ServerMatchesDraft() ? ConnectionLight("Connected to ComfyUI.", true) : comfyCheck.Light();
+            imageConnection.SetDefault(task, chosen);
         }
+
         void RenderOperations()
         {
-            if (body.SelectedIndex != 6) return;
-            promptTable.Children.Clear();
-            operationTable.Children.Clear();
-            objectRoute.Content = null;
-            const string columns = "1.15*,1.7*,19,13";
-            promptTable.Children.Add(InsetRow(Columns(columns, Caption("Model"), Caption("Model and execution route")), Palette.SettingsSidebar));
-            operationTable.Children.Add(InsetRow(Columns(columns, Caption("Operation"), Caption("Default model and execution route")), Palette.SettingsSidebar));
-            var textMethod = selectedProvider switch
-            {
-                "direct" => "API directly", "local-codex" => "CLI on this computer",
-                "comfy" => "Comfy credits", _ => "CLI on the ComfyUI server"
-            };
-            promptTable.Children.Add(OperationRow(Columns(columns, Heading("Language model", 12),
-                Caption(operationTextModel.Text + " · " + Locale.T(textMethod)),
-                selectedProvider == "direct" ? ConnectionLight(textCatalog.CheckMessage, textCatalog.Connected) : textConnectionCheck.Light(),
-                Chevron(Icons.ChevronRight)),
-                () => openPrompt?.Invoke(null, null)));
-            foreach (var task in AiGenerationControls.VisibleOperations.Where(AiGenerationControls.IsOperationEnabled))
+            if (body.SelectedIndex != 6 || preview) return;
+            bool ru = Locale.Language == "ru";
+            Control Row(AiTaskKind task, string title)
             {
                 var saved = OperationDefault(task);
-                var expanded = expandedOperation == task;
-                bool withLocalModel = saved?.BuiltIn == true && !firstRun && task == AiTaskKind.ObjectSelection;
-                var options = OperationChoices(task, saved, onlyCurrent: !expanded && !withLocalModel);
-                var current = options.FirstOrDefault(choice => choice.SelectionKey == saved?.SelectionKey);
-                var name = current == null ? Locale.T("Choose a model") :
-                    $"{Locale.T(current.Name)} · {Locale.T(current.ConnectionLabel)}";
-                if (!withLocalModel) operationTable.Children.Add(OperationRow(Columns(columns, Heading(task.DisplayName(), 12),
-                    Caption(name), OperationConnection(current), Chevron(expanded ? Icons.ChevronDown : Icons.ChevronRight)), () =>
-                    {
-                        repairExpanded = false;
-                        expandedOperation = expanded ? null : task;
-                        RenderOperations();
-                    }, expanded, AiGenerationControls.IsOperationEnabled(task), "Operation" + task));
-                if (!expanded && !withLocalModel) continue;
-
+                var options = OperationChoices(task, saved);
                 var picker = new ComboBox { Name = "DefaultModel" + task, PlaceholderText = Locale.T("Choose a model") };
-                AiGenerationControls.PresentImageModels(picker, options);
+                AiGenerationControls.PresentImageModels(picker, options, compactSelection: true);
                 SetupInput(picker);
-                picker.SelectedItem = current;
-                picker.IsEnabled = options.Length > 0;
+                picker.HorizontalAlignment = HorizontalAlignment.Stretch;
+                picker.Width = double.NaN;
+                picker.Height = 34;
+                picker.SelectedItem = options.FirstOrDefault(choice => choice.SelectionKey == saved?.SelectionKey);
                 picker.SelectionChanged += (_, _) =>
                 {
                     if (picker.SelectedItem is not ImageModelChoice chosen) return;
-                    if (workflowDraft.Assignments.ContainsKey(task) && EngineForOperation(task) is { } previous)
-                        workflowDraft.AssignedEngines.TryAdd(task, previous.Id);
-                    if (chosen.Route == ImageGenerationRoute.ComfyWorkflow)
+                    Assign(task, chosen);
+                    if (task != AiTaskKind.ImageEdit) return;
+                    foreach (var edit in AiSetupWizard.EditTasks)
                     {
-                        if (!chosen.AssignedWorkflow && chosen.FileSlot is { } slot) models.UseFile(slot, chosen.Identifier);
-                        taskDrafts[task.ToString()] = chosen.Engine.Id;
-                        changedAssignments.Add(task.ToString());
-                        routeDrafts[chosen.ModelKey] = chosen.Engine.Id;
-                        if (chosen.AssignedWorkflow) workflowDraft.FactoryDefaults.Remove(task);
-                        else if (workflowDraft.Assignments.ContainsKey(task)) workflowDraft.FactoryDefaults.Add(task);
+                        var prior = OperationDefault(edit);
+                        // Keep intentional exceptions and custom workflows when changing the common editing model.
+                        if (prior?.AssignedWorkflow == true || prior != null && prior.SelectionKey != saved?.SelectionKey &&
+                            (settings.AiTaskEngineIds.ContainsKey(edit.ToString()) || settings.ImageOperationRoutes.ContainsKey(edit) ||
+                             changedAssignments.Contains(edit.ToString()))) continue;
+                        var match = OperationChoices(edit, prior).FirstOrDefault(c => c.SelectionKey == chosen.SelectionKey);
+                        if (match != null) Assign(edit, match);
                     }
-                    imageConnection.SetDefault(task, chosen);
                 };
-                var field = SetupField("Default model", picker);
-                var detail = Ui.Column(7, field);
-                if (!picker.IsEnabled) detail.Children.Add(Caption("No compatible model is available on the configured connections."));
-                if (withLocalModel) objectRoute.Content = detail;
-                else operationTable.Children.Add(InsetRow(detail, Palette.PanelRaised, vertical: 12));
+                Control field = picker;
+                if (options.Length == 0)
+                {
+                    var link = SetupLink(ru ? "Открыть библиотеку моделей" : "Open model library", () =>
+                    {
+                        library = "ComfyUI";
+                        category = task == AiTaskKind.Upscale ? 1 : task == AiTaskKind.ObjectSelection ? 2 : 0;
+                        selectedFileProfile = null;
+                        filesExpanded = false;
+                        openRelated?.Invoke(1);
+                    }, 13);
+                    link.Name = "LibraryFor" + task;
+                    link.HorizontalAlignment = HorizontalAlignment.Left;
+                    field = Ui.Column(0, picker, link);
+                    picker.IsVisible = false;
+                    picker.IsEnabled = false;
+                }
+                var text = Ui.Label(title);
+                text.VerticalAlignment = VerticalAlignment.Center;
+                return Columns("2*,3*", text, field);
             }
 
+            var advanced = Ui.Column(12);
+            foreach (var task in AiSetupWizard.EditTasks)
+                advanced.Children.Add(Row(task, Locale.T(task.DisplayName())));
+            foreach (var task in new[] { AiTaskKind.DecomposeImage, AiTaskKind.GenerateSvg })
+                if (OperationChoices(task, OperationDefault(task)).Length != 0)
+                    advanced.Children.Add(Row(task, Locale.T(task.DisplayName())));
             var repairOptions = OperationChoices(AiTaskKind.ImageEdit, OperationDefault(AiTaskKind.ImageEdit))
                 .Where(choice => choice.Available).ToArray();
             var repairLabels = new[] { MainWindow.AnyAngleModelName }.Concat(repairOptions.Select(choice =>
@@ -1467,27 +1489,20 @@ public static partial class AiDialogs
                 if (repairPicker.SelectedIndex == 0) cameraRepairModelKey = null;
                 else if (repairPicker.SelectedIndex > 0 && repairPicker.SelectedIndex <= repairOptions.Length)
                     cameraRepairModelKey = repairOptions[repairPicker.SelectedIndex - 1].SelectionKey;
-                RenderOperations();
             };
-            SetupInput(repairPicker);
-            operationTable.Children.Add(OperationRow(Columns(columns, Heading("Restore Viewpoint with AI", 12),
-                Caption(repairLabels[selectedRepair]), selectedRepair == 0 ? comfyCheck.Light() :
-                    OperationConnection(repairOptions.ElementAtOrDefault(selectedRepair - 1)),
-                Chevron(repairExpanded ? Icons.ChevronDown : Icons.ChevronRight)), () =>
-                {
-                    expandedOperation = null;
-                    repairExpanded = !repairExpanded;
-                    RenderOperations();
-                }, repairExpanded));
-            if (repairExpanded)
-                operationTable.Children.Add(InsetRow(SetupField("Default model", repairPicker), Palette.PanelRaised, vertical: 12));
-
-
+            advanced.Children.Add(Columns("2*,3*", Ui.Label(Locale.T("Restore Viewpoint with AI")), SetupInput(repairPicker)));
+            operationTable.Child = AiSetupWizard.OperationLayout(Row, advanced, () => openPrompt?.Invoke(null, null),
+                advancedOpen, value => advancedOpen = value);
         }
 
         void RenderModels()
         {
-            modelMaster.Children.Clear();
+            if (firstRun) return;
+            var categories = Ui.Column(4);
+            var modelMaster = Ui.Column(9);
+            modelMaster.Name = "ModelCatalog";
+            if (openModelHost != null) openModelHost.Child = null;
+            openModelHost = null;
             modelUsage.Children.Clear();
             var files = CurrentFiles();
             var catalog = ServerMatchesDraft() ? service.ServerCapabilities : null;
@@ -1517,6 +1532,7 @@ public static partial class AiDialogs
                 if (library is "CLI" or "API" && !profiles.Any(p => LibraryFor(p) == library)) library = "ComfyUI";
                 modelTabs.Child = AiSetupWizard.Tabs(library, key =>
                 {
+                    filesExpanded = false;
                     library = key;
                     selectedFileProfile = null;
                     RenderModels();
@@ -1527,8 +1543,7 @@ public static partial class AiDialogs
                 builtInLibrary.IsVisible = library == "Composa";
                 if (library == "Composa")
                 {
-                    localHome?.Children.Remove(localModels);
-                    builtInLibrary.Child = localModels;
+                    externalLibrary.Child = null;
                     return;
                 }
                 profiles = profiles.Where(p => LibraryFor(p) == (library == "Cloud" ? "ComfyUI" : library)).ToArray();
@@ -1542,6 +1557,7 @@ public static partial class AiDialogs
                         var item = NavigationButton(Locale.Language == "ru" ? ru : en, icon, () =>
                         {
                             selectedFileProfile = null;
+                            filesExpanded = false;
                             category = key;
                             RenderModels();
                         });
@@ -1615,26 +1631,133 @@ public static partial class AiDialogs
             if (selected != previous && selected is { DeliveryKey: null, Engine.PaidApi: false } first)
                 models.ShowFilesFor(first.Engine, first.Tool);
             modelHeading.Text = selected?.Name ?? Locale.T("No configurable model files");
-            foreach (var group in profiles.GroupBy(pack => pack.Tool).OrderBy(group => group.Key))
+            if (!preview)
             {
-                modelMaster.Children.Add(Caption(group.Key switch
+                bool ruCatalog = Locale.Language == "ru";
+                string L(string ru, string en) => ruCatalog ? ru : en;
+                bool Installed(ModelFileProfile pack) => pack.File != null || catalog != null &&
+                    ComfyModelPicker.FileSlots(service.Engines, pack.Engine, pack.Tool).All(slot =>
+                        catalog.ModelChoices.TryGetValue(slot.LoaderKey, out var available) &&
+                        WorkflowModels.ResolveSlot(slot, files.GetValueOrDefault(slot.Key) ?? slot.Default, available) != null);
+                var groups = profiles.GroupBy(pack => pack.DeliveryKey != null || pack.Engine.PaidApi ? 0 :
+                    Installed(pack) ? 1 : 2).OrderBy(g => g.Key);
+                foreach (var group in groups)
                 {
-                    AiTaskKind.Upscale => "Upscaling models",
-                    AiTaskKind.ObjectSelection => "Background removal and object selection",
-                    _ => "Image generation and editing models"
-                }));
-                foreach (var pack in group.OrderBy(pack => pack.Engine.PaidApi || pack.DeliveryKey != null)
-                    .ThenBy(pack => pack.Name, StringComparer.CurrentCultureIgnoreCase))
-                {
-                    var button = RowButton(Heading(pack.Name, 12), () =>
+                    var header = Heading(group.Key switch
                     {
-                        if (pack.File is { FileSlot: { } slot } file) models.UseFile(slot, file.Identifier);
-                        SelectFileProfile(pack);
-                    });
-                    if (pack.File is { } file) Locale.Tip(button, file.Identifier);
-                    if (pack == selected) button.Background = Palette.SettingsSelection;
-                    modelMaster.Children.Add(button);
+                        1 => L("Установлены", "Installed"),
+                        2 => catalog == null ? L("Каталог ComfyUI", "ComfyUI catalog") : L("Доступны для установки", "Available to install"),
+                        _ => category == 3 && categories.IsVisible ? "ComfyUI credits" : L("Подключены", "Connected")
+                    }, 15);
+                    if (modelMaster.Children.Count > 0) header.Margin = new Thickness(0, 10, 0, 0);
+                    modelMaster.Children.Add(header);
+                    foreach (var pack in group.OrderBy(p => AiSetupWizard.ModelOrder(p.Engine.Id)))
+                    {
+                        var engine = pack.Engine;
+                        var key = pack.DeliveryKey ?? pack.File?.SelectionKey ?? engine.Id + pack.Tool;
+                        bool showing = selected == pack && filesExpanded;
+                        void ShowFiles()
+                        {
+                            if (showing) { filesExpanded = false; RenderModels(); return; }
+                            if (pack.File is { FileSlot: { } slot } file) models.UseFile(slot, file.Identifier);
+                            SelectFileProfile(pack);
+                        }
+                        var buttons = Ui.Row(14);
+                        buttons.VerticalAlignment = VerticalAlignment.Center;
+                        if (group.Key == 2 && catalog != null)
+                            buttons.Children.Add(SetupLink(L("Установить", "Install"), ShowFiles));
+                        if (group.Key != 2 || catalog == null)
+                        {
+                            var endpoint = ComfyAddress()?.ToString() ?? "";
+                            var modelId = pack.DeliveryKey ?? pack.File?.SelectionKey ??
+                                service.Engines.ModelFor(pack.Engine, pack.Tool ?? AiTaskKind.GenerateImage, files).SelectionKey;
+                            var visibility = ImageOperationModels.VisibilityKey(pack.DeliveryKey == null ? endpoint : "", modelId);
+                            var visible = Ui.Switch("",
+                                !hiddenModels.Contains(visibility), enabled =>
+                                {
+                                    if (enabled) hiddenModels.Remove(visibility); else hiddenModels.Add(visibility);
+                                    QueueRefresh();
+                                });
+                            visible.Name = "ShowImageModel";
+                            Locale.Tip(visible, ruCatalog ? "Показывать в списках моделей" : "Show in model lists");
+                            if (endpoint == ManagedComfy.Endpoint && pack.DeliveryKey == null && !pack.Engine.PaidApi &&
+                                pack.Tool == null && ManagedComfy.Installation is { } managed &&
+                                service.Engines.ModelSlots(pack.Engine).FirstOrDefault(s => s.Kind == EngineAssetKind.DiffusionModel) is { } primary &&
+                                files.GetValueOrDefault(primary.Key, primary.Default) == primary.Default &&
+                                ComfyModelInstallation.ManagedWeight(managed, primary) is { } weight)
+                            {
+                                var remove = SetupLink(Locale.Language == "ru" ? "Удалить" : "Delete", () => { });
+                                remove.Name = "DeleteManagedWeight";
+                                remove.Click += async (_, _) =>
+                                {
+                                    if (settingsDialog == null || SettingsTransfer.IsBusy || lifetime.IsCancellationRequested) return;
+                                    var ru = Locale.Language == "ru";
+                                    if (!await Prompts.Confirm(settingsDialog, ru ? "Удалить модель?" : "Delete model?",
+                                        (ru ? "Файл будет удалён сразу. Общие компоненты сохранятся.\n" : "Delete this file now and keep shared components.\n") +
+                                        weight, ru ? "Удалить" : "Delete") || lifetime.IsCancellationRequested) return;
+                                    if (await SettingsTransfer.Run("Checking model…", (_, token) =>
+                                        ComfyModelInstallation.RemoveManagedWeight(managed, primary, token)) && !lifetime.IsCancellationRequested)
+                                    {
+                                        hiddenModels.Add(visibility);
+                                        settings.HiddenImageModels.Add(visibility);
+                                        settings.Save();
+                                        QueueRefresh();
+                                    }
+                                };
+                                buttons.Children.Add(remove);
+                            }
+                            buttons.Children.Add(visible);
+                        }
+                        var title = RowButton(Heading(pack.Name, 14), ShowFiles);
+                        title.Name = "Files_" + key;
+                        title.Padding = default;
+                        title.MinHeight = 22;
+                        title.HorizontalAlignment = HorizontalAlignment.Left;
+                        if (pack.File is { } variant) Locale.Tip(title, variant.Identifier);
+                        var row = Ui.Column(8, Columns("*,Auto", title, buttons));
+                        string role = pack.Tool switch
+                        {
+                            AiTaskKind.Upscale => L("Апскейл", "Upscale"),
+                            AiTaskKind.ObjectSelection => L("Удаление фона", "Background removal"),
+                            _ => engine.Binding(AiTaskKind.ImageEdit) == null ? L("Создание", "Generation") : L("Создание и правка", "Create and edit")
+                        };
+                        var size = engine.PaidApi ? "ComfyUI credits" : pack.Tool == null && pack.DeliveryKey == null ? AiSetupWizard.ModelSize(engine.Id) : "";
+                        row.Children.Add(Caption(size.Length > 0 ? role + "  ·  " + size : role));
+                        var links = new WrapPanel { ItemSpacing = 16, LineSpacing = 5 };
+                        if (pack.Tool == null && pack.DeliveryKey == null)
+                        {
+                            var more = AiSetupWizard.ModelInfo(engine, engine.Tasks.Select(b => b.Task)
+                                .Where(t => AiGenerationControls.IsOperationEnabled(t) && !ImageOperationModels.IsUtility(t)),
+                                settingsDialog ?? owner, status);
+                            more.IsVisible = expandedModels.Contains(key);
+                            string Label() => more.IsVisible ? L("Свернуть", "Collapse") : L("Подробнее", "Details");
+                            Button help = null!;
+                            help = SetupLink(Label(), () =>
+                            {
+                                more.IsVisible = !more.IsVisible;
+                                if (more.IsVisible) expandedModels.Add(key); else expandedModels.Remove(key);
+                                help.Content = Label();
+                            });
+                            help.Name = "Details_" + key;
+                            links.Children.Add(help);
+                            row.Children.Add(links);
+                            row.Children.Add(more);
+                        }
+                        else row.Children.Add(links);
+                        if (pack.DeliveryKey == null || pack.Tool == null)
+                            links.Children.Add(SetupLink(showing ? L("Закрыть параметры", "Close settings") :
+                                pack.DeliveryKey != null || engine.PaidApi ? L("Области", "Regions") :
+                                pack.Tool == null ? L("Файлы и области", "Files and regions") : L("Файлы модели", "Model files"), ShowFiles));
+                        if (showing)
+                        {
+                            openModelHost = new Border { Child = modelDetails };
+                            row.Children.Add(openModelHost);
+                        }
+                        modelMaster.Children.Add(Card(row, 14));
+                    }
                 }
+                externalLibrary.Child = categories.IsVisible ? AiSetupWizard.CategoryColumns(categories, modelMaster) : modelMaster;
+                if (!filesExpanded) return;
             }
             if (selected == null) return;
             var compatible = AiGenerationControls.VisibleOperations.Where(task => AiGenerationControls.IsOperationEnabled(task) &&
@@ -1644,47 +1767,6 @@ public static partial class AiDialogs
                 imageConnection.RouteFor(task) == ImageGenerationRoute.ComfyWorkflow && EngineForOperation(task)?.Id == selected.Engine.Id &&
                 OperationDefault(task)?.AssignedWorkflow != true).ToHashSet();
             if (compatible.Length == 0) return;
-            if (!preview)
-            {
-                var endpoint = ComfyAddress()?.ToString() ?? "";
-                var modelId = selected.DeliveryKey ?? selected.File?.SelectionKey ??
-                    service.Engines.ModelFor(selected.Engine, selected.Tool ?? AiTaskKind.GenerateImage, files).SelectionKey;
-                var visibility = ImageOperationModels.VisibilityKey(selected.DeliveryKey == null ? endpoint : "", modelId);
-                var visible = Ui.Switch(Locale.Language == "ru" ? "Показывать в списках моделей" : "Show in model lists",
-                    !hiddenModels.Contains(visibility), enabled =>
-                    {
-                        if (enabled) hiddenModels.Remove(visibility); else hiddenModels.Add(visibility);
-                        QueueRefresh();
-                    });
-                visible.Name = "ShowImageModel";
-                modelUsage.Children.Add(visible);
-                if (endpoint == ManagedComfy.Endpoint && selected.DeliveryKey == null && !selected.Engine.PaidApi &&
-                    selected.Tool == null && ManagedComfy.Installation is { } managed &&
-                    service.Engines.ModelSlots(selected.Engine).FirstOrDefault(s => s.Kind == EngineAssetKind.DiffusionModel) is { } primary &&
-                    files.GetValueOrDefault(primary.Key, primary.Default) == primary.Default &&
-                    ComfyModelInstallation.ManagedWeight(managed, primary) is { } weight)
-                {
-                    var remove = Ui.TextButton(Locale.Language == "ru" ? "Удалить модель с диска…" : "Delete model from disk…", () => { });
-                    remove.Name = "DeleteManagedWeight";
-                    remove.Click += async (_, _) =>
-                    {
-                        if (settingsDialog == null || SettingsTransfer.IsBusy || lifetime.IsCancellationRequested) return;
-                        var ru = Locale.Language == "ru";
-                        if (!await Prompts.Confirm(settingsDialog, ru ? "Удалить модель?" : "Delete model?",
-                            (ru ? "Файл будет удалён сразу. Общие компоненты сохранятся.\n" : "Delete this file now and keep shared components.\n") +
-                            weight, ru ? "Удалить" : "Delete") || lifetime.IsCancellationRequested) return;
-                        if (await SettingsTransfer.Run("Checking model…", (_, token) =>
-                            ComfyModelInstallation.RemoveManagedWeight(managed, primary, token)) && !lifetime.IsCancellationRequested)
-                        {
-                            hiddenModels.Add(visibility);
-                            settings.HiddenImageModels.Add(visibility);
-                            settings.Save();
-                            QueueRefresh();
-                        }
-                    };
-                    modelUsage.Children.Add(remove);
-                }
-            }
             modelUsage.Children.Add(Heading("Compatible operations", 13));
             var operationGrid = new Avalonia.Controls.Primitives.UniformGrid { Columns = 3, RowSpacing = 10, ColumnSpacing = 12 };
             operationGrid.Children.AddRange(compatible.Select(task =>
@@ -1731,10 +1813,13 @@ public static partial class AiDialogs
             (7, NavButton("Performance", Icons.Cpu, 7, Palette.Secondary))
         };
         Button NavButton(string title, Icons.Icon icon, int target, Avalonia.Media.IBrush? brush = null) =>
-            NavigationButton(title, icon, () => Navigate(target, false), brush);
+            NavigationButton(title, icon, () =>
+            {
+                if (target == 0 && !firstRun) revealConnection[0](false);
+                Navigate(target, false);
+            }, brush);
         foreach (var (destination, item) in destinations)
         {
-            if (destination == 2 && !preview) continue;
             if (destination == 3)
             {
                 var caption = Caption("Composa Studio");
@@ -1742,6 +1827,21 @@ public static partial class AiDialogs
                 navigation.Children.Add(caption);
             }
             navigation.Children.Add(item);
+        }
+        if (!firstRun && !preview && owner is MainWindow)
+        {
+            var restart = SetupLink(Locale.Language == "ru" ? "Запустить первичную настройку" : "Run initial setup", () =>
+            {
+                if (settingsDialog == null) return;
+                restartSetup = true;
+                settingsDialog.SubmitGeneration();
+                restartSetup = false;
+            }, 12);
+            restart.Name = "RunInitialSetup";
+            restart.Margin = new Thickness(6, 14, 0, 0);
+            restart.HorizontalAlignment = HorizontalAlignment.Left;
+            Locale.Tip(restart, Locale.Language == "ru" ? "Сохранить изменения и открыть мастер настройки ИИ" : "Save changes and open AI setup");
+            navigation.Children.Add(restart);
         }
         var sidebar = new Border
         {
@@ -1844,11 +1944,6 @@ public static partial class AiDialogs
                 })) return;
             }
 #endif
-            if (current == 6 && builtInLibrary.Child != null)
-            {
-                builtInLibrary.Child = null;
-                localHome?.Children.Insert(1, localModels);
-            }
             if (current == 1) RenderModels();
             if (current == 2)
             {
@@ -1927,6 +2022,7 @@ public static partial class AiDialogs
                 }
                 tab = 5; field = imageConnection.ApiUrl;
                 imageConnection.Validate(out field, changes);
+                launchSetup = restartSetup;
                 if (Settings.Persist)
                 {
                     UserApiKeys.Apply(changes);
@@ -1938,6 +2034,7 @@ public static partial class AiDialogs
                 if (error is FormatException)
                 {
                     if (!firstRun) body.SelectedIndex = tab;
+                    if (revealConnection.TryGetValue(tab, out var reveal)) reveal(true);
                     if (tab == 2 && field != textModelField.Child) promptConnectionDetails.IsChecked = true;
                     field.Focus();
                     if (field is TextBox input) input.SelectAll();
@@ -2017,6 +2114,8 @@ public static partial class AiDialogs
             editor.ApplyEditorArrangement(chosenLayout != initialSetup.Layout ? chosenLayout : null,
                 chosenAiPanel != initialSetup.AiPanel ? chosenAiPanel : null);
         settings.SaveWithWorkflows(workflowDraft);
+        if (launchSetup && owner is MainWindow main)
+            await main.ShowAiSettings(firstRun: true);
         return true;
     }
 
