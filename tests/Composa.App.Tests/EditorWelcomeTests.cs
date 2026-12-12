@@ -241,6 +241,40 @@ public sealed class EditorWelcomeTests
         dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Name == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Pump();
     }
+    [AvaloniaFact]
+    public async Task Reopen_initial_setup_from_editor_settings_after_welcome()
+    {
+        var language = Locale.Language;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1280, Height = 850 };
+        window.Show();
+        try
+        {
+            var settings = new Settings { EditorWelcomeSeen = true };
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var pending = AiDialogs.SettingsDialog(window, settings, window.AiTasks, page: 6);
+                Pump();
+                var dialog = Assert.Single(window.OwnedWindows);
+                var restart = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "RunInitialSetup");
+                Assert.True(restart.IsEffectivelyVisible);
+                if (attempt == 0) Assert.True(Screenshots.Save(dialog, "studio-settings-restart"));
+                restart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (var i = 0; i < 20 && !window.OwnedWindows.Any(); i++) { await Task.Delay(10); Pump(); }
+                Pump();
+                var wizard = Assert.Single(window.OwnedWindows);
+                Assert.NotSame(dialog, wizard);
+                Assert.Equal(4, wizard.GetVisualDescendants().OfType<Button>().Count(b => b.Name?.StartsWith("Start_") == true));
+                Assert.Contains(wizard.GetVisualDescendants().OfType<Button>(), b => b.Name == "Skip");
+                if (attempt == 0) Assert.True(Screenshots.Save(wizard, "studio-settings-reopened-setup"));
+                wizard.Close(false);
+                Assert.True(await pending);
+                Assert.True(settings.EditorWelcomeSeen);
+            }
+        }
+        finally { window.Close(); Locale.Language = language; }
+    }
+
     private static void Pump()
     {
         Dispatcher.UIThread.RunJobs();

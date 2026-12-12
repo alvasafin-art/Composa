@@ -455,7 +455,7 @@ public static partial class AiDialogs
             segmentationModel = settings.SegmentationCliModel?.Trim() ?? "";
             codexName.TextChanged += (_, _) => RouteChanged?.Invoke();
             var nameField = firstRun ? StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)) : null;
-            var protocol = new TextBox { IsReadOnly = true };
+            var protocol = new TextBox { IsReadOnly = true, PlaceholderText = Locale.Language == "ru" ? "По адресу API" : "Based on API URL" };
             var providerPicker = Ui.Combo(Enum.GetValues<ImageApiProvider>(), apiProvider, value => Locale.T(value switch
             {
                 ImageApiProvider.Gemini => "Google Gemini", ImageApiProvider.OpenRouter => "OpenRouter",
@@ -491,7 +491,14 @@ public static partial class AiDialogs
             var api = firstRun ? Ui.Column(9, connectionProfile, StudioSettingsLayout.SetupColumns(
                     StudioSettingsLayout.SetupField("Base URL", StudioSettingsLayout.SetupInput(url)),
                     StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))), catalog.View)
-                : Ui.Column(10, connectionProfile, StudioSettingsLayout.ApiConnectionForm(displayName, protocol, url, key, forget, catalog.View));
+                : Ui.Column(14,
+                    StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)),
+                        StudioSettingsLayout.SetupField(Locale.Language == "ru" ? "Формат API для изображений" : "Image API format", StudioSettingsLayout.SetupInput(protocol))),
+                    StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("API base URL", StudioSettingsLayout.SetupInput(url)),
+                        StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))),
+                    StudioSettingsLayout.Disclosure(Locale.Language == "ru" ? "Провайдер и профиль модели" : "Provider and model profile",
+                        Ui.Column(10, connectionProfile, forget), out _),
+                    catalog.View);
 
             void RefreshFamily()
             {

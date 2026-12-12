@@ -555,18 +555,22 @@ public class QwenImageTests
             var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Run parameters ›")));
             var labels = dialog.GetVisualDescendants().OfType<TextBlock>().Where(label => label.IsEffectivelyVisible).ToArray();
-            Assert.Single(labels, label => label.Text == Locale.T("Language model"));
-            Assert.Single(labels, label => label.Text == Locale.T("Generate Image"));
-            Assert.Single(labels, label => label.Text == Locale.T("Image Edit"));
+            Assert.Single(labels, label => label.Text == "Модели по умолчанию");
+            Assert.Single(labels, label => label.Text == "Создание изображений");
+            Assert.Single(labels, label => label.Text == "Редактирование изображений");
             Assert.DoesNotContain(labels, label => label.Text == Locale.T("Overview"));
             Assert.True(Screenshots.Save(dialog, "studio-settings-01-operations-ru"));
-            ClickText("Image Edit");
+            ClickByName("Advanced");
             Assert.Equal(6, pages.SelectedIndex);
             Assert.True(Screenshots.Save(dialog, "studio-settings-01-operations-expanded-ru"));
-            Assert.Contains(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.Name == "DefaultModelImageEdit");
+            Assert.Contains(dialog.GetVisualDescendants().OfType<Control>(), field => field.Name is "DefaultModelImageEdit" or "LibraryForImageEdit" && field.IsEffectivelyVisible);
             ClickText("Models");
             Assert.Equal(1, pages.SelectedIndex);
             Assert.True(Screenshots.Save(dialog, "studio-settings-08-models-ru"));
+            ClickByName("Details_flux3-image-klein");
+            Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "Свернуть"));
+            Assert.True(Screenshots.Save(dialog, "studio-settings-model-info-ru"));
+            ClickByName("Details_flux3-image-klein");
             ClickText("FLUX 3 Image Klein");
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == Locale.T("Match to Scene"));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == Locale.T(AiTaskKind.Relight.DisplayName()));
@@ -574,7 +578,7 @@ public class QwenImageTests
             foreach (var task in sceneRows)
             {
                 var operation = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(),
-                    label => label.Text == Locale.T(task.DisplayName()));
+                    label => label.IsEffectivelyVisible && label.Text == Locale.T(task.DisplayName()));
                 Assert.Single(operation.GetVisualAncestors().OfType<ScrollViewer>());
             }
             Assert.True(Screenshots.Save(dialog, "studio-settings-flux3-operations-ru"));
@@ -586,17 +590,20 @@ public class QwenImageTests
             }
             ClickByName("Tab_Composa");
             Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "LocalObjectSelection" && b.IsEffectivelyVisible);
+            Assert.True(Screenshots.Save(dialog, "studio-settings-built-in-ru"));
             ClickByName("Tab_ComfyUI");
             ClickText("Connections");
             Assert.Equal(0, pages.SelectedIndex);
             Assert.True(Screenshots.Save(dialog, "studio-settings-06-connections-ru"));
             ClickByName("ConfigureConnection5");
             Assert.Equal(5, pages.SelectedIndex);
+            Assert.True(Screenshots.Save(dialog, "studio-settings-api-ru"));
             ClickByName("ConfigureConnection11");
             Assert.Equal(11, pages.SelectedIndex);
+            Assert.True(Screenshots.Save(dialog, "studio-settings-cli-ru"));
             ClickText("Operations");
             Assert.Equal(6, pages.SelectedIndex);
-            ClickText("Language model");
+            ClickByName("PromptSettings");
             Assert.Equal(2, pages.SelectedIndex);
             Assert.True(Screenshots.Save(dialog, "studio-settings-05-prompt-ru"));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Test prompt")));

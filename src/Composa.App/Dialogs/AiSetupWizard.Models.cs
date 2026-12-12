@@ -89,7 +89,25 @@ internal sealed partial class AiSetupWizard
 
     private static Description Paid(string text) => new(text, T("Условия сервиса Comfy", "Comfy terms of service"), "", false);
 
-    private Button License(EngineProfile p, Description info)
+    internal static string ModelSize(string id) => Units(Describe(id).Size);
+    internal static int ModelOrder(string id) => id == "nano-banana-3" ? -1 : Array.IndexOf(Order, id) is >= 0 and var i ? i : 100;
+
+    internal static StackPanel ModelInfo(EngineProfile p, IEnumerable<AiTaskKind> tasks, Window wizard, TextBlock status)
+    {
+        var info = Describe(p.Id);
+        var operations = tasks.Where(t => t is not (AiTaskKind.GenerateImage or AiTaskKind.ImageEdit))
+            .Select(t => t == AiTaskKind.GenerativeFill ? T("Правка по маске", "Masked editing") : Locale.T(t.DisplayName())).ToList();
+        if (p.Id is "qwen-image-2.1-turbo" or "flux3-image-klein" or "ideogram-4.6-dev")
+            operations.Add(T("Области по координатам (BBoxes)", "Coordinate regions (BBoxes)"));
+        var details = new WrapPanel { ItemSpacing = 17, LineSpacing = 6 };
+        foreach (var operation in operations) details.Children.Add(Note(operation, size: 12));
+        var more = Ui.Column(10, Note(info.Summary, Palette.Foreground));
+        if (operations.Count > 0) more.Children.Add(details);
+        more.Children.Add(License(p, info, wizard, status));
+        return more;
+    }
+
+    private static Button License(EngineProfile p, Description info, Window wizard, TextBlock status)
     {
         var url = p.Id switch
         {
@@ -129,15 +147,7 @@ internal sealed partial class AiSetupWizard
         var badges = new WrapPanel { ItemSpacing = 6, LineSpacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         if (Tasks(p).Contains(AiTaskKind.GenerateImage)) badges.Children.Add(Tag(T("Создание изображений", "Image generation")));
         if (Tasks(p).Contains(AiTaskKind.ImageEdit)) badges.Children.Add(Tag(T("Редактирование изображений", "Image editing")));
-        var operations = Tasks(p).Where(t => t is not (AiTaskKind.GenerateImage or AiTaskKind.ImageEdit))
-            .Select(t => t == AiTaskKind.GenerativeFill ? T("Правка по маске", "Masked editing") : Locale.T(t.DisplayName())).ToList();
-        if (p.Id is "qwen-image-2.1-turbo" or "flux3-image-klein" or "ideogram-4.6-dev")
-            operations.Add(T("Области по координатам (BBoxes)", "Coordinate regions (BBoxes)"));
-        var details = new WrapPanel { ItemSpacing = 17, LineSpacing = 6 };
-        foreach (var operation in operations) details.Children.Add(Note(operation, size: 12));
-        var more = Ui.Column(10, Note(info.Summary, Palette.Foreground));
-        if (operations.Count > 0) more.Children.Add(details);
-        more.Children.Add(License(p, info));
+        var more = ModelInfo(p, Tasks(p), wizard, status);
         more.IsVisible = !compact;
         bool recommended = p.Id is "ideogram-4.6-dev" or "nano-banana-3";
         var name = Heading(p.ModelName!, compact ? 14 : 16);

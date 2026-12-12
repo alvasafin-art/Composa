@@ -170,10 +170,6 @@ public class AiInteractionTests
         var pages = dialog.GetVisualDescendants().OfType<StudioSettingsPages>().Single();
         pages.SelectedIndex = 6;
         Dispatcher.UIThread.RunJobs();
-        dialog.GetVisualDescendants().OfType<Button>().Last(button =>
-            button.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Generate Image"))
-            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Dispatcher.UIThread.RunJobs();
         var generation = dialog.GetVisualDescendants().OfType<ComboBox>().Single(combo => combo.Name == "DefaultModelGenerateImage");
         Assert.All(generation.Items.OfType<ImageModelChoice>(), model => Assert.NotNull(model.Engine.Binding(AiTaskKind.GenerateImage)));
         generation.SelectedItem = generation.Items.OfType<ImageModelChoice>().Single(m => m.Engine.Id == "flux2-klein-intel-xpu");

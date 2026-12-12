@@ -91,8 +91,8 @@ internal static class StudioSettingsLayout
     }
 
     internal static Control ApiConnectionForm(TextBox name, TextBox protocol, TextBox address, TextBox key, Button forget, Control catalog) =>
-        Ui.Column(10, Columns("*,*", SetupField("Display name", SetupInput(name)), SetupField("API protocol", SetupInput(protocol))),
-            SetupField("API base URL", SetupInput(address)), SetupField("API key", SetupInput(key)), forget, catalog);
+        Ui.Column(14, SetupColumns(SetupField("Display name", SetupInput(name)), SetupField(Locale.Language == "ru" ? "Формат API для текста" : "Text API format", SetupInput(protocol))),
+            SetupColumns(SetupField("API base URL", SetupInput(address)), SetupField("API key", SetupInput(key))), forget, catalog);
 
     internal static Control SetupSection(string name, Control content, Border indicator)
     {
