@@ -58,9 +58,19 @@ public class ComfyModelSelectionTests
 
             Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>()).SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
+            void Category(int index)
+            {
+                var button = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "ModelCategory" + index);
+                Assert.True(button.IsEffectivelyEnabled);
+                button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+            }
+            Category(2);
+            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "portrait-mask");
+            Category(1);
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "portrait-mask");
             var upscaleFile = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button =>
                 button.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == Path.GetFileNameWithoutExtension(upscale)));
-            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "portrait-mask");
             upscaleFile.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             Assert.Contains(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.SelectedItem?.ToString() == upscale);

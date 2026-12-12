@@ -552,7 +552,7 @@ public static partial class AiDialogs
         url.TextChanged += (_, _) => { models.Refresh(); RefreshStatus(); };
         var comfyCheck = new ConnectionCheck(lifetime.Token, async token =>
         {
-            checkToken.ThrowIfCancellationRequested();
+            if (preview) return Locale.Language == "ru" ? "Предпросмотр" : "Preview";
             var address = ComfyServerAddress.Parse(url.Text ?? "").ToString();
             var probe = service.SettingsPreview(() => address);
             probe.ConnectionTimeoutSeconds = (int)(timeout.Value ?? 5);
@@ -1064,7 +1064,7 @@ public static partial class AiDialogs
             [serverConnectionPage, modelPage, promptPage, editorPage, workflowPage, imagePage, operationsPage, performancePage,
                 previewFiles, setupPage, new ContentControl(), cliConnectionPage, generationsPage],
             firstRun ? 9 : page == GenerationsPageIndex ? GenerationsPageIndex : page == 10 ? 5 : page == 11 ? 11 : page == 8 ? 6 : Math.Clamp(page, 0, 7));
-        void ScheduleComfyCheck() => comfyCheck.Schedule(() => body.SelectedIndex is 0 or 1 or 6 && !url.IsFocused && !string.IsNullOrWhiteSpace(url.Text));
+        void ScheduleComfyCheck() => comfyCheck.Schedule(() => !preview && body.SelectedIndex is 0 or 1 or 6 && !url.IsFocused && !string.IsNullOrWhiteSpace(url.Text));
         void ScheduleTextCheck()
         {
             if (preview || firstRun || body.SelectedIndex != 2) return;
