@@ -1032,13 +1032,36 @@ public sealed partial class MainWindow
         references.Clear();
     }
 
+    private async Task InstallFirstRunModels(AiSetupWizard setup)
+    {
+        SettingsTransfer.Changed += UpdateStatus;
+        try
+        {
+            if (!await setup.InstallAsync()) ShowProblem(SettingsTransfer.Status);
+            else RefreshObjectModelChoices();
+        }
+        catch (Exception error) { ShowProblem(error.Message); }
+        finally
+        {
+            SettingsTransfer.Changed -= UpdateStatus;
+            UpdateStatus();
+        }
+    }
+
     internal async Task ShowAiSettings(int page = 6, string? field = null, AiTaskKind? operation = null,
         bool firstRun = false, Action? firstRunBack = null)
     {
         try
         {
             var previousServer = settings.ComfyServerUrl;
-            if (!await AiDialogs.SettingsDialog(this, settings, aiTasks, page, field, operation, firstRun, firstRunBack)) return;
+            if (firstRun)
+            {
+                var setup = new AiSetupWizard(settings, aiTasks, firstRunBack);
+                if (!await setup.CreateWindow(this).Ask(this)) return;
+                settings.Save();
+                _ = InstallFirstRunModels(setup);
+            }
+            else if (!await AiDialogs.SettingsDialog(this, settings, aiTasks, page, field, operation)) return;
             dock.SetTabbed(settings.TabbedPanels);
             aiTasks.ConnectionTimeoutSeconds = settings.ComfyConnectionTimeoutSeconds;
             aiTasks.SelectedEngine = aiTasks.Engines.Find(settings.AiEngineId);

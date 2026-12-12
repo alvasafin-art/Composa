@@ -3079,6 +3079,7 @@ Click the image to add that color to the selection (or Shift-click with any eyed
 Click the image to select that color	Щёлкните по изображению, чтобы выделить этот цвет.
 Click the image to take that color out of the selection (or Alt-click with any eyedropper)	Щёлкните по изображению, чтобы исключить цвет из выделения. С любой пипеткой можно удерживать Alt.
 Collapse	Свернуть
+Configure	Настроить
 A layer-based image editor for compositing and retouching, built with .NET, Avalonia and Skia. It is a from-scratch implementation of the open-source macOS app Compositor by Robbie Tilton (MIT license).	Редактор для композитинга и ретуши с поддержкой слоёв. Создан на .NET, Avalonia и Skia. Функции открытого редактора Compositor для macOS реализованы с нуля. Автор Compositor — Робби Тилтон (лицензия MIT).
 Composa {0} is the latest version.	Установлена последняя версия Composa ({0}).
 Composa {0} was installed through your package manager, which is where updates come from. Use it to upgrade, rather than downloading a build that it does not know about.	Composa {0} установлена через менеджер пакетов. Обновляйте её через этот менеджер.

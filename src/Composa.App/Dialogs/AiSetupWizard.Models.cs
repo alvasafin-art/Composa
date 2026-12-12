@@ -1,4 +1,3 @@
-#if DEBUG
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -10,7 +9,7 @@ using static Composa.App.Dialogs.StudioSettingsLayout;
 
 namespace Composa.App.Dialogs;
 
-internal sealed partial class AiSetupPreview
+internal sealed partial class AiSetupWizard
 {
     private sealed record Description(string Summary, string License, string Size, bool Restricted = true);
     private static Description Describe(string id) => id switch
@@ -49,10 +48,12 @@ internal sealed partial class AiSetupPreview
             T("Действуют условия сервиса", "Service terms apply"), "", false)
     };
     private static readonly string[] Order = ["ideogram-4.6-dev", "flux3-image-klein", "qwen-image-2.1-turbo", "z-image-turbo", "flux2-klein-intel-xpu", "krea-2-turbo", "z-image"];
-    private IEnumerable<EngineProfile> Generators => service.Engines.Profiles.Where(p => p.ModelName != null &&
+    private IEnumerable<EngineProfile> Generators => service.Engines.Profiles.Where(p => p.ModelName != null && (demo || Available(AiTaskKind.GenerateImage).Any(c => c.Engine.Id == p.Id)) &&
         p.Binding(AiTaskKind.GenerateImage) != null).OrderBy(p => p.PaidApi ? p.Id == "nano-banana-3" ? 90 : 100 : Array.IndexOf(Order, p.Id));
     // Target coverage for the design review. The production manifest still needs the three edit bindings.
-    private static IEnumerable<AiTaskKind> Tasks(EngineProfile p) => p.Id == IdeogramWorkflow.EngineId
+    private IEnumerable<AiTaskKind> Tasks(EngineProfile p) => !demo
+        ? choices.Where(pair => !ImageOperationModels.IsUtility(pair.Key) && pair.Value.Any(c => c.Engine.Id == p.Id)).Select(pair => pair.Key)
+        : p.Id == IdeogramWorkflow.EngineId
         ? [AiTaskKind.GenerateImage, AiTaskKind.ImageEdit, AiTaskKind.GenerativeFill, AiTaskKind.RemoveObject,
             AiTaskKind.GenerativeExpand, AiTaskKind.ChangeBackground, AiTaskKind.Harmonize]
         : p.Tasks.Select(b => b.Task).Where(t =>
@@ -80,7 +81,11 @@ internal sealed partial class AiSetupPreview
             }
             rows.Children.Add(Note(paid ? T("Запросы расходуют кредиты Comfy. Оплата зависит от модели.", "Each run uses Comfy credits. Rates vary by model.")
                 : T("Выберите одну или несколько моделей. Условия лицензий относятся к запуску модели.", "Select one or more models. Licences apply to running the model.")));
+            if (!demo && paid)
+                rows.Children.Add(Field(T("Ключ Comfy.org", "Comfy.org key"), Input(cloudKey, "comfy-…", v => cloudKey = v, true)));
             foreach (var p in Generators.Where(p => p.PaidApi == paid)) rows.Children.Add(ModelCard(p));
+            if (!demo && !Generators.Any(p => p.PaidApi == paid))
+                rows.Children.Add(Note(T("На этом сервере нет совместимых моделей в этой категории.", "No compatible models in this category on this server.")));
         }
         Populate();
         return rows;
@@ -142,6 +147,7 @@ internal sealed partial class AiSetupPreview
         var name = Heading(p.ModelName!, compact ? 14 : 16);
         name.VerticalAlignment = VerticalAlignment.Center;
         var toggle = Toggle("Select_" + p.Id, p.ModelName!, chosen.Contains(p.Id), v => Set(chosen, p.Id, v));
+#if DEBUG
         if (compact)
         {
             more.IsVisible = expandedModels.Contains(p.Id);
@@ -161,10 +167,11 @@ internal sealed partial class AiSetupPreview
             return InventoryRow(p.Id, name, role, info.Size.Length == 0 ? "" : Units(info.Size), toggle, chosen,
                 changed!, p.PaidApi, Ui.Row(15, help, files), more);
         }
+#endif
         var title = Ui.Column(3, name);
         if (recommended) title.Children.Add(Note(T("Рекомендуем", "Recommended"), Palette.SettingsSuccessText, 12));
         title.VerticalAlignment = VerticalAlignment.Center;
-        var already = comfy == "address" && p.Id == "ideogram-4.6-dev";
+        var already = demo ? comfy == "address" && p.Id == "ideogram-4.6-dev" : !p.PaidApi;
         var size = Note(already ? T("Уже есть", "Installed") : p.PaidApi ? "ComfyUI credits" : info.Size.Length == 0 ? T("Уточняется", "Pending") : Units(info.Size), already ? Palette.SettingsSuccessText : Palette.Secondary, 12);
         var header = Columns("*,Auto,Auto,Auto", title, badges, size, toggle);
         header.ColumnSpacing = 14;
@@ -228,8 +235,45 @@ internal sealed partial class AiSetupPreview
     private IEnumerable<Tool> Additional => Equipment.Where(t => extra.Contains(t.Key));
     private string ExtraSize() => Additional.Where(t => !Found(t.Key)).Sum(t => t.Mb) is > 0 and var mb
         ? Size(mb * 1000000L) : T("Без загрузки", "No download");
+    private Control InstalledTools()
+    {
+        var column = Ui.Column(28);
+        foreach (var task in new[] { AiTaskKind.ObjectSelection, AiTaskKind.Upscale })
+        {
+            var available = Available(task).Where(c => !c.Engine.PaidApi).ToArray();
+            if (available.Length == 0) continue;
+            bool cut = task == AiTaskKind.ObjectSelection;
+            var title = cut ? T("Удаление фона", "Background removal") : T("Апскейл", "Upscale");
+            var picture = Example(cut ? "cut" : "Siax", title, 222);
+            picture.VerticalAlignment = VerticalAlignment.Top;
+            var options = Ui.Column(8);
+            void Populate()
+            {
+                options.Children.Clear();
+                foreach (var choice in available)
+                {
+                    var info = Equipment.FirstOrDefault(t => choice.Identifier.EndsWith(t.File, StringComparison.OrdinalIgnoreCase));
+                    options.Children.Add(ToolRow("Tool_" + task + "_" + options.Children.Count, info?.Title ?? choice.Name,
+                        info?.About ?? choice.Identifier, T("Уже есть", "Installed"),
+                        selectedTools.GetValueOrDefault(task)?.SelectionKey == choice.SelectionKey, value =>
+                        {
+                            if (value) selectedTools[task] = choice;
+                            else selectedTools.Remove(task);
+                            Populate();
+                        }));
+                }
+            }
+            Populate();
+            var row = Columns("Auto,*", picture, options);
+            row.ColumnSpacing = 18;
+            column.Children.Add(Ui.Column(10, Heading(title, 16), row));
+        }
+        return column;
+    }
+
     private Control Utilities()
     {
+        if (!demo) return InstalledTools();
         var column = Ui.Column(28);
         void Total() => status.Text = ExtraSize();
         foreach (var group in Equipment.GroupBy(t => t.Background))
@@ -252,6 +296,7 @@ internal sealed partial class AiSetupPreview
         return column;
     }
     private static readonly string[] Selection = ["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"];
+    internal static bool IsBaseSelection(string name) => Selection.Contains(name);
     private static long Bytes(IEnumerable<string> names) => BuiltInModels.Groups.Where(g => names.Contains(g.Name))
         .SelectMany(g => g.Files).DistinctBy(f => f.Sha256).Sum(f => f.Bytes);
     private static readonly string[] LightModels = ["Metric3Dv2 ViT-Small", "Marigold v1.1 W4A16", "Marigold v1.1 INT8"];
@@ -271,7 +316,7 @@ internal sealed partial class AiSetupPreview
         void Add(string id, string name, string label, string description)
         {
             var locked = id == "Fog" && tools.Contains(Light);
-            var options = id == "Light" ? LightModels : id == "Geometry" ? GeometryModels : null;
+            var options = !demo ? null : id == "Light" ? LightModels : id == "Geometry" ? GeometryModels : null;
             Control? choice = null;
             if (options != null)
             {
@@ -291,7 +336,7 @@ internal sealed partial class AiSetupPreview
             rows.Children.Add(ToolRow(id, label, description, size, locked || tools.Contains(name), v =>
             {
                 Set(tools, name, v);
-                if (options != null) Populate();
+                if (id is "Light" or "Geometry") Populate();
                 Total();
             }, locked, choice));
         }
@@ -322,4 +367,3 @@ internal sealed partial class AiSetupPreview
         return rows;
     }
 }
-#endif

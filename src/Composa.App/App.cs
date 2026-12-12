@@ -76,7 +76,7 @@ public sealed class App : Application
             if (desktop.Args is ["--ai-setup-preview"])
             {
                 Locale.Language = "ru";
-                desktop.MainWindow = new Dialogs.AiSetupPreview().CreateWindow();
+                desktop.MainWindow = new Dialogs.AiSetupWizard().CreateWindow();
                 base.OnFrameworkInitializationCompleted();
                 return;
             }

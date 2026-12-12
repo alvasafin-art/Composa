@@ -1403,7 +1403,7 @@ public sealed partial class MainWindow : Window
         warningText.Text = Locale.Message(warning ?? "");
         canvasWarning.IsVisible = !string.IsNullOrEmpty(warningText.Text);
         hintText.Text = Locale.Message((saving.Count > 0
-            ? "Saving " + string.Join(", ", saving.Values.Select(w => Path.GetFileName(w.Path))) + "…" : note) ?? "");
+            ? "Saving " + string.Join(", ", saving.Values.Select(w => Path.GetFileName(w.Path))) + "…" : Dialogs.SettingsTransfer.IsBusy ? Dialogs.SettingsTransfer.Status : note) ?? "");
         commandNotice.IsVisible = !canvasWarning.IsVisible && !string.IsNullOrEmpty(hintText.Text);
         UpdateZoomStatus();
     }

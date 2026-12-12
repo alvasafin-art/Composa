@@ -1,4 +1,3 @@
-#if DEBUG
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -9,7 +8,7 @@ using SkiaSharp;
 
 namespace Composa.App.Dialogs;
 
-internal sealed partial class AiSetupPreview
+internal sealed partial class AiSetupWizard
 {
     private const int SceneWidth = 900, SceneHeight = 600;
     private readonly Dictionary<string, Bitmap> illustrations = [];
@@ -281,4 +280,3 @@ internal sealed partial class AiSetupPreview
         layer.Pixels = fabric;
     }
 }
-#endif

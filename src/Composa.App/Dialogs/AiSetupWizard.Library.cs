@@ -11,7 +11,7 @@ using static Composa.App.Dialogs.StudioSettingsLayout;
 
 namespace Composa.App.Dialogs;
 
-internal sealed partial class AiSetupPreview
+internal sealed partial class AiSetupWizard
 {
     // Wizard choices, installed files and visible models are separate states.
     private readonly HashSet<string> installed = [];

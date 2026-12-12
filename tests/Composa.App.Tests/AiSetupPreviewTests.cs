@@ -39,7 +39,7 @@ public sealed class AiSetupPreviewTests
 
     private static void Run(bool full, string variant)
     {
-        var wizard = new AiSetupPreview().CreateWindow();
+        var wizard = new AiSetupWizard().CreateWindow();
         if (!full) { wizard.Width = 820; wizard.Height = 650; }
         wizard.Show();
         Window view = wizard;

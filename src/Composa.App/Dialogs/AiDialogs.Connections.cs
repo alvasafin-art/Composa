@@ -88,14 +88,12 @@ public static partial class AiDialogs
             Ui.Column(3, StudioSettingsLayout.Heading(title, 11), StudioSettingsLayout.Caption(body));
     }
 
-#if DEBUG
-    internal static Control PreviewExecutable(Settings draft)
+    internal static Control SetupExecutable(Settings draft)
     {
         var fields = new CodexConnectionFields(draft.ImageGenerationCodexPath, "gpt-image-2", showModel: false, firstRun: true);
         fields.Path.TextChanged += (_, _) => draft.ImageGenerationCodexPath = fields.Path.Text ?? "";
         return fields.View;
     }
-#endif
 
     private sealed class CodexConnectionFields
     {

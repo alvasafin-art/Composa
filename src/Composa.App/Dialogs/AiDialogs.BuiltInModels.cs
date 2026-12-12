@@ -163,6 +163,7 @@ public static partial class AiDialogs
             var remove = Ui.IconButton(Icons.Trash, "Delete model", () => { });
             OnnxModel[] Removable()
             {
+                if (AiSetupWizard.IsBaseSelection(group.Name)) return [];
                 if (OnnxModels.UserDirectory == null || OnnxModels.Directory != OnnxModels.UserDirectory) return [];
                 var retained = BuiltInModels.Groups.Where(other => other != group && !other.MissingFiles(installed).Any())
                     .SelectMany(other => other.Files).Select(file => file.File).ToHashSet();

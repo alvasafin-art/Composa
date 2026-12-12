@@ -167,7 +167,7 @@ public static partial class AiDialogs
         var checkToken = lifetime.Token;
         var preview = false;
 #if DEBUG
-        preview = owner.DataContext is AiSetupPreview;
+        preview = owner.DataContext is AiSetupWizard;
         if (preview) checkToken = new CancellationToken(canceled: true);
 #endif
         var imageConnection = new ImageConnectionFields(settings, service, url, checkToken, firstRun);
@@ -586,6 +586,9 @@ public static partial class AiDialogs
         var regionModes = new Dictionary<string, RegionDelivery>(settings.RegionModes);
         var fileProfiles = service.Engines.Profiles.SelectMany(FileProfiles).ToArray();
         ModelFileProfile? selectedFileProfile = null;
+        var library = "ComfyUI";
+        static string LibraryFor(ModelFileProfile item) => item.DeliveryKey == null ? "ComfyUI" :
+            item.DeliveryKey.StartsWith("DirectApi:", StringComparison.Ordinal) ? "API" : "CLI";
         IEnumerable<ModelFileProfile> FileProfiles(EngineProfile pack)
         {
             if (pack.PaidApi) { yield return new(pack, null, pack.ModelName ?? pack.DisplayName); yield break; }
@@ -603,6 +606,7 @@ public static partial class AiDialogs
         }
         void SelectFileProfile(ModelFileProfile pack)
         {
+            library = LibraryFor(pack);
             selectedFileProfile = pack;
             if (!pack.Engine.PaidApi && pack.DeliveryKey == null) models.ShowFilesFor(pack.Engine, pack.Tool);
             RenderModels();
@@ -621,7 +625,7 @@ public static partial class AiDialogs
             if (!SupportsPromptInstructions(preferred)) preferred = null;
             var profiles = PromptProfiles();
 #if DEBUG
-            if (owner.DataContext is AiSetupPreview session)
+            if (owner.DataContext is AiSetupWizard session)
             {
                 profiles = session.PromptModels().ToArray();
                 if (!profiles.Any(p => AiTaskService.InstructionScope(p) == AiTaskService.InstructionScope(preferred)))
@@ -834,25 +838,34 @@ public static partial class AiDialogs
         var connectionLights = new Dictionary<int, List<Border>>();
         Control ConnectionPage(int index, Control details)
         {
-            var list = Ui.Column(3);
+            var list = Ui.Column(12);
             foreach (var (target, label, type) in new[]
             {
+                (0, "ComfyUI", "Workflows and Comfy credits"),
                 (5, "API", "Language model and image operations"),
-                (11, "CLI", "This computer or ComfyUI server"),
-                (0, "ComfyUI", "Workflows and Comfy credits")
+                (11, "Codex CLI", "This computer or ComfyUI server")
             })
             {
                 var light = new Border();
                 if (!connectionLights.TryGetValue(target, out var slots)) connectionLights[target] = slots = [];
                 slots.Add(light);
-                var row = RowButton(Columns("*,19", Ui.Column(2, Heading(label, 11), Caption(type)), light),
-                    () => openRelated?.Invoke(target));
-                if (index == target) row.Background = Palette.SettingsSelection;
-                list.Children.Add(row);
+                var button = Ui.TextButton("Configure", () => openRelated?.Invoke(target));
+                button.Name = "ConfigureConnection" + target;
+                button.MinWidth = 120;
+                button.MinHeight = 34;
+                button.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+                var row = Columns("*,19,Auto", Ui.Column(4, Heading(label, 15), Caption(type)), light, button);
+                if (target != index) { list.Children.Add(Card(row, 16)); continue; }
+                var panel = Ui.Column(14, row, details);
+                button.Content = Locale.T("Collapse");
+                button.Click += (_, _) =>
+                {
+                    details.IsVisible = !details.IsVisible;
+                    button.Content = Locale.T(details.IsVisible ? "Collapse" : "Configure");
+                };
+                list.Children.Add(Card(panel, 16));
             }
-            var master = Card(list, 6);
-            master.VerticalAlignment = VerticalAlignment.Top;
-            return Page("Connections", MasterDetail(master, details, 250));
+            return Page("Connections", list);
         }
         void RefreshConnectionLights(int index, Func<Border> light)
         {
@@ -878,15 +891,21 @@ public static partial class AiDialogs
         var modelMaster = Ui.Column(2);
         var modelUsage = Ui.Column(6);
         var modelHeading = Heading("", 15);
-        var modelList = Card(modelMaster, 6);
+        var modelList = modelMaster;
         modelList.VerticalAlignment = VerticalAlignment.Top;
         var regionOptions = Ui.Column(6);
         var modelDetails = Card(Ui.Column(14, modelHeading, models, regionOptions, modelUsage));
         modelDetails.VerticalAlignment = VerticalAlignment.Top;
         var objectRoute = new ContentControl();
         var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token, objectRoute);
-        var modelPage = Page("Models", firstRun || preview ? new Border() :
-            MasterDetail(modelList, modelDetails, 260));
+        var modelTabs = new Border();
+        var builtInLibrary = new Border();
+        var operationLibrary = new Border { Child = firstRun ? null : localModels };
+        var externalLibrary = firstRun || preview ? new Grid() : MasterDetail(modelList, modelDetails, 240);
+        var manageConnection = SetupLink(Locale.Language == "ru" ? "Добавить модели" : "Add models",
+            () => openRelated?.Invoke(library == "API" ? 5 : library == "CLI" ? 11 : 0), 13);
+        manageConnection.HorizontalAlignment = HorizontalAlignment.Left;
+        var modelPage = Page("Models", modelTabs, builtInLibrary, externalLibrary, manageConnection);
         Control previewFiles = new ContentControl();
 #if DEBUG
         var filePageTitle = Heading("", 25);
@@ -908,7 +927,7 @@ public static partial class AiDialogs
         var operationsPage = Page("Operations",
             Ui.Column(8, Heading("Prompt enhancer", 13), Card(promptTable, 0)),
             Ui.Column(8, Heading("Image operations", 13), Heading("External services", 12), Card(operationTable, 0)),
-            firstRun ? new Border() : Ui.Column(8, Heading("Built-in Composa operations", 13), localModels));
+            firstRun ? new Border() : Ui.Column(8, Heading("Built-in Composa operations", 13), operationLibrary));
         var apiTextLight = new Border();
         var apiImageLight = new Border();
         Control ConnectionCard(string title, Control content, Border light) =>
@@ -1406,6 +1425,27 @@ public static partial class AiDialogs
             if (preview && selectedFileProfile is { DeliveryKey: not null } sample)
                 profiles = [sample, .. profiles.Where(p => p.DeliveryKey != sample.DeliveryKey)];
 #endif
+            if (!preview && !firstRun)
+            {
+                if (library is "CLI" or "API" && !profiles.Any(p => LibraryFor(p) == library)) library = "ComfyUI";
+                modelTabs.Child = AiSetupWizard.Tabs(library, key =>
+                {
+                    library = key;
+                    selectedFileProfile = null;
+                    RenderModels();
+                }, ("Composa", "Composa", true), ("ComfyUI", "ComfyUI", true),
+                    ("Cloud", "Comfy Cloud", false), ("API", "API", profiles.Any(p => LibraryFor(p) == "API")),
+                    ("CLI", "Codex CLI", profiles.Any(p => LibraryFor(p) == "CLI")));
+                externalLibrary.IsVisible = manageConnection.IsVisible = library != "Composa";
+                builtInLibrary.IsVisible = library == "Composa";
+                if (library == "Composa")
+                {
+                    operationLibrary.Child = null;
+                    builtInLibrary.Child = localModels;
+                    return;
+                }
+                profiles = profiles.Where(p => LibraryFor(p) == library).ToArray();
+            }
             var previous = selectedFileProfile;
             var currentPack = previous ?? profiles.FirstOrDefault(profile => profile.Engine.Id == defaultEngineId) ?? profiles.FirstOrDefault();
             selectedFileProfile = currentPack == null ? null : profiles.FirstOrDefault(profile => profile.Engine.Id == currentPack.Engine.Id && profile.DeliveryKey == currentPack.DeliveryKey &&
@@ -1456,26 +1496,35 @@ public static partial class AiDialogs
                     regionOptions.Children.Add(Columns("Auto,*", image, descriptions));
                 }
 #if DEBUG
-                else if (owner.DataContext is AiSetupPreview example) regionOptions.Children.Add(example.RegionSample(method));
+                else if (owner.DataContext is AiSetupWizard example) regionOptions.Children.Add(example.RegionSample(method));
 #endif
                 else regionOptions.Children.Add(Caption("Draw an AI region to preview the request."));
             }
             if (previous == null && selected is { DeliveryKey: null, Engine.PaidApi: false } first) models.ShowFilesFor(first.Engine, first.Tool);
             modelHeading.Text = selected?.Name ?? Locale.T("No configurable model files");
-            bool? lastPaid = null;
-            foreach (var pack in profiles.OrderBy(p => p.Engine.PaidApi || p.DeliveryKey != null))
+            static int Category(ModelFileProfile p) => p.Engine.PaidApi ? 3 : p.Tool switch
             {
-                bool paid = pack.Engine.PaidApi || pack.DeliveryKey != null;
-                if (paid != lastPaid)
+                AiTaskKind.Upscale => 1, AiTaskKind.ObjectSelection => 2, _ => 0
+            };
+            var lastCategory = -1;
+            string[] categories = Locale.Language == "ru"
+                ? ["Создание и правка", "Апскейл", "Удаление фона", "Платные модели"]
+                : ["Create and edit", "Upscale", "Background removal", "Paid models"];
+            foreach (var pack in profiles.OrderBy(Category))
+            {
+                if (lastCategory != Category(pack))
                 {
-                    modelMaster.Children.Add(Caption(paid ? "API and subscription" : "Local models"));
-                    lastPaid = paid;
+                    lastCategory = Category(pack);
+                    var caption = Caption(categories[lastCategory]);
+                    caption.Margin = new Thickness(12, modelMaster.Children.Count > 0 ? 12 : 0, 0, 4);
+                    modelMaster.Children.Add(caption);
                 }
                 var button = RowButton(Heading(pack.Name, 12), () =>
                 {
                     if (pack.File is { FileSlot: { } slot } file) models.UseFile(slot, file.Identifier);
                     SelectFileProfile(pack);
                 });
+                button.CornerRadius = Palette.Capsule;
                 if (pack.File is { } file) Locale.Tip(button, file.Identifier);
                 if (pack == selected) button.Background = Palette.SettingsSelection;
                 modelMaster.Children.Add(button);
@@ -1489,7 +1538,7 @@ public static partial class AiDialogs
                 OperationDefault(task)?.AssignedWorkflow != true).ToHashSet();
             if (compatible.Length == 0) return;
             modelUsage.Children.Add(Heading("Compatible operations", 13));
-            var operationGrid = new Avalonia.Controls.Primitives.UniformGrid { Columns = 3 };
+            var operationGrid = new Avalonia.Controls.Primitives.UniformGrid { Columns = 3, RowSpacing = 10, ColumnSpacing = 12 };
             operationGrid.Children.AddRange(compatible.Select(task =>
             {
                 var caption = Caption(Locale.T(task.DisplayName()) + (assigned.Contains(task) ? " · " + Locale.T("Default model") : ""));
@@ -1529,9 +1578,7 @@ public static partial class AiDialogs
             (1, NavButton("Models", Icons.Image, 1)),
             (0, NavButton("Connections", Icons.Link, 0)),
             (GenerationsPageIndex, NavButton("Generations", Icons.Marquee, GenerationsPageIndex)),
-#if DEBUG
             (2, NavButton("Prompt enhancer", Icons.Ai, 2)),
-#endif
             (3, NavButton("Editor", Icons.Sliders, 3, Palette.Secondary)),
             (7, NavButton("Performance", Icons.Cpu, 7, Palette.Secondary))
         };
@@ -1598,7 +1645,7 @@ public static partial class AiDialogs
             }
             foreach (var (destination, button) in destinations)
             {
-                var selected = current == destination || destination == 6 && current == 2 && !preview ||
+                var selected = current == destination ||
                     destination == 1 && current is 4 or 8 || destination == 0 && current is 5 or 11;
                 button.Background = selected ? Palette.SettingsSelection : Avalonia.Media.Brushes.Transparent;
             }
@@ -1611,7 +1658,7 @@ public static partial class AiDialogs
                 _ => ""
             });
 #if DEBUG
-            if (owner.DataContext is AiSetupPreview design)
+            if (owner.DataContext is AiSetupWizard design)
             {
                 if (current == 0 && design.EditingFromLibrary) back.IsVisible = true;
                 if (design.ShowSettings(body, scope, index => Navigate(index, true), () => Navigate(1, false), () =>
@@ -1649,6 +1696,11 @@ public static partial class AiDialogs
                 })) return;
             }
 #endif
+            if (current == 6 && builtInLibrary.Child != null)
+            {
+                builtInLibrary.Child = null;
+                operationLibrary.Child = localModels;
+            }
             if (current == 1) RenderModels();
             if (current == 2)
             {
@@ -1671,7 +1723,7 @@ public static partial class AiDialogs
         if (firstRunBack != null)
             settingsDialog.AddSecondaryAction("Back", () => { firstRunBack(); settingsDialog.Close(false); });
 #if DEBUG
-        if (owner.DataContext is AiSetupPreview designPreview)
+        if (owner.DataContext is AiSetupWizard designPreview)
             designPreview.ConfigureSettings(settingsDialog);
 #endif
         ShowPage();
@@ -1729,17 +1781,7 @@ public static partial class AiDialogs
                 imageConnection.Validate(out field, changes);
                 if (Settings.Persist)
                 {
-                    var previous = new Dictionary<string, string?>();
-                    try
-                    {
-                        foreach (var (target, value) in changes)
-                        {
-                            var old = UserApiKeys.Read(target);
-                            UserApiKeys.Write(target, value);
-                            previous[target] = old;
-                        }
-                    }
-                    catch { foreach (var (target, value) in previous) UserApiKeys.Write(target, value); throw; }
+                    UserApiKeys.Apply(changes);
                 }
                 return true;
             }
