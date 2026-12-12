@@ -17,6 +17,38 @@ internal sealed partial class AiSetupPreview
     private int protocol;
     private sealed record Entry(string Id, string Name, int Role);
     private readonly List<Entry> entries = [new("google/gemini-3.1-flash-image-preview", "Nano Banana 2", 0)];
+    internal Control RegionSample(RegionDelivery method)
+    {
+        var picture = Art("region");
+        picture.Width = 180;
+        picture.Height = 108;
+        var box = new Grid { Width = 180, Height = 108, Children = { picture } };
+        bool overlay = method == RegionDelivery.Overlay;
+        if (overlay) box.Children.Add(new Border { Margin = new Thickness(59, 9, 76, 31),
+            BorderBrush = Brushes.Red, BorderThickness = new Thickness(2) });
+        var copy = overlay ? T("Рамка будет нарисована на копии изображения.", "The frame is drawn on a copy of the image.")
+            : T("В запрос передаются координаты. Изображение останется без разметки.", "The prompt includes coordinates. The image stays unmarked.");
+        var legend = Ui.Column(6, Heading(T("1 · Сделать шар синим", "1 · Make the balloon blue"), 13),
+            Note(overlay ? copy : "[83, 328, 713, 578]  ·  " + copy, size: 12));
+        legend.VerticalAlignment = VerticalAlignment.Center;
+        return Columns("Auto,*", box, legend);
+    }
+    private string CodexLabel => string.IsNullOrWhiteSpace(draft.ImageCodexDisplayName) ? "GPT Image" : draft.ImageCodexDisplayName;
+    internal ImageModelChoice? DirectChoiceFor(string id)
+    {
+        if (id == "cli") return ImageOperationModels.DirectChoice(DirectImageGenerator.From(draft) with
+            { Route = ImageGenerationRoute.LocalCodex }, CodexLabel);
+        if (entries.FirstOrDefault(entry => id == "api:" + entry.Id) is not { } api) return null;
+        return ImageOperationModels.DirectChoice(new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", endpoint, api.Id), api.Name, apiName);
+    }
+    internal bool RegionsOnly => regionsOnly;
+    internal bool EditingFromLibrary { get; private set; }
+    private Action returnToLibrary = null!;
+    private Entry? requestedEdit;
+    private bool requestedAdd;
+    private bool regionsOnly;
+    private Action<string, AiTaskKind?> openFiles = null!;
+    private Action<int> related = null!;
     private Control ApiForm()
     {
         var models = Ui.Column(8);
@@ -27,23 +59,53 @@ internal sealed partial class AiSetupPreview
         var role = Pick(roles, 0, _ => {});
         var warning = Note("", Palette.SettingsWarningText, 12);
         warning.IsVisible = false;
+        alias.Name = "ApiAlias";
+        id.Name = "ApiId";
+        role.Name = "ApiRole";
+        Entry? editing = null;
+        var add = Ui.Column(11);
+        add.IsVisible = false;
+        Button apply = null!;
+        void Edit(Entry? entry)
+        {
+            editing = entry;
+            alias.Text = entry?.Name ?? T("Моя модель", "My model");
+            id.Text = entry?.Id ?? "studio/image-v2";
+            role.SelectedIndex = entry?.Role ?? 0;
+            warning.IsVisible = false;
+            add.IsVisible = true;
+            apply.Content = entry == null ? T("Добавить модель", "Add model") : T("Сохранить изменения", "Save changes");
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (add.IsEffectivelyVisible)
+                {
+                    alias.Focus();
+                    apply.BringIntoView();
+                }
+            }, Avalonia.Threading.DispatcherPriority.Background);
+        }
         void Refresh()
         {
             models.Children.Clear();
             foreach (var entry in entries)
             {
-                var remove = SetupLink(T("Убрать", "Remove"), () => { entries.Remove(entry); Refresh(); });
-                models.Children.Add(InsetRow(Columns("*,Auto", Ui.Column(4, Heading(entry.Name, 14),
-                    Note(entry.Id + "   ·   " + roles[entry.Role], size: 12)), remove), vertical: 10));
+                var edit = SetupLink(T("Изменить", "Edit"), () => Edit(entry), 12);
+                edit.Name = "EditApi_" + entries.IndexOf(entry);
+                var remove = SetupLink(T("Убрать", "Remove"), () =>
+                {
+                    if (entry == editing) { add.IsVisible = false; editing = null; }
+                    entries.Remove(entry);
+                    Refresh();
+                });
+                models.Children.Add(InsetRow(Columns("*,Auto,Auto", Ui.Column(4, Heading(entry.Name, 14),
+                    Note(entry.Id + "   ·   " + roles[entry.Role], size: 12)), edit, remove), vertical: 10));
             }
         }
         Refresh();
-        var add = Ui.Column(11);
-        add.IsVisible = false;
         var open = SetupLink(T("+ Добавить модель по ID", "+ Add model by ID"), () =>
         {
-            add.IsVisible = !add.IsVisible;
-            if (add.IsVisible) alias.Focus();
+            if (add.IsVisible && editing == null) add.IsVisible = false;
+            else Edit(null);
         }, 13);
         open.Name = "AddById";
         add.Children.Add(SetupColumns(Field(T("Название в Composa", "Name in Composa"), alias), Field(T("Идентификатор модели", "Model ID"), id)));
@@ -51,28 +113,53 @@ internal sealed partial class AiSetupPreview
         add.Children.Add(Note(T("Проверьте возможности модели у сервиса. Для апскейла и выделения нужен совместимый формат запроса.",
             "Check the provider’s model capabilities. Upscaling and selection require compatible requests."), size: 12));
         add.Children.Add(warning);
-        add.Children.Add(ActionButton("AddModel", T("Добавить модель", "Add model"), () =>
+        apply = ActionButton("AddModel", T("Добавить модель", "Add model"), () =>
         {
             var key = id.Text?.Trim() ?? "";
             var label = alias.Text?.Trim() ?? "";
-            if (key == "" || label == "" || entries.Any(e => e.Id == key))
+            if (key == "" || label == "" || entries.Any(e => e != editing && e.Id == key))
             {
                 warning.Text = T("Укажите название и уникальный ID модели.", "Enter a name and a unique model ID.");
                 warning.IsVisible = true;
                 return;
             }
-            entries.Add(new(key, label, role.SelectedIndex));
+            var updated = new Entry(key, label, role.SelectedIndex);
+            if (editing is { } previous)
+            {
+                entries[entries.IndexOf(previous)] = updated;
+                foreach (var task in assignments.Keys.ToArray())
+                    if (assignments[task] == previous.Name + " · " + apiName) assignments[task] = label + " · " + apiName;
+            }
+            else entries.Add(updated);
+            editing = null;
             warning.IsVisible = add.IsVisible = false;
             id.Text = alias.Text = "";
             Refresh();
-        }));
+        });
+        var cancel = SetupLink(T("Отмена", "Cancel"), () => { add.IsVisible = false; editing = null; }, 12);
+        add.Children.Add(Ui.Row(16, apply, cancel));
+        if (requestedAdd || requestedEdit != null)
+        {
+            Edit(requestedEdit);
+            requestedEdit = null;
+            requestedAdd = false;
+        }
         var formats = new[] { "OpenRouter Images", "OpenAI Images" };
-        return Card(Ui.Column(13,
-            SetupColumns(Field(T("Название подключения", "Connection name"), Input(apiName, T("Например, Студия", "My studio"), v => apiName = v)),
-                Field(T("Формат API", "API format"), Pick(formats, protocol, v => protocol = v))),
-            Field(T("Базовый адрес API", "API base URL"), Input(endpoint, "https://api.example.com/v1", v => endpoint = v)),
-            Field(T("Ключ API", "API key"), Input(apiKey, "sk-…", v => apiKey = v, true)),
-            Heading(T("Модели сервиса", "Service models"), 15), models, open, add), 18);
+        var name = Field(T("Название подключения", "Connection name"), Input(apiName, T("Например, Студия", "My studio"), v => apiName = v));
+        var format = Field(T("Формат API", "API format"), Pick(formats, protocol, v => protocol = v));
+        var url = Field(T("Базовый адрес API", "API base URL"), Input(endpoint, "https://api.example.com/v1", v => endpoint = v));
+        var keyField = Field(T("Ключ API", "API key"), Input(apiKey, "sk-…", v => apiKey = v, true));
+        var catalog = Ui.Column(10, Heading(T("Модели сервиса", "Service models"), 15), models, open, add);
+        if (inSettings) return Ui.Column(13, SetupColumns(name, format), url, keyField, catalog);
+        var about = Ui.Column(12, Heading(T("Один ключ для разных задач", "One key for different tasks"), 16),
+            Note(T("Укажите адрес и ключ сервиса. Формат API определяет, как Composa передаёт запросы. Его можно найти в документации сервиса.",
+                "Enter your provider’s URL and key. Check its documentation for the API format.")),
+            Note(T("Если модели нет в списке, добавьте её по ID. Название в редакторе можно выбрать самим.",
+                "Add a missing model by ID and choose its name in the editor.")),
+            Tag(T("Предпросмотр · запросы отключены", "Preview · requests disabled"), true));
+        var form = Columns("11*,9*", Card(Ui.Column(12, name, url, keyField, format), 16), about);
+        form.ColumnSpacing = 22;
+        return Ui.Column(16, form, Card(catalog, 16));
     }
     private string DownloadLabel()
     {
@@ -115,22 +202,26 @@ internal sealed partial class AiSetupPreview
         if (source == "cli") Row("cli", "Codex CLI", T("На этом компьютере", "On this computer"));
         var selected = new List<string> { T("Выделение объектов", "Object selection") };
         if (tools.Contains("4x NMKD Siax 200k")) selected.Add(T("Апскейл", "Upscale"));
-        if (tools.Contains("Depth Anything V2 Small") || tools.Contains("Metric3Dv2 ViT-Small")) selected.Add(T("Туман и размытие", "Fog and blur"));
-        if (tools.Contains("Metric3Dv2 ViT-Small")) selected.Add(T("Изменение освещения", "Change lighting"));
-        if (tools.Contains("MoGe-2 ViT-S")) selected.Add(T("Смарт-мокап и ракурс", "Mockup and viewpoint"));
+        if (tools.Contains("Depth Anything V2 Small") || tools.Contains(Light)) selected.Add(T("Туман и размытие", "Fog and blur"));
+        if (tools.Contains(Light)) selected.Add(T("Изменение освещения", "Change lighting"));
+        if (tools.Contains(Geometry)) selected.Add(T("Смарт-мокап и ракурс", "Mockup and viewpoint"));
         Row("local", T("Инструменты Composa", "Composa tools"), string.Join(" · ", selected), Size(Bytes(Selection.Concat(tools))));
         return list;
     }
     private IEnumerable<EngineProfile> SelectedProfiles => Generators.Where(p => chosen.Contains(p.Id) && (comfy != "cloud" || p.PaidApi));
-    private async void OpenSettings()
+    private async void OpenSettings(int page = 6)
     {
         hasComfy |= source == "comfy" && comfy != "cloud";
         hasCloud |= source == "comfy" && comfy == "cloud";
         hasApi |= source == "api";
         hasCli |= source == "cli";
         library = source switch { "comfy" => hasComfy ? "ComfyUI" : "Cloud", "api" => "API", "cli" => "CLI", _ => "Composa" };
-        await AiDialogs.SettingsDialog(wizard, new Settings { Language = Locale.Language, ComfyServerUrl = "",
-            Theme = ((App)Application.Current!).CurrentTheme }, service, 6);
+        draft.Language = Locale.Language;
+        draft.ComfyServerUrl = Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? address : "http://127.0.0.1:8188";
+        draft.Theme = ((App)Application.Current!).CurrentTheme;
+        inSettings = true;
+        try { await AiDialogs.SettingsDialog(wizard, draft, service, page); }
+        finally { inSettings = false; Render(); }
     }
     internal void ConfigureSettings(DialogWindow settings)
     {
@@ -139,13 +230,26 @@ internal sealed partial class AiSetupPreview
         settings.FooterButtons.Children.Add(ActionButton("ClosePreview", T("Закрыть", "Close"), () => settings.Close(false)));
         settings.CanAccept = false;
     }
-    internal bool ShowSettings(StudioSettingsPages pages, TextBlock scope)
+    internal bool ShowSettings(StudioSettingsPages pages, TextBlock scope, Action<int> navigate, Action modelsPage, Action<string, AiTaskKind?> files)
     {
+        openFiles = (id, task) =>
+        {
+            regionsOnly = id == "cli" || id.StartsWith("api:") || service.Engines.Find(id)?.PaidApi == true;
+            files(id, task);
+        };
+        related = navigate;
+        returnToLibrary = modelsPage;
+        if (pages.SelectedIndex != 0) EditingFromLibrary = false;
         var index = pages.SelectedIndex;
         if (index == 7)
             foreach (var button in pages.GetLogicalDescendants().OfType<Button>().Where(b => b.Name?.StartsWith("Install") == true))
                 button.IsEnabled = false;
-        if (index is not (0 or 1 or 5 or 6 or 11)) return false;
+        if (index == 8)
+        {
+            scope.Text = regionsOnly ? T("Способ передачи областей задаётся для этой модели.", "Region delivery is set for this model.") : T("Варианты файлов показаны на примере. Реальный список предоставляет ComfyUI.", "Sample files. ComfyUI supplies the actual list.");
+            return true;
+        }
+        if (index is not (0 or 1 or 5 or 6)) return false;
         scope.Text = T("Предпросмотр · настройки не сохраняются в профиль", "Preview · changes are not saved to your profile");
         var body = Ui.Column(16);
         body.Margin = new Thickness(34, 25, 34, 20);
@@ -175,6 +279,14 @@ internal sealed partial class AiSetupPreview
             var button = ActionButton("Connect_" + id, expanded ? T("Свернуть", "Collapse") :
                 connected ? T("Настроить", "Configure") : T("Подключить", "Connect"), () =>
             {
+                if (id == "CLI")
+                {
+                    activeConnection = null;
+                    hasCli = true;
+                    related(11);
+                    return;
+                }
+                if (id == "Comfy" && comfy == "cloud") comfy = "address";
                 activeConnection = expanded ? null : id;
                 render();
             });
@@ -188,6 +300,11 @@ internal sealed partial class AiSetupPreview
                 {
                     save();
                     activeConnection = null;
+                    if (id == "API" && EditingFromLibrary)
+                    {
+                        returnToLibrary();
+                        return;
+                    }
                     render();
                 }, true);
                 apply.HorizontalAlignment = HorizontalAlignment.Right;
@@ -198,7 +315,7 @@ internal sealed partial class AiSetupPreview
         Connection("Comfy", "ComfyUI", hasComfy ? address : T("Сервер по адресу или установка на этот компьютер", "Connect by URL or install here"),
             hasComfy, () => ComfyForm(render, true), () => hasComfy = true);
         Connection("Cloud", "Comfy Cloud", hasCloud ? T("Подключено", "Connected") : T("Облачный аккаунт Comfy", "Comfy cloud account"),
-            hasCloud, () => Field(T("Ключ Comfy Cloud", "Comfy Cloud key"), Input("preview-only", "comfy-…", _ => {}, true)), () => hasCloud = true);
+            hasCloud, () => Field(T("Ключ Comfy Cloud", "Comfy Cloud key"), Input(cloudKey, "comfy-…", v => cloudKey = v, true)), () => hasCloud = true);
         Connection("API", hasApi ? apiName + " · API" : "API", hasApi ? endpoint : T("Один ключ для всех совместимых моделей сервиса", "One key for compatible models"),
             hasApi, ApiForm, () => hasApi = true);
         Connection("CLI", "Codex CLI", hasCli ? T("Подключено", "Connected") : T("Через подписку Codex", "Use your Codex subscription"),
@@ -211,11 +328,31 @@ internal sealed partial class AiSetupPreview
             ("Cloud", "Comfy Cloud", hasCloud), ("API", "API", hasApi), ("CLI", "Codex CLI", hasCli));
         var list = Ui.Column(13, tabs);
         if (library == "Composa") list.Children.Add(LocalTools());
-        else if (library == "CLI") list.Children.Add(CliForm());
+        else if (library == "CLI")
+        {
+            list.Children.Add(Card(Columns("*,Auto,Auto", Ui.Column(4, Heading(CodexLabel), Note("gpt-image-2")),
+                SetupLink(T("Области", "Regions"), () => openFiles("cli", null), 13),
+                ActionButton("CliSettings", T("Настроить", "Configure"), () => related(11)))));
+        }
         else if (library == "API")
         {
-            list.Children.Add(Heading(apiName, 16));
-            foreach (var entry in entries) list.Children.Add(Card(Ui.Column(4, Heading(entry.Name), Note(entry.Id))));
+            void Manage(Entry? entry)
+            {
+                activeConnection = "API";
+                EditingFromLibrary = true;
+                requestedAdd = entry == null;
+                requestedEdit = entry;
+                related(0);
+            }
+            list.Children.Add(Columns("*,Auto", Heading(apiName, 16), ActionButton("ApiAdd", T("Добавить модели", "Add models"), () => Manage(null))));
+            foreach (var entry in entries)
+            {
+                var areas = SetupLink(T("Области", "Regions"), () => openFiles("api:" + entry.Id, null), 13);
+                areas.Name = "ApiRegions_" + entries.IndexOf(entry);
+                areas.IsVisible = entry.Role <= 1;
+                list.Children.Add(Card(Columns("*,Auto,Auto", Ui.Column(4, Heading(entry.Name), Note(entry.Id)), areas,
+                    SetupLink(T("Изменить", "Edit"), () => Manage(entry), 13))));
+            }
         }
         else
         {
@@ -262,7 +399,7 @@ internal sealed partial class AiSetupPreview
                 2 => task == AiTaskKind.Upscale, 3 => task == AiTaskKind.ObjectSelection,
                 1 => task == AiTaskKind.GenerateImage, _ => task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit
             }).Select(e => e.Name + " · " + apiName));
-            if (hasCli && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit) items.Add("GPT Image · Codex CLI");
+            if (hasCli && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit) items.Add(CodexLabel + " · Codex CLI");
             if (task == AiTaskKind.Upscale)
             {
                 if (tools.Contains("4x NMKD Siax 200k")) items.Add("NMKD Siax · Composa");
@@ -279,7 +416,7 @@ internal sealed partial class AiSetupPreview
         Control Row(AiTaskKind task, string title)
         {
             var options = Options(task);
-            var selected = assignments.GetValueOrDefault(task) ?? assignments.GetValueOrDefault(AiTaskKind.ImageEdit);
+            var selected = assignments.GetValueOrDefault(task) ?? (task == AiTaskKind.GenerateImage ? null : assignments.GetValueOrDefault(AiTaskKind.ImageEdit));
             var current = Math.Max(0, Array.IndexOf(options, selected));
             Control choice = options.Length > 0 ? Pick(options, current, i =>
             {
@@ -308,7 +445,8 @@ internal sealed partial class AiSetupPreview
                 expand, advanced), 18),
             Heading(T("Другие инструменты", "Other tools"), 16),
             Card(Ui.Column(13, Row(AiTaskKind.ObjectSelection, T("Выделение объектов", "Object selection")),
-                Row(AiTaskKind.Upscale, T("Апскейл", "Upscale"))), 18));
+                Row(AiTaskKind.Upscale, T("Апскейл", "Upscale"))), 18),
+            Columns("*,Auto", Heading("Prompt enhancer", 15), ActionButton("PromptSettings", T("Настроить", "Configure"), () => related(2))));
     }
 }
 #endif

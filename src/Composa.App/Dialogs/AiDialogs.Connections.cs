@@ -88,6 +88,15 @@ public static partial class AiDialogs
             Ui.Column(3, StudioSettingsLayout.Heading(title, 11), StudioSettingsLayout.Caption(body));
     }
 
+#if DEBUG
+    internal static Control PreviewExecutable(Settings draft)
+    {
+        var fields = new CodexConnectionFields(draft.ImageGenerationCodexPath, "gpt-image-2", showModel: false, firstRun: true);
+        fields.Path.TextChanged += (_, _) => draft.ImageGenerationCodexPath = fields.Path.Text ?? "";
+        return fields.View;
+    }
+#endif
+
     private sealed class CodexConnectionFields
     {
         internal TextBox Path { get; }
@@ -309,6 +318,9 @@ public static partial class AiDialogs
         private bool forgetKey;
         internal StackPanel View { get; }
         internal Control ApiUrl => url;
+#if DEBUG
+        internal Action LoadPreviewModels { get; }
+#endif
         internal Control CliSettings { get; }
         internal ConnectionCheck CliCheck { get; }
         internal Control RemoteCliSettings { get; }
@@ -491,6 +503,11 @@ public static partial class AiDialogs
             {
                 if (!refreshingModels && reasoning.SelectedItem is string value) codexReasoningEffort = value;
             };
+#if DEBUG
+            LoadPreviewModels = () => PresentModels([
+                new("gpt-5.4", "GPT-5.4", ["low", "medium", "high"], true),
+                new("gpt-5.4-mini", "GPT-5.4 mini", ["low", "medium", "high"], false)]);
+#endif
             PresentModels([]);
 
             var remoteModel = StudioSettingsLayout.SetupInput(new ComboBox
@@ -617,6 +634,13 @@ public static partial class AiDialogs
                 StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Language model", languageModel),
                     StudioSettingsLayout.SetupField("Reasoning effort", reasoning)),
                 CliCheck.View);
+#if DEBUG
+            if (lifetime.IsCancellationRequested)
+            {
+                codexName.TextChanged += (_, _) => settings.ImageCodexDisplayName = codexName.Text?.Trim() ?? "";
+                path.TextChanged += (_, _) => settings.ImageGenerationCodexPath = path.Text ?? "";
+            }
+#endif
             path.TextChanged += (_, _) =>
             {
                 CliCheck.Reset();

@@ -15,7 +15,14 @@ internal sealed partial class AiSetupPreview
 {
     private readonly AiTaskService service = new(() => "", Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
     private readonly Border host = new();
-    private readonly TextBlock status = Caption("");
+    private readonly TextBlock status = Note("", size: 12);
+    private readonly Border left = new();
+    private readonly StackPanel actions = Ui.Row(8);
+    private readonly Settings draft = new()
+    {
+        EnhancerCodexModel = "gpt-5.4", ImageCodexLanguageModel = "gpt-5.4", ImageCodexDisplayName = "GPT Image",
+        EnhancerCliModels = new() { ["local-codex"] = ["gpt-5.4", "gpt-5.4-mini"] }
+    };
     private readonly HashSet<string> chosen = ["flux3-image-klein"];
     private readonly HashSet<string> tools = [];
     private readonly HashSet<string> extra = [];
@@ -42,8 +49,10 @@ internal sealed partial class AiSetupPreview
     {
         var b = Ui.TextButton(text, click, primary, translate: false);
         b.Name = id;
-        b.MinHeight = 32;
-        b.Padding = new Thickness(16, 5);
+        b.MinHeight = primary ? 40 : 34;
+        b.Padding = new Thickness(primary ? 24 : 16, 6);
+        b.FontSize = 14;
+        b.FontWeight = FontWeight.SemiBold;
         b.VerticalAlignment = VerticalAlignment.Center;
         return b;
     }
@@ -68,8 +77,16 @@ internal sealed partial class AiSetupPreview
             Child = Note(text, highlight ? Palette.SettingsSuccessText : Palette.Foreground, 11)
         };
     }
-    private static Control Toggle(string id, string label, bool value, Action<bool> set, bool locked = false)
+    private Control Toggle(string id, string label, bool value, Action<bool> set, bool locked = false)
     {
+        if (!inSettings)
+        {
+            var control = new ToggleSwitch { Name = id, IsEnabled = !locked, IsChecked = value, OnContent = "", OffContent = "",
+                Width = 42, MinWidth = 42, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(control, label);
+            control.IsCheckedChanged += (_, _) => set(control.IsChecked == true);
+            return control;
+        }
         var t = Ui.Switch("", value, set);
         t.Name = id;
         t.IsEnabled = !locked;
@@ -91,13 +108,23 @@ internal sealed partial class AiSetupPreview
         box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) update(box.SelectedIndex); };
         return box;
     }
+    private bool inSettings;
+    private double lastHeight;
     internal StudioSettingsWindow CreateWindow()
     {
-        wizard = new StudioSettingsWindow(null, host, new TextBlock { IsVisible = false }, status, true)
+        wizard = new StudioSettingsWindow(null, new Border(), new TextBlock(), new TextBlock(), true)
         {
             Title = "Composa · " + T("Предпросмотр настройки ИИ", "AI setup preview"),
-            DataContext = this, Width = 994, Height = 800, WindowStartupLocation = WindowStartupLocation.CenterScreen
+            DataContext = this, Width = 956, WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        var bottom = Columns("Auto,*,Auto", left, status, actions);
+        bottom.ColumnSpacing = 16;
+        var frame = new Border { BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0),
+            Background = Palette.SettingsSidebar, Padding = new Thickness(28, 11), Child = bottom };
+        DockPanel.SetDock(frame, Dock.Bottom);
+        wizard.Content = new DockPanel { Children = { frame, host } };
+        wizard.Closed += (_, _) => { foreach (var bitmap in illustrations.Values) bitmap.Dispose(); };
         Render();
         return wizard;
     }
@@ -110,17 +137,20 @@ internal sealed partial class AiSetupPreview
             activeConnection = null;
             assignments.Clear();
         }
+        if (route == "skip") tools.Clear();
         source = route;
         reviewing = false;
         steps.Clear();
         steps.Add("start");
-        if (route != "none") steps.Add(route);
+        if (route is not ("none" or "skip")) steps.Add(route);
         if (route == "comfy") steps.AddRange(["models", "tools"]);
-        steps.AddRange(["local", "review"]);
+        if (route != "skip") steps.Add("local");
+        steps.Add("review");
         Go(steps[1]);
     }
     private void Go(string next)
     {
+        if (next == "local" && !steps.Contains(next)) steps.Insert(steps.IndexOf("review"), next);
         if (source == "comfy")
         {
             steps.Remove("tools");
@@ -131,105 +161,179 @@ internal sealed partial class AiSetupPreview
     }
     private void Render()
     {
-        var footer = wizard.FooterButtons.Children;
+        var footer = actions.Children;
+        left.Child = null;
+        var height = step switch { "start" => 584, "comfy" => 494, "models" => 850, "api" => 760,
+            "local" => 724, "tools" => 650, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
+        if (lastHeight == 0 || Math.Abs(wizard.Height - lastHeight) < 2 && wizard.WindowState == WindowState.Normal)
+        {
+            var screen = wizard.Screens.Primary;
+            var limit = (screen?.WorkingArea.Height ?? 950) / (screen?.Scaling ?? 1) - 55;
+            lastHeight = wizard.Height = Math.Max(wizard.MinHeight, Math.Min(limit, height));
+            if (wizard.IsVisible && screen != null)
+                wizard.Position = new PixelPoint(wizard.Position.X, screen.WorkingArea.Y + Math.Max(0, (screen.WorkingArea.Height - (int)((lastHeight + 35) * screen.Scaling)) / 2));
+        }
         footer.Clear();
         var pos = steps.IndexOf(step);
-        var content = Ui.Column(15);
-        content.Margin = new Thickness(38, 28, 38, 24);
+        var content = Ui.Column(12);
+        content.Margin = new Thickness(38, 16, 38, 16);
         content.MaxWidth = 970;
         host.Child = Scroll(content);
         var title = step switch
         {
-            "comfy" => T("Подключение ComfyUI", "Connect ComfyUI"),
+            "comfy" => T("Где запустить ComfyUI?", "Where should ComfyUI run?"),
             "models" => T("Создание и редактирование", "Create and edit"),
             "tools" => T("Дополнительные инструменты", "Additional tools"),
-            "api" => T("Подключение API", "Connect an API"),
+            "api" => T("Подключите сервис изображений", "Connect an image service"),
             "cli" => T("Подключение Codex", "Connect Codex"),
             "local" => T("Инструменты на этом компьютере", "On-device tools"),
             "review" => T("Проверьте настройки", "Review settings"),
             _ => T("Как вы хотите работать с ИИ?", "How would you like to use AI?")
         };
-        var info = step == "start" ? T("Первый запуск", "Initial setup") : T($"Шаг {pos + 1} из {steps.Count}", $"Step {pos + 1} of {steps.Count}");
-        content.Children.Add(Columns("*,Auto", Heading(title, 25), Note(info, size: 12)));
-        status.Text = T("Предпросмотр · без загрузки файлов и отправки данных", "Preview · no downloads or data sent");
+        var progress = Ui.Row(7, Note(step == "start" ? T("Первый запуск", "First run") :
+            T($"{pos + 1} из {steps.Count}", $"{pos + 1} of {steps.Count}"), size: 12));
+        if (step != "start")
+            for (int i = 0; i < steps.Count; i++)
+                progress.Children.Add(new Border { Width = 24, Height = 4, CornerRadius = new CornerRadius(2),
+                    Background = i <= pos ? Palette.Accent : Palette.SettingsLine });
+        var bar = Columns("*,Auto", Ui.Row(10, Art("logo"), Heading("Composa", 15)), progress);
+        bar.Margin = new Thickness(-9, 0, -9, 11);
+        content.Children.Add(bar);
+        content.Children.Add(Heading(title, 25));
+        status.Text = "";
         if (step == "start")
         {
-            content.Children.Add(Note(T("Начните с одного способа. Остальные можно подключить позже в настройках.",
-                "Start with one option. You can connect the others later in Settings.")));
-            void Route(string id, string name, string about)
+            content.Children.Add(Note(T("Другие способы можно подключить позже в настройках.", "Connect other services later in Settings."), size: 14));
+            Control Route(string id, string name, string about)
             {
                 var b = ActionButton("Start_" + id, name, () => Start(id));
-                b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                b.HorizontalAlignment = HorizontalAlignment.Stretch;
-                b.Padding = new Thickness(20, 18);
+                b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
+                b.Padding = new Thickness(11);
                 b.CornerRadius = Palette.SettingsCardRadius;
-                b.Content = Columns("*,Auto", Ui.Column(6, Heading(name, 16), Note(about)), Chevron(Icons.ChevronRight));
-                content.Children.Add(b);
+                b.BorderThickness = new Thickness(1);
+                b.BorderBrush = Palette.SettingsFieldLine;
+                b.Background = Palette.Panel;
+                var copy = Ui.Column(5, Heading(name, 16), Note(about));
+                copy.VerticalAlignment = VerticalAlignment.Center;
+                var row = Columns("Auto,*,Auto", Art(id == "none" ? "cut" : id, true), copy, Chevron(Icons.ChevronRight));
+                row.ColumnSpacing = 14;
+                b.Content = row;
+                AutomationProperties.SetName(b, name);
+                return b;
             }
-            Route("comfy", "ComfyUI", T("Запускайте модели на компьютере, подключите сервер по адресу или используйте Comfy Cloud.",
-                "Run models on this computer, connect to a server by URL or use Comfy Cloud."));
-            Route("api", T("Сервис по API", "API service"), T("Подключите сервис своим ключом. Изображения отправляются провайдеру, оплата зависит от тарифа.",
-                "Bring your own key. Images go to the provider and usage may incur charges."));
-            Route("cli", "Codex CLI", T("Используйте подписку Codex для создания и правки изображений. Доступно меньше операций, обработка может занять больше времени.",
-                "Use your Codex subscription to create and edit images. Fewer tools are available and results may take longer."));
-            content.Children.Add(Note(T("Выделение объектов работает локально и входит в базовый набор редактора при любом выборе.",
-                "Local object selection is included with the editor whichever option you choose.")));
-            footer.Add(ActionButton("DirectSettings", T("Посмотреть настройки", "Preview settings"), () => { source = ""; OpenSettings(); }));
-            footer.Add(ActionButton("Skip", T("Продолжить без ИИ", "Continue without AI"), () => Start("none"), true));
+            content.Children.Add(SetupColumns(
+                Route("comfy", "ComfyUI", T("Генерация и обработка на своём ПК, сервере или в Comfy Cloud.", "Run models on your PC, a server or Comfy Cloud.")),
+                Route("api", T("Через API", "API"), T("Подключите сервис по ключу. Модели и стоимость зависят от сервиса.", "Connect with a key. Models and pricing depend on the service."))));
+            content.Children.Add(SetupColumns(
+                Route("cli", T("Через Codex", "Codex"), T("По подписке с доступом к Codex. Меньше операций, возможны задержки.", "Use your Codex subscription. Fewer operations and longer waits.")),
+                Route("none", T("Встроенные инструменты", "Built-in tools"), T("Апскейл, свет, глубина и смарт-мокапы на ПК без внешних сервисов.", "Upscale, lighting, depth and mockups without external services."))));
+            var quick = ActionButton("Quick", T("Подключить ComfyUI", "Connect ComfyUI"), () =>
+            {
+                comfy = "address";
+                paid = false;
+                chosen.Add("flux3-image-klein");
+                extra.UnionWith(["BiRefNet", "NMKD"]);
+                Start("comfy");
+                Go("local");
+            }, true);
+            var found = Columns("Auto,*,Auto", Note("●", Palette.SettingsSuccessText, 12),
+                Ui.Column(4, Heading(T("Найден ComfyUI с FLUX 3", "ComfyUI with FLUX 3 found"), 14),
+                Note(T("Генерация, удаление фона и апскейл уже доступны.", "Generation, background removal and upscaling are available."), size: 12)), quick);
+            content.Children.Add(new Border { BorderThickness = new Thickness(0,1,0,0), BorderBrush = Palette.SettingsLine,
+                Margin = new Thickness(0,6,0,0), Padding = new Thickness(4,16,0,0), Child = found });
+            status.Text = T("Выделение объектов уже входит в редактор.", "Object selection is included.");
+            var direct = SetupLink(T("Настройки ИИ", "AI settings"), () => OpenSettings(), 13);
+            direct.Name = "DirectSettings";
+            footer.Add(direct);
+            footer.Add(ActionButton("Skip", T("Продолжить без ИИ", "Continue without AI"), () => Start("skip")));
             return;
         }
+        if (step == "comfy") content.Children.Add(Note(T("Обычный ComfyUI подключается по адресу. Для Comfy Cloud нужен ключ.",
+            "Use a URL for ComfyUI or a key for Comfy Cloud."), size: 14));
+        if (step == "tools") content.Children.Add(Note(T("ComfyUI · Оставьте включёнными только нужные функции.", "ComfyUI · Enable only the tools you need.")));
         content.Children.Add(step switch
         {
             "comfy" => ComfyForm(Render), "api" => ApiForm(), "cli" => CliForm(),
             "models" => Models(), "tools" => Utilities(), "local" => LocalTools(), _ => Review()
         });
-        footer.Add(ActionButton("Back", T("Назад", "Back"), () =>
+        left.Child = ActionButton("Back", T("Назад", "Back"), () =>
         {
             var next = reviewing ? "review" : steps[pos - 1];
             reviewing = false;
             Go(next);
-        }));
+        });
+        ((Button)left.Child).Classes.Add("flat");
         if (step == "review")
         {
-            footer.Add(ActionButton("Settings", T("Посмотреть настройки", "Preview settings"), OpenSettings, true));
+            status.Text = T("Предпросмотр · без установки и списаний", "Preview · no downloads or charges");
+            footer.Add(ActionButton("Settings", T("Посмотреть настройки", "Preview settings"), () => OpenSettings(), true));
             return;
         }
-        footer.Add(ActionButton("Next", reviewing ? T("К сводке", "Review") : T("Продолжить", "Continue"), () =>
+        var nextLabel = reviewing ? T("К сводке", "Review") : step == "comfy" ? T("Выбрать модели", "Choose models") : T("Продолжить", "Continue");
+        footer.Add(ActionButton("Next", nextLabel, () =>
         {
-            var next = reviewing ? "review" : step == "comfy" && comfy == "cloud" ? "models" : steps[pos + 1];
+            var next = reviewing ? "review" : steps[pos + 1];
             reviewing = false;
             Go(next);
         }, true));
     }
 
+    private string cloudKey = "preview-only";
     private Control ComfyForm(Action render, bool settings = false)
     {
-        if (settings && comfy == "cloud") comfy = "address";
-        var tabs = settings ? Tabs(comfy, id => { comfy = id; render(); },
-            ("address", T("По адресу", "By URL"), true), ("install", T("Установить", "Install"), true))
-            : Tabs(comfy, id => { comfy = id; paid = id == "cloud"; render(); },
-            ("address", T("По адресу", "By URL"), true), ("install", T("Установить", "Install"), true), ("cloud", "Comfy Cloud", true));
-        Control form = comfy switch
+        var choices = Ui.Column(10);
+        void Option(string id, string title, string copy)
         {
-            "install" => Ui.Column(14, Field(T("Папка установки", "Installation folder"), Input(folder, @"D:\Composa\AI\ComfyUI", v => folder = v)),
-                Field(T("Устройство", "Device"), Pick(devices, device, v => device = v)),
-                Note(T("Composa подберёт сборку для выбранного устройства и будет запускать ComfyUI вместе с редактором.",
-                    "Composa will select a build for this device and start ComfyUI with the editor."))),
-            "cloud" => Ui.Column(12, Field(T("Ключ Comfy Cloud", "Comfy Cloud key"), Input("preview-only", "comfy-…", _ => {}, true)),
+            bool on = comfy == id;
+            var b = ActionButton("Tab_" + id, title, () =>
+            {
+                comfy = id;
+                paid = id == "cloud";
+                if (!settings) Go("comfy"); else render();
+            });
+            b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.Background = on ? Palette.Selected : Palette.Panel;
+            b.BorderBrush = on ? Palette.Accent : Palette.SettingsFieldLine;
+            b.BorderThickness = new Thickness(on ? 1.5 : 1);
+            b.CornerRadius = Palette.SettingsCardRadius;
+            b.Padding = new Thickness(15,14);
+            b.MinHeight = 77;
+            var radio = new Border { Width = 18, Height = 18, CornerRadius = Palette.Capsule,
+                BorderBrush = on ? Palette.Accent : Palette.Secondary, BorderThickness = new Thickness(on ? 5 : 1) };
+            var copyBlock = Ui.Column(5, Heading(title, 15), Note(copy));
+            b.Content = Columns("Auto,*", radio, copyBlock);
+            AutomationProperties.SetName(b, title);
+            choices.Children.Add(b);
+        }
+        Option("address", T("Использовать существующий", "Use existing installation"), T("На этом ПК или по адресу сервера.", "On this PC or at a server URL."));
+        Option("install", T("Установить ComfyUI", "Install ComfyUI"), T("Рядом с Composa. Запуск по запросу.", "Next to Composa. Start on demand."));
+        if (!settings) Option("cloud", "Comfy Cloud", T("Облачные вычисления за кредиты.", "Run in the cloud using credits."));
+        var data = comfy switch
+        {
+            "install" => Ui.Column(12, Field(T("Устройство", "Device"), Pick(devices, device, v => device = v)),
+                Field(T("Папка установки", "Installation folder"), Input(folder, @"D:\Composa\AI\ComfyUI", v => folder = v)),
+                Note(T("Подберём совместимую сборку. Существующие установки не изменятся.",
+                    "Select a compatible build and keep existing installations."))),
+            "cloud" => Ui.Column(12, Field(T("Ключ Comfy Cloud", "Comfy Cloud key"), Input(cloudKey, "comfy-…", v => cloudKey = v, true)),
                 Note(T("Изображения отправляются в облако. Запуск расходует кредиты аккаунта Comfy.", "Images go to the cloud and runs use Comfy credits."))),
-            _ => Ui.Column(12, Field(T("Адрес ComfyUI", "ComfyUI URL"), Input(address, "http://127.0.0.1:8188", v => address = v)),
-                Note(T("Введите адрес, по которому открывается ComfyUI. Модели на сервере не нужно скачивать повторно.",
-                    "Enter the URL you use to open ComfyUI. Existing models on the server do not need another download.")))
+            _ => Ui.Column(11, Tag(T("Найден ComfyUI · пример подключения", "Found ComfyUI · sample connection"), true),
+                Field(T("Адрес ComfyUI", "ComfyUI URL"), Input(address, "http://127.0.0.1:8188", v => address = v)),
+                Note(T("Укажите адрес работающего ComfyUI. Модели останутся там, где запущен сервер.", "Use the running server URL. Models stay on the server.")),
+                Disclosure(T("Указать папку установки", "Set installation folder"), Input(folder, @"D:\ComfyUI", v => folder = v), out _))
         };
-        return Ui.Column(16, tabs, Card(form, 18));
+        var card = Card(data, 15);
+        card.VerticalAlignment = VerticalAlignment.Top;
+        var row = Columns("11*,9*", choices, card);
+        row.ColumnSpacing = 20;
+        return row;
     }
 
-    private Control CliForm() => Card(Ui.Column(12, Heading("Codex CLI", 16),
-        Field(T("Команда запуска", "Command"), Input("codex", "codex", _ => {})),
-        Note(T("Для работы нужен вход в Codex на этом компьютере. Запросы используют лимиты вашей подписки.",
-            "Sign in to Codex on this computer. Requests count against your subscription limits.")),
-        Heading(T("Доступно через Codex", "Available with Codex")),
-        Note(T("Создание по описанию и редактирование изображений. Для точного выделения используйте встроенные инструменты Composa.",
-            "Generate from text and edit images. Use Composa’s built-in tools for precise selections."))), 18);
+    private Control CliForm() => Ui.Column(12, Card(Ui.Column(12, Heading("Codex CLI", 16),
+        AiDialogs.PreviewExecutable(draft),
+        Note(T("Используется вход в Codex на этом компьютере. Запросы расходуют лимиты подписки.", "Uses your local Codex sign-in and subscription limits."))), 18),
+        Card(Ui.Column(8, Heading(T("Создание и редактирование", "Generate and edit")),
+        Note(T("Можно создать изображение по описанию или отредактировать готовое. Для апскейла выберите отдельный инструмент.",
+            "Generate images from a prompt or edit existing pictures. Choose a separate tool for upscaling.")),
+        SetupLink(T("Параметры Codex CLI", "Codex CLI settings"), () => OpenSettings(11), 13))));
 }
 #endif

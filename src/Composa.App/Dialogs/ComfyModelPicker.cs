@@ -14,6 +14,9 @@ public sealed class ComfyModelPicker : StackPanel
     private readonly Dictionary<string, Dictionary<string, string>> drafts = new(StringComparer.Ordinal);
     private readonly HashSet<string> changed = new(StringComparer.Ordinal);
     public event Action? ChoicesChanged;
+#if DEBUG
+    internal bool PreviewFiles { get; set; }
+#endif
     private AiTaskKind? tool;
     private sealed record Option(string? Name, string Label) { public override string ToString() => Label; }
 
@@ -102,9 +105,24 @@ public sealed class ComfyModelPicker : StackPanel
                 options.Add(new(saved, Locale.T(available != null && WorkflowModels.Resolve(saved, available) != null ? "Saved" : "Unavailable") + " · " + saved));
             var backendAvailable = !slot.EngineId.StartsWith("seedvr2", StringComparison.Ordinal)
                 || service.Engines.Find(slot.EngineId)!.RequiredNodeTypes.All(type => service.ServerCapabilities?.NodeTypes.Contains(type) == true);
+#if DEBUG
+            if (PreviewFiles)
+            {
+                // Use the workflow slot and a second simulated location for offline review.
+                options = [new(null, slot.Default), new("custom/" + Path.GetFileName(slot.Default), "custom/" + Path.GetFileName(slot.Default))];
+                if (saved != null && options.All(item => item.Name != saved)) options.Add(new(saved, saved));
+            }
+#endif
             var combo = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
                 ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 && backendAvailable };
             StudioSettingsLayout.SetupInput(combo);
+#if DEBUG
+            if (PreviewFiles)
+            {
+                combo.Name = "File_" + slot.Kind + "_" + slot.NodeId;
+                combo.IsEnabled = true;
+            }
+#endif
             combo.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) =>
                 FileLabel(option?.Name == null && option != null ? option.Label + " · " + Locale.T("Automatic") : option?.Label));
             combo.SelectionBoxItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Option>((option, _) => FileLabel(option?.Label));
@@ -112,6 +130,9 @@ public sealed class ComfyModelPicker : StackPanel
             var hint = Note("");
             void Hint()
             {
+#if DEBUG
+                if (PreviewFiles) { hint.IsVisible = false; return; }
+#endif
                 var selected = (combo.SelectedItem as Option)?.Name ?? slot.Default;
                 var resolved = available == null ? null : WorkflowModels.ResolveSlot(slot, selected, available);
                 hint.Text = Locale.Message(!connected ? "Not connected to this server." : !backendAvailable ? "This SeedVR2 backend is not installed on the server." : available == null

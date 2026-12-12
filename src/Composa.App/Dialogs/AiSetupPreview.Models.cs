@@ -83,7 +83,8 @@ internal sealed partial class AiSetupPreview
         var operations = Tasks(p).Select(t => t == AiTaskKind.GenerativeFill ? T("Правка по маске", "Masked editing") : Locale.T(t.DisplayName())).ToList();
         if (p.Id is "qwen-image-2.1-turbo" or "flux3-image-klein" or "ideogram-4.6-dev")
             operations.Add(T("Области по координатам (BBoxes)", "Coordinate regions (BBoxes)"));
-        var details = InsetRow(Ui.Column(5, Heading(T("Доступно в Composa", "Available in Composa"), 12), Note(string.Join("   ·   ", operations), size: 12)));
+        var details = new WrapPanel { ItemSpacing = 6, LineSpacing = 7, Margin = new Thickness(0, 3, 0, 3) };
+        foreach (var operation in operations) details.Children.Add(Tag(operation));
         details.IsVisible = false;
         var more = Ui.Column(8, Note(info.Summary, Palette.Foreground),
             Note(info.License, info.Restricted ? Palette.SettingsWarningText : Palette.Secondary, 12), details);
@@ -109,22 +110,54 @@ internal sealed partial class AiSetupPreview
         {
             var role = Tasks(p).Contains(AiTaskKind.ImageEdit) ? T("Создание и правка", "Generate and edit") : T("Создание", "Generation");
             var title = Ui.Column(2, name, Note(role, size: 12));
-            return InsetRow(Ui.Column(6, Columns("*,Auto,Auto", title, size, toggle), more), vertical: 10);
+            var files = SetupLink(p.PaidApi ? T("Области", "Regions") : T("Файлы и области", "Files and regions"),
+                () => openFiles(p.Id, null), 12);
+            files.Name = "Files_" + p.Id;
+            var header = Columns("*,Auto,Auto,Auto", title, files, size, toggle);
+            header.ColumnSpacing = 15;
+            return InsetRow(Ui.Column(10, header, more), vertical: 12);
         }
-        return Card(Ui.Column(8, Columns("*,Auto,Auto", name, size, toggle), badges, more), 16);
+        var row = Card(Ui.Column(7, Columns("*,Auto,Auto", name, size, toggle), badges, more), 14);
+        MarkSelection(row, (Avalonia.Controls.Primitives.ToggleButton)toggle);
+        return row;
     }
 
-    private static Control ToolRow(string id, string title, string description, string size, bool selected, Action<bool> change, bool locked = false)
+    private void MarkSelection(Border row, Avalonia.Controls.Primitives.ToggleButton toggle)
+    {
+        void Update()
+        {
+            var active = toggle.IsEnabled && toggle.IsChecked == true;
+            row.Background = active ? Palette.Selected : Palette.Panel;
+            row.BorderBrush = active ? Palette.Accent : Palette.SettingsFieldLine;
+            if (step == "models" && !inSettings)
+                status.Text = T($"Выбрано моделей · {SelectedProfiles.Count()}", $"Selected models · {SelectedProfiles.Count()}") + "     " + DownloadLabel();
+        }
+        Update();
+        toggle.IsCheckedChanged += (_, _) => Update();
+    }
+    private Control ToolRow(string id, string title, string description, string size, bool selected, Action<bool> change,
+        bool locked = false, Control? picker = null)
     {
         var toggle = Toggle(id, title, selected, change, locked);
         var copy = Ui.Column(6, Heading(title, 15), Note(description));
-        return Card(Columns("*,Auto,Auto", copy, Note(size, locked ? Palette.Secondary : Palette.Foreground, 12), toggle), 17);
+        var visual = Art(id == "BiRefNet" ? "cut" : id);
+        var data = Ui.Column(8, copy);
+        if (picker != null) data.Children.Add(picker);
+        var amount = Note(size, locked ? Palette.Secondary : Palette.Foreground, 12);
+        var grid = inSettings ? Columns("*,Auto,Auto", data, amount, toggle)
+            : Columns("Auto,*,Auto,Auto", visual, data, amount, toggle);
+        grid.ColumnSpacing = 14;
+        var card = Card(grid, 13);
+        if (!inSettings) MarkSelection(card, (Avalonia.Controls.Primitives.ToggleButton)toggle);
+        return card;
     }
     private Control Utilities()
     {
         var column = Ui.Column(10);
         void Add(string key, string title, string copy, string size) => column.Children.Add(
-            ToolRow(key, title, copy, Units(size), extra.Contains(key), v => Set(extra, key, v)));
+            ToolRow(key, title, copy, Units(size), extra.Contains(key), v => Set(extra, key, v), picker: inSettings ?
+                SetupLink(T("Файлы модели", "Model files"), () => openFiles(key == "SeedVR2" ? "seedvr2-native" : "flux2-klein-intel-xpu",
+                    key == "BiRefNet" ? AiTaskKind.ObjectSelection : AiTaskKind.Upscale), 12) : null));
         column.Children.Add(Heading(T("Работа с фоном", "Background"), 16));
         Add("BiRefNet", "BiRefNet", T("Выделяет главный объект. Используйте выделение для правок или удалите фон и сохраните прозрачность.",
             "Select the main subject for editing or remove the background and keep transparency."), "446 MB");
@@ -140,21 +173,46 @@ internal sealed partial class AiSetupPreview
     private static readonly string[] Selection = ["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"];
     private static long Bytes(IEnumerable<string> names) => BuiltInModels.Groups.Where(g => names.Contains(g.Name))
         .SelectMany(g => g.Files).DistinctBy(f => f.Sha256).Sum(f => f.Bytes);
+    private static readonly string[] LightModels = ["Metric3Dv2 ViT-Small", "Marigold v1.1 W4A16", "Marigold v1.1 INT8"];
+    private static readonly string[] GeometryModels = BuiltInModels.Groups.Where(g => g.Name.StartsWith("MoGe")).Select(g => g.Name).ToArray();
+    private int lightChoice, geometryChoice;
+    private string Light => LightModels[lightChoice];
+    private string Geometry => GeometryModels[geometryChoice];
     private Control LocalTools()
     {
         var rows = Ui.Column(12);
         var total = Note("", size: 12);
-        void Total() => total.Text = T("Базовое выделение и выбранные инструменты", "Selection and selected tools") + "  ·  " + Size(Bytes(Selection.Concat(tools)));
+        void Total()
+        {
+            total.Text = T("Размер файлов моделей", "Model files") + "  ·  " + Size(Bytes(Selection.Concat(tools)));
+            if (!inSettings) status.Text = total.Text;
+        }
         void Add(string id, string name, string label, string description)
         {
-            var locked = id == "Fog" && tools.Contains("Metric3Dv2 ViT-Small");
+            var locked = id == "Fog" && tools.Contains(Light);
+            var options = id == "Light" ? LightModels : id == "Geometry" ? GeometryModels : null;
+            Control? choice = null;
+            if (options != null)
+            {
+                var box = Pick(options, Array.IndexOf(options, name), i =>
+                {
+                    if (id == "Light") lightChoice = i; else geometryChoice = i;
+                    tools.Remove(name);
+                    tools.Add(options[i]);
+                    Populate();
+                });
+                box.Name = "BuiltIn_" + id;
+                box.MaxWidth = 258;
+                box.HorizontalAlignment = HorizontalAlignment.Left;
+                choice = box;
+            }
             var size = locked ? T("В составе освещения", "Included with lighting") : Size(Bytes([name]));
             rows.Children.Add(ToolRow(id, label, description, size, locked || tools.Contains(name), v =>
             {
                 Set(tools, name, v);
-                if (id == "Light") Populate();
+                if (options != null) Populate();
                 Total();
-            }, locked));
+            }, locked, choice));
         }
         void Populate()
         {
@@ -166,14 +224,19 @@ internal sealed partial class AiSetupPreview
             Add("Fog", "Depth Anything V2 Small", T("Туман и размытие", "Fog and depth blur"),
                 T("Размойте дальний план или добавьте туман, который становится гуще по мере удаления от камеры.",
                     "Blur the background or add fog that thickens with distance from the camera."));
-            Add("Light", "Metric3Dv2 ViT-Small", T("Изменение освещения", "Change lighting"),
+            Add("Light", Light, T("Изменение освещения", "Change lighting"),
                 T("Добавьте источники света, задайте их цвет и направление. В набор входят туман и размытие по глубине.",
                     "Add light sources and set their colour and direction. Includes fog and depth blur."));
-            Add("Geometry", "MoGe-2 ViT-S", T("Смарт-мокап и изменение ракурса сцены", "Smart Mockup and Viewpoint"),
+            Add("Geometry", Geometry, T("Смарт-мокап и изменение ракурса сцены", "Smart Mockup and Viewpoint"),
                 T("Нанесите логотип или принт на предмет. Изображение повторит рельеф и ракурс поверхности. Можно также изменить ракурс всей сцены. Чтобы дорисовать скрытые части, нужна генеративная модель.",
                     "Place a logo or print on an object. It follows the surface and perspective. You can also change the camera angle. Filling newly visible areas requires a generative model."));
             Total();
-            rows.Children.Add(total);
+            if (tools.Contains(Geometry) && geometryChoice != 0 || tools.Contains(Light) && lightChoice != 0)
+                rows.Children.Add(Note(T("Для выбранной модели может потребоваться дополнительный движок. Выбор движка доступен в «Производительности».",
+                    "You may need an additional runtime. Choose the runtime in Performance."), size: 12));
+            if (inSettings) rows.Children.Add(total);
+            rows.Children.Add(Disclosure(T("Состав загрузки", "Download details"), Ui.Column(5, Selection.Concat(tools.Where(n => n != "Depth Anything V2 Small" || !tools.Contains(Light))).Select(name =>
+                Columns("*,Auto", Note(name, size: 12), Note(Size(Bytes([name])), size: 12))).ToArray()), out _));
         }
         Populate();
         return rows;
