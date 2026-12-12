@@ -2,6 +2,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -78,13 +80,37 @@ public sealed class AiSetupPreviewTests
             Shot("06-paid");
             Click("Next");
             Shot("07-upscale");
+            void Compare(string id, string image)
+            {
+                if (!full) return;
+                var button = Find<Button>("Example_" + id);
+                var preview = Assert.IsType<Flyout>(button.Flyout);
+                preview.ShowAt(button);
+                Pump();
+                var content = Assert.IsType<StackPanel>(preview.Content);
+                var slider = Assert.Single(content.GetVisualDescendants().OfType<Slider>());
+                slider.Value = 100;
+                Pump();
+                slider.Value = id is "Siax" or "cut" ? 50 : 0;
+                Pump();
+                Assert.True(Screenshots.Save(TopLevel.GetTopLevel(content)!, "native-" + image));
+                preview.Hide();
+                Pump();
+            }
+            Compare("cut", "48-cutout");
             scroll = wizard.GetVisualDescendants().OfType<ScrollViewer>().First();
             scroll.ScrollToEnd();
+            Find<ToggleButton>("SeedVR2").IsChecked = true;
             Shot("36-upscalers");
+            Find<ToggleButton>("SeedVR2").IsChecked = false;
             Find<ToggleButton>("NMKD").IsChecked = true;
             Find<ToggleButton>("BiRefNet").IsChecked = true;
             Click("Next");
             Shot("08-local");
+            Compare("Siax", "49-upscale");
+            Compare("Fog", "50-fog");
+            Compare("Light", "51-light");
+            Compare("Geometry", "52-mockup");
             Find<ToggleButton>("Light").IsChecked = true;
             Pump();
             Assert.True(Find<ToggleButton>("Fog").IsChecked);
@@ -141,6 +167,10 @@ public sealed class AiSetupPreviewTests
             Shot("13-connections");
             pages.SelectedIndex = 1;
             Shot("14-library");
+            var firstCategory = Find<Button>("Category_Images");
+            var firstCard = Find<ToggleButton>("Select_ideogram-4.6-dev").GetVisualAncestors().OfType<Border>()
+                .First(b => b.Child is StackPanel && b.BorderThickness.Left == 1);
+            Assert.InRange(Math.Abs(firstCategory.TranslatePoint(default, view)!.Value.Y - firstCard.TranslatePoint(default, view)!.Value.Y), 0, 1);
             Click("Details_flux3-image-klein");
             Assert.Equal(Locale.Language == "ru" ? "Свернуть" : "Collapse", Find<Button>("Details_flux3-image-klein").Content);
             Shot("23-model-details");
@@ -212,8 +242,16 @@ public sealed class AiSetupPreviewTests
                 Shot("47-prompts");
             }
             var prompt = Find<TextBox>("EnhancerInstructions");
+            if (full)
+            {
+                var viewer = prompt.GetVisualDescendants().OfType<ScrollViewer>().First();
+                view.MouseWheel(prompt.TranslatePoint(new Point(25, 25), view)!.Value, new Vector(0, -1), RawInputModifiers.None);
+                Pump();
+                Assert.True(viewer.Offset.Y > 0);
+            }
             Assert.True(prompt.Padding.Left >= 16 && prompt.Padding.Top >= 14);
-            Assert.False(ScrollViewer.GetAllowAutoHide(prompt));
+            Assert.Equal(ScrollBarVisibility.Hidden, ScrollViewer.GetVerticalScrollBarVisibility(prompt));
+            Assert.Equal(ScrollBarVisibility.Hidden, ScrollViewer.GetVerticalScrollBarVisibility(Find<TextBox>("EnhancerEditInstructions")));
             pages.SelectedIndex = 0;
             Click("Connect_CLI");
             Assert.Equal(11, pages.SelectedIndex);

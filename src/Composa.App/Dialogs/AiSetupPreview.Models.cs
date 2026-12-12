@@ -192,12 +192,13 @@ internal sealed partial class AiSetupPreview
         var toggle = Toggle(id, title, selected, change, locked);
         var copy = Ui.Column(6, Heading(title, 15), Note(description));
         if (id == "BiRefNet") copy.Children.Insert(1, Note(T("Рекомендуем", "Recommended"), Palette.SettingsSuccessText, 12));
-        var visual = Art(id.StartsWith("BiRefNet", StringComparison.Ordinal) ? "cut" : id);
         var data = Ui.Column(8, copy);
+        data.VerticalAlignment = VerticalAlignment.Center;
         if (picker != null) data.Children.Add(picker);
         var amount = Note(size, locked ? Palette.Secondary : Palette.Foreground, 12);
-        var grid = inSettings ? Columns("*,Auto,Auto", data, amount, toggle)
-            : Columns("Auto,*,Auto,Auto", visual, data, amount, toggle);
+        var grid = id is "Siax" or "Fog" or "Light" or "Geometry"
+            ? Columns("Auto,*,Auto,Auto", Example(id, title, 162), data, amount, toggle)
+            : Columns("*,Auto,Auto", data, amount, toggle);
         grid.ColumnSpacing = 14;
         var card = Card(grid, 13);
         if (!inSettings) MarkSelection(card, (Avalonia.Controls.Primitives.ToggleButton)toggle);
@@ -233,9 +234,17 @@ internal sealed partial class AiSetupPreview
         void Total() => status.Text = ExtraSize();
         foreach (var group in Equipment.GroupBy(t => t.Background))
         {
-            column.Children.Add(Heading(group.Key ? T("Удаление фона", "Background removal") : T("Апскейл", "Upscale"), 16));
+            var title = group.Key ? T("Удаление фона", "Background removal") : T("Апскейл", "Upscale");
+            var example = Example(group.Key ? "cut" : "Siax", title, 222);
+            var side = Ui.Column(12, Heading(title, 16), example);
+            side.VerticalAlignment = VerticalAlignment.Top;
+            var options = Ui.Column(8);
+            var section = Columns("Auto,*", side, options);
+            section.ColumnSpacing = 18;
+            if (!group.Key) section.Margin = new Thickness(0, 12, 0, 0);
+            column.Children.Add(section);
             foreach (var tool in group)
-                column.Children.Add(ToolRow(tool.Key, tool.Title, tool.About,
+                options.Children.Add(ToolRow(tool.Key, tool.Title, tool.About,
                     Found(tool.Key) ? T("Уже есть", "Installed") : Size(tool.Mb * 1000000L),
                     extra.Contains(tool.Key), v => { Set(extra, tool.Key, v); Total(); }));
         }
@@ -289,8 +298,8 @@ internal sealed partial class AiSetupPreview
         void Populate()
         {
             rows.Children.Clear();
-            rows.Children.Add(Note(T("Выделение объектов уже входит в редактор. Остальные инструменты можно добавить сейчас или позже.",
-                "Object selection is included. You can add the other tools now or later.")));
+            rows.Children.Add(Note(T("Выделение объектов уже входит в редактор. Нажмите на изображение, чтобы сравнить до и после.",
+                "Object selection is included. Click an image to compare before and after.")));
             Add("Siax", "4x NMKD Siax 200k", T("Апскейл", "Upscale"), T("Увеличьте разрешение и детализацию изображения.",
                 "Increase image resolution and detail."));
             Add("Fog", "Depth Anything V2 Small", T("Туман и размытие", "Fog and depth blur"),

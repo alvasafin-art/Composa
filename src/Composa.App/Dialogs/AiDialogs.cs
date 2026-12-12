@@ -196,8 +196,8 @@ public static partial class AiDialogs
         var otherInstructions = new TextBox { Name = "EnhancerEditInstructions", AcceptsReturn = true, Height = 360, TextWrapping = Avalonia.Media.TextWrapping.Wrap,
             Text = service.InstructionsFor(instructionDrafts, promptPack, AiTaskKind.ImageEdit) };
         instructions.Padding = otherInstructions.Padding = new Thickness(16, 14);
-        ScrollViewer.SetAllowAutoHide(instructions, false);
-        ScrollViewer.SetAllowAutoHide(otherInstructions, false);
+        ScrollViewer.SetVerticalScrollBarVisibility(instructions, ScrollBarVisibility.Hidden);
+        ScrollViewer.SetVerticalScrollBarVisibility(otherInstructions, ScrollBarVisibility.Hidden);
         Action? refreshInstructions = null;
         var model = new ComboBox { ItemsSource = service.ChatModels.Append(settings.EnhancerModel).Distinct().ToArray(),
             SelectedItem = settings.EnhancerModel, MinWidth = 180 };

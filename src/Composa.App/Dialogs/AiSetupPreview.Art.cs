@@ -1,6 +1,7 @@
 #if DEBUG
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -10,153 +11,254 @@ namespace Composa.App.Dialogs;
 
 internal sealed partial class AiSetupPreview
 {
+    private const int SceneWidth = 900, SceneHeight = 600;
     private readonly Dictionary<string, Bitmap> illustrations = [];
+    private static Stream Asset(string name) => AssetLoader.Open(new Uri("avares://composa/Assets/" + name));
+
+    private Bitmap Illustration(string mode)
+    {
+        if (illustrations.TryGetValue(mode, out var cached)) return cached;
+        if (mode is "logo" or "none")
+        {
+            using var stream = Asset("icon.png");
+            return illustrations[mode] = new Bitmap(stream);
+        }
+        using var sample = mode is "api" or "cli" or "comfy" ? ConnectionIcon(mode) : Landscape(mode);
+        return illustrations[mode] = Ui.ToAvaloniaBitmap(sample, SceneWidth);
+    }
+
     private Control Art(string mode, bool square = false)
     {
-        if (!illustrations.TryGetValue(mode, out var source))
-            illustrations[mode] = source = mode == "logo"
-                ? new Bitmap(AssetLoader.Open(new Uri("avares://composa/Assets/icon.png")))
-                : PaintLandscape(mode);
-        var size = mode == "logo" ? 23 : square ? 110 : 78;
+        var size = mode == "logo" ? 23 : square ? 110 : 180;
         return new Border
         {
-            ClipToBounds = true, CornerRadius = new CornerRadius(mode == "logo" ? 5 : 9),
-            Width = size, Height = square || mode == "logo" ? size : 51,
-            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-            Child = new Image { Source = source, Stretch = Stretch.UniformToFill }
+            ClipToBounds = true, CornerRadius = new CornerRadius(mode == "logo" ? 5 : square ? 20 : 9),
+            Width = size, Height = square || mode == "logo" ? size : 120,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new Image { Source = Illustration(mode), Stretch = Stretch.Uniform }
         };
     }
 
-    // The first-run illustrations use the same vector paths as the reviewed design.
-    private static Bitmap PaintLandscape(string mode)
+    // Both panes use a single camera and subject. The divider only crops the left pane.
+    private Control Example(string mode, string title, int width)
     {
-        using var bitmap = new SKBitmap(600, 360);
-        using var canvas = new SKCanvas(bitmap);
-        canvas.Scale(2);
-        using var paint = new SKPaint { IsAntialias = true, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
-        void Color(string hex, float width = 0)
+        var before = Illustration(mode == "Siax" ? "pixels" : "region");
+        var after = Illustration(mode == "Siax" ? "region" : mode);
+        Control Compare(int w, Slider? slider)
         {
-            paint.Shader = null;
-            paint.Color = SKColor.Parse(hex);
-            paint.Style = width > 0 ? SKPaintStyle.Stroke : SKPaintStyle.Fill;
-            paint.StrokeWidth = width;
+            var h = w * 2 / 3;
+            Image Photo(Bitmap bitmap)
+            {
+                var image = new Image { Source = bitmap, Width = w, Height = h, Stretch = Stretch.Fill };
+                RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
+                return image;
+            }
+            var mask = new RectangleGeometry();
+            var original = Photo(before);
+            original.Clip = mask;
+            var line = new Border { Width = 1, Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left };
+            var stack = new Grid { Width = w, Height = h, Children = { Photo(after), original, line } };
+            void Position(double value)
+            {
+                var x = Math.Round(w * value / 100);
+                mask.Rect = new Rect(0, 0, x, h);
+                line.IsVisible = x > 0 && x < w;
+                line.Margin = new Thickness(x, 0, 0, 0);
+            }
+            Position(slider?.Value ?? (mode is "Siax" or "cut" ? 50 : 0));
+            if (slider != null) slider.ValueChanged += (_, _) => Position(slider.Value);
+            return new Border { Child = stack, ClipToBounds = true, CornerRadius = new CornerRadius(9) };
         }
-        void Path(string data, string? hex = null, float width = 0)
+
+        var button = new Button { Name = "Example_" + mode, Content = Compare(width, null),
+            Background = Brushes.Transparent, BorderThickness = default, Padding = default, CornerRadius = new CornerRadius(9),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        var hint = T("Сравнить до и после", "Compare before and after");
+        ToolTip.SetTip(button, hint);
+        Avalonia.Automation.AutomationProperties.SetName(button, title + " · " + hint);
+        var slider = new Slider { Name = "Divider_" + mode, Minimum = 0, Maximum = 100,
+            Value = mode is "Siax" or "cut" ? 50 : 0 };
+        Avalonia.Automation.AutomationProperties.SetName(slider, hint);
+        // Keep the thumb directly below the comparison line.
+        slider.Margin = new Thickness(-10, 0);
+        ToolTip.SetTip(slider, hint);
+        var frame = Ui.Column(10, StudioSettingsLayout.Heading(title, 16), Compare(396, slider), slider);
+        frame.Margin = new Thickness(6);
+        button.Flyout = new Flyout { Content = frame, Placement = Avalonia.Controls.PlacementMode.Right };
+        return button;
+    }
+
+    private static SKBitmap ConnectionIcon(string mode)
+    {
+        var output = new SKBitmap(330, 330);
+        using var c = new SKCanvas(output);
+        c.Scale(3);
+        if (mode == "comfy")
         {
-            if (hex != null) Color(hex, width);
+            // Original Comfy logomark, kept at its native proportions and in its official colours.
+            using var stream = Asset("AiSetup/comfy.svg");
+            var path = System.Xml.Linq.XElement.Load(stream).Elements().Single();
+            using var mark = SKPath.ParseSvgPathData(path.Attribute("d")!.Value);
+            using var ink = new SKPaint { Color = SKColor.Parse(path.Attribute("fill")!.Value), IsAntialias = true };
+            c.Clear(SKColor.Parse("#211927"));
+            c.Translate(26.875f, 25);
+            c.Scale(1.25f);
+            c.DrawPath(mark, ink);
+            return output;
+        }
+        bool api = mode == "api";
+        using var background = SKShader.CreateLinearGradient(new(8,0), new(105,110),
+            api ? [SKColor.Parse("#54CAFF"), SKColor.Parse("#2156DE")] : [SKColor.Parse("#415370"), SKColor.Parse("#111626")],
+            new float[] { 0, 1 }, SKShaderTileMode.Clamp);
+        using var p = new SKPaint { IsAntialias = true, Shader = background, StrokeJoin = SKStrokeJoin.Round,
+            StrokeCap = SKStrokeCap.Round, StrokeWidth = 3.5f };
+        c.DrawRect(0, 0, 110, 110, p);
+        p.Shader = null;
+        p.Color = SKColors.White;
+        void Draw(string data)
+        {
             using var path = SKPath.ParseSvgPathData(data);
-            canvas.DrawPath(path, paint);
+            c.DrawPath(path, p);
         }
-        void Balloon(float x, float y, float scale)
+        if (api)
         {
-            canvas.Save();
-            canvas.Translate(x, y);
-            canvas.Scale(scale);
-            Path("M-8 -9L-4 6H4L8-9", "#532a29", 1.2f);
-            Path("M-5 4H5L4 11H-4Z", "#67362d");
-            using var stripe = SKShader.CreateLinearGradient(new(-33, -64), new(33, -35),
-                [SKColor.Parse("#ffb43f"), SKColor.Parse("#fb5536"), SKColor.Parse("#a82947")], null, SKShaderTileMode.Clamp);
-            paint.Shader = stripe;
-            Path("M0 0C-4-16-33-32-33-58C-33-103 33-103 33-58C33-32 4-16 0 0Z");
-            Path("M-3-2C-19-26-50-76-6-91C-33-71-14-21-3-2M3-2C18-26 49-76 6-91C31-71 14-21 3-2M0 0Q-22-84 0-92Q12-84 0 0", "#ffe0a3");
-            Path("M-33-56C-27-30-11-18 0 0C13-23 36-35 33-62Q10-24-33-56", "#3070223f");
-            Path("M-6 -7H6L4-1H-4Z", "#6b2739");
-            canvas.Restore();
-        }
-        if (mode == "cut")
-        {
-            for (int y = 0; y < 180; y += 12)
-                for (int x = 0; x < 300; x += 12)
-                {
-                    Color((x + y) % 24 == 0 ? "#f1f3f7" : "#cccfd5");
-                    canvas.DrawRect(x, y, 12, 12, paint);
-                }
-            Balloon(150, 141, 1.28f);
-            Color("#1761ae", 2);
-            using var dash = SKPathEffect.CreateDash([5, 4], 0);
-            paint.PathEffect = dash;
-            canvas.DrawRect(99, 16, 102, 145, paint);
+            Draw("M34 79 C14 79 11 51 30 46 C33 19 72 17 78 46 C99 48 98 79 77 79Z");
+            p.Style = SKPaintStyle.Stroke;
+            p.Color = SKColor.Parse("#316DE7");
+            Draw("M45 51 L37 58 L45 65 M65 51 L73 58 L65 65 M58 47 L52 69");
         }
         else
         {
-            string[] sky = mode == "cli" ? ["#28365b","#7961a2","#ff9b7f"] : ["#4a83c8","#91cdd4","#ffeac4"];
-            using var gradient = SKShader.CreateLinearGradient(new(0,0), new(0,135),
-                sky.Select(SKColor.Parse).ToArray(), null, SKShaderTileMode.Clamp);
-            paint.Shader = gradient;
-            canvas.DrawRect(0, 0, 300, 180, paint);
-            Color("#ffebaf");
-            canvas.DrawCircle(198, 69, 32, paint);
-            Path("M5 67Q25 60 47 60Q56 48 71 54Q84 32 106 53Q118 51 126 60L160 67ZM191 87Q205 80 227 78Q242 64 255 74Q276 49 301 69V87Z", "#ffedcc");
-            Path("M0 65L52 90L72 85L113 110L132 100L160 109L205 92L227 95L266 66L302 92V180H0Z", "#867ba0");
-            Path("M0 81L42 98L74 92L119 123L141 129L180 119L235 87L267 102L300 90V180H0Z", "#506b8c");
-            Path("M74 92L119 123L140 129L107 126L99 117L90 116L94 112ZM235 87L219 104L209 105L180 119Z", "#f0b189");
-            Path("M0 105L72 114L115 134L169 140L224 113L300 99V180H0Z", "#28566a");
-            Path("M0 140H300V180H0Z", "#85b3c2");
-            Path("M145 141H211L166 146L192 148L151 154L171 158L126 166L163 174H77L130 161L112 158L159 149L138 147L177 144Z", "#ffe0ab");
-            Color("#173b4b");
-            for (int i = 0; i < 100; i++)
-            {
-                float x = i * 3, y = 156 - 38 * Math.Abs(MathF.Sin((x - 155) / 105));
-                float h = 5 + MathF.Pow(MathF.Sin(i * 13), 4) * 16;
-                using var tree = new SKPath();
-                tree.MoveTo(x, y);
-                tree.LineTo(x + 3, y - h);
-                tree.LineTo(x + 7, y);
-                canvas.DrawPath(tree, paint);
-                canvas.DrawRect(x, y, 7, 45, paint);
-            }
-            Balloon(135, 114, 1);
-            Balloon(214, 112, .28f);
+            p.Color = SKColor.Parse("#111927");
+            c.DrawRoundRect(new SKRect(17,24,93,86),10,10,p);
+            p.Style = SKPaintStyle.Stroke;
+            p.Color = SKColor.Parse("#93AFCF");
+            p.StrokeWidth = 2.2f;
+            c.DrawRoundRect(new SKRect(17,24,93,86),10,10,p);
+            p.StrokeWidth = 4.5f;
+            p.Color = SKColor.Parse("#80F3D6");
+            Draw("M34 45 L47 56 L34 67");
+            p.Color = SKColors.White;
+            Draw("M56 67 H73");
         }
-        switch (mode)
+        return output;
+    }
+
+    private static SKBitmap Landscape(string mode)
+    {
+        var bitmap = new SKBitmap(SceneWidth, SceneHeight);
+        using var c = new SKCanvas(bitmap);
+        var bounds = SKRect.Create(SceneWidth, SceneHeight);
+        var sampling = new SKSamplingOptions(SKCubicResampler.Mitchell);
+        if (mode == "cut")
         {
-            case "comfy":
-                Path("M90 49H106Q121 49 121 88T142 127H194", "#ffffff", 2.5f);
-                foreach (var rect in new[] { SKRect.Create(81,35,30,26), SKRect.Create(171,113,44,29) })
-                {
-                    Color("#192536");
-                    canvas.DrawRoundRect(rect, 7, 7, paint);
-                    Color("#ffffff", 2.5f);
-                    canvas.DrawRoundRect(rect, 7, 7, paint);
-                }
-                Path("M182 131L189 124L196 130L202 122", "#ffffff", 2.5f);
-                Color("#ffffff");
-                canvas.DrawCircle(96, 48, 4, paint);
-                break;
-            case "api":
-                Path("M150 141C119 141 127 110 143 109C151 83 184 90 186 110C210 107 214 140 192 141Z", "#f6f8ff");
-                Path("M166 133V110M155 121L166 110L177 121", "#4375af", 4);
-                break;
-            case "cli":
-                Color("#191b27");
-                canvas.DrawRoundRect(SKRect.Create(121,94,87,57), 9, 9, paint);
-                Color("#b8b7e3", 2);
-                canvas.DrawRoundRect(SKRect.Create(121,94,87,57), 9, 9, paint);
-                Path("M135 111L147 122L135 133M155 134H175", "#ffebce", 4);
-                break;
-            case "Light":
-                Path("M0 0H151V180H0Z", "#99171d2b");
-                Path("M151 0V180", "#ffffff", 2);
-                break;
-            case "Fog":
-                using (var fog = SKShader.CreateLinearGradient(new(0,20), new(0,180),
-                    [SKColor.Parse("#40ffffff"), SKColor.Parse("#c0ffffff"), SKColor.Parse("#00ffffff")], null, SKShaderTileMode.Clamp))
-                {
-                    Color("#ffffff");
-                    paint.Shader = fog;
-                    canvas.DrawRect(0, 0, 300, 180, paint);
-                }
-                break;
-            case "Geometry":
-                Path("M0 130L300 110M0 170L300 150M0 140L50 70L140 180L220 78L300 176M0 80L76 180L170 80L250 180", "#ccffffff", 2);
-                break;
-            case "NMKD": case "Siax": case "UltraSharp": case "SeedVR2":
-                Color("#ffffff", 5);
-                canvas.DrawCircle(137,65,52,paint);
-                Path("M175 102L216 143", "#ffffff", 9);
-                break;
+            using var square = new SKPaint { Color = SKColor.Parse("#BCC2CA") };
+            c.Clear(SKColor.Parse("#F0F2F4"));
+            for (int y = 0; y < SceneHeight; y += 36)
+                for (int x = y % 72 == 0 ? 0 : 36; x < SceneWidth; x += 72)
+                    c.DrawRect(x, y, 36, 36, square);
         }
-        return Ui.ToAvaloniaBitmap(bitmap, 600);
+        else
+        {
+            using var valley = Asset("AiSetup/valley.webp");
+            using var plate = SKImage.FromEncodedData(valley);
+            if (mode == "Fog")
+            {
+                using var blur = SKImageFilter.CreateBlur(11, 11, SKShaderTileMode.Clamp);
+                using var fog = new SKPaint { ImageFilter = blur };
+                c.DrawImage(plate, bounds, sampling, fog);
+                using var mist = SKShader.CreateLinearGradient(new(0, 40), new(0, 600),
+                    [SKColor.Parse("#16EAF9FF"), SKColor.Parse("#DFE8F9FF"), SKColor.Parse("#57D0EBF3")],
+                    [0f, .62f, 1f], SKShaderTileMode.Clamp);
+                using var veil = new SKPaint { Shader = mist };
+                c.DrawRect(bounds, veil);
+            }
+            else c.DrawImage(plate, bounds, sampling);
+            if (mode == "Light") Dusk(bitmap);
+        }
+        using var balloon = Asset("AiSetup/balloon.webp");
+        using var photo = SKImage.FromEncodedData(balloon);
+        using var layer = new SKBitmap(412, 554);
+        using (var subject = new SKCanvas(layer))
+        {
+            subject.Clear(SKColors.Transparent);
+            subject.DrawImage(photo, SKRect.Create(layer.Width, layer.Height), sampling);
+        }
+        if (mode == "Geometry") PrintOnFabric(layer);
+        if (mode == "Light") Illuminate(layer);
+        c.DrawBitmap(layer, 244, 23);
+        if (mode == "pixels")
+        {
+            using var small = bitmap.Resize(new SKImageInfo(30,20), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            using var blocks = SKImage.FromBitmap(small);
+            c.DrawImage(blocks, bounds, new SKSamplingOptions(SKFilterMode.Nearest));
+        }
+        return bitmap;
+    }
+
+    private static byte Channel(double value) => (byte)Math.Clamp(value, 0, 255);
+    private static void Dusk(SKBitmap scene)
+    {
+        var colors = scene.Pixels;
+        for (var i = 0; i < colors.Length; i++)
+        {
+            var pixel = colors[i];
+            var light = (.22 * pixel.Red + .7 * pixel.Green + .08 * pixel.Blue) / 255;
+            var horizon = Math.Exp(-Math.Pow((i / scene.Width - 324) / 146d, 2));
+            colors[i] = new SKColor(Channel(5 + light * (15 + 50 * horizon)),
+                Channel(6 + light * (28 + 39 * horizon)), Channel(22 + light * (78 + 40 * horizon)));
+        }
+        scene.Pixels = colors;
+    }
+
+    private static void Illuminate(SKBitmap subject)
+    {
+        var pixels = subject.Pixels;
+        for (var i = 0; i < pixels.Length; i++)
+        {
+            var p = pixels[i];
+            if (p.Alpha == 0) continue;
+            var x = (i % subject.Width - 206) / 206d;
+            var y = i / subject.Width;
+            var fiber = (.62 * p.Red + .28 * p.Green + .1 * p.Blue) / 255;
+            var cool = Math.Pow(Math.Clamp(.27 - x, 0, 1), 1.35) * fiber;
+            var pink = Math.Pow(Math.Clamp(.30 + x, 0, 1), 1.25) * fiber;
+            var flame = Math.Exp(-x * x * 9 - Math.Pow((y - 382) / 97d, 2)) * fiber;
+            pixels[i] = new SKColor(Channel(p.Red * .29 + 320 * pink + 410 * flame),
+                Channel(p.Green * .16 + 264 * cool + 52 * pink + 205 * flame),
+                Channel(p.Blue * .25 + 362 * cool + 183 * pink + 51 * flame), p.Alpha);
+        }
+        subject.Pixels = pixels;
+    }
+
+    // Follow the envelope's curve and retain the fabric lighting under the print.
+    private static void PrintOnFabric(SKBitmap layer)
+    {
+        using var stream = Asset("AiSetup/kitten.webp");
+        using var cat = SKBitmap.Decode(stream);
+        const int size = 244;
+        using var sticker = cat.Resize(new SKImageInfo(size, size),
+            new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        var ink = sticker.Pixels;
+        var fabric = layer.Pixels;
+        for (var y = 50; y < 320; y++)
+        for (var x = 80; x < 332; x++)
+        {
+            var dx = x - layer.Width / 2;
+            var u = (int)Math.Round(206 * Math.Asin(dx / 206d)) + size / 2;
+            var v = y - 72 + (int)Math.Round(dx * dx / 920d);
+            if (u < 0 || u >= size || v < 0 || v >= size) continue;
+            var color = ink[v * size + u];
+            if (color.Alpha == 0) continue;
+            var index = y * layer.Width + x;
+            var pixel = fabric[index];
+            var light = .82 + .19 * pixel.Red / 255 - .085 * dx / 122;
+            var opacity = .96 * color.Alpha / 255;
+            byte Tint(byte source, byte paint) => Channel(source * (1 - opacity) + paint * light * opacity);
+            fabric[index] = new SKColor(Tint(pixel.Red, color.Red), Tint(pixel.Green, color.Green),
+                Tint(pixel.Blue, color.Blue), pixel.Alpha);
+        }
+        layer.Pixels = fabric;
     }
 }
 #endif

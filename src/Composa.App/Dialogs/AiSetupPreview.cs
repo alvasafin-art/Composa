@@ -173,7 +173,7 @@ internal sealed partial class AiSetupPreview
         var footer = actions.Children;
         left.Child = null;
         var height = step switch { "start" => 584, "comfy" => 494, "models" => 850, "api" => 760,
-            "local" => 724, "tools" => 868, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
+            "local" => 824, "tools" => 868, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
         if (lastHeight == 0 || Math.Abs(wizard.Height - lastHeight) < 2 && wizard.WindowState == WindowState.Normal)
         {
             var screen = wizard.Screens.Primary;
@@ -225,7 +225,7 @@ internal sealed partial class AiSetupPreview
                 b.Background = Palette.Panel;
                 var copy = Ui.Column(5, Heading(name, 16), Note(about));
                 copy.VerticalAlignment = VerticalAlignment.Center;
-                var row = Columns("Auto,*,Auto", Art(id == "none" ? "cut" : id, true), copy, Chevron(Icons.ChevronRight));
+                var row = Columns("Auto,*,Auto", Art(id, true), copy, Chevron(Icons.ChevronRight));
                 row.ColumnSpacing = 14;
                 b.Content = row;
                 AutomationProperties.SetName(b, name);
