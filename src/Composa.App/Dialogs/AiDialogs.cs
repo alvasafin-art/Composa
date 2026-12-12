@@ -1986,11 +1986,23 @@ public static partial class AiDialogs
             ?? models.FirstOrDefault() ?? current;
         AiOperationSettings Profile() => settings.OperationFor(model?.Engine.Id, AiTaskKind.Upscale, model?.Engine.PaidApi == true);
         var profile = Profile();
+        bool IsGemini() => model?.Engine.Id == GeminiImageProfile.EngineId;
+        var quality = GeminiImageProfile.UpscaleSizes.Contains(profile.ApiQuality) ? profile.ApiQuality : "2K";
+        var resolution = Ui.Combo(GeminiImageProfile.UpscaleSizes, quality, value => value, value => quality = value, 100);
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
         void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas"));
         var scale = Ui.Combo(new[] { 2, 4 }, factor, value => "×" + value, value => { factor = value; Refresh(); }, 100);
-        Refresh();
+        var output = new Border();
+        void RefreshOutput()
+        {
+            var gemini = IsGemini();
+            dimensions.IsVisible = !gemini;
+            output.Child = null;
+            output.Child = CanvasDialogs.Form(gemini ? ("Resolution", (Control)resolution) : ("Scale", (Control)scale));
+            Refresh();
+        }
+        RefreshOutput();
         Control modelField = Ui.Label(model?.Name ?? Locale.T("Choose an upscaler in Operations."));
         if (models.Length > 0)
         {
@@ -1999,15 +2011,19 @@ public static partial class AiDialogs
             picker.SelectedItem = model;
             picker.SelectionChanged += (_, _) =>
             {
-                if (picker.SelectedItem is ImageModelChoice selected) model = selected;
+                if (picker.SelectedItem is ImageModelChoice selected)
+                {
+                    model = selected;
+                    RefreshOutput();
+                }
             };
             modelField = picker;
         }
         var dialog = new DialogWindow("AI Upscale", Ui.Column(12,
-            CanvasDialogs.Form(("Model", modelField), ("Scale", scale)), dimensions), "Upscale")
+            CanvasDialogs.Form(("Model", modelField)), output, dimensions), "Upscale")
         { CanAccept = model?.Available == true };
         if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
-        settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with { UpscaleFactor = factor });
+        settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, IsGemini() ? Profile() with { ApiQuality = quality } : Profile() with { UpscaleFactor = factor });
         settings.Save();
         return model;
     }

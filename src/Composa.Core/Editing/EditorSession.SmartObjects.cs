@@ -74,7 +74,7 @@ public sealed partial class EditorSession
         if (instances.Count == 0) throw new InvalidOperationException("This smart object no longer exists in the parent document.");
         if (instances.Any(layer => !ReferenceEquals(layer.SmartObject, expected)))
             throw new InvalidOperationException("The parent smart object changed (for example through Undo). Reopen its contents before saving; your open contents remain available.");
-        var replacement = SmartObjectSource.Create(content, expected.Id, link);
+        var replacement = SmartObjectSource.Create(content, expected.Id, link, expected.OriginalSvg);
         SKBitmap preview;
         try { preview = WorkingPreview(replacement.Preview); }
         catch { replacement.Preview.Dispose(); throw; }
@@ -167,10 +167,11 @@ public sealed partial class EditorSession
         InvalidateAll(); LayersChanged?.Invoke();
     }
 
-    public Layer PlaceSmartObject(Document content, string name, SmartObjectLink? link = null, SKPoint? center = null, bool fit = true, bool enlargeToFit = false)
+    public Layer PlaceSmartObject(Document content, string name, SmartObjectLink? link = null, SKPoint? center = null,
+        bool fit = true, bool enlargeToFit = false, ReadOnlyMemory<byte> originalSvg = default)
     {
         FinishText();
-        var source = SmartObjectSource.Create(content, link: link); SKBitmap preview;
+        var source = SmartObjectSource.Create(content, link: link, originalSvg: originalSvg); SKBitmap preview;
         try { preview = WorkingPreview(source.Preview); }
         catch { source.Preview.Dispose(); throw; }
         var scale = fit ? Math.Min((double)document.Width / source.Width, (double)document.Height / source.Height) : 1;
@@ -202,7 +203,7 @@ public sealed partial class EditorSession
     public Layer DuplicateSmartObjectIndependent(Layer layer)
     {
         if (document.Find(layer.Id) != layer || layer.SmartObject is not { } source) throw new ArgumentException("Select a smart object.");
-        var independent = SmartObjectSource.Create(source.OpenDocument());
+        var independent = SmartObjectSource.Create(source.OpenDocument(), originalSvg: source.OriginalSvg);
         var copy = layer.Clone(newIds: true); copy.Name += " independent copy"; copy.SmartObject = independent;
         SKBitmap preview;
         try { preview = WorkingPreview(independent.Preview); }

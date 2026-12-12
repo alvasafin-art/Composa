@@ -3325,3 +3325,20 @@ The project has too many artboards.	Слишком много монтажных
 The artboard position is outside the supported range.	Положение области выходит за допустимые пределы.
 Export artboards to images or save the project as .cmps.	Экспортируйте области в изображения или сохраните проект в .cmps.
 Set both artboards to the same color profile, mode and precision before moving layers.	Перед переносом слоёв задайте для обеих областей одинаковый профиль, цветовой режим и глубину цвета.
+Decompose into layers	Разложить на слои
+Save Original SVG…	Сохранить исходный SVG…
+Generate editable SVG	Создать редактируемый SVG
+Google web search	Поиск Google в интернете
+Google image search	Поиск Google по картинкам
+API provider	Провайдер API
+Model family	Семейство модели
+Basic profile	Базовый профиль
+OpenAI-compatible	Совместимый с OpenAI
+Enter the native Google Gemini API address.	Введите адрес нативного Google Gemini API.
+Select the Nano Banana 3 model family to use Gemini upscale.	Выберите семейство Nano Banana 3 для увеличения через Gemini.
+This API provider offers Nano Banana 3 for generation and editing.	Этот провайдер API предоставляет Nano Banana 3 для генерации и редактирования.
+Opaque	Непрозрачный
+Connect Nano Banana 3 through the Google Gemini API.	Подключите Nano Banana 3 через Google Gemini API.
+Choose Nano Banana 3 for the Google Gemini image connection.	Выберите Nano Banana 3 для подключения Google Gemini.
+Waiting for Gemini…	Ожидание ответа Gemini…
+Gemini returned a single image instead of separate layers.	Gemini вернул одно изображение вместо отдельных слоёв.

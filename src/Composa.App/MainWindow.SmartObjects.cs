@@ -11,6 +11,25 @@ public sealed partial class MainWindow
     private sealed record EmbeddedTab(EditorSession Parent, SmartObjectSource Source);
     private readonly Dictionary<EditorSession, EmbeddedTab> embeddedTabs = [];
 
+    private async Task SaveOriginalSvg(Layer layer)
+    {
+        if (layer.SmartObject is not { OriginalSvg.IsEmpty: false } source) return;
+        try
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = Locale.T("Save Original SVG…"), SuggestedFileName = layer.Name + ".svg",
+                DefaultExtension = "svg", FileTypeChoices = [new("SVG") { Patterns = ["*.svg"] }],
+                ShowOverwritePrompt = true
+            });
+            if (file == null) return;
+            await using var stream = await file.OpenWriteAsync();
+            stream.SetLength(0);
+            await stream.WriteAsync(source.OriginalSvg);
+        }
+        catch (Exception error) { ShowProblem(error.Message); }
+    }
+
     public EditorSession OpenSmartObject(Layer layer)
     {
         if (session is not { } parent || parent.Document.Find(layer.Id) != layer || layer.SmartObject is not { } source)

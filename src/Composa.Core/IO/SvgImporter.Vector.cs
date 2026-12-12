@@ -4,6 +4,7 @@ using System.Xml;
 using System.Xml.Linq;
 using Composa.Editing;
 using Composa.Model;
+using Composa.Text;
 using SkiaSharp;
 
 namespace Composa.IO;
@@ -65,7 +66,9 @@ public static partial class SvgImporter
     }
 
     private sealed record Style(string Fill = "black", string Stroke = "none", string FillOpacity = "1",
-        string StrokeOpacity = "1", string StrokeWidth = "1", string FillRule = "nonzero", string StrokeCap = "butt");
+        string StrokeOpacity = "1", string StrokeWidth = "1", string FillRule = "nonzero", string StrokeCap = "butt",
+        string FontFamily = TextStyle.DefaultFontFamily, string FontSize = "16", string FontWeight = "normal",
+        string FontStyle = "normal", string TextAnchor = "start");
 
     private static bool ReadElement(XElement element, List<Layer> layers, Style inherited, SKMatrix parent,
         ref long budget, ref int count, List<SKBitmap> owned, IReadOnlyDictionary<string, XElement> gradients, int level)
@@ -79,7 +82,8 @@ public static partial class SvgImporter
         var css = ((string?)element.Attribute("style") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Select(property => property.Split(':', 2, StringSplitOptions.TrimEntries)).ToArray();
         if (css.Any(item => item.Length != 2 || item[0] is not ("fill" or "stroke" or "fill-opacity" or "stroke-opacity"
-                or "stroke-width" or "fill-rule" or "stroke-linecap" or "opacity" or "display" or "visibility"))) return false;
+                or "stroke-width" or "fill-rule" or "stroke-linecap" or "opacity" or "display" or "visibility"
+                or "font-family" or "font-size" or "font-weight" or "font-style" or "text-anchor"))) return false;
         string Get(string name, string fallback) => css.LastOrDefault(item => item[0] == name)?[1] ?? (string?)element.Attribute(name) ?? fallback;
         if (Get("display", "") == "none") return true;
         if (Get("visibility", "") is "hidden" or "collapse") return false;
@@ -89,7 +93,9 @@ public static partial class SvgImporter
             return false;
         var style = new Style(Get("fill", inherited.Fill), Get("stroke", inherited.Stroke),
             Get("fill-opacity", inherited.FillOpacity), Get("stroke-opacity", inherited.StrokeOpacity),
-            Get("stroke-width", inherited.StrokeWidth), Get("fill-rule", inherited.FillRule), Get("stroke-linecap", inherited.StrokeCap));
+            Get("stroke-width", inherited.StrokeWidth), Get("fill-rule", inherited.FillRule), Get("stroke-linecap", inherited.StrokeCap),
+            Get("font-family", inherited.FontFamily), Get("font-size", inherited.FontSize), Get("font-weight", inherited.FontWeight),
+            Get("font-style", inherited.FontStyle), Get("text-anchor", inherited.TextAnchor));
         var name = (string?)element.Attribute("id") ?? kind;
         if (kind == "g" || kind == "svg" && level == 0)
         {
@@ -104,6 +110,10 @@ public static partial class SvgImporter
             }
             return true;
         }
+        if (kind == "text")
+            return ReadText(element, layers, style, matrix, opacity, name, gradients, ref budget, owned);
+        if (kind == "image")
+            return ReadEmbeddedImage(element, layers, matrix, opacity, name, ref budget, owned);
 
         using var path = Shape(element);
         if (path == null) return false;
@@ -135,6 +145,91 @@ public static partial class SvgImporter
         layer.Shape = shape;
         layer.Opacity = opacity;
         layer.Transform = LayerTransform.FromMatrix(SKMatrix.Concat(matrix, SKMatrix.CreateTranslation(rect.Left, rect.Top)), rect.Width, rect.Height);
+        layers.Add(layer);
+        return true;
+    }
+
+    private static bool ReadText(XElement element, List<Layer> layers, Style style, SKMatrix matrix, float opacity,
+        string name, IReadOnlyDictionary<string, XElement> gradients, ref long budget, List<SKBitmap> owned)
+    {
+        if (element.Elements().Any() || style.Stroke != "none" ||
+            element.Attributes().Any(a => a.Name.LocalName is "rotate" or "textLength" or "dominant-baseline" or "alignment-baseline"))
+            return false;
+        var value = Regex.Replace(element.Value, @"\s+", " ").Trim();
+        if (value.Length == 0) return true;
+        var size = Length(style.FontSize);
+        if (value.Length > TextStyle.MaxLength || !float.IsFinite(size) || size <= 0 || size > 4096 ||
+            !Paint(style.Fill, style.FillOpacity, gradients, SKRect.Empty, out var fill, out var gradient) || gradient != null)
+            return false;
+        if (fill == null) return true;
+        var text = new TextStyle
+        {
+            Text = value, Size = size, Color = fill.Value,
+            FontFamily = style.FontFamily.Split(',')[0].Trim(' ', '\'', '"'),
+            Bold = style.FontWeight is "bold" or "bolder" || int.TryParse(style.FontWeight, out var weight) && weight >= 600,
+            Italic = style.FontStyle is "italic" or "oblique"
+        }.Clamped();
+        var layout = new TextLayout(text);
+        if (!DocumentLimits.FitsSurface(layout.Width, layout.Height) || (long)layout.Width * layout.Height > budget)
+            throw new InvalidDataException("The SVG exceeds the document memory limit.");
+        var line = layout.Lines[0];
+        var anchor = style.TextAnchor switch { "middle" => line.VisibleWidth / 2, "end" => line.VisibleWidth, _ => 0 };
+        var x = Length(element, "x", 0) + Length(element, "dx", 0) - line.X - anchor;
+        var y = Length(element, "y", 0) + Length(element, "dy", 0) - line.Baseline;
+        if (!float.IsFinite(x) || !float.IsFinite(y)) return false;
+        var pixels = layout.Render();
+        owned.Add(pixels);
+        budget -= (long)pixels.Width * pixels.Height;
+        var layer = Layer.Raster(name == "text" ? text.LayerName() : name, pixels);
+        layer.Text = text;
+        layer.Opacity = opacity;
+        layer.Transform = LayerTransform.FromMatrix(SKMatrix.Concat(matrix, SKMatrix.CreateTranslation(x, y)), pixels.Width, pixels.Height);
+        layers.Add(layer);
+        return true;
+    }
+
+    private static bool ReadEmbeddedImage(XElement element, List<Layer> layers, SKMatrix matrix, float opacity,
+        string name, ref long budget, List<SKBitmap> owned)
+    {
+        var reference = (string?)element.Attribute("href") ??
+            (string?)element.Attribute(XName.Get("href", "http://www.w3.org/1999/xlink"));
+        if (reference == null || reference.Length > MaxSvgCharacters) return false;
+        var split = reference.IndexOf(',');
+        if (split < 0 || reference[..split] is not ("data:image/png;base64" or "data:image/jpeg;base64" or "data:image/webp;base64"))
+            return false;
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(reference[(split + 1)..]); }
+        catch (FormatException) { return false; }
+        using var data = SKData.CreateCopy(bytes);
+        using var codec = SKCodec.Create(data);
+        if (codec == null || codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg or SKEncodedImageFormat.Webp))
+            return false;
+        var info = codec.Info;
+        if (!DocumentLimits.FitsSurface(info.Width, info.Height) || (long)info.Width * info.Height > budget)
+            throw new InvalidDataException("The SVG exceeds the document memory limit.");
+        var width = Length(element, "width", info.Width);
+        var height = Length(element, "height", info.Height);
+        var x = Length(element, "x", 0);
+        var y = Length(element, "y", 0);
+        if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(width) || !float.IsFinite(height) || width <= 0 || height <= 0)
+            return false;
+        var sx = width / info.Width;
+        var sy = height / info.Height;
+        var aspect = (string?)element.Attribute("preserveAspectRatio");
+        if (aspect is null or "xMidYMid" or "xMidYMid meet")
+        {
+            sx = sy = Math.Min(sx, sy);
+            x += (width - info.Width * sx) / 2;
+            y += (height - info.Height * sy) / 2;
+        }
+        else if (aspect != "none") return false;
+        using var stream = new MemoryStream(bytes, writable: false);
+        var pixels = ImageFiles.Load(stream, name, ColorDepth.Eight);
+        owned.Add(pixels);
+        budget -= (long)pixels.Width * pixels.Height;
+        var layer = Layer.Raster(name, pixels);
+        layer.Opacity = opacity;
+        layer.Transform = LayerTransform.FromMatrix(SKMatrix.Concat(matrix, new SKMatrix(sx, 0, x, 0, sy, y, 0, 0, 1)), info.Width, info.Height);
         layers.Add(layer);
         return true;
     }

@@ -174,7 +174,8 @@ public sealed partial class MainWindow
             menu.Opening += (_, _) =>
             {
                 var availability = AiAvailability(task);
-                item.IsEnabled = HasPanelModels(task) && CanRunAi(task);
+                item.IsEnabled = HasPanelModels(task) && (GeminiImageProfile.IsLayered(task) || task == AiTaskKind.Upscale && HasGeminiUpscale()
+                    ? CanChooseAiOperation(task) : CanRunAi(task));
                 item.IsChecked = EditorTask == task;
                 Locale.Tip(item, availability.Reason);
             };
