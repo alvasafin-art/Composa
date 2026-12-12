@@ -6,6 +6,8 @@ using SkiaSharp;
 
 namespace Composa.Core.Tests;
 
+// CaptureStrokeBase observes the process-wide cache that frame snapshot tests explicitly clear.
+[Collection("Viewport pyramid diagnostics")]
 public sealed class LayerEffectsPerformanceTests
 {
     [Fact]
