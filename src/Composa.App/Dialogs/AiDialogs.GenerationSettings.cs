@@ -202,9 +202,10 @@ public static partial class AiDialogs
             var slot = index;
             var name = $"LoRA {index + 1}";
             var draft = loras[slot];
+            var selected = WorkflowModels.Resolve(draft.Name, names) ?? draft.Name;
             var options = new[] { "" }.Concat(names.Order(StringComparer.OrdinalIgnoreCase))
-                .Concat(draft.Name.Length > 0 && !names.Contains(draft.Name) ? [draft.Name] : []).ToArray();
-            var combo = Ui.Combo(options, draft.Name, value => value.Length == 0 ? Locale.T("None") : value,
+                .Concat(selected.Length > 0 && !names.Contains(selected) ? [selected] : []).ToArray();
+            var combo = Ui.Combo(options, selected, value => value.Length == 0 ? Locale.T("None") : value,
                 value => loras[slot] = loras[slot] with { Name = value }, double.NaN);
             combo.IsEnabled = service.ConnectionState == ComfyConnectionState.Connected && names.Count > 0;
             StyleGenerationPicker(combo, name);
@@ -212,7 +213,7 @@ public static partial class AiDialogs
             var toggle = Ui.Switch("", draft.Enabled, value => loras[slot] = loras[slot] with { Enabled = value });
             Avalonia.Automation.AutomationProperties.SetName(toggle, name);
             var strength = Ui.Number(draft.Strength, 0, 3, value => loras[slot] = loras[slot] with { Strength = value },
-                step: 0.01, format: "0.00", width: double.NaN, scrub: false);
+                step: 0.01, format: "0.00", width: double.NaN);
             strength.Name = $"LoraWeight{index + 1}";
             strength.AllowSpin = false;
             strength.Height = combo.Height;

@@ -107,8 +107,6 @@ public sealed class ComfyModelPicker : StackPanel
         {
             var slot = group.First();
             var available = connected ? service.ServerCapabilities?.ModelChoices.GetValueOrDefault(slot.LoaderKey) : null;
-            if (available != null) available = new HashSet<string>(UpscaleModels.Available(slot, available)
-                .Where(name => !WorkflowModels.IsKnownIncompatible(slot, name)), StringComparer.Ordinal);
             var workflowValue = available == null ? null : WorkflowModels.ResolveSlot(slot, slot.Default, available);
             var saved = group.Select(item => choices.GetValueOrDefault(item.Key)).FirstOrDefault(value => value != null);
             var options = new List<Option> { new(null, workflowValue ?? slot.Default) };
@@ -127,7 +125,7 @@ public sealed class ComfyModelPicker : StackPanel
             }
 #endif
             var combo = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-                ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 && backendAvailable };
+                ItemsSource = options, SelectedItem = options.First(option => option.Name == saved), IsEnabled = connected && available?.Count > 0 };
             StudioSettingsLayout.SetupInput(combo);
 #if DEBUG
             if (PreviewFiles)
@@ -149,7 +147,7 @@ public sealed class ComfyModelPicker : StackPanel
             };
             void Hint()
             {
-                var selected = (combo.SelectedItem as Option)?.Name ?? slot.Default;
+                var selected = (combo.SelectedItem as Option)?.Name ?? workflowValue ?? slot.Default;
                 var resolved = available == null ? null : WorkflowModels.ResolveSlot(slot, selected, available);
 #if DEBUG
                 if (PreviewFiles) { hint.IsVisible = false; return; }

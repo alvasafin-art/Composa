@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -12,13 +13,12 @@ using SkiaSharp;
 
 namespace Composa.App.Tests;
 
-/// <summary>Dragging a number field's label changes its value in whole numbers, as in Photoshop; Alt makes it finer.</summary>
-public class LabelScrubTests
+public class NumericFieldInputTests
 {
     private readonly MainWindow window;
     private readonly EditorSession session;
 
-    public LabelScrubTests()
+    public NumericFieldInputTests()
     {
         window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
@@ -39,44 +39,37 @@ public class LabelScrubTests
     }
 
     [AvaloniaFact]
-    public void Dragging_a_transform_label_moves_the_layer_in_whole_pixels_and_undoes_as_one_step()
+    public void Dragging_a_transform_label_or_number_preserves_the_layer_and_history()
     {
         var layer = session.AddImageLayer("box", Rendering.Pixels.NewColor(80, 60), new SKPoint(300, 200));
         var x = layer.Transform.X;
         window.SelectTool(Tool.Move);
         Dispatcher.UIThread.RunJobs();
-        Dispatcher.UIThread.RunJobs();
         var label = Label(window, "X");
-        Assert.NotNull(label.Cursor); // The resize cursor says it drags.
-
+        var number = ((Panel)label.Parent!).Children.OfType<NumericUpDown>().Single();
+        var history = session.History.CurrentId;
         Drag(window, label, 40);
-        Assert.Equal(x + 40, session.Document.Find(layer.Id)!.Transform.X);
-        Assert.Equal("Transform", session.History.UndoName);
-        session.Undo();
+        Drag(window, number, -40);
+        Drag(window, number, 40, RawInputModifiers.Alt);
         Assert.Equal(x, session.Document.Find(layer.Id)!.Transform.X);
-
-        // Alt: ten pixels of travel move it one.
-        Drag(window, label, 40, RawInputModifiers.Alt);
-        Assert.Equal(x + 4, session.Document.Find(layer.Id)!.Transform.X);
+        Assert.Equal(history, session.History.CurrentId);
     }
 
     [AvaloniaFact]
-    public void Dragging_the_units_of_the_text_size_resizes_the_text_and_a_click_does_not()
+    public void Dragging_the_units_preserves_the_text_size()
     {
         var layer = session.AddText(new SKPoint(100, 100), new TextStyle { Text = "Hello", Size = 73, FontFamily = session.TextDefaults.FontFamily });
         window.SelectTool(Tool.Text);
         Dispatcher.UIThread.RunJobs();
         var field = window.GetVisualDescendants().OfType<NumericUpDown>().Single(c => c.Name == "TextSize");
         var label = Label((Grid)field.Parent!, "px");
-        Drag(window, label, 0);
-        Assert.Equal(73, session.Document.Find(layer.Id)!.Text!.Size);
         Drag(window, label, 10);
-        Assert.Equal(83, session.Document.Find(layer.Id)!.Text!.Size);
+        Assert.Equal(73, session.Document.Find(layer.Id)!.Text!.Size);
         Assert.False(session.IsEditingText);
     }
 
     [AvaloniaFact]
-    public void A_dialog_label_drags_its_number_field()
+    public void Dragging_dialog_labels_and_numbers_preserves_the_dimensions()
     {
         _ = CanvasDialogs.NewCanvas(window, SKColors.White);
         Dispatcher.UIThread.RunJobs();
@@ -88,11 +81,9 @@ public class LabelScrubTests
             Assert.Equal(1080m, width.Value);
             Assert.Equal(1350m, height.Value);
             Drag(dialog, Label(dialog, "Width"), -20);
-            Assert.Equal(1060m, width.Value);
+            Drag(dialog, height, 20);
+            Assert.Equal(1080m, width.Value);
             Assert.Equal(1350m, height.Value);
-            Drag(dialog, Label(dialog, "Height"), 20);
-            Assert.Equal(1060m, width.Value);
-            Assert.Equal(1370m, height.Value);
         }
         finally
         {

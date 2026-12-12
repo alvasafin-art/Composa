@@ -652,15 +652,6 @@ public sealed partial class MainWindow
         { e.Handled = true; return; }
         if (openFontPicker?.IsDropDownOpen == true) return;
         if (SwallowAlt(e)) return;
-        if (channelInspectorDragging)
-        {
-            if (e.Key == Key.Escape)
-            {
-                channelInspectorDragging = false; var pointer = channelInspectorPointer; channelInspectorPointer = null;
-                pointer?.Capture(null); session?.CancelTransform();
-            }
-            e.Handled = true; return;
-        }
         if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control && AiEditorOwnsPaste(focused))
         {
             e.Handled = true;
@@ -681,7 +672,7 @@ public sealed partial class MainWindow
             return;
         }
         if (focused is Control control && control.FindAncestorOfType<MenuItem>() != null) return;
-        // A slider field that was just dragged keeps the keys that step or jump its value; letters still reach the tool shortcuts.
+        // A focused slider keeps the keys that step or jump its value; letters still reach the tool shortcuts.
         if (focused is Controls.SliderField && e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End) return;
         if (focused is ComboBox && session?.WarpEdit != null && e.Key is Key.Up or Key.Down or Key.Left or Key.Right) return;
         if (navigator.OwnsPanKeys(focused) && e.Key is Key.Up or Key.Down or Key.Left or Key.Right) return;

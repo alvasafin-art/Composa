@@ -50,6 +50,7 @@ public static class Palette
     internal static readonly SolidColorBrush RaisedIconWell = Brush("#373A3E", "#E6E6E6", "#303235");
     public static readonly SolidColorBrush Hover = Brush("#464A50", "#D9D9D9");
     public static readonly SolidColorBrush Field = Brush("#373A3E", "#E6E6E6");
+    internal static readonly SolidColorBrush FieldEditing = Brush("#1B1C1E", "#CFCFCF", "#191A1C");
     public static readonly SolidColorBrush Edge = Brush("#585D64", "#A4A4A4");
     internal static readonly SolidColorBrush Active = Brush("#3D9BFF", "#BEBEBE", "#121315");
     internal static readonly SolidColorBrush ActiveHover = Brush("#65B1FF", "#B1B1B1", "#1C1D1F");
@@ -99,7 +100,8 @@ public static class Palette
         Set(Field, "TextControlBackground", "ComboBoxBackground", "ComboBoxBackgroundUnfocused", "ButtonBackground", "ToggleButtonBackground");
         Set(Hover, "TextControlBackgroundPointerOver", "ComboBoxBackgroundPointerOver", "ButtonBackgroundPointerOver",
             "ToggleButtonBackgroundPointerOver", "ComboBoxItemBackgroundPointerOver", "MenuFlyoutItemBackgroundPointerOver");
-        Set(PanelRaised, "TextControlBackgroundFocused", "ExpanderHeaderBackgroundPointerOver", "ExpanderHeaderBackgroundPressed");
+        Set(FieldEditing, "TextControlBackgroundFocused");
+        Set(PanelRaised, "ExpanderHeaderBackgroundPointerOver", "ExpanderHeaderBackgroundPressed");
         Set(Brushes.Transparent, "ButtonBackgroundDisabled", "ToggleButtonBackgroundDisabled", "AccentButtonBackgroundDisabled",
             "ButtonBorderBrushDisabled", "ToggleButtonBorderBrushDisabled", "AccentButtonBorderBrushDisabled",
             "ComboBoxBackgroundDisabled", "ComboBoxBorderBrushDisabled", "TextControlBackgroundDisabled", "TextControlBorderBrushDisabled");
@@ -107,11 +109,13 @@ public static class Palette
             "ComboBoxForegroundDisabled", "ComboBoxDropDownGlyphForegroundDisabled", "TextControlForegroundDisabled", "MenuItemForegroundDisabled");
         Set(Brushes.Transparent, "TextControlBorderBrush", "ButtonBorderBrush", "ComboBoxBorderBrush", "ComboBoxBackgroundBorderBrushUnfocused",
             "ToggleButtonBorderBrush", "ExpanderHeaderBorderBrush", "ExpanderContentBorderBrush");
-        Set(Edge, "TextControlBorderBrushPointerOver", "ComboBoxBorderBrushPointerOver", "ButtonBorderBrushPointerOver",
+        Set(Edge, "ComboBoxBorderBrushPointerOver", "ButtonBorderBrushPointerOver",
             "FlyoutBorderThemeBrush", "ComboBoxDropDownBorderBrush", "MenuFlyoutPresenterBorderBrush");
         Set(Action, "AccentButtonBackground");
         Set(ActionHover, "AccentButtonBackgroundPointerOver");
-        Set(Accent, "TextControlBorderBrushFocused", "ComboBoxBackgroundBorderBrushFocused");
+        Set(Accent, "ComboBoxBackgroundBorderBrushFocused");
+        Set(Brushes.Transparent, "TextControlBorderBrushPointerOver", "TextControlBorderBrushFocused");
+        Set(new Thickness(0), "TextControlBorderThemeThickness", "TextControlBorderThemeThicknessFocused");
         Set(Secondary, "TextControlPlaceholderForeground", "ComboBoxPlaceHolderForeground");
         Set(PanelRaised, "ComboBoxDropDownBackground", "MenuFlyoutPresenterBackground", "FlyoutPresenterBackground");
         Set(Selected, "ComboBoxItemBackgroundSelected", "ComboBoxItemBackgroundSelectedPointerOver");
@@ -193,10 +197,26 @@ public static class Palette
         {
             Setters = { new Setter(PathIcon.ForegroundProperty, Secondary) }
         });
-        styles.Add(new Style(x => x.OfType<NumericUpDown>().PropertyEquals(UpdatedControlsProperty, true))
+        styles.Add(new Style(x => x.Is<TextBox>().PropertyEquals(TextBox.AcceptsReturnProperty, false))
         {
             Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
         });
+        styles.Add(new Style(x => x.Is<NumericUpDown>())
+        {
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
+        });
+        foreach (var (state, brush) in new[] { (":pointerover", Hover), (":focus-within", FieldEditing) })
+            styles.Add(new Style(x => x.Is<NumericUpDown>().Class(state))
+            {
+                Setters = { new Setter(TemplatedControl.BackgroundProperty, brush) }
+            });
+        // The numeric control owns the surface, including any spinner or unit in its template.
+        foreach (var state in new[] { ":pointerover", ":focus" })
+            styles.Add(new Style(x => x.Is<NumericUpDown>().Template().Is<TextBox>().Name("PART_TextBox").Class(state)
+                .Template().OfType<Border>().Name("PART_BorderElement"))
+            {
+                Setters = { new Setter(Border.BackgroundProperty, Brushes.Transparent) }
+            });
         styles.Add(new Style(x => x.OfType<Button>().Class("dialog-secondary").PropertyEquals(UpdatedControlsProperty, true)
             .Not(s => s.Class(":pointerover")).Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
         {

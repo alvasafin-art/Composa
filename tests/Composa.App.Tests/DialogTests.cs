@@ -120,6 +120,7 @@ public class DialogTests
         var dialog = window.OwnedWindows.Last();
         var boxes = dialog.GetVisualDescendants().OfType<NumericUpDown>().ToList();
         var (width, height, resolution) = (boxes[0], boxes[1], boxes[2]);
+        var dialogSize = dialog.ClientSize;
         // Typed as a user would: the box clamps what is committed when the focus moves on, so nothing below 1 gets through.
         var entry = resolution.GetVisualDescendants().OfType<TextBox>().Single();
         entry.Focus();
@@ -127,10 +128,18 @@ public class DialogTests
         width.GetVisualDescendants().OfType<TextBox>().Single().Focus();
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(1, resolution.Value);
+        Assert.Equal(dialogSize, dialog.ClientSize);
+        var widthEntry = width.GetVisualDescendants().OfType<TextBox>().Single();
+        var entrySurface = widthEntry.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
+        Assert.Equal(default, entrySurface.BorderThickness);
+        Assert.Equal(Palette.Capsule, width.CornerRadius);
+        Assert.Same(Palette.FieldEditing, width.Background);
+        Assert.Same(Avalonia.Media.Brushes.Transparent, entrySurface.Background);
         resolution.Value = 300;
         width.Value = 960;
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(540, height.Value);                                  // Proportions still follow after the bad entry.
+        Assert.Equal(dialogSize, dialog.ClientSize);
         dialog.Close(true);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal((960, 540, 300d), task.Result);

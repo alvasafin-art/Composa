@@ -438,7 +438,8 @@ public sealed class EditorWorkflowUiTests
             s.AddPromptRegion(new(120,30,200,100));
             s.AddPromptRegion(new(220,30,300,100));
             await State("workflow-ai-progress-long",new() { Status = AiOperationStatus.Running, Value = 13, Maximum = 24, ElapsedSeconds = 48297 });
-            AssertCaption("13:24:57 · 54%");
+            AssertCaption($"{13.4:0.#}{Locale.T("h")} · 54%");
+            Assert.Equal("13:24:57 · 54%", ToolTip.GetTip(run));
             var regionButton = Find<Button>(section.Content, "DeleteAllPromptRegions");
             Assert.False(regionButton.IsEffectivelyEnabled);
             var regionCaptions = section.Content.GetVisualDescendants().OfType<TextBlock>()

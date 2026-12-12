@@ -211,7 +211,7 @@ public class PanelTypographyTests
     }
 
     [AvaloniaFact]
-    public void Text_properties_remember_sections_accept_typed_font_names_and_scrub_in_the_field()
+    public void Text_properties_remember_sections_and_accept_typed_font_names_and_numbers()
     {
         var window = new MainWindow { Width = 1440, Height = 1000 };
         window.Show();
@@ -241,8 +241,15 @@ public class PanelTypographyTests
             var start = Center(gap);
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(start.WithX(start.X + 14), RawInputModifiers.LeftMouseButton);
-            Assert.True(layer.Text!.Type.ParagraphSpacing > 0);
             window.MouseUp(start.WithX(start.X + 14), MouseButton.Left);
+            Assert.Equal(0, layer.Text!.Type.ParagraphSpacing);
+            var gapInput = gap.GetVisualDescendants().OfType<TextBox>().Single();
+            gapInput.Focus();
+            gapInput.SelectAll();
+            window.KeyTextInput("14");
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(14, layer.Text.Type.ParagraphSpacing);
             var combo = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "FontFamilyPicker");
             combo.IsDropDownOpen = true; Dispatcher.UIThread.RunJobs();
             Assert.Contains(combo.GetRealizedContainers().SelectMany(c => c.GetVisualDescendants()).OfType<TextBlock>(),
