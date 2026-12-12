@@ -85,24 +85,14 @@ public sealed class AiSetupPreviewTests
             Shot("06-paid");
             Click("Next");
             Shot("07-upscale");
-            void Compare(string id, string image)
+            void StaticExample(string id)
             {
-                if (!full) return;
-                var button = Find<Button>("Example_" + id);
-                var preview = Assert.IsType<Flyout>(button.Flyout);
-                preview.ShowAt(button);
-                Pump();
-                var content = Assert.IsType<StackPanel>(preview.Content);
-                var slider = Assert.Single(content.GetVisualDescendants().OfType<Slider>());
-                slider.Value = 100;
-                Pump();
-                slider.Value = id is "Siax" or "cut" ? 50 : 0;
-                Pump();
-                Assert.True(Screenshots.Save(TopLevel.GetTopLevel(content)!, "native-" + image));
-                preview.Hide();
-                Pump();
+                var thumbnail = Find<Border>("Example_" + id);
+                Assert.False(thumbnail.IsHitTestVisible);
+                Assert.Null(FlyoutBase.GetAttachedFlyout(thumbnail));
             }
-            Compare("cut", "48-cutout");
+            StaticExample("cut");
+            StaticExample("Siax");
             scroll = wizard.GetVisualDescendants().OfType<ScrollViewer>().First();
             scroll.ScrollToEnd();
             Find<ToggleButton>("SeedVR2").IsChecked = true;
@@ -112,10 +102,7 @@ public sealed class AiSetupPreviewTests
             Find<ToggleButton>("BiRefNet").IsChecked = true;
             Click("Next");
             Shot("08-local");
-            Compare("Siax", "49-upscale");
-            Compare("Fog", "50-fog");
-            Compare("Light", "51-light");
-            Compare("Geometry", "52-mockup");
+            foreach (var id in new[] { "Siax", "Fog", "Light", "Geometry" }) StaticExample(id);
             Find<ToggleButton>("Light").IsChecked = true;
             Pump();
             Assert.True(Find<ToggleButton>("Fog").IsChecked);
@@ -282,9 +269,22 @@ public sealed class AiSetupPreviewTests
             pages.SelectedIndex = 7;
             Shot("17-performance");
             pages.SelectedIndex = 0;
-            if (full) view.Height = 1000;
+            if (full) view.Height = 1060;
             Click("Connect_API");
+            var enhance = Find<CheckBox>("EnablePromptApi");
+            Assert.False(enhance.IsChecked);
+            Assert.False(Find<TextBox>("PromptModelId").IsEffectivelyVisible);
+            Shot("54-settings-images");
+            enhance.IsChecked = true;
             Shot("18-settings-api");
+            void AssertFormatAlignment()
+            {
+                var imageX = Find<ComboBox>("ApiFormat").TranslatePoint(default, view)!.Value.X;
+                var textX = Find<TextBox>("TextApiFormat").TranslatePoint(default, view)!.Value.X;
+                var nameX = Find<TextBox>("PromptModelId").TranslatePoint(default, view)!.Value.X;
+                Assert.True(textX > nameX && Math.Abs(imageX - textX) <= 1);
+            }
+            AssertFormatAlignment();
             var promptTitle = view.GetVisualDescendants().OfType<TextBlock>().Last(t =>
                 t.Text == (Locale.Language == "ru" ? "Улучшение промптов" : "Prompt enhancement"));
             var addById = Find<Button>("AddById");
@@ -296,9 +296,9 @@ public sealed class AiSetupPreviewTests
             Assert.Empty(Find<TextBox>("PromptServiceKey").Text ?? "");
             Shot("53-separate-api");
             share.IsChecked = true;
-            Find<ComboBox>("TextApiFormat").SelectedIndex = 1;
+            enhance.IsChecked = false;
             Assert.False(Find<TextBox>("PromptModelId").IsEffectivelyVisible);
-            Find<ComboBox>("TextApiFormat").SelectedIndex = 0;
+            enhance.IsChecked = true;
             Click("Apply_API");
             pages.SelectedIndex = 2;
             Pump();
@@ -327,11 +327,26 @@ public sealed class AiSetupPreviewTests
             Pump();
             Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Studio 4×");
             Shot("32-updated-api");
+            pages.SelectedIndex = 0;
+            Click("Connect_API");
+            var promptEnabled = Find<CheckBox>("EnablePromptApi");
+            Assert.True(promptEnabled.IsChecked);
+            promptEnabled.IsChecked = false;
+            Click("Apply_API");
+            pages.SelectedIndex = 2;
+            Pump();
+            Assert.NotEqual(0, Find<ComboBox>("TextEnhancerRoute").SelectedIndex);
             Click("ClosePreview");
             view = wizard;
             for (var i = 0; i < 5; i++) Click("Back");
             Click("Start_api");
+            var promptSwitch = Find<ToggleButton>("EnablePromptApi");
+            Assert.False(promptSwitch.IsChecked);
+            Shot("55-api-images");
+            Assert.False(Find<TextBox>("TextApiFormat").IsEffectivelyVisible);
+            promptSwitch.IsChecked = true;
             Shot("35-api-start");
+            AssertFormatAlignment();
             Find<ComboBox>("ApiFormat").SelectedIndex = 2;
             Shot("45-gemini");
             Find<ComboBox>("ApiFormat").SelectedIndex = 1;

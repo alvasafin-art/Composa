@@ -16,12 +16,12 @@ internal sealed partial class AiSetupPreview
     private string apiName = "OpenRouter", endpoint = "https://openrouter.ai/api/v1", apiKey = "preview-only";
     private int protocol;
     private bool useImageService = true;
-    private int textFormat;
+    private bool enhancePrompts;
     private string textAddress = "", textKey = "", textModel = "openai/gpt-4.1-mini";
     private static readonly string[] TextSamples = ["openai/gpt-4.1-mini", "gpt-4.1-mini", "gemini-2.5-flash"];
     private string TextEndpoint => !useImageService ? textAddress : protocol == 2 && endpoint == Samples[2].Url
         ? endpoint.TrimEnd('/') + "/openai" : endpoint;
-    private bool TextConfigured => textFormat == 0 && !string.IsNullOrWhiteSpace(textModel) && !string.IsNullOrWhiteSpace(TextEndpoint);
+    private bool TextConfigured => enhancePrompts && !string.IsNullOrWhiteSpace(textModel) && !string.IsNullOrWhiteSpace(TextEndpoint);
     private Action<string, string, string>? applyText;
 
     private Control TextService(out TextBox model)
@@ -42,17 +42,21 @@ internal sealed partial class AiSetupPreview
         model = Input(textModel, "provider/model-id", v => textModel = v.Trim());
         model.Name = "PromptModelId";
         var modelField = Field(T("ID языковой модели", "Language model ID"), model);
-        void SetFormat(int value)
+        var format = Input("Chat Completions", "", _ => { });
+        format.IsReadOnly = true;
+        format.Name = "TextApiFormat";
+        var fields = Ui.Column(11, SetupColumns(modelField, Field(T("Формат API для текста", "Text API format"), format)),
+            sharedRow, credentials);
+        fields.IsVisible = enhancePrompts;
+        var title = T("Улучшение промптов", "Prompt enhancement");
+        var enable = Toggle("EnablePromptApi", title, enhancePrompts, value =>
         {
-            textFormat = value;
-            modelField.IsVisible = sharedRow.IsVisible = value == 0;
-            credentials.IsVisible = value == 0 && !useImageService;
-        }
-        var formats = Pick(["Chat Completions", T("Не подключать", "Not connected")], textFormat, SetFormat);
-        formats.Name = "TextApiFormat";
-        SetFormat(textFormat);
-        return Ui.Column(11, Heading(T("Улучшение промптов", "Prompt enhancement"), 15),
-            SetupColumns(Field(T("Формат API для текста", "Text API format"), formats), modelField), sharedRow, credentials);
+            enhancePrompts = value;
+            fields.IsVisible = value;
+        });
+        var heading = Heading(title, 15);
+        heading.VerticalAlignment = VerticalAlignment.Center;
+        return Ui.Column(11, Columns("*,Auto", heading, enable), fields);
     }
     private sealed record Entry(string Id, string Name, int Role);
     private static readonly (string Provider, string Url, Entry Model)[] Samples =
@@ -216,20 +220,15 @@ internal sealed partial class AiSetupPreview
         var url = Field(T("Базовый адрес API", "API base URL"), urlInput);
         var keyField = Field(T("Ключ API", "API key"), Input(apiKey, "sk-…", v => apiKey = v, true));
         var catalog = Ui.Column(10, Heading(T("Модели для изображений", "Image models"), 15), models, open, add);
-        if (inSettings)
-        {
-            textService.Margin = new Thickness(0, 20, 0, 0);
-            return Ui.Column(16, SetupColumns(name, format), SetupColumns(url, keyField), catalog, textService);
-        }
-        var about = Ui.Column(12, Heading(T("Один ключ для разных задач", "One key for different tasks"), 16),
-            Note(T("По одному ключу можно подключить модели для работы с изображениями и улучшения промптов. Адрес и формат API указаны в документации сервиса.",
-                "Use one key for image models and prompt enhancement. See the service documentation for its URL and API format.")),
-            Note(T("Для создания и редактирования рекомендуем Nano Banana 3, если она доступна у вашего сервиса. Модель можно добавить по ID.",
-                "We recommend Nano Banana 3 for generation and editing if your provider offers it. Add a model by ID.")),
-            Tag(T("Предпросмотр · запросы отключены", "Preview · requests disabled"), true));
-        var form = Columns("11*,9*", Card(Ui.Column(12, name, url, keyField, format), 16), about);
-        form.ColumnSpacing = 22;
-        return Ui.Column(16, form, Card(catalog, 16), Card(textService, 16));
+        var connection = Ui.Column(16, SetupColumns(name, format), SetupColumns(url, keyField));
+        if (inSettings) return Ui.Column(36, connection, catalog, textService);
+        var advice = Note(T("Для создания и редактирования изображений рекомендуем Nano Banana 3, если она доступна у вашего сервиса.",
+            "We recommend Nano Banana 3 for generation and editing if your provider offers it."));
+        var access = Ui.Column(10,
+            Note(T("Адрес и формат API указаны в документации сервиса. Для улучшения промптов можно использовать тот же ключ.",
+                "Check the service documentation for the URL and API format. You can use the same key for prompt enhancement.")),
+            Card(connection, 16));
+        return Ui.Column(18, access, Card(Ui.Column(10, catalog, advice), 16), Card(textService, 16));
     }
     private string DownloadLabel()
     {
@@ -288,6 +287,12 @@ internal sealed partial class AiSetupPreview
         hasApi |= source == "api";
         hasCli |= source == "cli";
         library = source switch { "comfy" => hasComfy ? "ComfyUI" : "Cloud", "api" => "API", "cli" => "CLI", _ => "Composa" };
+        if (!TextConfigured && draft.EnhancerProvider == "direct")
+        {
+            draft.EnhancerProvider = null;
+            draft.EnhancerUseCompatibleApi = false;
+            draft.EnhancerApiModel = draft.EnhancerApiUrl = draft.EnhancerApiDisplayName = "";
+        }
         if (source == "api" && TextConfigured)
         {
             draft.EnhancerProvider = "direct";
@@ -400,6 +405,7 @@ internal sealed partial class AiSetupPreview
             {
                 hasApi = true;
                 if (TextConfigured) applyText?.Invoke(TextEndpoint, textModel, useImageService ? apiName : T("API для текста", "Text API"));
+                else if (!enhancePrompts) applyText?.Invoke("", "", "");
             });
         Connection("CLI", "Codex CLI", hasCli ? T("Подключено", "Connected") : T("Через подписку Codex", "Use your Codex subscription"),
             hasCli, cliEditor, () => hasCli = true);

@@ -230,7 +230,7 @@ internal sealed partial class AiSetupPreview
         ? Size(mb * 1000000L) : T("Без загрузки", "No download");
     private Control Utilities()
     {
-        var column = Ui.Column(34);
+        var column = Ui.Column(28);
         void Total() => status.Text = ExtraSize();
         foreach (var group in Equipment.GroupBy(t => t.Background))
         {
@@ -298,8 +298,8 @@ internal sealed partial class AiSetupPreview
         void Populate()
         {
             rows.Children.Clear();
-            rows.Children.Add(Note(T("Выделение объектов уже входит в редактор. Нажмите на изображение, чтобы сравнить до и после.",
-                "Object selection is included. Click an image to compare before and after.")));
+            rows.Children.Add(Note(T("Выделение объектов уже входит в редактор.",
+                "Object selection is included.")));
             Add("Siax", "4x NMKD Siax 200k", T("Апскейл", "Upscale"), T("Увеличьте разрешение и детализацию изображения.",
                 "Increase image resolution and detail."));
             Add("Fog", "Depth Anything V2 Small", T("Туман и размытие", "Fog and depth blur"),

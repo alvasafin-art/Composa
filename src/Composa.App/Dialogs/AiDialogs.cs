@@ -1564,6 +1564,9 @@ public static partial class AiDialogs
         pageHost.Children.Add(back);
         pageHost.Children.Add(body);
         settingsBody.Children.Add(pageHost);
+#if DEBUG
+        int? previousPromptRoute = null;
+#endif
         void ShowPage()
         {
             var current = body.SelectedIndex;
@@ -1619,6 +1622,14 @@ public static partial class AiDialogs
                     return cliDetails;
                 }, (address, modelId, title) =>
                 {
+                    if (address.Length == 0)
+                    {
+                        if (selectedProvider == "direct" && previousPromptRoute is int previous)
+                            provider.SelectedIndex = previous;
+                        previousPromptRoute = null;
+                        return;
+                    }
+                    if (selectedProvider != "direct") previousPromptRoute = provider.SelectedIndex;
                     apiUrl.Text = address;
                     apiModel.Text = modelId;
                     apiName.Text = title;

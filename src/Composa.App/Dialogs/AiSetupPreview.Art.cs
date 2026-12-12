@@ -39,53 +39,32 @@ internal sealed partial class AiSetupPreview
         };
     }
 
-    // Both panes use a single camera and subject. The divider only crops the left pane.
     private Control Example(string mode, string title, int width)
     {
-        var before = Illustration(mode == "Siax" ? "pixels" : "region");
-        var after = Illustration(mode == "Siax" ? "region" : mode);
-        Control Compare(int w, Slider? slider)
+        int height = width * 2 / 3;
+        Image Photo(string sample)
         {
-            var h = w * 2 / 3;
-            Image Photo(Bitmap bitmap)
-            {
-                var image = new Image { Source = bitmap, Width = w, Height = h, Stretch = Stretch.Fill };
-                RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
-                return image;
-            }
-            var mask = new RectangleGeometry();
-            var original = Photo(before);
-            original.Clip = mask;
-            var line = new Border { Width = 1, Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left };
-            var stack = new Grid { Width = w, Height = h, Children = { Photo(after), original, line } };
-            void Position(double value)
-            {
-                var x = Math.Round(w * value / 100);
-                mask.Rect = new Rect(0, 0, x, h);
-                line.IsVisible = x > 0 && x < w;
-                line.Margin = new Thickness(x, 0, 0, 0);
-            }
-            Position(slider?.Value ?? (mode is "Siax" or "cut" ? 50 : 0));
-            if (slider != null) slider.ValueChanged += (_, _) => Position(slider.Value);
-            return new Border { Child = stack, ClipToBounds = true, CornerRadius = new CornerRadius(9) };
+            var image = new Image { Source = Illustration(sample), Width = width, Height = height, Stretch = Stretch.Fill };
+            RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
+            return image;
         }
-
-        var button = new Button { Name = "Example_" + mode, Content = Compare(width, null),
-            Background = Brushes.Transparent, BorderThickness = default, Padding = default, CornerRadius = new CornerRadius(9),
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-        var hint = T("Сравнить до и после", "Compare before and after");
-        ToolTip.SetTip(button, hint);
-        Avalonia.Automation.AutomationProperties.SetName(button, title + " · " + hint);
-        var slider = new Slider { Name = "Divider_" + mode, Minimum = 0, Maximum = 100,
-            Value = mode is "Siax" or "cut" ? 50 : 0 };
-        Avalonia.Automation.AutomationProperties.SetName(slider, hint);
-        // Keep the thumb directly below the comparison line.
-        slider.Margin = new Thickness(-10, 0);
-        ToolTip.SetTip(slider, hint);
-        var frame = Ui.Column(10, StudioSettingsLayout.Heading(title, 16), Compare(396, slider), slider);
-        frame.Margin = new Thickness(6);
-        button.Flyout = new Flyout { Content = frame, Placement = Avalonia.Controls.PlacementMode.Right };
-        return button;
+        var scene = new Grid { Width = width, Height = height };
+        scene.Children.Add(Photo(mode == "Siax" ? "region" : mode));
+        if (mode is "Siax" or "cut")
+        {
+            var left = Photo(mode == "Siax" ? "pixels" : "region");
+            left.Clip = new RectangleGeometry(new Rect(0, 0, width / 2, height));
+            scene.Children.Add(left);
+            scene.Children.Add(new Border { Width = 1, Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center });
+        }
+        var thumbnail = new Border
+        {
+            Name = "Example_" + mode, Child = scene, ClipToBounds = true, CornerRadius = new CornerRadius(9),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        Avalonia.Automation.AutomationProperties.SetName(thumbnail, title);
+        return thumbnail;
     }
 
     // NVIDIA artwork from ComfyUI_frontend/public/assets/images/nvidia-logo.svg.
@@ -111,7 +90,13 @@ internal sealed partial class AiSetupPreview
             foreach (var svg in root.Elements().Where(e => e.Name.LocalName == "path"))
             {
                 using var path = SKPath.ParseSvgPathData(svg.Attribute("d")!.Value);
-                brush.Color = svg.Attribute("fill")?.Value == "#76B900" ? SKColor.Parse("#76B900") : new SKColor(fg.R, fg.G, fg.B);
+                brush.Color = vendor switch
+                {
+                    "AMD" => SKColor.Parse(fg.R > 128 ? "#FF6565" : "#BE1420"),
+                    "Intel" => SKColor.Parse(fg.R > 128 ? "#59BFFF" : "#0068B5"),
+                    _ when svg.Attribute("fill")?.Value == "#76B900" => SKColor.Parse("#76B900"),
+                    _ => new SKColor(fg.R, fg.G, fg.B)
+                };
                 canvas.DrawPath(path, brush);
             }
             illustrations[key] = bitmap = Ui.ToAvaloniaBitmap(logo, logo.Width);

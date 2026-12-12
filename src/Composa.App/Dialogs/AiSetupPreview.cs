@@ -213,8 +213,8 @@ internal sealed partial class AiSetupPreview
     {
         var footer = actions.Children;
         left.Child = null;
-        var height = step switch { "start" => 584, "comfy" => 520, "models" => 850, "api" => entries.Count > 1 ? 908 : 846,
-            "local" => 824, "tools" => 955, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
+        var height = step switch { "start" => 584, "comfy" => 520, "models" => 850, "api" => entries.Count > 1 ? 860 : 796,
+            "local" => 858, "tools" => 925, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
         if (lastHeight == 0 || Math.Abs(wizard.Height - lastHeight) < 2 && wizard.WindowState == WindowState.Normal)
         {
             var screen = wizard.Screens.Primary;
