@@ -6,10 +6,13 @@ internal static class Program
 {
     internal static string? FailedUpdateVersion { get; private set; }
 
+    internal static bool PendingStorageChoice { get; private set; }
+
     [STAThread]
     public static int Main(string[] args)
     {
-        AiStorage.Initialize(Settings.Load());
+        var settings = Settings.Load();
+        AiStorage.Initialize(settings);
         if (args is ["--siax-worker", "gpu" or "cpu"]) return SiaxWorker.Serve(args[1] == "gpu");
         if (args is ["--batch-cards", ..]) return Automation.CardBatch.RunCommand(args[1..]);
 #if DEBUG
@@ -22,7 +25,10 @@ internal static class Program
 #endif
         if (args is not ["--mcp", ..] and not ["--exchange", ..] &&
             !args.Any(arg => arg.StartsWith("--veloapp-", StringComparison.Ordinal)))
-            BuiltInModels.Initialize();
+        {
+            PendingStorageChoice = AiStorage.ShouldOfferMigration(settings, AiStorage.Legacy, AiStorage.Default);
+            if (!PendingStorageChoice) BuiltInModels.Initialize();
+        }
         var restartedByUpdater = false;
         Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false)
             .OnAfterUpdateFastCallback(_ => BuiltInModels.PreserveUpgradeBackup())

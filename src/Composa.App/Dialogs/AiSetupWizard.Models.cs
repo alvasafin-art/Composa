@@ -89,7 +89,7 @@ internal sealed partial class AiSetupWizard
                 }
                 var memory = adapter?.DedicatedMemory ?? 0;
                 rows.Children.Add(Note(DeviceName + (memory > 0 && Device == RecommendedDevice ? " · " + Size((long)memory) : "") +
-                    T("  ·  Свободно ", "  ·  Free space ") + Size(FreeBytes)));
+                    "  ·  " + SpaceLabel(AiStorage.Root)));
                 rows.Children.Add(Ui.Row(16,
                     SetupLink(T("Компактный · FLUX 3", "Compact · FLUX 3"), () => SelectPreset("flux3-image-klein")),
                     SetupLink(T("Универсальный · Ideogram", "General · Ideogram"), () => SelectPreset("ideogram-4.6-dev")),

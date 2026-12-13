@@ -140,7 +140,9 @@ public static partial class AiDialogs
             finally { Refresh(); }
         };
         Refresh();
-        return Ui.Column(8, SetupField("ComfyUI Portable package", variant, install), run, status, SettingsTransfer.View(lifetime));
+        return Ui.Column(8, SetupField("ComfyUI Portable package", variant, install),
+            Caption(ManagedComfy.Folder + "  ·  " + AiSetupWizard.SpaceLabel(ManagedComfy.Folder)),
+            run, status, SettingsTransfer.View(lifetime));
     }
 
     private static Button BrowseFolder(Window owner, TextBox field)
@@ -224,6 +226,7 @@ public static partial class AiDialogs
         save = () =>
         {
             settings.AiStorageDirectory = choice;
+            settings.KeepLegacyAiStorage = choice != null && AiStorage.Same(AiStorage.Resolve(settings), AiStorage.Legacy);
             settings.PanoramaPythonPath = python.Text?.Trim().Trim('"');
         };
         return Card(Ui.Column(8, Heading("Local AI storage", 14),

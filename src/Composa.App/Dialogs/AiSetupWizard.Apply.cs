@@ -73,7 +73,15 @@ internal sealed partial class AiSetupWizard
     private long RequiredBytes => MissingBytes(Selection.Concat(tools)) +
         (source == "comfy" && comfy == "install" ? (Package(Device)?.Size ?? 0) * 4 + DownloadBytes(PortablePlan) : 0);
 
-    private static long FreeBytes => new DriveInfo(Path.GetPathRoot(AiStorage.Root)!).AvailableFreeSpace;
+    private static long? FreeBytes(string folder)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    internal static string SpaceLabel(string folder) => FreeBytes(folder) is { } available
+        ? T("Свободно ", "Free space ") + Size(available)
+        : T("Не удалось проверить свободное место", "Free space unavailable");
 
     private async Task InstallServer(IProgress<TransferProgress> observer, CancellationToken cancel)
     {
@@ -285,7 +293,7 @@ internal sealed partial class AiSetupWizard
         {
             if (SettingsTransfer.IsBusy)
                 throw new InvalidOperationException(T("Дождитесь завершения загрузки.", "Wait for the current download to finish."));
-            if (RequiredBytes > 0 && RequiredBytes > FreeBytes)
+            if (RequiredBytes > 0 && FreeBytes(AiStorage.Root) is { } available && RequiredBytes > available)
                 throw new IOException(T("Недостаточно места. Требуется ", "Not enough disk space. Required ") + Size(RequiredBytes));
             if (removals.Count > 0 && !await Prompts.Confirm(wizard, T("Удалить установленные модели?", "Remove installed models?"),
                 T("После установки будут удалены выбранные файлы. Общие компоненты сохранятся.", "Selected files will be removed after installation. Shared files will be kept.") +
