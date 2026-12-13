@@ -32,6 +32,7 @@ internal static class AiStorage
     internal static void Initialize(Settings settings)
     {
         Root = Resolve(settings);
+        settings.AiStorageDirectory ??= Preference(Root);
         OnnxModels.UserDirectory = Path.Combine(Root, "models");
     }
 

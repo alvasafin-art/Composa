@@ -354,6 +354,21 @@ public sealed partial class EditorSession
         if (TextEdit is { } editor) { editor.ChangeStyle(change); return; }
         if (ActiveLayer is not { Text: { } current } live) { TextDefaults = change(TextDefaults).Clamped().AsDefaults(); return; }
         if (PixelsLocked(live)) return;
+        var selection = SelectedRoots();
+        if (selection.Count > 1 && selection.All(l => l.Text != null))
+        {
+            if (selection.Any(PixelsLocked)) return;
+            var changes = selection.Select(l => (Layer: l, Style: change(l.Text!).Clamped()))
+                .Where(item => item.Style != item.Layer.Text).ToArray();
+            if (changes.Length == 0) return;
+            Apply(StyleEditName, () =>
+            {
+                foreach (var item in changes) SetText(item.Layer, item.Style);
+            });
+            styleEdit = null;
+            TextChanged?.Invoke();
+            return;
+        }
         var style = change(current).Clamped();
         if (style == current) return;
         Apply(StyleEditName, () => SetText(live, style));
@@ -414,9 +429,19 @@ public sealed partial class EditorSession
     public void PreviewTextStyle(Layer layer, Func<TextStyle, TextStyle> change)
     {
         if (!HasPendingEdit || TextEdit != null || layer.Text is not { } current || document.Find(layer.Id) != layer) return;
-        var style = change(current).Clamped();
-        if (style == current) return;
-        SetText(layer, style);
+        var selection = SelectedRoots();
+        if (selection.Count > 1 && selection.Contains(layer) && selection.All(l => l.Text != null))
+        {
+            if (selection.Any(PixelsLocked)) return;
+            foreach (var target in selection)
+                SetText(target, change(target.Text!).Clamped());
+        }
+        else
+        {
+            var style = change(current).Clamped();
+            if (style == current) return;
+            SetText(layer, style);
+        }
         TextChanged?.Invoke();
     }
 

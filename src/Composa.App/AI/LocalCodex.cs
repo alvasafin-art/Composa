@@ -282,6 +282,23 @@ internal static class LocalCodex
         }
     }
 
+    internal static async Task CheckInstallationAsync(string? path, CancellationToken cancel)
+    {
+        var executable = FindExecutable(path) ?? throw new InvalidOperationException("Codex CLI was not found. Install Codex or select its executable.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var workspace = Directory.CreateTempSubdirectory("composa-cli-check-");
+        try
+        {
+            bool identified = false;
+            if (await RunAsync(executable, workspace.FullName, ["--version"], null, timeout.Token,
+                line => identified |= line.StartsWith("codex-cli ", StringComparison.OrdinalIgnoreCase)) != 0 || !identified)
+                throw new InvalidOperationException("Composa could not start the selected CLI executable.");
+            await VerifyLoginAsync(executable, workspace.FullName, timeout.Token);
+        }
+        finally { try { workspace.Delete(true); } catch (IOException) { } }
+    }
+
     private static async Task VerifyLoginAsync(string executable, string workspace, CancellationToken token)
     {
         if (await RunAsync(executable, workspace, ["login", "status"], null, token) != 0)

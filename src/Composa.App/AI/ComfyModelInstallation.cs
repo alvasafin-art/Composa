@@ -18,46 +18,94 @@ internal static class ComfyModelInstallation
 {
     private const string CatalogUrl = "https://raw.githubusercontent.com/Comfy-Org/ComfyUI-Manager/main/model-list.json";
     private static readonly HttpClient Downloads = new() { Timeout = Timeout.InfiniteTimeSpan };
-    private const string ZImageSource = "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/7506e836db5ae7c461e66f153c8aa6aa0058a2c2/split_files/";
+    // Pin the exact upstream revisions. Substitutes keep their real file names in server preferences.
+    internal sealed record Weight(EngineAssetKind Kind, long Bytes, string Path, string Sha, bool Gated);
+    internal static readonly IReadOnlyDictionary<string, Weight> Weights = new Dictionary<string, Weight>
+    {
+        ["flux3-image-klein-int8-convrot.safetensors"] = new(EngineAssetKind.DiffusionModel, 5827874779L,
+            "black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/diffusion_models/flux3-image-klein-int8-convrot.safetensors",
+            "847d8933548afd93df4af2cac2498e70891bf28d9dae06d695f536992e168fe2", true),
+        ["flux-2-klein-9b-fp8.safetensors"] = new(EngineAssetKind.DiffusionModel, 9433061528L,
+            "black-forest-labs/FLUX.2-klein-9b-fp8/resolve/4d7225e69b516f7dc74779d1f6602abbe6ab4647/flux-2-klein-9b-fp8.safetensors",
+            "865ba09f5b4c3cbd3468a4bd3acb9fcb2f8740c54317482f0bcd4ed1d3655cee", true),
+        ["qwen_3_8b_fp8mixed.safetensors"] = new(EngineAssetKind.TextEncoder, 8664848742L,
+            "Comfy-Org/Flux-2-Klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors",
+            "abad16806e0cbabc54e0325d6565847443fe396d5f0be38bb3cd3fe75a1201d6", false),
+        ["flux2-vae.safetensors"] = new(EngineAssetKind.Vae, 336211292L,
+            "Comfy-Org/Flux-2-Klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/vae/flux2-vae.safetensors",
+            "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3", false),
+        ["qwen_image_2.1_turbo_int8_convrot.safetensors"] = new(EngineAssetKind.DiffusionModel, 7256787829L,
+            "Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors",
+            "8144a0182964aa8403ad6dbc011db837304167d235161b9aabaa8532e967314c", false),
+        ["qwen3vl_8b_int8_convrot.safetensors"] = new(EngineAssetKind.TextEncoder, 9350798360L,
+            "Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+            "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f", false),
+        ["texture_fix_vae_for_qwen_image_2.1_bf16.safetensors"] = new(EngineAssetKind.Vae, 675509688L,
+            "madebyollin/texture-fix-vae-for-qwen-image-2.1/resolve/9a10df811f183323e4e94d255c18add1924ce340/texture_fix_vae_for_qwen_image_2.1_bf16.safetensors",
+            "36f56608b02077a50a08ea3dbcdb88351298ceba49948f41f9f87186378e6908", false),
+        ["z_image_bf16.safetensors"] = new(EngineAssetKind.DiffusionModel, 12309866400L,
+            "Comfy-Org/Z-Image/resolve/94d47a468ec820d29a5dc09d4642539d76d49542/split_files/diffusion_models/z_image_bf16.safetensors",
+            "996a67d3ff666946b1c25cbc16d1b1918b6cc0ac166309e23fe3b3d830263dee", false),
+        ["qwen_3_4b.safetensors"] = new(EngineAssetKind.TextEncoder, 8044982048L,
+            "Comfy-Org/Z-Image/resolve/94d47a468ec820d29a5dc09d4642539d76d49542/split_files/text_encoders/qwen_3_4b.safetensors",
+            "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a", false),
+        ["ae.safetensors"] = new(EngineAssetKind.Vae, 335304388L,
+            "Comfy-Org/Z-Image/resolve/94d47a468ec820d29a5dc09d4642539d76d49542/split_files/vae/ae.safetensors",
+            "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38", false),
+        ["z_image_turbo_bf16.safetensors"] = new(EngineAssetKind.DiffusionModel, 12309866400L,
+            "Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+            "2407613050b809ffdff18a4ac99af83ea6b95443ecebdf80e064a79c825574a6", false),
+        ["krea2_turbo_int8_convrot.safetensors"] = new(EngineAssetKind.DiffusionModel, 13492686496L,
+            "Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/diffusion_models/krea2_turbo_int8_convrot.safetensors",
+            "8e4eeda70dd5037ab1ba2bef6b417f9f901e26093117cf397f741fc1fdaaf3f1", false),
+        ["qwen3vl_4b_fp8_scaled.safetensors"] = new(EngineAssetKind.TextEncoder, 5242467968L,
+            "Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+            "54bd5144df0bbc25dd6ccadfcb826b521445a1b06ae5a42570bdd2974ca87094", false),
+        ["qwen_image_vae.safetensors"] = new(EngineAssetKind.Vae, 253806246L,
+            "Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/vae/qwen_image_vae.safetensors",
+            "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f", false),
+        ["ideogram_4.6_int8_convrot.safetensors"] = new(EngineAssetKind.DiffusionModel, 9588217306L,
+            "ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+            "065b12b2ccd96cf7a79a89d8bb8bd932e7fd756b24ed249c980d1a712042d5af", true),
+        ["seedvr2_7b_int8_convrot.safetensors"] = new(EngineAssetKind.DiffusionModel, 8334897976L,
+            "Comfy-Org/SeedVR2/resolve/a31b4bb015e3c4c5e0f518cfbe071c808e3929ce/diffusion_models/seedvr2_7b_int8_convrot.safetensors",
+            "5aa0d25fc9d35e449b659d0c9a5dcb22e2a4fa04032101b95a39da42b32c1be6", false),
+        ["seedvr2_ema_vae_fp16.safetensors"] = new(EngineAssetKind.Vae, 501324814L,
+            "Comfy-Org/SeedVR2/resolve/a31b4bb015e3c4c5e0f518cfbe071c808e3929ce/vae/seedvr2_ema_vae_fp16.safetensors",
+            "20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1", false),
+        ["4x-UltraSharpV2.safetensors"] = new(EngineAssetKind.Upscaler, 139792588L,
+            "Kim2091/UltraSharpV2/resolve/2d1db39ff692c111da92112d49f833e4ad7035ae/4x-UltraSharpV2.safetensors",
+            "2b5db674aa8f3864a696dccd1d07d7cc0500fbf220f35044cd30eee9a7f971a7", false),
+        ["birefnet_v2_cod_bf16.safetensors"] = new(EngineAssetKind.BackgroundRemoval, 624812706L,
+            "Comfy-Org/BiRefNet-v2/resolve/cdde562a53680d340ea4ce19dd645c9b4d5079ea/background_removal/birefnet_v2_cod_bf16.safetensors",
+            "ed154cac39f6b67e54da65934902d79d15c414bdd056cb57e03cae8bbc256842", false),
+        ["birefnet_v2_dis5k_bf16.safetensors"] = new(EngineAssetKind.BackgroundRemoval, 624812706L,
+            "Comfy-Org/BiRefNet-v2/resolve/cdde562a53680d340ea4ce19dd645c9b4d5079ea/background_removal/birefnet_v2_dis5k_bf16.safetensors",
+            "173c6334faa6e6622a08fbc7ecc69187ccf797323006be9cd51aae31d85a18e1", false),
+        ["birefnet_v2_hrsod_bf16.safetensors"] = new(EngineAssetKind.BackgroundRemoval, 624812706L,
+            "Comfy-Org/BiRefNet-v2/resolve/cdde562a53680d340ea4ce19dd645c9b4d5079ea/background_removal/birefnet_v2_hrsod_bf16.safetensors",
+            "4381665909516655f8c9c12b0182e044f0f24824a6a2ef0ec70ce34c8c6e0ee0", false),
+        ["birefnet_v2_lite_dis5k_bf16.safetensors"] = new(EngineAssetKind.BackgroundRemoval, 70840762L,
+            "Comfy-Org/BiRefNet-v2/resolve/cdde562a53680d340ea4ce19dd645c9b4d5079ea/background_removal/birefnet_v2_lite_dis5k_bf16.safetensors",
+            "a48ac78f2032585406560961102e9a217d424c80649ebc737a42d5c09dbc212a", false),
+        ["4x_NMKD-Siax_200k.pth"] = new(EngineAssetKind.Upscaler, 66957746L,
+            "gemasai/4x_NMKD-Siax_200k/resolve/6a21e0d6db5fe699873c9d1a6ae05c7dfe038171/4x_NMKD-Siax_200k.pth",
+            "560424d9f68625713fc47e9e7289a98aabe1d744e1cd6a9ae5a35e9957fd127e", false),
+    };
+
+    internal static string PortableFile(string name) => name switch
+    {
+        "flux-2-klein-9b_int8_convrot.safetensors" => "flux-2-klein-9b-fp8.safetensors",
+        "flux3_image_klein_sd_int8_convrot.safetensors" => "flux3-image-klein-int8-convrot.safetensors",
+        "birefnet.safetensors" => "birefnet_v2_dis5k_bf16.safetensors",
+        _ => name
+    };
 
     internal static ComfyModelDownload? KnownDownload(WorkflowModelSlot slot, string file)
     {
-        const string krea = "Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/";
-        const string ideogram = "ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/";
-        if (slot.EngineId is "ideogram-4.6-dev" or "krea-2-turbo")
-        {
-            var (repo, sha) = (slot.EngineId, slot.Kind, file) switch
-            {
-                ("ideogram-4.6-dev", EngineAssetKind.DiffusionModel, "ideogram_4.6_int8_convrot.safetensors") =>
-                    (ideogram, "065b12b2ccd96cf7a79a89d8bb8bd932e7fd756b24ed249c980d1a712042d5af"),
-                ("ideogram-4.6-dev", EngineAssetKind.TextEncoder, "qwen3vl_8b_int8_convrot.safetensors") =>
-                    ("Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/", "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f"),
-                ("ideogram-4.6-dev", EngineAssetKind.Vae, "flux2-vae.safetensors") =>
-                    ("Comfy-Org/Flux-2-Klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/", "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"),
-                ("krea-2-turbo", EngineAssetKind.DiffusionModel, "krea2_turbo_int8_convrot.safetensors") =>
-                    (krea, "8e4eeda70dd5037ab1ba2bef6b417f9f901e26093117cf397f741fc1fdaaf3f1"),
-                ("krea-2-turbo", EngineAssetKind.TextEncoder, "qwen3vl_4b_fp8_scaled.safetensors") =>
-                    (krea, "54bd5144df0bbc25dd6ccadfcb826b521445a1b06ae5a42570bdd2974ca87094"),
-                ("krea-2-turbo", EngineAssetKind.Vae, "qwen_image_vae.safetensors") =>
-                    (krea, "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"),
-                _ => (null, null)
-            };
-            return repo == null ? null : new(file, Category(slot.Kind), slot.EngineId, "default", file,
-                new Uri("https://huggingface.co/" + repo + Category(slot.Kind) + "/" + file), sha);
-        }
-        if (slot.EngineId != "z-image-turbo") return null;
-        var (type, hash) = (slot.Kind, file) switch
-        {
-            (EngineAssetKind.DiffusionModel, "z_image_turbo_bf16.safetensors") =>
-                ("diffusion_model", "2407613050b809ffdff18a4ac99af83ea6b95443ecebdf80e064a79c825574a6"),
-            (EngineAssetKind.TextEncoder, "qwen_3_4b.safetensors") =>
-                ("text_encoders", "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a"),
-            (EngineAssetKind.Vae, "ae.safetensors") =>
-                ("vae", "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"),
-            _ => (null, null)
-        };
-        return type == null ? null : new(file, type, "Z-Image", "default", file,
-            new Uri(ZImageSource + Category(slot.Kind) + "/" + file), hash);
+        if (!Weights.TryGetValue(file, out var weight) || weight.Kind != slot.Kind) return null;
+        return new(file, Category(slot.Kind), slot.EngineId, "default", file,
+            new Uri("https://huggingface.co/" + weight.Path), weight.Sha);
     }
 
     internal static string Category(EngineAssetKind kind) => kind switch
@@ -128,7 +176,8 @@ internal static class ComfyModelInstallation
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, model.Source);
             if (!string.IsNullOrWhiteSpace(readToken) && model.Source.Scheme == "https" && model.Source.IsDefaultPort
-                && model.Source.IdnHost == "huggingface.co" && model.Source.AbsolutePath.StartsWith("/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/", StringComparison.Ordinal))
+                && model.Source.IdnHost == "huggingface.co" && Weights.TryGetValue(model.Filename, out var weight) && weight.Gated &&
+                model.Source == new Uri("https://huggingface.co/" + weight.Path))
                 request.Headers.Authorization = new("Bearer", readToken.Trim());
             using var response = await Downloads.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();

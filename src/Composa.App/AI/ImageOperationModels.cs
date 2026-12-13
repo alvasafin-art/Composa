@@ -42,14 +42,14 @@ internal static class ImageOperationModels
             name = direct.Task switch
             {
                 AiTaskKind.Upscale => local ? "Real-ESRGAN" : direct.UsesConfiguredUpscaler ? direct.Model : "Topaz Upscale",
-                AiTaskKind.ObjectSelection => local ? (string.IsNullOrWhiteSpace(direct.UtilityModel) ? "rembg" : direct.UtilityModel) : "BiRefNet",
+                AiTaskKind.ObjectSelection => local ? (string.IsNullOrWhiteSpace(direct.UtilityModel) ? "rembg" : direct.UtilityModel) : direct.UsesConfiguredCutout ? direct.Model : "BiRefNet",
                 _ => local || remote ? direct.Label : direct.Model
             };
         if (name.Length == 0) name = "Choose a model";
-        var connection = remote || local ? DirectImageGenerator.RouteLabel(direct.Route) : utility && !direct.UsesConfiguredUpscaler
+        var connection = remote || local ? DirectImageGenerator.RouteLabel(direct.Route) : utility && !direct.UsesConfiguredUpscaler && !direct.UsesConfiguredCutout
             ? (direct.Task == AiTaskKind.Upscale ? "Polza AI · API" : "fal API")
             : string.IsNullOrWhiteSpace(apiName) ? "API directly" : apiName;
-        return new(name, utility && !direct.UsesConfiguredUpscaler ? direct.Label : direct.Model, direct.PromptProfile(), direct, connection);
+        return new(name, utility && !direct.UsesConfiguredUpscaler && !direct.UsesConfiguredCutout ? direct.Label : direct.Model, direct.PromptProfile(), direct, connection);
     }
 
     internal static ImageModelChoice LocalSelection(Settings settings)
@@ -70,6 +70,9 @@ internal static class ImageOperationModels
     internal static IReadOnlySet<string>? GenerationOnly(Settings settings) =>
         ApiScope(settings) is { } scope ? settings.ImageApiGenerationOnly.GetValueOrDefault(scope) : null;
 
+    internal static IReadOnlySet<string>? ApiCutouts(Settings settings) =>
+        ApiScope(settings) is { } scope ? settings.ImageApiCutouts.GetValueOrDefault(scope) : null;
+
     internal static IReadOnlySet<string>? ApiUpscalers(Settings settings) =>
         ApiScope(settings) is { } scope ? settings.ImageApiUpscalers.GetValueOrDefault(scope) : null;
 
@@ -84,7 +87,7 @@ internal static class ImageOperationModels
 
     internal static IEnumerable<ImageModelChoice> DirectChoices(DirectImageGenerator draft,
         IEnumerable<(string Id, string Label)> apiModels, string? apiName, bool apiEnabled, IReadOnlySet<string>? generationOnly = null,
-        IReadOnlySet<string>? upscalers = null, bool localConfigured = false, bool remoteReady = false)
+        IReadOnlySet<string>? upscalers = null, bool localConfigured = false, bool remoteReady = false, IReadOnlySet<string>? cutouts = null)
     {
         var local = draft with { Route = ImageGenerationRoute.LocalCodex };
         if (localConfigured && local.Availability(draft.Task) == null) yield return DirectChoice(local);
@@ -107,6 +110,9 @@ internal static class ImageOperationModels
         {
             var legacy = api with { ApiModel = "" };
             if (legacy.Availability(draft.Task) == null) yield return DirectChoice(legacy);
+            if (apiEnabled && draft.Task == AiTaskKind.ObjectSelection)
+                foreach (var (id, label) in availableApiModels.Where(item => cutouts?.Contains(item.Id) == true))
+                    yield return DirectChoice(api with { ApiModel = id }, label, apiName);
             if (apiEnabled && draft.Task == AiTaskKind.Upscale)
                 foreach (var (id, label) in availableApiModels)
                 {
@@ -120,7 +126,7 @@ internal static class ImageOperationModels
         foreach (var (id, label) in availableApiModels)
         {
             var candidate = api with { ApiModel = id };
-            if (candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
+            if (cutouts?.Contains(id) == true || candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
                 draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
                 continue;
             yield return DirectChoice(candidate, label, apiName);
@@ -200,7 +206,7 @@ internal static class ImageOperationModels
         bool Compatible(EngineProfile engine, bool useAssigned, IReadOnlyDictionary<string, string> selectedFiles,
             ComfyServerCapabilities capabilities)
         {
-            if (engine.PaidApi && !useAssigned)
+            if (engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel) && !useAssigned)
                 return engine.ApiModel is { } apiModel && PartnerPricing.SupportsModel(capabilities, apiModel);
             try
             {

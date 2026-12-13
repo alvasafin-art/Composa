@@ -30,6 +30,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         ImageGenerationRoute.RemoteCodex => "image_generation",
         _ => ApiModel.Trim()
     };
+    internal bool UsesConfiguredCutout => Task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
     internal bool UsesConfiguredUpscaler => Task == AiTaskKind.Upscale && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
     internal bool IsGemini => Route == ImageGenerationRoute.DirectApi && NativeGeminiConnection &&
         GeminiImageProfile.Matches(ApiAddress, Model);
@@ -62,7 +63,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal string Label => Task switch
     {
         AiTaskKind.Upscale => Route == ImageGenerationRoute.LocalCodex ? "Real-ESRGAN · CLI" : UsesConfiguredUpscaler ? Model : "Polza AI · Topaz Upscale",
-        AiTaskKind.ObjectSelection => Route == ImageGenerationRoute.LocalCodex ? "rembg · CLI" : "BiRefNet · fal API",
+        AiTaskKind.ObjectSelection => Route == ImageGenerationRoute.LocalCodex ? "rembg · CLI" : UsesConfiguredCutout ? Model : "BiRefNet · fal API",
         _ when Route == ImageGenerationRoute.LocalCodex => string.IsNullOrWhiteSpace(CodexDisplayName) ? CodexImageName : CodexDisplayName,
         _ when Route == ImageGenerationRoute.RemoteCodex => CodexImageName,
         _ => Model.Length > 0 ? $"{Model} · API" : "Direct image API"
@@ -147,7 +148,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
             try { _ = ComfyServerAddress.Parse(ComfyServer); return null; }
             catch (FormatException error) { return error.Message; }
         }
-        if (task == AiTaskKind.Upscale && !UsesConfiguredUpscaler || task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
+        if (task == AiTaskKind.Upscale && !UsesConfiguredUpscaler || !UsesConfiguredCutout && task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
             return DirectImageUtilities.Availability(this);
         var maxReferences = ReferenceLimit(task);
         if (references > maxReferences) return $"Choose at most {maxReferences} reference images.";

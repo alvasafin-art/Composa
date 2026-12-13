@@ -61,6 +61,7 @@ public sealed class SceneCameraUiTests
         var window = new MainWindow(null, _ => server) { Width = 1280, Height = 820 };
         var owner = EditorSession.NewCanvas(160, 120, SKColors.White);
         window.Settings.AiTaskEngineIds[AiTaskKind.ImageEdit.ToString()] = "chatgpt-image-2.5";
+        await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
         window.PanoramaRenderer = (_, _, _, _) =>
         {
             var frame = Pixels.NewColor(192, 144);
@@ -110,7 +111,17 @@ public sealed class SceneCameraUiTests
             var nodeTypes = PanoramaAnyAngle.Workflow("a.png", "b.png", 192, 144)
                 .Select(node => (string)node.Value!["class_type"]!).ToHashSet();
             return Task.FromResult((new ComfyServerInfo("1.0", "test", "test", []),
-                new ComfyServerCapabilities { NodeTypes = nodeTypes }));
+                new ComfyServerCapabilities
+                {
+                    NodeTypes = nodeTypes,
+                    ModelChoices = new()
+                    {
+                        ["UNETLoader.unet_name"] = ["qwen_image_2.1_int8_convrot.safetensors"],
+                        ["CLIPLoader.clip_name"] = ["qwen3vl_8b_int8_convrot.safetensors"],
+                        ["VAELoader.vae_name"] = ["qwen_image_2.1_vae_bf16.safetensors"],
+                        ["LoraLoaderModelOnly.lora_name"] = [PanoramaAnyAngle.LoraFile]
+                    }
+                }));
         }
 
         public Task<string> UploadPngAsync(string semantic, SKBitmap bitmap, CancellationToken cancellationToken = default)
@@ -148,6 +159,7 @@ public sealed class SceneCameraUiTests
         var owner = EditorSession.NewCanvas(160, 120, SKColors.White);
         window.Settings.ComfyServerUrl = server.Address.ToString();
         window.Settings.AiTaskEngineIds[AiTaskKind.ImageEdit.ToString()] = "chatgpt-image-2.5";
+        await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
         window.Settings.SceneCameraRepairModelKey = "chatgpt-image-2.5:False";
         window.PanoramaRenderer = (_, _, _, _) =>
         {

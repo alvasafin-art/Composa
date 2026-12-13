@@ -113,8 +113,10 @@ public static partial class AiDialogs
             {
                 var executable = LocalCodex.FindExecutable(Path.Text);
                 var found = executable != null;
-                status.Text = Locale.T(found
-                    ? "Codex CLI found." : "Codex CLI was not found. Install Codex or select its executable.");
+                status.Text = found ? (Locale.Language == "ru" ? "Исполняемый файл · " : "Executable · ") + executable :
+                    Locale.T("Codex CLI was not found. Install Codex or select its executable.");
+                status.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+                Locale.Tip(status, executable ?? "");
                 detectedPath.Text = executable ?? Path.Text;
                 executableLabel.Text = Locale.T(found && string.IsNullOrWhiteSpace(Path.Text)
                     ? "Executable · detected automatically" : "Executable");
@@ -128,7 +130,7 @@ public static partial class AiDialogs
                 if (LocalCodex.FindExecutable() is { } executable)
                 {
                     Path.Text = executable;
-                    status.Text = Locale.T("Codex CLI found.");
+                    CheckPath();
                 }
                 else status.Text = Locale.T("Codex CLI was not found. Install Codex or select its executable.");
             });
@@ -382,14 +384,14 @@ public static partial class AiDialogs
                 catch (FormatException) { }
             }
             return ImageOperationModels.DirectChoices(direct, catalog.Models, displayName.Text?.Trim(), enabled, catalog.GenerationOnly,
-                catalog.Upscalers, localConfigured, remoteReady);
+                catalog.Upscalers, localConfigured, remoteReady, catalog.Cutouts);
         }
 
         internal void SetDefault(AiTaskKind task, ImageModelChoice choice)
         {
             if (choice.Direct is { Route: ImageGenerationRoute.DirectApi } direct)
             {
-                if (direct.Model.Length > 0 && task != AiTaskKind.ObjectSelection) modelOverrides[task] = direct.Model;
+                if (direct.Model.Length > 0) modelOverrides[task] = direct.Model;
                 else modelOverrides.Remove(task);
             }
             routes[task] = choice.Route;
@@ -436,7 +438,7 @@ public static partial class AiDialogs
             }, endpoint => !string.IsNullOrWhiteSpace(key.Text) ? key.Text.Trim()
                 : forgetKey ? Environment.GetEnvironmentVariable("COMPOSA_IMAGE_API_KEY") : DirectImageGenerator.ReadKey(endpoint),
                 lifetime, images: true, compactSetup: firstRun, savedGenerationOnly: settings.ImageApiGenerationOnly,
-                savedUpscalers: settings.ImageApiUpscalers, savedRates: settings.ImageApiRates);
+                savedCutouts: settings.ImageApiCutouts, savedUpscalers: settings.ImageApiUpscalers, savedRates: settings.ImageApiRates);
             void ForgetKey()
             {
                 forgetKey = true;
@@ -655,6 +657,7 @@ public static partial class AiDialogs
 
             async Task<string> DiscoverImageModels(CancellationToken token)
             {
+                await LocalCodex.CheckInstallationAsync(path.Text, token);
                 var models = await LocalCodex.DiscoverModelsAsync(path.Text ?? "", token, forImageGeneration: true);
                 token.ThrowIfCancellationRequested();
                 PresentModels(models);
@@ -781,7 +784,7 @@ public static partial class AiDialogs
             field = url;
             var draft = Draft();
             var hasImageApi = routes.Any(item => item.Value == ImageGenerationRoute.DirectApi &&
-                (!ImageOperationModels.IsUtility(item.Key) || item.Key == AiTaskKind.Upscale && modelOverrides.ContainsKey(item.Key)));
+                (!ImageOperationModels.IsUtility(item.Key) || modelOverrides.ContainsKey(item.Key)));
             if (hasImageApi && draft.ApiAddress.Length > 0 || forgetKey || !string.IsNullOrWhiteSpace(key.Text))
             {
                 var endpoint = draft.Api.CredentialEndpoint;
@@ -815,6 +818,7 @@ public static partial class AiDialogs
             settings.ImageApiCatalogs = catalog.Save();
             settings.ImageApiGenerationOnly = catalog.SaveImageCapabilities();
             settings.ImageApiUpscalers = catalog.SaveUpscalers();
+            settings.ImageApiCutouts = catalog.SaveCutouts();
             settings.ImageApiRates = catalog.SaveRates();
         }
     }

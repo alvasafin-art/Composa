@@ -49,9 +49,11 @@ internal sealed partial class AiSetupWizard
     private string? activeConnection;
 #endif
     private string address = "http://127.0.0.1:8188", folder = @"D:\Composa\AI\ComfyUI";
-    private readonly string detectedGpu = Composa.Rendering.GpuAcceleration.OpenCl.Device ?? "";
+    private static readonly Composa.Vision.WindowsGpuAdapters.Adapter? adapter = Composa.Vision.WindowsGpuAdapters.Available
+        .Where(gpu => VendorOf(gpu.Name) >= 0).OrderByDescending(gpu => gpu.DedicatedMemory).FirstOrDefault();
+    private static string detectedGpu => adapter?.Name ?? Composa.Rendering.GpuAcceleration.OpenCl.Device ?? "";
     private static readonly string[] Vendors = ["NVIDIA", "AMD", "Intel", "CPU"];
-    private static int VendorOf(string name)
+    internal static int VendorOf(string name)
     {
         if (name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) || name.Contains("GeForce", StringComparison.OrdinalIgnoreCase)) return 0;
         if (name.Contains("AMD", StringComparison.OrdinalIgnoreCase) || name.Contains("Radeon", StringComparison.OrdinalIgnoreCase)) return 1;
@@ -60,8 +62,10 @@ internal sealed partial class AiSetupWizard
     }
     private int? selectedDevice;
     private int Device => selectedDevice ?? (VendorOf(detectedGpu) is var index && index >= 0 && (demo || Package(index) != null) ? index : 3);
-    private static ManagedComfy.Package? Package(int index) => ManagedComfy.Packages.FirstOrDefault(p => index switch
+    internal static int RecommendedDevice => VendorOf(detectedGpu) is var vendor && vendor >= 0 && Package(vendor) != null ? vendor : 3;
+    internal static ManagedComfy.Package? Package(int index) => ManagedComfy.Packages.FirstOrDefault(p => index switch
     {
+        0 when System.Text.RegularExpressions.Regex.IsMatch(detectedGpu, @"(?i)GTX\s*(?:[789]\d{2}|10\d{2})\b") => p.File == "nvidia_cu126",
         0 or 3 => p.File is "nvidia" or "nvidia_arm64",
         1 => p.File == "amd",
         2 => p.File == "intel",
@@ -69,14 +73,17 @@ internal sealed partial class AiSetupWizard
     });
     private string DeviceName => Device == VendorOf(detectedGpu) ? detectedGpu : Device == 3 ? T("Процессор", "CPU") : Vendors[Device];
 
-    private Control DevicePicker()
+    private Control DevicePicker() => DevicePicker(Device, i => selectedDevice = i, demo, VendorLogo);
+
+    internal static Control DevicePicker(int initial, Action<int> changed, bool preview, Func<string, Image> logo)
     {
+        string DeviceName(int i) => i == VendorOf(detectedGpu) ? detectedGpu : Vendors[i];
         var buttons = new Grid { ColumnDefinitions = new ColumnDefinitions("1.32*,*,*,.84*"), ColumnSpacing = 7 };
-        var name = Note(DeviceName, size: 12);
+        var name = Note(DeviceName(initial), size: 12);
         void Select(int index)
         {
-            selectedDevice = index;
-            name.Text = !demo && Package(index) is { } build ? DeviceName + " · " + Size(build.Size) : DeviceName;
+            changed(index);
+            name.Text = !preview && Package(index) is { } build ? DeviceName(index) + " · " + Size(build.Size) : DeviceName(index);
             foreach (Button child in buttons.Children)
             {
                 var on = Grid.GetColumn(child) == index;
@@ -97,13 +104,13 @@ internal sealed partial class AiSetupWizard
             button.MinWidth = 0;
             button.CornerRadius = new CornerRadius(11);
             button.Height = 54;
-            button.IsEnabled = demo || Package(index) != null;
+            button.IsEnabled = preview || Package(index) != null;
             Grid.SetColumn(button, index);
             ToolTip.SetTip(button, vendor);
-            if (vendor != "CPU") button.Content = VendorLogo(vendor);
+            if (vendor != "CPU") button.Content = logo(vendor);
             buttons.Children.Add(button);
         }
-        Select(Device);
+        Select(initial);
         return Ui.Column(7, buttons, name);
     }
     private bool paid, reviewing;
@@ -216,7 +223,8 @@ internal sealed partial class AiSetupWizard
 #endif
             assignments.Clear();
         }
-        if (route == "skip") tools.Clear();
+        if (route == "skip") { tools.Clear(); removals.Clear(); }
+        else if (source == "skip" && !demo) LoadInventory(presentFiles);
         if (demo && route == "comfy" && source != route && chosen.Count == 0) chosen.Add("ideogram-4.6-dev");
         source = route;
         reviewing = false;
@@ -311,6 +319,14 @@ internal sealed partial class AiSetupWizard
             content.Children.Add(SetupColumns(
                 Route("cli", T("Через Codex", "Codex"), T("По подписке с доступом к Codex. Меньше операций, возможны задержки.", "Use your Codex subscription. Fewer operations and longer waits.")),
                 Route("none", T("Только встроенные инструменты", "Built-in tools only"), T("Апскейл, свет, глубина и смарт-мокапы на ПК без внешних сервисов.", "Upscale, lighting, depth and mockups without external services."))));
+            if (!demo && live.ConnectionState == ComfyConnectionState.Connected && live.ConnectedServerUrl == address && comfy != "cloud")
+                content.Children.Add(Columns("*,Auto", Note(T("Найден ComfyUI · ", "ComfyUI found · ") + address, Palette.SettingsSuccessText),
+                    ActionButton("Quick", T("Подключить ComfyUI", "Connect ComfyUI"), () =>
+                    {
+                        comfy = "address";
+                        Start("comfy");
+                        PendingStep = Advance();
+                    }, true)));
             if (!demo)
                 left.Child = ActionButton("Back", T("Назад", "Back"), () => { back?.Invoke(); wizard.Close(false); });
 #if DEBUG

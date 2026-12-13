@@ -69,7 +69,8 @@ internal sealed partial class AiSetupWizard
     // NVIDIA artwork from ComfyUI_frontend/public/assets/images/nvidia-logo.svg.
     // AMD and Intel marks from Simple Icons 13.21.0. Use the complete SVG viewBox
     // and parse the relative paths with Skia to preserve curves across subpaths.
-    private Image VendorLogo(string vendor)
+    private Image VendorLogo(string vendor) => VendorLogo(vendor, illustrations);
+    internal static Image VendorLogo(string vendor, Dictionary<string, Bitmap> illustrations)
     {
         var fg = Palette.Foreground.Color;
         var ink = fg.R > 128 ? SKColors.White : new SKColor(fg.R, fg.G, fg.B);

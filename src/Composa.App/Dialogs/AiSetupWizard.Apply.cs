@@ -27,8 +27,8 @@ internal sealed partial class AiSetupWizard
             if (!Available(task).Any(c => c.SelectionKey == selected.SelectionKey)) selectedTools.Remove(task);
     }
 
-    private bool HasTools => new[] { AiTaskKind.Upscale, AiTaskKind.ObjectSelection }
-        .Any(task => Available(task).Any(c => !c.Engine.PaidApi));
+    private bool HasTools => comfy == "install" || new[] { AiTaskKind.Upscale, AiTaskKind.ObjectSelection }
+        .Any(task => Available(task).Any());
     internal static bool CanInstall => ManagedComfy.Packages.Length > 0 && !Directory.Exists(ManagedComfy.Folder);
     private string readToken = "";
     private string? checkedServer;
@@ -41,6 +41,7 @@ internal sealed partial class AiSetupWizard
         folder = ManagedComfy.Folder;
         if (checkedServer == "install") return;
         checkedServer = "install";
+        extra.Clear();
         choices.Clear();
         chosen.Clear();
         selectedTools.Clear();
@@ -48,22 +49,42 @@ internal sealed partial class AiSetupWizard
         paid = false;
         foreach (var task in AiGenerationControls.VisibleOperations.Where(AiGenerationControls.IsOperationEnabled))
             choices[task] = service.Engines.ImageModels(task, null, new Dictionary<string, string>())
-                .Where(c => c.Engine.PaidApi || c.Engine.Id is IdeogramWorkflow.EngineId or "z-image-turbo" or "krea-2-turbo").ToArray();
+                .Where(c => c.Engine.PaidApi || Order.Contains(c.Engine.Id)).ToArray();
         if (Generators.Any(p => p.Id == IdeogramWorkflow.EngineId)) chosen.Add(IdeogramWorkflow.EngineId);
     }
+
+    private IEnumerable<(WorkflowModelSlot Slot, string File)> Plan(EngineProfile engine, string? variant = null)
+    {
+        foreach (var slot in service.Engines.ModelSlots(engine))
+            yield return (slot, variant != null && slot.Kind is EngineAssetKind.BackgroundRemoval or EngineAssetKind.Upscaler
+                ? variant : ComfyModelInstallation.PortableFile(slot.Default));
+    }
+
+    private EngineProfile ToolEngine(Tool tool) => service.Engines.Find(tool.Background ? "composa-selection" :
+        tool.Key == "SeedVR2" ? "seedvr2-native" : "composa-upscale")!;
+
+    internal IEnumerable<(WorkflowModelSlot Slot, string File)> PortablePlan =>
+        SelectedProfiles.Where(p => !p.PaidApi).SelectMany(p => Plan(p))
+            .Concat(Additional.SelectMany(tool => Plan(ToolEngine(tool), tool.File)));
+
+    private static long DownloadBytes(IEnumerable<(WorkflowModelSlot Slot, string File)> plan) =>
+        plan.DistinctBy(p => p.File).Sum(item => ComfyModelInstallation.Weights[item.File].Bytes);
+
+    private long RequiredBytes => MissingBytes(Selection.Concat(tools)) +
+        (source == "comfy" && comfy == "install" ? (Package(Device)?.Size ?? 0) * 4 + DownloadBytes(PortablePlan) : 0);
+
+    private static long FreeBytes => new DriveInfo(Path.GetPathRoot(AiStorage.Root)!).AvailableFreeSpace;
 
     private async Task InstallServer(IProgress<TransferProgress> observer, CancellationToken cancel)
     {
         var package = Package(Device) ?? throw new PlatformNotSupportedException();
-        var slots = SelectedProfiles.Where(p => !p.PaidApi).SelectMany(service.Engines.ModelSlots)
-            .DistinctBy(s => (s.Kind, s.Default)).ToArray();
         await ManagedComfy.InstallAsync(package, observer, cancel);
         var installation = ManagedComfy.Installation ?? throw new IOException("ComfyUI was not installed.");
-        foreach (var slot in slots)
+        foreach (var (slot, file) in PortablePlan.DistinctBy(item => item.File))
         {
-            var model = ComfyModelInstallation.KnownDownload(slot, slot.Default)
-                ?? throw new IOException("No verified download for " + slot.Default);
-            observer.Report(new("Downloading the ComfyUI model… · " + slot.Default));
+            var model = ComfyModelInstallation.KnownDownload(slot, file)
+                ?? throw new IOException("No verified download for " + file);
+            observer.Report(new("Downloading the ComfyUI model… · " + file));
             await ComfyModelInstallation.InstallLocalAsync(installation, slot, model, observer, cancel, readToken);
         }
         cancel.ThrowIfCancellationRequested();
@@ -100,7 +121,7 @@ internal sealed partial class AiSetupWizard
             var upscalers = ImageOperationModels.ApiUpscalers(settings);
             foreach (var (id, name) in ImageOperationModels.ApiCatalog(settings))
                 entries.Add(new Entry(id, string.IsNullOrWhiteSpace(name) ? id : name,
-                    upscalers?.Contains(id) == true ? 2 : generation?.Contains(id) == true ? 1 : 0));
+                    ImageOperationModels.ApiCutouts(settings)?.Contains(id) == true ? 3 : upscalers?.Contains(id) == true ? 2 : generation?.Contains(id) == true ? 1 : 0));
             if (entries.Count == 0 && !string.IsNullOrWhiteSpace(settings.ImageGenerationApiModel))
                 entries.Add(new Entry(settings.ImageGenerationApiModel, settings.ImageGenerationApiModel, 0));
             if (settings.EffectiveEnhancerProvider() == "direct")
@@ -108,10 +129,10 @@ internal sealed partial class AiSetupWizard
                 textAddress = settings.EnhancerApiUrl;
                 textModel = settings.EnhancerApiModel;
                 useImageService = TextEndpoint == textAddress;
-                enhancePrompts = !string.IsNullOrWhiteSpace(textModel);
+                enhancePrompts = settings.PromptEnhancementEnabled && !string.IsNullOrWhiteSpace(textModel);
             }
         }
-        if (address == ComfyServerAddress.Cloud) comfy = "cloud";
+        if (address == ComfyServerAddress.Cloud) { comfy = "cloud"; previousAddress = settings.RegularComfyUrl; }
         service = live.SettingsPreview(() => address);
     }
 
@@ -131,6 +152,8 @@ internal sealed partial class AiSetupWizard
             {
                 if (comfy == "cloud")
                 {
+                    if (string.IsNullOrWhiteSpace(cloudKey) && Settings.Persist)
+                        cloudKey = UserApiKeys.Read(UserApiKeys.Target("Comfy", ComfyServerAddress.Parse(ComfyServerAddress.Cloud).HttpBase)) ?? "";
                     if (string.IsNullOrWhiteSpace(cloudKey)) throw new FormatException(T("Введите ключ Comfy Cloud.", "Enter a Comfy Cloud key."));
                     previousAddress ??= address;
                     address = ComfyServerAddress.Cloud;
@@ -148,23 +171,36 @@ internal sealed partial class AiSetupWizard
                     if (comfy != "cloud") cloudKey = "";
                     paid = comfy == "cloud";
                 }
+                if (comfy != "cloud" && Settings.Persist && string.IsNullOrEmpty(cloudKey))
+                    cloudKey = UserApiKeys.Read(UserApiKeys.Target("Comfy", ComfyServerAddress.Parse(address).HttpBase)) ?? "";
                 ReadServerModels();
                 chosen.IntersectWith(Available(AiTaskKind.GenerateImage).Select(c => c.Engine.Id));
-                if (comfy != "cloud" && address != checkedServer && Generators.FirstOrDefault(p => !p.PaidApi) is { } first)
-                    chosen.Add(first.Id);
+                if (address != checkedServer)
+                {
+                    foreach (var model in Available(AiTaskKind.GenerateImage).Where(c => !c.Engine.PaidApi &&
+                        !destination.HiddenImageModels.Contains(ImageOperationModels.VisibilityKey(address, c.SelectionKey))))
+                        chosen.Add(model.Engine.Id);
+                    paid = !Generators.Any(p => !p.PaidApi);
+                }
                 checkedServer = address;
                 reviewing = false;
             }
-            if (step == "models" && comfy == "install" && chosen.Contains(IdeogramWorkflow.EngineId) && string.IsNullOrWhiteSpace(readToken))
+            if (step == "models" && comfy == "install" && PortablePlan.Any(item => ComfyModelInstallation.Weights[item.File].Gated) && string.IsNullOrWhiteSpace(readToken))
                 throw new FormatException(T("Введите токен чтения Hugging Face или выберите другую модель.", "Enter a Hugging Face read token or select a different model."));
+            if (step == "tools" && (selectedTools.Values.Any(c => c.Engine.PaidApi) || SelectedProfiles.Any(p => p.PaidApi)) && string.IsNullOrWhiteSpace(cloudKey))
+                throw new FormatException(T("Укажите ключ Comfy.org для платных моделей.", "Enter a Comfy.org key for paid models."));
             if (step == "models" && SelectedProfiles.Any(p => p.PaidApi) && string.IsNullOrWhiteSpace(cloudKey))
             {
                 paid = true;
                 Render();
                 throw new FormatException(T("Укажите ключ Comfy.org для платных моделей.", "Enter a Comfy.org key for paid models."));
             }
-            if (step == "cli" && LocalCodex.FindExecutable(draft.ImageGenerationCodexPath) == null)
-                throw new FormatException(T("Укажите исполняемый файл Codex CLI.", "Select the Codex CLI executable."));
+            if (step == "cli")
+            {
+                host.IsEnabled = actions.IsEnabled = left.IsEnabled = false;
+                status.Text = T("Проверяем Codex CLI и вход…", "Checking Codex CLI and login…");
+                await LocalCodex.CheckInstallationAsync(draft.ImageGenerationCodexPath, cancel);
+            }
             if (step == "api") ValidateApi();
             var next = reviewing ? "review" : steps[steps.IndexOf(step) + 1];
             reviewing = false;
@@ -176,8 +212,9 @@ internal sealed partial class AiSetupWizard
     }
 
     private bool ReusingApi => endpoint.Trim() == destination.ImageGenerationApiUrl && !string.IsNullOrWhiteSpace(endpoint);
+    private ImageApiProvider? providerOverride;
     private DirectImageApi ImageApi() => DirectImageApi.Parse(endpoint.Trim(),
-        ReusingApi ? destination.ImageApiProvider : ImageApiProvider.Automatic);
+        providerOverride ?? (ReusingApi ? destination.ImageApiProvider : ImageApiProvider.Automatic));
 
     private Dictionary<string, string?> ValidateApi()
     {
@@ -203,14 +240,66 @@ internal sealed partial class AiSetupWizard
         return changes;
     }
 
-    private void Finish()
+    private HashSet<OnnxModel> presentFiles = [];
+    private readonly HashSet<string> existingTools = [], removals = [];
+    private long MissingBytes(IEnumerable<string> names) => BuiltInModels.Groups.Where(g => names.Contains(g.Name))
+        .SelectMany(g => g.MissingFiles(presentFiles)).DistinctBy(f => f.Sha256).Sum(f => f.Bytes);
+    private MoGeVersion DepthChoice => geometryChoice switch { 1 => MoGeVersion.MoGe3, 2 => MoGeVersion.MoGe3Int8Wide, _ => MoGeVersion.MoGe2 };
+    private SceneLightNormalModel LightChoice => lightChoice switch { 1 => SceneLightNormalModel.MarigoldW4A16,
+        2 => SceneLightNormalModel.MarigoldInt8, _ => SceneLightNormalModel.Metric3D };
+
+    internal async Task ReadInstallationAsync()
+    {
+        await BuiltInModels.Migration;
+        LoadInventory(await Task.Run(() => BuiltInModels.Files.Where(model => model.Verify()).ToHashSet()));
+    }
+
+    internal void LoadInventory(HashSet<OnnxModel> present)
+    {
+        presentFiles = present;
+        existingTools.Clear();
+        tools.Clear();
+        removals.Clear();
+        foreach (var group in BuiltInModels.Groups)
+            if (!IsBaseSelection(group.Name) && !group.MissingFiles(present).Any()) existingTools.Add(group.Name);
+        int Preferred(string[] variants, int preferred) => existingTools.Contains(variants[preferred]) ? preferred :
+            Math.Max(0, Array.FindIndex(variants, existingTools.Contains));
+        geometryChoice = Preferred(GeometryModels, destination.DepthModel switch { MoGeVersion.MoGe3 => 1, MoGeVersion.MoGe3Int8Wide => 2, _ => 0 });
+        lightChoice = Preferred(LightModels, destination.SceneLightModel switch { SceneLightNormalModel.MarigoldW4A16 => 1, SceneLightNormalModel.MarigoldInt8 => 2, _ => 0 });
+        tools.UnionWith(existingTools.Where(n => n == Light || n == Geometry || !LightModels.Contains(n) && !GeometryModels.Contains(n)));
+    }
+
+    internal IEnumerable<OnnxModel> RemovalPlan()
+    {
+        var retained = BuiltInModels.Groups.Where(g => !removals.Contains(g.Name) &&
+            (IsBaseSelection(g.Name) || tools.Contains(g.Name) || existingTools.Contains(g.Name)))
+            .SelectMany(g => g.Files.Append(g.Compatible)).OfType<OnnxModel>().Select(f => f.File).ToHashSet();
+        return BuiltInModels.Groups.Where(g => removals.Contains(g.Name) && !IsBaseSelection(g.Name))
+            .SelectMany(g => g.Files.Append(g.Compatible)).OfType<OnnxModel>().Distinct()
+            .Where(f => presentFiles.Contains(f) && !retained.Contains(f.File));
+    }
+
+    private async void Finish()
     {
         try
         {
             if (SettingsTransfer.IsBusy)
                 throw new InvalidOperationException(T("Дождитесь завершения загрузки.", "Wait for the current download to finish."));
+            if (RequiredBytes > 0 && RequiredBytes > FreeBytes)
+                throw new IOException(T("Недостаточно места. Требуется ", "Not enough disk space. Required ") + Size(RequiredBytes));
+            if (removals.Count > 0 && !await Prompts.Confirm(wizard, T("Удалить установленные модели?", "Remove installed models?"),
+                T("После установки будут удалены выбранные файлы. Общие компоненты сохранятся.", "Selected files will be removed after installation. Shared files will be kept.") +
+                "\n" + string.Join("\n", removals), Locale.T("Delete"))) return;
+            if (tools.Contains(Light) && lightChoice > 0 && !destination.AcceptedMarigoldTerms)
+            {
+                if (!await Prompts.Confirm(wizard, "Marigold model license",
+                    T("Для загрузки примите условия CreativeML Open RAIL++-M, включая раздел 5 и приложение A.",
+                        "Accept the CreativeML Open RAIL++-M license including Section 5 and Attachment A.") + "\n" + SceneLightModels.Release,
+                    T("Принять", "Accept"))) return;
+                destination.AcceptedMarigoldTerms = true;
+            }
             var changes = source == "api" ? ValidateApi() : new Dictionary<string, string?>();
-            if (source == "comfy" && (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi)))
+            if (source == "comfy" && (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi) || selectedTools.Values.Any(c => c.Engine.PaidApi)))
                 changes[UserApiKeys.Target("Comfy", ComfyServerAddress.Parse(address).HttpBase)] = cloudKey.Trim();
             if (Settings.Persist) UserApiKeys.Apply(changes);
             ApplyChoices();
@@ -222,10 +311,17 @@ internal sealed partial class AiSetupWizard
     private void ApplyChoices()
     {
         var s = destination;
+        s.ExternalModelsEnabled = source is not ("none" or "skip");
+        if (!s.ExternalModelsEnabled)
+        {
+            s.ImageOperationRoutes[AiTaskKind.ObjectSelection] = ImageGenerationRoute.BuiltIn;
+            s.PromptEnhancementEnabled = false;
+        }
         if (source == "api")
         {
+            s.PromptEnhancementEnabled = TextConfigured;
             var api = ImageApi();
-            if (!ReusingApi)
+            if (!ReusingApi || providerOverride.HasValue)
             {
                 s.ImageApiProvider = api.Provider;
                 s.ImageModelFamily = ImageModelFamily.Automatic;
@@ -235,6 +331,7 @@ internal sealed partial class AiSetupWizard
             var scope = api.CredentialEndpoint.AbsoluteUri;
             s.ImageApiCatalogs[scope] = entries.ToDictionary(e => e.Id, e => e.Name);
             s.ImageApiGenerationOnly[scope] = entries.Where(e => e.Role == 1).Select(e => e.Id).ToHashSet();
+            s.ImageApiCutouts[scope] = entries.Where(e => e.Role == 3).Select(e => e.Id).ToHashSet();
             s.ImageApiUpscalers[scope] = entries.Where(e => e.Role == 2).Select(e => e.Id).ToHashSet();
             if (TextConfigured)
             {
@@ -246,15 +343,20 @@ internal sealed partial class AiSetupWizard
             }
         }
         if (source == "cli") s.ImageGenerationCodexPath = draft.ImageGenerationCodexPath;
-        if (source == "comfy") s.ComfyServerUrl = address;
+        if (source == "comfy")
+        {
+            if (s.ComfyServerUrl != ComfyServerAddress.Cloud) s.RegularComfyUrl = s.ComfyServerUrl;
+            s.ComfyServerUrl = address;
+        }
         foreach (var task in DirectImageGenerator.Operations.Where(AiGenerationControls.IsOperationEnabled))
         {
-            if (task == AiTaskKind.ObjectSelection) continue;
+            if (task == AiTaskKind.ObjectSelection && source != "api") continue;
             if (source == "api")
             {
                 var native = entries.FirstOrDefault(e => e.Role == 0 && GeminiImageProfile.Matches(s.ImageGenerationApiUrl, e.Id));
                 var prior = s.ImageOperationApiModels.GetValueOrDefault(task);
-                var entry = GeminiImageProfile.IsLayered(task) ? native :
+                var entry = task == AiTaskKind.ObjectSelection ? entries.FirstOrDefault(e => e.Role == 3) :
+                    GeminiImageProfile.IsLayered(task) ? native :
                     task == AiTaskKind.Upscale ? entries.FirstOrDefault(e => e.Role == 2) ?? native :
                     entries.OrderByDescending(e => e.Id == prior).FirstOrDefault(e => e.Role == 0 || task == AiTaskKind.GenerateImage && e.Role == 1);
                 if (entry == null) continue;
@@ -276,6 +378,21 @@ internal sealed partial class AiSetupWizard
         {
             if (comfy == "install") s.ComfyLocalInstallations[address] = ".";
             var files = new Dictionary<string, string>(s.ComfyModelsFor(address));
+            if (comfy == "install")
+            {
+                foreach (var (slot, file) in PortablePlan) files[slot.Key] = file;
+                foreach (var tool in Additional.Reverse())
+                {
+                    var task = tool.Background ? AiTaskKind.ObjectSelection : AiTaskKind.Upscale;
+                    var engine = ToolEngine(tool);
+                    foreach (var (slot, file) in Plan(engine, tool.File)) files[slot.Key] = file;
+                    if (selectedTools.GetValueOrDefault(task)?.Engine.PaidApi != true)
+                        selectedTools[task] = service.Engines.ModelFor(engine, task, files);
+                }
+                foreach (var task in AiGenerationControls.VisibleOperations.Where(t => !ImageOperationModels.IsUtility(t)))
+                    if (SelectedProfiles.FirstOrDefault(p => Tasks(p).Contains(task)) is { PaidApi: false } pack)
+                        s.AiTaskModelKeys[task.ToString()] = service.Engines.ModelFor(pack, task, files).ModelKey;
+            }
             foreach (var (task, choice) in selectedTools)
             {
                 if (choice.FileSlot is { } slot) files[slot.Key] = choice.Identifier;
@@ -286,10 +403,10 @@ internal sealed partial class AiSetupWizard
             s.SetComfyModels(address, files);
             service.SelectedEngine = service.Engines.Find(s.AiEngineId);
             live.AcceptSettingsPreview(service, address);
-            if (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi)) live.SessionApiKey = cloudKey.Trim();
+            if (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi) || selectedTools.Values.Any(c => c.Engine.PaidApi)) live.SessionApiKey = cloudKey.Trim();
         }
-        if (tools.Contains(Geometry)) s.DepthModel = MoGeVersion.MoGe2;
-        if (tools.Contains(Light)) s.SceneLightModel = SceneLightNormalModel.Metric3D;
+        if (tools.Contains(Geometry)) s.DepthModel = DepthChoice;
+        if (tools.Contains(Light)) s.SceneLightModel = LightChoice;
     }
 
     internal IEnumerable<BuiltInModels.Group> SelectedGroups => Selection.Concat(tools).Distinct()
@@ -328,6 +445,28 @@ internal sealed partial class AiSetupWizard
                 File.Delete(BuiltInModels.RemovalMarker(file));
                 completed += file.Bytes;
             }
+            if (tools.Contains(Geometry) && MoGeDepth.RequiresGeometryRuntime(DepthChoice) && !PanoramaSetup.Runtime(destination, DepthChoice).IsAvailable)
+            {
+                var backend = PanoramaSetup.DepthBackend(destination, DepthChoice);
+                if (backend == GeometryBackend.Vulkan) backend = GeometryBackend.Cpu;
+                if (await LocalPython.ResolveAsync(destination, backend, cancel) == null)
+                    await LocalGeometryRuntime.InstallAsync(AiStorage.Root, backend, cancel, observer);
+            }
+            if (tools.Contains(Light) && lightChoice > 0)
+            {
+                var backend = PanoramaSetup.LightBackend(destination);
+                if (!MarigoldNormals.IsInstalled(AiStorage.Root, destination.UseSelectionGpu, backend, PanoramaSetup.LightPython(destination)) &&
+                    await LocalPython.ResolveAsync(destination, backend, cancel, marigold: true) == null)
+                    await MarigoldNormals.InstallAsync(AiStorage.Root, destination.UseSelectionGpu, cancel, backend, observer);
+            }
             if (install) await InstallServer(observer, cancel);
+            if (OnnxModels.UserDirectory != null && OnnxModels.Directory == OnnxModels.UserDirectory)
+                foreach (var file in RemovalPlan())
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if (file.Path != Path.Combine(OnnxModels.Directory, file.File) || !file.Verify()) continue;
+                    File.WriteAllText(BuiltInModels.RemovalMarker(file), "");
+                    File.Delete(file.Path);
+                }
         }
 }

@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 namespace Composa.Vision;
 
 /// <summary>Enumerates hardware in the DXGI order used by the DirectML execution provider.</summary>
-internal static class WindowsGpuAdapters
+public static class WindowsGpuAdapters
 {
-    internal sealed record Adapter(int Index, string Name, uint Vendor, nuint DedicatedMemory);
+    public sealed record Adapter(int Index, string Name, uint Vendor, nuint DedicatedMemory);
     private static readonly Lazy<Adapter[]> adapters = new(Enumerate);
     public static IReadOnlyList<Adapter> Available => adapters.Value;
 

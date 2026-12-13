@@ -78,10 +78,41 @@ internal static class DirectImageUtilities
             ? await RunCliAsync("rembg", connection.UtilityPath, png, (input, output) =>
                 string.IsNullOrWhiteSpace(connection.UtilityModel) ? ["i", "-om", input, output]
                     : ["i", "-m", connection.UtilityModel, "-om", input, output], token)
+            : connection.UsesConfiguredCutout
+                ? await connection.Api.GenerateAsync(DirectImageGenerator.ReadKey(connection.Api.CredentialEndpoint)
+                    ?? throw new InvalidOperationException("Enter an image API key."), connection.Model,
+                    "Remove the background. Return the original subject on transparent pixels at the exact original dimensions, without moving or rescaling it.",
+                    source.Width, source.Height, new DirectImageFiles([png]), token, progress: progress)
             : await SelectThroughApiAsync(png, ApiKey(upscale: false)!, token, progress);
         if (Math.Abs((double)result.Width / result.Height / ((double)source.Width / source.Height) - 1) > 0.025)
             throw new InvalidDataException("The segmentation model returned a mask with a different aspect ratio.");
-        return MaskCoverage(result, token);
+        return connection.UsesConfiguredCutout ? CutoutMask(result, token) : MaskCoverage(result, token);
+    }
+
+    internal static SKBitmap CutoutMask(SKBitmap image, CancellationToken token)
+    {
+        var mask = Pixels.NewMask(image.Width, image.Height);
+        try
+        {
+            bool transparent = false, foreground = false, grayscale = true;
+            var pixels = mask.GetPixelSpan();
+            for (int y = 0; y < image.Height; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int x = 0; x < image.Width; x++)
+                {
+                    var color = image.GetPixel(x, y);
+                    transparent |= color.Alpha < 255;
+                    foreground |= color.Alpha > 0;
+                    grayscale &= color.Red == color.Green && color.Green == color.Blue;
+                    pixels[y * mask.RowBytes + x] = color.Alpha;
+                }
+            }
+            if (transparent && foreground) { Pixels.Invalidate(mask); return mask; }
+            if (!transparent && grayscale) { mask.Dispose(); return MaskCoverage(image, token); }
+            throw new InvalidDataException("The service did not return a cutout with transparency or a grayscale mask.");
+        }
+        catch { mask.Dispose(); throw; }
     }
 
     internal static SKBitmap MaskCoverage(SKBitmap image, CancellationToken token)

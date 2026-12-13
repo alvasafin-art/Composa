@@ -175,10 +175,21 @@ public sealed class ContextMenuUiTests
             Assert.True(Screenshots.Save(window, "context-layer-more-ru"));
             Key(window, PhysicalKey.Escape);
             if (window.GetVisualDescendants().OfType<MenuFlyoutPresenter>().Any()) Key(window, PhysicalKey.Escape);
+            Assert.Empty(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
             session.AddMask(photo);
+            // Adding a mask replaces the row. Let the new thumbnail and the popup overlay
+            // finish layout before sending the right-button gesture to the window.
+            Screenshots.WaitForCanvas(window);
+            Border Mask() => Row(photo).GetVisualDescendants().OfType<Border>().Single(b => b.ContextFlyout is MenuFlyout);
+            Mask().BringIntoView();
             Pump();
-            var mask = Row(photo).GetVisualDescendants().OfType<Border>().Single(b => b.ContextFlyout is MenuFlyout);
-            RightClick(window, Center(window, mask));
+            window.MouseMove(Center(window, Mask()));
+            Pump();
+            var mask = Mask();
+            var point = Center(window, mask);
+            var hit = Assert.IsAssignableFrom<Visual>(window.InputHitTest(point));
+            Assert.True(hit == mask || mask.IsVisualAncestorOf(hit), $"Expected the mask at {point}, hit {hit}.");
+            RightClick(window, point);
             Assert.NotNull(Command(Presenter(window), "Удалить маску"));
             Assert.DoesNotContain(Presenter(window).Items.OfType<MenuItem>(), item => Equals(item.Header, "Удалить слой"));
             Assert.True(Screenshots.Save(window, "context-mask-ru"));

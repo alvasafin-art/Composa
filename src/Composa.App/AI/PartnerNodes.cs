@@ -9,8 +9,13 @@ internal static class PartnerNodes
     public const string Seedream = "seedream 5.5";
     public const string SeedreamNode = "ByteDanceSeedreamNodeV3";
 
+    internal const string RemoveBackground = "RecraftRemoveBackgroundNode";
+    internal const string Upscale = "RecraftCrispUpscaleNode";
+    internal static bool IsTool(string? model) => model is RemoveBackground or Upscale;
+
     public static string NodeFor(string model) => model switch
     {
+        RemoveBackground or Upscale => model,
         Seedream => SeedreamNode,
         NanoBanana.Model => "GeminiNanoBanana2V2",
         NanoBanana.Model3 => NanoBanana.Node3,

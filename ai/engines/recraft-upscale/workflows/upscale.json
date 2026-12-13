@@ -1,0 +1,27 @@
+{
+  "source": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "placeholder.png"
+    }
+  },
+  "upscale": {
+    "class_type": "RecraftCrispUpscaleNode",
+    "inputs": {
+      "image": [
+        "source",
+        0
+      ]
+    }
+  },
+  "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "Composa/upscale",
+      "images": [
+        "upscale",
+        0
+      ]
+    }
+  }
+}

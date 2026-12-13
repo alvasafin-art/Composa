@@ -458,13 +458,16 @@ public sealed partial class MainWindow
         var draft = initial;
         Action? refresh = null;
         var updating = false;
+        var multi = initial == null && s.SelectedRoots() is { Count: > 1 } targets && targets.All(l => l.Shape != null);
+        var hasLine = multi && s.SelectedRoots().Any(l => l.Shape!.Kind == ShapeKind.Line);
         var inProperties = (includeStrokeControls || paintOnly) && row.Orientation == Orientation.Vertical;
         Layer? Current() => draft == null && id is { } selected ? s.Document.Find(selected) : null;
         ShapeStyle? ReadStyle() => draft ?? Current()?.Shape;
         void Change(Func<ShapeStyle, ShapeStyle> change, bool merge = true)
         {
             if (updating || canvas.IsDragging || ReadStyle() is not {} live) return;
-            if (draft == null && Current() is {} layer) s.ChangeShapeStyle(layer, change(live), merge: merge);
+            if (multi) s.ChangeSelectedShapes(change);
+            else if (draft == null && Current() is {} layer) s.ChangeShapeStyle(layer, change(live), merge: merge);
             else { draft = change(live).Clamped(); draftChanged?.Invoke(draft); Sync(); }
         }
         Controls.ColorSwatch Swatch(string label, Func<ShapeStyle, uint> get, Func<ShapeStyle, uint, ShapeStyle> set)
@@ -476,6 +479,14 @@ public sealed partial class MainWindow
                 if (!e.GetCurrentPoint(swatch).Properties.IsLeftButtonPressed || canvas.IsDragging || ReadStyle() is not {} original) return;
                 bool stroke = label == "Stroke";
                 var result = original;
+                ShapeStyle ApplyPaint(ShapeStyle st)
+                {
+                    var gradient = stroke ? result.StrokeGradient : result.FillGradient;
+                    var painted = set(st, get(result));
+                    return label != "Fill" && st.Kind != ShapeKind.Line
+                        ? painted with { StrokeGradient = gradient }
+                        : painted with { FillGradient = gradient };
+                }
                 if (draft == null) s.Begin("Shape Properties");
                 bool accepted;
                 try
@@ -485,11 +496,12 @@ public sealed partial class MainWindow
                     {
                         var changed = set(original, color);
                         result = stroke ? changed with { StrokeGradient = gradient } : changed with { FillGradient = gradient };
-                        if (Current() is {} current) s.ChangeShapeStyle(current, result, preview: true);
+                        if (multi) s.ChangeSelectedShapes(ApplyPaint, preview: true);
+                        else if (Current() is {} current) s.ChangeShapeStyle(current, result, preview: true);
                     });
                 }
                 finally { if (draft == null) s.Cancel(); }
-                if (accepted) Change(_ => result);
+                if (accepted) Change(ApplyPaint);
                 refresh?.Invoke();
             };
             refresh += () =>
@@ -512,11 +524,13 @@ public sealed partial class MainWindow
         }
         Control PaintRow(string label,bool stroke)
         {
-            bool Visible(ShapeStyle st) => stroke ? st.Stroke != null && st.StrokeEnabled : st.Kind == ShapeKind.Line ? st.StrokeEnabled : st.FillEnabled;
-            uint Color(ShapeStyle st) => stroke ? st.Stroke ?? 0xff000000 : st.Fill;
-            ShapeStyle SetColor(ShapeStyle st,uint color) => stroke
-                ? st with { Stroke=color, StrokeEnabled=Visible(st) } : st with { Fill=color };
-            VectorGradient? Gradient(ShapeStyle st) => stroke ? st.StrokeGradient : st.FillGradient;
+            bool IsStroke(ShapeStyle st) => label == "Stroke" && st.Kind != ShapeKind.Line;
+            bool Visible(ShapeStyle st) => st.Kind == ShapeKind.Line ? st.StrokeEnabled :
+                IsStroke(st) ? st.Stroke != null && st.StrokeEnabled : st.FillEnabled;
+            uint Color(ShapeStyle st) => IsStroke(st) ? st.Stroke ?? 0xff000000 : st.Fill;
+            ShapeStyle SetColor(ShapeStyle st, uint color) => IsStroke(st)
+                ? st with { Stroke = color, StrokeEnabled = Visible(st) } : st with { Fill = color };
+            VectorGradient? Gradient(ShapeStyle st) => IsStroke(st) ? st.StrokeGradient : st.FillGradient;
             var swatch=Swatch(stroke ? "Stroke" : style.Kind==ShapeKind.Line ? "Line" : "Fill",Color,SetColor);
             swatch.Width=18; swatch.Height=18;
             var hex=new Controls.PaintValueField(label+"Hex",65,text=>
@@ -528,7 +542,7 @@ public sealed partial class MainWindow
                     var stops=gradient.Ramp.Colors.ToArray();
                     stops[0]=stops[0] with { Color=0xff000000|rgb };
                     var next=gradient with { Ramp=gradient.Ramp with { Colors=stops } };
-                    return stroke ? st with { StrokeGradient=next } : st with { FillGradient=next };
+                    return IsStroke(st) ? st with { StrokeGradient=next } : st with { FillGradient=next };
                 });
             });
             var opacity=new Controls.PaintValueField(label+"Opacity",28,text=>
@@ -537,9 +551,13 @@ public sealed partial class MainWindow
                     Change(st=>SetColor(st,(Color(st)&0xffffff)|((uint)Math.Round(value*255/100)<<24)));
             });
             Locale.Tip(hex,label+" HEX · first color stop for gradients"); Locale.Tip(opacity,label+" opacity");
-            void TogglePaint() => Change(st => stroke
-                ? st with { Stroke = Color(st), StrokeEnabled = !Visible(st) }
-                : st.Kind == ShapeKind.Line ? st with { StrokeEnabled = !st.StrokeEnabled } : st with { FillEnabled = !Visible(st) });
+            void TogglePaint()
+            {
+                if (ReadStyle() is not { } current) return;
+                var enable = !Visible(current);
+                Change(st => st.Kind == ShapeKind.Line ? st with { StrokeEnabled = enable } :
+                    IsStroke(st) ? st with { Stroke = Color(st), StrokeEnabled = enable } : st with { FillEnabled = enable });
+            }
             var eye = Ui.IconButton(Icons.Eye, label + " visibility", TogglePaint, 14);
             eye.Name=label+"Visibility"; eye.Width=24; eye.Padding=new Thickness(2);
             var prefix = Controls.PaintLayout.Caption("#");
@@ -631,7 +649,7 @@ public sealed partial class MainWindow
             return section;
         }
         var paints=quick ?? row;
-        if (style.Kind!=ShapeKind.Line) paints.Children.Add(PaintRow("Fill",false));
+        if (!hasLine && style.Kind!=ShapeKind.Line) paints.Children.Add(PaintRow("Fill",false));
         paints.Children.Add(PaintRow("Stroke",style.Kind!=ShapeKind.Line));
         if (includeStrokeControls && style.Kind is ShapeKind.Line or ShapeKind.Path)
         {
@@ -639,13 +657,13 @@ public sealed partial class MainWindow
         }
         else if (style.Kind == ShapeKind.Line)
         {
-            var width = Ui.SliderField("Width", style.LineWidth, 1, 500, v => Change(st => st with { LineWidth = v }), width: 115);
+            var width = Ui.SliderField("Width", style.LineWidth, 1, 500, v => Change(st => st.Kind == ShapeKind.Line ? st with { LineWidth = v } : st with { StrokeWidth = v }), width: 115);
             row.Children.Add(width);
             refresh += () => { if (ReadStyle() is { } live) width.Value = live.LineWidth; };
         }
         else
         {
-            void ChangeWidth(double value) => Change(st => st with { StrokeWidth = value });
+            void ChangeWidth(double value) => Change(st => st.Kind == ShapeKind.Line ? st with { LineWidth = value } : st with { StrokeWidth = value });
             var width = paintOnly
                 ? Dialogs.PanelParameter.Create("Stroke width", style.StrokeWidth, 0, 500, ChangeWidth, step: .01, format: "0.##", unit: " px", trackCeiling: 20)
                 : Ui.SliderField("Stroke width", style.StrokeWidth, 0, 500, ChangeWidth, width: 115);

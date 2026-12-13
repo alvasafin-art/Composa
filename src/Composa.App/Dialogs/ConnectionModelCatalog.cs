@@ -12,11 +12,12 @@ namespace Composa.App.Dialogs;
 /// <summary>Connection-scoped model names and IDs are staged until the settings window is saved.</summary>
 internal sealed class ConnectionModelCatalog
 {
-    private sealed class Entry(string id, string name, bool upscale = false)
+    private sealed class Entry(string id, string name, bool upscale = false, bool cutout = false)
     {
         internal string Id = id;
         internal string Name = name;
         internal bool Upscale = upscale;
+        internal bool Cutout = cutout;
     }
 
     private readonly Dictionary<string, Dictionary<string, string>> saved;
@@ -39,9 +40,12 @@ internal sealed class ConnectionModelCatalog
     private int revision;
     private readonly Dictionary<string, string[]> efforts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> generationOnly;
-    private readonly Dictionary<string, HashSet<string>> savedUpscalers;
+    private readonly Dictionary<string, HashSet<string>> savedCutouts, savedUpscalers;
     private readonly Dictionary<string, Dictionary<string, ImageApiRate>> rates;
     internal IReadOnlySet<string>? GenerationOnly => current == null ? null : generationOnly.GetValueOrDefault(current);
+    internal IReadOnlySet<string> Cutouts => current == null ? new HashSet<string>() :
+        Entries().Where(row => row.Cutout && !string.IsNullOrWhiteSpace(row.Id)).Select(row => row.Id.Trim()).ToHashSet(StringComparer.Ordinal);
+
     internal IReadOnlySet<string> Upscalers => current == null ? new HashSet<string>() :
         Entries().Where(row => row.Upscale && !string.IsNullOrWhiteSpace(row.Id)).Select(row => row.Id.Trim()).ToHashSet(StringComparer.Ordinal);
     internal Dictionary<string, HashSet<string>> SaveImageCapabilities() => new(generationOnly, StringComparer.Ordinal);
@@ -67,6 +71,7 @@ internal sealed class ConnectionModelCatalog
         TextBox endpoint, TextBox key, TextBox selectedModel, Func<(Uri Credential, Uri Models)> address,
         Func<Uri, string?> credential, CancellationToken lifetime, bool images = false, bool compactSetup = false,
         Dictionary<string, HashSet<string>>? savedGenerationOnly = null,
+        Dictionary<string, HashSet<string>>? savedCutouts = null,
         Dictionary<string, HashSet<string>>? savedUpscalers = null,
         Dictionary<string, Dictionary<string, ImageApiRate>>? savedRates = null)
     {
@@ -78,6 +83,7 @@ internal sealed class ConnectionModelCatalog
         this.lifetime = lifetime;
         generationOnly = savedGenerationOnly == null ? new(StringComparer.Ordinal) : new(savedGenerationOnly, StringComparer.Ordinal);
         this.savedUpscalers = savedUpscalers ?? [];
+        this.savedCutouts = savedCutouts ?? [];
         rates = savedRates == null ? new(StringComparer.Ordinal) : new(savedRates, StringComparer.Ordinal);
         legacyModel = selectedModel.Text?.Trim() ?? "";
         try { legacyScope = address().Credential.AbsoluteUri; }
@@ -248,6 +254,14 @@ internal sealed class ConnectionModelCatalog
         return result;
     }
 
+    internal Dictionary<string, HashSet<string>> SaveCutouts()
+    {
+        var result = new Dictionary<string, HashSet<string>>(savedCutouts, StringComparer.Ordinal);
+        foreach (var (scope, entries) in drafts)
+            result[scope] = entries.Where(entry => entry.Cutout && !string.IsNullOrWhiteSpace(entry.Id))
+                .Select(entry => entry.Id.Trim()).ToHashSet(StringComparer.Ordinal);
+        return result;
+    }
     internal Dictionary<string, HashSet<string>> SaveUpscalers()
     {
         var result = new Dictionary<string, HashSet<string>>(savedUpscalers, StringComparer.Ordinal);
@@ -297,7 +311,7 @@ internal sealed class ConnectionModelCatalog
         {
             var upscalers = savedUpscalers.GetValueOrDefault(current!);
             drafts[current!] = entries = saved.GetValueOrDefault(current!)?
-                .Select(pair => new Entry(pair.Key, pair.Value, upscalers?.Contains(pair.Key) == true)).ToList() ?? [];
+                .Select(pair => new Entry(pair.Key, pair.Value, upscalers?.Contains(pair.Key) == true, savedCutouts.GetValueOrDefault(current!)?.Contains(pair.Key) == true)).ToList() ?? [];
             if (current == legacyScope && legacyModel.Length > 0 && !entries.Any(entry => entry.Id == legacyModel))
                 entries.Add(new(legacyModel, ""));
         }
@@ -313,7 +327,7 @@ internal sealed class ConnectionModelCatalog
         Grid CatalogRow(Control id, Control name, Control? remove = null, Control? upscale = null)
         {
             if (allowUpscalers)
-                return Columns("*,*", id, Columns("*,67,30", remove == null ? [name, upscale!] : [name, upscale!, remove]));
+                return Columns("*,*", id, Columns("*,138,30", remove == null ? [name, upscale!] : [name, upscale!, remove]));
             if (!compactSetup)
                 return Columns("*,*", id, remove == null ? name : Columns("*,35", name, remove));
             var grid = Columns("*,*,26", remove == null ? [id, name] : [id, name, remove]);
@@ -321,7 +335,7 @@ internal sealed class ConnectionModelCatalog
             return grid;
         }
         rows.Children.Add(compactSetup ? CatalogRow(SetupLabel("Model ID", translate: false), SetupLabel("Display name"))
-            : CatalogRow(Caption("Model ID"), Caption("Display name"), upscale: allowUpscalers ? Caption("Upscaler") : null));
+            : CatalogRow(Caption("Model ID"), Caption("Display name"), upscale: allowUpscalers ? Caption(Locale.Language == "ru" ? "Назначение" : "Operation") : null));
         foreach (var row in entries)
         {
             var id = new TextBox { Text = row.Id };
@@ -343,13 +357,18 @@ internal sealed class ConnectionModelCatalog
                 remove.VerticalContentAlignment = VerticalAlignment.Center;
                 remove.VerticalAlignment = VerticalAlignment.Center;
             }
-            CheckBox? upscale = null;
+            ComboBox? upscale = null;
             if (allowUpscalers)
             {
-                upscale = new Controls.EditorSwitch { IsChecked = row.Upscale, HorizontalAlignment = HorizontalAlignment.Center };
-                Avalonia.Automation.AutomationProperties.SetName(upscale, Locale.T("Upscaler"));
-                Locale.Tip(upscale, "Use this model for Upscale.");
-                upscale.IsCheckedChanged += (_, _) => { row.Upscale = upscale.IsChecked == true; Changed?.Invoke(); };
+                upscale = new ComboBox { ItemsSource = Locale.Language == "ru"
+                    ? new[] { "Изображения", "Апскейл", "Удаление фона" }
+                    : new[] { "Images", "Upscale", "Remove background" }, SelectedIndex = row.Cutout ? 2 : row.Upscale ? 1 : 0 };
+                upscale.SelectionChanged += (_, _) =>
+                {
+                    row.Upscale = upscale.SelectedIndex == 1;
+                    row.Cutout = upscale.SelectedIndex == 2;
+                    Changed?.Invoke();
+                };
             }
             rows.Children.Add(CatalogRow(id, name, remove, upscale));
         }

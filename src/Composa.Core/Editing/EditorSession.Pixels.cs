@@ -786,6 +786,21 @@ public sealed partial class EditorSession
     private (Guid LayerId, int Revision)? shapeStyleEdit;
 
     /// <summary>Rebuilds a live shape from editable properties; color pickers preview inside one open edit and bar fields can fold consecutive changes.</summary>
+    public void ChangeSelectedShapes(Func<ShapeStyle, ShapeStyle> change, bool preview = false)
+    {
+        var selection = SelectedRoots();
+        if (selection.Count == 0 || selection.Any(l => l.Shape == null || PixelsLocked(l))) return;
+        var changes = selection.Select(l => (Layer: l, Style: change(l.Shape!).Clamped()))
+            .Where(item => item.Style != item.Layer.Shape).ToArray();
+        if (changes.Length == 0) return;
+        void Update()
+        {
+            foreach (var item in changes) ChangeShapeStyle(item.Layer, item.Style, preview: true);
+        }
+        if (preview) Update();
+        else Apply("Shape Properties", Update);
+    }
+
     public void ChangeShapeStyle(Layer layer, ShapeStyle style, bool preview = false, bool merge = false)
     {
         if (layer.Shape == null || layer.Pixels is not { } pixels || PixelsLocked(layer)) return;

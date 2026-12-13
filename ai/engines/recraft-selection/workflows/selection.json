@@ -1,0 +1,36 @@
+{
+  "source": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "placeholder.png"
+    }
+  },
+  "mask": {
+    "class_type": "RecraftRemoveBackgroundNode",
+    "inputs": {
+      "image": [
+        "source",
+        0
+      ]
+    }
+  },
+  "image": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "mask",
+        1
+      ]
+    }
+  },
+  "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "Composa/selection",
+      "images": [
+        "image",
+        0
+      ]
+    }
+  }
+}
