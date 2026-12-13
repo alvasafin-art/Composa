@@ -87,8 +87,12 @@ public static partial class AiDialogs
     {
         var packages = ManagedComfy.Packages;
         if (packages.Length == 0) return new Border { IsVisible = false };
-        var variant = SetupInput(new ComboBox { ItemsSource = packages, SelectedIndex = 0 });
-        var cpu = new CheckBox { Content = Locale.T("Start on CPU") };
+        var selected = ManagedComfy.CpuOnly ? 3 : AiSetupWizard.RecommendedDevice;
+        var logos = new Dictionary<string, Avalonia.Media.Imaging.Bitmap>();
+        lifetime.Register(() => { foreach (var icon in logos.Values) icon.Dispose(); });
+        var variant = AiSetupWizard.DevicePicker(selected, value => selected = value, false, vendor => AiSetupWizard.VendorLogo(vendor, logos));
+        variant.MaxWidth = 440;
+        variant.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
         var install = Ui.TextButton("Install ComfyUI Portable", () => { });
         var run = Ui.TextButton("Start local ComfyUI", () => { });
         var status = Caption("");
@@ -106,10 +110,10 @@ public static partial class AiDialogs
         }
         install.Click += async (_, _) =>
         {
-            if (variant.SelectedItem is not ManagedComfy.Package package) return;
+            if (AiSetupWizard.Package(selected) is not { } package) return;
             if (await SettingsTransfer.Run("Installing ComfyUI Portable…", (progress, token) => Task.Run(() =>
                 ManagedComfy.InstallAsync(package, progress, token), token)) && !lifetime.IsCancellationRequested)
-                SelectManaged();
+                { ManagedComfy.SetProcessor(selected == 3); SelectManaged(); }
             Refresh();
         };
         run.Click += async (_, _) =>
@@ -126,7 +130,7 @@ public static partial class AiDialogs
                     return;
                 }
                 catch (Exception error) when (error is HttpRequestException or OperationCanceledException && !lifetime.IsCancellationRequested) { }
-                ManagedComfy.Start(cpu.IsChecked == true);
+                ManagedComfy.Start(selected == 3);
                 SelectManaged();
                 status.Text = Locale.T("ComfyUI is starting. Test the connection when it is ready.");
             }
@@ -136,7 +140,7 @@ public static partial class AiDialogs
             finally { Refresh(); }
         };
         Refresh();
-        return Ui.Column(8, SetupField("ComfyUI Portable package", variant, install), cpu, run, status, SettingsTransfer.View(lifetime));
+        return Ui.Column(8, SetupField("ComfyUI Portable package", variant, install), run, status, SettingsTransfer.View(lifetime));
     }
 
     private static Button BrowseFolder(Window owner, TextBox field)

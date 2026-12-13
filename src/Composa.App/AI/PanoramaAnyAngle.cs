@@ -10,6 +10,18 @@ internal static class PanoramaAnyAngle
     internal const string LoraFile = "QI2.1_AnyAngle.safetensors";
     internal static string? Server => Environment.GetEnvironmentVariable("COMPOSA_PANORAMA_QWEN_URL");
 
+    internal static bool Available(AiTaskService service)
+    {
+        if (service.ConnectionState != ComfyConnectionState.Connected || service.ServerCapabilities is not { } catalog)
+            return false;
+        if (!string.IsNullOrWhiteSpace(Server) && !string.Equals(Server.TrimEnd('/'), service.ConnectedServerUrl?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            return false;
+        var graph = Workflow("source.png", "shot.png", 512, 512);
+        WorkflowModels.ResolvePaths(graph, catalog);
+        return new[] { "UNETLoader.unet_name", "CLIPLoader.clip_name", "VAELoader.vae_name", "LoraLoaderModelOnly.lora_name" }
+            .All(catalog.ModelChoices.ContainsKey) && EngineCompatibility.CheckWorkflow(graph, catalog).IsCompatible;
+    }
+
     internal static JsonObject Workflow(string original, string shot, int width, int height) => new()
     {
         ["1"] = Node("LoadImage", new() { ["image"] = original }),

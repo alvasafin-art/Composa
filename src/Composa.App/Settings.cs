@@ -76,6 +76,7 @@ public sealed class Settings
     public List<string> DisabledScriptPlugins { get; set; } = [];
 
     /// <summary>ComfyUI is always addressed as a server URL, whether it runs on this computer or another one.</summary>
+    public string RegularComfyUrl { get; set; } = "http://127.0.0.1:8188";
     public string ComfyServerUrl { get; set; } = "http://127.0.0.1:8188";
     public int ComfyConnectionTimeoutSeconds { get; set; } = 5;
     /// <summary>Only the environment variable NAME is persisted, never the API credential.</summary>
@@ -139,6 +140,8 @@ public sealed class Settings
     public bool ComfyAdditionalPromptEnabled { get; set; } = true;
     public string ComfyAdditionalPrompt { get; set; } = Composa.AI.AiPromptDefaults.PreserveAppearance;
     public bool AiAlignMaskedEdits { get; set; } = true;
+    public bool ExternalModelsEnabled { get; set; } = true;
+    public bool PromptEnhancementEnabled { get; set; } = true;
     public string? EnhancerProvider { get; set; }
     public string EnhancerRemoteCli { get; set; } = "codex";
     public string EnhancerCodexPath { get; set; } = "";
@@ -175,6 +178,7 @@ public sealed class Settings
     public Dictionary<Composa.AI.AiTaskKind, string> ImageOperationApiModels { get; set; } = [];
     public Dictionary<string, Dictionary<string, string>> ImageApiCatalogs { get; set; } = [];
     public Dictionary<string, HashSet<string>> ImageApiGenerationOnly { get; set; } = [];
+    public Dictionary<string, HashSet<string>> ImageApiCutouts { get; set; } = [];
     public Dictionary<string, HashSet<string>> ImageApiUpscalers { get; set; } = [];
     public Dictionary<string, Dictionary<string, AI.ImageApiRate>> ImageApiRates { get; set; } = [];
     public Dictionary<string, string> EnhancerServerModels { get; set; } = [];
@@ -337,6 +341,7 @@ public sealed class Settings
         value.ImageApiCatalogs ??= [];
         value.ImageApiGenerationOnly ??= [];
         value.ImageApiUpscalers ??= [];
+        value.ImageApiCutouts ??= [];
         value.ImageApiRates ??= [];
         value.EnhancerApiCatalogs ??= [];
         value.EnhancerCliModels ??= [];

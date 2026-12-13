@@ -71,7 +71,7 @@ internal static class PartnerPricing
         catch (Exception error) when (error is System.Text.Json.JsonException or InvalidOperationException or RegexMatchTimeoutException or FormatException) { return null; }
     }
 
-    public static bool SupportsModel(ComfyServerCapabilities server, string model) => model == NanoBanana.Model3
+    public static bool SupportsModel(ComfyServerCapabilities server, string model) => PartnerNodes.IsTool(model) ? server.NodeTypes.Contains(model) : model == NanoBanana.Model3
         ? Choices(server, model, "resolution").Count > 0
         : ModelChoice(server, model) != null;
 

@@ -92,6 +92,39 @@ internal static class ManagedComfy
         finally { Directory.Delete(stage, recursive: true); }
     }
 
+    private static string ProcessorMarker => Path.Combine(Folder, ".composa-cpu");
+    internal static bool CpuOnly => File.Exists(ProcessorMarker);
+    internal static void SetProcessor(bool cpu)
+    {
+        if (Installation == null) return;
+        if (cpu) File.WriteAllText(ProcessorMarker, "cpu");
+        else if (CpuOnly) File.Delete(ProcessorMarker);
+    }
+
+    internal static bool OwnsEndpoint(Settings settings) => settings.ComfyServerUrl == Endpoint &&
+        settings.ComfyLocalInstallations.GetValueOrDefault(Endpoint) == "." && Installation != null;
+
+    internal static async Task EnsureReadyAsync(CancellationToken token)
+    {
+        if (!IsRunning)
+        {
+            using var port = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 8188);
+            try { port.Start(); }
+            catch (System.Net.Sockets.SocketException) { return; }
+            finally { port.Stop(); }
+            token.ThrowIfCancellationRequested();
+            Start(CpuOnly);
+        }
+        for (int attempt = 0; attempt < 90 && IsRunning; attempt++)
+        {
+            using var client = new ComfyClient(Endpoint) { ConnectionTimeout = TimeSpan.FromSeconds(2) };
+            try { await client.MemoryInfoAsync(token); return; }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException && !token.IsCancellationRequested) { }
+            await Task.Delay(1000, token);
+        }
+        throw new IOException("ComfyUI did not start. Check the device and installation in Settings.");
+    }
+
     internal static void Start(bool cpu)
     {
         if (IsRunning) return;
@@ -111,6 +144,7 @@ internal static class ManagedComfy
         start.Environment["HF_HOME"] = Path.Combine(Folder, "cache", "huggingface");
         start.Environment["TORCH_HOME"] = Path.Combine(Folder, "cache", "torch");
         start.Environment["PIP_CACHE_DIR"] = Path.Combine(Folder, "cache", "pip");
+        SetProcessor(cpu);
         server = Process.Start(start) ?? throw new IOException("ComfyUI could not start.");
         server.OutputDataReceived += (_, args) => { if (args.Data != null) Trace.WriteLine(args.Data, "ComfyUI"); };
         server.ErrorDataReceived += (_, args) => { if (args.Data != null) Trace.WriteLine(args.Data, "ComfyUI"); };

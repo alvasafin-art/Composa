@@ -4,6 +4,14 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.41] - 2026-12-13
+
+- Edit common properties of selected text layers and vector shapes together. Undo each group edit in one step.
+- Detect installed models when reopening setup, protect shared files and confirm removals. Keep the chosen AI storage location across updates.
+- Match Portable to the GPU or CPU, calculate downloads without counting shared files twice and restart managed ComfyUI with the editor.
+- Separate Comfy Cloud connection settings from local installation controls. Filter camera repair by server capabilities and group credit models by task.
+- Add verified downloads for FLUX, Qwen, BiRefNet v2 and upscalers, Recraft credit workflows and a configurable API background-removal role. Check Codex CLI and login during setup.
+
 ## [1.3.0-preview.4.studio.17.40] - 2026-12-12
 
 - Restore the native AI settings layout in the editor. Choose default image generation and editing models and expand individual operation overrides.

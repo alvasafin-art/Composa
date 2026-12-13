@@ -129,6 +129,28 @@ public sealed partial class MainWindow
                 AddMoveDimensions(body, InspectorLayerTarget(s, placedGradient.Id));
             return;
         }
+        if (optionsLayoutInspector != LayoutInspector.Preview && !s.IsEditingMask && !s.IsEditingComponent &&
+            s.TextEdit == null && s.Document.SelectedLayerIds.Count > 1 && s.SelectedRoots() is { Count: > 1 } selected &&
+            (layer?.Shape != null && selected.All(l => l.Shape != null) || layer?.Text != null && selected.All(l => l.Text != null)))
+        {
+            SetPropertiesHeading(layer.Shape != null ? "Shape" : "Text");
+            var fields = Ui.Column(8);
+            fields.Name = "SharedLayerProperties";
+            fields.IsEnabled = !selected.Any(s.PixelsLocked);
+            body.Children.Add(fields);
+            if (layer.Shape != null)
+            {
+                var same = selected.All(l => l.Shape!.Kind == layer.Shape.Kind);
+                BuildShapeFields(fields, includeStrokeControls: same, paintOnly: !same);
+            }
+            else
+            {
+                BuildTextFields(fields, properties: true);
+                BuildTypography(fields, s);
+            }
+            if (optionsLayoutInspector == LayoutInspector.Offer) AddLayoutOffer(body, s);
+            return;
+        }
         if (optionsLayoutInspector is LayoutInspector.Offer or LayoutInspector.Preview)
         {
             SetPropertiesHeading(optionsLayoutInspector == LayoutInspector.Preview ? "Auto Layout Preview" : "Auto Layout");

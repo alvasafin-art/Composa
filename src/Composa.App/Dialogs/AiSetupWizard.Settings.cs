@@ -112,7 +112,7 @@ internal sealed partial class AiSetupWizard
             T("Апскейл", "Upscale"), T("Удаление фона", "Background removal") };
         var id = Input(demo ? "studio/image-v2" : "", "provider/model-id", _ => {});
         var alias = Input(demo ? T("Моя модель", "My model") : "", T("Название в Composa", "Name in Composa"), _ => {});
-        var role = Pick(demo ? roles : roles[..3], 0, _ => {});
+        var role = Pick(roles, 0, _ => {});
         var warning = Note("", Palette.SettingsWarningText, 12);
         warning.IsVisible = false;
         alias.Name = "ApiAlias";
@@ -227,16 +227,18 @@ internal sealed partial class AiSetupWizard
         Control formatControl = protocols;
         if (!demo)
         {
-            var detected = Input("", "", _ => { });
-            detected.IsReadOnly = true;
-            void Detect()
+            var providers = Enum.GetValues<ImageApiProvider>();
+            var labels = providers.Select(value => value switch
             {
-                try { detected.Text = ImageApi().Protocol; }
-                catch (FormatException) { detected.Text = T("По адресу API", "Based on API URL"); }
-            }
-            urlInput.TextChanged += (_, _) => Detect();
-            Detect();
-            formatControl = detected;
+                ImageApiProvider.Automatic => T("По адресу API", "Detect from URL"),
+                ImageApiProvider.OpenAiImages => "OpenAI Images · GPT Image",
+                ImageApiProvider.OpenRouter => "OpenRouter Images",
+                ImageApiProvider.Gemini => "Google Gemini · Nano Banana",
+                _ => value.ToString()
+            }).ToArray();
+            formatControl = Pick(labels, Array.IndexOf(providers, providerOverride ?? ImageApiProvider.Automatic),
+                index => providerOverride = providers[index]);
+            formatControl.Name = "ApiFormat";
         }
         var format = Field(T("Формат API для изображений", "Image API format"), formatControl);
         var url = Field(T("Базовый адрес API", "API base URL"), urlInput);
@@ -257,6 +259,7 @@ internal sealed partial class AiSetupWizard
     private string DownloadLabel()
     {
         if (!demo && comfy != "install" || comfy == "cloud") return "";
+        if (!demo) return Size(DownloadBytes(SelectedProfiles.Where(p => !p.PaidApi).SelectMany(p => Plan(p))));
         double bytes = 0;
         foreach (var p in SelectedProfiles.Where(p => !p.PaidApi && !(comfy == "address" && p.Id == "ideogram-4.6-dev")))
         {
@@ -287,7 +290,8 @@ internal sealed partial class AiSetupWizard
             Row("models", T("Создание и редактирование", "Create and edit"),
                 models.Length > 0 ? string.Join(" · ", models) : T("Модели не выбраны", "No models selected"), DownloadLabel());
             if (!demo && HasTools) Row("tools", T("Дополнительные инструменты", "Additional tools"),
-                selectedTools.Count > 0 ? string.Join(" · ", selectedTools.Values.Select(c => c.Name)) : T("Не выбраны", "None selected"));
+                selectedTools.Count + extra.Count > 0 ? string.Join(" · ", selectedTools.Values.Select(c => c.Name)
+                    .Concat(Additional.Select(t => t.Title))) : T("Не выбраны", "None selected"), comfy == "install" ? ExtraSize() : "");
             if (demo && comfy != "cloud") Row("tools", T("Дополнительные инструменты", "Additional tools"),
                 extra.Count > 0 ? string.Join(" · ", Additional.Select(t => t.Title)) : T("Не выбраны", "None selected"),
                 extra.Count == 0 ? "" : ExtraSize());
@@ -300,12 +304,16 @@ internal sealed partial class AiSetupWizard
         if (tools.Contains("Depth Anything V2 Small") || tools.Contains(Light)) selected.Add(T("Туман и размытие", "Fog and blur"));
         if (tools.Contains(Light)) selected.Add(T("Изменение освещения", "Change lighting"));
         if (tools.Contains(Geometry)) selected.Add(T("Смарт-мокап и ракурс", "Mockup and viewpoint"));
-        Row("local", T("Инструменты Composa", "Composa tools"), string.Join(" · ", selected), Size(Bytes(Selection.Concat(tools))));
+        Row("local", T("Инструменты Composa", "Composa tools"), string.Join(" · ", selected), Size(MissingBytes(Selection.Concat(tools))));
+        if (!demo && source == "comfy" && comfy == "install")
+            list.Children.Add(Note(T("С учётом распаковки ≈ ", "Including extraction ≈ ") + Size(RequiredBytes) +
+                T("  ·  Свободно ", "  ·  Available ") + Size(FreeBytes)));
+        if (removals.Count > 0) list.Children.Add(Note(T("Будут удалены · ", "To remove · ") + string.Join(", ", removals), Palette.Accent));
         if (source == "comfy" && comfy == "install") list.Children.Add(Note(T("Сначала установятся инструменты Composa. Редактором можно пользоваться, пока остальные файлы загружаются в фоне.",
             "Composa tools install first. You can use the editor while the remaining files download in the background.")));
         return list;
     }
-    private IEnumerable<EngineProfile> SelectedProfiles => Generators.Where(p => chosen.Contains(p.Id) && (comfy != "cloud" || p.PaidApi));
+    private IEnumerable<EngineProfile> SelectedProfiles => Generators.Where(p => chosen.Contains(p.Id) && (!demo || comfy != "cloud" || p.PaidApi));
 #if DEBUG
     private async void OpenSettings(int page = 6)
     {

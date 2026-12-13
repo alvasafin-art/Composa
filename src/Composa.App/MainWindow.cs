@@ -336,7 +336,19 @@ public sealed partial class MainWindow : Window
         if (Settings.Persist)
             Opened += async (_, _) =>
             {
-                try { await aiTasks.TestConnectionAsync(); }
+                try
+                {
+                    using var startup = new CancellationTokenSource();
+                    void StopStartup(object? sender, EventArgs args) => startup.Cancel();
+                    Closed += StopStartup;
+                    try
+                    {
+                        if (!settings.ExternalModelsEnabled) return;
+                        if (ManagedComfy.OwnsEndpoint(settings)) await ManagedComfy.EnsureReadyAsync(startup.Token);
+                        await aiTasks.TestConnectionAsync(startup.Token);
+                    }
+                    finally { Closed -= StopStartup; }
+                }
                 catch { /* ComfyUI is optional; the menu becomes active when a later connection test succeeds. */ }
             };
 

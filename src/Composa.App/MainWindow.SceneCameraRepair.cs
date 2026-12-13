@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     private static bool UsesPanorama(SceneCameraSettings camera) =>
         camera.Subject.IsIdentity && camera.Background.IsIdentity;
 
-    private bool UseExactAnyAngle(CameraWorkspace camera) => UsesPanorama(camera.Draft.Settings) &&
+    private bool UseExactAnyAngle(CameraWorkspace camera) => UsesPanorama(camera.Draft.Settings) && settings.ExternalModelsEnabled && PanoramaAnyAngle.Available(aiTasks) &&
         (camera.RepairModelKey ?? settings.SceneCameraRepairModelKey) is null or ExactAnyAngle;
 
     private ImageModelChoice? CameraRepairModel(CameraWorkspace camera, IReadOnlyList<ImageModelChoice> choices)
@@ -65,12 +65,12 @@ public sealed partial class MainWindow
         {
             if (menu.IsOpen) { menu.Hide(); return; }
             menu.Items.Clear();
-            var choices = PanelModels(AiTaskKind.ImageEdit);
+            var choices = PanelModels(AiTaskKind.ImageEdit).Where(c => c.Available).ToArray();
             var defaultModel = CameraRepairModel(camera, choices);
             var useDefault = new MenuItem { Header = Locale.T("Use default restoration model"), IsEnabled = camera.RepairModelKey != null };
             useDefault.Click += (_, _) => Choose(null);
             menu.Items.Add(useDefault);
-            if (UsesPanorama(camera.Draft.Settings))
+            if (UsesPanorama(camera.Draft.Settings) && settings.ExternalModelsEnabled && PanoramaAnyAngle.Available(aiTasks))
             {
                 var anyAngle = new MenuItem
                 {
@@ -90,7 +90,7 @@ public sealed partial class MainWindow
                 item.Click += (_, _) => Choose(choice.SelectionKey);
                 menu.Items.Add(item);
             }
-            if (choices.Length == 0)
+            if (choices.Length == 0 && !UseExactAnyAngle(camera))
                 menu.Items.Add(new MenuItem { Header = Locale.T("No compatible model is available on the configured connections."), IsEnabled = false });
             menu.ShowAt(arrow);
         };
@@ -103,7 +103,7 @@ public sealed partial class MainWindow
         {
             var choice = CameraRepairModel(camera, PanelModels(AiTaskKind.ImageEdit));
             run.Content = Locale.T(camera.Repair == null ? label : "Restoring viewpoint…");
-            run.IsEnabled = CanApplyCamera(camera) && camera.Repair == null &&
+            run.IsEnabled = (choice != null || UseExactAnyAngle(camera)) && CanApplyCamera(camera) && camera.Repair == null &&
                 aiTasks.Operation?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
             arrow.IsEnabled = camera.Repair == null;
             Locale.Tip(run, UseExactAnyAngle(camera) ? AnyAngleModelName : choice?.Name ?? "Choose a model");

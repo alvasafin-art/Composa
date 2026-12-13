@@ -264,7 +264,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var workflow = saved == null ? engine.Workflow(binding.Workflow) : new EngineWorkflow();
         var graph = saved != null ? (JsonObject)saved.Graph.DeepClone() : Engines.ReadWorkflow(engine, workflow);
         var qwen = saved == null && engine.Id == QwenImageWorkflow.EngineId;
-        var paid = saved == null && engine.PaidApi;
+        var paid = saved == null && engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel);
         var referenceCount = request.ReferenceImages.Count > 0 ? request.ReferenceImages.Count : request.ReferenceImage == null ? 0 : 1;
         if (paid && NanoBanana.IsModel(engine.ApiModel) && referenceCount + NanoBanana.ImageSlots(engine.ApiModel, request.Task) > 14)
             throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source and any mask.");
@@ -312,7 +312,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 await TestConnectionAsync(linked.Token, client.Address.ToString());
             if (ConnectedServerUrl != client.Address.ToString() || ServerCapabilities is not { } capabilities)
                 throw new InvalidOperationException("The ComfyUI connection changed during this request. Retry after connecting to the desired server.");
-            if (paid || saved != null && ComfyClient.UsesApiCredits(graph))
+            if (paid || ComfyClient.UsesApiCredits(graph))
             {
                 if (string.IsNullOrWhiteSpace(Credential) && RequestApiKey != null)
                 {
@@ -708,7 +708,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         WorkflowModels.ApplyChoices(graph, engine.Id, choices);
         var missing = new List<string>();
         var nano = NanoBanana.IsModel(engine.ApiModel);
-        if (engine.PaidApi)
+        if (engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel))
         {
             if (engine.ApiModel == null || !PartnerPricing.SupportsModel(capabilities, engine.ApiModel))
                 missing.Add("API model " + engine.ApiModel);
@@ -753,7 +753,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                   VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? AiVariantMode.List : profile.VariantMode,
                   Values = new() { ["apiQuality"] = profile.ApiQuality,
                       [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode } } };
-            using var api = engine.PaidApi ? new PartnerImageInputs(inputs, request, engine.ApiModel) : null;
+            using var api = engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel) ? new PartnerImageInputs(inputs, request, engine.ApiModel) : null;
             using var qwen = engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? new QwenImageInputs(inputs, request) : null;
             using var editable = masked && engine.Id == "flux2-klein-intel-xpu" && graph["crop"]?["class_type"]?.GetValue<string>() == "InpaintCropImproved"
                 ? new EditableMaskedWorkflow(inputs, request) : null;

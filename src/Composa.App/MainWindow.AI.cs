@@ -550,6 +550,8 @@ public sealed partial class MainWindow
 
     private ImageModelChoice[] PanelModels(AiTaskKind task)
     {
+        if (!settings.ExternalModelsEnabled)
+            return task == AiTaskKind.ObjectSelection ? [ImageOperationModels.LocalSelection(settings)] : [];
         if (panelModelChoices.TryGetValue(task, out var cached)) return cached;
         if (!AiGenerationControls.IsOperationEnabled(task)) return panelModelChoices[task] = [];
         var selected = PanelChoice(task);
@@ -574,7 +576,7 @@ public sealed partial class MainWindow
             ImageOperationModels.DirectChoices(direct, ImageOperationModels.ApiCatalog(settings).Select(pair => (pair.Key, pair.Value)),
                 settings.ImageApiDisplayName, apiEnabled, ImageOperationModels.GenerationOnly(settings), ImageOperationModels.ApiUpscalers(settings),
                 localConfigured: !string.IsNullOrWhiteSpace(localPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex,
-                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog)), selected);
+                remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog), cutouts: ImageOperationModels.ApiCutouts(settings)), selected);
     }
 
     private MenuFlyout BuildAiFloatingTaskMenu()
@@ -644,7 +646,7 @@ public sealed partial class MainWindow
         aiFloatingPrompt.IsVisible = expanded && EditorTask is not (AiTaskKind.GenerativeExpand or AiTaskKind.Upscale);
         aiPixelAlignment.IsChecked = settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
-        if (aiEnhance != null) aiEnhance.IsVisible = EditorTask != AiTaskKind.GenerativeExpand;
+        if (aiEnhance != null) aiEnhance.IsVisible = settings.PromptEnhancementEnabled && settings.ExternalModelsEnabled && EditorTask != AiTaskKind.GenerativeExpand;
         if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded && (hasModels || aiInlineRun?.Holding == true);
         if (aiConnectModels != null)
             aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
@@ -1055,6 +1057,7 @@ public sealed partial class MainWindow
             if (firstRun)
             {
                 var setup = new AiSetupWizard(settings, aiTasks, firstRunBack);
+                if (Settings.Persist) await setup.ReadInstallationAsync();
                 if (!await setup.CreateWindow(this).Ask(this)) return;
                 settings.Save();
                 _ = InstallFirstRunModels(setup);
