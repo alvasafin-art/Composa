@@ -236,7 +236,7 @@ internal sealed partial class AiSetupWizard
                 ImageApiProvider.Gemini => "Google Gemini · Nano Banana",
                 _ => value.ToString()
             }).ToArray();
-            formatControl = Pick(labels, Array.IndexOf(providers, providerOverride ?? ImageApiProvider.Automatic),
+            formatControl = Pick(labels, Array.IndexOf(providers, providerOverride ?? (ReusingApi ? destination.ImageApiProvider : ImageApiProvider.Automatic)),
                 index => providerOverride = providers[index]);
             formatControl.Name = "ApiFormat";
         }

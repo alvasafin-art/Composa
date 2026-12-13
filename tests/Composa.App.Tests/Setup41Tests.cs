@@ -51,6 +51,10 @@ public class Setup41Tests
             Dispatcher.UIThread.RunJobs();
             var shared = Find<StackPanel>(window, "SharedLayerProperties");
             Assert.Equal(kind == ShapeKind.Rectangle, shared.GetVisualDescendants().Any(c => c.Name == "RectangleCornerRadii"));
+            Press(window, "FillVisibility");
+            Assert.All(s.SelectedRoots(), l => Assert.False(l.Shape!.FillEnabled));
+            Press(window, "FillVisibility");
+            Assert.All(s.SelectedRoots(), l => Assert.True(l.Shape!.FillEnabled));
             s.ChangeSelectedShapes(st => st with { StrokeWidth = 7, Fill = (uint)SKColors.Green });
             Assert.All(s.SelectedRoots(), l => Assert.Equal(7, l.Shape!.StrokeWidth));
             Assert.Equal(kind, two.Shape!.Kind);

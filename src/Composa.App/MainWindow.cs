@@ -73,6 +73,7 @@ public sealed partial class MainWindow : Window
     internal MainWindow(string? automationDirectory, Func<string, IComfyConnection> comfyClientFactory, string? libraryFolder = null,
         string? installationScripts = null)
     {
+        if (Settings.Persist) settings.AiStorageDirectory ??= AiStorage.Preference(AiStorage.Root);
         (Application.Current as App)?.ApplyTheme(settings.Theme);
         selectionTool = settings.ToolPalette?.SelectionTool is Tool.SelectionBrush ? Tool.SelectionBrush : Tool.Wand;
         stampUsesPatch = settings.ToolPalette?.Patch ?? false;
