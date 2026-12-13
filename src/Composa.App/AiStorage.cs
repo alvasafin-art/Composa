@@ -18,13 +18,18 @@ internal static class AiStorage
         {
             if (!OperatingSystem.IsWindows() || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COMPOSA_PROFILE_DIR")))
                 return Legacy;
-            var application = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
-            // Velopack replaces current/ wholesale on update.
-            if (Path.GetFileName(application).Equals("current", PathComparison) &&
-                File.Exists(Path.Combine(application, "sq.version")))
-                application = Path.GetDirectoryName(application)!;
-            return Path.Combine(application, "AI");
+            return InstallationFolder(AppContext.BaseDirectory);
         }
+    }
+
+    internal static string InstallationFolder(string executableDirectory)
+    {
+        var application = Normalize(executableDirectory);
+        // Velopack replaces current/ wholesale on update.
+        if (Path.GetFileName(application).Equals("current", PathComparison) &&
+            File.Exists(Path.Combine(application, "sq.version")))
+            application = Path.GetDirectoryName(application)!;
+        return Path.Combine(application, "AI");
     }
 
     internal static string Root { get; private set; } = Legacy;
@@ -32,14 +37,23 @@ internal static class AiStorage
     internal static void Initialize(Settings settings)
     {
         Root = Resolve(settings);
-        settings.AiStorageDirectory ??= Preference(Root);
         OnnxModels.UserDirectory = Path.Combine(Root, "models");
     }
 
-    internal static string Resolve(Settings settings) =>
-        settings.AiStorageDirectory is { } path && Path.IsPathFullyQualified(path) ? Normalize(path)
-        : settings.AiStorageDirectory == "." ? Default
-        : HasFiles(Legacy) ? Legacy : Default;
+    internal static string Resolve(Settings settings) => Resolve(settings, Default);
+
+    internal static string Resolve(Settings settings, string defaultFolder) =>
+        settings.AiStorageDirectory is { } path && Path.IsPathFullyQualified(path) ? Normalize(path) : defaultFolder;
+
+    // 17.41 also persisted an automatically selected AppData path. Ask before
+    // changing it, since it cannot be distinguished from a user's choice.
+    internal static bool ShouldOfferMigration(Settings settings, string legacy, string destination)
+    {
+        if (Same(legacy, destination) || settings.AiStorageDirectory == ".") return false;
+        if (settings.AiStorageDirectory is { } path && Path.IsPathFullyQualified(path))
+            return Same(path, legacy) && !settings.KeepLegacyAiStorage;
+        return HasFiles(legacy);
+    }
 
     internal static string Preference(string path) => Same(path, Default) ? "." : Normalize(path);
 
@@ -66,6 +80,9 @@ internal static class AiStorage
             relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, PathComparison))
             throw new IOException("Choose an AI folder outside the original folder.");
         EnsureRegularPath(destination);
+        if (IsManaged(source, "ComfyUI") && Directory.Exists(Path.Combine(destination, "ComfyUI")) &&
+            !IsManaged(destination, "ComfyUI") && Directory.EnumerateFileSystemEntries(Path.Combine(destination, "ComfyUI")).Any())
+            throw new IOException("The ComfyUI folder already exists. Connect it as an existing installation.");
         var files = Files(source).ToArray();
         var required = files.Where(file => !File.Exists(Target(file))).Sum(file => file.Length);
         if (new DriveInfo(Path.GetPathRoot(destination)!).AvailableFreeSpace < required)

@@ -114,6 +114,7 @@ public class Setup41Tests
             Assert.DoesNotContain(RelativeSceneDepth.Model, wizard.RemovalPlan());
             Press(dialog, "Back");
             Press(dialog, "Skip");
+            Assert.Contains(AiStorage.Root, Find<TextBlock>(dialog, "SetupStoragePath").Text);
             Assert.Empty(wizard.RemovalPlan());
         }
         finally { dialog.Close(); }

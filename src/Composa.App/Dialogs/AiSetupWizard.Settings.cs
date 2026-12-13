@@ -305,9 +305,15 @@ internal sealed partial class AiSetupWizard
         if (tools.Contains(Light)) selected.Add(T("Изменение освещения", "Change lighting"));
         if (tools.Contains(Geometry)) selected.Add(T("Смарт-мокап и ракурс", "Mockup and viewpoint"));
         Row("local", T("Инструменты Composa", "Composa tools"), string.Join(" · ", selected), Size(MissingBytes(Selection.Concat(tools))));
-        if (!demo && source == "comfy" && comfy == "install")
-            list.Children.Add(Note(T("С учётом распаковки ≈ ", "Including extraction ≈ ") + Size(RequiredBytes) +
-                T("  ·  Свободно ", "  ·  Available ") + Size(FreeBytes)));
+        if (!demo)
+        {
+            var storage = Note(T("Папка ИИ · ", "AI folder · ") + AiStorage.Root);
+            storage.Name = "SetupStoragePath";
+            list.Children.Add(Ui.Column(5, storage, Note(
+                (source == "comfy" && comfy == "install"
+                    ? T("С учётом распаковки ≈ ", "Including extraction ≈ ") + Size(RequiredBytes) + "  ·  " : "") +
+                SpaceLabel(AiStorage.Root))));
+        }
         if (removals.Count > 0) list.Children.Add(Note(T("Будут удалены · ", "To remove · ") + string.Join(", ", removals), Palette.Accent));
         if (source == "comfy" && comfy == "install") list.Children.Add(Note(T("Сначала установятся инструменты Composa. Редактором можно пользоваться, пока остальные файлы загружаются в фоне.",
             "Composa tools install first. You can use the editor while the remaining files download in the background.")));

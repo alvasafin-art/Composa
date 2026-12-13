@@ -30,6 +30,7 @@ public sealed class Settings
     public string? PanoramaPythonPath { get; set; }
     public string? PanoramaComfyRoot { get; set; }
     public string? AiStorageDirectory { get; set; }
+    public bool KeepLegacyAiStorage { get; set; }
     public Dictionary<string, string> ComfyLocalInstallations { get; set; } = [];
     public Dictionary<string, string> ComfyLocalLibraries { get; set; } = [];
     public bool RememberAiPrompts { get; set; } = true;

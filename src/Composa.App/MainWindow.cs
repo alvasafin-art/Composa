@@ -73,7 +73,7 @@ public sealed partial class MainWindow : Window
     internal MainWindow(string? automationDirectory, Func<string, IComfyConnection> comfyClientFactory, string? libraryFolder = null,
         string? installationScripts = null)
     {
-        if (Settings.Persist) settings.AiStorageDirectory ??= AiStorage.Preference(AiStorage.Root);
+        if (Settings.Persist && !Program.PendingStorageChoice) settings.AiStorageDirectory ??= AiStorage.Preference(AiStorage.Root);
         (Application.Current as App)?.ApplyTheme(settings.Theme);
         selectionTool = settings.ToolPalette?.SelectionTool is Tool.SelectionBrush ? Tool.SelectionBrush : Tool.Wand;
         stampUsesPatch = settings.ToolPalette?.Patch ?? false;
@@ -334,24 +334,23 @@ public sealed partial class MainWindow : Window
             foreach (var references in documentAiReferences.Values) DisposeAiReferences(references);
             documentAiReferences.Clear();
         };
-        if (Settings.Persist)
-            Opened += async (_, _) =>
+        async Task ConnectAtStartup()
+        {
+            try
             {
+                using var startup = new CancellationTokenSource();
+                void StopStartup(object? sender, EventArgs args) => startup.Cancel();
+                Closed += StopStartup;
                 try
                 {
-                    using var startup = new CancellationTokenSource();
-                    void StopStartup(object? sender, EventArgs args) => startup.Cancel();
-                    Closed += StopStartup;
-                    try
-                    {
-                        if (!settings.ExternalModelsEnabled) return;
-                        if (ManagedComfy.OwnsEndpoint(settings)) await ManagedComfy.EnsureReadyAsync(startup.Token);
-                        await aiTasks.TestConnectionAsync(startup.Token);
-                    }
-                    finally { Closed -= StopStartup; }
+                    if (!settings.ExternalModelsEnabled) return;
+                    if (ManagedComfy.OwnsEndpoint(settings)) await ManagedComfy.EnsureReadyAsync(startup.Token);
+                    await aiTasks.TestConnectionAsync(startup.Token);
                 }
-                catch { /* ComfyUI is optional; the menu becomes active when a later connection test succeeds. */ }
-            };
+                finally { Closed -= StopStartup; }
+            }
+            catch { /* ComfyUI is optional; the menu becomes active when a later connection test succeeds. */ }
+        }
 
         SetSession(null);
         if (settings.AllowAiControl) _ = SetAiControl(true);
@@ -367,7 +366,22 @@ public sealed partial class MainWindow : Window
         }
         Opened += async (_, _) =>
         {
-            if (Settings.Persist) _ = DiscoverStartupScripts();
+            if (Settings.Persist && Program.PendingStorageChoice)
+            {
+                // Finish the choice before importing bundled models, probing the
+                // managed server or opening the first-run installer.
+                await Dialogs.AiStorageMigration.Choose(this, settings, AiStorage.Legacy, AiStorage.Default);
+                if (!IsVisible) return;
+                AiStorage.Initialize(settings);
+                BuiltInModels.Initialize();
+                settings.Save();
+                RefreshObjectModelChoices();
+            }
+            if (Settings.Persist)
+            {
+                _ = ConnectAtStartup();
+                _ = DiscoverStartupScripts();
+            }
             if (settings.StorageNotice is { } notice) ShowNote(notice);
             if (recovery != null) await OfferRecovery();
             if (Settings.Persist && IsVisible) await ShowEditorWelcome();
