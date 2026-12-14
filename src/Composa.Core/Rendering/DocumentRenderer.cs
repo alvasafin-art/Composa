@@ -143,6 +143,7 @@ public sealed class RenderOptions
 {
     internal IReadOnlyDictionary<SKBitmap, (SKImage Image, int Level)>? PreparedLevels { get; init; }
     internal CancellationToken Cancellation { get; init; }
+    internal bool BypassCompositionCache { get; init; }
     internal IReadOnlyDictionary<Guid, (SKBitmap Image, int Inset)>? PreparedEffects { get; init; }
     /// <summary>Layers replaced while rendering (hidden for solo, or swapped for previews).</summary>
     public Dictionary<Guid, Layer>? Overrides { get; init; }
@@ -295,7 +296,7 @@ public static partial class DocumentRenderer
             && view.Origin.X == MathF.Round(view.Origin.X) && view.Origin.Y == MathF.Round(view.Origin.Y)
             && options?.Overrides == null && IsIntegralRasterStack(document.Layers) && (!exactDamage || CanReuseViewportPan(document));
         RenderCpu(document, target, viewport ?? area, area, view, options, margin,
-            parallelizeLayerStrips: parallelizeLayerStrips, clipBandWidth: clipBandWidth, cropBandWidth: cropBandWidth, exactDamage: exactDamage);
+            parallelizeLayerStrips: parallelizeLayerStrips, clipBandWidth: clipBandWidth, cropBandWidth: cropBandWidth, exactDamage: exactDamage, allowLocalColumns: viewport.HasValue);
         return true;
     }
 
@@ -397,7 +398,8 @@ public static partial class DocumentRenderer
 
     private static void RenderCpu(Document document, SKBitmap target, SKRectI area, SKRectI changed, RenderView view,
         RenderOptions? options, double samplingMargin, IReadOnlyList<Layer>? layers = null, SKBitmap? backdrop = null,
-        bool parallelizeLayerStrips = false, bool clipBandWidth = false, bool cropBandWidth = false, bool exactDamage = false)
+        bool parallelizeLayerStrips = false, bool clipBandWidth = false, bool cropBandWidth = false, bool exactDamage = false,
+        bool allowLocalColumns = false)
     {
 #if CANVAS_PERFORMANCE
         var cpuStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -411,14 +413,22 @@ public static partial class DocumentRenderer
         var bands = work < 300_000 ? 1 : Math.Clamp(area.Height / 48, 1, Environment.ProcessorCount);
         var bandHeight = (area.Height + bands - 1) / bands;
         var margin = (int)Math.Ceiling(samplingMargin * view.Scale);
+        IReadOnlyList<Layer>? expanded = null;
+        if (backdrop == null && options?.BypassCompositionCache != true && options?.Overrides == null &&
+            options?.PreparedLevels == null && options?.PreparedEffects == null)
+            expanded = ExpandPassThrough(layers);
+        var compositionLayers = expanded ?? layers;
+        var composition = backdrop == null && options?.BypassCompositionCache != true
+            ? CompositionPlan.Create(document, compositionLayers, view, options, area, changed, bandHeight, margin, allowLocalColumns || exactDamage) : null;
+        var stableColumns = composition?.CanCutColumns == true;
         var canvas = Geometry.RoundOut(new SKRect(-view.Origin.X * view.Scale, -view.Origin.Y * view.Scale,
             (document.Width - view.Origin.X) * view.Scale, (document.Height - view.Origin.Y) * view.Scale));
         var depth = document.WorkingDepth;
-        var left = cropBandWidth ? changed.Left : area.Left;
-        var right = cropBandWidth ? changed.Right : area.Right;
-        var copyLeft = clipBandWidth || exactDamage ? changed.Left : left;
-        var copyRight = clipBandWidth || exactDamage ? changed.Right : right;
-        var cropBandHeight = exactDamage && cropBandWidth && CanReuseViewportPan(document);
+        var left = cropBandWidth && !stableColumns ? changed.Left : area.Left;
+        var right = cropBandWidth && !stableColumns ? changed.Right : area.Right;
+        var copyLeft = clipBandWidth || exactDamage || allowLocalColumns && stableColumns ? changed.Left : left;
+        var copyRight = clipBandWidth || exactDamage || allowLocalColumns && stableColumns ? changed.Right : right;
+        var cropBandHeight = exactDamage && cropBandWidth && !stableColumns && CanReuseViewportPan(document);
         var firstBand = (changed.Top - area.Top) / bandHeight;
         var lastBand = (changed.Bottom - 1 - area.Top) / bandHeight;
         var effectArea = exactDamage ? changed : new SKRectI(copyLeft,
@@ -460,11 +470,30 @@ public static partial class DocumentRenderer
                 padded.Inflate(margin, margin);
                 padded = Geometry.Union(part, Geometry.Intersect(padded, canvas));
             }
+            var raster = padded;
+            if (stableColumns)
+            {
+                // Preserve the original band height and canvas-edge padding. Snap the
+                // needed columns to the same horizontal chunks as the full frame.
+                var needed = new SKRectI(copyLeft, part.Top, copyRight, part.Bottom);
+                if (margin > 0)
+                {
+                    var expanded = needed;
+                    expanded.Inflate(margin, margin);
+                    needed = Geometry.Union(needed, Geometry.Intersect(expanded, canvas));
+                }
+                var chunk = CompositionPlan.TileWidth;
+                var first = (Math.Max(needed.Left, padded.Left) - padded.Left) / chunk;
+                var last = (Math.Min(needed.Right, padded.Right) - padded.Left + chunk - 1) / chunk;
+                padded.Right = Math.Min(padded.Right, padded.Left + last * chunk);
+                padded.Left += first * chunk;
+            }
             var sampled = changed;
             if (margin > 0) sampled.Inflate(margin, margin);
             using var tile = new Tile(padded, view, depth: depth, profile: document.Profile,
-                sampled: exactDamage ? Geometry.Intersect(sampled, padded) : null, effectFrame: effectFrame);
-            if (exactDamage || clipBandWidth && !cropBandWidth && (copyLeft != left || copyRight != right))
+                sampled: exactDamage && !stableColumns ? Geometry.Intersect(sampled, padded) : null, effectFrame: effectFrame);
+            var coverage = padded;
+            if (!stableColumns && (exactDamage || clipBandWidth && !cropBandWidth && (copyLeft != left || copyRight != right)))
             {
                 // Clip on the existing device grid. Rebasing a scaled band can
                 // change Skia's rounding at the edges of an otherwise identical draw.
@@ -472,12 +501,19 @@ public static partial class DocumentRenderer
                 tile.Canvas.ResetMatrix();
                 var clip = exactDamage ? changed : new SKRectI(copyLeft, padded.Top, copyRight, padded.Bottom);
                 if (exactDamage) clip.Inflate(margin, margin);
+                coverage = Geometry.Intersect(padded, clip);
                 tile.Canvas.ClipRect(new SKRect(clip.Left - padded.Left, clip.Top - padded.Top, clip.Right - padded.Left, clip.Bottom - padded.Top));
                 tile.Canvas.SetMatrix(in matrix);
             }
             if (backdrop != null)
                 CopyRows(backdrop, new SKPointI(padded.Left, padded.Top), tile.Bitmap, tile.Bitmap.Info.Rect);
-            RenderNodes(layers, tile, options);
+            // A native translation-only seed can also serve the cropped legacy
+            // path for a styled layer above it without changing that layer's sampling.
+            SKRectI? canonical = cropBandWidth && !stableColumns && !cropBandHeight
+                ? new SKRectI(area.Left, raster.Top, area.Right, raster.Bottom) : null;
+            if (composition != null)
+                composition.Render(compositionLayers, tile, options, coverage, depth, document.Profile, raster, canonical);
+            else RenderNodes(layers, tile, options);
             tile.Canvas.Flush();
             var copied = new SKRectI(copyLeft, exactDamage ? Math.Max(part.Top, changed.Top) : part.Top,
                 copyRight, exactDamage ? Math.Min(part.Bottom, changed.Bottom) : part.Bottom);
@@ -590,18 +626,19 @@ public static partial class DocumentRenderer
     private static Layer Resolve(Layer layer, RenderOptions? options) =>
         options?.Overrides != null && options.Overrides.TryGetValue(layer.Id, out var replacement) ? replacement : layer;
 
-    private static void RenderNodes(IReadOnlyList<Layer> nodes, Tile tile, RenderOptions? options)
+    private static void RenderNodes(IReadOnlyList<Layer> nodes, Tile tile, RenderOptions? options, int start = 0, int? end = null)
     {
         Layer WarpView(Layer layer) => options?.WarpPreview is { } warp && warp.LayerId == layer.Id
             ? layer.WarpAppearanceForView(tile.View.Scale, warp.Interactive, warp.Viewport, options.Cancellation)
             : layer.WarpAppearanceForView(tile.View.Scale, false, null, options?.Cancellation ?? default);
-        for (var i = 0; i < nodes.Count; i++)
+        var limit = end ?? nodes.Count;
+        for (var i = start; i < limit; i++)
         {
             options?.Cancellation.ThrowIfCancellationRequested();
             var layer = Resolve(nodes[i], options);
             // A clipping base and the clipped layers directly above it render as one unit.
             var firstClipped = i + 1;
-            while (i + 1 < nodes.Count && nodes[i + 1].Clipped) i++;
+            while (i + 1 < limit && nodes[i + 1].Clipped) i++;
             if (layer.Clipped || !layer.Visible || layer.Opacity <= 0) continue;
             // A raster clipping base bounds the whole unit: its original alpha is restored
             // after blending its followers. Skip empty bands before resolving masks or effects.
