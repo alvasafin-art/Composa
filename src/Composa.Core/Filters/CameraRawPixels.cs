@@ -220,17 +220,27 @@ public static unsafe partial class CameraRawPixels
         {
             int width = result.Width, height = result.Height;
             var pixels = (byte*)result.GetPixels();
-            ApplyChannelCurves((byte*)source.GetPixels(), pixels, width, height, source.RowBytes, result.RowBytes,
-                LightAndColor(settings, source), cancellation);
-            if (settings.Clarity != 0)
-                ApplyClarity(pixels, width, height, result.RowBytes, false, EffectsRadius(4, scale), settings.Clarity / 100, cancellation);
+            var input = (byte*)source.GetPixels();
+            var transform = LightAndColor(settings, source);
+            int radius = EffectsRadius(4, scale);
+            if (settings.Clarity != 0 && radius <= 12 && (long)width * height >= 1_000_000 &&
+                AllOpaque(input, width, height, source.RowBytes, cancellation))
+            {
+                ApplyOpaqueToneClarity(input, pixels, width, height, source.RowBytes, result.RowBytes, radius,
+                    settings.Clarity / 100, ChannelCurves(transform), cancellation);
+            }
+            else
+            {
+                ApplyChannelCurves(input, pixels, width, height, source.RowBytes, result.RowBytes, transform, cancellation);
+                if (settings.Clarity != 0)
+                    ApplyClarity(pixels, width, height, result.RowBytes, false, radius, settings.Clarity / 100, cancellation);
+            }
             return result;
         }
         catch { result.Dispose(); throw; }
     }
 
-    private static void ApplyChannelCurves(byte* source, byte* target, int width, int height, int sourceStride, int targetStride,
-        FloatPixelOp transform, CancellationToken cancellation)
+    private static (byte[] Red, byte[] Green, byte[] Blue) ChannelCurves(FloatPixelOp transform)
     {
         var red = new byte[256];
         var green = new byte[256];
@@ -246,7 +256,13 @@ public static unsafe partial class CameraRawPixels
             green[i] = sample[1];
             blue[i] = sample[2];
         }
+        return (red, green, blue);
+    }
 
+    private static void ApplyChannelCurves(byte* source, byte* target, int width, int height, int sourceStride, int targetStride,
+        FloatPixelOp transform, CancellationToken cancellation)
+    {
+        var (red, green, blue) = ChannelCurves(transform);
         ForRows(height, [MethodImpl(MethodImplOptions.AggressiveOptimization)] (int y) =>
         {
             var input = source + (long)y * sourceStride;

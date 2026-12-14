@@ -13,6 +13,94 @@ public static unsafe partial class CameraRawPixels
     private static readonly double[] LumaGreen = ByteUnit.Select(v => .7152 * v).ToArray();
     private static readonly double[] LumaBlue = ByteUnit.Select(v => .0722 * v).ToArray();
 
+    private static bool AllOpaque(byte* pixels, int width, int height, int stride, CancellationToken cancellation)
+    {
+        int translucent = 0;
+        const int rows = 32;
+        ForRows((height + rows - 1) / rows, block =>
+        {
+            if (Volatile.Read(ref translucent) != 0) return;
+            int end = Math.Min(height, (block + 1) * rows);
+            for (int y = block * rows; y < end; y++)
+            {
+                var row = pixels + (long)y * stride;
+                int x = 0;
+                if (Sse2.IsSupported)
+                {
+                    var alpha = Vector128.Create(0xff000000u);
+                    for (; x <= width - 4; x += 4)
+                    {
+                        var values = Sse2.And(Sse2.LoadVector128((uint*)(row + x * 4)), alpha);
+                        if (Sse2.MoveMask(Sse2.CompareEqual(values, alpha).AsByte()) == 0xffff) continue;
+                        Volatile.Write(ref translucent, 1);
+                        return;
+                    }
+                }
+                for (; x < width; x++)
+                {
+                    if (row[x * 4 + 3] == 255) continue;
+                    Volatile.Write(ref translucent, 1);
+                    return;
+                }
+            }
+        }, cancellation);
+        return translucent == 0;
+    }
+
+    private static void ApplyOpaqueToneClarity(byte* source, byte* target, int width, int height, int sourceStride,
+        int targetStride, int radius, double strength, (byte[] Red, byte[] Green, byte[] Blue) grade, CancellationToken cancellation)
+    {
+        var (red, green, blue) = grade;
+        var lumaRed = red.Select(value => LumaRed[value]).ToArray();
+        var lumaGreen = green.Select(value => LumaGreen[value]).ToArray();
+        var lumaBlue = blue.Select(value => LumaBlue[value]).ToArray();
+        int window = 2 * radius + 1;
+        const int rows = 96;
+        ForRows((height + rows - 1) / rows, band =>
+        {
+            int top = band * rows, bottom = Math.Min(height, top + rows);
+            int first = Math.Max(0, top - radius), last = Math.Min(height, bottom + radius);
+            using var planes = new PlanePool();
+            var luma = planes.Rent(width, clear: false);
+            var horizontal = planes.Rent((last - first) * width, clear: false);
+            for (int y = first; y < last; y++)
+            {
+                var pixel = source + (long)y * sourceStride;
+                for (int x = 0; x < width; x++, pixel += 4)
+                    luma[x] = (float)(lumaRed[pixel[0]] + lumaGreen[pixel[1]] + lumaBlue[pixel[2]]);
+                BlurLumaRow(luma.AsSpan(0, width), horizontal.AsSpan((y - first) * width, width), radius, window);
+            }
+            var sums = new double[width];
+            // Opaque RGB8 luma has at most 24 significand bits, with the smallest
+            // averaged nonzero value above 2^-19. All additions in this window are
+            // exact in double, so restarting the vertical sum at this band gives
+            // the same value as sliding it from the top of the image.
+            for (int k = -radius; k <= radius; k++)
+            {
+                int offset = (ClampedIndex(top + k, height) - first) * width;
+                for (int x = 0; x < width; x++) sums[x] += horizontal[offset + x];
+            }
+            var blurred = luma.AsSpan(0, width);
+            for (int y = top; y < bottom; y++)
+            {
+                int incoming = Math.Min(last - 1, ClampedIndex(y + radius + 1, height));
+                int outgoing = ClampedIndex(y - radius, height);
+                BlurLumaColumnRow(horizontal.AsSpan((incoming - first) * width, width),
+                    horizontal.AsSpan((outgoing - first) * width, width), sums, blurred, window);
+                var input = source + (long)y * sourceStride;
+                var output = target + (long)y * targetStride;
+                for (int x = 0; x < width; x++, input += 4, output += 4)
+                {
+                    output[0] = red[input[0]];
+                    output[1] = green[input[1]];
+                    output[2] = blue[input[2]];
+                    output[3] = 255;
+                }
+                WriteClarityRow(target + (long)y * targetStride, false, blurred, strength);
+            }
+        }, cancellation);
+    }
+
     // With Clarity alone, blur each luma row as it is read, then write the grade while producing
     // the vertical average. The two float rounding points and double running sums match BoxBlur.
     private static void ApplyClarity(byte* pixels, int width, int height, int stride, bool floating,

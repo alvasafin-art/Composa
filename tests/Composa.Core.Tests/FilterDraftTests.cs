@@ -89,6 +89,28 @@ public class FilterDraftTests
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Opaque_tone_and_clarity_bands_match_the_full_luma_plane(double scale)
+    {
+        using var image = Pixels.NewWorkingColor(1513, 769, ColorDepth.Eight, RgbProfile.DisplayP3);
+        var input = new PixelBuffer(image);
+        for (int y = 0; y < image.Height; y++)
+        for (int x = 0; x < image.Width; x++)
+            input.Write(x, y, new((x % 137) / 137f, (y % 157) / 157f, ((x + y) % 83) / 83f, 1));
+        Pixels.Invalidate(image);
+        var settings = new CameraRawSettings { Exposure = .67, Contrast = -8, Clarity = 48 };
+        var cache = new CameraRawPixels.DraftCache();
+        try
+        {
+            using var reference = CameraRawPixels.Apply(image, settings, scale, 70, default(CameraRawPreview), cache);
+            using var result = CameraRawPixels.Apply(image, settings, scale, 70);
+            Assert.Equal(reference.Bytes, result.Bytes);
+        }
+        finally { cache.Reset(); }
+    }
+
+    [Theory]
     [InlineData(0.9, false)]
     [InlineData(4, true)]
     [InlineData(10, true)]
