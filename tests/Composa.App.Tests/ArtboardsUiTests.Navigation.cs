@@ -34,7 +34,7 @@ public partial class ArtboardsUiTests
         var editor = new EditorSession(document);
         editor.ConvertToArtboards("Artboard 1");
         for (var i = 1; i < count; i++) editor.DuplicateArtboard($"Artboard {i + 1}", i % 4 * 270, i / 4 * 270);
-        var window = new MainWindow { Width = 1440, Height = 960 };
+        var window = new MainWindow { Width = 1540, Height = 960 };
         var canvas = window.Canvas;
         var times = new List<double>();
         using var process = Process.GetCurrentProcess();
@@ -44,7 +44,13 @@ public partial class ArtboardsUiTests
             window.AddSession(editor);
             Pump();
             canvas.FitAllArtboards();
+            // Use a physical-pixel anchor that both zoom levels can represent exactly.
+            var firstOrigin = canvas.ToScreen(SKPoint.Empty);
+            var alignment = new Vector(Math.Round(firstOrigin.X) - firstOrigin.X, Math.Round(firstOrigin.Y) - firstOrigin.Y);
+            if (alignment != default)
+                Pan(window, canvas.TranslatePoint(new Point(canvas.Bounds.Width / 2, canvas.Bounds.Height / 2), window)!.Value, alignment);
             await Settle(canvas);
+            Assert.Equal(1, canvas.Zoom);
             Assert.Equal(count - 1, canvas.VisibleNeighborArtboards);
             var cold = canvas.ArtboardPreviewComputations;
             Assert.True(cold >= count - 1);
@@ -73,23 +79,39 @@ public partial class ArtboardsUiTests
             Pan(window, local, new(-180, -100));
             await Settle(canvas);
             Assert.Equal(warm, canvas.ArtboardPreviewComputations);
-            canvas.ZoomTo(scale * 1.4, center);
+            var nativeOrigin = canvas.ToScreen(SKPoint.Empty);
+            canvas.ZoomTo(.73, nativeOrigin);
             await Settle(canvas);
             var zoomed = canvas.ArtboardPreviewComputations;
             Assert.InRange(zoomed - warm, 1, count - 1);
-            canvas.ZoomTo(scale, center);
+            var reducedStart = editor.ActiveArtboard!.Id;
+            // A different focus can round the same world origin onto a different device-pixel phase.
+            await VisitReducedFocuses();
+            var warmReduced = canvas.ArtboardPreviewComputations;
+            await VisitReducedFocuses();
+            Assert.Equal(warmReduced, canvas.ArtboardPreviewComputations);
+            canvas.ZoomTo(scale, nativeOrigin);
             await Settle(canvas);
-            Assert.Equal(zoomed, canvas.ArtboardPreviewComputations);
+            Assert.Equal(warmReduced, canvas.ArtboardPreviewComputations);
 
             using var color = DocumentRenderer.Flatten(document);
             var neighbor = editor.Artboards.First(board => board.Id != editor.ActiveArtboard!.Id);
             Assert.Equal(color.GetPixel(128, 128), Sample(window, canvas, editor, neighbor, 128, 128));
             Assert.InRange(canvas.ArtboardPreviewBytes, 1, CanvasView.ArtboardCacheLimit);
             process.Refresh();
-            output.WriteLine(FormattableString.Invariant($"{count} artboards, 24 layers each. Warm switch median {times.Order().ElementAt(times.Count / 2):F2} ms, 0 recomputations. Zoom computed {zoomed - warm} tiles, return pan/zoom computed 0. Cache {canvas.ArtboardPreviewBytes:N0} bytes, process private memory {process.PrivateMemorySize64:N0} bytes."));
+            output.WriteLine(FormattableString.Invariant($"{count} artboards, 24 layers each. Warm switch median {times.Order().ElementAt(times.Count / 2):F2} ms, 0 recomputations. Zoom computed {zoomed - warm} tiles, repeated reduced-focus cycle and return zoom computed 0. Cache {canvas.ArtboardPreviewBytes:N0} bytes, process private memory {process.PrivateMemorySize64:N0} bytes."));
 
             canvas.ZoomTo(.77, center);
             Pump();
+
+            async Task VisitReducedFocuses()
+            {
+                foreach (var id in ids.Where(id => id != reducedStart).Append(reducedStart))
+                {
+                    Assert.True(editor.SelectArtboard(id));
+                    await Settle(canvas);
+                }
+            }
         }
         finally { editor.MarkEmbeddedSaved(); window.Close(); Pump(); }
         var completedAtClose = canvas.ArtboardPreviewsRendered;
@@ -197,6 +219,71 @@ public partial class ArtboardsUiTests
             Assert.Equal(before + 1, canvas.ArtboardPreviewComputations);
         }
         finally { canvas.Session = null; window.Close(); Pump(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(1.0)]
+    [InlineData(.73)]
+    public async Task Textured_preview_samples_the_same_device_pixels_as_direct_rendering(double zoom)
+    {
+        var editor = EditorSession.NewCanvas(64, 64, SKColors.Coral);
+        editor.ConvertToArtboards("Small");
+        var small = editor.ActiveArtboard!.Id;
+        editor.AddArtboard("Textured", SKRectI.Create(116, 5, 180, 140));
+        var textured = editor.ActiveArtboard!;
+        var pixels = Pixels.NewColor(180, 140);
+        FillTexture(pixels);
+        editor.Document.Layers.Add(Layer.Raster("Texture", pixels));
+        editor.InvalidateAll();
+        editor.SelectArtboard(small);
+        var canvas = new CanvasView { Session = editor };
+        var window = new Window { Width = 801, Height = 520, Content = canvas };
+        window.Show();
+        try
+        {
+            canvas.FitAllArtboards();
+            canvas.ZoomTo(zoom);
+            await Settle(canvas);
+            var screen = canvas.ToScreen(new(textured.X, textured.Y));
+            var scaling = (float)window.RenderScaling;
+            var left = (float)screen.X * scaling;
+            var top = (float)screen.Y * scaling;
+            Assert.True(left != MathF.Floor(left) || top != MathF.Floor(top));
+            var expectedRegion = new SKRectI((int)Math.Floor(left), (int)Math.Floor(top),
+                (int)Math.Ceiling(left + pixels.Width * zoom), (int)Math.Ceiling(top + pixels.Height * zoom));
+            using var expected = Pixels.NewColor((int)Math.Ceiling(canvas.Bounds.Width * scaling),
+                (int)Math.Ceiling(canvas.Bounds.Height * scaling));
+            var scale = (float)(zoom / scaling) * scaling;
+            DocumentRenderer.Render(textured.Contents, expected, expectedRegion, new RenderView(scale, new(-left / scale, -top / scale)));
+
+            using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("No rendered frame");
+            var canvasPosition = canvas.TranslatePoint(default, window)!.Value;
+            var sample = expectedRegion;
+            sample.Inflate(-3, -3);
+            using var actual = Pixels.NewColor(sample.Width, sample.Height);
+            frame.CopyPixels(new((int)Math.Round(canvasPosition.X * scaling) + sample.Left,
+                (int)Math.Round(canvasPosition.Y * scaling) + sample.Top, sample.Width, sample.Height),
+                actual.GetPixels(), actual.ByteCount, actual.RowBytes);
+            for (var y = 0; y < sample.Height; y++)
+                Assert.True(expected.GetPixelSpan().Slice((sample.Top + y) * expected.RowBytes + sample.Left * 4, sample.Width * 4)
+                    .SequenceEqual(actual.GetPixelSpan().Slice(y * actual.RowBytes, sample.Width * 4)), $"Different pixels in row {y} at zoom {zoom}");
+        }
+        finally { canvas.Session = null; window.Close(); Pump(); }
+
+        static void FillTexture(SKBitmap bitmap)
+        {
+            var data = bitmap.GetPixelSpan();
+            for (var y = 0; y < bitmap.Height; y++)
+                for (var x = 0; x < bitmap.Width; x++)
+                {
+                    var index = y * bitmap.RowBytes + x * 4;
+                    data[index] = (byte)((x * 67 + y * 51) % 256);
+                    data[index + 1] = (byte)((x * 11 + y * 37) % 256);
+                    data[index + 2] = (byte)((x * 25 + y * 101) % 256);
+                    data[index + 3] = 255;
+                }
+            Pixels.Invalidate(bitmap);
+        }
     }
 
     private static void Pan(Window window, Point from, Vector offset)
