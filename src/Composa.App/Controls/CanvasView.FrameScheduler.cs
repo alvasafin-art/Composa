@@ -211,7 +211,11 @@ public sealed partial class CanvasView
         var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)at.X, (float)at.Y));
         var previousVersion = publishedFrameVersion;
         var previousView = publishedFrame?.ViewStamp;
+        var focusChanged = artboardFocusFrame;
+        PrepareArtboardPreview(view, Bounds.Size);
         UpdateViewCache(view, Bounds.Size, asynchronousOnly: true);
+        // Submit the active frame first, then start any visible neighbor work before recording the scene.
+        StartArtboardWorker(allowInline: focusChanged && frameWork == null && publishedFrameVersion == frameVersion);
         if (frameWork == null && (previousVersion != publishedFrameVersion || previousView != publishedFrame?.ViewStamp))
             InvalidateVisual(); // No-damage acknowledgement still updates the compositor receipt.
         if (frameViewDeferred && frameWork == null) InvalidateVisual(); // Native synchronous copy, or a covered cache.
@@ -477,6 +481,7 @@ public sealed partial class CanvasView
         viewKey = (grid.Scale, grid.Origin, grid.Width, grid.Height);
         reducedCacheOffset = plan.Mapping.OutputOffset is { } offset ? new Point(-offset.X, -offset.Y) : null;
         viewHasFullBands = fullBands;
+        TrackArtboardFrame(plan, version);
     }
 
     private static async Task CompleteCanvasFrame(WeakReference<CanvasView> owner, Dispatcher dispatcher, FrameWork work, Task<FrameOutput> rendering)
@@ -569,6 +574,7 @@ public sealed partial class CanvasView
         publishedFrameVersion = frameVersion;
         publishedFrameInputAt = frameInputAt;
         PublishedFrameAgeMs = Stopwatch.GetElapsedTime(frameInputAt).TotalMilliseconds;
+        TrackArtboardFrame(plan, frameVersion);
     }
 
     private void RecordPresentedFrame(PresentedFrame frame)

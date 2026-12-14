@@ -14,6 +14,10 @@ public sealed partial class EditorSession
     public event Action<SKPointI>? ArtboardsChanged;
     public int ArtboardRevision { get; private set; }
     public int ArtboardLayoutRevision { get; private set; }
+    public bool IsChangingArtboardFocus { get; private set; }
+
+    public bool CanCacheArtboardFrame => ActiveArtboard != null && !GpuAcceleration.EditorEnabled && CanUseRegularViewport && !IsEditingMask &&
+        !IsEditingChannel && ViewFilterDraft == null && ActiveLayer?.HasWarp != true;
 
     // An editable clone and the frozen state it started from share a version until its pixels change.
     // Weak keys let history and its contents expire independently of the preview cache.
@@ -136,7 +140,16 @@ public sealed partial class EditorSession
         project.ArtboardItems.Add(ActiveArtboard);
     }
 
-    public bool SelectArtboard(Guid id)
+    public bool SelectArtboard(Guid id) => SelectArtboard(id, clearLayerSelection: false);
+
+    /// <summary>Targets the artboard itself when its title or header is selected.</summary>
+    public void FocusArtboard(Guid id)
+    {
+        if (ActiveArtboard?.Id == id) ClearLayerSelection();
+        else SelectArtboard(id, clearLayerSelection: true);
+    }
+
+    private bool SelectArtboard(Guid id, bool clearLayerSelection)
     {
         if (project == null || IsInTransaction || id == ActiveArtboard?.Id) return false;
         if (!project.ArtboardItems.Exists(artboard => artboard.Id == id)) return false;
@@ -150,13 +163,25 @@ public sealed partial class EditorSession
         project.ArtboardItems[index] = ActiveArtboard;
         document = ActiveArtboard.Contents;
         ResetArtboardTargets();
+        if (clearLayerSelection)
+        {
+            document.SetActive(null);
+            alignmentAnchor = null;
+            SelectedEffect = null;
+        }
         Revision++;
-        NotifyArtboardChange(before, layoutChanged: false);
-        InvalidateArtboardView();
-        LayersChanged?.Invoke();
-        SelectionChanged?.Invoke();
-        ChannelsChanged?.Invoke();
-        PromptRegionsChanged?.Invoke();
+        var wasChangingFocus = IsChangingArtboardFocus;
+        IsChangingArtboardFocus = true;
+        try
+        {
+            NotifyArtboardChange(before, layoutChanged: false);
+            InvalidateArtboardView();
+            LayersChanged?.Invoke();
+            SelectionChanged?.Invoke();
+            ChannelsChanged?.Invoke();
+            PromptRegionsChanged?.Invoke();
+        }
+        finally { IsChangingArtboardFocus = wasChangingFocus; }
         return true;
     }
 

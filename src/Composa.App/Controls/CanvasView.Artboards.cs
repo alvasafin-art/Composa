@@ -57,12 +57,15 @@ public sealed partial class CanvasView
 
     private void OnArtboardsChanged(SKPointI offset)
     {
+        ParkArtboardFrame();
         ClearArtboardCopy();
         origin += new Vector(offset.X * UnitsPerPixel, offset.Y * UnitsPerPixel);
         moveGroupScope = moveHover = null;
         cropRect = null;
         brushOutsideArtboard = false;
         if (session?.ActiveArtboard == null) ClearArtboardPreview();
+        artboardFocusFrame = session?.IsChangingArtboardFocus == true;
+        ClearVisibilityFrames();
         ResetFrameScheduler();
         InvalidateCanvas();
         ViewChanged?.Invoke();

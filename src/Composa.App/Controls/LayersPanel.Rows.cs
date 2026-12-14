@@ -38,6 +38,7 @@ public sealed partial class LayersPanel
     private sealed class RowHost : Decorator
     {
         internal (string Name, bool Expanded, bool Active, bool Selected)? ArtboardState;
+        internal ArtboardHeader? Header;
         internal Border? Main;
         internal Appearance? Shown;
         internal FilterPreview? Preview;

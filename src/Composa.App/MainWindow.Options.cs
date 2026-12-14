@@ -100,14 +100,19 @@ public sealed partial class MainWindow
         ClearStaleLayoutProposal();
         var presentation = DescribeOptions(editor);
         var id = editor.Document.ActiveLayerId;
-        var layerChanged = id != optionsTarget.LayerId;
-        var presentationChanged = presentation != optionsPresentation;
+        var boardChanged = presentation.Board != optionsPresentation.Board;
+        var layerChanged = id != optionsTarget.LayerId || boardChanged;
+        // Move's raster inspector resolves the current layer through its binding. A board change alone
+        // leaves these controls compatible, even though the editable document was replaced.
+        var retargetArtboard = editor.IsChangingArtboardFocus && presentation.Tool == Tool.Move && CanRetargetProperties(presentation) &&
+            presentation with { Board = optionsPresentation.Board } == optionsPresentation;
+        var presentationChanged = !retargetArtboard && presentation != optionsPresentation;
         if ((presentationChanged || layerChanged) && !CanKeepToolOptions(optionsPresentation, presentation, layerChanged))
         {
             RebuildOptions(updateLayout: false);
             return true;
         }
-        if (layerChanged || presentation.Board != optionsPresentation.Board) propertiesView.Offset = default;
+        if (layerChanged) propertiesView.Offset = default;
         if (layerChanged)
         {
             // A partially typed coordinate belongs to the old layer. End the edit before rebinding.

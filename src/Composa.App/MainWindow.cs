@@ -533,12 +533,13 @@ public sealed partial class MainWindow : Window
         added.LayersChanged += () =>
         {
             if (added != session) return;
+            if (added.IsChangingArtboardFocus) floatingBoundsMask = null;
             OnSessionLayersChanged();
             UpdateStatus();
         };
         added.ChannelsChanged += () =>
         {
-            if (added != session) return;
+            if (added != session || added.IsChangingArtboardFocus) return;
             UpdateStatus();
             UpdateLayerOptions();
         };
@@ -556,6 +557,8 @@ public sealed partial class MainWindow : Window
             if (paintingSelection && wasPaintingSelection) return;
             wasPaintingSelection = paintingSelection;
             floatingBoundsMask = null;
+            // The final target was already refreshed by LayersChanged during artboard navigation.
+            if (added.IsChangingArtboardFocus) return;
             if (added.IsMovingPixels)
             {
                 RefreshAiFloatingPosition();

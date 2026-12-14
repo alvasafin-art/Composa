@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Threading;
 using Composa.ColorManagement;
@@ -13,6 +14,7 @@ public sealed partial class CanvasView
     private const int ArtboardTileLimit = 1024;
     private const int ArtboardBatchSize = 8;
     private const long ArtboardBatchBytes = 4L << 20;
+    private const long ArtboardFocusPreviewWork = 3_000_000;
     internal const long ArtboardCacheLimit = 96L << 20;
 
     private readonly Dictionary<ArtboardTileKey, ArtboardTile> artboardTiles = [];
@@ -43,7 +45,8 @@ public sealed partial class CanvasView
         internal long Used = used;
     }
 
-    private sealed record ArtboardRequest(ArtboardTileKey Key, double Distance, Func<CancellationToken, SKBitmap> Render);
+    private sealed record ArtboardRequest(ArtboardTileKey Key, double Distance, Func<CancellationToken, SKBitmap> Render,
+        long InlineWork = long.MaxValue);
     private sealed class ArtboardWork(ArtboardRequest request)
     {
         internal ArtboardRequest Request { get; } = request;
@@ -88,6 +91,7 @@ public sealed partial class CanvasView
 
     private void ClearArtboardPreview()
     {
+        ClearArtboardFrames();
         if (artboardWork != null)
             foreach (var work in artboardWork) work.Cancellation.Cancel();
         artboardLayout = null;
@@ -96,13 +100,20 @@ public sealed partial class CanvasView
         ArtboardPreviewBytes = 0;
     }
 
-    private ArtboardPresentation? CaptureArtboardPreview(SKMatrix view, Size size)
+    private ArtboardPreviewLayout? PrepareArtboardPreview(SKMatrix view, Size size)
     {
         if (session?.ActiveArtboard is not { } active) return null;
         var key = new ArtboardLayoutKey(active.Id, session.ArtboardRevision, session.ArtboardLayoutRevision,
             view, size, (float)Scaling, DisplayProfile);
         if (artboardLayout?.Key != key) PlanArtboardPreview(active, key);
-        var plan = artboardLayout!;
+        return artboardLayout;
+    }
+
+    private ArtboardPresentation? CaptureArtboardPreview(SKMatrix view, Size size)
+    {
+        if (PrepareArtboardPreview(view, size) is not { } plan) return null;
+        QueueArtboardWorker();
+        var key = plan.Key;
         if (plan.Dense is { } dense)
         {
             var image = RetainTile(dense);
@@ -249,6 +260,9 @@ public sealed partial class CanvasView
         foreach (var area in areas)
         {
             if (exceeded) break;
+            var contents = area.Board.Contents;
+            var inlineEligible = artboardFocusFrame && scale >= .5f && contents.Layers.Count <= 64 &&
+                IsPlainArtboardRasterStack(contents, key.Profile);
             foreach (var tile in ArtboardTileRegions(area))
             {
                 bytes += tile.Bytes;
@@ -275,7 +289,8 @@ public sealed partial class CanvasView
                 var visible = SKRect.Intersect(ToScreen(area, tile.Region, tile.Level, key.Scaling), viewport);
                 var dx = visible.MidX - viewport.MidX;
                 var dy = visible.MidY - viewport.MidY;
-                missing.Add(new(tile, dx * dx + dy * dy, token => RenderArtboardTile(area.Board.Contents, tile, token)));
+                var inlineWork = inlineEligible ? tile.Bytes / 4 * Math.Max(1, contents.Layers.Count) : long.MaxValue;
+                missing.Add(new(tile, dx * dx + dy * dy, token => RenderArtboardTile(contents, tile, token), inlineWork));
             }
         }
 
@@ -283,7 +298,6 @@ public sealed partial class CanvasView
             foreach (var work in artboardWork)
                 if (!wanted.Contains(work.Request.Key)) work.Cancellation.Cancel();
         artboardLayout = new(key, areas, names, new(missing.OrderBy(request => request.Distance)), wanted, dense);
-        QueueArtboardWorker();
     }
 
     private static IEnumerable<ArtboardTileKey> ArtboardTileRegions(ArtboardArea area)
@@ -321,10 +335,15 @@ public sealed partial class CanvasView
         Dispatcher.UIThread.Post(StartArtboardWorker, DispatcherPriority.Background);
     }
 
-    private async void StartArtboardWorker()
+    private void StartArtboardWorker() => StartArtboardWorker(allowInline: false);
+
+    private async void StartArtboardWorker(bool allowInline)
     {
         artboardWorkerQueued = false;
-        if (artboardLayout is not { } plan) return;
+        if (artboardWork != null || artboardLayout is not { Missing: > 0 } plan) return;
+        var inline = allowInline && plan.Requests.Count <= ArtboardBatchSize &&
+            plan.Requests.All(request => request.InlineWork <= ArtboardFocusPreviewWork) &&
+            plan.Requests.Sum(request => request.InlineWork) <= ArtboardFocusPreviewWork;
         var batch = new List<ArtboardWork>(ArtboardBatchSize);
         long bytes = 0;
         while (batch.Count < ArtboardBatchSize && plan.Requests.TryPeek(out var request))
@@ -345,8 +364,19 @@ public sealed partial class CanvasView
         try
         {
             // Multiple small artwork tiles can share one dispatch and one visual invalidation.
-            var parallelism = Math.Clamp(Environment.ProcessorCount / 3, 1, Math.Min(batch.Count, 4));
-            await Task.Run(() => Parallel.ForEach(batch, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, work => work.Run()));
+            var next = 0;
+            if (inline)
+            {
+                var started = Stopwatch.GetTimestamp();
+                do { batch[next++].Run(); }
+                while (next < batch.Count && Stopwatch.GetElapsedTime(started).TotalMilliseconds < 4);
+            }
+            if (next < batch.Count)
+            {
+                // Yield to input if the small stack exceeded its preparation time budget.
+                var parallelism = Math.Clamp(Environment.ProcessorCount / 3, 1, Math.Min(batch.Count - next, 4));
+                await Task.Run(() => Parallel.For(next, batch.Count, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, i => batch[i].Run()));
+            }
             var published = false;
             foreach (var work in batch)
             {

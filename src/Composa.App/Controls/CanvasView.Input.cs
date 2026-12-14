@@ -335,14 +335,14 @@ public sealed partial class CanvasView
                 e.Handled = true;
                 return;
             }
-            session.SelectArtboard(board.Id);
             if (title)
             {
-                session.ClearLayerSelection();
+                session.FocusArtboard(board.Id);
                 e.Pointer.Capture(null);
                 e.Handled = true;
                 return;
             }
+            session.SelectArtboard(board.Id);
             pressDocument = currentDocument = ToDocument(point.Position);
             snapFrom = snapTo = pressDocument;
         }

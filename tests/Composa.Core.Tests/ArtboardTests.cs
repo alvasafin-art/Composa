@@ -10,6 +10,30 @@ namespace Composa.Core.Tests;
 public class ArtboardTests
 {
     [Fact]
+    public void Focusing_an_artboard_header_publishes_the_final_selection_once()
+    {
+        var editor = EditorSession.NewCanvas(80, 48, SKColors.Coral);
+        editor.ConvertToArtboards("First");
+        var first = editor.ActiveArtboard!.Id;
+        editor.DuplicateArtboard("Second", 110, 0);
+        int layersChanged = 0;
+        editor.LayersChanged += () =>
+        {
+            layersChanged++;
+            Assert.Equal(first, editor.ActiveArtboard!.Id);
+            Assert.Null(editor.ActiveLayer);
+            Assert.True(editor.IsChangingArtboardFocus);
+        };
+        var history = editor.History.CurrentId;
+
+        editor.FocusArtboard(first);
+
+        Assert.Equal(1, layersChanged);
+        Assert.Equal(history, editor.History.CurrentId);
+        Assert.False(editor.IsChangingArtboardFocus);
+    }
+
+    [Fact]
     public void Artboard_content_versions_survive_navigation_position_changes_and_history()
     {
         var session = EditorSession.NewCanvas(80, 48, SKColors.Coral);

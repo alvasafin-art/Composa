@@ -71,6 +71,18 @@ public partial class ArtboardsUiTests
             Assert.Equal(history, editor.History.CurrentId);
             Assert.Equal(warm, canvas.ArtboardPreviewComputations);
 
+            var focusedStart = editor.ActiveArtboard!.Id;
+            var focusedReuse = canvas.ArtboardFramesReused;
+            var renderedPixels = canvas.FrameRenderedPixels;
+            foreach (var id in ids.Where(id => id != focusedStart).Append(focusedStart))
+            {
+                Assert.True(editor.SelectArtboard(id));
+                await Settle(canvas);
+            }
+            Assert.Equal(focusedReuse + count, canvas.ArtboardFramesReused);
+            Assert.Equal(renderedPixels, canvas.FrameRenderedPixels);
+            Assert.InRange(canvas.ArtboardFrameCacheBytes, 1, CanvasView.ArtboardFrameCacheLimit);
+
             var scale = canvas.Zoom;
             var center = new Point(canvas.Bounds.Width / 2, canvas.Bounds.Height / 2);
             var local = canvas.TranslatePoint(center, window)!.Value;
@@ -118,6 +130,7 @@ public partial class ArtboardsUiTests
         for (var i = 0; i < 8; i++) { await Task.Delay(2, TestContext.Current.CancellationToken); Pump(); }
         Assert.Equal(completedAtClose, canvas.ArtboardPreviewsRendered);
         Assert.Equal(0, canvas.ArtboardPreviewBytes);
+        Assert.Equal(0, canvas.ArtboardFrameCacheBytes);
     }
 
     [AvaloniaFact]
@@ -217,6 +230,45 @@ public partial class ArtboardsUiTests
             Pan(window, point, new(384, 0));
             await Settle(canvas);
             Assert.Equal(before + 1, canvas.ArtboardPreviewComputations);
+        }
+        finally { canvas.Session = null; window.Close(); Pump(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Moving_layers_into_a_warm_artboard_discards_its_previous_focused_frame()
+    {
+        GpuAcceleration.Configure(filters: false, editor: false);
+        var editor = EditorSession.NewCanvas(96, 64, SKColors.Coral);
+        editor.ConvertToArtboards("Source");
+        var source = editor.ActiveArtboard!.Id;
+        editor.AddArtboard("Destination", SKRectI.Create(110, 0, 96, 64));
+        var destination = editor.ActiveArtboard!.Id;
+        editor.SetArtboard("Destination", editor.ActiveArtboard.Bounds, SKColors.SteelBlue);
+        editor.SelectArtboard(source);
+        var canvas = new CanvasView { Session = editor };
+        var window = new Window { Width = 800, Height = 520, Content = canvas };
+        window.Show();
+        try
+        {
+            canvas.FitAllArtboards();
+            await Settle(canvas);
+            Assert.True(editor.SelectArtboard(destination));
+            await Settle(canvas);
+            Assert.Equal(SKColors.SteelBlue, Sample(window, canvas, editor, editor.ActiveArtboard!, 30, 30));
+            Assert.True(editor.SelectArtboard(source));
+            await Settle(canvas);
+            Assert.Equal(1, canvas.ArtboardFramesReused);
+
+            editor.MoveSelectedLayersToArtboard(destination);
+            await Settle(canvas);
+            Assert.Equal(destination, editor.ActiveArtboard!.Id);
+            Assert.Equal(1, canvas.ArtboardFramesReused);
+            Assert.Equal(SKColors.Coral, Sample(window, canvas, editor, editor.ActiveArtboard, 30, 30));
+
+            editor.Undo();
+            Assert.True(editor.SelectArtboard(destination));
+            await Settle(canvas);
+            Assert.Equal(SKColors.SteelBlue, Sample(window, canvas, editor, editor.ActiveArtboard!, 30, 30));
         }
         finally { canvas.Session = null; window.Close(); Pump(); }
     }
