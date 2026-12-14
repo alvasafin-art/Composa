@@ -37,6 +37,7 @@ public sealed partial class CanvasView
         internal readonly ViewportImage? Baseline = baseline;
         internal readonly CanvasFrameBuffers.Buffer? Target = target;
         internal readonly SKRectI[] Copy = copy;
+        internal double TileTimeMs;
     }
     private sealed class FrameOutput(CanvasFrameBuffers.Buffer? buffer, bool fullBands,
         Dictionary<SKPointI, StrokePreviewTile>? tiles = null, bool committedOverlayMatches = false) : IDisposable
@@ -310,7 +311,7 @@ public sealed partial class CanvasView
             layer.Pixels is { ColorType: SKColorType.Rgba8888 } raster && Pixels.ProfileOf(raster).Equals(displayProfile) && layer.Matrix == SKMatrix.Identity);
     }
 
-    private (SKBitmap? Cache, SKRect Source, SKRect Target) QueueCanvasFrame(FramePlan plan)
+    private (SKBitmap? Cache, SKRect Source, SKRect Target) QueueCanvasFrame(FramePlan plan, bool preparing)
     {
         if (frameWork is { } running)
         {
@@ -347,10 +348,23 @@ public sealed partial class CanvasView
             var work = new FrameWork(capture, session!, session!.Document, plan, frameVersion, frameEpoch, frameInputAt, baseline, target, copy);
             frameWork = work;
             var gate = BeforeFrameRender;
-            var owner = new WeakReference<CanvasView>(this);
-            _ = CompleteCanvasFrame(owner, this.Dispatcher, work, Task.Run(() => RenderCanvasFrame(work, gate)));
+            if (preparing && plan.StrokeTiles is { } tiles && tiles.Scratch.CanRenderLocally(plan))
+                SubmitLocalStroke(work, gate);
+            else _ = CompleteCanvasFrame(new(this), this.Dispatcher, work, Task.Run(() => RenderCanvasFrame(work, gate)));
         }
         return CachedFramePresentation(plan.View);
+    }
+
+    // Record small warm patches together with the pointer overlay so they
+    // reach the compositor in the same transaction.
+    private void SubmitLocalStroke(FrameWork work, Action? before)
+    {
+        FrameOutput? output = null;
+        Exception? error = null;
+        try { output = RenderCanvasFrame(work, before); }
+        catch (OperationCanceledException) { }
+        catch (Exception failure) { error = failure; }
+        FinishCanvasFrame(work, output, error);
     }
 
     private static FrameOutput RenderCanvasFrame(FrameWork work, Action? before)
@@ -360,6 +374,7 @@ public sealed partial class CanvasView
         {
             before?.Invoke();
             work.Cancellation.Token.ThrowIfCancellationRequested();
+            var tileStart = work.Plan.StrokeTiles == null ? 0 : Stopwatch.GetTimestamp();
             work.Capture.Prepare();
 #if CANVAS_PERFORMANCE
             var strokeStarted = work.Plan.StrokeTiles == null ? 0 : Stopwatch.GetTimestamp();
@@ -398,6 +413,7 @@ public sealed partial class CanvasView
             if (work.Plan.StrokeTiles != null)
             {
                 var tiles = CreateStrokeTiles(target, work.Plan);
+                work.TileTimeMs = Stopwatch.GetElapsedTime(tileStart).TotalMilliseconds;
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("stroke viewport damage", strokeStarted);
 #endif
@@ -556,6 +572,7 @@ public sealed partial class CanvasView
         {
             if (compatible && output?.Tiles is { } tiles)
             {
+                work.Plan.StrokeTiles!.Scratch.RecordRender(work.Plan, work.TileTimeMs);
                 StrokeTileFrames++;
                 PublishStrokeTiles(work, tiles);
                 output.Tiles = null;
@@ -579,6 +596,7 @@ public sealed partial class CanvasView
             }
         }
         finally { output?.Dispose(); work.Cancellation.Dispose(); }
+        if (tilesPublished && work.Version == frameVersion && work.Plan.StrokeTiles != null) return;
         if (!frameDetached && session != null)
         {
             // Submit the latest pending state before painting this coherent prefix.

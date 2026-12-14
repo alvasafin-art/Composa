@@ -478,7 +478,7 @@ public sealed partial class CanvasView : Decorator
             using var lease = feature.Lease();
             var canvas = lease.SkCanvas;
             canvas.Save();
-            canvas.ClipRect(new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height));
+            canvas.ClipRect(new SKRect((float)Bounds.Left, (float)Bounds.Top, (float)Bounds.Right, (float)Bounds.Bottom));
             draw(canvas, lease.GrContext);
             canvas.Restore();
         }
@@ -644,7 +644,7 @@ public sealed partial class CanvasView : Decorator
         {
             if (strokePreviewFrame == null) PrepareStrokePreview(size, view.MapRect(documentRect), cacheSource, cacheTarget, scaling, nearest);
         }
-        else if (strokePreviewFrame != null) ResetStrokePreview();
+        else if (strokePreviewFrame != null) ResetStrokePreview(viewportReplacingStroke: true);
 
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("canvas prepare", preparing);
@@ -861,7 +861,7 @@ public sealed partial class CanvasView : Decorator
                 MarkSynchronousFrame(plan, conservative: false); // A pan entirely inside the cached border needs no compositor.
                 return (viewCache, source, target);
             }
-            return QueueCanvasFrame(PlanStrokeTiles(plan));
+            return QueueCanvasFrame(PlanStrokeTiles(plan), asynchronousOnly);
         }
         if (asynchronousOnly) return CachedFramePresentation(view);
         PrepareSynchronousFrame(!dirtyForFrame.IsEmpty);
