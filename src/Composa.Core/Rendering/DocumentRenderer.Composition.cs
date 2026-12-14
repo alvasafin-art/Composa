@@ -99,7 +99,7 @@ public static partial class DocumentRenderer
                 stableEnd = end;
                 start = end;
                 // Keep a checkpoint in the middle for edits below the selected layer.
-                if (layers.Count >= 16 && start >= layers.Count / 2 && checkpoints.Count == 0 && !activeCheckpoint) Save(start);
+                if (layers.Count >= 32 && start >= layers.Count / 2 && checkpoints.Count == 0 && !activeCheckpoint) Save(start);
             }
             Save(stableEnd);
             // Admit only a working set that fits. Favor the checkpoint below the

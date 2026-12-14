@@ -509,7 +509,8 @@ public sealed partial class CanvasView : Decorator
         }
         private readonly PixelLease lease = new(pixels, ownsPixels, released);
         public SKBitmap Pixels => pixels;
-        private SKImage? image;
+        private SKImage? image, opaqueImage;
+        private bool testedOpacity;
         private int references = 1;
 
         public SKImage Image
@@ -517,16 +518,31 @@ public sealed partial class CanvasView : Decorator
             get
             {
                 if (image != null) return image;
-                // The pixels already contain the display's RGB values.
-                using var raw = new SKPixmap(pixels.Info.WithColorSpace(null), pixels.GetPixels(), pixels.RowBytes);
-                var native = lease.Borrow();
-                try
-                {
-                    return image = SKImage.FromPixels(raw, static (_, context) => ((NativeLease)context).Release(), native)
-                        ?? throw new InvalidOperationException("The canvas image could not be created.");
-                }
-                catch { native.Release(); throw; }
+                return image = BorrowImage(pixels.Info);
             }
+        }
+
+        public SKImage? OpaqueImage(SKSizeI valid)
+        {
+            if (testedOpacity) return opaqueImage;
+            var info = pixels.Info.WithSize(valid.Width, valid.Height);
+            using var pixmap = new SKPixmap(info, pixels.GetPixels(), pixels.RowBytes);
+            if (pixmap.ComputeIsOpaque()) opaqueImage = BorrowImage(info.WithAlphaType(SKAlphaType.Opaque));
+            testedOpacity = true;
+            return opaqueImage;
+        }
+
+        private SKImage BorrowImage(SKImageInfo info)
+        {
+            // The pixels already contain the display's RGB values.
+            using var raw = new SKPixmap(info.WithColorSpace(null), pixels.GetPixels(), pixels.RowBytes);
+            var native = lease.Borrow();
+            try
+            {
+                return SKImage.FromPixels(raw, static (_, context) => ((NativeLease)context).Release(), native)
+                    ?? throw new InvalidOperationException("The canvas image could not be created.");
+            }
+            catch { native.Release(); throw; }
         }
 
         public void Retain() => Interlocked.Increment(ref references);
@@ -535,6 +551,7 @@ public sealed partial class CanvasView : Decorator
         {
             if (Interlocked.Decrement(ref references) != 0) return;
             image?.Dispose();
+            opaqueImage?.Dispose();
             lease.Release();
         }
     }
@@ -604,6 +621,7 @@ public sealed partial class CanvasView : Decorator
         var frameReceipt = cache != null && !rescaledViewportVisible && publishedFrame is { } precise
             ? new PresentedFrame(++frameDrawOrder, publishedFrameVersion, frameEpoch, precise.ViewStamp, publishedFrameInputAt) : null;
         var renderEpoch = frameEpoch;
+        var currentPresentation = frameReceipt?.View == CurrentFrameView;
         var frameObserver = FramePresentedForDiagnostics;
         var observerGrid = publishedFrame?.Grid;
         presentation?.Retain();
@@ -612,6 +630,7 @@ public sealed partial class CanvasView : Decorator
         var rulers = CaptureRulers((float)Scaling);
         var grid = ShowPixelGrid && zoom >= 8;
         var nearest = gestureImage == null && zoom >= 1;
+        var rescaled = rescaledViewportVisible;
         // While the selection is being dragged, the overlay draws it at its new place; the outline it left behind stays hidden.
         var outline = drag is Drag.MoveSelection or Drag.SceneCamera ? null : AntsOutline();
         // Reduced views expose more contours at once. Live brush previews also change before batches can be reused.
@@ -636,11 +655,20 @@ public sealed partial class CanvasView : Decorator
 #if CANVAS_PERFORMANCE
             var backdropStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            canvas.Clear(backdrop);
             var screenRect = view.MapRect(documentRect);
-            artboardOverlay?.Backdrop(canvas);
-            if (artboardOverlay == null) DrawPageShadow(canvas, screenRect, size);
-            DrawCheckerboard(canvas, screenRect);
+            var aligned = gestureImage == null && !rescaled && IsDevicePixelCopy(canvas, cacheSource, cacheTarget);
+            var visible = SKRect.Create((float)size.Width, (float)size.Height);
+            var covered = artboardOverlay == null && aligned && currentPresentation &&
+                cacheTarget.Contains(visible) && screenRect.Contains(visible);
+            var opaque = covered && observerGrid is { } gridExtent && presentation != null
+                ? presentation.OpaqueImage(new(gridExtent.Width, gridExtent.Height)) : null;
+            if (opaque == null)
+            {
+                canvas.Clear(backdrop);
+                artboardOverlay?.Backdrop(canvas);
+                if (artboardOverlay == null) DrawPageShadow(canvas, screenRect, size);
+                DrawCheckerboard(canvas, screenRect);
+            }
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("canvas backdrop", backdropStarted);
             var displaying = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -658,8 +686,10 @@ public sealed partial class CanvasView : Decorator
             {
                 canvas.Save();
                 canvas.ClipRect(screenRect);
-                canvas.DrawImage(presentation.Image, cacheSource, cacheTarget,
-                    new SKSamplingOptions(nearest ? SKFilterMode.Nearest : SKFilterMode.Linear));
+                // Reduced frames are already filtered on the device grid. Use the
+                // direct sampler when Avalonia places that grid on exact pixel centers.
+                canvas.DrawImage(opaque ?? presentation.Image, cacheSource, cacheTarget,
+                    new SKSamplingOptions(nearest || aligned ? SKFilterMode.Nearest : SKFilterMode.Linear));
                 if (pinnedImage != null)
                     canvas.DrawImage(pinnedImage.Image, screenRect, new SKSamplingOptions(SKFilterMode.Linear));
                 canvas.Restore();
@@ -946,6 +976,18 @@ public sealed partial class CanvasView : Decorator
             canvas.DrawRect(page, shadow);
             canvas.Restore();
         }
+    }
+
+    private static bool IsDevicePixelCopy(SKCanvas canvas, SKRect source, SKRect target)
+    {
+        var matrix = canvas.TotalMatrix;
+        if (matrix.SkewX != 0 || matrix.SkewY != 0 || matrix.Persp0 != 0 || matrix.Persp1 != 0 ||
+            matrix.ScaleX <= 0 || matrix.ScaleY <= 0) return false;
+        var device = matrix.MapRect(target);
+        return device.Width == source.Width && device.Height == source.Height &&
+            IsIntegral(source.Left) && IsIntegral(source.Top) && IsIntegral(device.Left) && IsIntegral(device.Top);
+
+        static bool IsIntegral(float value) => value == MathF.Round(value);
     }
 
     private static void DrawCheckerboard(SKCanvas canvas, SKRect rect)

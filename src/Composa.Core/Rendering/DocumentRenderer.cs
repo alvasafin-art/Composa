@@ -528,14 +528,14 @@ public static partial class DocumentRenderer
                 ? new SKRectI(area.Left, raster.Top, area.Right, raster.Bottom) : null;
             if (composition != null)
                 composition.Render(compositionLayers, tile, options, coverage, depth, document.Profile, raster, canonical);
-            else RenderNodes(layers, tile, options);
+            else RenderNodes(layers, tile, options, clearBackdrop: backdrop == null && options?.BypassCompositionCache != true);
             tile.Canvas.Flush();
             var copied = new SKRectI(copyLeft, exactDamage ? Math.Max(part.Top, changed.Top) : part.Top,
                 copyRight, exactDamage ? Math.Min(part.Bottom, changed.Bottom) : part.Bottom);
 #if CANVAS_PERFORMANCE
             var copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            CopyRows(tile.Bitmap, new SKPointI(copyLeft - padded.Left, copied.Top - padded.Top), target, copied);
+            CopyRows(tile.Bitmap, new SKPointI(copyLeft - padded.Left, copied.Top - padded.Top), target, copied, inspectOpacity: options?.BypassCompositionCache != true);
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("Composition tile output copy", copyStart);
 #endif
@@ -591,16 +591,19 @@ public static partial class DocumentRenderer
         return margin + depthMargin;
     }
 
-    internal static unsafe void CopyRows(SKBitmap from, SKPointI fromOrigin, SKBitmap to, SKRectI area)
+    internal static unsafe void CopyRows(SKBitmap from, SKPointI fromOrigin, SKBitmap to, SKRectI area, bool inspectOpacity = false)
     {
         var source = (byte*)from.GetPixels();
         var destination = (byte*)to.GetPixels();
         var targetSpace = to.ColorType == SKColorType.Alpha8 ? null : to.ColorSpace ?? RgbProfile.Srgb.Space;
         if (from.ColorType != to.ColorType || !RgbProfile.SameSpace(from.ColorSpace, targetSpace))
         {
-            using var sourcePixels = from.PeekPixels();
+            using var opaque = inspectOpacity && from.ColorType == SKColorType.RgbaF32 && to.ColorType == SKColorType.Rgba8888 &&
+                area.Width >= 256 ? OpaqueFloatView(from, fromOrigin, area.Size) : null;
+            using var sourcePixels = opaque == null ? from.PeekPixels() : null;
+            var origin = opaque == null ? fromOrigin : SKPointI.Empty;
             var at = (nint)(destination + (long)area.Top * to.RowBytes + (long)area.Left * to.BytesPerPixel);
-            if (!sourcePixels.ReadPixels(to.Info.WithSize(area.Width, area.Height).WithColorSpace(targetSpace), at, to.RowBytes, fromOrigin.X, fromOrigin.Y))
+            if (!(opaque ?? sourcePixels)!.ReadPixels(to.Info.WithSize(area.Width, area.Height).WithColorSpace(targetSpace), at, to.RowBytes, origin.X, origin.Y))
                 throw new InvalidOperationException("The rendered pixels could not be converted for display.");
             return;
         }
@@ -611,6 +614,20 @@ public static partial class DocumentRenderer
         destination += (long)area.Top * targetStride + (long)area.Left * to.BytesPerPixel;
         for (var y = 0; y < area.Height; y++)
             Buffer.MemoryCopy(source + (long)y * sourceStride, destination + (long)y * targetStride, bytes, bytes);
+    }
+
+    private static unsafe SKPixmap? OpaqueFloatView(SKBitmap source, SKPointI origin, SKSizeI size)
+    {
+        var stride = source.RowBytes;
+        var address = (byte*)source.GetPixels() + origin.Y * stride + origin.X * 16;
+        for (var y = 0; y < size.Height; y++)
+        {
+            var pixel = (float*)(address + y * stride) + 3;
+            for (var x = 0; x < size.Width; x++, pixel += 4)
+                if (*pixel != 1f) return null;
+        }
+        return new SKPixmap(source.Info.WithSize(size.Width, size.Height).WithAlphaType(SKAlphaType.Opaque),
+            (nint)address, stride);
     }
 
     /// <summary>Renders only the given layers (and their clipped followers) over a document-space area, for merges and copies.</summary>
@@ -641,7 +658,7 @@ public static partial class DocumentRenderer
     private static Layer Resolve(Layer layer, RenderOptions? options) =>
         options?.Overrides != null && options.Overrides.TryGetValue(layer.Id, out var replacement) ? replacement : layer;
 
-    private static void RenderNodes(IReadOnlyList<Layer> nodes, Tile tile, RenderOptions? options, int start = 0, int? end = null)
+    private static void RenderNodes(IReadOnlyList<Layer> nodes, Tile tile, RenderOptions? options, int start = 0, int? end = null, bool clearBackdrop = false)
     {
         Layer WarpView(Layer layer) => options?.WarpPreview is { } warp && warp.LayerId == layer.Id
             ? layer.WarpAppearanceForView(tile.View.Scale, warp.Interactive, warp.Viewport, options.Cancellation)
@@ -666,7 +683,8 @@ public static partial class DocumentRenderer
                 if (follower.Visible && follower.Opacity > 0)
                     (clipped ??= []).Add(WarpView(follower));
             }
-            RenderUnit(WarpView(layer), clipped is null ? [] : clipped, tile, options);
+            RenderUnit(WarpView(layer), clipped is null ? [] : clipped, tile, options, clearBackdrop);
+            clearBackdrop = false;
         }
     }
 
@@ -712,7 +730,7 @@ public static partial class DocumentRenderer
         }
     }
 
-    private static void RenderUnit(Layer layer, IReadOnlyList<Layer> clipped, Tile tile, RenderOptions? options)
+    private static void RenderUnit(Layer layer, IReadOnlyList<Layer> clipped, Tile tile, RenderOptions? options, bool clearBackdrop)
     {
         if (layer.IsAdjustment)
         {
@@ -730,7 +748,9 @@ public static partial class DocumentRenderer
         }
         if (layer.Kind == LayerKind.Raster && !hasMask && layer.BlendIf.IsIdentity && clipped.Count == 0 && !layer.Blend.IsCustom())
         {
-            DrawPixels(layer, tile.Canvas, layer.Opacity, layer.Blend, effects, tile.Depth == ColorDepth.Sixteen, options);
+            var highPrecision = tile.Depth == ColorDepth.Sixteen;
+            DrawPixels(layer, tile.Canvas, layer.Opacity, layer.Blend, effects, highPrecision, options,
+                replaceClear: clearBackdrop && highPrecision && layer.Blend == BlendMode.Normal && effects == null);
             return;
         }
 
@@ -741,7 +761,8 @@ public static partial class DocumentRenderer
         {
             tile.Canvas.Flush();
             using var seeded = tile.Sibling();
-            seeded.DrawRaw(tile.Bitmap, Replace);
+            if (tile.Depth == ColorDepth.Eight) CopyRows(tile.Bitmap, SKPointI.Empty, seeded.Bitmap, seeded.Bitmap.Info.Rect);
+            else seeded.DrawRaw(tile.Bitmap, Replace);
             RenderNodes(layer.Children, seeded, options);
             seeded.Canvas.Flush();
             Mix(tile, seeded.Bitmap, layer, hasMask);
@@ -854,6 +875,12 @@ public static partial class DocumentRenderer
             tile.DrawRaw(replacement, Replace);
             return;
         }
+        if (!hasMask && layer.BlendIf.IsIdentity)
+        {
+            tile.Canvas.Flush();
+            MixUniformBytes(tile.Bitmap, replacement, tile.Canvas.DeviceClipBounds, ToByte(layer.Opacity));
+            return;
+        }
         using var coverage = tile.Sibling(mask: true);
         coverage.Canvas.Clear(SKColors.Black.WithAlpha(ToByte(layer.Opacity)));
         if (hasMask) MultiplyByMask(layer, coverage);
@@ -941,11 +968,11 @@ public static partial class DocumentRenderer
         return local is { } part ? new EffectImage(part.Image, part.Inset, part) : null;
     }
 
-    private static void DrawPixels(Layer layer, SKCanvas canvas, double opacity, BlendMode blend, EffectImage? effects, bool highPrecision, RenderOptions? options = null)
+    private static void DrawPixels(Layer layer, SKCanvas canvas, double opacity, BlendMode blend, EffectImage? effects, bool highPrecision, RenderOptions? options = null, bool replaceClear = false)
     {
         if (layer.Pixels == null) return;
         if (effects == null) opacity *= layer.FillOpacity;
-        using var paint = new SKPaint { BlendMode = blend.ToSkia(), Color = SKColors.White.WithAlpha(ToByte(opacity)), IsAntialias = true };
+        using var paint = new SKPaint { BlendMode = replaceClear ? SKBlendMode.Src : blend.ToSkia(), Color = SKColors.White.WithAlpha(ToByte(opacity)), IsAntialias = true };
         if (highPrecision) paint.ColorF = new(1, 1, 1, (float)Math.Clamp(opacity, 0, 1));
         void Draw(SKCanvas target)
         {

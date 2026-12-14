@@ -392,9 +392,26 @@ public sealed partial class CanvasView
 
     private FramePlan PlanCanvasPan(FramePlan plan)
     {
-        if (viewCache == null || viewStale || !viewDirty.IsEmpty || pendingVisibility != null || publishedFrameVersion != frameVersion ||
-            session?.CanReuseCanvasPan != true || plan.Grid.Scale != 1 || viewKey.Scale != 1 || plan.Mapping.OutputOffset != null) return plan;
-        var dx = plan.Grid.Origin.X - viewKey.Origin.X; var dy = plan.Grid.Origin.Y - viewKey.Origin.Y;
+        if (viewCache == null || viewStale || !viewDirty.IsEmpty || pendingVisibility != null ||
+            publishedFrameVersion != frameVersion || publishedFrame is not { } previous ||
+            previous.ViewStamp.Profile != plan.ViewStamp.Profile ||
+            session?.CanReuseCanvasPan != true || plan.Grid.Scale != previous.Grid.Scale) return plan;
+
+        float dx, dy;
+        if (plan.Grid.Scale == 1 && plan.Mapping.OutputOffset == null && previous.Mapping.OutputOffset == null)
+        {
+            dx = plan.Grid.Origin.X - previous.Grid.Origin.X;
+            dy = plan.Grid.Origin.Y - previous.Grid.Origin.Y;
+        }
+        else if (plan.Grid.Scale == .5f && plan.Mapping.OutputOffset is { } current && previous.Mapping.OutputOffset is { } old)
+        {
+            // Half scale reads the original planes. Their integral translations and its
+            // binary-exact inverse preserve all sample coordinates across a device-pixel pan.
+            // Other reduced scales can change Skia's float interpolation rounding on rebasing.
+            dx = old.X - current.X;
+            dy = old.Y - current.Y;
+        }
+        else return plan;
         if (dx != MathF.Round(dx) || dy != MathF.Round(dy)) return plan;
         var shift = new SKPointI((int)dx, (int)dy);
         var whole = new SKRectI(0, 0, plan.Grid.Width, plan.Grid.Height);
