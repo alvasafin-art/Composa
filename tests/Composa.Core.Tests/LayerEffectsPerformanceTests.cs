@@ -32,6 +32,13 @@ public sealed class LayerEffectsPerformanceTests(ITestOutputHelper output)
         }
         LayerEffectsRenderer.DrawStrokeRing(source, actual, reach, inside: false);
         AssertExact(expected, actual);
+
+        var window = new SKRectI(9, 28, 178, 114);
+        using var cropped = Pixels.NewMask(source.Width, source.Height);
+        LayerEffectsRenderer.DrawStrokeRing(source, cropped, reach, inside: false, clip: window);
+        for (var y = window.Top; y < window.Bottom; y++)
+            Assert.True(expected.GetPixelSpan().Slice(y * expected.RowBytes + window.Left, window.Width).SequenceEqual(
+                cropped.GetPixelSpan().Slice(y * cropped.RowBytes + window.Left, window.Width)));
     }
 
     [Theory]

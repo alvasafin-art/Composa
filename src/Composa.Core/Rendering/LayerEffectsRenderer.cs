@@ -44,14 +44,13 @@ public static partial class LayerEffectsRenderer
             var requested = region;
             requested.Offset(-full.Left, -full.Top);
             var refresh = region;
-            var halo = PatchHalo(effects);
             if (input == key)
             {
                 var overlap = SKRectI.Intersect(previous, requested);
                 if (!overlap.IsEmpty)
                 {
                     refresh = damage;
-                    if (!refresh.IsEmpty) refresh.Inflate(halo, halo);
+                    if (!refresh.IsEmpty) refresh = StyleBounds(refresh, effects, output: true);
                     refresh = SKRectI.Intersect(refresh, region);
                     if (requested.Left < overlap.Left) Include(new(requested.Left, requested.Top, overlap.Left, requested.Bottom));
                     if (requested.Right > overlap.Right) Include(new(overlap.Right, requested.Top, requested.Right, requested.Bottom));
@@ -61,9 +60,7 @@ public static partial class LayerEffectsRenderer
             }
             if (!refresh.IsEmpty)
             {
-                var padded = refresh;
-                padded.Inflate(halo, halo);
-                padded = SKRectI.Intersect(padded, full);
+                var padded = SKRectI.Intersect(StyleBounds(refresh, effects, output: false), full);
                 using var image = RenderBrushArea(pixels, mask, effects, fillOpacity, padded, refresh);
                 var destination = refresh;
                 destination.Offset(-full.Left, -full.Top);
@@ -270,6 +267,31 @@ public static partial class LayerEffectsRenderer
             Math.Max((effects.InnerShadow?.Distance ?? 0) + (effects.InnerShadow?.Blur ?? 0) * 1.5,
                 (effects.InnerGlow?.Size ?? 0) * 1.5)))) + 4;
 
+    // A shifted kernel reaches in opposite directions when finding the input
+    // for a patch and when propagating source damage to its output.
+    private static SKRectI StyleBounds(SKRectI area, LayerEffects effects, bool output)
+    {
+        var uniform = Math.Max(effects.Stroke?.Size ?? 0,
+            1.5 * Math.Max(effects.OuterGlow?.Size ?? 0, effects.InnerGlow?.Size ?? 0)) + 4;
+        double left = uniform, top = uniform, right = uniform, bottom = uniform;
+        Include(effects.Shadow);
+        Include(effects.InnerShadow);
+        return new(area.Left - (int)Math.Ceiling(left), area.Top - (int)Math.Ceiling(top),
+            area.Right + (int)Math.Ceiling(right), area.Bottom + (int)Math.Ceiling(bottom));
+
+        void Include(ShadowEffect? shadow)
+        {
+            if (shadow == null) return;
+            var (dx, dy) = shadow.Offset;
+            var radius = 1.5 * shadow.Blur + 4;
+            if (!output) { dx = -dx; dy = -dy; }
+            left = Math.Max(left, radius - dx);
+            right = Math.Max(right, radius + dx);
+            top = Math.Max(top, radius - dy);
+            bottom = Math.Max(bottom, radius + dy);
+        }
+    }
+
     /// <summary>Retained stroke bases need integer translation. A positioned patch can
     /// also be sampled through an axis-aligned scale on its original pixel grid.</summary>
     internal static LayerEffects? PatchEffects(Layer layer, bool allowScaled = false)
@@ -306,7 +328,6 @@ public static partial class LayerEffectsRenderer
         }
         // The output tile sees exactly the same source neighbourhood as the full renderer.
         // Include the extra source pixels needed for reduction and linear sampling of the mip.
-        var halo = PatchHalo(effects);
         var region = localTarget;
         if (!nativeGrid) region.Inflate(2 * stride, 2 * stride);
         region = SKRectI.Intersect(region, full);
@@ -333,9 +354,7 @@ public static partial class LayerEffectsRenderer
 #endif
             return new(layer.Id, positioned, inset, SKPointI.Empty, new SKSize(1, 1), OwnsImage: false);
         }
-        var input = region;
-        input.Inflate(halo, halo);
-        input = SKRectI.Intersect(input, full);
+        var input = SKRectI.Intersect(StyleBounds(region, effects, output: false), full);
         var image = RenderBrushArea(pixels, mask, effects, layer.FillOpacity, input, region);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("effect patch raster", rendering);
@@ -471,8 +490,9 @@ public static partial class LayerEffectsRenderer
         var x = -area.Left;
         var y = -area.Top;
         var drawn = output ?? area;
-        SKRect? clip = drawn == area ? null : new SKRect(drawn.Left - area.Left, drawn.Top - area.Top,
+        SKRectI? clip = drawn == area ? null : new SKRectI(drawn.Left - area.Left, drawn.Top - area.Top,
             drawn.Right - area.Left, drawn.Bottom - area.Top);
+        SKRect? blurClip = clip is { } bounds ? (SKRect)bounds : null;
         var result = Pixels.NewLike(pixels, drawn.Width, drawn.Height);
         using var canvas = new SKCanvas(result);
         canvas.Translate(area.Left - drawn.Left, area.Top - drawn.Top);
@@ -521,7 +541,7 @@ public static partial class LayerEffectsRenderer
             // behind by its own glow. Half the size as sigma puts the visible edge of the glow about a size away.
             using var softLease = ScratchBitmaps.Mask(width, height);
             var soft = softLease.Bitmap;
-            Shifted(coverage, soft, 0, 0, (float)(glow.Size / 2), clip);
+            Shifted(coverage, soft, 0, 0, (float)(glow.Size / 2), blurClip);
             using (var cutCanvas = new SKCanvas(soft))
             using (var cut = new SKPaint { BlendMode = SKBlendMode.DstOut })
                 cutCanvas.DrawBitmap(coverage, 0, 0, cut);
@@ -534,7 +554,7 @@ public static partial class LayerEffectsRenderer
         {
             using var ringLease = ScratchBitmaps.Mask(width, height);
             var ring = ringLease.Bitmap;
-            FillRing(coverage, stroke, ring);
+            FillRing(coverage, stroke, ring, clip);
             Tint(canvas, ring, stroke.Color, stroke.Opacity, pixels.ColorSpace);
         }
         if (visible.GradientOverlay is { Opacity: > 0 } gradient)
@@ -566,7 +586,7 @@ public static partial class LayerEffectsRenderer
             // The shape softened inward: what is inside it but not inside its blurred self, kept to the layer's own shape.
             using var softLease = ScratchBitmaps.Mask(width, height);
             var soft = softLease.Bitmap;
-            Shifted(coverage, soft, 0, 0, (float)(innerGlow.Size / 2), clip);
+            Shifted(coverage, soft, 0, 0, (float)(innerGlow.Size / 2), blurClip);
             using var insideLease = ScratchBitmaps.Mask(width, height);
             var inside = insideLease.Bitmap;
             using (var insideCanvas = new SKCanvas(inside))
@@ -598,7 +618,7 @@ public static partial class LayerEffectsRenderer
         {
             using var ringLease = ScratchBitmaps.Mask(width, height);
             var ring = ringLease.Bitmap;
-            FillRing(coverage, stroke, ring);
+            FillRing(coverage, stroke, ring, clip);
             Tint(canvas, ring, stroke.Color, stroke.Opacity, pixels.ColorSpace);
         }
         canvas.Flush();
@@ -608,7 +628,7 @@ public static partial class LayerEffectsRenderer
         {
             if (!sampleShiftedSource)
             {
-                Shifted(coverage, target, dx, dy, sigma, clip);
+                Shifted(coverage, target, dx, dy, sigma, blurClip);
                 return;
             }
             using var shifted = ScratchBitmaps.Mask(width, height);
@@ -734,19 +754,19 @@ public static partial class LayerEffectsRenderer
         return ring;
     }
 
-    private static void FillRing(SKBitmap coverage, StrokeEffect stroke, SKBitmap ring)
+    private static void FillRing(SKBitmap coverage, StrokeEffect stroke, SKBitmap ring, SKRectI? clip = null)
     {
         var reach = Math.Max(1, (int)Math.Round(stroke.Size));
         if (!GpuAcceleration.TryStrokeRing(coverage, ring, reach, stroke.Inside))
-            DrawStrokeRing(coverage, ring, reach, stroke.Inside);
+            DrawStrokeRing(coverage, ring, reach, stroke.Inside, clip);
     }
 
-    internal static void DrawStrokeRing(SKBitmap coverage, SKBitmap ring, int reach, bool inside)
+    internal static void DrawStrokeRing(SKBitmap coverage, SKBitmap ring, int reach, bool inside, SKRectI? clip = null)
     {
         if (!inside && Vector.IsHardwareAccelerated && reach <= 8)
         {
             // This writes the complete Alpha8 ring, including the DstOut cut.
-            DilateStrokeCoverage(coverage, reach, ring);
+            DilateStrokeCoverage(coverage, reach, ring, clip ?? coverage.Info.Rect);
             return;
         }
         ring.Erase(SKColors.Transparent);
@@ -772,7 +792,7 @@ public static partial class LayerEffectsRenderer
     // passes and clamp at the edge, like the Skia filter. Apply the byte
     // DstOut rounding as the vertical pass writes the resulting ring.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void DilateStrokeCoverage(SKBitmap coverage, int reach, SKBitmap result)
+    private static void DilateStrokeCoverage(SKBitmap coverage, int reach, SKBitmap result, SKRectI bounds)
     {
         int width = coverage.Width, height = coverage.Height;
         using var acrossLease = ScratchBitmaps.Mask(width, height);
@@ -782,13 +802,13 @@ public static partial class LayerEffectsRenderer
         var output = result.GetPixelSpan();
         int sourceStride = coverage.RowBytes, horizontalStride = across.RowBytes, outputStride = result.RowBytes;
         int block = Vector<byte>.Count;
-        for (int y = 0; y < height; y++)
+        for (int y = Math.Max(0, bounds.Top - reach); y < Math.Min(height, bounds.Bottom + reach); y++)
         {
             var input = source.Slice(y * sourceStride, width);
             var row = horizontal.Slice(y * horizontalStride, width);
-            int x = 0;
-            for (; x < Math.Min(reach, width); x++) row[x] = Edge(x, input);
-            for (; x + block <= width - reach; x += block)
+            int x = bounds.Left;
+            for (; x < Math.Min(reach, bounds.Right); x++) row[x] = Edge(x, input);
+            for (; x + block <= Math.Min(width - reach, bounds.Right); x += block)
             {
                 var value = new Vector<byte>(input.Slice(x - reach, block));
                 for (int dx = 1 - reach; dx <= reach; dx++)
@@ -798,17 +818,17 @@ public static partial class LayerEffectsRenderer
                 }
                 value.CopyTo(row.Slice(x, block));
             }
-            for (; x < width; x++) row[x] = Edge(x, input);
+            for (; x < bounds.Right; x++) row[x] = Edge(x, input);
         }
-        for (int y = 0; y < height; y++)
+        for (int y = bounds.Top; y < bounds.Bottom; y++)
         {
             var row = output.Slice(y * outputStride, width);
             var original = source.Slice(y * sourceStride, width);
             var top = Math.Max(0, y - reach);
             var bottom = Math.Min(height - 1, y + reach);
             var topRow = horizontal.Slice(top * horizontalStride, width);
-            int x = 0;
-            for (; x + block <= width; x += block)
+            int x = bounds.Left;
+            for (; x + block <= bounds.Right; x += block)
             {
                 var grown = new Vector<byte>(topRow.Slice(x, block));
                 for (var k = top + 1; k <= bottom; k++)
@@ -817,7 +837,7 @@ public static partial class LayerEffectsRenderer
                 Vector.Widen(~new Vector<byte>(original.Slice(x, block)), out var keepLow, out var keepHigh);
                 Vector.Narrow(Divide255(low * keepLow), Divide255(high * keepHigh)).CopyTo(row.Slice(x, block));
             }
-            for (; x < width; x++)
+            for (; x < bounds.Right; x++)
             {
                 var grown = topRow[x];
                 for (var k = top + 1; k <= bottom; k++) grown = Math.Max(grown, horizontal[k * horizontalStride + x]);
