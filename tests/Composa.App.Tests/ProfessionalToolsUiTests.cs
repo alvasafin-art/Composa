@@ -127,22 +127,38 @@ public class ProfessionalToolsUiTests
     public async Task Smart_filter_properties_preview_and_cancel_restores_the_unfiltered_source()
     {
         var window = new MainWindow { Width = 1280, Height = 800 }; window.Show(); var session = EditorSession.NewCanvas(80, 60, SKColors.Red); window.AddSession(session);
+        session.SelectRect(new SKRect(40, 0, 80, 60));
+        session.Fill(SKColors.Blue);
+        session.Deselect();
         var source = session.ActiveLayer!.Pixels;
+        var before = session.Composite().GetPixel(39, 30);
+        var history = session.History.CurrentId;
+        var display = typeof(EditorSession).GetMethod("DisplayOptions", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Layer? Preview() => ((Composa.Rendering.RenderOptions?)display.Invoke(session, null))?.Overrides?.GetValueOrDefault(session.ActiveLayer!.Id);
         var method = typeof(MainWindow).GetMethod("SmartFilter", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var edit = (Task)method.Invoke(window, new object?[] { Composa.Filters.FilterKind.GaussianBlur, null, null })!; Dispatcher.UIThread.RunJobs();
         var panel = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
         var radius = panel.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Radius");
         radius.Focus(); window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
         var deadline = System.Diagnostics.Stopwatch.StartNew();
-        while (session.ActiveLayer.SmartFilters.FirstOrDefault()?.Settings.Radius != radius.Value && deadline.Elapsed < TimeSpan.FromSeconds(10))
+        while (Preview()?.SmartFilters.FirstOrDefault()?.Settings.Radius != radius.Value && deadline.Elapsed < TimeSpan.FromSeconds(10))
         { await Task.Delay(10, TestContext.Current.CancellationToken); Dispatcher.UIThread.RunJobs(); }
-        Assert.NotNull(session.ActiveLayer.FilterSource); Assert.Single(session.ActiveLayer.SmartFilters); Assert.NotSame(source, session.ActiveLayer.Pixels);
-        Assert.Equal(radius.Value, session.ActiveLayer.SmartFilters.Single().Settings.Radius);
+        // The viewport owns the preview. Its layer must have the complete stack while
+        // the document, history and export still refer to the committed source.
+        var preview = Assert.IsType<Layer>(Preview());
+        Assert.NotNull(preview.FilterSource); Assert.Single(preview.SmartFilters); Assert.NotSame(source, preview.Pixels);
+        Assert.Equal(radius.Value, preview.SmartFilters.Single().Settings.Radius);
+        Assert.NotEqual(before, session.Composite().GetPixel(39, 30));
+        Assert.Same(source, session.ActiveLayer.Pixels); Assert.Empty(session.ActiveLayer.SmartFilters);
+        using (var exported = session.Flatten()) Assert.Equal(before, exported.GetPixel(39, 30));
+        Assert.Equal(history, session.History.CurrentId);
         Screenshots.Save(window, "professional-smart-filter-preview");
         panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Cancel"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await edit;
-        Assert.Same(source, session.ActiveLayer!.Pixels); Assert.Null(session.ActiveLayer.FilterSource); Assert.False(session.IsInteracting); window.Close();
+        Assert.Null(Preview()); Assert.Equal(before, session.Composite().GetPixel(39, 30)); Assert.Equal(history, session.History.CurrentId);
+        Assert.Same(source, session.ActiveLayer!.Pixels); Assert.Null(session.ActiveLayer.FilterSource); Assert.False(session.IsInteracting);
+        session.MarkSaved("preview.cmps", session.History.CurrentId); window.Close();
     }
     [AvaloniaFact]
     public void Healing_tool_opens_its_bar_and_requires_a_donor_before_painting()
