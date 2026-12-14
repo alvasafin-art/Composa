@@ -690,9 +690,12 @@ public sealed partial class EditorSession
     private RenderOptions? DisplayOptions()
     {
         var options = CurrentOptions();
-        if (fontSample == null || ActiveLayer?.Id != fontSample.Id) return options;
+        var sample = ActiveLayer?.Id == fontSample?.Id ? fontSample : null;
+        var draft = IsInteracting ? filterDraftFrame?.Layer : null;
+        if (sample == null && draft == null) return options;
         var replacements = options?.Overrides ?? new Dictionary<Guid, Layer>();
-        replacements.TryAdd(fontSample.Id, fontSample);
+        if (draft != null) replacements.TryAdd(draft.Id, draft);
+        if (sample != null) replacements.TryAdd(sample.Id, sample);
         return new RenderOptions { Overrides = replacements };
     }
 

@@ -1649,7 +1649,6 @@ public sealed partial class MainWindow
     /// <summary>The last Camera Raw grade, so the panel opens where it was left; a hidden group is absent from it.</summary>
     private CameraRawSettings lastCameraRaw = new();
     private FilterSettings? lastFilter;
-    private readonly SemaphoreSlim filterRenderGate = new(1);
 
     private Task Filter(FilterKind kind) => RunFilter(kind);
 
@@ -1658,15 +1657,9 @@ public sealed partial class MainWindow
         if (session == null) return;
         var target = session;
         if (!target.BeginFilter(kind)) { ShowProblem("Select a pixel layer or a mask first."); return; }
-        CameraRawPreview cameraRawPreview = default;
-        var queue = new FilterPreviewQueue((value, valid) => target.PreviewFilterAsync(value, valid, cameraRawPreview),
-            () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
-
-        async Task<bool> Preview(FilterSettings value, bool publishInFlight = false)
-        {
-            try { return await queue.Render(value, publishInFlight); }
-            catch (Exception error) { if (ReferenceEquals(session, target) && target.IsPreviewing) ShowProblem(error.Message); return false; }
-        }
+        bool Current() => IsVisible && ReferenceEquals(session, target) && target.IsPreviewing;
+        await using var draft = new CanvasFilterPreview(canvas, target.CreateFilterDraft(), Current,
+            error => { if (Current()) ShowProblem(error.Message); });
         try
         {
             FilterSettings? result;
@@ -1677,36 +1670,36 @@ public sealed partial class MainWindow
             }
             else if (kind == FilterKind.ProgressiveBlur)
             {
-                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate);
+                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => draft.Render(value), draft.Invalidate);
             }
             else if (kind == FilterKind.RgbSplit)
             {
-                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate);
+                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => draft.Render(value), draft.Invalidate);
             }
             else if (kind == FilterKind.CameraRaw)
             {
                 FilterSettings Grade(CameraRawSettings value) => new() { Kind = kind, CameraRaw = value, Seed = seed };
                 var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!,
-                    (value, view) => { cameraRawPreview = view; return Preview(Grade(value), publishInFlight: true); },
-                    queue.Reset, value => target.FilterForPreview(Grade(value)),
+                    (value, view) => draft.Render(Grade(value), view),
+                    draft.Invalidate, value => target.FilterForPreview(Grade(value)),
                     ShowCameraRawProperties, canvas,
                     target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity,
                     target.PreviewSelectionInPixels);
-                cameraRawPreview = default;
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
             }
             else
             {
                 var initial = FilterSettings.Defaults(kind, seed);
-                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value, publishInFlight: true); },
-                    changing: queue.Invalidate, showProperties: (title, body) => ShowPropertiesEditor(title, body));
+                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = draft.Render(value); },
+                    changing: draft.Invalidate, showProperties: (title, body) => ShowPropertiesEditor(title, body));
             }
-            if (result == null || result.IsIdentity) { queue.Invalidate(); target.CancelPreview(); return; }
+            await draft.StopAsync();
+            if (result == null || result.IsIdentity || !Current()) { target.CancelPreview(); return; }
             var enabled = IsEnabled;
             IsEnabled = false;
             try
             {
-                if (await queue.Render(result))
+                if (await target.PreviewFilterAsync(result, Current))
                 {
                     target.CommitPreview();
                     lastFilter = result;
@@ -1716,7 +1709,7 @@ public sealed partial class MainWindow
             }
             finally { IsEnabled = enabled; }
         }
-        catch (Exception error) { queue.Invalidate(); target.CancelPreview(); ShowProblem(error.Message); }
+        catch (Exception error) { await draft.StopAsync(); target.CancelPreview(); ShowProblem(error.Message); }
     }
 
     private async Task NewAdjustmentLayer(AdjustmentKind kind)

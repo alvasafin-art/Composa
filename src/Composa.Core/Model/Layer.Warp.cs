@@ -201,7 +201,7 @@ public sealed partial class Layer
         return proxy;
     }
 
-    private static LayerEffects ScaleWarpEffects(LayerEffects effects, double scale) => effects with
+    internal static LayerEffects ScaleWarpEffects(LayerEffects effects, double scale) => effects with
     {
         Stroke = effects.Stroke is { } stroke ? stroke with { Size = stroke.Size * scale } : null,
         Shadow = effects.Shadow is { } shadow ? shadow with { Distance = shadow.Distance * scale, Blur = shadow.Blur * scale } : null,

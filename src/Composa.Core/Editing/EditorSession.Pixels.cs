@@ -396,6 +396,7 @@ public sealed partial class EditorSession
     public async Task<bool> PreviewFilterAsync(FilterSettings settings, Func<bool> current, CameraRawPreview preview)
     {
         if (previewLayer is not { } layer || previewOriginal is not { } original || !current()) return false;
+        var edit = pendingBefore;
         var adjusted = FilterForPreview(settings);
         var channels = EditingRgbChannels;
         var extract = IsEditingComponent && Pixels.IsSingleChannel(channels);
@@ -404,7 +405,7 @@ public sealed partial class EditorSession
             using var component = extract ? Pixels.ExtractChannel(original, channels) : null;
             return FilterPixels(component ?? original, adjusted, preview);
         });
-        if (!current() || previewOriginal != original || previewLayer != layer) { result.Dispose(); return false; }
+        if (!current() || pendingBefore != edit || previewOriginal != original || previewLayer != layer) { result.Dispose(); return false; }
         ApplyPreviewResult(layer, original, AffectedArea(layer), result, growX, growY, true);
         return true;
     }
@@ -456,11 +457,12 @@ public sealed partial class EditorSession
         return settings;
     }
 
-    private static (SKBitmap Result, int GrowX, int GrowY) FilterPixels(SKBitmap source, FilterSettings settings, CameraRawPreview preview = default)
+    private static (SKBitmap Result, int GrowX, int GrowY) FilterPixels(SKBitmap source, FilterSettings settings,
+        CameraRawPreview preview = default, CameraRawPixels.DraftCache? cache = null, CancellationToken cancellation = default)
     {
         (SKBitmap Result, int GrowX, int GrowY) Run(SKBitmap pixels) =>
-            preview != default && settings.Kind == FilterKind.CameraRaw
-                ? (CameraRawPixels.Apply(pixels, settings.CameraRaw, settings.CameraRawScale, settings.Seed, preview), 0, 0)
+            settings.Kind == FilterKind.CameraRaw
+                ? (CameraRawPixels.Apply(pixels, settings.CameraRaw, settings.CameraRawScale, settings.Seed, preview, cache, cancellation), 0, 0)
                 : ImageFilters.Run(pixels, settings);
         if (source.ColorType != SKColorType.Alpha8) return Run(source);
         using var color = MaskToColor(source);
@@ -529,6 +531,7 @@ public sealed partial class EditorSession
 
     private void EndPreview()
     {
+        filterDraftFrame = null;
         if (previewSelection != null && previewSelection != document.Selection) previewSelection.Dispose();
         previewLayer = null;
         previewOriginal = previewOriginalMask = previewSelection = null;

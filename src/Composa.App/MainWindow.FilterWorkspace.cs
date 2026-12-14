@@ -182,18 +182,12 @@ public sealed partial class MainWindow
             Start = new SKPoint(shown.MidX, shown.Top + .35f * shown.Height),
             End = new SKPoint(shown.MidX, shown.Bottom)
         };
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            _ = preview(settings with { ProgressiveBlur = blur });
-        };
+        void RenderPreview() => _ = preview(settings with { ProgressiveBlur = blur });
         void Update(ProgressiveBlurSettings value)
         {
-            if (value == blur && timer.IsEnabled) return;
+            if (value == blur) return;
             blur = value;
-            invalidate();
-            if (!timer.IsEnabled) timer.Start();
+            RenderPreview();
             canvas.InvalidateVisual();
         }
         var initial = blur;
@@ -234,12 +228,11 @@ public sealed partial class MainWindow
             Ui.Switch("Invert", blur.Invert, v => Update(blur with { Invert = v })));
         try
         {
-            timer.Start();
+            RenderPreview();
             return await ShowPropertiesEditor("Progressive Blur", rows) ? settings with { ProgressiveBlur = blur } : null;
         }
         finally
         {
-            timer.Stop();
             invalidate();
             canvas.StartFilterPointer = null;
             canvas.MoveFilterPointer = null;
@@ -259,13 +252,12 @@ public sealed partial class MainWindow
         shown.Intersect(bounds);
         if (shown.IsEmpty) shown = bounds;
         var split = settings.RgbSplit with { Center = new SKPoint(shown.MidX, shown.MidY), Reach = double.Hypot(shown.Width, shown.Height) / 2 };
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
+        void RenderPreview() => _ = preview(settings with { RgbSplit = split });
         void Update(RgbSplitSettings value)
         {
             if (split == value) return;
             split = value;
-            invalidate();
-            if (!timer.IsEnabled) timer.Start();
+            RenderPreview();
             canvas.InvalidateVisual();
         }
         var rows = Ui.Column(8);
@@ -273,7 +265,6 @@ public sealed partial class MainWindow
         bool makeLayers = false;
         if (target.CanSplitChannels)
             rows.Children.Add(Ui.TextButton("Split to Layers", () => { makeLayers = true; finishFilterWorkspace?.Invoke(false); }));
-        timer.Tick += (_, _) => { timer.Stop(); _ = preview(settings with { RgbSplit = split }); };
         var centerBeforeDrag = split.Center;
         canvas.StartFilterPointer = p =>
         {
@@ -292,12 +283,11 @@ public sealed partial class MainWindow
         bool accepted;
         try
         {
-            timer.Start();
+            RenderPreview();
             accepted = await ShowPropertiesEditor("RGB Split", rows);
         }
         finally
         {
-            timer.Stop();
             invalidate();
             canvas.StartFilterPointer = null;
             canvas.MoveFilterPointer = null;

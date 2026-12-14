@@ -22,10 +22,15 @@ public static unsafe class CameraRawPixels
 {
     /// <summary>A new bitmap with the grade applied; the source is left as it is.</summary>
     public static SKBitmap Apply(SKBitmap source, CameraRawSettings settings, double scale = 1, uint seed = 0) =>
-        Apply(source, settings, scale, seed, default);
+        Apply(source, settings, scale, seed, default(CameraRawPreview));
 
-    internal static SKBitmap Apply(SKBitmap source, CameraRawSettings settings, double scale, uint seed, CameraRawPreview preview)
+    public static SKBitmap Apply(SKBitmap source, CameraRawSettings settings, CancellationToken cancellation, double scale = 1, uint seed = 0) =>
+        Apply(source, settings, scale, seed, default(CameraRawPreview), cancellation: cancellation);
+
+    internal static SKBitmap Apply(SKBitmap source, CameraRawSettings settings, double scale, uint seed, CameraRawPreview preview,
+        DraftCache? cache = null, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         var s = settings.Normalized();
         bool clipping = preview.Mode is CameraRawPreviewMode.HighlightClipping or CameraRawPreviewMode.ShadowClipping;
         if (clipping)
@@ -37,16 +42,22 @@ public static unsafe class CameraRawPixels
         CameraRawPointColor? point = preview.Mode == CameraRawPreviewMode.PointRange && (uint)preview.PointIndex < (uint)s.Mixer.Points.Length
             ? s.Mixer.Points[preview.PointIndex] : null;
         bool sharpenMask = preview.Mode == CameraRawPreviewMode.SharpenMask;
-        var result = s.Geometry.Adjusts ? s.Geometry.Apply(source) : Pixels.Clone(source);
+        var spatial = s.Texture != 0 || s.Clarity != 0 || s.Glow > 0;
+        if (cache != null && spatial)
+            cache.SetInput(source, settings.Without(CameraRawGroup.Effects).Without(CameraRawGroup.Detail).Without(CameraRawGroup.Optics), point);
+        bool hasPrefix = spatial && cache?.Prefix != null;
+        var result = hasPrefix ? Pixels.Clone(cache!.Prefix!) : s.Geometry.Adjusts ? s.Geometry.Apply(source) : Pixels.Clone(source);
         if (s.IsIdentity && preview == default) return result;
         var floating = result.ColorType == SKColorType.RgbaF32;
         if (scale <= 0) scale = 1;
         try
         {
-            ApplyLocal(result, s, scale, seed, point);
-            if (s.Optics.Adjusts) Optics(result, s.Optics, scale);
+            ApplyLocal(result, s, scale, seed, point, spatial ? cache : null, hasPrefix, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            if (s.Optics.Adjusts) Optics(result, s.Optics, scale, cancellation);
             if (s.Detail.Adjusts || sharpenMask)
-                Detail((byte*)result.GetPixels(), result.Width, result.Height, result.RowBytes, s.Detail, scale, floating, sharpenMask);
+                Detail((byte*)result.GetPixels(), result.Width, result.Height, result.RowBytes, s.Detail, scale, floating, sharpenMask, cancellation);
+            cancellation.ThrowIfCancellationRequested();
             if (clipping) ShowClippedChannels(result, preview.Mode == CameraRawPreviewMode.ShadowClipping);
             else if (preview.Mode == CameraRawPreviewMode.Grade) PaintClipping(result, preview.ShadowWarning, preview.HighlightWarning);
             Pixels.Invalidate(result);
@@ -95,7 +106,8 @@ public static unsafe class CameraRawPixels
         });
     }
 
-    private static void ApplyLocal(SKBitmap result, CameraRawSettings s, double scale, uint seed, CameraRawPointColor? point)
+    private static void ApplyLocal(SKBitmap result, CameraRawSettings s, double scale, uint seed, CameraRawPointColor? point,
+        DraftCache? cache, bool hasPrefix, CancellationToken cancellation)
     {
         int width = result.Width, height = result.Height, stride = result.RowBytes;
         var floating = result.ColorType == SKColorType.RgbaF32;
@@ -108,16 +120,18 @@ public static unsafe class CameraRawPixels
             ? CurveColor(s.Curve, s.Mixer, s.Grading, point) : null;
         // Local contrast and glow sample the graded image. Materialize that dependency only when needed.
         var spatial = s.Texture != 0 || s.Clarity != 0 || s.Glow > 0;
-        if (spatial && (calibration != null || basic != null || curve != null))
+        if (spatial)
         {
-            RunLocal(calibration, basic, curve, null, null);
+            if (!hasPrefix && (calibration != null || basic != null || curve != null))
+                RunLocal(calibration, basic, curve, null, null);
+            if (cache != null && !hasPrefix) cache.Prefix = Pixels.Clone(result);
             calibration = basic = curve = null;
         }
         using var planes = new PlanePool();
         var effects = spatial || s.Dehaze != 0 || s.VignetteAmount != 0
             ? Effects(planes, pixels, width, height, stride, floating, s.Texture, s.Clarity, s.Dehaze, s.Glow, s.GlowStyle, s.GlowRange,
                 s.GlowSpread, s.GlowWarmth, s.VignetteAmount, s.VignetteMidpoint, s.VignetteRoundness, s.VignetteFeather,
-                s.VignetteHighlights, s.VignetteStyle, scale) : null;
+                s.VignetteHighlights, s.VignetteStyle, scale, cache, cancellation) : null;
         FloatPixelOp? grain = null;
         if (s.GrainAmount > 0)
         {
@@ -158,7 +172,55 @@ public static unsafe class CameraRawPixels
                     noise?.Invoke(ref r, ref g, ref b, x, y);
                     Write(p, r, g, b, floating);
                 }
-            });
+            }, cancellation);
+        }
+    }
+
+    internal sealed class DraftCache
+    {
+        private SKBitmap? source;
+        private CameraRawSettings? settings;
+        private CameraRawPointColor? point;
+        private float[]? luma;
+        private (int Radius, float[] Plane)? fine, coarse;
+        private (int Radius, float Threshold, float[] Plane)? glow;
+
+        public SKBitmap? Prefix { get; set; }
+
+        public void SetInput(SKBitmap input, CameraRawSettings prefix, CameraRawPointColor? range)
+        {
+            if (ReferenceEquals(input, source) && prefix == settings && range == point) return;
+            Reset();
+            source = input;
+            settings = prefix;
+            point = range;
+        }
+
+        public float[] Luma(Func<float[]> create) => luma ??= create();
+
+        public float[] Blur(bool texture, int radius, Func<float[]> create)
+        {
+            ref var entry = ref (texture ? ref fine : ref coarse);
+            if (entry is not { } cached || cached.Radius != radius) entry = (radius, create());
+            return entry.Value.Plane;
+        }
+
+        public float[] Glow(int radius, float threshold, Func<float[]> create)
+        {
+            if (glow is not { } cached || cached.Radius != radius || cached.Threshold != threshold)
+                glow = (radius, threshold, create());
+            return glow.Value.Plane;
+        }
+
+        public void Reset()
+        {
+            Prefix?.Dispose();
+            Prefix = source = null;
+            settings = null;
+            point = null;
+            luma = null;
+            fine = coarse = null;
+            glow = null;
         }
     }
 
@@ -350,12 +412,16 @@ public static unsafe class CameraRawPixels
         return hue < 0 ? hue + 360 : hue;
     }
 
-    private static void ForRows(int height, Action<int> row) => Parallel.For(0, height, row);
+    private static void ForRows(int height, Action<int> row, CancellationToken cancellation = default)
+    {
+        if (cancellation.CanBeCanceled) Parallel.For(0, height, new ParallelOptions { CancellationToken = cancellation }, row);
+        else Parallel.For(0, height, row);
+    }
 
     private static int ClampedIndex(int index, int limit) => index < 0 ? 0 : index >= limit ? limit - 1 : index;
 
     /// <summary>Edge-clamped box blur of a float plane into another. Rows and columns run in parallel.</summary>
-    private static void BoxBlur(float[] source, float[] destination, int width, int height, int radius)
+    private static void BoxBlur(float[] source, float[] destination, int width, int height, int radius, CancellationToken cancellation = default)
     {
         if (radius < 1) { Array.Copy(source, destination, width * height); return; }
         var window = radius * 2 + 1;
@@ -371,8 +437,8 @@ public static unsafe class CameraRawPixels
                 sum += source[y * width + ClampedIndex(x + radius + 1, width)];
                 sum -= source[y * width + ClampedIndex(x - radius, width)];
             }
-        });
-        Parallel.For(0, width, x =>
+        }, cancellation);
+        ForRows(width, x =>
         {
             double sum = 0;
             for (var k = -radius; k <= radius; k++) sum += temp[ClampedIndex(k, height) * width + x];
@@ -382,14 +448,15 @@ public static unsafe class CameraRawPixels
                 sum += temp[ClampedIndex(y + radius + 1, height) * width + x];
                 sum -= temp[ClampedIndex(y - radius, height) * width + x];
             }
-        });
+        }, cancellation);
     }
 
     private static int EffectsRadius(double radius, double scale) => (int)Math.Round(Math.Clamp(radius * (scale > 0 ? scale : 1), 1, 64));
 
-    private static float[] LumaPlane(PlanePool pool, byte* pixels, int width, int height, int stride, bool floating = false)
+    private static float[] LumaPlane(PlanePool pool, byte* pixels, int width, int height, int stride, bool floating = false,
+        bool owned = false, CancellationToken cancellation = default)
     {
-        var luma = pool.Rent(width * height);
+        var luma = owned ? GC.AllocateUninitializedArray<float>(width * height) : pool.Rent(width * height);
         ForRows(height, y =>
         {
             var row = pixels + (long)y * stride;
@@ -400,7 +467,7 @@ public static unsafe class CameraRawPixels
                 Read(p, floating, out var r, out var g, out var b);
                 luma[y * width + x] = (float)Rec709(r, g, b);
             }
-        });
+        }, cancellation);
         return luma;
     }
 
@@ -635,24 +702,43 @@ public static unsafe class CameraRawPixels
 
     private static FloatPixelOp Effects(PlanePool pool, byte* pixels, int width, int height, int stride, bool floating, double texture, double clarity, double dehaze, double glow, CameraRawGlowStyle glowStyle,
         double glowRange, double glowSpread, double glowWarmth, double vignetteAmount, double vignetteMidpoint, double vignetteRoundness, double vignetteFeather,
-        double vignetteHighlights, CameraRawVignetteStyle vignetteStyle, double scale)
+        double vignetteHighlights, CameraRawVignetteStyle vignetteStyle, double scale, DraftCache? cache, CancellationToken cancellation)
     {
-        float[]? luma = null, fine = null, coarse = null, glowPlane = null;
+        float[]? fine = null, coarse = null, glowPlane = null;
         if (texture != 0 || clarity != 0 || glow > 0)
         {
-            luma = LumaPlane(pool, pixels, width, height, stride, floating);
-            if (texture != 0) { fine = pool.Rent(width * height); BoxBlur(luma, fine, width, height, EffectsRadius(1, scale)); }
-            if (clarity != 0) { coarse = pool.Rent(width * height); BoxBlur(luma, coarse, width, height, EffectsRadius(4, scale)); }
+            float[] Luma() => LumaPlane(pool, pixels, width, height, stride, floating, cache != null, cancellation);
+            var luma = cache?.Luma(Luma) ?? Luma();
+            float[] Blur(float[] input, int radius)
+            {
+                var output = cache == null ? pool.Rent(width * height) : GC.AllocateUninitializedArray<float>(width * height);
+                BoxBlur(input, output, width, height, radius, cancellation);
+                return output;
+            }
+            if (texture != 0)
+            {
+                var radius = EffectsRadius(1, scale);
+                fine = cache?.Blur(true, radius, () => Blur(luma, radius)) ?? Blur(luma, radius);
+            }
+            if (clarity != 0)
+            {
+                var radius = EffectsRadius(4, scale);
+                coarse = cache?.Blur(false, radius, () => Blur(luma, radius)) ?? Blur(luma, radius);
+            }
             if (glow > 0)
             {
                 var spread = glowSpread / 100;
                 var widened = Math.Max(1, (glowStyle == CameraRawGlowStyle.Bloom ? 2.0 : 5.0) * (1 + spread));
                 var threshold = (float)(0.55 + 0.4 * (glowRange / 100));
-                var denominator = Math.Max(0.05f, 1 - threshold);
-                var source = pool.Rent(width * height);
-                for (var i = 0; i < width * height; i++) source[i] = Math.Clamp((luma[i] - threshold) / denominator, 0, 1);
-                glowPlane = pool.Rent(width * height);
-                BoxBlur(source, glowPlane, width, height, EffectsRadius(widened, scale));
+                var radius = EffectsRadius(widened, scale);
+                float[] BuildGlow()
+                {
+                    var denominator = Math.Max(0.05f, 1 - threshold);
+                    var highlights = pool.Rent(width * height);
+                    for (var i = 0; i < width * height; i++) highlights[i] = Math.Clamp((luma[i] - threshold) / denominator, 0, 1);
+                    return Blur(highlights, radius);
+                }
+                glowPlane = cache?.Glow(radius, threshold, BuildGlow) ?? BuildGlow();
             }
         }
         var warmth = glowWarmth / 100;
@@ -720,7 +806,7 @@ public static unsafe class CameraRawPixels
     }
 
     /// <summary>Slides the red and blue channels apart radially, opposite to how a lens fringes them.</summary>
-    private static void Chromatic(SKBitmap bitmap, double strength)
+    private static void Chromatic(SKBitmap bitmap, double strength, CancellationToken cancellation)
     {
         using var copy = Pixels.Clone(bitmap);
         int width = bitmap.Width, height = bitmap.Height, stride = bitmap.RowBytes;
@@ -744,7 +830,7 @@ public static unsafe class CameraRawPixels
                 Read(pb, floating, out _, out _, out var b);
                 Write(p, r, g, b, floating);
             }
-        });
+        }, cancellation);
     }
 
     private static void VignetteCorrect(ref double r, ref double g, ref double b, int x, int y, int width, int height, double amount, double midpoint)
@@ -758,14 +844,14 @@ public static unsafe class CameraRawPixels
         else { var factor = 1 + lift; r *= factor; g *= factor; b *= factor; }
     }
 
-    internal static void Optics(SKBitmap bitmap, CameraRawOptics optics, double scale)
+    internal static void Optics(SKBitmap bitmap, CameraRawOptics optics, double scale, CancellationToken cancellation = default)
     {
         if (optics.DistortionK != 0)
         {
             using var warped = ImageFilters.Distort(bitmap, optics.DistortionK);
             Pixels.CopyPixels(warped, bitmap);
         }
-        if (optics.RemoveChromaticAberration) Chromatic(bitmap, 0.45);
+        if (optics.RemoveChromaticAberration) Chromatic(bitmap, 0.45, cancellation);
         var vignette = optics.VignetteAmount + (optics.EnableLensProfile ? optics.ProfileVignetting / 100 * 35 : 0);
         if (optics.PurpleAmount == 0 && optics.GreenAmount == 0 && vignette == 0) return;
         int width = bitmap.Width, height = bitmap.Height, stride = bitmap.RowBytes;
@@ -783,7 +869,7 @@ public static unsafe class CameraRawPixels
                 VignetteCorrect(ref r, ref g, ref b, x, y, width, height, vignette, optics.VignetteMidpoint);
                 Write(p, r, g, b, floating);
             }
-        });
+        }, cancellation);
     }
 
     // ---- Detail -------------------------------------------------------------------------------------------------
@@ -810,14 +896,14 @@ public static unsafe class CameraRawPixels
     }
 
     internal static void Detail(byte* pixels, int width, int height, int stride, CameraRawDetail detail, double scale,
-        bool floating = false, bool sharpenMask = false)
+        bool floating = false, bool sharpenMask = false, CancellationToken cancellation = default)
     {
         using var pool = new PlanePool();
-        var luma = LumaPlane(pool, pixels, width, height, stride, floating);
+        var luma = LumaPlane(pool, pixels, width, height, stride, floating, cancellation: cancellation);
         var work = pool.Rent(width * height);
         if (detail.NoiseLuminance > 0)
         {
-            BoxBlur(luma, work, width, height, EffectsRadius(1 + detail.NoiseLuminance / 50, scale));
+            BoxBlur(luma, work, width, height, EffectsRadius(1 + detail.NoiseLuminance / 50, scale), cancellation);
             double strength = detail.NoiseLuminance / 100, preserve = detail.NoiseLuminanceDetail / 100, contrast = detail.NoiseLuminanceContrast / 100;
             var smoothed = pool.Rent(width * height);
             ForRows(height, y =>
@@ -837,7 +923,7 @@ public static unsafe class CameraRawPixels
                     ScaleLuminance(ref r, ref g, ref b, target);
                     Write(p, r, g, b, floating);
                 }
-            });
+            }, cancellation);
             luma = smoothed;
         }
         if (detail.NoiseColor > 0)
@@ -854,9 +940,9 @@ public static unsafe class CameraRawPixels
                     RgbToHsl(r, g, b, out _, out var s, out _);
                     chroma[y * width + x] = (float)s;
                 }
-            });
+            }, cancellation);
             var chromaBlur = pool.Rent(width * height);
-            BoxBlur(chroma, chromaBlur, width, height, EffectsRadius(1 + detail.NoiseColorSmoothness / 40, scale));
+            BoxBlur(chroma, chromaBlur, width, height, EffectsRadius(1 + detail.NoiseColorSmoothness / 40, scale), cancellation);
             double strength = detail.NoiseColor / 100, preserve = detail.NoiseColorDetail / 100;
             ForRows(height, y =>
             {
@@ -874,13 +960,13 @@ public static unsafe class CameraRawPixels
                     HslToRgb(h, sat, l, out r, out g, out b);
                     Write(p, r, g, b, floating);
                 }
-            });
+            }, cancellation);
         }
         if (detail.SharpenAmount > 0 || sharpenMask)
         {
-            luma = LumaPlane(pool, pixels, width, height, stride, floating);
+            luma = LumaPlane(pool, pixels, width, height, stride, floating, cancellation: cancellation);
             var radius = EffectsRadius(DetailRadius(detail.SharpenRadius, scale), 1);
-            if (!sharpenMask) BoxBlur(luma, work, width, height, radius);
+            if (!sharpenMask) BoxBlur(luma, work, width, height, radius, cancellation);
             double amount = detail.SharpenAmount / 100, detailMix = detail.SharpenDetail / 100, threshold = detail.SharpenMasking / 100 * 0.35;
             ForRows(height, y =>
             {
@@ -898,7 +984,7 @@ public static unsafe class CameraRawPixels
                     ScaleLuminance(ref r, ref g, ref b, sharpened);
                     Write(p, r, g, b, floating);
                 }
-            });
+            }, cancellation);
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
@@ -41,7 +42,7 @@ public sealed class InteractiveFilterUiTests
             var pick = wheel.TranslatePoint(center + new Avalonia.Vector(21, -13), window)!.Value;
             window.MouseDown(pick, MouseButton.Left);
             window.MouseUp(pick, MouseButton.Left);
-            await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
+            await Await(() => !source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             await camera;
             Assert.Same(source, session.ActiveLayer!.Pixels);
@@ -50,7 +51,7 @@ public sealed class InteractiveFilterUiTests
             Assert.DoesNotContain(blurEditor.GetVisualDescendants().OfType<Image>(), image => image.Name == "FilterLayerPreview");
             Assert.DoesNotContain(blurEditor.GetVisualDescendants().OfType<CheckBox>(), toggle => Equals(toggle.Content, "Preview"));
             Assert.Empty(window.OwnedWindows);
-            await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
+            await Await(() => !source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
             Assert.True(Screenshots.Save(window, "filter-panels-gaussian"));
             Cancel(blurEditor);
             await blur;
@@ -157,9 +158,9 @@ public sealed class InteractiveFilterUiTests
             var panel = FindDock(window);
             var clipping = panel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => b.Name == "CameraRawHighlightClipping");
             clipping.IsChecked = true;
-            await Await(() => source.GetPixel(20, 25) != session.ActiveLayer!.Pixels!.GetPixel(20, 25));
+            await Await(() => source.GetPixel(20, 25) != CanvasPixel(session, 20, 25));
             clipping.IsChecked = false;
-            await Await(() => source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
+            await Await(() => source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
             var canvas = window.GetVisualDescendants().OfType<CanvasView>().Single();
             panel.GetVisualDescendants().OfType<Expander>().Single(e => e.Tag is CameraRawGroup.Geometry).IsExpanded = true;
             Pump();
@@ -181,7 +182,7 @@ public sealed class InteractiveFilterUiTests
             var fromPoint = Screen(canvas, window, new(150, 91));
             window.MouseDown(fromPoint, MouseButton.Left);
             window.MouseUp(endPoint, MouseButton.Left);
-            await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
+            await Await(() => !source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
             var scope = panel.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "CameraRawScope").ContextMenu!;
             scope.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Vectorscope")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             foreach (var expander in panel.GetVisualDescendants().OfType<Expander>().Where(e => e.Tag is CameraRawGroup group && group != CameraRawGroup.Geometry))
@@ -191,7 +192,7 @@ public sealed class InteractiveFilterUiTests
             var compare = panel.GetVisualAncestors().OfType<DockGroup>().First().GetVisualDescendants()
                 .OfType<ToggleButton>().Single(c => c.Name == "CameraRawBefore");
             compare.IsChecked = true;
-            await Await(() => source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
+            await Await(() => source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
             var steps = session.History.Count;
             Accept(panel);
             await Await(() => session.History.Count == steps + 1);
@@ -233,23 +234,27 @@ public sealed class InteractiveFilterUiTests
             Assert.Equal(50, Value("Green Amount"));
             Assert.Equal(95, Value("Green Hue Low"));
             Assert.Equal(145, Value("Green Hue High"));
-            await Await(() => layer.Pixels!.GetPixel(50, 90) != SKColors.Magenta && layer.Pixels.GetPixel(150, 90) != SKColors.Lime);
+            await Await(() =>
+            {
+                using var shown = RenderCanvas(session);
+                return shown.GetPixel(50, 90) != SKColors.Magenta && shown.GetPixel(150, 90) != SKColors.Lime;
+            });
             var mixer = ShowCameraSection(editor, CameraRawGroup.Mixer);
             mixer.GetVisualDescendants().OfType<RadioButton>().Single(button => Equals(button.Content, "Point Color")).IsChecked = true;
             Pump();
             mixer.GetVisualDescendants().OfType<CheckBox>().Single(control => Equals(control.Content, "Sample Point Color")).IsChecked = true;
             Assert.False(eyedropper.IsChecked);
             Click(new(50, 90));
-            var beforeRange = layer.Pixels!.Bytes;
-            var chosenColor = layer.Pixels.GetPixel(50, 90);
-            var unrelatedColor = layer.Pixels.GetPixel(250, 90);
+            using var beforeRange = RenderCanvas(session);
+            var chosenColor = beforeRange.GetPixel(50, 90);
+            var unrelatedColor = beforeRange.GetPixel(250, 90);
             mixer.GetVisualDescendants().OfType<CheckBox>().Single(control => control.Name == "CameraRawVisualizeRange").IsChecked = true;
-            await Await(() => layer.Pixels!.GetPixel(250, 90).Blue < unrelatedColor.Blue / 2);
-            Assert.Equal(chosenColor, layer.Pixels!.GetPixel(50, 90));
+            await Await(() => CanvasPixel(session, 250, 90).Blue < unrelatedColor.Blue / 2);
+            Assert.Equal(chosenColor, CanvasPixel(session, 50, 90));
             Assert.Equal(steps, session.History.Count);
             Accept(editor);
             await operation.WaitAsync(TimeSpan.FromSeconds(12));
-            Assert.Equal(beforeRange, layer.Pixels!.Bytes);
+            Assert.Equal(beforeRange.Bytes, RenderCanvasBytes(session));
             Assert.Equal(steps + 1, session.History.Count);
 
             void Click(SKPoint position)
@@ -276,26 +281,27 @@ public sealed class InteractiveFilterUiTests
             var (operation, editor) = await OpenFilter(window, FilterKind.CameraRaw, smart, layer);
             var light = ShowCameraSection(editor, CameraRawGroup.Light);
             AltDrag(light, "Exposure", 9);
-            await Await(() => layer.Pixels!.GetPixel(35, 35) == SKColors.Black);
+            await Await(() => CanvasPixel(session, 35, 35) == SKColors.Black);
             window.KeyReleaseQwerty(PhysicalKey.AltLeft, RawInputModifiers.None);
-            await Await(() => layer.Pixels!.GetPixel(35, 35).Blue > 40);
+            await Await(() => CanvasPixel(session, 35, 35).Blue > 40);
             AltDrag(light, "Blacks", 9);
-            await Await(() => layer.Pixels!.GetPixel(35, 35) == SKColors.White);
+            await Await(() => CanvasPixel(session, 35, 35) == SKColors.White);
             window.KeyReleaseQwerty(PhysicalKey.AltLeft, RawInputModifiers.None);
-            await Await(() => layer.Pixels!.GetPixel(35, 35).Blue > layer.Pixels.GetPixel(35, 35).Red);
-            var grade = layer.Pixels!.Bytes;
+            await Await(() => CanvasPixel(session, 35, 35) is var shown && shown.Blue > shown.Red);
+            var grade = RenderCanvasBytes(session);
             var detail = ShowCameraSection(editor, CameraRawGroup.Detail);
             AltDrag(detail, "Masking", 9);
             await Await(() =>
             {
-                var flat = layer.Pixels!.GetPixel(35, 35);
-                var edge = layer.Pixels.GetPixel(20, 36);
+                using var shown = RenderCanvas(session);
+                var flat = shown.GetPixel(35, 35);
+                var edge = shown.GetPixel(20, 36);
                 return flat == SKColors.Black && edge.Red > flat.Red && edge.Red == edge.Blue;
             });
             Accept(editor);
             await operation.WaitAsync(TimeSpan.FromSeconds(12));
             window.KeyReleaseQwerty(PhysicalKey.AltLeft, RawInputModifiers.None);
-            Assert.Equal(grade, layer.Pixels!.Bytes);
+            Assert.Equal(grade, RenderCanvasBytes(session));
 
             void AltDrag(Expander section, string label, double delta)
             {
@@ -340,9 +346,9 @@ public sealed class InteractiveFilterUiTests
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(end, RawInputModifiers.LeftMouseButton);
             window.MouseUp(end, MouseButton.Left);
-            await Await(() => !source.Bytes.SequenceEqual(session.ActiveLayer!.Pixels!.Bytes));
+            await Await(() => !source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
             SetField(panel, "To", 14);
-            await Await(() => session.ActiveLayer!.Pixels!.GetPixel(180, 216) != source.GetPixel(180, 216));
+            await Await(() => CanvasPixel(session, 180, 216) != source.GetPixel(180, 216));
             Assert.True(Screenshots.Save(window, "filter-parity-progressive-blur"));
             var steps = session.History.Count;
             Accept(panel);
@@ -417,7 +423,7 @@ public sealed class InteractiveFilterUiTests
             var (operation, editor) = await OpenFilter(window, FilterKind.CameraRaw, smart, layer, existing);
             SetField(editor, "Exposure", 1);
             var expected = (Left: smart ? 189 : 138, Right: smart ? 189 : 100);
-            await Await(() => Shades(session.Composite()) == expected);
+            await Await(() => { using var shown = RenderCanvas(session); return Shades(shown) == expected; });
             Accept(editor);
             await operation.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
             Assert.Equal(expected, Shades(session.Composite()));
@@ -555,18 +561,18 @@ public sealed class InteractiveFilterUiTests
         try
         {
             var (operation, dialog) = await OpenFilter(window, kind, smart);
-            var image = dialog.GetVisualDescendants().OfType<Image>().SingleOrDefault(i => i.Name is "CameraRawPreview" or "FilterLayerPreview");
             var field = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label);
             var set = typeof(SliderField).GetMethod("SetFromUser", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var frames = 0;
-            object? previous = image != null ? image.Source : session.ActiveLayer.Pixels;
+            var previous = RenderCanvasBytes(session);
             var token = TestContext.Current.CancellationToken;
             for (var i = 1; i <= 40; i++)
             {
                 set.Invoke(field, [kind == FilterKind.CameraRaw ? i * .05 : 8d + i]);
                 await Task.Delay(8, token); Pump();
-                object? current = image != null ? image.Source : session.ActiveLayer.Pixels;
-                if (current != null && !ReferenceEquals(current, previous)) { previous = current; frames++; }
+                var current = RenderCanvasBytes(session);
+                if (!current.AsSpan().SequenceEqual(previous)) { previous = current; frames++; }
+                Assert.Same(source, session.ActiveLayer.Pixels);
             }
             Assert.True(frames >= 2, $"{kind}: received {frames} drafts while changing the value.");
             Accept(dialog);
@@ -588,29 +594,160 @@ public sealed class InteractiveFilterUiTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(FilterKind.CameraRaw, "Exposure")]
+    [InlineData(FilterKind.CameraRaw, "Clarity")]
+    [InlineData(FilterKind.GaussianBlur, "Radius")]
+    public async Task A_4K_drag_changes_the_presented_canvas_and_applies_exact_pixels(FilterKind kind, string label)
+    {
+        const int width = 3840, height = 2160;
+        var token = TestContext.Current.CancellationToken;
+        var session = EditorSession.NewCanvas(width, height, new SKColor(70, 110, 130));
+        var source = Pixels.Clone(session.ActiveLayer!.Pixels!);
+        using (var canvas = new SKCanvas(source))
+        using (var paint = new SKPaint { Color = new SKColor(150, 78, 40), IsAntialias = true })
+        {
+            for (int x = 35; x < width; x += 41) canvas.DrawRect(x, 0, 17, height, paint);
+        }
+        session.ActiveLayer.Pixels = source;
+        var reference = new EditorSession(session.Document.Clone());
+        var history = session.History.CurrentId;
+        var window = Open(session);
+        try
+        {
+            var (operation, editor) = await OpenFilter(window, kind, smart: false);
+            var controls = kind == FilterKind.CameraRaw
+                ? ShowCameraSection(editor, label == "Clarity" ? CameraRawGroup.Effects : CameraRawGroup.Light) : editor;
+            var field = controls.GetVisualDescendants().OfType<SliderField>().Single(slider => slider.Label == label);
+            field.BringIntoView();
+            Pump();
+            var start = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
+            var initialValue = field.Value;
+            var patch = Screen(window.Canvas, window, new(width / 2, height / 2));
+            using var pixels = Pixels.NewColor(64, 30);
+            var sample = new PixelRect((int)(patch.X * window.RenderScaling) - 32, (int)(patch.Y * window.RenderScaling) - 15, 64, 30);
+            byte[] Frame()
+            {
+                Pump();
+                using var bitmap = window.GetLastRenderedFrame() ?? window.CaptureRenderedFrame();
+                Assert.NotNull(bitmap);
+                bitmap.CopyPixels(sample, pixels.GetPixels(), pixels.ByteCount, pixels.RowBytes);
+                return pixels.Bytes;
+            }
+
+            // Let the initial grade settle and then use actual track input. Observe only image pixels in the displayed frame.
+            await Task.Delay(200, token);
+            var previous = Frame();
+            var seen = new List<long>();
+            const int moves = 32;
+            double travel = field.TrackBounds.Width * .39;
+            Avalonia.Point To(int step) => start + new Avalonia.Vector(step * travel / moves, 0);
+            var released = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.MouseDown(start, MouseButton.Left);
+            long firstInput = Stopwatch.GetTimestamp();
+            var producer = Task.Run(async () =>
+            {
+                for (int i = 1; i <= moves; i++)
+                {
+                    var remaining = TimeSpan.FromMilliseconds((i - 1) * 16) - Stopwatch.GetElapsedTime(firstInput);
+                    if (remaining > TimeSpan.Zero) await Task.Delay(remaining, token);
+                    var point = To(i);
+                    Dispatcher.UIThread.Post(() => window.MouseMove(point, RawInputModifiers.LeftMouseButton), DispatcherPriority.Input);
+                }
+                Dispatcher.UIThread.Post(() =>
+                {
+                    window.MouseUp(To(moves), MouseButton.Left);
+                    released.TrySetResult(Stopwatch.GetTimestamp());
+                }, DispatcherPriority.Input);
+            }, token);
+            while (!released.Task.IsCompleted)
+            {
+                var next = Frame();
+                if (!next.AsSpan().SequenceEqual(previous)) { previous = next; seen.Add(Stopwatch.GetTimestamp()); }
+                await Task.Delay(4, token);
+            }
+            await producer;
+            var release = await released.Task;
+            var finalValue = field.Value;
+            Assert.True(finalValue > initialValue);
+            Assert.Same(source, session.ActiveLayer.Pixels);
+            Assert.Equal(history, session.History.CurrentId);
+            int duringDrag = seen.Count(at => at <= release);
+            Assert.True(duringDrag >= 2, $"Only {duringDrag} changed frames were presented with the pointer held.");
+
+            long lastChange = seen.LastOrDefault(at => at > release);
+            for (int i = 0; i < 35; i++)
+            {
+                var next = Frame();
+                if (!next.AsSpan().SequenceEqual(previous)) { previous = next; lastChange = Stopwatch.GetTimestamp(); }
+                await Task.Delay(8, token);
+            }
+
+            // Replay the last value independently to ensure the last displayed frame was the latest input.
+            SetField(controls, label, initialValue);
+            await Await(() => !Frame().AsSpan().SequenceEqual(previous));
+            SetField(controls, label, finalValue);
+            await Await(() => Frame().AsSpan().SequenceEqual(previous));
+            var apply = Stopwatch.GetTimestamp();
+            Accept(editor);
+            await operation.WaitAsync(TimeSpan.FromSeconds(20), token);
+            var applyMs = Stopwatch.GetElapsedTime(apply).TotalMilliseconds;
+            var settings = new FilterSettings { Kind = kind, Radius = finalValue, CameraRaw = label == "Clarity"
+                ? new() { Clarity = finalValue } : new() { Exposure = finalValue } };
+            reference.ApplyFilter(settings);
+            Assert.Equal(reference.ActiveLayer!.Pixels!.Bytes, session.ActiveLayer.Pixels!.Bytes);
+            Assert.NotEqual(history, session.History.CurrentId);
+            session.Undo();
+            Assert.Same(source, session.ActiveLayer!.Pixels);
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                $"{kind}/{label} changed frames during drag={duringDrag}, first-visible={Stopwatch.GetElapsedTime(firstInput, seen[0]).TotalMilliseconds:F1} ms, " +
+                $"last-visible after release={(lastChange == 0 ? 0 : Stopwatch.GetElapsedTime(release, lastChange).TotalMilliseconds):F1} ms, apply={applyMs:F1} ms");
+        }
+        finally { Close(window, session); }
+    }
+
     [AvaloniaFact]
     public async Task A_stale_exact_request_cannot_publish_after_input_changes_or_a_session_switch()
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new List<double>();
         var currentSession = true;
-        var queue = new FilterPreviewQueue(async (value, current) =>
+        var queue = new FilterPreviewQueue(async (request, current, _) =>
         {
-            started.Add(value.Radius);
+            started.Add(request.Value.Radius);
             await gate.Task;
             return current();
         }, () => currentSession);
-        var original = queue.Render(new() { Radius = 2 });
-        var superseded = queue.Render(new() { Radius = 10 });
-        var latest = queue.Render(new() { Radius = 30 });
+        var original = queue.Render(new(new() { Radius = 2 }));
+        var superseded = queue.Render(new(new() { Radius = 10 }));
+        var latest = queue.Render(new(new() { Radius = 30 }));
         Assert.False(await superseded);
         gate.SetResult();
         Assert.False(await original);
         Assert.True(await latest);
         Assert.Equal([2, 30], started);
         currentSession = false;
-        Assert.False(await queue.Render(new() { Radius = 40 }));
+        Assert.False(await queue.Render(new(new() { Radius = 40 })));
         Assert.Equal([2, 30], started);
+    }
+
+    private static SKBitmap RenderCanvas(EditorSession session)
+    {
+        var shown = Pixels.NewColor(session.Document.Width, session.Document.Height);
+        session.RenderView(shown, shown.Info.Rect, new(1, SKPoint.Empty));
+        return shown;
+    }
+
+    private static SKColor CanvasPixel(EditorSession session, int x, int y)
+    {
+        using var bitmap = RenderCanvas(session);
+        return bitmap.GetPixel(x, y);
+    }
+
+    private static byte[] RenderCanvasBytes(EditorSession session)
+    {
+        using var bitmap = RenderCanvas(session);
+        return bitmap.Bytes;
     }
 
     private static void Pump()
