@@ -57,8 +57,10 @@ public sealed partial class LayersPanel : UserControl
     private (Layer Target, LayerDrop Drop)? dropTarget;
     private bool? eyeSwipe;
     private bool? thumbnailTarget;
-    private bool rebuilding, rebuildAgain;
+    private bool rebuilding, rebuildAgain, rowsDirty;
     private Guid? observedActiveLayer;
+    private long? rowsRevision;
+    private Document? rowsDocument;
     private bool revealQueued;
 
     internal Layer? GetDraggedReference(string id, EditorSession? current) =>
@@ -230,6 +232,7 @@ public sealed partial class LayersPanel : UserControl
             if (ReferenceEquals(session, value)) return;
             EndOpacityDrag();
             SaveFilter();
+            openRowContext?.Hide();
             if (session != null)
             {
                 session.LayersChanged -= ModelChanged;
@@ -289,8 +292,11 @@ public sealed partial class LayersPanel : UserControl
 #endif
         var active = session?.Document.ActiveLayerId;
         var reveal = active != observedActiveLayer || session?.UpdatingLayerSelection == true;
+        if (active != observedActiveLayer) openRowContext?.Hide();
         observedActiveLayer = active;
-        for (var node = recentOrder.First; node != null;)
+        var selectionOnly = session is { IsLayerSelectionOnly: true } current &&
+            ReferenceEquals(current.Document, rowsDocument) && current.Revision == rowsRevision;
+        for (var node = selectionOnly ? null : recentOrder.First; node != null;)
         {
             var next = node.Next;
             var layer = node.Value.Layer;
@@ -302,7 +308,7 @@ public sealed partial class LayersPanel : UserControl
             }
             node = next;
         }
-        Rebuild();
+        Rebuild(selectionOnly);
         if (reveal) RevealActiveLayer();
 #if CANVAS_PERFORMANCE
         Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Layers panel model change", started);
@@ -318,16 +324,21 @@ public sealed partial class LayersPanel : UserControl
             revealQueued = false;
             var board = session?.ActiveArtboard;
             if (session?.Document.ActiveLayerId is { } id && entriesById.TryGetValue((board?.Id, id), out var entry))
-                rows.ScrollIntoView(entry);
+            {
+                if (entry.Host is not { } host || host.FindAncestorOfType<ScrollViewer>() is not { } scroll ||
+                    host.TranslatePoint(default, scroll) is not { } top || top.Y < 0 || top.Y + host.Bounds.Height > scroll.Viewport.Height)
+                    rows.ScrollIntoView(entry);
+            }
             else if (board != null && artboardEntries.TryGetValue(board.Id, out var header))
                 rows.ScrollIntoView(header);
         }, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
-    private void Rebuild()
+    private void Rebuild(bool selectionOnly = false)
     {
-        // Clearing the rows detaches a rename box, whose lost-focus handler commits the name and asks for another
-        // rebuild. That request is honoured after this one finishes instead of interleaving with it.
+        // A model update can detach the rename editor and commit its draft from LostFocus.
+        // A full refresh also covers any selection updates received during that refresh.
+        rowsDirty |= !selectionOnly;
         if (rebuilding) { rebuildAgain = true; return; }
         rebuilding = true;
         try
@@ -335,13 +346,22 @@ public sealed partial class LayersPanel : UserControl
             do
             {
                 rebuildAgain = false;
-                RebuildRows();
+                var rebuildRows = rowsDirty;
+                rowsDirty = false;
+                RefreshHeader();
+                if (rebuildRows)
+                {
+                    rowsRevision = session?.Revision;
+                    rowsDocument = session?.Document;
+                    RefreshRows();
+                }
+                else RefreshRowSelection();
             } while (rebuildAgain);
         }
         finally { rebuilding = false; }
     }
 
-    private void RebuildRows()
+    private void RefreshHeader()
     {
         updating = true;
         var active = session?.ActiveLayer;
@@ -363,7 +383,6 @@ public sealed partial class LayersPanel : UserControl
         }
         RefreshSolo();
         updating = false;
-        RefreshRows();
     }
 
     private static Control EyeIcon(bool visible) =>
@@ -417,17 +436,22 @@ public sealed partial class LayersPanel : UserControl
             content.Children.Add(chevron);
             content.Children.Add(Icons.Create(Icons.Folder, 18));
         }
-        else if (layer.IsAdjustment) content.Children.Add(Thumb(Icons.Create(Icons.Adjust, 18), state.ActivePixels));
+        else if (layer.IsAdjustment)
+        {
+            host.PixelThumb = Thumb(Icons.Create(Icons.Adjust, 18), state.ActivePixels);
+            content.Children.Add(host.PixelThumb);
+        }
         else if (layer.Pixels != null)
         {
             var pixelThumb = Thumb(new Image { Source = state.Pixels, Stretch = Stretch.Uniform }, state.ActivePixels);
+            host.PixelThumb = pixelThumb;
             // The row's own press handler (which bubbles next) selects the layer and then applies this target.
             pixelThumb.PointerPressed += (_, e) =>
             { if (e.GetCurrentPoint(pixelThumb).Properties.IsLeftButtonPressed) thumbnailTarget = false; };
             pixelThumb.AddHandler(PointerPressedEvent, (_, e) =>
             {
                 if (!e.GetCurrentPoint(pixelThumb).Properties.IsLeftButtonPressed || !e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
-                current.SelectLayerPixels(layer);
+                current.SelectLayerPixels(entry.Layer);
                 e.Handled = true;
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             Locale.Tip(pixelThumb, "Ctrl-click to load layer pixels as a selection");
@@ -460,6 +484,7 @@ public sealed partial class LayersPanel : UserControl
             content.Children.Add(link);
             var maskThumb = Thumb(new Image { Source = state.Mask, Stretch = Stretch.Uniform, Opacity = layer.MaskEnabled ? 1 : 0.35 },
                 state.ActiveMask, mask: true);
+            host.MaskThumb = maskThumb;
             maskThumb.PointerPressed += (_, e) =>
             { if (e.GetCurrentPoint(maskThumb).Properties.IsLeftButtonPressed) thumbnailTarget = true; };
             Locale.Tip(maskThumb, "Layer mask: click to paint on it, Shift-click to disable, Ctrl-click to load as selection");
@@ -612,7 +637,7 @@ public sealed partial class LayersPanel : UserControl
         row.ContextFlyout = menu; return row;
     }
 
-    private Control BuildSmartFilterMaskRow(Layer layer, int depth)
+    private Control BuildSmartFilterMaskRow(Layer layer, int depth, RowHost host)
     {
         var current = session!;
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -620,6 +645,7 @@ public sealed partial class LayersPanel : UserControl
         {
             var thumbnail = Thumb(new Image { Source = Thumbnail(mask), Stretch = Stretch.Uniform, Opacity = layer.SmartFilterMaskEnabled ? 1 : .35 },
                 current.ActiveLayer?.Id == layer.Id && current.IsEditingSmartFilterMask, mask: true);
+            host.FilterMaskThumb = thumbnail;
             Locale.Tip(thumbnail, "Smart filter mask: paint black to hide filtering, white to reveal it; Shift-click to disable");
             thumbnail.PointerPressed += (_, e) =>
             {
@@ -684,23 +710,31 @@ public sealed partial class LayersPanel : UserControl
         effectDropRow = null;
     }
 
+    private static readonly IBrush ThumbnailBackground = new SolidColorBrush(Color.Parse("#4A4A4A"));
+    private static readonly IBrush ThumbnailBorder = new SolidColorBrush(Color.Parse("#161616"));
+
     private static Border Thumb(Control child, bool highlighted, bool mask = false)
     {
         var border = new Border
         {
-            Width = 34, Height = 34, Child = child, Background = new SolidColorBrush(Color.Parse("#4A4A4A")), ClipToBounds = true,
-            BorderBrush = highlighted ? Brushes.White : new SolidColorBrush(Color.Parse("#161616")), BorderThickness = new Thickness(highlighted ? 2 : 1)
+            Width = 34, Height = 34, ClipToBounds = true, Background = ThumbnailBackground,
+            Child = mask ? new Border { Child = child, BorderBrush = Brushes.White, ClipToBounds = true } : child
         };
-        if (highlighted && mask)
-        {
-            border.Name = "ActiveMaskThumbnail";
-            border.CornerRadius = new CornerRadius(7);
-            border.BorderBrush = Palette.Accent;
-            border.Child = null;
-            border.Child = new Border { CornerRadius = new CornerRadius(5), BorderBrush = Brushes.White,
-                BorderThickness = new Thickness(1), ClipToBounds = true, Child = child };
-        }
+        SetThumbnailHighlight(border, highlighted, mask);
         return border;
+    }
+
+    private static void SetThumbnailHighlight(Border border, bool highlighted, bool mask = false)
+    {
+        border.BorderBrush = !highlighted ? ThumbnailBorder : mask ? Palette.Accent : Brushes.White;
+        border.BorderThickness = new Thickness(highlighted ? 2 : 1);
+        if (mask && border.Child is Border inner)
+        {
+            Avalonia.Automation.AutomationProperties.SetAutomationId(border, highlighted ? "ActiveMaskThumbnail" : "");
+            border.CornerRadius = new CornerRadius(highlighted ? 7 : 0);
+            inner.CornerRadius = new CornerRadius(highlighted ? 5 : 0);
+            inner.BorderThickness = new Thickness(highlighted ? 1 : 0);
+        }
     }
 
     private readonly HashSet<(Dictionary<RgbProfile, Bitmap>, RgbProfile)> thumbnailJobs = [];
@@ -799,7 +833,8 @@ public sealed partial class LayersPanel : UserControl
         return bitmap;
     }
 
-    internal bool IsRowContextOpen { get; private set; }
+    private MenuFlyout? openRowContext;
+    internal bool IsRowContextOpen => openRowContext != null;
 
     private static MenuFlyout RowMenu()
     {
@@ -840,7 +875,7 @@ public sealed partial class LayersPanel : UserControl
             Control anchor = host;
             if (!IsActiveBoard(entry.BoardId) || !current.Document.SelectedLayerIds.Contains(entry.Layer.Id))
             {
-                // Selection can replace the row, so anchor the flyout to its new presenter.
+                // Switching artboards can replace this presenter.
                 if (ActivateLayer(entry) == null) return;
                 if (rowFor.TryGetValue(entry.Layer.Id, out var row))
                     anchor = maskOnly
@@ -853,10 +888,10 @@ public sealed partial class LayersPanel : UserControl
             if (menu.Items.Count > 0) menu.ShowAt(anchor, !openLeft && atPointer);
         };
         menu.Opening += (_, _) => Prepare();
-        menu.Opened += (_, _) => IsRowContextOpen = true;
+        menu.Opened += (_, _) => openRowContext = menu;
         menu.Closed += (_, _) =>
         {
-            IsRowContextOpen = false;
+            if (openRowContext == menu) openRowContext = null;
             menu.Items.Clear();
             var focus = previous;
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -1076,7 +1111,6 @@ public sealed partial class LayersPanel : UserControl
         if (renaming != layer.Id) finishRename?.Invoke(true);
         if (e.ClickCount == 2)
         {
-            // Selecting on the first click rebuilt the rows, so the control's own double-tap never sees both clicks.
             if (layer.SceneDepth is { } depth) SceneDepthRequested?.Invoke(layer, depth.Kind);
             else if (layer.Adjustment != null) EditAdjustmentRequested?.Invoke(layer);
             else if (layer.IsSmartObject && e.Source is Image) EditSmartObjectRequested?.Invoke(layer);

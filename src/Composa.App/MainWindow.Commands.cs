@@ -30,7 +30,6 @@ public sealed partial class MainWindow
     private readonly List<(MenuItem Item, Func<ViewOptions, bool> Checked)> viewToggles = [];
     /// <summary>The Window menu's checkboxes, by the title of the dock section each shows or hides.</summary>
     private readonly List<(MenuItem Item, string Section)> panelToggles = [];
-    private Guid? optionsLayer;
     private int jpegQuality = 90;
     private MenuItem? recentMenu, tabbedPanelItem;
     private string[] availableRecentPaths = [];
@@ -669,7 +668,7 @@ public sealed partial class MainWindow
         }
 #endif
         RefreshLibraryActions();
-        RefreshCanvasLayoutView();
+        if (session?.IsLayerSelectionOnly != true) RefreshCanvasLayoutView();
 #if CANVAS_PERFORMANCE
         Stage("library and layout");
 #endif
@@ -681,24 +680,14 @@ public sealed partial class MainWindow
 #if CANVAS_PERFORMANCE
         Stage("color swatches");
 #endif
-        if (session == null) return;
-        ClearStaleLayoutProposal();
-        var rebuild = session.ActiveLayerIdOrNull() != optionsLayer || InspectorShapeKind(session.ActiveLayer?.Shape) != optionsShapeKind || (session.WarpEdit != null) != optionsHaveWarp || session.IsEditingText != optionsEditingText || session.IsEditingMask != optionsEditingMask || LayoutInspectorFor(session) != optionsLayoutInspector;
 #if CANVAS_PERFORMANCE
-        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Options decision", part);
         var optionsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        // A plain Move press already owns canvas focus. Coalesce layout with the
-        // layers-panel selection update and the next frame, rather than arranging
-        // the whole window midway through the selection notification. Move deltas
-        // are measured in stable window coordinates by DragTransform.
-        if (rebuild) RebuildOptions(updateLayout: !canvas.SelectingMoveTarget);
-        else refreshOptions?.Invoke();
+        // The rows and inspector both update during this notification. Avalonia can
+        // arrange their final state in one pass before drawing the next frame.
+        var rebuilt = UpdateLayerOptions();
 #if CANVAS_PERFORMANCE
-        Composa.Rendering.CanvasPerformanceTrace.StageCompleted(rebuild ? "Options rebuild" : "Options refresh", optionsStarted);
-#endif
-        optionsLayer = session.ActiveLayerIdOrNull();
-#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted(rebuilt ? "Options rebuild" : "Options refresh", optionsStarted);
         Stage("options");
         Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Main window layer update", started);
 #endif
@@ -1870,9 +1859,4 @@ public sealed partial class MainWindow
         canvas.InvalidateCanvas();
         RememberToolSettings();
     }
-}
-
-internal static class SessionExtensions
-{
-    public static Guid? ActiveLayerIdOrNull(this EditorSession session) => session.Document.ActiveLayerId;
 }

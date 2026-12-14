@@ -15,7 +15,6 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private enum LayoutInspector { None, Offer, Preview, Group, Child }
-    private LayoutInspector optionsLayoutInspector;
     private bool separateLayoutPadding;
     private (EditorSession Session, AutoLayoutProposal Proposal)? layoutProposal;
 

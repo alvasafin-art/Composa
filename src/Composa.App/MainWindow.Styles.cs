@@ -120,6 +120,7 @@ public sealed partial class MainWindow
         body.Children.Add(pickerBlock);
 
         var syncing = false;
+        var shownLayer = original.Id;
         StyleChoice[] choices = [];
         picker.SelectionChanged += (_, _) =>
         {
@@ -138,6 +139,12 @@ public sealed partial class MainWindow
             syncing = true;
             try
             {
+                if (shownLayer != layer.Id)
+                {
+                    shownLayer = layer.Id;
+                    picker.IsDropDownOpen = false;
+                    if (menu.IsOpen) menu.Close();
+                }
                 if (!choices.SequenceEqual(available))
                 {
                     choices = available;

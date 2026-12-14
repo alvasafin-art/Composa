@@ -51,7 +51,13 @@ public sealed partial class LayersPanel
         var selected = active && session?.ActiveLayer == null;
         var expanded = ArtboardIsExpanded(board.Id);
         var state = (board.Name, expanded, active, selected);
-        if (host.ArtboardState == state) return;
+        if (host.ArtboardState is { } old && (old.Name, old.Expanded, old.Active) == (board.Name, expanded, active) && host.Child is Border existing &&
+            ReferenceEquals(existing.Tag, board))
+        {
+            existing.Background = selected ? Palette.Selected : active ? Palette.PanelRaised : Brushes.Transparent;
+            host.ArtboardState = state;
+            return;
+        }
         host.ArtboardState = state;
 
         var toggle = new Button

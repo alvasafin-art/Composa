@@ -214,7 +214,7 @@ public sealed partial class MainWindow : Window
         canvas.CreateShapeRequested += at => _ = CreateShapeAt(at);
         canvas.Problem += message => { problem = message; UpdateStatus(); };
         canvas.TransformPreviewChanged += QueueTransformFields;
-        canvas.ToolStateChanged += () => { if (session?.WarpEdit != null || optionsHaveWarp) RebuildOptions(); else refreshOptions?.Invoke(); UpdateColors(); RefreshAiUi(); UpdateStatus(); };
+        canvas.ToolStateChanged += () => { if (session?.WarpEdit != null || optionsPresentation.Warp) RebuildOptions(); else refreshOptions?.Invoke(); UpdateColors(); RefreshAiUi(); UpdateStatus(); };
         canvas.AiToolsAvailable = () => settings.ImageRouteFor(AiTaskKind.RemoveObject) == ImageGenerationRoute.ComfyWorkflow
             ? aiTasks.ConnectionState == ComfyConnectionState.Connected && CanRunAi(AiTaskKind.RemoveObject)
             : CanRunAi(AiTaskKind.RemoveObject);
@@ -538,8 +538,7 @@ public sealed partial class MainWindow : Window
         {
             if (added != session) return;
             UpdateStatus();
-            if (added.IsEditingMask != optionsEditingMask || added.IsEditingComponent != optionsEditingComponent) RebuildOptions();
-            else refreshOptions?.Invoke();
+            UpdateLayerOptions();
         };
         added.TextChanged += () =>
         {

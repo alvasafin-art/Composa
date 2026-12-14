@@ -27,6 +27,8 @@ public sealed partial class EditorSession
     }
 
     public bool UpdatingLayerSelection { get; private set; }
+    /// <summary>The current LayersChanged notification changes selection without expanding any layer groups.</summary>
+    public bool IsLayerSelectionOnly { get; private set; }
 
     public void SelectLayer(Guid id, bool extend = false, bool range = false, IReadOnlyList<Guid>? rangeOrder = null)
     {
@@ -66,19 +68,15 @@ public sealed partial class EditorSession
         document.SelectionOrder.RemoveAll(selected => !document.SelectedLayerIds.Contains(selected));
         if (document.SelectionAnchorId is not { } first || !document.SelectedLayerIds.Contains(first))
             document.SelectionAnchorId = document.ActiveLayerId;
-        ExpandActiveLayerParents();
+        var expanded = ExpandActiveLayerParents();
         if (ActiveLayer?.Mask == null) EditingMask = false;
-        UpdatingLayerSelection = !wasEffect;
-        try { LayersChanged?.Invoke(); }
-        finally { UpdatingLayerSelection = false; }
+        NotifyLayerSelection(selectionOnly: !expanded, reveal: !wasEffect);
     }
 
     public void RevealActiveLayer()
     {
         if (!ExpandActiveLayerParents()) return;
-        UpdatingLayerSelection = true;
-        try { LayersChanged?.Invoke(); }
-        finally { UpdatingLayerSelection = false; }
+        NotifyLayerSelection(selectionOnly: false, reveal: true);
     }
 
     private bool ExpandActiveLayerParents()
@@ -103,7 +101,21 @@ public sealed partial class EditorSession
         alignmentAnchor = null;
         SelectedEffect = null;
         EditingMask = false;
-        LayersChanged?.Invoke();
+        NotifyLayerSelection(selectionOnly: true, reveal: false);
+    }
+
+    private void NotifyLayerSelection(bool selectionOnly, bool reveal)
+    {
+        var previousSelectionOnly = IsLayerSelectionOnly;
+        var previousUpdatingSelection = UpdatingLayerSelection;
+        IsLayerSelectionOnly = selectionOnly;
+        UpdatingLayerSelection = reveal;
+        try { LayersChanged?.Invoke(); }
+        finally
+        {
+            UpdatingLayerSelection = previousUpdatingSelection;
+            IsLayerSelectionOnly = previousSelectionOnly;
+        }
     }
 
     /// <summary>The selected layers without any whose ancestor is also selected, bottom to top.</summary>
