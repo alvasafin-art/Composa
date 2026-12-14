@@ -102,6 +102,37 @@ public class NanoBanana3Tests
     }
 
     [Theory]
+    [InlineData(NanoBanana.ContextCrop, false)]
+    [InlineData(NanoBanana.ContextCrop, true)]
+    [InlineData(NanoBanana.FullImage, false)]
+    [InlineData(NanoBanana.FullImage, true)]
+    public async Task Fill_keeps_selected_pixels_opaque_at_the_canvas_edges(string mode, bool selectBothEdges)
+    {
+        var session = EditorSession.NewCanvas(122, 135, SKColors.White);
+        session.SelectRect(new(0, 52, 38, 135));
+        if (selectBothEdges)
+            session.SelectRect(new(94, 53, 122, 135), Composa.Selections.SelectionMode.Add);
+        var connection = new PartnerImageTests.Connection { Server = Capabilities() };
+
+        await Service(connection).RunAsync(new EditorCommandService(session), new()
+        {
+            Task = AiTaskKind.GenerativeFill,
+            Prompt = "Add a blue object",
+            Settings = new() { Values = new() { [NanoBanana.MaskModeSetting] = mode } },
+        }, TestContext.Current.CancellationToken);
+
+        var layer = session.Document.ActiveLayer!;
+        var mask = Assert.IsType<SKBitmap>(layer.Mask);
+        using var result = session.Flatten();
+        Assert.Equal(byte.MaxValue, mask.GetPixel(0, 100).Alpha);
+        Assert.Equal(layer.Pixels!.GetPixel(0, 100), result.GetPixel(0, 100));
+        Assert.NotEqual(SKColors.White, result.GetPixel(0, 100));
+        Assert.Equal(selectBothEdges ? byte.MaxValue : (byte)0, mask.GetPixel(121, 100).Alpha);
+        Assert.Equal(selectBothEdges ? layer.Pixels.GetPixel(121, 100) : SKColors.White, result.GetPixel(121, 100));
+        Assert.Equal(SKColors.White, result.GetPixel(61, 100));
+    }
+
+    [Theory]
     [InlineData(AiTaskKind.GenerateImage, 0)]
     [InlineData(AiTaskKind.ImageEdit, 1)]
     public async Task Generation_and_unmasked_edit_use_the_official_node_without_a_mask(AiTaskKind task, int sourceCount)
