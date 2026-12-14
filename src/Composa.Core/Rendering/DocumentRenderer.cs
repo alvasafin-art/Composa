@@ -416,6 +416,12 @@ public static partial class DocumentRenderer
         var bands = work < 300_000 ? 1 : Math.Clamp(area.Height / 48, 1, Environment.ProcessorCount);
         var bandHeight = (area.Height + bands - 1) / bands;
         var margin = (int)Math.Ceiling(samplingMargin * view.Scale);
+        // Preserve the original band boundaries. A fully covering normal layer makes the
+        // entire prefix irrelevant, including its effect preparation and tile checkpoints.
+        if (backdrop == null && margin == 0 && document.WorkingDepth == ColorDepth.Eight &&
+            options is not ({ BypassCompositionCache: true } or { Overrides: not null } or { PreparedLevels: not null }
+                or { PreparedEffects: not null } or { EffectPatch: not null } or { WarpPreview: not null }))
+            layers = VisibleRasterSuffix(layers, area, view);
         IReadOnlyList<Layer>? expanded = null;
         if (backdrop == null && options?.BypassCompositionCache != true && options?.Overrides == null &&
             options?.PreparedLevels == null && options?.PreparedEffects == null)

@@ -23,6 +23,16 @@ public static partial class Pixels
 
     private sealed record CoverageFlag(bool HasPixels);
     private static readonly ConditionalWeakTable<SKBitmap, CoverageFlag> coverageFlags = new();
+    private sealed record OpacityFlag(bool EntirelyOpaque);
+    private static readonly ConditionalWeakTable<SKBitmap, OpacityFlag> opaquePlanes = new();
+
+    internal static bool IsOpaqueRaster(SKBitmap bitmap) =>
+        bitmap.ColorType == SKColorType.Rgba8888 && !IsLive(bitmap) &&
+        opaquePlanes.GetValue(bitmap, static image =>
+        {
+            using var pixels = image.PeekPixels();
+            return new(pixels != null && pixels.ComputeIsOpaque());
+        }).EntirelyOpaque;
 
     // The operation picker only needs the first nontransparent pixel, not the full bounds.
     public static bool HasVisiblePixel(SKBitmap bitmap) => extents.TryGetValue(bitmap, out var extent)
@@ -331,6 +341,7 @@ public static partial class Pixels
     {
         extents.Remove(bitmap);
         coverageFlags.Remove(bitmap);
+        opaquePlanes.Remove(bitmap);
         componentBounds.Remove(bitmap);
         Invalidated?.Invoke(bitmap);
         lock (bitmap)
