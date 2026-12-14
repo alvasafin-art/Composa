@@ -24,7 +24,7 @@ public sealed partial class CanvasView
         float PixelSize, bool Nearest, StrokePreviewScratch Scratch);
     private sealed record StrokePreviewTile(ViewportImage Image, SKRectI Pixels, SKRect Bounds);
     private sealed record StrokeReceipt(WeakReference<CanvasView> Owner, PresentedFrame Frame, long Generation);
-    private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile> Tiles, SKRect Bounds, StrokeReceipt Receipt);
+    private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile>? Tiles, SKRect Bounds, StrokeReceipt Receipt);
     private static readonly Dictionary<(int Width, int Height), Stack<SKBitmap>> freeStrokeTiles = [];
     private static int freeTileCount;
     private static readonly Stack<Dictionary<SKPointI, StrokePreviewTile>> freeUpdates = new();
@@ -187,11 +187,29 @@ public sealed partial class CanvasView
     private void PublishStrokeTiles(FrameWork work, Dictionary<SKPointI, StrokePreviewTile> tiles)
     {
         var frame = work.Plan.StrokeTiles!;
+        var bounds = work.Plan.Regions.Aggregate(Geometry.Union);
+        SendStrokePresentation(work, frame, tiles, bounds, work.Plan.StrokeGeneration);
+    }
+
+    private bool PublishCommittedStroke(FrameWork work, StrokePreviewFrame frame)
+    {
+        if (!ReferenceEquals(strokePreviewFrame, frame) || !strokePreview.Ready || !strokePreviewDisplayed) return false;
+        var bounds = Geometry.Intersect(work.Plan.Damage, frame.Source);
+        if (bounds.IsEmpty) return false;
+        // The retained tiles already contain the exact pixels now in the backing
+        // frame. Present them once more with its receipt, without rebuilding the
+        // canvas scene just to replace identical pixels.
+        SendStrokePresentation(work, frame, null, bounds, strokePreviewGeneration);
+        return true;
+    }
+
+    private void SendStrokePresentation(FrameWork work, StrokePreviewFrame frame,
+        Dictionary<SKPointI, StrokePreviewTile>? tiles, SKRectI bounds, long generation)
+    {
         strokePreviewDisplayed = true;
         strokePreviewVersion = work.Version;
         var receipt = new StrokeReceipt(new(this),
-            new(++frameDrawOrder, work.Version, work.Epoch, work.Plan.ViewStamp, work.InputAt), work.Plan.StrokeGeneration);
-        var bounds = work.Plan.Regions.Aggregate(Geometry.Union);
+            new(++frameDrawOrder, work.Version, work.Epoch, work.Plan.ViewStamp, work.InputAt), generation);
         strokePreview.Send(new StrokePreviewUpdate(frame, tiles, StrokePreviewBounds(frame, bounds), receipt));
     }
 
@@ -246,17 +264,20 @@ public sealed partial class CanvasView
                 if (!update.Receipt.Owner.TryGetTarget(out var owner) ||
                     Volatile.Read(ref owner.strokePreviewGeneration) != update.Receipt.Generation)
                 {
-                    ReleaseStrokeTiles(update.Tiles);
+                    if (update.Tiles != null) ReleaseStrokeTiles(update.Tiles);
                     return;
                 }
                 frame = update.Frame;
                 receipt = update.Receipt;
-                foreach (var (key, tile) in update.Tiles)
+                if (update.Tiles is { } replacements)
                 {
-                    if (tiles.Remove(key, out var previous)) previous.Image.Release();
-                    tiles.Add(key, tile);
+                    foreach (var (key, tile) in replacements)
+                    {
+                        if (tiles.Remove(key, out var previous)) previous.Image.Release();
+                        tiles.Add(key, tile);
+                    }
+                    RecycleStrokeTiles(replacements);
                 }
-                RecycleStrokeTiles(update.Tiles);
                 var visible = SKRect.Intersect(frame.Screen, SKRect.Create((float)frame.Size.Width, (float)frame.Size.Height));
                 var damage = SKRect.Intersect(update.Bounds, visible);
                 if (!damage.IsEmpty) undrawn = undrawn.IsEmpty ? damage : SKRect.Union(undrawn, damage);

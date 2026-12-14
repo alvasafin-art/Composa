@@ -426,6 +426,10 @@ public partial class CanvasFrameSchedulerTests
             await Ready(canvas);
             Assert.Equal(reused + 1, canvas.ReusedStrokeFrames);
             Matches(canvas, s);
+            var committed = CanvasRegion(window, region);
+            s.InvalidateAll();
+            await Ready(canvas);
+            Assert.Equal(committed, CanvasRegion(window, region));
         }
         finally
         {

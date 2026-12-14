@@ -19,7 +19,7 @@ public sealed partial class CanvasView
         StrokePreviewFrame? StrokeTiles = null, long StrokeGeneration = 0)
     {
         internal SKRectI[] TileRegions { get; init; } = [];
-        internal StrokePreviewScratch? CommittedStrokeScratch { get; init; }
+        internal StrokePreviewFrame? CommittedStroke { get; init; }
     }
     private sealed record PresentedFrame(long Order, long Version, long Epoch, FrameView View, long InputAt, long DrawnAt = 0);
     private sealed class FrameWork(EditorSession.CanvasFrameCapture capture, EditorSession source, Document document, FramePlan plan,
@@ -314,7 +314,7 @@ public sealed partial class CanvasView
         {
             if (reusableStrokeVersion == frameVersion && !viewStale && publishedFrame?.Grid == plan.Grid &&
                 publishedFrame.ViewStamp == plan.ViewStamp && strokePreviewFrame is { } preview)
-                plan = plan with { CommittedStrokeScratch = preview.Scratch };
+                plan = plan with { CommittedStroke = preview };
             var target = plan.StrokeTiles == null ? RentFrameBuffer(plan) : null;
             if (target == null && plan.StrokeTiles == null)
             {
@@ -333,7 +333,7 @@ public sealed partial class CanvasView
                 ? viewportImage ??= new ViewportImage(viewCache) : null;
             baseline?.Retain();
             plan.StrokeTiles?.Scratch.Retain();
-            plan.CommittedStrokeScratch?.Retain();
+            plan.CommittedStroke?.Scratch.Retain();
             FrameCopiedPixels += copy.Sum(r => (long)r.Width * r.Height);
             FrameRenderedPixels += plan.Regions.Sum(r => (long)r.Width * r.Height);
             if (target != null) { target.Version = -1; target.Epoch = -1; target.Grid = null; }
@@ -368,7 +368,7 @@ public sealed partial class CanvasView
             }
             var whole = new SKRectI(0, 0, work.Plan.Grid.Width, work.Plan.Grid.Height);
             var regions = work.Plan.Regions;
-            if (work.Plan.CommittedStrokeScratch is { } exactStroke)
+            if (work.Plan.CommittedStroke?.Scratch is { } exactStroke)
             {
 #if CANVAS_PERFORMANCE
                 var copyingStroke = Stopwatch.GetTimestamp();
@@ -407,7 +407,7 @@ public sealed partial class CanvasView
             if (!completed) work.Target?.Release();
             work.Baseline?.Release();
             work.Plan.StrokeTiles?.Scratch.Release();
-            work.Plan.CommittedStrokeScratch?.Release();
+            work.Plan.CommittedStroke?.Scratch.Release();
         }
     }
 
@@ -553,9 +553,13 @@ public sealed partial class CanvasView
             }
             else if (compatible && output?.Buffer is { } buffer)
             {
-                if (work.Plan.CommittedStrokeScratch != null) ReusedStrokeFrames++;
                 PublishCanvasFrame(buffer, work.Plan, work.Version, work.InputAt, output.FullBands);
                 output.Buffer = null;
+                if (work.Plan.CommittedStroke is { } preview)
+                {
+                    ReusedStrokeFrames++;
+                    tilesPublished = PublishCommittedStroke(work, preview);
+                }
             }
             else if (compatible && error != null)
             {
