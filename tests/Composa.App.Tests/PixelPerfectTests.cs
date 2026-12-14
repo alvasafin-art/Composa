@@ -28,12 +28,14 @@ public class PixelPerfectTests
             app.ApplyTheme(theme);
             window.Settings.CheckForUpdates = false;
             window.Show();
+            window.AiTasks.SetConnectedForTests(PartnerImageTests.Capabilities());
             var session = EditorSession.NewCanvas(420, 320, SKColors.White);
             window.AddSession(session);
             session.SelectRect(new SKRect(50, 50, 160, 100));
             Assert.True(Screenshots.Save(window, $"pixel-perfect-{theme}-{language}"));
             var toggle = Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
                 button => button.Name == "AiPixelAlignment");
+            Assert.True(toggle.IsEffectivelyVisible);
             Assert.Equal("Pixel Perfect", AutomationProperties.GetName(toggle));
             Assert.Contains(language == "ru" ? "исходные пиксели" : "unchanged areas",
                 Assert.IsType<string>(ToolTip.GetTip(toggle)));
