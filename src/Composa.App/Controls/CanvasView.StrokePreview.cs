@@ -17,6 +17,7 @@ public sealed partial class CanvasView
     private readonly StrokePreviewSurface strokePreview = new() { IsHitTestVisible = false };
     private StrokePreviewFrame? strokePreviewFrame;
     private bool strokePreviewDisplayed;
+    private bool verifyCommittedStroke;
     private long strokePreviewGeneration, strokePreviewVersion = -1, reusableStrokeVersion = -1;
     private StrokeReceipt? presentedStroke;
 
@@ -73,6 +74,30 @@ public sealed partial class CanvasView
             var regions = seeded.Values.ToArray();
             foreach (var region in regions) CopyFrameRows(bitmap, target, region, SKPointI.Empty);
             return CanvasFrameDamage.Except(damage, regions);
+        }
+
+        internal bool MatchesPresentation(SKBitmap canonical, SKBitmap baseline, SKRectI[] damage, SKRectI visible)
+        {
+            if (bitmap == null || seeded.Count == 0) return false;
+            var tiles = seeded.Values.ToArray();
+            foreach (var tile in tiles)
+                if (!SameRows(canonical, bitmap, tile)) return false;
+            foreach (var remaining in CanvasFrameDamage.Except(damage, tiles))
+                if (!SameRows(canonical, baseline, Geometry.Intersect(remaining, visible))) return false;
+            return true;
+        }
+
+        private static bool SameRows(SKBitmap a, SKBitmap b, SKRectI area)
+        {
+            if (area.IsEmpty) return true;
+            var left = area.Left * 4;
+            var bytes = area.Width * 4;
+            var first = a.GetPixelSpan();
+            var second = b.GetPixelSpan();
+            for (var y = area.Top; y < area.Bottom; y++)
+                if (!first.Slice(y * a.RowBytes + left, bytes).SequenceEqual(second.Slice(y * b.RowBytes + left, bytes)))
+                    return false;
+            return true;
         }
     }
 

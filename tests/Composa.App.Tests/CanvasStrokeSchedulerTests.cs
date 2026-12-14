@@ -371,15 +371,16 @@ public partial class CanvasFrameSchedulerTests
     }
 
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Native_fractional_pan_presents_local_stroke_tiles_with_the_backing_sample_phase(bool blurred)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Native_fractional_pan_presents_local_stroke_tiles_with_the_backing_sample_phase(bool blurred, bool styled)
     {
         Settings.Persist = false;
         GpuAcceleration.Configure(false, false);
         var s = StrokeScene();
         if (!blurred) s.Document.Layers.RemoveAt(s.Document.Layers.Count - 1);
-        s.ActiveLayer!.Effects = null;
+        if (!styled) s.ActiveLayer!.Effects = null;
         var window = new MainWindow { Width = 1240, Height = 820 };
         window.Show(); window.AddSession(s);
         var canvas = window.Canvas;
@@ -411,7 +412,7 @@ public partial class CanvasFrameSchedulerTests
             await Ready(canvas);
             Assert.Equal(tiles + 2, canvas.StrokeTileFrames);
             Assert.Equal(copied, canvas.FrameCopiedPixels);
-            if (!blurred) Assert.InRange(canvas.FrameRenderedPixels - rendered, 1, 64 * 64);
+            if (!blurred && !styled) Assert.InRange(canvas.FrameRenderedPixels - rendered, 1, 64 * 64);
             var region = new SKRect(97, 110, 391, 240);
             var live = CanvasRegion(window, region);
             s.InvalidateAll();
