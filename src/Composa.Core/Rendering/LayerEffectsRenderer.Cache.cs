@@ -264,6 +264,52 @@ public static partial class LayerEffectsRenderer
         return (pixels.Width + inset * 2L) * (pixels.Height + inset * 2L) * pixels.BytesPerPixel;
     }
 
+    /// <summary>Prepare independent small raster styles before a serial frame composes them in layer order.</summary>
+    internal static void PrepareFrame(IReadOnlyList<Layer> layers, Frame frame, CancellationToken cancellation)
+    {
+        const int minLayers = 8;
+        const long minWork = 512 * 1024;
+        if (layers.Count < minLayers || Environment.ProcessorCount < 2) return;
+        int available;
+        long availableBytes;
+        lock (Lru)
+        {
+            // Existing work can still be used by another frame. Speculation
+            // uses available slots and never evicts another frame's styles.
+            if (Lru.Count > MaxEntries - minLayers) Prune();
+            available = MaxEntries - Lru.Count;
+            availableBytes = Budget - retainedBytes;
+            if (available < minLayers) return;
+        }
+
+        var keys = new HashSet<Key>();
+        long work = 0;
+        foreach (var layer in layers)
+        {
+            if (keys.Count >= available) break;
+            if (!layer.Visible || layer.Opacity <= 0 || layer.Kind != LayerKind.Raster || layer.Clipped ||
+                layer.HasWarp || layer.IsSmartObject || layer.FilterSource != null || layer.VectorMask != null ||
+                layer.MaskTransform != null || layer.MaskFeather != 0 || layer.MaskDensity != 1 ||
+                layer.Pixels is not { } pixels || pixels.ByteCount >= LargeEffectBytes || Pixels.IsLive(pixels) ||
+                !frame.Bounds.IntersectsWith(layer.VisibleBounds) || layer.Effects?.Visible() is not { IsEmpty: false } style)
+                continue;
+            var mask = layer.RenderMask();
+            if (mask != null && (Pixels.IsLive(mask) || mask.Width != pixels.Width || mask.Height != pixels.Height)) continue;
+            var key = new Key(pixels, mask, style, layer.FillOpacity);
+            var bytes = EstimatedBytes(pixels, style);
+            var retained = FullStorage(bytes);
+            if (bytes >= LargeEffectBytes || retained > availableBytes) continue;
+            lock (Lru)
+                if (Find(key) != null || InFlight.ContainsKey(key)) continue;
+            if (!keys.Add(key)) continue;
+            work += bytes / pixels.BytesPerPixel;
+            availableBytes -= retained;
+        }
+        if (keys.Count < minLayers || work < minWork) return;
+        Parallel.ForEach(keys, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellation },
+            key => { _ = Get(key, frame, evict: false); });
+    }
+
     // A load owns these pixels until publication. Avoid evicting other tabs or
     // publishing a speculative result after its input has been invalidated.
     private static void PrepareEntry(Key key)

@@ -167,6 +167,7 @@ public sealed partial class EditorSession
                         for (var y = 0; y < area.Height; y++)
                             bytes.AsSpan(y * rowBytes, rowBytes)
                                 .CopyTo(output.Slice((area.Top + y) * target.RowBytes + area.Left * target.BytesPerPixel, rowBytes));
+                        Owner.EffectGrid.MarkDirty(area);
                     }
                     // Reset effects and image caches keyed by this plane before
                     // designating it live for the renderer's interactive sampling.

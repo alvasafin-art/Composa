@@ -13,6 +13,98 @@ namespace Composa.Core.Tests;
 public sealed class LayerEffectsPerformanceTests(ITestOutputHelper output)
 {
     [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(8)]
+    public void Small_outside_strokes_preserve_Skia_morphology_and_partial_alpha_rounding(int reach)
+    {
+        using var source = Pixels.NewMask(239, 167);
+        using var expected = Pixels.NewMask(source.Width, source.Height);
+        using var actual = Pixels.NewMask(source.Width, source.Height);
+        new Random(171).NextBytes(source.GetPixelSpan());
+        using (var canvas = new SKCanvas(expected))
+        using (var grow = SKImageFilter.CreateDilate(reach, reach))
+        using (var grown = new SKPaint { ImageFilter = grow })
+        using (var cut = new SKPaint { BlendMode = SKBlendMode.DstOut })
+        {
+            canvas.DrawBitmap(source, 0, 0, grown);
+            canvas.DrawBitmap(source, 0, 0, cut);
+        }
+        LayerEffectsRenderer.DrawStrokeRing(source, actual, reach, inside: false);
+        AssertExact(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Translucent_styled_dabs_match_full_composition_on_the_editor_and_worker(bool scaled, bool background)
+    {
+        LayerEffectsRenderer.ClearCache();
+        using var pixels = Pixels.NewColor(640, 448);
+        pixels.Erase(new SKColor(33, 154, 192, 160));
+        using var bottom = Pixels.NewColor(640, 448);
+        bottom.Erase(SKColors.Gray);
+        using var actual = Pixels.NewColor(640, 448);
+        using var expected = Pixels.NewColor(640, 448);
+        var document = new Document(640, 448);
+        document.Layers.Add(Layer.Raster("Underneath", bottom));
+        var layer = Layer.Raster("Wet paint", pixels);
+        layer.Effects = new LayerEffects
+        {
+            Shadow = new() { Angle = 29, Blur = 22, Distance = 19, Opacity = .68 },
+            Stroke = new() { Size = 3, Opacity = .49 }
+        };
+        if (scaled) layer.Transform = layer.Transform with { Width = 608, Height = 425.6 };
+        document.Layers.Add(layer);
+        document.SetActive(layer.Id);
+        var session = new EditorSession(document)
+        {
+            Brush = new BrushSettings { Size = 73, Hardness = .63, Flow = .61, Opacity = .83 },
+            Foreground = new SKColor(230, 90, 65, 184)
+        };
+        session.RenderViewportFrame(actual, actual.Info.Rect, RenderView.Identity);
+        var damage = SKRectI.Empty;
+        session.CanvasChanged += area => damage = Geometry.Union(damage, area ?? document.Bounds);
+        try
+        {
+            Assert.True(session.BeginStroke(new SKPoint(160, 150), out var error, mode: BrushMode.Paint, backgroundFrames: background), error);
+            for (var i = 0; i < 9; i++)
+            {
+                if (i > 0) session.ContinueStroke(new SKPoint(160 + 24 * i, 150 + i % 3 * 17));
+                var changed = SKRectI.Intersect(damage, document.Bounds);
+                Assert.False(changed.IsEmpty);
+                using var capture = background ? session.CaptureCanvasRenderFrame() : null;
+                capture?.Prepare();
+                var renderSession = capture?.Snapshot ?? session;
+                if (background) renderSession.RenderViewportRegion(actual, changed, RenderView.Identity, actual.Info.Rect);
+                else renderSession.RenderViewportFrame(actual, changed, RenderView.Identity, bandExtent: actual.Info.Rect);
+                var rendered = LayerEffectsRenderer.Render(layer.Pixels!, layer.RenderMask(), layer.Effects.Visible(), layer.FillOpacity)!.Value;
+                using var image = rendered.Image;
+                var options = new RenderOptions
+                {
+                    PreparedEffects = new Dictionary<Guid, (SKBitmap Image, int Inset)> { [layer.Id] = rendered }
+                };
+                // Draw the independently rendered effect instead of sharing the
+                // preview's grid or the wet-paint override.
+                var reference = renderSession.Document.Clone();
+                using var immutablePixels = Pixels.Clone(layer.Pixels!);
+                reference.Find(layer.Id)!.Pixels = immutablePixels;
+                DocumentRenderer.Render(reference, expected, expected.Info.Rect, RenderView.Identity, options);
+                AssertExact(expected, actual);
+                damage = SKRectI.Empty;
+            }
+            session.EndStroke();
+        }
+        finally
+        {
+            if (session.IsStroking) session.CancelStroke();
+            LayerEffectsRenderer.ClearCache();
+        }
+    }
+
+    [Theory]
     [InlineData(128, 128)]
     [InlineData(129, 128)]
     [InlineData(140, 128)]

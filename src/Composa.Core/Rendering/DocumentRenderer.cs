@@ -271,6 +271,9 @@ public static partial class DocumentRenderer
         options?.Cancellation.ThrowIfCancellationRequested();
         area = Geometry.Intersect(area, new SKRectI(0, 0, target.Width, target.Height));
         if (area.IsEmpty) return false;
+        // A stroke effect patch covers the requested update and its sampling
+        // fringe. Preserve the completed pixels in the rest of those bands.
+        exactDamage |= options?.EffectPatch != null;
         if (document.SceneCamera is { HasMotion: true } effect && effect.Fits(document))
         {
             var cancellation = options?.Cancellation ?? default;
@@ -462,6 +465,9 @@ public static partial class DocumentRenderer
         }
         var cancellation = options?.Cancellation ?? default;
         cancellation.ThrowIfCancellationRequested();
+        if (bands == 1 && changed == area && backdrop == null && options?.EffectPatch == null &&
+            options?.Overrides == null && options?.PreparedEffects == null)
+            LayerEffectsRenderer.PrepareFrame(compositionLayers, effectFrame, cancellation);
         if (firstBand == lastBand) RenderBand(firstBand);
         else Parallel.For(firstBand, lastBand + 1, new ParallelOptions { CancellationToken = cancellation }, RenderBand);
 

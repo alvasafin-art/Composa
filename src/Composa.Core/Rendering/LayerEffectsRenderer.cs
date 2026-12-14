@@ -2,6 +2,8 @@ using Composa.Model;
 using SkiaSharp;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace Composa.Rendering;
 
@@ -20,33 +22,113 @@ public static partial class LayerEffectsRenderer
         public void Dispose() { if (OwnsImage) Image.Dispose(); }
     }
 
-    // A reduced render needs the full mip grid to retain Skia's exact sampling
-    // phase. Reuse its storage during the stroke and clear only the previous patch.
+    // Preserve Skia's sampling phase by keeping the effect on its original
+    // grid. Reuse the intersection of successive patches outside stroke damage.
     internal sealed class PatchGrid : IDisposable
     {
         private SKBitmap? bitmap;
         private SKRectI previous;
+        private SKRectI damage;
+        private (SKBitmap Pixels, SKBitmap? Mask, LayerEffects Effects, double Fill, SKRectI Full)? input;
+
+        internal void MarkDirty(SKRectI area)
+        {
+            if (!area.IsEmpty) damage = Geometry.Union(damage, area);
+        }
+
+        internal SKBitmap Rasterize(SKBitmap pixels, SKBitmap? mask, LayerEffects effects, double fillOpacity,
+            SKRectI full, SKRectI region)
+        {
+            var key = (pixels, mask, effects, fillOpacity, full);
+            var positioned = BackingBitmap(pixels, full.Width, full.Height);
+            var requested = region;
+            requested.Offset(-full.Left, -full.Top);
+            var refresh = region;
+            var halo = PatchHalo(effects);
+            if (input == key)
+            {
+                var overlap = SKRectI.Intersect(previous, requested);
+                if (!overlap.IsEmpty)
+                {
+                    refresh = damage;
+                    if (!refresh.IsEmpty) refresh.Inflate(halo, halo);
+                    refresh = SKRectI.Intersect(refresh, region);
+                    if (requested.Left < overlap.Left) Include(new(requested.Left, requested.Top, overlap.Left, requested.Bottom));
+                    if (requested.Right > overlap.Right) Include(new(overlap.Right, requested.Top, requested.Right, requested.Bottom));
+                    if (requested.Top < overlap.Top) Include(new(overlap.Left, requested.Top, overlap.Right, overlap.Top));
+                    if (requested.Bottom > overlap.Bottom) Include(new(overlap.Left, overlap.Bottom, overlap.Right, requested.Bottom));
+                }
+            }
+            if (!refresh.IsEmpty)
+            {
+                var padded = refresh;
+                padded.Inflate(halo, halo);
+                padded = SKRectI.Intersect(padded, full);
+                using var image = RenderBrushArea(pixels, mask, effects, fillOpacity, padded, refresh);
+                var destination = refresh;
+                destination.Offset(-full.Left, -full.Top);
+                DocumentRenderer.CopyRows(image, SKPointI.Empty, positioned, destination);
+            }
+            ClearOutside(positioned, previous, requested);
+            previous = requested;
+            damage = default;
+            input = key;
+            return positioned;
+
+            void Include(SKRectI exposed)
+            {
+                exposed.Offset(full.Left, full.Top);
+                refresh = Geometry.Union(refresh, exposed);
+            }
+        }
 
         public SKBitmap ForPatch(SKBitmap source, int width, int height, SKRectI area)
         {
-            if (bitmap == null || bitmap.Width != width || bitmap.Height != height)
+            var positioned = BackingBitmap(source, width, height);
+            ClearOutside(positioned, previous, area);
+            previous = area;
+            input = null;
+            return positioned;
+        }
+
+        private SKBitmap BackingBitmap(SKBitmap source, int width, int height)
+        {
+            if (bitmap?.Width != width || bitmap.Height != height)
             {
                 var next = Pixels.NewLike(source, width, height);
                 bitmap?.Dispose();
                 bitmap = next;
+                previous = default;
+                input = null;
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.SurfaceAllocated("effect view sampling grid", bitmap);
 #endif
             }
+            return bitmap;
+        }
+
+        private static void ClearOutside(SKBitmap bitmap, SKRectI oldArea, SKRectI newArea)
+        {
+            if (oldArea.IsEmpty || oldArea == newArea) return;
+            var kept = SKRectI.Intersect(oldArea, newArea);
+            if (kept.IsEmpty) Clear(oldArea);
             else
             {
+                Clear(new(oldArea.Left, oldArea.Top, oldArea.Right, kept.Top));
+                Clear(new(oldArea.Left, kept.Bottom, oldArea.Right, oldArea.Bottom));
+                Clear(new(oldArea.Left, kept.Top, kept.Left, kept.Bottom));
+                Clear(new(kept.Right, kept.Top, oldArea.Right, kept.Bottom));
+            }
+
+            void Clear(SKRectI area)
+            {
+                if (area.IsEmpty) return;
                 var pixels = bitmap.GetPixelSpan();
                 var bytes = bitmap.BytesPerPixel;
-                for (var y = previous.Top; y < previous.Bottom; y++)
-                    pixels.Slice(y * bitmap.RowBytes + previous.Left * bytes, previous.Width * bytes).Clear();
+                var stride = bitmap.RowBytes;
+                for (var y = area.Top; y < area.Bottom; y++)
+                    pixels.Slice(y * stride + area.Left * bytes, area.Width * bytes).Clear();
             }
-            previous = area;
-            return bitmap;
         }
 
         public void Dispose() => bitmap?.Dispose();
@@ -224,9 +306,9 @@ public static partial class LayerEffectsRenderer
         }
         // The output tile sees exactly the same source neighbourhood as the full renderer.
         // Include the extra source pixels needed for reduction and linear sampling of the mip.
-        var halo = PatchHalo(effects) + (nativeGrid ? 0 : 2 * stride);
+        var halo = PatchHalo(effects);
         var region = localTarget;
-        region.Inflate(halo, halo);
+        if (!nativeGrid) region.Inflate(2 * stride, 2 * stride);
         region = SKRectI.Intersect(region, full);
         if (region.IsEmpty) return null;
         // Reduction averages the same 2×2 blocks as the full image, starting at its top-left.
@@ -239,7 +321,22 @@ public static partial class LayerEffectsRenderer
         CanvasPerformanceTrace.EffectPatch();
         var rendering = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        var image = RenderBrushArea(pixels, layer.RenderMask(), effects, layer.FillOpacity, region);
+        var mask = layer.RenderMask();
+        if (grid != null && stride == 1 && effects.GradientOverlay == null &&
+            (long)full.Width * full.Height * pixels.BytesPerPixel <= LargeEffectBytes)
+        {
+            var positioned = grid.Rasterize(pixels, mask, effects, layer.FillOpacity, full, region);
+            if (stroke?.Effects == effects && stroke.FillOpacity == layer.FillOpacity)
+                stroke.Apply(layer, positioned, full, localTarget, full);
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("effect patch raster", rendering);
+#endif
+            return new(layer.Id, positioned, inset, SKPointI.Empty, new SKSize(1, 1), OwnsImage: false);
+        }
+        var input = region;
+        input.Inflate(halo, halo);
+        input = SKRectI.Intersect(input, full);
+        var image = RenderBrushArea(pixels, mask, effects, layer.FillOpacity, input, region);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("effect patch raster", rendering);
         var placing = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -265,7 +362,6 @@ public static partial class LayerEffectsRenderer
             try
             {
                 DocumentRenderer.CopyRows(image, SKPointI.Empty, positioned, area);
-                Pixels.Invalidate(positioned);
 #if CANVAS_PERFORMANCE
                 if (grid == null) CanvasPerformanceTrace.SurfaceAllocated("effect view sampling grid", positioned);
 #endif
@@ -310,33 +406,36 @@ public static partial class LayerEffectsRenderer
     }
 
     internal static SKBitmap RenderBrushArea(SKBitmap pixels, SKBitmap? mask, LayerEffects effects, double fillOpacity, SKRectI area)
+        => RenderBrushArea(pixels, mask, effects, fillOpacity, area, area);
+
+    private static SKBitmap RenderBrushArea(SKBitmap pixels, SKBitmap? mask, LayerEffects effects, double fillOpacity,
+        SKRectI input, SKRectI output)
     {
         // Outside effects are entirely behind opaque paint. Once the whole padded patch
         // is opaque, copying its color pixels produces the same image as rendering the styles.
-        if (mask == null && fillOpacity == 1 && effects.Stroke?.Inside != true && effects.ColorOverlay == null && effects.GradientOverlay == null && effects.InnerGlow == null && effects.InnerShadow == null && IsOpaquePatch(pixels, area))
+        if (mask == null && fillOpacity == 1 && effects.Stroke?.Inside != true && effects.ColorOverlay == null && effects.GradientOverlay == null && effects.InnerGlow == null && effects.InnerShadow == null && IsOpaquePatch(pixels, output))
         {
-            var opaque = Pixels.NewLike(pixels, area.Width, area.Height);
-            DocumentRenderer.CopyRows(pixels, new SKPointI(area.Left, area.Top), opaque, opaque.Info.Rect);
+            var opaque = Pixels.NewLike(pixels, output.Width, output.Height);
+            DocumentRenderer.CopyRows(pixels, new SKPointI(output.Left, output.Top), opaque, opaque.Info.Rect);
             return opaque;
         }
 
         var halo = PatchHalo(effects);
-        var bands = (long)area.Width * area.Height >= 180_000
-            ? Math.Min(Math.Min(4, Environment.ProcessorCount), area.Height / Math.Max(128, halo * 2)) : 1;
-        if (bands <= 1) return RenderArea(pixels, mask, effects, fillOpacity, area);
-        var result = Pixels.NewLike(pixels, area.Width, area.Height);
+        var bands = (long)output.Width * output.Height >= 180_000
+            ? Math.Min(Math.Min(4, Environment.ProcessorCount), output.Height / Math.Max(128, halo * 2)) : 1;
+        if (bands <= 1) return RenderArea(pixels, mask, effects, fillOpacity, input, output: output);
+        var result = Pixels.NewLike(pixels, output.Width, output.Height);
         try
         {
             Parallel.For(0, bands, band =>
             {
-                var top = area.Height * band / bands;
-                var bottom = area.Height * (band + 1) / bands;
-                var paddedTop = Math.Max(0, top - halo);
-                var paddedBottom = Math.Min(area.Height, bottom + halo);
-                var padded = new SKRectI(area.Left, area.Top + paddedTop, area.Right, area.Top + paddedBottom);
-                using var image = RenderArea(pixels, mask, effects, fillOpacity, padded);
-                DocumentRenderer.CopyRows(image, new SKPointI(0, top - paddedTop), result,
-                    new SKRectI(0, top, area.Width, bottom));
+                var top = output.Top + output.Height * band / bands;
+                var bottom = output.Top + output.Height * (band + 1) / bands;
+                var bandOutput = new SKRectI(output.Left, top, output.Right, bottom);
+                var padded = new SKRectI(input.Left, Math.Max(input.Top, top - halo), input.Right, Math.Min(input.Bottom, bottom + halo));
+                using var image = RenderArea(pixels, mask, effects, fillOpacity, padded, output: bandOutput);
+                DocumentRenderer.CopyRows(image, SKPointI.Empty, result,
+                    new SKRectI(0, top - output.Top, output.Width, bottom - output.Top));
             });
             return result;
         }
@@ -365,22 +464,29 @@ public static partial class LayerEffectsRenderer
     }
 
     private static SKBitmap RenderArea(SKBitmap pixels, SKBitmap? mask, LayerEffects visible, double fillOpacity, SKRectI area,
-        bool sampleShiftedSource = false)
+        bool sampleShiftedSource = false, SKRectI? output = null)
     {
         var width = area.Width;
         var height = area.Height;
         var x = -area.Left;
         var y = -area.Top;
-        var result = Pixels.NewLike(pixels, width, height);
+        var drawn = output ?? area;
+        SKRect? clip = drawn == area ? null : new SKRect(drawn.Left - area.Left, drawn.Top - area.Top,
+            drawn.Right - area.Left, drawn.Bottom - area.Top);
+        var result = Pixels.NewLike(pixels, drawn.Width, drawn.Height);
         using var canvas = new SKCanvas(result);
+        canvas.Translate(area.Left - drawn.Left, area.Top - drawn.Top);
 
         // The layer as it is shown: its pixels through its mask, with room around them for the effects.
-        using var shownLease = ScratchBitmaps.Like(pixels, width, height);
-        var shown = shownLease.Bitmap;
+        bool direct = pixels.ColorType == SKColorType.Rgba8888 && pixels.AlphaType == SKAlphaType.Premul && mask == null &&
+            visible.GradientOverlay == null && visible.ColorOverlay == null;
+        using ScratchBitmaps.Lease? shownLease = direct ? null : ScratchBitmaps.Like(pixels, width, height);
+        var shown = shownLease?.Bitmap;
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.SurfaceAllocated("effect result", result);
-        CanvasPerformanceTrace.SurfaceAllocated("effect masked source", shown);
+        if (shown != null) CanvasPerformanceTrace.SurfaceAllocated("effect masked source", shown);
 #endif
+        if (shown != null)
         using (var shownCanvas = new SKCanvas(shown))
         {
             // Snapshotting a mutable SKBitmap can copy the entire source even when
@@ -398,8 +504,8 @@ public static partial class LayerEffectsRenderer
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.SurfaceAllocated("effect coverage", coverage);
 #endif
-        using (var coverageCanvas = new SKCanvas(coverage)) DrawBorrowed(coverageCanvas, shown);
-
+        if (shown == null) CopyCoverage(pixels, coverage, area);
+        else using (var coverageCanvas = new SKCanvas(coverage)) DrawBorrowed(coverageCanvas, shown);
 
         if (visible.Shadow is { Opacity: > 0 } shadow)
         {
@@ -415,7 +521,7 @@ public static partial class LayerEffectsRenderer
             // behind by its own glow. Half the size as sigma puts the visible edge of the glow about a size away.
             using var softLease = ScratchBitmaps.Mask(width, height);
             var soft = softLease.Bitmap;
-            Shifted(coverage, soft, 0, 0, (float)(glow.Size / 2));
+            Shifted(coverage, soft, 0, 0, (float)(glow.Size / 2), clip);
             using (var cutCanvas = new SKCanvas(soft))
             using (var cut = new SKPaint { BlendMode = SKBlendMode.DstOut })
                 cutCanvas.DrawBitmap(coverage, 0, 0, cut);
@@ -439,25 +545,28 @@ public static partial class LayerEffectsRenderer
             var reach = (Math.Abs(dx) * pixels.Width + Math.Abs(dy) * pixels.Height) / 2f * (float)(gradient.Scale / 100);
             var colors = (gradient.Ramp ?? GradientRamp.Between(gradient.StartColor, gradient.EndColor)).ShaderColors(gradient.Reverse);
             using var shader = gradient.Radial
-                ? Pixels.WorkingGradient(shown, center, center, colors, true, Math.Max(pixels.Width, pixels.Height) / 2f * (float)(gradient.Scale / 100))
-                : Pixels.WorkingGradient(shown, new SKPoint(center.X - dx * reach, center.Y - dy * reach), new SKPoint(center.X + dx * reach, center.Y + dy * reach), colors, false);
+                ? Pixels.WorkingGradient(shown!, center, center, colors, true, Math.Max(pixels.Width, pixels.Height) / 2f * (float)(gradient.Scale / 100))
+                : Pixels.WorkingGradient(shown!, new SKPoint(center.X - dx * reach, center.Y - dy * reach), new SKPoint(center.X + dx * reach, center.Y + dy * reach), colors, false);
             using var shownCanvas = new SKCanvas(shown);
             using var paint = new SKPaint { Shader = shader, BlendMode = SKBlendMode.SrcATop, Color = SKColors.White.WithAlpha((byte)Math.Round(gradient.Opacity * 255)) };
-            shownCanvas.DrawRect(SKRect.Create(0, 0, shown.Width, shown.Height), paint);
+            shownCanvas.DrawRect(SKRect.Create(0, 0, width, height), paint);
         }
         if (visible.ColorOverlay is { Opacity: > 0 } overlay)
         {
-            MixColorOverlay(shown, overlay, fillOpacity);
-            DrawBorrowed(canvas, shown);
+            MixColorOverlay(shown!, overlay, fillOpacity);
+            DrawBorrowed(canvas, shown!);
         }
         else using (var fill = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(Math.Clamp(fillOpacity, 0, 1) * 255)) })
-            DrawBorrowed(canvas, shown, fill);
+        {
+            if (shown == null) canvas.DrawImage(Pixels.ImageOf(pixels), x, y, fill);
+            else DrawBorrowed(canvas, shown, fill);
+        }
         if (visible.InnerGlow is { Opacity: > 0, Size: > 0 } innerGlow)
         {
             // The shape softened inward: what is inside it but not inside its blurred self, kept to the layer's own shape.
             using var softLease = ScratchBitmaps.Mask(width, height);
             var soft = softLease.Bitmap;
-            Shifted(coverage, soft, 0, 0, (float)(innerGlow.Size / 2));
+            Shifted(coverage, soft, 0, 0, (float)(innerGlow.Size / 2), clip);
             using var insideLease = ScratchBitmaps.Mask(width, height);
             var inside = insideLease.Bitmap;
             using (var insideCanvas = new SKCanvas(inside))
@@ -499,7 +608,7 @@ public static partial class LayerEffectsRenderer
         {
             if (!sampleShiftedSource)
             {
-                Shifted(coverage, target, dx, dy, sigma);
+                Shifted(coverage, target, dx, dy, sigma, clip);
                 return;
             }
             using var shifted = ScratchBitmaps.Mask(width, height);
@@ -515,6 +624,33 @@ public static partial class LayerEffectsRenderer
                 }
             }
             Shifted(shifted.Bitmap, target, 0, 0, sigma);
+        }
+    }
+
+    // Rgba8888 already stores the exact coverage. Read it without staging a
+    // second copy of the color plane or sending that copy through Skia.
+    private static void CopyCoverage(SKBitmap source, SKBitmap coverage, SKRectI area)
+    {
+        var inside = SKRectI.Intersect(area, source.Info.Rect);
+        if (inside.IsEmpty) return;
+        var input = source.GetPixelSpan();
+        var output = coverage.GetPixelSpan();
+        var sourceStride = source.RowBytes;
+        var targetStride = coverage.RowBytes;
+        var alpha = Vector128.Create((byte)3, 7, 11, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255);
+        for (var y = inside.Top; y < inside.Bottom; y++)
+        {
+            var from = input.Slice(y * sourceStride + inside.Left * 4, inside.Width * 4);
+            var to = output.Slice((y - area.Top) * targetStride + inside.Left - area.Left, inside.Width);
+            var x = 0;
+            if (BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated)
+                for (; x + 4 <= to.Length; x += 4)
+                {
+                    var rgba = MemoryMarshal.Read<Vector128<byte>>(from[(4 * x)..]);
+                    var sample = Vector128.Shuffle(rgba, alpha).AsUInt32().ToScalar();
+                    MemoryMarshal.Write(to[x..], in sample);
+                }
+            for (; x < to.Length; x++) to[x] = from[4 * x + 3];
         }
     }
 
@@ -560,7 +696,7 @@ public static partial class LayerEffectsRenderer
     }
 
     /// <summary>The coverage moved by an offset and softened by a Gaussian of <paramref name="sigma"/>.</summary>
-    private static void Shifted(SKBitmap coverage, SKBitmap moved, float dx, float dy, float sigma)
+    private static void Shifted(SKBitmap coverage, SKBitmap moved, float dx, float dy, float sigma, SKRect? clip = null)
     {
 #if CANVAS_PERFORMANCE
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -570,16 +706,17 @@ public static partial class LayerEffectsRenderer
         CanvasPerformanceTrace.SurfaceAllocated("effect shifted coverage", moved);
 #endif
         if (!GpuAcceleration.TryLayerEffectBlur(coverage, moved, dx, dy, sigma))
-            DrawShifted(coverage, moved, dx, dy, sigma);
+            DrawShifted(coverage, moved, dx, dy, sigma, clip);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted(dx == 0 && dy == 0 ? "stationary blur" : "offset blur", started);
 #endif
 
     }
 
-    internal static void DrawShifted(SKBitmap coverage, SKBitmap target, float dx, float dy, float sigma)
+    internal static void DrawShifted(SKBitmap coverage, SKBitmap target, float dx, float dy, float sigma, SKRect? clip = null)
     {
         using var canvas = new SKCanvas(target);
+        if (clip is { } bounds) canvas.ClipRect(bounds);
         using var paint = new SKPaint();
         using var filter = sigma > 0.01f ? SKImageFilter.CreateBlur(sigma, sigma) : null;
         paint.ImageFilter = filter;
@@ -606,20 +743,16 @@ public static partial class LayerEffectsRenderer
 
     internal static void DrawStrokeRing(SKBitmap coverage, SKBitmap ring, int reach, bool inside)
     {
+        if (!inside && Vector.IsHardwareAccelerated && reach <= 8)
+        {
+            // This writes the complete Alpha8 ring, including the DstOut cut.
+            DilateStrokeCoverage(coverage, reach, ring);
+            return;
+        }
         ring.Erase(SKColors.Transparent);
         using var canvas = new SKCanvas(ring);
         using var cut = new SKPaint { BlendMode = SKBlendMode.DstOut };
-        if (!inside && Vector.IsHardwareAccelerated && reach <= 8)
-        {
-            // Work on the actual Alpha8 plane. Skia's general image-filter path for
-            // morphology runs in color, even though every sample here is coverage.
-            using var edgeLease = ScratchBitmaps.Mask(coverage.Width, coverage.Height);
-            var edge = edgeLease.Bitmap;
-            DilateStrokeCoverage(coverage, reach, edge);
-            DrawBorrowed(canvas, edge);
-            canvas.DrawBitmap(coverage, 0, 0, cut);
-        }
-        else if (inside)
+        if (inside)
         {
             using var shrink = SKImageFilter.CreateErode(reach, reach);
             cut.ImageFilter = shrink;
@@ -636,8 +769,8 @@ public static partial class LayerEffectsRenderer
     }
 
     // A square max kernel is separable. Vectorize contiguous samples in both
-    // passes and clamp at the edge, like the Skia filter. Use the same Skia
-    // DstOut blend in Ring for exact partial-alpha and antialiased coverage.
+    // passes and clamp at the edge, like the Skia filter. Apply the byte
+    // DstOut rounding as the vertical pass writes the resulting ring.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void DilateStrokeCoverage(SKBitmap coverage, int reach, SKBitmap result)
     {
@@ -670,21 +803,32 @@ public static partial class LayerEffectsRenderer
         for (int y = 0; y < height; y++)
         {
             var row = output.Slice(y * outputStride, width);
+            var original = source.Slice(y * sourceStride, width);
             var top = Math.Max(0, y - reach);
             var bottom = Math.Min(height - 1, y + reach);
-            horizontal.Slice(top * horizontalStride, width).CopyTo(row);
-            for (int k = top + 1; k <= bottom; k++)
+            var topRow = horizontal.Slice(top * horizontalStride, width);
+            int x = 0;
+            for (; x + block <= width; x += block)
             {
-                var input = horizontal.Slice(k * horizontalStride, width);
-                int x = 0;
-                for (; x + block <= width; x += block)
-                {
-                    var value = new Vector<byte>(row.Slice(x, block));
-                    var next = new Vector<byte>(input.Slice(x, block));
-                    Vector.Max(value, next).CopyTo(row.Slice(x, block));
-                }
-                for (; x < width; x++) row[x] = Math.Max(row[x], input[x]);
+                var grown = new Vector<byte>(topRow.Slice(x, block));
+                for (var k = top + 1; k <= bottom; k++)
+                    grown = Vector.Max(grown, new Vector<byte>(horizontal.Slice(k * horizontalStride + x, block)));
+                Vector.Widen(grown, out var low, out var high);
+                Vector.Widen(~new Vector<byte>(original.Slice(x, block)), out var keepLow, out var keepHigh);
+                Vector.Narrow(Divide255(low * keepLow), Divide255(high * keepHigh)).CopyTo(row.Slice(x, block));
             }
+            for (; x < width; x++)
+            {
+                var grown = topRow[x];
+                for (var k = top + 1; k <= bottom; k++) grown = Math.Max(grown, horizontal[k * horizontalStride + x]);
+                row[x] = (byte)((grown * (255 - original[x]) + 127) / 255);
+            }
+        }
+
+        static Vector<ushort> Divide255(Vector<ushort> product)
+        {
+            var rounded = product + new Vector<ushort>(128);
+            return (rounded + (rounded >> 8)) >> 8;
         }
 
         byte Edge(int x, ReadOnlySpan<byte> row)

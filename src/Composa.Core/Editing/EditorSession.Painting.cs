@@ -400,6 +400,7 @@ public sealed partial class EditorSession
             if (!ReferenceEquals(stroke, current)) return;
         }
         strokeEffectBase?.AddDamage(changed);
+        strokeEffectGrid?.MarkDirty(changed);
         // A clipping base or a folder/adjustment mask can affect other layers within this area.
         Invalidate(StrokeDamageArea(current, layer, changed));
     }
@@ -449,7 +450,7 @@ public sealed partial class EditorSession
             local.Right / matrix.ScaleX, local.Bottom / matrix.ScaleY));
         var nativeGrid = !scaled && view.Scale == 1 && x == MathF.Round(x) && y == MathF.Round(y);
         var scale = scaled ? (float)Math.Sqrt((double)(view.Scale * matrix.ScaleX) * (view.Scale * matrix.ScaleY)) : view.Scale;
-        var grid = !nativeGrid ? strokeEffectGrid ?? (stroke != null ? strokeEffectGrid = new() : null) : null;
+        var grid = strokeEffectGrid ?? (stroke != null ? strokeEffectGrid = new() : null);
         return LayerEffectsRenderer.RenderPatch(layer, localArea, effects, scale, nativeGrid, strokeEffectBase, grid);
     }
 
