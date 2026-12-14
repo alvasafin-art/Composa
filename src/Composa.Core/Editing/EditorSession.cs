@@ -691,7 +691,7 @@ public sealed partial class EditorSession
     {
         var options = CurrentOptions();
         var sample = ActiveLayer?.Id == fontSample?.Id ? fontSample : null;
-        var draft = IsInteracting ? filterDraftFrame?.Layer : null;
+        var draft = DisplayFilterFrame?.Layer;
         if (sample == null && draft == null) return options;
         var replacements = options?.Overrides ?? new Dictionary<Guid, Layer>();
         if (draft != null) replacements.TryAdd(draft.Id, draft);

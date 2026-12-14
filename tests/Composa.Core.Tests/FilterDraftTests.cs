@@ -9,6 +9,31 @@ namespace Composa.Core.Tests;
 
 public class FilterDraftTests
 {
+    [Fact]
+    public async Task Background_frame_owns_its_filter_version_and_expires_with_the_edit()
+    {
+        var session = EditorSession.NewCanvas(224, 160, SKColors.SlateGray);
+        using var initial = Render(session);
+        var grade = new FilterSettings { Kind = FilterKind.CameraRaw, CameraRaw = new() { Exposure = .75 } };
+        Assert.True(session.BeginFilter(grade.Kind));
+        using var draft = session.CreateFilterDraft();
+        var view = (SKRect)session.Document.Bounds;
+        Assert.True(await draft.RenderAsync(grade, default, view, 1, () => true, default));
+        using var expected = Render(session);
+        using var capture = session.CaptureCanvasRenderFrame();
+        Assert.NotNull(capture);
+        Assert.True(capture.IsCurrent(session));
+        Assert.True(await draft.RenderAsync(grade with { CameraRaw = new() { Exposure = -.75 } }, default, view, 1, () => true, default));
+        using var newer = Render(session);
+        Assert.NotEqual(expected.GetPixel(50, 50), newer.GetPixel(50, 50));
+        session.CancelPreview();
+        Assert.False(capture.IsCurrent(session));
+        using var result = await Task.Run(() => { capture.Prepare(); return Render(capture.Snapshot); }, TestContext.Current.CancellationToken);
+        Assert.Equal(expected.Bytes, result.Bytes);
+        using var restored = Render(session);
+        Assert.Equal(initial.Bytes, restored.Bytes);
+    }
+
     [Theory]
     [InlineData(ColorDepth.Eight)]
     [InlineData(ColorDepth.Sixteen)]
