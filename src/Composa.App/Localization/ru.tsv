@@ -753,6 +753,8 @@ Loading model and checking a real tool call…	Загрузка модели и 
 Local brush	Локальная кисть
 Local model request failed:	Ошибка запроса к локальной модели:
 Lock	Блокировка
+Lock All	Заблокировать всё
+Unlock All	Снять все блокировки
 Lock Guides	Закрепить направляющие
 Lock proportions	Сохранять пропорции
 Locked: {0}	Заблокировано: {0}

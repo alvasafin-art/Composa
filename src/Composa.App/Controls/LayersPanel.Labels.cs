@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -55,20 +54,10 @@ public sealed partial class LayersPanel
     private static MenuItem LayerColorMenu(EditorSession owner, Layer layer, bool openLeft, Func<bool> isCurrent)
     {
         var parent = new MenuItem { Name = "LayerColorMenu", Header = Locale.T("Layer Color") };
-        parent.PointerEntered += (_, _) => parent.IsSubMenuOpen = true;
+        ConfigureLayerSubmenu(parent, openLeft);
         var roots = owner.SelectedRoots();
         var selected = roots.All(item => item.ColorLabel == layer.ColorLabel) ? (LayerColorLabel?)layer.ColorLabel : null;
         if (selected is { } actual && actual != LayerColorLabel.None) parent.Icon = LayerColorSwatch(actual);
-
-        if (openLeft)
-        {
-            parent.TemplateApplied += (_, e) =>
-            {
-                // Change the popup's placement while leaving the menu template's chevron alone.
-                if (e.NameScope.Find("PART_Popup") is Popup popup)
-                    popup.Placement = PlacementMode.LeftEdgeAlignedTop;
-            };
-        }
 
         foreach (var color in Enum.GetValues<LayerColorLabel>())
         {

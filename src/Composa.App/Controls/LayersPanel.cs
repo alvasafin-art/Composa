@@ -774,6 +774,18 @@ public sealed partial class LayersPanel : UserControl
         return menu;
     }
 
+    private static void ConfigureLayerSubmenu(MenuItem item, bool openLeft)
+    {
+        item.PointerEntered += (_, _) => item.IsSubMenuOpen = true;
+        if (!openLeft) return;
+        item.TemplateApplied += (_, e) =>
+        {
+            // Match the available space while keeping the menu template's chevron.
+            if (e.NameScope.Find("PART_Popup") is Popup popup)
+                popup.Placement = PlacementMode.LeftEdgeAlignedTop;
+        };
+    }
+
     private void SetRowContext(Control host, Entry entry, bool maskOnly)
     {
         var menu = RowMenu();
@@ -855,12 +867,17 @@ public sealed partial class LayersPanel : UserControl
         Add("Delete Mask", () => current.DeleteMask(layer), editable);
     }
 
-    private void PopulateMenu(MenuFlyout menu, Layer layer, bool openColorMenuLeft)
+    private void PopulateMenu(MenuFlyout menu, Layer layer, bool openSubmenusLeft)
     {
         var current = session!;
         var more = new MenuItem { Header = Locale.T("Other Actions") };
         var destination = menu.Items;
         var locks = new MenuItem { Header = Locale.T("Lock") };
+        ConfigureLayerSubmenu(locks, openSubmenusLeft);
+        var fullyLocked = layer.Locks == LayerLocks.All;
+        Add(fullyLocked ? "Unlock All" : "Lock All",
+            () => current.SetLayerLocks(layer, fullyLocked ? LayerLocks.None : LayerLocks.All), parent: locks);
+        locks.Items.Add(new Separator());
         foreach (var (flag, title) in new[] { (LayerLocks.Pixels, "Pixels"), (LayerLocks.Position, "Position"), (LayerLocks.Transparency, "Transparency") })
         {
             var item = new MenuItem { Header = Locale.T(title), ToggleType = MenuItemToggleType.CheckBox, IsChecked = layer.Locks.HasFlag(flag) };
@@ -935,7 +952,8 @@ public sealed partial class LayersPanel : UserControl
         });
         if (!several && layer.IsLive) Add("Rasterize Layer", () => current.RasterizeShape(layer), editable);
         menu.Items.Add(new Separator());
-        menu.Items.Add(LayerColorMenu(current, layer, openColorMenuLeft, Current));
+        menu.Items.Add(locks);
+        menu.Items.Add(LayerColorMenu(current, layer, openSubmenusLeft, Current));
         menu.Items.Add(new Separator());
         menu.Items.Add(more);
         Add(targetsMask ? "Delete Mask" : several ? "Delete Selected Layers" : "Delete Layer",
@@ -944,7 +962,6 @@ public sealed partial class LayersPanel : UserControl
 
         destination = more.Items;
         Add("Upscale layer…", () => UpscaleRequested?.Invoke(layer), !several && !targetsMask && current.CanUpscaleLayer(layer));
-        destination.Add(locks);
         Add("Tags…", () => EditTagsRequested?.Invoke(layer), !several);
         destination.Add(new Separator());
         if (layer.Adjustment != null) Add("Edit Adjustment…", () => EditAdjustmentRequested?.Invoke(layer));
