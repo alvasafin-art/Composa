@@ -21,8 +21,8 @@ internal static class CameraRawDialog
     /// <param name="original">The layer's pixels before the filter, for the eyedropper and Auto.</param>
     internal static async Task<CameraRawSettings?> Show(Window owner, CameraRawSettings initial, SKBitmap original,
         Func<CameraRawSettings, CameraRawPreview, Task<bool>> render, Action resetPreview, Func<CameraRawSettings, FilterSettings> draftSettings,
-        Func<Control, Control, Control, Task<bool>> show, Controls.CanvasView canvas, SKMatrix sourceToDocument,
-        SKBitmap? selection = null)
+        Func<Control, Control, Control, Func<Task<bool>>, Task<bool>> show, Controls.CanvasView canvas, SKMatrix sourceToDocument,
+        Func<CameraRawSettings, Task<bool>> prepare, SKBitmap? selection = null)
     {
         var current = initial;
         var hidden = new HashSet<CameraRawGroup>();
@@ -725,7 +725,14 @@ internal static class CameraRawDialog
             owner.AddHandler(InputElement.KeyUpEvent, AltUp, RoutingStrategies.Tunnel, handledEventsToo: true);
             owner.Deactivated += WindowDeactivated;
             Refresh();
-            return await show(groups, compare, scopes) ? Rendered() : null;
+            CameraRawSettings? confirmed = null;
+            return await show(groups, compare, scopes, () =>
+            {
+                draft.Invalidate();
+                scopeRevision++;
+                confirmed = Rendered();
+                return prepare(confirmed);
+            }) ? confirmed : null;
         }
         finally
         {

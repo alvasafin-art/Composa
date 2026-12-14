@@ -261,7 +261,8 @@ public static partial class AdjustmentDialogs
     /// <summary>The editor for a Filter menu command.</summary>
     public static async Task<FilterSettings?> EditFilter(Window owner, FilterSettings initial, Action<FilterSettings> changed,
         SKBitmap? original = null, Action? changing = null, Func<FilterSettings, FilterSettings>? draftSettings = null,
-        bool allowNeutralNoise = false, Func<string, Control, Task<bool>>? showProperties = null)
+        bool allowNeutralNoise = false, Func<string, Control, Func<Task<bool>>, Task<bool>>? showProperties = null,
+        Func<FilterSettings, Task<bool>>? prepare = null)
     {
         var current = initial;
         var useDraft = showProperties == null && original != null && initial.Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur;
@@ -407,11 +408,16 @@ public static partial class AdjustmentDialogs
                 break;
         }
         var title = FilterSettings.DisplayName(initial.Kind);
+        FilterSettings? confirmed = null;
         bool accepted;
         if (showProperties != null)
         {
             changed(current);
-            accepted = await showProperties(title, panel);
+            accepted = await showProperties(title, panel, () =>
+            {
+                confirmed = current;
+                return prepare?.Invoke(confirmed) ?? Task.FromResult(true);
+            });
         }
         else
         {
@@ -428,7 +434,7 @@ public static partial class AdjustmentDialogs
         if (draft != null) await draft.DisposeAsync();
         if (sample != null) sample.Source = null;
         thumbnail?.Dispose();
-        return accepted ? current : null;
+        return accepted ? confirmed ?? current : null;
     }
 }
 

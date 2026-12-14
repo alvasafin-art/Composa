@@ -23,8 +23,10 @@ public sealed partial class EditorSession
             public void Release() { if (!shared) release(); }
         }
 
+        public bool HasExact(FilterSettings settings, CameraRawPreview mode = default) => IsCurrent && exact?.Matches(settings, mode) == true;
+
         public bool IsShowingExact(FilterSettings settings, CameraRawPreview mode) =>
-            exact?.Matches(settings, mode) == true && published is { Exact: not null, IsCurrent: true };
+            HasExact(settings, mode) && published is { Exact: not null, IsCurrent: true };
 
         public void InvalidateExactFrame() => published?.Exact?.Invalidate();
 
@@ -37,7 +39,7 @@ public sealed partial class EditorSession
             {
                 var adjusted = stack == null ? owner.FilterForPreview(settings) : settings;
                 var snapshot = stack == null ? null : canvas.Clone();
-                var result = await Task.Run(() => PrepareExact(settings, adjusted, mode, snapshot, cancellation), cancellation);
+                var result = await Task.Run(() => PrepareExact(settings, adjusted, mode, snapshot, cancellation, background: publish), cancellation);
                 if (!IsCurrent || !current() || cancellation.IsCancellationRequested)
                 {
                     result.Release();
@@ -52,7 +54,7 @@ public sealed partial class EditorSession
                 InvalidateExactFrame();
                 exact.Share();
                 published = exact.Frame with { Exact = new ExactFrameLifetime() };
-                owner.SetFilterDraftFrame(published, layer);
+                Publish(published);
             }
             return true;
         }
@@ -60,7 +62,7 @@ public sealed partial class EditorSession
         public bool TryApplyExact(FilterSettings settings)
         {
             if (!IsCurrent || exact is not { } result || !result.Matches(settings, default)) return false;
-            var before = owner.AffectedArea(layer);
+            var before = baseDamage;
             result.Share();
             InvalidateExactFrame();
             if (stack != null)
@@ -73,15 +75,15 @@ public sealed partial class EditorSession
             {
                 owner.StoreTarget(layer, result.Target!);
                 layer.Transform = result.Frame.Layer?.Transform ?? basis.Transform;
-                owner.Invalidate(Geometry.Union(before, owner.AffectedArea(layer)));
+                owner.Invalidate(Geometry.Union(before, PaddedBounds(layer, damageMargin)));
             }
             return true;
         }
 
         private PreparedExact PrepareExact(FilterSettings settings, FilterSettings adjusted, CameraRawPreview mode,
-            Document? snapshot, CancellationToken cancellation)
+            Document? snapshot, CancellationToken cancellation, bool background)
         {
-            using var work = FilterExecution.Begin(cancellation, background: true);
+            using var work = FilterExecution.Begin(cancellation, background);
             cancellation.ThrowIfCancellationRequested();
             if (stack != null)
             {

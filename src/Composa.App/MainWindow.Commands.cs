@@ -1688,18 +1688,19 @@ public sealed partial class MainWindow
                     draft.Invalidate, value => target.FilterForPreview(Grade(value)),
                     ShowCameraRawProperties, canvas,
                     target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity,
-                    target.PreviewSelectionInPixels);
+                    value => value.IsIdentity ? Task.FromResult(true) : draft.PrepareAsync(Grade(value)), target.PreviewSelectionInPixels);
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
             }
             else
             {
                 var initial = FilterSettings.Defaults(kind, seed);
                 result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = draft.Render(value); },
-                    changing: draft.Invalidate, showProperties: (title, body) => ShowPropertiesEditor(title, body));
+                    changing: draft.Invalidate, showProperties: (title, body, prepare) => ShowPropertiesEditor(title, body, prepareAccept: prepare),
+                    prepare: value => value.IsIdentity ? Task.FromResult(true) : draft.PrepareAsync(value));
             }
             if (result == null || result.IsIdentity || !Current()) { target.CancelPreview(); return; }
-            var enabled = IsEnabled;
-            IsEnabled = false;
+            var temporarilyDisable = IsEnabled && !draft.HasPrepared(result);
+            if (temporarilyDisable) IsEnabled = false;
             try
             {
                 if (await draft.ApplyAsync(result))
@@ -1710,7 +1711,7 @@ public sealed partial class MainWindow
                 }
                 else target.CancelPreview();
             }
-            finally { IsEnabled = enabled; }
+            finally { if (temporarilyDisable) IsEnabled = true; }
         }
         catch (Exception error) { target.CancelPreview(); ShowProblem(error.Message); }
     }

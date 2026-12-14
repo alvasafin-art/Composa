@@ -617,7 +617,7 @@ public sealed partial class EditorSession
     // TransformEdit changes placement records, never the borrowed source planes.
     // Channel/floating previews and enclosing scripted transactions own mutable pixels.
     public bool CanCaptureCanvasFrame => (!IsInteracting || Transform != null && channelTransform == null &&
-        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || (WarpEdit != null || ViewFilterDraft != null) && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
+        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || (WarpEdit != null || ViewFilterDraft != null && !ComposeFilterDraftDirectly) && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
         mockupViewport == null && fontSample == null;
 
     public bool MatchesCanvasPresentation(EditorSession snapshot) =>
@@ -655,6 +655,7 @@ public sealed partial class EditorSession
             RenderChannelView(target, area, view);
             return false;
         }
+        if (TryRenderFilterRaster(target, area, view, bandExtent, cancellation)) return false;
         var options = DisplayOptions();
         if (comparisonGroup is { } id && document.Find(id) is { } group)
         {

@@ -79,26 +79,23 @@ public sealed partial class MainWindow
                 var grade = await CameraRawDialog.Show(this, initial.CameraRaw, prefix ?? source,
                     (g, view) => preview.Render(initial with { CameraRaw = g }, view), preview.Invalidate,
                     g => initial with { CameraRaw = g, CameraRawScale = initial.CameraRawScale * draftScale },
-                    ShowCameraRawProperties, canvas, scopeInput.DraftToSource.PostConcat(mapping));
+                    ShowCameraRawProperties, canvas, scopeInput.DraftToSource.PostConcat(mapping),
+                    g => existing == null && g.IsIdentity ? Task.FromResult(true) : preview.PrepareAsync(initial with { CameraRaw = g }));
                 result = grade == null ? null : initial with { CameraRaw = grade };
             }
             else
             {
                 var preview = BeginEdit();
                 result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = preview.Render(value); },
-                    changing: preview.Invalidate, allowNeutralNoise: existing != null, showProperties: (title, body) => ShowPropertiesEditor(title, body));
+                    changing: preview.Invalidate, allowNeutralNoise: existing != null,
+                    showProperties: (title, body, prepare) => ShowPropertiesEditor(title, body, prepareAccept: prepare),
+                    prepare: settings => existing == null && settings.IsIdentity ? Task.FromResult(true) : preview.PrepareAsync(settings));
             }
             if (result == null || existing == null && result.IsIdentity || !Current()) target.Cancel();
             else
             {
-                var enabled = IsEnabled;
-                IsEnabled = false;
-                try
-                {
-                    if (await Busy(() => draft!.ApplyAsync(result))) target.Commit();
-                    else target.Cancel();
-                }
-                finally { IsEnabled = enabled; }
+                if (await draft!.ApplyAsync(result)) target.Commit();
+                else target.Cancel();
             }
         }
         catch

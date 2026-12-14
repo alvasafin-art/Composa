@@ -15,6 +15,9 @@ internal sealed class CanvasFilterPreview : IAsyncDisposable
     private readonly DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(165) };
     private FilterPreviewRequest? latest;
     private Task? stopping;
+    private Task<bool>? preparation;
+    private FilterSettings? preparing;
+    private readonly CancellationTokenSource applyCancellation = new();
 
     public CanvasFilterPreview(CanvasView canvas, EditorSession.FilterDraft draft, Func<bool> current, Action<Exception> reportError)
     {
@@ -22,7 +25,7 @@ internal sealed class CanvasFilterPreview : IAsyncDisposable
         this.draft = draft;
         this.current = current;
         this.reportError = reportError;
-        queue = new((request, valid, token) => draft.RenderAsync(request.Value, request.Mode, request.Visible, request.Zoom, valid, token), current);
+        queue = new((request, valid, token) => draft.RenderAsync(request.Value, request.Mode, request.Visible, request.Zoom, valid, token, canvas.DisplayProfile), current);
         exactQueue = new((request, valid, token) => draft.RenderExactAsync(request.Value, request.Mode, valid, token, queue.Invalidate), current);
         settle.Tick += Refine;
         canvas.ViewChanged += ViewChanged;
@@ -76,14 +79,31 @@ internal sealed class CanvasFilterPreview : IAsyncDisposable
         _ = Render(request.Value, request.Mode);
     }
 
-    public async Task<bool> ApplyAsync(FilterSettings settings)
+    public bool HasPrepared(FilterSettings settings) => draft.HasExact(settings);
+
+    public Task<bool> PrepareAsync(FilterSettings settings)
     {
-        await StopAsync();
-        if (!current()) return false;
-        if (draft.TryApplyExact(settings)) return true;
-        return await draft.RenderExactAsync(settings, default, current, CancellationToken.None, publish: false) &&
-            current() && draft.TryApplyExact(settings);
+        // Stop publishing interactive work. The final job has independent inputs and can run
+        // while canceled workers finish their current native operation.
+        _ = StopAsync();
+        if (preparation == null || preparing != settings)
+        {
+            preparing = settings;
+            preparation = PrepareAfter(preparation, settings);
+        }
+        return preparation;
     }
+
+    private async Task<bool> PrepareAfter(Task<bool>? previous, FilterSettings settings)
+    {
+        if (previous != null)
+            await ((Task)previous).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        return await draft.RenderExactAsync(settings, default, current, applyCancellation.Token, publish: false);
+    }
+
+    public async Task<bool> ApplyAsync(FilterSettings settings) =>
+        current() && (draft.TryApplyExact(settings) ||
+            await PrepareAsync(settings) && current() && draft.TryApplyExact(settings));
 
     public Task StopAsync()
     {
@@ -96,7 +116,18 @@ internal sealed class CanvasFilterPreview : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await StopAsync();
-        draft.Dispose();
+        applyCancellation.Cancel();
+        try
+        {
+            await StopAsync();
+            if (preparation != null)
+                await ((Task)preparation).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        }
+        catch (OperationCanceledException) when (applyCancellation.IsCancellationRequested) { }
+        finally
+        {
+            draft.Dispose();
+            applyCancellation.Dispose();
+        }
     }
 }

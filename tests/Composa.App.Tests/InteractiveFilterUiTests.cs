@@ -782,6 +782,28 @@ public sealed class InteractiveFilterUiTests
     }
 
     [AvaloniaFact]
+    public async Task Cancel_during_filter_apply_preparation_keeps_the_original_pixels()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var session = EditorSession.NewCanvas(3840, 2160, SKColors.CornflowerBlue);
+        var source = session.ActiveLayer!.Pixels;
+        var history = session.History.CurrentId;
+        var window = Open(session);
+        try
+        {
+            var (operation, editor) = await OpenFilter(window, FilterKind.GaussianBlur, smart: false);
+            SetField(editor, "Radius", 150);
+            Accept(editor);
+            Cancel(editor);
+            await operation.WaitAsync(TimeSpan.FromSeconds(12), token);
+            Pump();
+            Assert.Same(source, session.ActiveLayer!.Pixels);
+            Assert.Equal(history, session.History.CurrentId);
+        }
+        finally { Close(window, session); }
+    }
+
+    [AvaloniaFact]
     public async Task A_stale_exact_request_cannot_publish_after_input_changes_or_a_session_switch()
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

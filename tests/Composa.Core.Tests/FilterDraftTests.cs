@@ -61,6 +61,71 @@ public class FilterDraftTests
         finally { cache.Reset(); }
     }
 
+    [Theory]
+    [InlineData(ColorDepth.Eight, .25, 25, 1)]
+    [InlineData(ColorDepth.Eight, -.65, -70, 1)]
+    [InlineData(ColorDepth.Eight, .3, 55, .22)]
+    [InlineData(ColorDepth.Sixteen, .31, -58, 1)]
+    [InlineData(ColorDepth.Sixteen, -.48, 82, 3)]
+    public void Fused_clarity_matches_each_separate_stage_at_transparent_and_opaque_pixels(
+        ColorDepth depth, double exposure, double clarity, double scale)
+    {
+        using var input = Pattern(411, 267, depth);
+        using (var drawing = new SKCanvas(input))
+        using (var clear = new SKPaint { BlendMode = SKBlendMode.Clear })
+            drawing.DrawRect(9, 11, 72, 100, clear);
+        Pixels.Invalidate(input);
+        var grade = new CameraRawSettings { Exposure = exposure, Clarity = clarity };
+        var cache = new CameraRawPixels.DraftCache();
+        try
+        {
+            using var before = CameraRawPixels.Apply(input, grade, scale, 451, default(CameraRawPreview), cache);
+            using var after = CameraRawPixels.Apply(input, grade, scale, 451);
+            Assert.Equal(before.Bytes, after.Bytes);
+            Assert.Equal(depth, Pixels.DepthOf(after));
+            Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(after));
+        }
+        finally { cache.Reset(); }
+    }
+
+    [Theory]
+    [InlineData(0.9, false)]
+    [InlineData(4, true)]
+    [InlineData(10, true)]
+    [InlineData(15.2, false)]
+    [InlineData(23, true)]
+    [InlineData(31, false)]
+    public void Gaussian_bands_match_one_native_draw_across_radii_and_alpha_edges(double radius, bool clamp)
+    {
+        const int width = 1011, height = 573;
+        using var image = Pattern(width, height, ColorDepth.Eight);
+        if (clamp)
+        {
+            var buffer = new PixelBuffer(image);
+            for (int x = 0; x < width; x++)
+            {
+                buffer.Write(x, 0, new(.2f, .6f, .1f, 1));
+                buffer.Write(x, height - 1, new(.1f, .3f, .5f, 1));
+            }
+        }
+        Pixels.Invalidate(image);
+        var (actual, padX, padY) = ImageFilters.Run(image, new() { Kind = FilterKind.GaussianBlur, Radius = radius, ClampEdges = clamp });
+        using (actual)
+        {
+            int pad = clamp ? 0 : (int)Math.Ceiling((float)radius * 3);
+            Assert.Equal(pad, padX);
+            Assert.Equal(pad, padY);
+            using var wanted = Pixels.NewLike(image, width + pad * 2, height + pad * 2);
+            using var blur = clamp ? SKImageFilter.CreateBlur((float)radius, (float)radius, SKShaderTileMode.Clamp) :
+                SKImageFilter.CreateBlur((float)radius, (float)radius);
+            using (var surface = new SKCanvas(wanted))
+            using (var paint = new SKPaint { ImageFilter = blur, BlendMode = SKBlendMode.Src })
+                surface.DrawBitmap(image, pad, pad, paint);
+            Assert.Equal(wanted.Bytes, actual.Bytes);
+            Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(actual));
+        }
+    }
+
     [Fact]
     public void Oversized_local_filters_sample_a_bounded_viewport_crop_and_global_geometry_keeps_its_frame()
     {
@@ -163,6 +228,40 @@ public class FilterDraftTests
         Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(session.ActiveLayer.Pixels));
         session.Undo();
         Assert.Same(image, session.ActiveLayer!.Pixels);
+    }
+
+    [Fact]
+    public async Task Direct_filter_raster_matches_composition_on_the_same_fractional_damage_grid()
+    {
+        var session = EditorSession.NewCanvas(2064, 1462, SKColors.CornflowerBlue);
+        var source = session.ActiveLayer!.Pixels!;
+        using (var drawing = new SKCanvas(source))
+        using (var paint = new SKPaint { Color = SKColors.Goldenrod, IsAntialias = true })
+        {
+            for (int x = 5; x < source.Width; x += 19) drawing.DrawRect(x, 0, 7, source.Height, paint);
+            paint.BlendMode = SKBlendMode.Clear;
+            drawing.DrawCircle(741, 573, 247, paint);
+        }
+        Pixels.Invalidate(source);
+        var settings = new FilterSettings { Kind = FilterKind.GaussianBlur, Radius = 8.7 };
+        Assert.True(session.BeginFilter(settings.Kind));
+        using var draft = session.CreateFilterDraft();
+        Assert.True(await draft.RenderAsync(settings, default, SKRect.Create(0, 0, 2064, 1462), .65, () => true, default));
+        var captured = session.CaptureCanvasFrame();
+        Assert.NotNull(captured);
+        using var expected = Pixels.NewColor(800, 565);
+        using var actual = Pixels.NewColor(800, 565);
+        expected.Erase(SKColors.Green); actual.Erase(SKColors.Green);
+        var grid = SKRectI.Create(7, 4, 787, 557);
+        var damage = SKRectI.Create(15, 22, 760, 489);
+        var view = new RenderView(.371f, new(6, 14)) { OutputOffset = new(3.1f, 2.7f) };
+        DocumentRenderer.RenderViewport(captured!.Document, expected, damage, view, null, grid, exactDamage: true);
+        captured.RenderViewportRegion(actual, damage, view, grid);
+        Assert.Equal(expected.Bytes, actual.Bytes);
+        using var committed = DocumentRenderer.Flatten(session.Document);
+        using var shown = DocumentRenderer.Flatten(captured.Document);
+        Assert.False(committed.Bytes.AsSpan().SequenceEqual(shown.Bytes));
+        session.CancelPreview();
     }
 
     [Fact]

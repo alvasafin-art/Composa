@@ -1,3 +1,4 @@
+using Composa.ColorManagement;
 using Composa.Filters;
 using Composa.Model;
 using Composa.Rendering;
@@ -15,8 +16,51 @@ public sealed partial class EditorSession
     private void CaptureFilterDraft(EditorSession snapshot)
     {
         if (ViewFilterDraft is not { } frame) return;
-        snapshot.capturedFilterDraft = frame with { Layer = frame.Layer?.Clone() };
+        var replacement = frame.Layer?.Clone();
+        if (replacement is { Kind: LayerKind.Raster, Mask: null, VectorMask: null, Effects: null, HasWarp: false, HasSmartFilterMask: false } &&
+            !GpuAcceleration.EditorEnabled && snapshot.document.Layers.Count == 1 && snapshot.document.Layers[0].Id == replacement.Id)
+        {
+            // The rendering snapshot can use the ordinary raster path, including its sampling preparation.
+            // Only this private canvas copy sees the substitution; the navigator and document retain the source.
+            snapshot.document.Layers[0] = replacement;
+            replacement = null;
+        }
+        snapshot.capturedFilterDraft = frame with { Layer = replacement };
         snapshot.capturedFilterEdit = pendingBefore;
+    }
+
+    private bool TryRenderFilterRaster(SKBitmap target, SKRectI area, RenderView view, SKRectI? viewport,
+        CancellationToken cancellation)
+    {
+        if (ViewFilterDraft is not { } frame || PlainFilterLayer(frame) is not { Pixels: { } pixels } layer ||
+            target.ColorType != SKColorType.Rgba8888 || target.AlphaType != SKAlphaType.Premul ||
+            !Pixels.ProfileOf(target).Equals(document.Profile))
+            return false;
+        DocumentRenderer.RenderFilterRaster(target, area, viewport ?? area, view, pixels, layer.Matrix, cancellation);
+        return true;
+    }
+
+    // A bounded plain RGB8 frame is cheaper to present in the next UI draw than to
+    // send through a second worker and dispatcher turn. Larger or layered previews stay asynchronous.
+    private bool ComposeFilterDraftDirectly => ViewFilterDraft is { ComposeDirectly: true } frame &&
+        document.Profile.Equals(RgbProfile.Srgb) && PlainFilterLayer(frame) != null;
+
+    private Layer? PlainFilterLayer(FilterDraftFrame frame)
+    {
+        if (frame is not { Exact: null, Alpha: null } || document.Layers.Count != 1 ||
+            document.WorkingDepth != ColorDepth.Eight || document.SceneCamera != null || GpuAcceleration.EditorEnabled ||
+            SoloLayerId != null || comparisonGroup != null)
+            return null;
+        var layer = frame.Layer ?? document.Layers[0];
+        if (layer is not { Kind: LayerKind.Raster, Visible: true, Opacity: 1, FillOpacity: 1,
+            Blend: BlendMode.Normal, Clipped: false, Effects: null, Mask: null, VectorMask: null, LayoutFrame: null,
+            HasWarp: false, HasSmartFilterMask: false, SmartObject: null, Pixels: { } pixels } ||
+            !layer.BlendIf.IsIdentity || pixels.ColorType != SKColorType.Rgba8888 || pixels.AlphaType != SKAlphaType.Premul ||
+            !Pixels.ProfileOf(pixels).Equals(document.Profile))
+            return null;
+        var matrix = layer.Matrix;
+        return matrix.SkewX == 0 && matrix.SkewY == 0 && matrix.Persp0 == 0 && matrix.Persp1 == 0 &&
+            matrix.ScaleX > 0 && matrix.ScaleY > 0 ? layer : null;
     }
 
     private bool MatchesFilterDraft(EditorSession snapshot) => snapshot.capturedFilterDraft?.IsCurrent != false &&
@@ -26,6 +70,7 @@ public sealed partial class EditorSession
     private sealed record FilterDraftFrame(Layer? Layer, string? AlphaChannel, SKBitmap? Alpha, SKMatrix AlphaToDocument)
     {
         public ExactFrameLifetime? Exact { get; init; }
+        public bool ComposeDirectly { get; init; }
         public bool IsCurrent => Exact?.IsCurrent != false;
     }
 
@@ -46,6 +91,8 @@ public sealed partial class EditorSession
         private readonly Layer basis;
         private readonly SKBitmap source;
         private readonly SKMatrix toDocument;
+        private readonly SKRectI baseDamage;
+        private readonly int damageMargin;
         private readonly SKImage? selectionImage;
         private readonly RgbChannels components;
         private readonly bool mask, smartMask, lockedAlpha, canGrow, wholeImage;
@@ -65,6 +112,8 @@ public sealed partial class EditorSession
             canvas = owner.document;
             this.layer = layer;
             basis = layer.Clone();
+            damageMargin = owner.DamageMargin;
+            baseDamage = owner.AffectedArea(layer);
             if (originalStack != null)
             {
                 source = basis.FilterSource ?? basis.Pixels!;
@@ -92,13 +141,13 @@ public sealed partial class EditorSession
             (stack != null ? canvas.Find(layer.Id) == layer : owner.previewLayer == layer && owner.previewOriginal == source);
 
         public async Task<bool> RenderAsync(FilterSettings settings, CameraRawPreview preview, SKRect visible, double zoom,
-            Func<bool> current, CancellationToken cancellation)
+            Func<bool> current, CancellationToken cancellation, RgbProfile? displayProfile = null)
         {
             if (!IsCurrent || !current()) return false;
             if (stack == null) settings = owner.FilterForPreview(settings);
             var margin = wholeImage ? null : FilterPreviewGrid.SamplingMargin(settings);
             // Keep enough source around a crop for viewport sampling and nearby adjustments.
-            if (margin is { } padding) margin = Math.Max(128, padding + owner.DamageMargin);
+            if (margin is { } padding) margin = Math.Max(128, padding + damageMargin);
             var nextGrid = FilterPreviewGrid.ForView(source, toDocument, visible, zoom, margin);
             var (frame, pixels) = await Task.Run(() => Render(nextGrid, settings, preview, cancellation), cancellation);
             if (cancellation.IsCancellationRequested || !IsCurrent || !current())
@@ -107,9 +156,15 @@ public sealed partial class EditorSession
                 return false;
             }
             InvalidateExactFrame();
-            published = frame;
+            double scale = Math.Min(1, zoom);
+            const int viewportPadding = 128;
+            published = frame with
+            {
+                ComposeDirectly = !visible.IsEmpty && Equals(displayProfile, canvas.Profile) &&
+                    (visible.Width * scale + viewportPadding) * (visible.Height * scale + viewportPadding) <= 1_000_000
+            };
             publishedGrid = nextGrid;
-            owner.SetFilterDraftFrame(frame, layer);
+            Publish(published);
             return true;
         }
 
@@ -119,7 +174,7 @@ public sealed partial class EditorSession
                 publishedGrid.Region == source.Info.Rect || !toDocument.TryInvert(out var inverse)) return;
             var needed = Geometry.Intersect(source.Info.Rect, Geometry.RoundOut(inverse.MapRect(visible)));
             if (!needed.IsEmpty && !publishedGrid.Region.Contains(needed))
-                owner.SetFilterDraftFrame(null, layer);
+                Publish(null);
         }
 
         private (FilterDraftFrame Frame, SKBitmap Pixels) Render(FilterPreviewGrid nextGrid, FilterSettings settings,
@@ -198,6 +253,9 @@ public sealed partial class EditorSession
             catch { result.Dispose(); throw; }
         }
 
+        private void Publish(FilterDraftFrame? frame) =>
+            owner.SetFilterDraftFrame(frame, owner.document == canvas ? baseDamage : owner.document.Bounds, damageMargin);
+
         private void ReleaseSamples()
         {
             cameraRaw.Reset();
@@ -215,7 +273,7 @@ public sealed partial class EditorSession
             exact?.Release();
             exact = null;
             if (published != null && ReferenceEquals(owner.filterDraftFrame, published))
-                owner.SetFilterDraftFrame(null, layer);
+                Publish(null);
             ReleaseSamples();
         }
     }
@@ -223,15 +281,10 @@ public sealed partial class EditorSession
     public FilterDraft CreateFilterDraft() => new(this, previewLayer ?? throw new InvalidOperationException("No filter edit is open."));
     public FilterDraft CreateSmartFilterDraft(Layer layer, SmartFilter[] original, Guid id) => new(this, layer, original, id);
 
-    private void SetFilterDraftFrame(FilterDraftFrame? frame, Layer layer)
+    private void SetFilterDraftFrame(FilterDraftFrame? frame, SKRectI damage, int margin)
     {
-        var damage = document.Bounds;
-        if (document.Find(layer.Id) == layer)
-        {
-            damage = AffectedArea(layer);
-            if (filterDraftFrame?.Layer is { } old) damage = Geometry.Union(damage, AffectedArea(old));
-            if (frame?.Layer is { } replacement) damage = Geometry.Union(damage, AffectedArea(replacement));
-        }
+        if (filterDraftFrame?.Layer is { } old) damage = Geometry.Union(damage, PaddedBounds(old, margin));
+        if (frame?.Layer is { } replacement) damage = Geometry.Union(damage, PaddedBounds(replacement, margin));
         filterDraftFrame = frame;
         // Only the viewport consumes this layer. Invalidation of Composite or thumbnails would render the original.
         ViewportInvalidated?.Invoke(damage, null);

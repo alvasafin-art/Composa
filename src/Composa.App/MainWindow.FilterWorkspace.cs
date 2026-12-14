@@ -32,7 +32,7 @@ public sealed partial class MainWindow
 
     private async Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null,
         bool keepLayerList = true, BindingBase? canApply = null, Action? dismiss = null, Control? fixedHeader = null,
-        bool cancelOnly = false, bool allowSubEditor = false, CancellationToken completionToken = default)
+        bool cancelOnly = false, bool allowSubEditor = false, CancellationToken completionToken = default, Func<Task<bool>>? prepareAccept = null)
     {
         if (finishFilterWorkspace != null)
         {
@@ -63,13 +63,34 @@ public sealed partial class MainWindow
         if (wasCanvasOnly) SetCanvasOnly(false, persist: false);
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Button? apply = null;
+        bool preparing = false;
         void Finish(bool accept)
         {
-            if (completion.Task.IsCompleted || accept && (canvas.IsDragging || cancelOnly || apply?.IsEnabled != true)) return;
+            if (completion.Task.IsCompleted || accept && (preparing || canvas.IsDragging || cancelOnly || apply?.IsEnabled != true)) return;
             finishPropertiesSubEditor?.Invoke(false);
             if (canvas.IsDragging) canvas.CancelInteraction();
+            if (accept && prepareAccept != null)
+            {
+                _ = PrepareAndFinish();
+                return;
+            }
             if (!accept) dismiss?.Invoke();
             completion.TrySetResult(accept);
+        }
+
+        async Task PrepareAndFinish()
+        {
+            preparing = true;
+            var hitTest = content.IsHitTestVisible;
+            content.IsHitTestVisible = false;
+            canvas.Focus();
+            try { completion.TrySetResult(await prepareAccept!()); }
+            catch (Exception error) { completion.TrySetException(error); }
+            finally
+            {
+                content.IsHitTestVisible = hitTest;
+                preparing = false;
+            }
         }
         finishFilterWorkspace = Finish;
         editingFilterProperties = true;
@@ -303,6 +324,6 @@ public sealed partial class MainWindow
         return accepted ? settings with { RgbSplit = split } : null;
     }
 
-    private Task<bool> ShowCameraRawProperties(Control content, Control compare, Control scopes) =>
-        ShowPropertiesEditor("Camera Raw", content, compare, keepLayerList: false, fixedHeader: scopes);
+    private Task<bool> ShowCameraRawProperties(Control content, Control compare, Control scopes, Func<Task<bool>> prepare) =>
+        ShowPropertiesEditor("Camera Raw", content, compare, keepLayerList: false, fixedHeader: scopes, prepareAccept: prepare);
 }

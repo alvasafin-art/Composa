@@ -256,27 +256,36 @@ public static unsafe partial class ImageFilters
             // Split only the destination. Every draw sees the complete source, so Skia
             // obtains its own kernel halo and clamps only at the real image edges.
             // Keep large radii on a single surface to preserve the downsample grid.
-            int bands = Math.Min(Math.Min(Environment.ProcessorCount, 12), source.Height / 224);
-            if (bands < 2 || sigma > 32 || (long)source.Width * source.Height < 1_000_000)
+            int bands = Math.Min(Math.Min(Environment.ProcessorCount, 12), source.Height / 128);
+            if (bands < 2 || sigma > 32 || (long)source.Width * source.Height < 192 * 1024)
             {
                 using var canvas = new SKCanvas(result);
                 using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
-                canvas.DrawBitmap(source, pad, pad, paint);
+                canvas.DrawImage(Pixels.ImageOf(source), pad, pad, paint);
                 return result;
             }
-            using var image = SKImage.FromBitmap(source);
             var info = result.Info;
+            var sourceInfo = source.Info;
             var address = result.GetPixels();
-            int stride = result.RowBytes;
+            var input = source.GetPixels();
+            int stride = result.RowBytes, inputStride = source.RowBytes;
+            int halo = (int)Math.Ceiling(3 * sigma) + 4;
             FilterExecution.For(0, bands, i =>
             {
                 int start = info.Height * i / bands;
                 int end = info.Height * (i + 1) / bands;
                 using var surface = SKSurface.Create(info.WithSize(info.Width, end - start),
                     (nint)((byte*)address + (long)start * stride), stride);
+                // Include the full kernel support on both sides of the slice. Align the
+                // input origin so Skia's reduced grids retain their phase at band boundaries.
+                int first = Math.Max(0, (start - pad - halo) & ~31);
+                int last = Math.Min(sourceInfo.Height, (end - pad + halo + 31) & ~31);
+                using var image = SKImage.FromPixels(sourceInfo.WithSize(sourceInfo.Width, last - first),
+                    (nint)((byte*)input + (long)first * inputStride), inputStride);
                 using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
-                surface.Canvas.DrawImage(image, pad, pad - start, paint);
+                surface.Canvas.DrawImage(image, pad, pad + first - start, paint);
             });
+            GC.KeepAlive(source);
             Pixels.Invalidate(result);
             return result;
         }
