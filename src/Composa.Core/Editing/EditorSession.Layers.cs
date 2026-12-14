@@ -315,6 +315,18 @@ public sealed partial class EditorSession
         LayersChanged?.Invoke();
     }
 
+    public void SetSelectedLayerColor(LayerColorLabel color)
+    {
+        if (!Enum.IsDefined(color)) throw new ArgumentOutOfRangeException(nameof(color));
+        var changed = SelectedRoots().Where(layer => layer.ColorLabel != color).ToArray();
+        if (changed.Length == 0) return;
+        Apply("Layer Color", () =>
+        {
+            foreach (var layer in changed) layer.ColorLabel = color;
+        });
+        LayersChanged?.Invoke();
+    }
+
     public void Rename(Layer layer, string name)
     {
         name = name.Trim();

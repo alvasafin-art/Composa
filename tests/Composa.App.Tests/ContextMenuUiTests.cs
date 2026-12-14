@@ -197,6 +197,52 @@ public sealed class ContextMenuUiTests
     }
 
     [AvaloniaFact]
+    public void Layer_color_submenu_opens_left_and_can_assign_change_and_clear_a_label()
+    {
+        WithEditor("ru", (window, session, photo, _) =>
+        {
+            var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
+            Border Row() => panel.GetVisualDescendants().OfType<Border>().Single(row => row.Tag is Layer layer && layer.Id == photo.Id);
+            bool IsMarked() => Row().GetVisualDescendants().OfType<Border>().Any(item => item.Name == "LayerColorMarker");
+            MenuItem Open()
+            {
+                RightClick(window, Center(window, Row()));
+                var submenu = Command(Presenter(window), "Цвет слоя");
+                var point = Center(window, submenu);
+                window.MouseMove(point);
+                Assert.True(SpinWait.SpinUntil(() => { Pump(); return submenu.IsSubMenuOpen; }, 2000),
+                    $"Expected the submenu at {point}. Hit {window.InputHitTest(point)?.GetType().Name}; pointer over {submenu.IsPointerOver}.");
+                Pump();
+                return submenu;
+            }
+
+            Assert.False(IsMarked());
+            var menu = Open();
+            var options = menu.Items.OfType<MenuItem>().ToArray();
+            Assert.Equal(11, options.Length);
+            Assert.Equal("LayerColorNone", options[0].Name);
+            var turquoise = Assert.Single(options, item => item.Name == "LayerColorTurquoise");
+            Assert.True(Center(window, turquoise).X < Center(window, menu).X);
+            Click(window, Center(window, turquoise));
+            Assert.Equal(LayerColorLabel.Turquoise, session.ActiveLayer!.ColorLabel);
+            Assert.True(IsMarked());
+
+            menu = Open();
+            Assert.True(Screenshots.Save(window, "pr92-layer-colors-ru"));
+            Click(window, Center(window, menu.Items.OfType<MenuItem>().Single(item => item.Name == "LayerColorBlue")));
+            Assert.Equal(LayerColorLabel.Blue, session.ActiveLayer!.ColorLabel);
+            menu = Open();
+            Click(window, Center(window, menu.Items.OfType<MenuItem>().Single(item => item.Name == "LayerColorNone")));
+            Assert.Equal(LayerColorLabel.None, session.ActiveLayer!.ColorLabel);
+            Assert.False(IsMarked());
+            session.Undo();
+            Pump();
+            Assert.Equal(LayerColorLabel.Blue, session.ActiveLayer!.ColorLabel);
+            Assert.True(IsMarked());
+        });
+    }
+
+    [AvaloniaFact]
     public void Text_menu_pastes_composa_formatting_and_escape_dismisses_without_ending_the_edit()
     {
         WithEditor("en", (window, session, photo, caption) =>

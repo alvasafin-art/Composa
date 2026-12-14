@@ -11,7 +11,7 @@ namespace Composa.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, LayoutGap, LayoutReorder, Filter, Artboard }
+    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, LayoutGap, LayoutReorder, Filter, Artboard, ArtboardCopy }
     private bool brushPreparationRequested;
     public Func<bool>? AiToolsAvailable { get; set; }
     public event Action<Composa.AI.AiTaskKind>? AiSelectionCompleted;
@@ -160,6 +160,7 @@ public sealed partial class CanvasView
     public void CancelInteraction()
     {
         artboardDrawing = false;
+        ClearArtboardCopy();
         ShowLibraryCopyCue(false);
         CloseLayoutGapEditor();
         dragUpdateQueued = false;
@@ -204,6 +205,7 @@ public sealed partial class CanvasView
         {
             if (spaceDown || drag == Drag.Pan) type = StandardCursorType.Hand;
             else if (artboardDrawing || drag == Drag.Artboard) type = StandardCursorType.Cross;
+            else if (drag == Drag.ArtboardCopy) type = StandardCursorType.SizeAll;
             else if (FilterWorkspaceActive && filterPicker)
             { useEyedropperCursor = true; type = StandardCursorType.Cross; }
             else if (sceneModelDraft != null || geometryHarmonize != null || cameraPose != null || depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
@@ -327,6 +329,12 @@ public sealed partial class CanvasView
         }
         if (session.ActiveArtboard != null && PickArtboard(point.Position, session.Tool == Tool.Move, out var title) is { } board)
         {
+            if (title && alt)
+            {
+                BeginArtboardCopy(board, e.Pointer);
+                e.Handled = true;
+                return;
+            }
             session.SelectArtboard(board.Id);
             if (title)
             {
@@ -568,7 +576,13 @@ public sealed partial class CanvasView
         brushCursorPointer = e.Pointer.Type;
         if (session == null) return;
         currentDocument = ToDocument(position);
-        if (drag == Drag.Artboard) { InvalidateCanvas(); e.Handled = true; return; }
+        if (drag is Drag.Artboard or Drag.ArtboardCopy)
+        {
+            if (drag == Drag.ArtboardCopy) UpdateArtboardCopy();
+            InvalidateCanvas();
+            e.Handled = true;
+            return;
+        }
         if (FilterWorkspaceActive && drag != Drag.Pan)
         {
             FilterPointerAlt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
@@ -791,6 +805,7 @@ public sealed partial class CanvasView
         switch (finished)
         {
             case Drag.Artboard: FinishArtboardDraw(ToDocument(releasePosition)); break;
+            case Drag.ArtboardCopy: FinishArtboardCopy(ToDocument(releasePosition), moved); break;
             case Drag.LayoutGap or Drag.LayoutReorder:
                 EndLayoutGesture(keep: !copyToLibrary);
                 if (copyToLibrary) LibraryCopyRequested?.Invoke(session);
@@ -1692,7 +1707,7 @@ public sealed partial class CanvasView
         }
         // Mid-drag only Escape (cancel) and Space (pan) mean anything; everything else waits for the drag to end.
         if (IsDragging && e.Key is not (Key.Escape or Key.Space)) return true;
-        if (e.Key == Key.Escape && drag == Drag.Transform) { CancelInteraction(); return true; }
+        if (e.Key == Key.Escape && drag is Drag.Transform or Drag.ArtboardCopy) { CancelInteraction(); return true; }
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return false;
         switch (e.Key)
         {

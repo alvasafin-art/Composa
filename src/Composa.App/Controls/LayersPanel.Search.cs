@@ -11,7 +11,7 @@ public sealed partial class LayersPanel
     private readonly TextBox search = new() { PlaceholderText = Locale.T("Find layers / #tag"), MaxLength = 256, MinWidth = 0 };
     private readonly ComboBox searchKind = new() { ItemsSource = new[] { "All kinds", "Pixels", "Text", "Shapes", "Adjustments", "Smart Objects", "Groups" }.Select(Locale.T).ToArray(), SelectedIndex = 0, MinWidth = 0, Height = HeaderFieldHeight, FontSize = 12, Padding = new Thickness(8, 0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly TextBlock searchStatus = new() { Foreground = Palette.Secondary, FontSize = 11, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-    private HashSet<Guid>? filterRows;
+    private HashSet<(Guid? Board, Guid Layer)>? filterRows;
     private bool IsFiltering => !string.IsNullOrWhiteSpace(search.Text) || searchKind.SelectedIndex > 0;
 
     private void AddSearchHeader(Grid header)
@@ -76,16 +76,20 @@ public sealed partial class LayersPanel
             : layer.Name.Contains(word, StringComparison.OrdinalIgnoreCase) || layer.Tags.Any(tag => tag.Contains(word, StringComparison.OrdinalIgnoreCase)));
         filterRows = [];
         var count = 0;
-        bool IncludeMatches(Layer layer)
+        bool IncludeMatches(Layer layer, Guid? board)
         {
             var included = Match(layer);
             if (included) count++;
-            foreach (var child in layer.Children) included |= IncludeMatches(child);
-            if (included) filterRows.Add(layer.Id);
+            foreach (var child in layer.Children) included |= IncludeMatches(child, board);
+            if (included) filterRows.Add((board, layer.Id));
             return included;
         }
-        foreach (var root in session.Document.Layers) IncludeMatches(root);
-        var outside = session.Document.SelectedLayerIds.Count(id => !filterRows.Contains(id));
+        if (session.ActiveArtboard == null)
+            foreach (var root in session.Document.Layers) IncludeMatches(root, null);
+        else
+            foreach (var board in session.Artboards)
+                foreach (var root in board.Contents.Layers) IncludeMatches(root, board.Id);
+        var outside = session.Document.SelectedLayerIds.Count(id => !filterRows.Contains((session.ActiveArtboard?.Id, id)));
         searchStatus.Text = Locale.Message($"{count} match{(count == 1 ? "" : "es")}" + (outside > 0 ? $" · {outside} selected outside filter" : "") + " · Clear to reorder");
         ClearDropHighlight();
         pressed = null; dragging = false; dropTarget = null; dropLine.IsVisible = false;

@@ -28,6 +28,7 @@ public static partial class Icons
     public static readonly Icon PolygonLasso = Packed("polygon-lasso");
     public static readonly Icon Wand = Packed("wand");
     public static readonly Icon Crop = Packed("crop");
+    public static readonly Icon Artboard = new("M4 8h16 M4 16h16 M8 4v16 M16 4v16");
     public static readonly Icon RemoveObject = Packed("remove-object");
     public static readonly Icon Bucket = Packed("bucket");
     public static readonly Icon Brush = Packed("brush");
