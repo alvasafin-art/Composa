@@ -105,6 +105,31 @@ public class HistoryPanelTests
     }
 
     [AvaloniaFact]
+    public void Opacity_commit_and_undo_keep_history_controls_and_move_the_selection_and_saved_marker()
+    {
+        var old = Rows()[^1];
+        var selected = old.Background;
+        session.ChangeSelectedOpacity(.55);
+        session.MarkSaved("history-opacity.cmps");
+        Pump();
+        var latest = Rows()[^1];
+        Assert.Same(old, Rows()[^2]);
+        Assert.Same(selected, latest.Background);
+        Assert.NotSame(selected, old.Background);
+        Assert.Equal("Opacity", ((History.Step)latest.Tag!).Name);
+        session.Undo();
+        Pump();
+        Assert.Same(latest, Rows()[^1]);
+        Assert.Same(selected, old.Background);
+        Assert.Equal(Avalonia.Media.FontStyle.Italic, latest.GetVisualDescendants().OfType<TextBlock>().Single().FontStyle);
+        session.MarkSaved("history-opacity.cmps");
+        Pump();
+        Assert.Empty(latest.GetVisualDescendants().OfType<Border>().Where(b => ToolTip.GetTip(b) is "This is the state in the file"));
+        Assert.Single(old.GetVisualDescendants().OfType<Border>(), b => ToolTip.GetTip(b) is "This is the state in the file");
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void A_scrub_follows_the_pointer_and_stops_at_the_ends()
     {
         var restores = 0;

@@ -5,6 +5,8 @@ using SkiaSharp;
 
 namespace Composa.Editing;
 
+public enum LayerChangeKind { General, Selection, Stroke, Opacity }
+
 public sealed partial class EditorSession
 {
     public LayerLocks EffectiveLocks(Layer layer) => EffectiveLocks(document, layer);
@@ -27,8 +29,10 @@ public sealed partial class EditorSession
     }
 
     public bool UpdatingLayerSelection { get; private set; }
-    /// <summary>The current LayersChanged notification changes selection without expanding any layer groups.</summary>
-    public bool IsLayerSelectionOnly { get; private set; }
+    /// <summary>Describes the current LayersChanged notification. Selection-only changes leave group expansion alone.</summary>
+    public LayerChangeKind LayerChange { get; private set; }
+    public bool IsLayerSelectionOnly => LayerChange == LayerChangeKind.Selection;
+    public Layer? FinishedStrokeLayer { get; private set; }
 
     public void SelectLayer(Guid id, bool extend = false, bool range = false, IReadOnlyList<Guid>? rangeOrder = null)
     {
@@ -105,16 +109,22 @@ public sealed partial class EditorSession
     }
 
     private void NotifyLayerSelection(bool selectionOnly, bool reveal)
+        => NotifyLayerChange(selectionOnly ? LayerChangeKind.Selection : LayerChangeKind.General, reveal: reveal);
+
+    private void NotifyLayerChange(LayerChangeKind change, Layer? strokeLayer = null, bool reveal = false)
     {
-        var previousSelectionOnly = IsLayerSelectionOnly;
+        var previousChange = LayerChange;
+        var previousStroke = FinishedStrokeLayer;
         var previousUpdatingSelection = UpdatingLayerSelection;
-        IsLayerSelectionOnly = selectionOnly;
+        LayerChange = change;
+        FinishedStrokeLayer = strokeLayer;
         UpdatingLayerSelection = reveal;
         try { LayersChanged?.Invoke(); }
         finally
         {
             UpdatingLayerSelection = previousUpdatingSelection;
-            IsLayerSelectionOnly = previousSelectionOnly;
+            FinishedStrokeLayer = previousStroke;
+            LayerChange = previousChange;
         }
     }
 
@@ -328,13 +338,17 @@ public sealed partial class EditorSession
 
     public void ChangeSelectedOpacity(double opacity)
     {
+        opacity = Math.Clamp(opacity, 0, 1);
         var targets = SelectedRoots();
         if (targets.Any(IsLocked) || targets.All(layer => layer.Opacity == opacity)) return;
-        Apply("Opacity", () =>
-        {
-            foreach (var layer in targets) SetOpacity(layer, opacity);
-        });
-        LayersChanged?.Invoke();
+        Apply("Opacity", () => SetOpacity(targets, opacity));
+        NotifyLayerChange(LayerChangeKind.Opacity);
+    }
+
+    public void CommitOpacityDrag()
+    {
+        Commit();
+        NotifyLayerChange(LayerChangeKind.Opacity);
     }
 
     public void SetSelectedBlend(BlendMode blend)
@@ -355,6 +369,20 @@ public sealed partial class EditorSession
         if (IsLocked(layer)) return;
         layer.Opacity = Math.Clamp(opacity, 0, 1);
         Invalidate(AffectedArea(layer));
+    }
+
+    public void SetOpacity(IReadOnlyList<Layer> layers, double opacity)
+    {
+        opacity = Math.Clamp(opacity, 0, 1);
+        SKRectI? damage = null;
+        foreach (var layer in layers)
+            if (layer.Opacity != opacity && !IsLocked(layer))
+            {
+                layer.Opacity = opacity;
+                var area = AffectedArea(layer);
+                damage = damage is { } previous ? Geometry.Union(previous, area) : area;
+            }
+        if (damage is { } bounds) Invalidate(bounds);
     }
 
     public void SetBlend(Layer layer, BlendMode blend)

@@ -82,26 +82,17 @@ internal sealed class LayerOpacityField : Grid
     internal double Value
     {
         get => slider.Value;
-        set
-        {
-            updating = true;
-            try
-            {
-                mixed.IsVisible = false;
-                slider.Value = value;
-                number.SetCurrentValue(NumericUpDown.ValueProperty, (decimal)Math.Round(slider.Value));
-            }
-            finally { updating = false; }
-        }
+        set => ShowValue(value, false);
     }
 
-    internal void ShowMixed()
+    internal void ShowValue(double value, bool isMixed)
     {
         updating = true;
         try
         {
-            mixed.IsVisible = !number.IsKeyboardFocusWithin;
-            number.SetCurrentValue(NumericUpDown.ValueProperty, null);
+            mixed.IsVisible = isMixed && !number.IsKeyboardFocusWithin;
+            slider.Value = value;
+            number.SetCurrentValue(NumericUpDown.ValueProperty, isMixed ? null : (decimal)Math.Round(slider.Value));
         }
         finally { updating = false; }
     }

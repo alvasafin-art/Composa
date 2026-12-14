@@ -548,7 +548,7 @@ public sealed partial class EditorSession
         Commit();
         // Replace any interactive sampling with canonical committed pixels.
         if (background) Invalidate(StrokeDamageArea(current, layer, current.Touched));
-        LayersChanged?.Invoke();
+        NotifyLayerChange(LayerChangeKind.Stroke, layer);
         PrepareFirstBrushDab();
     }
 

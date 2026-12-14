@@ -29,6 +29,7 @@ public sealed partial class MainWindow
     private OptionsTarget optionsTarget = new(null);
     private OptionsTarget transformTarget = new(null);
     private Action? refreshToolOptions;
+    private Action? refreshPropertyOptions;
     private OptionsPresentation optionsPresentation;
     private LayoutInspector optionsLayoutInspector => optionsPresentation.Layout;
 
@@ -93,7 +94,7 @@ public sealed partial class MainWindow
         static bool HasGeometry(OptionsPresentation state) => state.HasPixels || state.IndependentMask;
     }
 
-    private bool UpdateLayerOptions()
+    private bool UpdateLayerOptions(bool refreshToolbar = true)
     {
         if (editingFilterProperties || session is not { } editor) return false;
         ClearStaleLayoutProposal();
@@ -126,7 +127,8 @@ public sealed partial class MainWindow
         else
         {
             optionsTarget.LayerId = id;
-            refreshOptions?.Invoke();
+            if (refreshToolbar) refreshOptions?.Invoke();
+            else refreshPropertyOptions?.Invoke();
         }
         return rebuildProperties;
     }
@@ -151,7 +153,7 @@ public sealed partial class MainWindow
         syncHarmonize = null;
         syncModel = null;
         syncCameraProperties = null;
-        refreshOptions = refreshToolOptions;
+        refreshOptions = null;
         var propertiesPanel = dock.Section("Properties");
         var inspectorHeight = optionsLayoutInspector switch
         {
@@ -177,6 +179,8 @@ public sealed partial class MainWindow
         dock.SetExtraHeight(propertiesPanel, Math.Max(0, inspectorHeight - propertiesPanel.State.Height));
         if (session == null || !propertiesPanel.State.Visible) propertiesView.Content = null;
         BuildObjectProperties();
+        refreshPropertyOptions = refreshOptions;
+        refreshOptions = refreshToolOptions + refreshPropertyOptions;
     }
 
     private void InstallToolOptions(Control? control)

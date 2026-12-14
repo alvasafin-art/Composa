@@ -455,7 +455,7 @@ public sealed partial class EditorSession
         ViewportInvalidated?.Invoke(area, visibility);
     }
 
-    public void NotifyLayersChanged() => LayersChanged?.Invoke();
+    public void NotifyLayersChanged() => NotifyLayerChange(LayerChangeKind.General);
 
     /// <summary>Releases the closed tab's document, history and caches. Captured snapshots keep their own bitmaps.</summary>
     public void ReleaseClosedResources(IEnumerable<EditorSession> remaining)

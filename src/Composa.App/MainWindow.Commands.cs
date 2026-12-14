@@ -667,16 +667,19 @@ public sealed partial class MainWindow
             part = System.Diagnostics.Stopwatch.GetTimestamp();
         }
 #endif
-        RefreshLibraryActions();
-        if (session?.IsLayerSelectionOnly != true) RefreshCanvasLayoutView();
+        var change = session?.LayerChange ?? LayerChangeKind.General;
+        var contentOnly = change is LayerChangeKind.Stroke or LayerChangeKind.Opacity;
+        if (!contentOnly) RefreshLibraryActions();
+        if (change == LayerChangeKind.General) RefreshCanvasLayoutView();
 #if CANVAS_PERFORMANCE
         Stage("library and layout");
 #endif
-        RefreshAiUi();
+        if (!contentOnly || change == LayerChangeKind.Stroke &&
+            (DockEditorVisible || ShowSelectionPanel || session?.AiVariantGroup != null)) RefreshAiUi();
 #if CANVAS_PERFORMANCE
         Stage("AI state");
 #endif
-        UpdateColors();
+        if (!contentOnly) UpdateColors();
 #if CANVAS_PERFORMANCE
         Stage("color swatches");
 #endif
@@ -685,7 +688,8 @@ public sealed partial class MainWindow
 #endif
         // The rows and inspector both update during this notification. Avalonia can
         // arrange their final state in one pass before drawing the next frame.
-        var rebuilt = UpdateLayerOptions();
+        var refreshToolbar = change != LayerChangeKind.Stroke || session?.Tool is not (Tool.Brush or Tool.Eraser);
+        var rebuilt = UpdateLayerOptions(refreshToolbar);
 #if CANVAS_PERFORMANCE
         Composa.Rendering.CanvasPerformanceTrace.StageCompleted(rebuilt ? "Options rebuild" : "Options refresh", optionsStarted);
         Stage("options");

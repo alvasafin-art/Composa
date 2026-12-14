@@ -32,7 +32,7 @@ public sealed partial class LayersPanel : UserControl
     private readonly Dictionary<Guid, Border> rowFor = [];
     private bool updating;
     private readonly Button addMask;
-    private (Layer Layer, double Opacity)[]? opacityStart;
+    private (Layer[] Layers, double[] Values)? opacityStart;
     private long? eyeSwipeStep;
     private Guid? renaming;
     private Action<bool>? finishRename;
@@ -138,10 +138,10 @@ public sealed partial class LayersPanel : UserControl
             {
                 var targets = session.SelectedRoots();
                 if (targets.Any(session.IsLocked) || targets.All(l => l.Opacity == value / 100)) return;
-                opacityStart = targets.Select(l => (l, l.Opacity)).ToArray();
+                opacityStart = (targets.ToArray(), targets.Select(l => l.Opacity).ToArray());
                 session.BeginCanvasPropertyEdit("Opacity");
             }
-            foreach (var (target, _) in opacityStart) session.SetOpacity(target, value / 100);
+            session.SetOpacity(opacityStart.Value.Layers, value / 100);
         };
         opacity.EditEnded += EndOpacityDrag;
 
@@ -281,8 +281,8 @@ public sealed partial class LayersPanel : UserControl
     {
         if (opacityStart is not { } before || session == null) return;
         opacityStart = null;
-        if (before.All(p => p.Layer.Opacity == p.Opacity)) session.Cancel();
-        else { session.Commit(); session.NotifyLayersChanged(); }
+        if (before.Layers.Select(layer => layer.Opacity).SequenceEqual(before.Values)) session.Cancel();
+        else session.CommitOpacityDrag();
     }
 
     private void ModelChanged()
@@ -294,6 +294,13 @@ public sealed partial class LayersPanel : UserControl
         var reveal = active != observedActiveLayer || session?.UpdatingLayerSelection == true;
         if (active != observedActiveLayer) openRowContext?.Hide();
         observedActiveLayer = active;
+        if (!reveal && RefreshContentChange())
+        {
+#if CANVAS_PERFORMANCE
+            Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Layers panel content change", started);
+#endif
+            return;
+        }
         var selectionOnly = session is { IsLayerSelectionOnly: true } current &&
             ReferenceEquals(current.Document, rowsDocument) && current.Revision == rowsRevision;
         for (var node = selectionOnly ? null : recentOrder.First; node != null;)
@@ -313,6 +320,29 @@ public sealed partial class LayersPanel : UserControl
 #if CANVAS_PERFORMANCE
         Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Layers panel model change", started);
 #endif
+    }
+
+    private bool RefreshContentChange()
+    {
+        // Incremental updates can only be applied to the document and list we've seen.
+        // Restore/undo and missed generic notifications take the full reconciliation path.
+        if (rebuilding || session is not { } current || !ReferenceEquals(current.Document, rowsDocument) ||
+            rowsRevision is not { } revision || current.Revision < revision || current.Revision > revision + 1) return false;
+        switch (current.LayerChange)
+        {
+            case LayerChangeKind.Stroke when current.FinishedStrokeLayer is { } layer:
+                entriesById.TryGetValue((current.ActiveArtboard?.Id, layer.Id), out var entry);
+                if (entry != null && !ReferenceEquals(entry.Layer, layer)) return false;
+                rowsRevision = current.Revision;
+                if (entry?.Host is { } host) RefreshHost(entry, host);
+                return true;
+            case LayerChangeKind.Opacity:
+                rowsRevision = current.Revision;
+                RefreshOpacity(HeaderLayers());
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void RevealActiveLayer()
@@ -365,8 +395,7 @@ public sealed partial class LayersPanel : UserControl
     {
         updating = true;
         var active = session?.ActiveLayer;
-        List<Layer> targets = active == null ? [] : session!.Document.SelectedLayerIds.Count == 1
-            ? [active] : session.SelectedRoots();
+        var targets = HeaderLayers();
         var first = targets.FirstOrDefault();
         blend.IsEnabled = opacity.IsEnabled = first != null && !targets.Any(session!.IsLocked);
         addMask.IsEnabled = active != null && session!.CanAddMask(active);
@@ -376,13 +405,19 @@ public sealed partial class LayersPanel : UserControl
         blend.SelectedIndex = targets.Any(t => t.Blend != first!.Blend) ? -1 : blendAt.IndexOf(first?.Blend ?? BlendMode.Normal);
         if (blend.Items[blendAt.IndexOf(BlendMode.PassThrough)] is ComboBoxItem passThrough)
             passThrough.IsEnabled = targets.All(t => t.IsGroup);
-        if (opacityStart == null)
-        {
-            opacity.Value = (first?.Opacity ?? 1) * 100;
-            if (targets.Any(t => t.Opacity != first!.Opacity)) opacity.ShowMixed();
-        }
+        RefreshOpacity(targets);
         RefreshSolo();
         updating = false;
+    }
+
+    private List<Layer> HeaderLayers() => session?.ActiveLayer is not { } active ? [] :
+        session.Document.SelectedLayerIds.Count == 1 ? [active] : session.SelectedRoots();
+
+    private void RefreshOpacity(List<Layer> targets)
+    {
+        if (opacityStart != null) return;
+        var value = targets.FirstOrDefault()?.Opacity ?? 1;
+        opacity.ShowValue(value * 100, targets.Any(layer => layer.Opacity != value));
     }
 
     private static Control EyeIcon(bool visible) =>
@@ -790,8 +825,8 @@ public sealed partial class LayersPanel : UserControl
                 {
                     Store(image);
                     if (displayProfile.Equals(profile))
-                        foreach (var entry in entries.OfType<Entry>())
-                            if (entry.Host is { } host && (entry.Layer.Pixels == source || entry.Layer.Mask == source ||
+                        foreach (var item in realized)
+                            if (item is Entry { Host: { } host } entry && (entry.Layer.Pixels == source || entry.Layer.Mask == source ||
                                 entry.Layer.SmartFilterMask == source || entry.Layer.HasWarp)) RefreshHost(entry, host);
                 }
                 else image.Dispose();

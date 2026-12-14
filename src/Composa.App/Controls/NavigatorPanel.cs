@@ -26,6 +26,8 @@ public sealed class NavigatorPanel : UserControl
     private Task? refresh;
     private SKBitmap? sample;
     private RgbProfile displayProfile = RgbProfile.Srgb;
+    private (Rect Image, Rect Frame)? shownView;
+    private (RgbChannels Visible, string? Alpha, bool Overlay)? channelView;
     internal int ThumbnailBuilds { get; private set; }
 
     public NavigatorPanel(CanvasView canvas)
@@ -54,19 +56,43 @@ public sealed class NavigatorPanel : UserControl
         set
         {
             if (session == value) return;
-            Unsubscribe(); session = value; if (attached) Subscribe(); preview.Clear(); dirty = true; ViewChanged(); QueueRefresh();
+            Unsubscribe(); session = value; if (attached) Subscribe();
+            channelView = ChannelView(); shownView = null; preview.Clear(); dirty = true; ViewChanged(); QueueRefresh();
         }
     }
     public RgbProfile DisplayProfile { get => displayProfile; set { if (displayProfile.Equals(value)) return; displayProfile = value; dirty = true; QueueRefresh(); } }
     private void Subscribe()
-    { if (session != null) { session.CanvasChanged += CanvasChanged; session.LayersChanged += LayersChanged; session.ChannelsChanged += LayersChanged; } }
+    { if (session != null) { session.CanvasChanged += CanvasChanged; session.LayersChanged += LayersChanged; session.ChannelsChanged += ChannelsChanged; } }
     private void Unsubscribe()
-    { if (session != null) { session.CanvasChanged -= CanvasChanged; session.LayersChanged -= LayersChanged; session.ChannelsChanged -= LayersChanged; } }
+    { if (session != null) { session.CanvasChanged -= CanvasChanged; session.LayersChanged -= LayersChanged; session.ChannelsChanged -= ChannelsChanged; } }
     private void CanvasChanged(SKRectI? area) { dirty = true; QueueRefresh(); }
-    private void LayersChanged() { dirty = true; QueueRefresh(); }
+    private (RgbChannels, string?, bool)? ChannelView() => session is { } current
+        ? (current.VisibleRgbChannels, current.EditingAlphaChannel, current.AlphaChannelOverlay) : null;
+
+    private void ChannelsChanged()
+    {
+        channelView = ChannelView();
+        CanvasChanged(null);
+    }
+
+    private void LayersChanged()
+    {
+        // A view-only layer selection does not affect the image, unless it exits alpha inspection.
+        // Contiguous pixel/opacity edits already notify through CanvasChanged.
+        if (session?.LayerChange is LayerChangeKind.Stroke or LayerChangeKind.Opacity ||
+            session?.LayerChange == LayerChangeKind.Selection && channelView == ChannelView()) return;
+        ChannelsChanged();
+    }
     private void QueueRefresh() { if (attached && IsEffectivelyVisible && dirty && !timer.IsEnabled) timer.Start(); }
     private void ViewChanged()
-    { zoom.Value = canvas.Zoom * 100; zoom.IsEnabled = session != null; preview.InvalidateVisual(); QueueRefresh(); }
+    {
+        zoom.Value = canvas.Zoom * 100;
+        zoom.IsEnabled = session != null;
+        var view = (preview.ImageBounds, preview.ViewFrame);
+        if (shownView == view) return;
+        shownView = view;
+        preview.InvalidateVisual();
+    }
 
     internal async Task RefreshThumbnail()
     {
