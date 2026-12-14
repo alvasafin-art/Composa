@@ -1,6 +1,8 @@
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Composa.Filters;
 
@@ -59,8 +61,7 @@ public static unsafe partial class CameraRawPixels
                 int incoming = ClampedIndex(y + radius + 1, height) * width + left;
                 int outgoing = ClampedIndex(y - radius, height) * width + left;
                 BlurLumaColumnRow(horizontal.AsSpan(incoming, count), horizontal.AsSpan(outgoing, count), sums, blurred, window);
-                for (int x = 0; x < count; x++, row += bytes)
-                    WriteClarity(row, floating, blurred[x], strength);
+                WriteClarityRow(row, floating, blurred, strength);
             }
         }, cancellation);
     }
@@ -76,14 +77,64 @@ public static unsafe partial class CameraRawPixels
             BoxBlur(luma, result, width, height, radius, cancellation);
             return result;
         });
-        int bytes = floating ? 16 : 4;
         ForRows(height, y =>
+            WriteClarityRow(pixels + (long)y * stride, floating, blurred.AsSpan(y * width, width), strength), cancellation);
+    }
+
+    private static void WriteClarityRow(byte* pixel, bool floating, ReadOnlySpan<float> blurred, double strength)
+    {
+        int x = 0, size = floating ? 16 : 4;
+        if (!floating && Avx2.IsSupported)
         {
-            var row = pixels + (long)y * stride;
-            int offset = y * width;
-            for (int x = 0; x < width; x++, row += bytes)
-                WriteClarity(row, floating, blurred[offset + x], strength);
-        }, cancellation);
+            var amount = Vector256.Create(strength);
+            fixed (double* unit = ByteUnit)
+                for (; x <= blurred.Length - 4; x += 4, pixel += 16)
+                {
+                    if ((pixel[3] & pixel[7] & pixel[11] & pixel[15]) == 255 && OpaqueGroup(pixel, blurred[x..], amount, unit))
+                        continue;
+                    for (int lane = 0; lane < 4; lane++)
+                        WriteClarity(pixel + lane * 4, false, blurred[x + lane], strength);
+                }
+        }
+        for (; x < blurred.Length; x++, pixel += size)
+            WriteClarity(pixel, floating, blurred[x], strength);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool OpaqueGroup(byte* p, ReadOnlySpan<float> blurred, Vector256<double> amount, double* unit)
+    {
+        var packed = Sse2.LoadVector128((uint*)p);
+        var mask = Vector128.Create(255u);
+        var r = Avx2.GatherVector256(unit, Sse2.And(packed, mask).AsInt32(), 8);
+        var g = Avx2.GatherVector256(unit, Sse2.And(Sse2.ShiftRightLogical(packed, 8), mask).AsInt32(), 8);
+        var b = Avx2.GatherVector256(unit, Sse2.And(Sse2.ShiftRightLogical(packed, 16), mask).AsInt32(), 8);
+        var epsilon = Vector256.Create(1e-8);
+        var one = Vector256.Create(1.0);
+        var zero = Vector256<double>.Zero;
+        var tone = Avx.Add(Avx.Add(Avx.Multiply(r, Vector256.Create(.2126)), Avx.Multiply(g, Vector256.Create(.7152))),
+            Avx.Multiply(b, Vector256.Create(.0722)));
+        // Preserve the scalar neutral lift at zero and the same rounding at the byte boundary.
+        if (Avx.MoveMask(Avx.CompareLessThan(tone, epsilon)) != 0) return false;
+        var low = Avx.ConvertToVector256Double(Vector128.Create(blurred[0], blurred[1], blurred[2], blurred[3]));
+        var delta = Avx.Multiply(amount, Avx.Subtract(tone, low));
+        var target = Avx.Min(one, Avx.Max(zero, Avx.Add(tone, delta)));
+        var difference = Avx.AndNot(Vector256.Create(-0.0), Avx.Subtract(target, tone));
+        var changed = Avx.CompareGreaterThanOrEqual(difference, epsilon);
+        var ratio = Avx.Divide(target, tone);
+        var red = Encode(r, ratio, changed, one, zero).AsUInt32();
+        var green = Sse2.ShiftLeftLogical(Encode(g, ratio, changed, one, zero).AsUInt32(), 8);
+        var blue = Sse2.ShiftLeftLogical(Encode(b, ratio, changed, one, zero).AsUInt32(), 16);
+        Sse2.Store((uint*)p, Sse2.Or(Sse2.Or(red, green), Sse2.Or(blue, Vector128.Create(0xff000000u))));
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<int> Encode(Vector256<double> color, Vector256<double> ratio, Vector256<double> changed,
+        Vector256<double> one, Vector256<double> zero)
+    {
+        var scaled = Avx.Min(one, Avx.Max(zero, Avx.Multiply(color, ratio)));
+        var value = Avx.BlendVariable(color, scaled, changed);
+        return Avx.ConvertToVector128Int32WithTruncation(Avx.RoundToNearestInteger(Avx.Multiply(value, Vector256.Create(255.0))));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
