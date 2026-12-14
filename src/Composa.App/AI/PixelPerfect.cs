@@ -38,10 +38,7 @@ internal static partial class PixelPerfect
                 using var factors = Mat.Eye(3, 3, MatType.CV_64F).ToMat();
                 factors.Set(0, 0, (double)size.Width / area.Width);
                 factors.Set(1, 1, (double)size.Height / area.Height);
-                using var inverse = factors.Inv();
-                using var left = inverse * transform;
-                using var product = left * factors;
-                using var mapping = product.ToMat();
+                using var mapping = (factors.Inv() * transform * factors).ToMat();
                 using var aligned = new Mat();
                 Cv2.WarpPerspective(edit, aligned, mapping, edit.Size(), InterpolationFlags.Lanczos4, BorderTypes.Reflect101);
                 aligned.CopyTo(edit);
@@ -68,7 +65,7 @@ internal static partial class PixelPerfect
         }
     }
 
-    private static Mat View(SKBitmap image, SKRectI area) => Mat.FromPixelData(area.Height, area.Width,
+    private static Mat View(SKBitmap image, SKRectI area) => Mat.WrapPixelData(area.Height, area.Width,
         MatType.CV_8UC4, image.GetPixels() + area.Top * image.RowBytes + area.Left * 4, image.RowBytes);
 
     private static void ToLab(Mat input, Mat dest)
@@ -145,7 +142,17 @@ internal static partial class PixelPerfect
         Cv2.FindContours(mask, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
         foreach (var contour in contours) Cv2.FillPoly(mask, new[] { contour }, Scalar.All(1));
         Cv2.Subtract(Scalar.All(1), mask, mask);
-        return mask.DistanceTransform(DistanceTypes.L2, DistanceTransformMasks.Mask5);
+        var distance = new Mat();
+        try
+        {
+            Cv2.DistanceTransform(mask, distance, DistanceTypes.L2, DistanceTransformMasks.Mask5);
+            return distance;
+        }
+        catch
+        {
+            distance.Dispose();
+            throw;
+        }
     }
 
     private static void Composite(SKBitmap original, SKBitmap generated, SKRectI area, Mat distance, Mat seam, CancellationToken token)

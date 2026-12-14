@@ -1,5 +1,4 @@
 using OpenCvSharp;
-using OpenCvSharp.Features2D;
 
 namespace Composa.App.AI;
 
@@ -15,11 +14,11 @@ internal static partial class PixelPerfect
         using var a = new Mat();
         using var b = new Mat();
         Cv2.CvtColor(source, gray, ColorConversionCodes.RGBA2GRAY);
-        sift.DetectAndCompute(gray, null, out var targets, a);
+        sift.DetectAndCompute(gray, default, out var targets, a);
         if (targets.Length < 30) return null;
         token.ThrowIfCancellationRequested();
         Cv2.CvtColor(edit, gray, ColorConversionCodes.RGBA2GRAY);
-        sift.DetectAndCompute(gray, null, out var features, b);
+        sift.DetectAndCompute(gray, default, out var features, b);
         if (features.Length < 30) return null;
         using var matcher = new BFMatcher(NormTypes.L2);
         var train = new List<Point2f>();
@@ -39,9 +38,9 @@ internal static partial class PixelPerfect
         }
         token.ThrowIfCancellationRequested();
         if (train.Count + check.Count < 26 || Math.Min(train.Count, check.Count) < 10) return null;
-        using var from = InputArray.Create(train.ToArray());
-        using var to = InputArray.Create(dest.ToArray());
-        using var affine = Cv2.EstimateAffinePartial2D(from, to, null, ransacReprojThreshold: 2);
+        using var from = Mat.FromArray(train.ToArray());
+        using var to = Mat.FromArray(dest.ToArray());
+        using var affine = Cv2.EstimateAffinePartial2D(from, to, default, ransacReprojThreshold: 2);
         using var perspective = Cv2.FindHomography(from, to, HomographyMethods.Ransac, 2.5);
         double Error(Mat? matrix)
         {

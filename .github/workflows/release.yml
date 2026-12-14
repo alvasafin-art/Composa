@@ -65,6 +65,10 @@ jobs:
           DRAFT_TAG: ${{ inputs.draft_tag }}
         run: echo "MinVerVersionOverride=${DRAFT_TAG#v}" >> "$GITHUB_ENV"
 
+      - name: Test Pixel Perfect on native Linux ARM64
+        if: matrix.rid == 'linux-arm64'
+        run: dotnet test tests/Composa.App.Tests --configuration Release --filter FullyQualifiedName~PixelPerfectTests
+
       - name: Build every package
         run: scripts/package/all.sh ${{ matrix.rid }} dist
 
@@ -125,6 +129,16 @@ jobs:
           $archive = Get-Item "staging/*-$env:RID.zip"
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$work/tree"
           $exe = Get-ChildItem "$work/tree" -Recurse -Filter composa.exe -File | Select-Object -First 1
+          $openCvPath = Join-Path $exe.DirectoryName 'OpenCvSharpExtern.dll'
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($openCvPath))
+          try {
+            $reader.BaseStream.Position = 0x3c
+            $reader.BaseStream.Position = $reader.ReadInt32()
+            $machine = if ($env:RID -eq 'win-arm64') { 0xaa64 } else { 0x8664 }
+            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
+              throw "Wrong OpenCV runtime in the $env:RID archive."
+            }
+          } finally { $reader.Dispose() }
           $version = (Get-Item (Join-Path $exe.DirectoryName 'composa.dll')).VersionInfo.ProductVersion.Split('+')[0]
           $all = gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE) { throw 'Could not look up the baseline.' }

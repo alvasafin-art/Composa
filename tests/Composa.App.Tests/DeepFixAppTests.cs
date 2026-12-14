@@ -54,7 +54,7 @@ public class DeepFixAppTests
     }
 
     [AvaloniaFact]
-    public void PropertiesFollowRenameAndHistory()
+    public void LayersPanelFollowsRenameAndHistory()
     {
         var window = new MainWindow();
         window.Show();
@@ -67,7 +67,9 @@ public class DeepFixAppTests
             void Check(string name)
             {
                 Pump();
-                Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t =>
+                Assert.Contains(panel.GetVisualDescendants().OfType<TextBlock>(), t =>
+                    t.Text == name && Equals(ToolTip.GetTip(t), name));
+                Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(), t =>
                     !panel.IsVisualAncestorOf(t) && t.Text == name && Equals(ToolTip.GetTip(t), name));
             }
             Check(original);
