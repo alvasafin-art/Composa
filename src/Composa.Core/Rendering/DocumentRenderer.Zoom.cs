@@ -20,11 +20,11 @@ public static partial class DocumentRenderer
         SKRectI area, RenderView view, RenderOptions? options, int bands, int bandHeight)
     {
         if (options is { BypassCompositionCache: true } or { Overrides: not null } or { EffectPatch: not null } or { WarpPreview: not null }
-            || options?.PreparedEffects?.Count > 0) return false;
+            || options?.PreparedEffects?.Count > 0 || target.ColorType != SKColorType.Rgba8888 ||
+            target.AlphaType != SKAlphaType.Premul) return false;
         var depth = document.WorkingDepth;
         var colorType = depth == ColorDepth.Eight ? SKColorType.Rgba8888 : SKColorType.RgbaF32;
-        var direct = depth == ColorDepth.Eight && target.ColorType == colorType && target.AlphaType == SKAlphaType.Premul &&
-            RgbProfile.SameSpace(target.ColorSpace, document.Profile.Space);
+        var direct = depth == ColorDepth.Eight && RgbProfile.SameSpace(target.ColorSpace, document.Profile.Space);
         var targetInfo = target.Info;
         var targetPixels = target.GetPixels();
         var targetStride = target.RowBytes;

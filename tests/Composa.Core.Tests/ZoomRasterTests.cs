@@ -8,9 +8,10 @@ namespace Composa.Core.Tests;
 public sealed class ZoomRasterTests
 {
     [Theory]
-    [InlineData(ColorDepth.Eight)]
-    [InlineData(ColorDepth.Sixteen)]
-    public void Changing_reduced_scales_keep_the_same_samples_and_write_only_the_frame(ColorDepth depth)
+    [InlineData(ColorDepth.Eight, ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen, ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen, ColorDepth.Sixteen)]
+    public void Changing_reduced_scales_keep_the_same_samples_and_write_only_the_frame(ColorDepth depth, ColorDepth outputDepth)
     {
         const int width = 1088, height = 840;
         var profile = depth == ColorDepth.Eight ? RgbProfile.Srgb : RgbProfile.DisplayP3;
@@ -24,7 +25,7 @@ public sealed class ZoomRasterTests
         document.Layers.Add(Layer.Raster("Tint", overlay, 105, -17));
         document.Layers[0].Opacity = .82;
         document.Layers[1].Opacity = .73;
-        using var expected = Pixels.NewColor(801, 655);
+        using var expected = Pixels.NewWorkingColor(801, 655, outputDepth, RgbProfile.Srgb);
         using var actual = Pixels.NewLike(expected);
         var area = new SKRectI(0, 0, 757, 613);
         foreach (var scale in new[] { .52f, .611f, .81f, .957f, .999f })
