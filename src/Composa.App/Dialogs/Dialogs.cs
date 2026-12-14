@@ -148,13 +148,12 @@ public static partial class CanvasDialogs
         int width = currentWidth, height = currentHeight;
         var anchor = Anchor.Center;
         var relative = false;
-        var widthBox = Ui.Number(width, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, v => width = (int)v, width: 120);
-        var heightBox = Ui.Number(height, -DocumentLimits.MaxSide, DocumentLimits.MaxSide, v => height = (int)v, width: 120);
+        var dimensions = new SizeFields(currentWidth, currentHeight, "LinkCanvasDimensions", linked: false,
+            (w, h) => { width = w; height = h; });
         var relativeBox = Ui.Switch("Relative", false, v =>
         {
             relative = v;
-            widthBox.Value = v ? 0 : currentWidth;
-            heightBox.Value = v ? 0 : currentHeight;
+            dimensions.SetRelative(v);
         });
         var anchors = new UniformGridPanel(3);
         var buttons = new List<ToggleButton>();
@@ -171,7 +170,7 @@ public static partial class CanvasDialogs
         }
         var body = Ui.Column(12,
             Ui.Label(Locale.Message($"Current size: {currentWidth} × {currentHeight} px"), Palette.Secondary),
-            Form(("Width", Ui.Row(6, widthBox, Ui.Label(Locale.T("px"), Palette.Secondary))), ("Height", Ui.Row(6, heightBox, Ui.Label(Locale.T("px"), Palette.Secondary))), ("", relativeBox), ("Anchor", anchors)));
+            dimensions.Row, relativeBox, Form(("Anchor", anchors)));
         if (!await new DialogWindow("Canvas Size", body).Ask(owner)) return null;
         if (relative) { width += currentWidth; height += currentHeight; }
         return (Math.Clamp(width, 1, DocumentLimits.MaxSide), Math.Clamp(height, 1, DocumentLimits.MaxSide), anchor);
@@ -183,36 +182,104 @@ public static partial class CanvasDialogs
         string PrintSize(int w, int h, double dpi) => Locale.Message($"{w * 25.4 / dpi:0.#} × {h * 25.4 / dpi:0.#} mm");
         // Reserve the widest readout before ShowDialog measures the size-to-content window.
         var printSize = Ui.Label(PrintSize(DocumentLimits.MaxSide, DocumentLimits.MaxSide, 1), Palette.Secondary, 12.5);
+        printSize.Name = "ImagePrintSize";
         printSize.Measure(Size.Infinity);
         printSize.Width = printSize.DesiredSize.Width + 4;
         void RefreshSize() => printSize.Text = PrintSize(width, height, resolution);
         RefreshSize();
-        var constrain = true;
-        var syncing = false;
-        NumericUpDown widthBox = null!, heightBox = null!;
-        widthBox = Ui.Number(width, 1, DocumentLimits.MaxSide, v =>
-        {
-            width = (int)v; RefreshSize();
-            if (!constrain || syncing) return;
-            syncing = true;
-            heightBox.Value = Math.Clamp((long)Math.Round(v * currentHeight / currentWidth), 1, DocumentLimits.MaxSide);
-            syncing = false;
-        }, width: 120);
-        heightBox = Ui.Number(height, 1, DocumentLimits.MaxSide, v =>
-        {
-            height = (int)v; RefreshSize();
-            if (!constrain || syncing) return;
-            syncing = true;
-            widthBox.Value = Math.Clamp((long)Math.Round(v * currentWidth / currentHeight), 1, DocumentLimits.MaxSide);
-            syncing = false;
-        }, width: 120);
-        var resolutionBox = Ui.Number(resolution, 1, 9600, v => { resolution = v; RefreshSize(); }, width: 120);
+        var dimensions = new SizeFields(currentWidth, currentHeight, "LinkImageDimensions", linked: true,
+            (w, h) => { width = w; height = h; RefreshSize(); });
+        var resolutionBox = Ui.Number(resolution, 1, 9600, v => { resolution = v; RefreshSize(); }, width: 80);
+        StyleSizeNumber(resolutionBox, "Resolution");
         var body = Ui.Column(12,
             Ui.Label(Locale.Message($"Current size: {currentWidth} × {currentHeight} px"), Palette.Secondary),
-            Form(("Width", Ui.Row(6, widthBox, Ui.Label(Locale.T("px"), Palette.Secondary))), ("Height", Ui.Row(6, heightBox, Ui.Label(Locale.T("px"), Palette.Secondary))),
-                ("", Ui.Switch("Constrain proportions", true, v => constrain = v)), ("Resolution", Ui.Row(6, resolutionBox, Ui.Label(Locale.T("ppi"), Palette.Secondary), printSize))));
+            dimensions.Row, Form(("Resolution", Ui.Row(8, resolutionBox, Ui.Label(Locale.T("ppi"), Palette.Secondary), printSize))));
         if (!await new DialogWindow("Image Size", body).Ask(owner)) return null;
         return (width, height, resolution);
+    }
+
+    private static void StyleSizeNumber(NumericUpDown field, string label)
+    {
+        field.Height = 30;
+        field.Padding = new Thickness(12, 0);
+        Avalonia.Automation.AutomationProperties.SetName(field, Locale.T(label));
+    }
+
+    private sealed class SizeFields
+    {
+        private readonly NumericUpDown width;
+        private readonly NumericUpDown height;
+        private readonly ToggleButton link;
+        private readonly int originalWidth;
+        private readonly int originalHeight;
+        private readonly Action<int, int> changed;
+        private bool relative;
+        private bool syncing;
+
+        internal Control Row { get; }
+
+        internal SizeFields(int originalWidth, int originalHeight, string linkName, bool linked, Action<int, int> changed)
+        {
+            this.originalWidth = originalWidth;
+            this.originalHeight = originalHeight;
+            this.changed = changed;
+            width = Ui.Number(originalWidth, 1, DocumentLimits.MaxSide, _ => OnChange(widthEdited: true), width: double.NaN);
+            height = Ui.Number(originalHeight, 1, DocumentLimits.MaxSide, _ => OnChange(widthEdited: false), width: double.NaN);
+            width.MinWidth = height.MinWidth = 120;
+            link = Ui.ProportionsLink(linkName, linked);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), ColumnSpacing = 8 };
+            var heightField = Field("Height, px", height);
+            Grid.SetColumn(link, 1);
+            Grid.SetColumn(heightField, 2);
+            row.Children.Add(Field("Width, px", width));
+            row.Children.Add(link);
+            row.Children.Add(heightField);
+            Row = row;
+        }
+
+        private static Control Field(string label, NumericUpDown field)
+        {
+            StyleSizeNumber(field, label);
+            return Ui.Column(5, Ui.Label(Locale.T(label), Palette.Secondary), field);
+        }
+
+        internal void SetRelative(bool value)
+        {
+            syncing = true;
+            relative = value;
+            width.Minimum = relative ? 1 - originalWidth : 1;
+            height.Minimum = relative ? 1 - originalHeight : 1;
+            width.Maximum = relative ? DocumentLimits.MaxSide - originalWidth : DocumentLimits.MaxSide;
+            height.Maximum = relative ? DocumentLimits.MaxSide - originalHeight : DocumentLimits.MaxSide;
+            width.Value = relative ? 0 : originalWidth;
+            height.Value = relative ? 0 : originalHeight;
+            syncing = false;
+            Report();
+        }
+
+        private void OnChange(bool widthEdited)
+        {
+            if (syncing) return;
+            if (link.IsChecked == true)
+            {
+                syncing = true;
+                if (widthEdited)
+                    height.Value = Partner(width, originalWidth, originalHeight);
+                else
+                    width.Value = Partner(height, originalHeight, originalWidth);
+                syncing = false;
+            }
+            Report();
+        }
+
+        private int Partner(NumericUpDown field, int from, int to)
+        {
+            var actual = (double)(field.Value ?? 0) + (relative ? from : 0);
+            var next = Math.Clamp(Math.Round(actual * to / from), 1, DocumentLimits.MaxSide);
+            return (int)next - (relative ? to : 0);
+        }
+
+        private void Report() => changed((int)(width.Value ?? 0), (int)(height.Value ?? 0));
     }
 
     /// <summary>Labelled rows for dialog controls.</summary>
@@ -223,7 +290,9 @@ public static partial class CanvasDialogs
         {
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             var label = Ui.Label(Locale.T(rows[i].Label), Palette.Secondary);
-            label.Margin = new Thickness(0, 6);
+            label.Margin = new Thickness(0, 4);
+            label.VerticalAlignment = rows[i].Field is TextBox { AcceptsReturn: true } or ScrollViewer
+                ? VerticalAlignment.Top : VerticalAlignment.Center;
             Grid.SetRow(label, i);
             grid.Children.Add(label);
             Grid.SetRow(rows[i].Field, i);

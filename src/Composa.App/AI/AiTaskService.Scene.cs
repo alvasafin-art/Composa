@@ -77,10 +77,11 @@ public sealed partial class AiTaskService
                 var native = mask != null && generator.UsesNativeMask;
                 var files = await Task.Run(() => frame.Encode(source, mask, native, token), token);
                 var prompt = mask == null || native ? source.Prompt : "The final image is the mask. Edit only its white area. " + source.Prompt;
+                var generationSettings = frame.ResolutionSettings(generator, request.Settings.Values, files.Mask != null);
                 EnsureTargetAvailable(targetAvailable, token);
                 var image = await TrackTransfer(operation, progress =>
                     generator.GenerateAsync(prompt, frame.Width, frame.Height, token, files: files, onCharge: onCharge, edit: true,
-                        progress: progress, settings: request.Settings.Values));
+                        progress: progress, settings: generationSettings));
                 return await Task.Run(() => frame.Finish(image));
             }
         }
@@ -148,7 +149,7 @@ public sealed partial class AiTaskService
                 if(!nano && !PartnerPricing.Choices(capabilities,engine.ApiModel,"size").Contains("Custom"))
                     throw new InvalidOperationException("Update ComfyUI: scene editing needs Custom dimensions to preserve proportions.");
                 var quality=request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString()??"low";
-                if(nano) quality=NanoBanana.Resolution(quality);
+                if(nano) quality=partner!.NanoResolution(engine.ApiModel, PartnerPricing.Choices(capabilities, engine.ApiModel, "resolution"));
                 if(!PartnerPricing.Choices(capabilities,engine.ApiModel,nano ? "resolution" : "quality").Contains(quality))
                     throw new InvalidOperationException("The server does not support this image quality or resolution.");
             }
@@ -184,7 +185,8 @@ public sealed partial class AiTaskService
                 else
                 {
                     var seed=request.Settings.Seed<0 ? Random.Shared.NextInt64(long.MaxValue) : (request.Settings.Seed+variant)&long.MaxValue;
-                    graph=stagePartner!.Bind(graph,engine,files,seed);
+                    graph=stagePartner!.Bind(graph,engine,files,seed,
+                        NanoBanana.IsModel(engine.ApiModel) ? PartnerPricing.Choices(capabilities, engine.ApiModel!, "resolution") : null);
                 }
                 WorkflowModels.ResolvePaths(graph,capabilities);
                 var compatibility=EngineCompatibility.CheckWorkflow(graph,capabilities);

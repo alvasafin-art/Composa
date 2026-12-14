@@ -423,7 +423,13 @@ public sealed partial class CanvasView
             case Tool.Crop:
                 cropFramePristine = false;
                 handle = cropRect is { } crop ? HitFrame(Corners(crop), point.Position, allowRotate: false) : TransformHandle.None;
-                if (handle == TransformHandle.None) { cropRect = null; handle = TransformHandle.BottomRight; cropStart = SKRect.Create(Snap(pressDocument.X), Snap(pressDocument.Y), 0, 0); }
+                if (handle == TransformHandle.None)
+                {
+                    cropRect = null;
+                    handle = TransformHandle.BottomRight;
+                    var start = SnapCorner(new SKPoint(Snap(pressDocument.X), Snap(pressDocument.Y)), control, 8);
+                    cropStart = SKRect.Create(start.X, start.Y, 0, 0);
+                }
                 else cropStart = cropRect!.Value;
                 drag = Drag.Crop;
                 break;
@@ -738,6 +744,13 @@ public sealed partial class CanvasView
         var copyToLibrary = moved && IsOverLibraryCopyTarget(releasePosition);
         var wasOverLibrary = libraryCopyOver;
         ShowLibraryCopyCue(false);
+        if (drag == Drag.Crop && moved && (releasePosition != cursorScreen || e.KeyModifiers != dragModifiers))
+        {
+            cursorScreen = releasePosition;
+            currentDocument = ToDocument(cursorScreen);
+            dragModifiers = e.KeyModifiers;
+            DragCrop(shift, alt);
+        }
         if (drag == Drag.Transform && moved && !copyToLibrary && (wasOverLibrary || releasePosition != cursorScreen ||
             UpdatesTransformModifiers && e.KeyModifiers != dragModifiers && Distance(pressScreen, releasePosition) > 2))
         {
@@ -849,6 +862,7 @@ public sealed partial class CanvasView
                 polygon.Clear();
                 break;
             case Drag.Crop:
+                guides.Clear();
                 if (cropRect is { } crop && (crop.Width < 1 || crop.Height < 1)) cropRect = null;
                 ToolStateChanged?.Invoke();
                 break;
@@ -1012,11 +1026,11 @@ public sealed partial class CanvasView
     /// A marquee or shape corner pulled onto the View > Snap To targets (canvas and layer edges, grid, guides) unless
     /// Ctrl is held, recording the lines to draw. The pointer position itself when snapping is off.
     /// </summary>
-    private SKPoint SnapCorner(SKPoint point, bool control)
+    private SKPoint SnapCorner(SKPoint point, bool control, double tolerance = 6)
     {
         guides.Clear();
         if (session == null || !session.View.Snap || control) return point;
-        var (snapped, snapX, snapY) = session.SnapPoint(point, (float)(6 / UnitsPerPixel));
+        var (snapped, snapX, snapY) = session.SnapPoint(point, (float)(tolerance / UnitsPerPixel));
         DrawSnapLines(snapX, snapY);
         return snapped;
     }
@@ -1041,6 +1055,9 @@ public sealed partial class CanvasView
     /// targets as a drawn marquee does unless Ctrl is held.
     /// </summary>
     private SKPointI SnappedSelectionOffset(bool shift, bool control)
+        => SnappedOutlineOffset(selectionBox, shift, control);
+
+    private SKPointI SnappedOutlineOffset(SKRect box, bool shift, bool control, bool includeBoxCenters = true)
     {
         guides.Clear();
         float dx = MathF.Round(currentDocument.X - pressDocument.X), dy = MathF.Round(currentDocument.Y - pressDocument.Y);
@@ -1048,10 +1065,10 @@ public sealed partial class CanvasView
         if (shift) { if (Math.Abs(dx) >= Math.Abs(dy)) { dy = 0; vertical = false; } else { dx = 0; horizontal = false; } }
         if (session != null && session.View.Snap && !control)
         {
-            var (snappedX, snappedY, snapX, snapY) = session.SnapSelectionMove(selectionBox, dx, dy, (float)(6 / UnitsPerPixel), horizontal, vertical);
+            var (snappedX, snappedY, snapX, snapY) = session.SnapSelectionMove(box, dx, dy,
+                (float)((includeBoxCenters ? 6 : 8) / UnitsPerPixel), horizontal, vertical, includeBoxCenters);
             dx = snappedX; dy = snappedY;
-            if (snapX is { } x) guides.Add((new SKPoint(x, -100000), new SKPoint(x, 100000)));
-            if (snapY is { } y) guides.Add((new SKPoint(-100000, y), new SKPoint(100000, y)));
+            DrawSnapLines(snapX, snapY);
         }
         return new SKPointI((int)MathF.Round(dx), (int)MathF.Round(dy));
     }
@@ -1078,25 +1095,31 @@ public sealed partial class CanvasView
         if (session == null) return;
         var start = cropStart;
         float left = start.Left, top = start.Top, right = start.Right, bottom = start.Bottom;
-        float px = SnapToCanvas(Snap(currentDocument.X), horizontal: true), py = SnapToCanvas(Snap(currentDocument.Y), horizontal: false);
+        var control = dragModifiers.HasFlag(KeyModifiers.Control);
         if (handle == TransformHandle.Move)
         {
-            float dx = Snap(currentDocument.X - pressDocument.X), dy = Snap(currentDocument.Y - pressDocument.Y);
-            cropRect = SKRect.Create(start.Left + dx, start.Top + dy, start.Width, start.Height);
+            var delta = SnappedOutlineOffset(start, shift, control, includeBoxCenters: false);
+            cropRect = SKRect.Create(start.Left + delta.X, start.Top + delta.Y, start.Width, start.Height);
             return;
         }
-        if (handle is TransformHandle.TopLeft or TransformHandle.Left or TransformHandle.BottomLeft) left = px;
-        if (handle is TransformHandle.TopRight or TransformHandle.Right or TransformHandle.BottomRight) right = px;
-        if (handle is TransformHandle.TopLeft or TransformHandle.Top or TransformHandle.TopRight) top = py;
-        if (handle is TransformHandle.BottomLeft or TransformHandle.Bottom or TransformHandle.BottomRight) bottom = py;
+
+        var pointer = new SKPoint(Snap(currentDocument.X), Snap(currentDocument.Y));
+        guides.Clear();
+        var (snapped, snapX, snapY) = !control && session.View.Snap
+            ? session.SnapPoint(pointer, (float)(8 / UnitsPerPixel))
+            : (pointer, null, null);
+        var movesLeft = handle is TransformHandle.TopLeft or TransformHandle.Left or TransformHandle.BottomLeft;
+        var movesRight = handle is TransformHandle.TopRight or TransformHandle.Right or TransformHandle.BottomRight;
+        var movesTop = handle is TransformHandle.TopLeft or TransformHandle.Top or TransformHandle.TopRight;
+        var movesBottom = handle is TransformHandle.BottomLeft or TransformHandle.Bottom or TransformHandle.BottomRight;
+        if (movesLeft) left = snapped.X;
+        if (movesRight) right = snapped.X;
+        if (movesTop) top = snapped.Y;
+        if (movesBottom) bottom = snapped.Y;
         // The bar's ratio always holds; without one, Shift keeps the box's proportions (a fresh box becomes square).
         var ratio = session.CropAspect ?? (shift ? start.Width > 0 && start.Height > 0 ? start.Width / (double)start.Height : 1 : null);
         if (ratio is { } aspect)
         {
-            var movesLeft = handle is TransformHandle.TopLeft or TransformHandle.Left or TransformHandle.BottomLeft;
-            var movesRight = handle is TransformHandle.TopRight or TransformHandle.Right or TransformHandle.BottomRight;
-            var movesTop = handle is TransformHandle.TopLeft or TransformHandle.Top or TransformHandle.TopRight;
-            var movesBottom = handle is TransformHandle.BottomLeft or TransformHandle.Bottom or TransformHandle.BottomRight;
             // The edge opposite the handle stays put; the pointer's edge sets the size along its own axis.
             float anchorX = movesLeft ? start.Right : start.Left, anchorY = movesTop ? start.Bottom : start.Top;
             float draggedX = movesLeft ? left : right, draggedY = movesTop ? top : bottom;
@@ -1116,6 +1139,26 @@ public sealed partial class CanvasView
             else
             {
                 if (w / aspect > h) h = (float)(w / aspect); else w = (float)(h * aspect);
+                if (!control && session.View.Snap)
+                {
+                    var corner = new SKPoint(draggedX >= anchorX ? anchorX + w : anchorX - w,
+                        draggedY >= anchorY ? anchorY + h : anchorY - h);
+                    var (_, x, y) = session.SnapPoint(corner, (float)(8 / UnitsPerPixel));
+                    var xDistance = x is { } sx ? Math.Abs(sx - corner.X) : double.PositiveInfinity;
+                    var yDistance = y is { } sy ? Math.Abs(sy - corner.Y) * aspect : double.PositiveInfinity;
+                    if (x.HasValue && xDistance <= yDistance)
+                    {
+                        w = Math.Abs(x.Value - anchorX);
+                        h = (float)(w / aspect);
+                        snapX = x;
+                    }
+                    else if (y.HasValue)
+                    {
+                        h = Math.Abs(y.Value - anchorY);
+                        w = (float)(h * aspect);
+                        snapY = y;
+                    }
+                }
                 left = draggedX >= anchorX ? anchorX : anchorX - w; right = left + w;
                 top = draggedY >= anchorY ? anchorY : anchorY - h; bottom = top + h;
             }
@@ -1127,14 +1170,10 @@ public sealed partial class CanvasView
             if (left != start.Left) right = 2 * cx - left; else if (right != start.Right) left = 2 * cx - right;
             if (top != start.Top) bottom = 2 * cy - top; else if (bottom != start.Bottom) top = 2 * cy - bottom;
         }
-        cropRect = new SKRect(left, top, right, bottom).Standardized;
-    }
-
-    /// <summary>Crop edges snap to the View > Snap To targets (without centers); Ctrl bypasses snapping.</summary>
-    private float SnapToCanvas(float value, bool horizontal)
-    {
-        if (session == null || !session.View.Snap || dragModifiers.HasFlag(KeyModifiers.Control)) return value;
-        return session.SnapCropEdge(value, horizontal, (float)(8 / UnitsPerPixel));
+        var box = new SKRect(left, top, right, bottom).Standardized;
+        cropRect = box;
+        DrawSnapLines((movesLeft || movesRight) && (snapX == box.Left || snapX == box.Right) ? snapX : null,
+            (movesTop || movesBottom) && (snapY == box.Top || snapY == box.Bottom) ? snapY : null);
     }
 
     public void ApplyCrop()
@@ -1393,7 +1432,7 @@ public sealed partial class CanvasView
             {
                 Key.LeftShift or Key.RightShift => KeyModifiers.Shift,
                 Key.LeftAlt or Key.RightAlt => KeyModifiers.Alt,
-                Key.LeftCtrl or Key.RightCtrl when IsResizeDrag => KeyModifiers.Control,
+                Key.LeftCtrl or Key.RightCtrl when IsResizeDrag || drag == Drag.Crop => KeyModifiers.Control,
                 _ => KeyModifiers.None
             };
             if (flag == KeyModifiers.None) return;
@@ -1403,6 +1442,8 @@ public sealed partial class CanvasView
                 Distance(pressScreen, cursorScreen) > 2)
                 DragTransform(dragModifiers.HasFlag(KeyModifiers.Shift), dragModifiers.HasFlag(KeyModifiers.Alt),
                     dragModifiers.HasFlag(KeyModifiers.Control));
+            if (drag == Drag.Crop && Distance(pressScreen, cursorScreen) > 2)
+                DragCrop(dragModifiers.HasFlag(KeyModifiers.Shift), dragModifiers.HasFlag(KeyModifiers.Alt));
             if (drag == Drag.SmartMockup && flag == KeyModifiers.Shift && Distance(pressScreen, cursorScreen) > 2)
                 UpdateMockupPointer(currentDocument, down);
             if (drag is Drag.Gradient or Drag.MovePixels && flag == KeyModifiers.Shift && Distance(pressScreen, cursorScreen) > 2)

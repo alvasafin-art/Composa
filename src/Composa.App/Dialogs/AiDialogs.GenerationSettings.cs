@@ -47,6 +47,17 @@ public static partial class AiDialogs
         return true;
     }
 
+    private static IReadOnlyList<string> ResolutionTiers(EngineProfile? engine, AiTaskKind task, AiTaskService? service)
+    {
+        if (engine?.Id == GeminiImageProfile.EngineId && task == AiTaskKind.Upscale) return GeminiImageProfile.UpscaleSizes;
+        if (engine?.Id == GeminiImageProfile.EngineId && task == AiTaskKind.GenerativeFill) return GeminiImageProfile.MaskSizes;
+        if (GeminiImageProfile.IsGatewayEngine(engine?.Id)) return NanoBanana.Resolutions(NanoBanana.Model3);
+        if (!NanoBanana.IsModel(engine?.ApiModel)) return [];
+        var model = engine!.ApiModel!;
+        var advertised = engine.PaidApi ? PartnerPricing.Choices(service?.ServerCapabilities, model, "resolution") : [];
+        return advertised.Count > 0 ? advertised : NanoBanana.Resolutions(model);
+    }
+
     private static Control GenerationFields(AiOperationSettings profile, AiTaskService? service, EngineProfile? engine, SavedWorkflow? workflow,
         AiTaskKind task, bool paid, bool showImageSize, out Func<AiOperationSettings> read)
     {
@@ -78,13 +89,11 @@ public static partial class AiDialogs
         }
         if ((paid || gemini || gateway) && model != PartnerNodes.Seedream)
         {
-            var options = gemini && task == AiTaskKind.Upscale ? GeminiImageProfile.UpscaleSizes :
-                gemini && task == AiTaskKind.GenerativeFill ? GeminiImageProfile.MaskSizes :
-                PartnerPricing.Choices(service?.ServerCapabilities, model ?? "gpt-image-2.5-sunburst", nano ? "resolution" : "quality");
-            if (options.Count == 0) options = nano ? NanoBanana.Resolutions(gateway ? NanoBanana.Model3 : model) :
-                ["low", "medium", "high", "xhigh", "max"];
+            IReadOnlyList<string> options = nano ? [NanoBanana.AutoResolution, ..ResolutionTiers(engine, task, service)] :
+                PartnerPricing.Choices(service?.ServerCapabilities, model ?? "gpt-image-2.5-sunburst", "quality");
+            if (options.Count == 0) options = ["low", "medium", "high", "xhigh", "max"];
             if (!options.Contains(quality)) quality = options[0];
-            rows.Add((nano ? "Resolution" : "GPT quality", Ui.Combo(options, quality, value => value, value => quality = value, double.NaN)));
+            rows.Add((nano ? "Resolution" : "GPT quality", Ui.Combo(options, quality, Locale.T, value => quality = value, double.NaN)));
         }
         if ((paid || gemini) && model == NanoBanana.Model3 && task != AiTaskKind.Upscale)
         {

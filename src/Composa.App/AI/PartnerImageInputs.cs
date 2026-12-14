@@ -112,7 +112,12 @@ internal sealed class PartnerImageInputs : IDisposable
         catch { Dispose(); throw; }
     }
 
-    public JsonObject Bind(JsonObject graph, EngineProfile engine, IReadOnlyDictionary<string, string> files, long seed)
+    internal string NanoResolution(string? model, IReadOnlyList<string>? available = null)
+        => NanoBanana.Resolution(request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString(),
+            model, nanoPadded.Width, nanoPadded.Height, available);
+
+    public JsonObject Bind(JsonObject graph, EngineProfile engine, IReadOnlyDictionary<string, string> files, long seed,
+        IReadOnlyList<string>? availableResolutions = null)
     {
         var result = (JsonObject)graph.DeepClone(); var node = result["gpt"]!["inputs"]!.AsObject();
         if (!nano3) node["model"] = engine.ApiModel;
@@ -120,8 +125,7 @@ internal sealed class PartnerImageInputs : IDisposable
         if (nano)
         {
             if (Images.Count > 14) throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source and any mask.");
-            var quality = request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString();
-            var resolution = NanoBanana.Resolution(quality, engine.ApiModel);
+            var resolution = NanoResolution(engine.ApiModel, availableResolutions);
             var aspect = NanoBanana.Aspect(nanoPadded.Width, nanoPadded.Height);
             if (nano3)
             {

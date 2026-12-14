@@ -166,6 +166,19 @@ public class GeminiImageTests
         }
     }
 
+    [Theory]
+    [InlineData(AiTaskKind.GenerativeFill, 900, "1K")]
+    [InlineData(AiTaskKind.GenerativeFill, 1250, "2K")]
+    [InlineData(AiTaskKind.GenerativeFill, 3100, "2K")]
+    [InlineData(AiTaskKind.ImageEdit, 3100, "4K")]
+    [InlineData(AiTaskKind.Upscale, 3100, "4K")]
+    public void Native_auto_uses_the_tiers_for_each_operation(AiTaskKind task, int size, string expected)
+    {
+        var files = new DirectImageFiles([[1]], task == AiTaskKind.GenerativeFill ? [2] : null);
+        var request = GeminiImageApi.CreateRequest(NanoBanana.Model3, task, "Edit", size, size, files, settings: null);
+        Assert.Equal(expected, request["response_format"]!["image_size"]!.GetValue<string>());
+    }
+
     [Fact]
     public void Native_mask_search_and_upscale_have_distinct_request_shapes()
     {
@@ -288,7 +301,8 @@ public class GeminiImageTests
             Dispatcher.UIThread.RunJobs();
             dialog = Assert.Single(window.OwnedWindows);
             var picker = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>());
-            Assert.Equal(new[] { "2K", "4K", "8K" }, picker.Items.OfType<string>());
+            Assert.Equal(new[] { Locale.T("Auto"), "2K", "4K", "8K" }, picker.Items.OfType<string>());
+            Assert.Equal(Locale.T("Auto"), picker.SelectedItem);
             if (language == "ru") Assert.True(Screenshots.Save(dialog, id + "-upscale"));
             picker.SelectedItem = "4K";
             dialog.Close(true);

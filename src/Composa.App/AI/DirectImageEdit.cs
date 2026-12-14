@@ -16,6 +16,19 @@ internal sealed class DirectImageEdit : IDisposable
 
     internal int Width => frame.Width;
     internal int Height => frame.Height;
+    internal IReadOnlyDictionary<string, object?> ResolutionSettings(DirectImageGenerator generator,
+        IReadOnlyDictionary<string, object?> settings, bool hasNativeMask)
+    {
+        if ((!generator.IsGemini && generator.GatewayProfileId == null)
+            || !NanoBanana.IsAutoResolution(settings.GetValueOrDefault("apiQuality") as string)) return settings;
+
+        var originalFrame = NanoBanana.PaddedSize(inputs.ModelBounds.Width, inputs.ModelBounds.Height);
+        return new Dictionary<string, object?>(settings)
+        {
+            ["apiQuality"] = NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3,
+                originalFrame.Width, originalFrame.Height, generator.IsGemini && hasNativeMask ? GeminiImageProfile.MaskSizes : null)
+        };
+    }
 
     internal SKBitmap? OutputMask() => inputs.OutputMask();
 

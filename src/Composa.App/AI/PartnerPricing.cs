@@ -19,6 +19,13 @@ internal static class PartnerPricing
     public static string Reported(double credits) => $"{credits.ToString("0.##", CultureInfo.InvariantCulture)} cr / ${(credits / CreditsPerDollar).ToString("0.000", CultureInfo.InvariantCulture)}";
     public static PartnerPriceEstimate? EstimateForTask(AiTaskKind task, ComfyServerCapabilities? capabilities, string model, string quality, int images, int variants, string? thinkingLevel = null)
     {
+        if (NanoBanana.IsModel(model) && NanoBanana.IsAutoResolution(quality))
+        {
+            var estimates = Choices(capabilities, model, "resolution")
+                .Select(tier => EstimateForTask(task, capabilities, model, tier, images, variants, thinkingLevel))
+                .OfType<PartnerPriceEstimate>().ToArray();
+            return estimates.Length == 0 ? null : new(estimates.Min(value => value.MinimumUsd), estimates.Max(value => value.MaximumUsd));
+        }
         var estimate = Estimate(capabilities, model, quality, "Custom", images, variants, thinkingLevel);
         if (task != AiTaskKind.ChangeBackground || estimate == null) return estimate;
 

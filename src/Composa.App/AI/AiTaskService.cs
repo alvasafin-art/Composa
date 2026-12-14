@@ -326,8 +326,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 if (paid && !NanoBanana.IsModel(engine.ApiModel) && !PartnerPricing.Choices(capabilities, engine.ApiModel!, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
                     throw new InvalidOperationException("Update ComfyUI: this model needs Custom dimensions to preserve image/mask proportions.");
                 var quality=request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString() ?? "low";
-                if (NanoBanana.IsModel(engine.ApiModel)) quality = NanoBanana.Resolution(quality, engine.ApiModel);
-                if (paid && engine.ApiModel != PartnerNodes.Seedream && !PartnerPricing.Choices(capabilities, engine.ApiModel!, NanoBanana.IsModel(engine.ApiModel) ? "resolution" : "quality").Contains(quality))
+                if (paid && engine.ApiModel != PartnerNodes.Seedream && !NanoBanana.IsModel(engine.ApiModel) &&
+                    !PartnerPricing.Choices(capabilities, engine.ApiModel!, "quality").Contains(quality))
                     throw new InvalidOperationException("The connected server does not support this image quality or resolution. Choose an available value in Advanced.");
                 if (paid && engine.ApiModel == NanoBanana.Model3 && !PartnerPricing.Choices(capabilities, NanoBanana.Model3, "thinking_level")
                     .Contains(NanoBanana.ThinkingLevel(request.Settings.Values.GetValueOrDefault(NanoBanana.ThinkingSetting)?.ToString())))
@@ -653,7 +653,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         values["seed"] = seed;
         if (editable == null && request.Task is (AiTaskKind.GenerativeFill or AiTaskKind.GenerativeExpand)) values["maskGrow"] = 0;
         var boundGraph = qwenInputs != null ? qwenInputs.Bind(graph, files, seed, engine.Id == Flux3Workflow.EngineId)
-            : apiInputs == null ? WorkflowBinder.Bind(graph, binding, values) : apiInputs.Bind(graph, engine, files, seed);
+            : apiInputs == null ? WorkflowBinder.Bind(graph, binding, values) : apiInputs.Bind(graph, engine, files, seed,
+                NanoBanana.IsModel(engine.ApiModel) ? PartnerPricing.Choices(capabilities, engine.ApiModel!, "resolution") : null);
         if (request.Task == AiTaskKind.GenerativeExpand && !engine.PaidApi && qwenInputs == null && request.ExpansionMode == AiExpansionMode.MaskedRegion)
         {
             var expandedInputs = new AiTaskInputs { ContextImage = inputs.PreprocessedImage!, SelectionMask = inputs.PreprocessedMask,
@@ -716,7 +717,9 @@ public sealed partial class AiTaskService : IAiTaskRunner
             {
                 if (!nano && !PartnerPricing.Choices(capabilities, engine.ApiModel, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
                     missing.Add("Server support for custom dimensions");
-                var quality = nano ? NanoBanana.Resolution(profile.ApiQuality, engine.ApiModel) : profile.ApiQuality;
+                var resolutions = nano ? PartnerPricing.Choices(capabilities, engine.ApiModel!, "resolution") : null;
+                var quality = nano && NanoBanana.IsAutoResolution(profile.ApiQuality)
+                    ? resolutions!.FirstOrDefault() ?? NanoBanana.Resolutions(engine.ApiModel)[0] : profile.ApiQuality;
                 if (engine.ApiModel != PartnerNodes.Seedream && !PartnerPricing.Choices(capabilities, engine.ApiModel, nano ? "resolution" : "quality").Contains(quality))
                     missing.Add("Server support for quality " + quality);
                 if (engine.ApiModel == NanoBanana.Model3 && !PartnerPricing.Choices(capabilities, NanoBanana.Model3, "thinking_level").Contains(profile.NanoBananaThinkingLevel))

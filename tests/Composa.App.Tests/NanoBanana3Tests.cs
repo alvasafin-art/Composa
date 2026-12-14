@@ -35,6 +35,38 @@ public class NanoBanana3Tests
         { SelectedEngine = Pack(), ApiKey = () => "test-comfy-key" };
 
     [Theory]
+    [InlineData(1024, 1024, "1K")]
+    [InlineData(1250, 1250, "2K")]
+    [InlineData(1300, 750, "1K")]
+    [InlineData(1312, 768, "2K")]
+    [InlineData(4000, 4000, "4K")]
+    [InlineData(5000, 5000, "8K")]
+    public void Auto_uses_real_pixel_dimensions_for_both_axes(int width, int height, string expected)
+    {
+        Assert.Equal(expected, NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3, width, height));
+        Assert.Equal("1K", NanoBanana.Resolution("1K", NanoBanana.Model3, width, height));
+    }
+
+    [Fact]
+    public async Task Auto_fill_respects_server_tiers_using_the_uploaded_image_and_mask_frame()
+    {
+        var session = EditorSession.NewCanvas(1250, 1250, SKColors.White);
+        session.SelectRect(new(125, 250, 700, 950));
+        var connection = new PartnerImageTests.Connection { Server = Capabilities() };
+        var settings = new Settings().OperationFor("nano-banana-3", AiTaskKind.GenerativeFill);
+        Assert.Equal(NanoBanana.AutoResolution, settings.ApiQuality);
+
+        await Service(connection).RunAsync(new EditorCommandService(session), new()
+        {
+            Task = AiTaskKind.GenerativeFill, Prompt = "Add a blue object",
+            Settings = new() { Values = new() { [NanoBanana.MaskModeSetting] = NanoBanana.FullImage } },
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal("2K", Assert.Single(connection.Graphs)["gpt"]!["inputs"]!["resolution"]!.GetValue<string>());
+        Assert.Contains("apiMask", connection.Uploads);
+        Assert.Equal("4K", NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3, 1250, 1250, ["1K", "4K"]));
+    }
+
+    [Theory]
     [InlineData(NanoBanana.ContextCrop)]
     [InlineData(NanoBanana.FullImage)]
     public async Task Fill_pairs_the_binary_mask_with_its_input_frame_and_places_an_editable_layer(string mode)

@@ -127,18 +127,18 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Pulls a move onto the snap targets; returns the adjusted offsets and the positions snapped to.</summary>
-    public (float Dx, float Dy, float? SnapX, float? SnapY) SnapMove(SKRect box, IReadOnlySet<Guid> moving, float dx, float dy, float tolerance, bool includeCenters = true)
+    public (float Dx, float Dy, float? SnapX, float? SnapY) SnapMove(SKRect box, IReadOnlySet<Guid> moving, float dx, float dy, float tolerance, bool includeCenters = true, bool includeBoxCenters = true)
     {
         var (xs, ys) = SnapTargets(moving, includeCenters);
         float bestX = tolerance, bestY = tolerance, addX = 0, addY = 0;
         float? snapX = null, snapY = null;
-        foreach (var edge in new[] { box.Left, box.MidX, box.Right })
+        foreach (var edge in includeBoxCenters ? new[] { box.Left, box.MidX, box.Right } : new[] { box.Left, box.Right })
         foreach (var target in xs)
         {
             var d = Math.Abs(edge + dx - target);
             if (d < bestX) { bestX = d; addX = target - (edge + dx); snapX = target; }
         }
-        foreach (var edge in new[] { box.Top, box.MidY, box.Bottom })
+        foreach (var edge in includeBoxCenters ? new[] { box.Top, box.MidY, box.Bottom } : new[] { box.Top, box.Bottom })
         foreach (var target in ys)
         {
             var d = Math.Abs(edge + dy - target);
@@ -202,9 +202,11 @@ public sealed partial class EditorSession
     /// A selection outline moved by an offset, nudged so its edges or middle meet a nearby target (without centers),
     /// each axis on its own. An axis Shift has locked does not snap.
     /// </summary>
-    public (float Dx, float Dy, float? SnapX, float? SnapY) SnapSelectionMove(SKRect box, float dx, float dy, float tolerance, bool horizontal = true, bool vertical = true)
+    public (float Dx, float Dy, float? SnapX, float? SnapY) SnapSelectionMove(SKRect box, float dx, float dy, float tolerance,
+        bool horizontal = true, bool vertical = true, bool includeBoxCenters = true)
     {
-        var (snappedX, snappedY, snapX, snapY) = SnapMove(box, new HashSet<Guid>(), dx, dy, tolerance, includeCenters: false);
+        var (snappedX, snappedY, snapX, snapY) = SnapMove(box, new HashSet<Guid>(), dx, dy, tolerance,
+            includeCenters: false, includeBoxCenters: includeBoxCenters);
         return (horizontal ? snappedX : dx, vertical ? snappedY : dy, horizontal ? snapX : null, vertical ? snapY : null);
     }
 
