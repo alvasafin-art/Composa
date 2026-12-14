@@ -9,6 +9,9 @@ public sealed partial class EditorSession
 {
     private StrokeFramePixels? strokeFramePixels;
     private bool canvasPropertyEdit;
+    private CommittedStrokeEffect? committedStrokeEffect;
+
+    internal sealed record CommittedStrokeEffect(Guid LayerId, SKBitmap Pixels, SKMatrix Matrix, LayerEffectsRenderer.StrokeBase Basis);
 
     /// <summary>Starts a preview whose edits replace properties and share immutable pixel planes.</summary>
     public void BeginCanvasPropertyEdit(string name)
@@ -27,7 +30,11 @@ public sealed partial class EditorSession
         if (!CanCaptureCanvasRenderFrame) return null;
         var snapshot = CaptureCanvasFrameState();
         if (strokeFramePixels is not { } pixels || stroke is not { } current || strokeLayer is not { } owner)
-            return new(snapshot, null, null);
+        {
+            var effect = committedStrokeEffect;
+            committedStrokeEffect = null;
+            return new(snapshot, null, null, effect);
+        }
 
         var layer = snapshot.document.Find(owner.Id);
         var alpha = EditingAlphaChannel;
@@ -55,12 +62,15 @@ public sealed partial class EditorSession
     {
         private readonly StrokeFramePixels.Update? update;
         private readonly Action<SKBitmap>? setPlane;
+        private readonly CommittedStrokeEffect? committedEffect;
 
-        internal CanvasFrameCapture(EditorSession snapshot, StrokeFramePixels.Update? update, Action<SKBitmap>? setPlane)
+        internal CanvasFrameCapture(EditorSession snapshot, StrokeFramePixels.Update? update, Action<SKBitmap>? setPlane,
+            CommittedStrokeEffect? committedEffect = null)
         {
             Snapshot = snapshot;
             this.update = update;
             this.setPlane = setPlane;
+            this.committedEffect = committedEffect;
         }
 
         public EditorSession Snapshot { get; }
@@ -73,12 +83,19 @@ public sealed partial class EditorSession
 
         public void Prepare()
         {
+            if (committedEffect is { } effect && Snapshot.document.Find(effect.LayerId) is { Mask: null } layer &&
+                ReferenceEquals(layer.Pixels, effect.Pixels) && layer.Matrix == effect.Matrix)
+                LayerEffectsRenderer.CacheStroke(layer, effect.Basis);
             if (update == null) return;
             setPlane!(update.Apply());
             Snapshot.strokeEffectGrid = update.Owner.EffectGrid;
         }
 
-        public void Dispose() => update?.Dispose();
+        public void Dispose()
+        {
+            update?.Dispose();
+            committedEffect?.Basis.Dispose();
+        }
     }
 
     // The worker owns the mirror. The editor only reads its own raster to pack

@@ -17,11 +17,11 @@ public sealed partial class CanvasView
     private readonly StrokePreviewSurface strokePreview = new() { IsHitTestVisible = false };
     private StrokePreviewFrame? strokePreviewFrame;
     private bool strokePreviewDisplayed;
-    private long strokePreviewGeneration, strokePreviewVersion = -1;
+    private long strokePreviewGeneration, strokePreviewVersion = -1, reusableStrokeVersion = -1;
     private StrokeReceipt? presentedStroke;
 
     private sealed record StrokePreviewFrame(Size Size, SKRect Screen, SKRectI Source, SKRect Target, float Scaling,
-        float PixelSize, bool Nearest, RenderView View);
+        float PixelSize, bool Nearest, StrokePreviewScratch Scratch);
     private sealed record StrokePreviewTile(ViewportImage Image, SKRectI Pixels, SKRect Bounds);
     private sealed record StrokeReceipt(WeakReference<CanvasView> Owner, PresentedFrame Frame, long Generation);
     private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile> Tiles, SKRect Bounds, StrokeReceipt Receipt);
@@ -44,12 +44,46 @@ public sealed partial class CanvasView
         return Pixels.NewColor(w, h);
     }
 
+    // The backing frame is immutable while this overlay is active. Seed each tile from
+    // it once, then overwrite only the changed pixels in the worker's private viewport.
+    private sealed class StrokePreviewScratch
+    {
+        private readonly Dictionary<SKPointI, SKRectI> seeded = [];
+        private SKBitmap? bitmap;
+        private int owners = 1;
+
+        internal void Retain() => Interlocked.Increment(ref owners);
+        internal void Release() { if (Interlocked.Decrement(ref owners) == 0) bitmap?.Dispose(); }
+
+        internal SKBitmap Prepare(FramePlan plan, SKBitmap baseline)
+        {
+            var target = bitmap ??= Pixels.NewWorkingColor(plan.Grid.Width, plan.Grid.Height, ColorDepth.Eight, plan.ViewStamp.Profile);
+            foreach (var (key, part) in StrokeParts(plan.TileRegions))
+                if (!seeded.ContainsKey(key))
+                {
+                    CopyFrameRows(baseline, target, part, SKPointI.Empty);
+                    seeded.Add(key, part);
+                }
+            return target;
+        }
+
+        internal SKRectI[] CopyTo(SKBitmap target, SKRectI[] damage)
+        {
+            if (bitmap == null || seeded.Count == 0) return damage;
+            var regions = seeded.Values.ToArray();
+            foreach (var region in regions) CopyFrameRows(bitmap, target, region, SKPointI.Empty);
+            return CanvasFrameDamage.Except(damage, regions);
+        }
+    }
+
     private static readonly object ClearStrokePreview = new();
 
     private void ResetStrokePreview()
     {
         Interlocked.Increment(ref strokePreviewGeneration);
         strokePreviewVersion = -1;
+        reusableStrokeVersion = -1;
+        strokePreviewFrame?.Scratch.Release();
         strokePreviewFrame = null;
         if (!strokePreviewDisplayed) return;
         strokePreviewDisplayed = false;
@@ -63,19 +97,16 @@ public sealed partial class CanvasView
         var devicePixelSize = MathF.Round(target.Width * scaling / source.Width);
         if (!strokePreview.Ready || !displayProfile.Equals(ColorManagement.RgbProfile.Srgb)
             || source.Left != MathF.Round(source.Left) || source.Top != MathF.Round(source.Top)
-            || MathF.Abs(target.Left * scaling - MathF.Round(target.Left * scaling)) > .001f
-            || MathF.Abs(target.Top * scaling - MathF.Round(target.Top * scaling)) > .001f
-            || devicePixelSize < 1 || !nearest && devicePixelSize != 1
+            || devicePixelSize < 1 || !nearest && (devicePixelSize != 1
+                || MathF.Abs(target.Left * scaling - MathF.Round(target.Left * scaling)) > .001f
+                || MathF.Abs(target.Top * scaling - MathF.Round(target.Top * scaling)) > .001f)
             || MathF.Abs(target.Width * scaling - source.Width * devicePixelSize) > .001f
             || MathF.Abs(target.Height * scaling - source.Height * devicePixelSize) > .001f) return;
 
-        // Use the same output grid and sampling phase as the full frame. Work stays
-        // on the canvas cache grid even when the document is much larger than the view.
-        var view = new RenderView(viewKey.Scale, viewKey.Origin)
-        {
-            OutputOffset = reducedCacheOffset is { } offset ? new SKPoint((float)-offset.X, (float)-offset.Y) : null
-        };
-        strokePreviewFrame = new(size, screen, Geometry.RoundOut(source), target, scaling, devicePixelSize / scaling, nearest, view);
+        // On a nearest-neighbor grid with integral magnification, a fractional pan
+        // shifts every tile by the same amount. Linear draws need pixel alignment
+        // so they never sample past the edge of an isolated tile.
+        strokePreviewFrame = new(size, screen, Geometry.RoundOut(source), target, scaling, devicePixelSize / scaling, nearest, new());
         strokePreviewVersion = frameVersion;
     }
 
@@ -92,32 +123,38 @@ public sealed partial class CanvasView
         const int side = StrokePreviewTileSide;
         var regions = CanvasFrameDamage.Merge(frameDamage.Where(d => d.Version > strokePreviewVersion && d.Area != null).Select(d =>
         {
-            var damage = Geometry.Intersect(d.Area!.Value, frame.Source);
-            if (damage.IsEmpty) return damage;
+            var damage = d.Area!.Value;
             damage.Inflate(2, 2);
-            damage = Geometry.Intersect(damage, frame.Source);
-            return Geometry.Intersect(new SKRectI(damage.Left / side * side, damage.Top / side * side,
-                (damage.Right + side - 1) / side * side, (damage.Bottom + side - 1) / side * side), frame.Source);
+            return Geometry.Intersect(damage, frame.Source);
         }));
         if (regions.Length == 0) return plan;
-        var pixels = regions.Sum(r => (long)r.Width * r.Height);
+        var covered = CanvasFrameDamage.Merge(regions.Select(r => Geometry.Intersect(new SKRectI(
+            r.Left / side * side, r.Top / side * side, (r.Right + side - 1) / side * side,
+            (r.Bottom + side - 1) / side * side), frame.Source)));
+        var pixels = covered.Sum(r => (long)r.Width * r.Height);
         var window = (long)frame.Source.Width * frame.Source.Height;
         if (frame.Nearest ? pixels * 4 > window * 3 : pixels * 3 > window) return plan;
-        return plan with { Regions = regions, StrokeTiles = frame, StrokeGeneration = strokePreviewGeneration };
+        return plan with { Regions = regions, StrokeTiles = frame, TileRegions = covered, StrokeGeneration = strokePreviewGeneration };
     }
 
-    private static Dictionary<SKPointI, StrokePreviewTile> CreateStrokeTiles(SKBitmap scratch, SKRectI[] regions, StrokePreviewFrame frame)
+    private static IEnumerable<(SKPointI Key, SKRectI Area)> StrokeParts(SKRectI[] regions)
+    {
+        const int side = StrokePreviewTileSide;
+        foreach (var covered in regions)
+        for (var y = covered.Top / side * side; y < covered.Bottom; y += side)
+        for (var x = covered.Left / side * side; x < covered.Right; x += side)
+            yield return (new(x, y), Geometry.Intersect(SKRectI.Create(x, y, side, side), covered));
+    }
+
+    private static Dictionary<SKPointI, StrokePreviewTile> CreateStrokeTiles(SKBitmap scratch, FramePlan plan)
     {
         Dictionary<SKPointI, StrokePreviewTile> replacements;
         lock (freeUpdates) replacements = freeUpdates.TryPop(out var saved) ? saved : [];
         try
         {
-            const int side = StrokePreviewTileSide;
-            foreach (var covered in regions)
-            for (var y = covered.Top / side * side; y < covered.Bottom; y += side)
-            for (var x = covered.Left / side * side; x < covered.Right; x += side)
+            var frame = plan.StrokeTiles!;
+            foreach (var (key, part) in StrokeParts(plan.TileRegions))
             {
-                var part = Geometry.Intersect(SKRectI.Create(x, y, side, side), covered);
                 var tile = RentStrokeTile(part.Width, part.Height);
                 try
                 {
@@ -125,7 +162,7 @@ public sealed partial class CanvasView
                     var target = StrokePreviewBounds(frame, part);
                     var local = part;
                     local.Offset(-frame.Source.Left, -frame.Source.Top);
-                    replacements.Add(new(x, y), new(new(tile, released: () => ReturnStrokeTile(tile)), local, target));
+                    replacements.Add(key, new(new(tile, released: () => ReturnStrokeTile(tile)), local, target));
                 }
                 catch { ReturnStrokeTile(tile); throw; }
             }

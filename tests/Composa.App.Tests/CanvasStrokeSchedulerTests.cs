@@ -370,6 +370,69 @@ public partial class CanvasFrameSchedulerTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Native_fractional_pan_presents_local_stroke_tiles_with_the_backing_sample_phase(bool blurred)
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(false, false);
+        var s = StrokeScene();
+        if (!blurred) s.Document.Layers.RemoveAt(s.Document.Layers.Count - 1);
+        s.ActiveLayer!.Effects = null;
+        var window = new MainWindow { Width = 1240, Height = 820 };
+        window.Show(); window.AddSession(s);
+        var canvas = window.Canvas;
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            s.Brush = new BrushSettings { Size = 18, Hardness = .65, Opacity = .7 };
+            s.Foreground = SKColors.Red;
+            s.View = s.View with { ShowGrid = false, ShowRulers = false, ShowGuides = false };
+            canvas.ZoomTo(1);
+            await Ready(canvas);
+            // Use a real canvas pan with a half-pixel origin so the test exercises
+            // presentation at the phase that previously required a new backing frame.
+            var displayOrigin = canvas.ToScreen(SKPoint.Empty);
+            var pan = typeof(Composa.App.Controls.CanvasView).GetMethod("PanBy",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            pan.Invoke(canvas, [new Vector(Math.Floor(displayOrigin.X) + .5 - displayOrigin.X,
+                Math.Floor(displayOrigin.Y) + .5 - displayOrigin.Y)]);
+            await Ready(canvas);
+            Assert.Equal(.5, canvas.ToScreen(SKPoint.Empty).X - Math.Floor(canvas.ToScreen(SKPoint.Empty).X), 6);
+
+            var copied = canvas.FrameCopiedPixels;
+            var rendered = canvas.FrameRenderedPixels;
+            var tiles = canvas.StrokeTileFrames;
+            var point = new SKPoint(211, 170);
+            Assert.True(s.BeginStroke(point, out _, backgroundFrames: true));
+            await Ready(canvas);
+            s.ContinueStroke(new SKPoint(238, 177));
+            await Ready(canvas);
+            Assert.Equal(tiles + 2, canvas.StrokeTileFrames);
+            Assert.Equal(copied, canvas.FrameCopiedPixels);
+            if (!blurred) Assert.InRange(canvas.FrameRenderedPixels - rendered, 1, 64 * 64);
+            var region = new SKRect(97, 110, 391, 240);
+            var live = CanvasRegion(window, region);
+            s.InvalidateAll();
+            await Ready(canvas);
+            Matches(canvas, s);
+            Assert.Equal(live, CanvasRegion(window, region));
+
+            s.ContinueStroke(new SKPoint(263, 183));
+            await Ready(canvas);
+            var reused = canvas.ReusedStrokeFrames;
+            s.EndStroke();
+            await Ready(canvas);
+            Assert.Equal(reused + 1, canvas.ReusedStrokeFrames);
+            Matches(canvas, s);
+        }
+        finally
+        {
+            s.CancelStroke(); s.MarkSaved("fractional-stroke.cmps", s.History.CurrentId); window.Close(); Pump();
+        }
+    }
+
     private static byte[] CanvasRegion(MainWindow window, SKRect region)
     {
         using var frame = window.GetLastRenderedFrame() ?? throw new InvalidOperationException("No canvas presentation");

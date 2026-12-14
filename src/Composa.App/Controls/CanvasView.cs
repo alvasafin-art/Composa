@@ -300,7 +300,8 @@ public sealed partial class CanvasView : Decorator
         moveHover = null;
         if (transformSelection != null && session != null && !transformSelection.SetEquals(session.Document.SelectedLayerIds))
             transformSelection = null;
-        InvalidateCanvas();
+        if (session?.IsCompletingCanvasStroke == true) InvalidateCanvasPixels();
+        else InvalidateCanvas();
     }
 
     // ---- Viewport -----------------------------------------------------------------------------------------------

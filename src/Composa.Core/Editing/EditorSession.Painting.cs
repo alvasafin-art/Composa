@@ -84,6 +84,10 @@ public sealed partial class EditorSession
     public float BrushPressure => IsStroking && PressureSensitive ? strokePressure : 1;
 
     public bool IsStroking => stroke != null;
+
+    /// <summary>The invalidation ends a paint or erase stroke whose native raster sampling stays identical at commit.</summary>
+    public bool IsCommittingNativeRasterStroke { get; private set; }
+    public bool IsCompletingCanvasStroke { get; private set; }
     /// <summary>Screen pixels per document pixel, told by the canvas, so Smoothing feels the same at any zoom.</summary>
     public double ViewZoom { get; set; } = 1;
     /// <summary>Lets a pen's pressure vary the brush size.</summary>
@@ -175,7 +179,8 @@ public sealed partial class EditorSession
 
         // The retouch veil needs live styles, but its effect cache cannot be reused
         // for the healed pixels installed at the end of the stroke.
-        var effectBase = !backgroundFrames && ViewZoom < 1 && document.WorkingDepth == ColorDepth.Eight && mode is (BrushMode.Paint or BrushMode.Erase)
+        var effectBase = (backgroundFrames || ViewZoom < 1) && document.WorkingDepth == ColorDepth.Eight &&
+            mode is (BrushMode.Paint or BrushMode.Erase) && (!backgroundFrames || !IsEditingMask && layer.Mask == null)
             ? LayerEffectsRenderer.CaptureStrokeBase(layer) : null;
         Begin(channelErase ? "Eraser" : mode.Value switch
         {
@@ -539,16 +544,42 @@ public sealed partial class EditorSession
             Invalidate(AffectedArea(layer));
         }
         var background = strokeFramePixels is { PreferWorker: true } or { HasCapture: true };
-        using var effectBase = strokeEffectBase;
+        var effectBase = strokeEffectBase;
         strokeEffectBase = null;
+        if (background && effectBase != null && ReferenceEquals(layer.Pixels, current.Working))
+        {
+            committedStrokeEffect?.Basis.Dispose();
+            committedStrokeEffect = new(layer.Id, current.Working, layer.Matrix, effectBase);
+            effectBase = null;
+        }
+        using var synchronousEffect = effectBase;
         CloseStroke(reuseLevels: strokeMode is not (BrushMode.Heal or BrushMode.Healing));
         if (strokeMode != BrushMode.Heal && document.WorkingDepth == ColorDepth.Eight && StrokeCanUsePatch(layer) != null
-            && (background || effectBase == null || !LayerEffectsRenderer.CacheStroke(layer, effectBase)))
+            && (background || synchronousEffect == null || !LayerEffectsRenderer.CacheStroke(layer, synchronousEffect)))
             finishingStrokeEffect = layer.Id;
         Commit();
-        // Replace any interactive sampling with canonical committed pixels.
-        if (background) Invalidate(StrokeDamageArea(current, layer, current.Touched));
-        NotifyLayerChange(LayerChangeKind.Stroke, layer);
+        IsCompletingCanvasStroke = background;
+        try
+        {
+            // Replace any interactive sampling with canonical committed pixels.
+            if (background)
+            {
+                var matrix = layer.Matrix;
+                IsCommittingNativeRasterStroke = strokeMode is BrushMode.Paint or BrushMode.Erase &&
+                    document.WorkingDepth == ColorDepth.Eight && document.SceneCamera == null &&
+                    !IsEditingChannel && !IsEditingMask && ReferenceEquals(layer.Pixels, current.Working) &&
+                    layer is { Kind: LayerKind.Raster, Effects: null, Mask: null, VectorMask: null, FilterSource: null, HasWarp: false } &&
+                    matrix == SKMatrix.CreateTranslation(matrix.TransX, matrix.TransY) &&
+                    matrix.TransX == MathF.Round(matrix.TransX) && matrix.TransY == MathF.Round(matrix.TransY);
+                Invalidate(StrokeDamageArea(current, layer, current.Touched));
+            }
+            NotifyLayerChange(LayerChangeKind.Stroke, layer);
+        }
+        finally
+        {
+            IsCommittingNativeRasterStroke = false;
+            IsCompletingCanvasStroke = false;
+        }
         PrepareFirstBrushDab();
     }
 

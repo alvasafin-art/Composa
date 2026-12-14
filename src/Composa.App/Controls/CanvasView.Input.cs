@@ -934,7 +934,8 @@ public sealed partial class CanvasView
             if (session.Tool == Tool.Move) UpdateMoveHover(releasePosition, e.KeyModifiers);
         }
         if (wasTemporaryMove || finished == Drag.Eyedropper) UpdateCursor();
-        InvalidateCanvas();
+        if (finished == Drag.Stroke) InvalidateBrushCursor();
+        else InvalidateCanvas();
     }
 
     private bool IsOverLibraryCopyTarget(Point position) => !temporaryMove && session is { Tool: Tool.Move, IsEditingMask: false, IsEditingChannel: false } source

@@ -460,6 +460,8 @@ public sealed partial class EditorSession
     /// <summary>Releases the closed tab's document, history and caches. Captured snapshots keep their own bitmaps.</summary>
     public void ReleaseClosedResources(IEnumerable<EditorSession> remaining)
     {
+        committedStrokeEffect?.Basis.Dispose();
+        committedStrokeEffect = null;
         inactiveRasters = null;
         artboardContents.Clear();
         ArtboardLayoutChanged();

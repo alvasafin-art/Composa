@@ -92,6 +92,43 @@ public class StrokeFrameSnapshotTests
     }
 
     [Fact]
+    public async Task The_worker_reuses_the_committed_stroke_effect_and_matches_a_fresh_style_render()
+    {
+        var s = EditorSession.NewCanvas(620, 420);
+        var layer = s.ActiveLayer!;
+        using (var canvas = new SKCanvas(layer.Pixels!))
+        using (var paint = new SKPaint { Color = new SKColor(40, 109, 210, 190) })
+        {
+            canvas.DrawRect(40, 70, 235, 230, paint);
+            canvas.DrawRect(275, 110, 140, 105, paint);
+        }
+        Pixels.Invalidate(layer.Pixels!);
+        layer.Effects = new LayerEffects { Shadow = new() { Enabled = true, Blur = 12, Distance = 8 },
+            Stroke = new() { Enabled = true, Size = 5 } };
+        var visible = layer.Effects.Visible();
+        Assert.NotNull(LayerEffectsRenderer.Cached(layer.Pixels!, null, visible));
+        s.Brush = new BrushSettings { Size = 34, Hardness = .5 };
+        Assert.True(s.BeginStroke(new(172, 210), out _, backgroundFrames: true));
+        s.ContinueStroke(new(241, 174));
+        s.EndStroke();
+        var pixels = layer.Pixels!;
+        Assert.Null(LayerEffectsRenderer.Cached(pixels, null, visible, 1, existingOnly: true));
+
+        using var captured = Assert.IsType<EditorSession.CanvasFrameCapture>(s.CaptureCanvasRenderFrame());
+        await Task.Run(() =>
+        {
+            captured.Prepare();
+            var retained = LayerEffectsRenderer.Cached(pixels, null, visible, 1, existingOnly: true);
+            Assert.NotNull(retained);
+            var fresh = LayerEffectsRenderer.Render(pixels, null, visible);
+            Assert.NotNull(fresh);
+            using var expected = fresh.Value.Image;
+            Assert.Equal(fresh.Value.Inset, retained.Value.Inset);
+            Assert.Equal(expected.Bytes, retained.Value.Image.Bytes);
+        });
+    }
+
+    [Fact]
     public async Task A_long_diagonal_input_copies_only_source_tiles_along_its_path()
     {
         var s = EditorSession.NewCanvas(1024, 1024, SKColors.White);
