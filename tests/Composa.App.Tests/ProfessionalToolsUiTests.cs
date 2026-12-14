@@ -131,7 +131,13 @@ public class ProfessionalToolsUiTests
         session.Fill(SKColors.Blue);
         session.Deselect();
         var source = session.ActiveLayer!.Pixels;
-        var before = session.Composite().GetPixel(39, 30);
+        SKColor ViewportPixel()
+        {
+            using var output = Composa.Rendering.Pixels.NewColor(80, 60);
+            session.RenderView(output, output.Info.Rect, Composa.Rendering.RenderView.Identity);
+            return output.GetPixel(39, 30);
+        }
+        var before = ViewportPixel();
         var history = session.History.CurrentId;
         Layer? Preview() => FilterPreviewAssertions.DisplayedLayer(session);
         var method = typeof(MainWindow).GetMethod("SmartFilter", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -147,7 +153,8 @@ public class ProfessionalToolsUiTests
         var preview = Assert.IsType<Layer>(Preview());
         Assert.NotNull(preview.FilterSource); Assert.Single(preview.SmartFilters); Assert.NotSame(source, preview.Pixels);
         Assert.Equal(radius.Value, preview.SmartFilters.Single().Settings.Radius);
-        Assert.NotEqual(before, session.Composite().GetPixel(39, 30));
+        Assert.NotEqual(before, ViewportPixel());
+        Assert.Equal(before, session.Composite().GetPixel(39, 30));
         Assert.Same(source, session.ActiveLayer.Pixels); Assert.Empty(session.ActiveLayer.SmartFilters);
         using (var exported = session.Flatten()) Assert.Equal(before, exported.GetPixel(39, 30));
         Assert.Equal(history, session.History.CurrentId);
@@ -155,7 +162,7 @@ public class ProfessionalToolsUiTests
         panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Cancel"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await edit;
-        Assert.Null(Preview()); Assert.Equal(before, session.Composite().GetPixel(39, 30)); Assert.Equal(history, session.History.CurrentId);
+        Assert.Null(Preview()); Assert.Equal(before, ViewportPixel()); Assert.Equal(history, session.History.CurrentId);
         Assert.Same(source, session.ActiveLayer!.Pixels); Assert.Null(session.ActiveLayer.FilterSource); Assert.False(session.IsInteracting);
         session.MarkSaved("preview.cmps", session.History.CurrentId); window.Close();
     }
