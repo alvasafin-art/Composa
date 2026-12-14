@@ -38,9 +38,10 @@ public sealed class LayerEffectsPerformanceTests(ITestOutputHelper output)
                 document.Layers.Add(layer);
             }
             var session = new EditorSession(document);
+            var effectsOnly = new RenderOptions { BypassCompositionCache = true };
             var start = LayerEffectsRenderer.CacheStatistics();
             var started = Stopwatch.GetTimestamp();
-            session.RenderViewportFrame(actual, actual.Info.Rect, RenderView.Identity);
+            DocumentRenderer.Render(document, actual, actual.Info.Rect, RenderView.Identity, effectsOnly);
             var coldTime = Stopwatch.GetElapsedTime(started);
             var cold = LayerEffectsRenderer.CacheStatistics();
             Assert.Equal(count, cold.Calculations - start.Calculations);
@@ -59,7 +60,7 @@ public sealed class LayerEffectsPerformanceTests(ITestOutputHelper output)
             {
                 var before = LayerEffectsRenderer.CacheStatistics();
                 started = Stopwatch.GetTimestamp();
-                session.RenderViewportFrame(actual, actual.Info.Rect, RenderView.Identity);
+                DocumentRenderer.Render(document, actual, actual.Info.Rect, RenderView.Identity, effectsOnly);
                 times.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 var after = LayerEffectsRenderer.CacheStatistics();
                 Assert.Equal(Math.Max(0, count - 128), after.Calculations - before.Calculations);
@@ -67,6 +68,15 @@ public sealed class LayerEffectsPerformanceTests(ITestOutputHelper output)
                 Assert.InRange(after.Bytes, 1, size == 2048 ? 48L * 1024 * 1024 : 384L * 1024 * 1024);
                 AssertExact(reference, actual);
             }
+            // Check the integrated path too. Once the final stack is resident,
+            // even layers outside the effects LRU must require no recalculation.
+            session.RenderViewportFrame(actual, actual.Info.Rect, RenderView.Identity);
+            AssertExact(reference, actual);
+            var warm = LayerEffectsRenderer.CacheStatistics();
+            actual.Erase(SKColors.Magenta);
+            session.RenderViewportFrame(actual, actual.Info.Rect, RenderView.Identity);
+            AssertExact(reference, actual);
+            Assert.Equal(warm.Calculations, LayerEffectsRenderer.CacheStatistics().Calculations);
             if (size == 2048)
                 Assert.InRange(cold.Pixels - start.Pixels, 1, (long)count * 640 * 640);
             output.WriteLine($"{count} × {size}, cold {coldTime.TotalMilliseconds:F2} ms, warm median {times.Order().ElementAt(2):F2} ms, " +

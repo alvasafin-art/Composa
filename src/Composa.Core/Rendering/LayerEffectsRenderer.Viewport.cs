@@ -15,7 +15,7 @@ public static partial class LayerEffectsRenderer
         // Small sources keep one complete effect and its existing stroke and
         // pyramid reuse. Local rendering pays off on sources that are costly
         // to copy even before adding style padding.
-        if (pixels.ByteCount < LargeEffectBytes || visible.GradientOverlay != null || Pixels.IsLive(pixels) || Pixels.IsLive(layer.Pixels)
+        if (pixels.ByteCount < LargeEffectBytes || visible.GradientOverlay != null || Pixels.IsLive(pixels) || layer.Pixels is { } source && Pixels.IsLive(source)
             || mask != null && Pixels.IsLive(mask)
             || layer.Transform.Distort != null) return null;
         var matrix = layer.Matrix;
