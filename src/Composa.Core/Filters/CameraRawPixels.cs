@@ -484,15 +484,31 @@ public static unsafe class CameraRawPixels
                 sum -= source[y * width + ClampedIndex(x - radius, width)];
             }
         }, cancellation);
-        ForRows(width, x =>
+        // Read consecutive pixels instead of walking a complete column at a time.
+        // Each lane keeps the original double-precision sum and operation order.
+        const int columns = 96;
+        ForRows((width + columns - 1) / columns, block =>
         {
-            double sum = 0;
-            for (var k = -radius; k <= radius; k++) sum += temp[ClampedIndex(k, height) * width + x];
+            int left = block * columns;
+            int count = Math.Min(columns, width - left);
+            Span<double> sums = stackalloc double[columns];
+            sums.Clear();
+            for (var k = -radius; k <= radius; k++)
+            {
+                var start = ClampedIndex(k, height) * width + left;
+                for (int x = 0; x < count; x++) sums[x] += temp[start + x];
+            }
             for (var y = 0; y < height; y++)
             {
-                destination[y * width + x] = (float)(sum / window);
-                sum += temp[ClampedIndex(y + radius + 1, height) * width + x];
-                sum -= temp[ClampedIndex(y - radius, height) * width + x];
+                int output = y * width + left;
+                int incoming = ClampedIndex(y + radius + 1, height) * width + left;
+                int outgoing = ClampedIndex(y - radius, height) * width + left;
+                for (int x = 0; x < count; x++)
+                {
+                    destination[output + x] = (float)(sums[x] / window);
+                    sums[x] += temp[incoming + x];
+                    sums[x] -= temp[outgoing + x];
+                }
             }
         }, cancellation);
     }
@@ -502,7 +518,7 @@ public static unsafe class CameraRawPixels
     private static float[] LumaPlane(PlanePool pool, byte* pixels, int width, int height, int stride, bool floating = false,
         bool owned = false, CancellationToken cancellation = default)
     {
-        var luma = owned ? GC.AllocateUninitializedArray<float>(width * height) : pool.Rent(width * height);
+        var luma = owned ? GC.AllocateUninitializedArray<float>(width * height) : pool.Rent(width * height, clear: false);
         ForRows(height, y =>
         {
             var row = pixels + (long)y * stride;
@@ -757,7 +773,7 @@ public static unsafe class CameraRawPixels
             var luma = cache?.Luma(Luma) ?? Luma();
             float[] Blur(float[] input, int radius)
             {
-                var output = cache == null ? pool.Rent(width * height) : GC.AllocateUninitializedArray<float>(width * height);
+                var output = cache == null ? pool.Rent(width * height, clear: false) : GC.AllocateUninitializedArray<float>(width * height);
                 BoxBlur(input, output, width, height, radius, cancellation);
                 return output;
             }

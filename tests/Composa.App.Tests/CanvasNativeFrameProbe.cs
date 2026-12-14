@@ -18,7 +18,7 @@ internal sealed class CanvasNativeFrameProbe(MainWindow window) : Control
     private string? latest;
     internal string Latest => Volatile.Read(ref latest) ?? throw new InvalidOperationException("No native canvas frame");
     internal Exception? Error;
-    internal Action<long, string>? Presented;
+    internal Action<long, string>? Presented = null;
     internal SKRectI? Sample;
     internal int Frames;
     internal long LastAt;

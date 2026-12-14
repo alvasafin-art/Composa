@@ -20,6 +20,38 @@ public class CameraRawTests
     private static readonly SKColor Gray = new(128, 128, 128);
 
     [Theory]
+    [InlineData(5, 3, 7)]
+    [InlineData(96, 43, 1)]
+    [InlineData(291, 131, 4)]
+    public void Spatial_blur_keeps_scalar_precision_at_edges_and_partial_blocks(int width, int height, int radius)
+    {
+        var random = new Random(131);
+        var input = Enumerable.Range(0, width * height).Select(_ => random.NextSingle()).ToArray();
+        var rows = new float[input.Length];
+        var expected = new float[input.Length];
+        var result = new float[input.Length];
+        int window = radius * 2 + 1;
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            double sum = 0;
+            for (int k = -radius; k <= radius; k++) sum += input[y * width + Math.Clamp(x + k, 0, width - 1)];
+            rows[y * width + x] = (float)(sum / window);
+        }
+        for (int x = 0; x < width; x++)
+        for (int y = 0; y < height; y++)
+        {
+            double sum = 0;
+            for (int k = -radius; k <= radius; k++) sum += rows[Math.Clamp(y + k, 0, height - 1) * width + x];
+            expected[y * width + x] = (float)(sum / window);
+        }
+        var method = typeof(CameraRawPixels).GetMethod("BoxBlur",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        method.Invoke(null, [input, result, width, height, radius, CancellationToken.None]);
+        Assert.Equal(expected, result);
+    }
+
+    [Theory]
     [InlineData(1.37, 32, -47, 12)]
     [InlineData(-2.4, -16, 23, -55)]
     public void Byte_channel_curves_match_scalar_grading_for_all_levels_and_transparency(
