@@ -142,7 +142,8 @@ internal sealed class Tile : IDisposable
 public sealed class RenderOptions
 {
     internal IReadOnlyDictionary<SKBitmap, (SKImage Image, int Level)>? PreparedLevels { get; init; }
-    internal CancellationToken Cancellation { get; init; }
+    /// <summary>Stops background rendering when the target is no longer needed.</summary>
+    public CancellationToken Cancellation { get; init; }
     internal bool BypassCompositionCache { get; init; }
     internal IReadOnlyDictionary<Guid, (SKBitmap Image, int Inset)>? PreparedEffects { get; init; }
     /// <summary>Layers replaced while rendering (hidden for solo, or swapped for previews).</summary>
@@ -272,9 +273,11 @@ public static partial class DocumentRenderer
         if (area.IsEmpty) return false;
         if (document.SceneCamera is { HasMotion: true } effect && effect.Fits(document))
         {
-            using var plan = SceneCameraRenderer.Prepare(document, effect, interactive: false, options: options);
-            using var frame = plan.Render(effect.Settings, effect.Fill, includeMissing: false, options?.Cancellation ?? default);
-            RenderViewport(plan.Presentation(frame), target, area, view, null, viewport, parallelizeLayerStrips, exactDamage);
+            var cancellation = options?.Cancellation ?? default;
+            using var plan = SceneCameraRenderer.Prepare(document, effect, interactive: false, cancellation, options);
+            using var frame = plan.Render(effect.Settings, effect.Fill, includeMissing: false, cancellation);
+            var presentation = cancellation.CanBeCanceled ? new RenderOptions { Cancellation = cancellation } : null;
+            RenderViewport(plan.Presentation(frame), target, area, view, presentation, viewport, parallelizeLayerStrips, exactDamage);
             return false;
         }
         if (TryCopyRasterViewport(document, target, area, view, options))

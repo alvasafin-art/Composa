@@ -15,6 +15,7 @@ public sealed partial class CanvasView
         internal string Name { get; } = name;
         internal bool Visible;
         internal ViewportImage? Preview;
+        internal CancellationTokenSource? Cancellation;
     }
 
     private sealed record ArtboardCopyOverlay(SKRect Bounds, SKPoint Source, string Name, string Hint, ViewportImage? Image);
@@ -46,24 +47,27 @@ public sealed partial class CanvasView
     private async void StartArtboardCopyPreview(ArtboardCopyGesture copy)
     {
         SKBitmap? bitmap = null;
+        using var cancellation = new CancellationTokenSource();
+        copy.Cancellation = cancellation;
         try
         {
             var snapshot = copy.Source.Contents.Clone();
             var profile = DisplayProfile;
-            bitmap = await Task.Run(() => RenderArtboardCopy(snapshot, profile));
+            bitmap = await Task.Run(() => RenderArtboardCopy(snapshot, profile, cancellation.Token), cancellation.Token);
             if (artboardCopy != copy) return;
             copy.Preview = new ViewportImage(bitmap, ownsPixels: true);
             bitmap = null;
             InvalidateCanvas();
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error) when (error is InvalidOperationException or OutOfMemoryException)
         {
             System.Diagnostics.Trace.WriteLine(error);
         }
-        finally { bitmap?.Dispose(); }
+        finally { copy.Cancellation = null; bitmap?.Dispose(); }
     }
 
-    private static SKBitmap RenderArtboardCopy(Document document, RgbProfile profile)
+    private static SKBitmap RenderArtboardCopy(Document document, RgbProfile profile, CancellationToken token)
     {
         const int longestSide = 512;
         var scale = Math.Min(1f, longestSide / (float)Math.Max(document.Width, document.Height));
@@ -72,7 +76,7 @@ public sealed partial class CanvasView
         var bitmap = Pixels.NewWorkingColor(width, height, ColorDepth.Eight, profile);
         try
         {
-            DocumentRenderer.Render(document, bitmap, SKRectI.Create(width, height), new RenderView(scale, SKPoint.Empty));
+            DocumentRenderer.Render(document, bitmap, SKRectI.Create(width, height), new RenderView(scale, SKPoint.Empty), new() { Cancellation = token });
             return bitmap;
         }
         catch { bitmap.Dispose(); throw; }
@@ -104,6 +108,7 @@ public sealed partial class CanvasView
     {
         if (artboardCopy is not { } copy) return;
         artboardCopy = null;
+        copy.Cancellation?.Cancel();
         copy.Preview?.Release();
         if (drag == Drag.ArtboardCopy) drag = Drag.None;
         if (copy.Pointer.Captured == this) copy.Pointer.Capture(null);

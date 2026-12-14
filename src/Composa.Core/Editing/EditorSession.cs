@@ -372,7 +372,8 @@ public sealed partial class EditorSession
             editingAlphaChannel = alpha == null ? null : document.AlphaChannels.FirstOrDefault(pair => ReferenceEquals(pair.Value, alpha)).Key;
         if (editingAlphaChannel == null) AlphaChannelOverlay = false;
         if (resized) composite = null;
-        InvalidateAll();
+        if (hadArtboards || project != null) InvalidateArtboardView();
+        else InvalidateAll();
         LayersChanged?.Invoke();
         SelectionChanged?.Invoke();
         ChannelsChanged?.Invoke();
@@ -429,6 +430,7 @@ public sealed partial class EditorSession
 
     public void Invalidate(SKRectI area)
     {
+        ArtboardPixelsChanged();
         dirty = Geometry.Union(dirty, Geometry.Intersect(area, document.Bounds));
         NotifyCanvasChanged(area);
     }
@@ -439,6 +441,7 @@ public sealed partial class EditorSession
 
     private void InvalidateAll(VisibilityChange? visibility)
     {
+        ArtboardPixelsChanged();
         dirty = document.Bounds;
         NotifyCanvasChanged(null, visibility);
     }
@@ -455,6 +458,8 @@ public sealed partial class EditorSession
     public void ReleaseClosedResources(IEnumerable<EditorSession> remaining)
     {
         inactiveRasters = null;
+        artboardContents.Clear();
+        ArtboardLayoutChanged();
         var closed = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         var inUse = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         DiscardPreparedBrushDab();
