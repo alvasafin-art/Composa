@@ -9,6 +9,8 @@ using SkiaSharp;
 
 namespace Composa.App.AI;
 
+internal sealed class AiArtboardChangedException() : OperationCanceledException("AI result was cancelled because the active artboard changed.");
+
 public sealed partial class AiTaskService : IAiTaskRunner
 {
     private readonly Func<string> serverUrl;
@@ -210,6 +212,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
     {
         if (editor.Session.IsInteracting && (targetAvailable != null || !editor.Session.IsInTransaction))
             throw new InvalidOperationException("Finish the current interaction before running AI.");
+        var artboard = editor.Session.ActiveArtboard?.Id;
         var requestedTask = request.Task;
         request = PrepareRequest(editor.Session, request);
         if (request.Task == AiTaskKind.MatchToScene && request.Scene.MatchMode == SceneMatchMode.ToneAndColor)
@@ -491,7 +494,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 #if CANVAS_PERFORMANCE
                 var waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                await WaitForResultTargetAsync(editor.Session, targetAvailable, linked.Token);
+                await WaitForResultTargetAsync(editor.Session, targetAvailable, linked.Token, artboard);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI wait to apply", waitStart);
                 var applyStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -539,14 +542,20 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (targetAvailable?.Invoke() == false) throw new OperationCanceledException();
     }
 
-    private static async Task WaitForResultTargetAsync(EditorSession session, Func<bool>? targetAvailable, CancellationToken token)
+    private static async Task WaitForResultTargetAsync(EditorSession session, Func<bool>? targetAvailable, CancellationToken token, Guid? artboard)
     {
-        EnsureTargetAvailable(targetAvailable, token);
+        void Check()
+        {
+            EnsureTargetAvailable(targetAvailable, token);
+            if (session.ActiveArtboard?.Id != artboard)
+                throw new AiArtboardChangedException();
+        }
+        Check();
         // Scripts may be awaiting AI inside their own transaction.
         while (session.IsInteracting && (targetAvailable != null || !session.IsInTransaction))
         {
             await Task.Delay(50, token);
-            EnsureTargetAvailable(targetAvailable, token);
+            Check();
         }
     }
 
@@ -773,9 +782,13 @@ public sealed partial class AiTaskService : IAiTaskRunner
         StateChanged?.Invoke();
     }
 
+    internal Action<string>? ValidateServer { get; init; }
+
     private IComfyConnection Client(string? overrideUrl = null)
     {
-        var client = clientFactory(overrideUrl ?? serverUrl());
+        var url = overrideUrl ?? serverUrl();
+        ValidateServer?.Invoke(url);
+        var client = clientFactory(url);
         if (client is ComfyClient transport)
             transport.Credential = () => transport.Address == ComfyServerAddress.Parse(serverUrl()) ? Credential : null;
         client.ConnectionTimeout = TimeSpan.FromSeconds(Math.Clamp(ConnectionTimeoutSeconds, 1, 120));

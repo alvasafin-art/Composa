@@ -34,7 +34,7 @@ public sealed partial class EditorSession
             else
             {
                 var folder=Layer.Group("AI "+task.DisplayName()+" Variants"); folder.Tags.Add("ai-variants");
-                document.InsertAboveActive(folder);
+                document.InsertAboveActive(folder, height: 2); // Reserve the variant group and its output layers.
                 for(var index=0;index<results.Count;index++)
                 {
                     document.SetActive(folder.Id);

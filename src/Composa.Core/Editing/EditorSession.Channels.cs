@@ -59,8 +59,8 @@ public sealed partial class EditorSession
         FinishText(); name = ChannelName(name);
         if (document.AlphaChannels.ContainsKey(name)) throw new ArgumentException("An alpha channel already has that name.");
         if (document.AlphaChannels.Count >= 64) throw new InvalidOperationException("The project already has 64 alpha channels.");
-        if (document.RasterPixels() + ((long)document.Width * document.Height + 3) / 4 > DocumentLimits.DocumentPixelBudget)
-            throw new InvalidOperationException("This alpha channel exceeds the document raster budget.");
+        var selection = fromSelection ? document.Selection : null;
+        CheckChannelBudget(name, selection?.ByteCount ?? (long)document.Width * document.Height);
         var mask = fromSelection && document.Selection != null ? Pixels.Clone(document.Selection) : Pixels.NewLayerMask(document.Width, document.Height);
         if (!fromSelection && revealAll) mask.Erase(SKColors.White);
         Apply("New Alpha Channel", () => document.AlphaChannels.Add(name, mask)); EditAlphaChannel(name); LayersChanged?.Invoke();
@@ -148,14 +148,28 @@ public sealed partial class EditorSession
 
     public void SaveSelection(string name)
     {
-        FinishText(); name = name.Trim();
-        if (document.Selection == null || name.Length is 0 or > 200) return;
-        if (document.AlphaChannels.Count >= 64 && !document.AlphaChannels.ContainsKey(name)) throw new InvalidOperationException("The project already has 64 saved selections.");
-        if (!document.AlphaChannels.ContainsKey(name) && document.RasterPixels() + (long)document.Width * document.Height > DocumentLimits.DocumentPixelBudget)
-            throw new InvalidOperationException("Saved selection exceeds the document raster budget.");
-        Apply("Save Selection", () => document.AlphaChannels[name] = document.Selection);
+        FinishText();
+        if (document.Selection is not { } selection) return;
+        name = ChannelName(name);
+        if (document.AlphaChannels.Count >= 64 && !document.AlphaChannels.ContainsKey(name))
+            throw new InvalidOperationException("The project already has 64 alpha channels. Replace an existing channel or delete one first.");
+        CheckChannelBudget(name, selection.ByteCount, selection);
+        Apply("Save Selection", () => document.AlphaChannels[name] = selection);
         LayersChanged?.Invoke(); ChannelsChanged?.Invoke();
     }
+    private void CheckChannelBudget(string name, long bytes, SKBitmap? shared = null)
+    {
+        if (ChannelRasterUnits(name, bytes, shared) > DocumentLimits.DocumentPixelBudget)
+            throw new InvalidOperationException("This alpha channel exceeds the document raster budget.");
+    }
+
+    internal long ChannelRasterUnits(string name, long bytes, SKBitmap? shared = null)
+    {
+        var (existing, units) = ProjectRasterUsage(shared, replacingChannel: name);
+        if (!existing) units += (bytes + 3) / 4;
+        return units;
+    }
+
     public void LoadSelection(string name, SelectionMode mode = SelectionMode.Replace)
     {
         if (!document.AlphaChannels.TryGetValue(name, out var mask)) return;

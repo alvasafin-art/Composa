@@ -64,7 +64,7 @@ public static partial class PsdExport
     private static bool NeedsAppearance(Document document) => document.SceneCamera is { HasMotion: true } || document.AllLayers().Any(l => l.IsAdjustment);
 
     /// <summary>Writes beside the destination and replaces it only after a complete, flushed file exists.</summary>
-    public static void Save(Document document, string path, Action? beforeReplace = null)
+    public static void Save(Document document, string path, Action? beforeReplace = null, Action<Stream>? encoded = null)
     {
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
@@ -73,6 +73,7 @@ public static partial class PsdExport
             {
                 Write(document, stream);
                 stream.Flush(flushToDisk: true);
+                if (encoded != null) { stream.Position = 0; encoded(stream); }
             }
             beforeReplace?.Invoke();
             File.Move(temp, path, overwrite: true);
@@ -153,6 +154,8 @@ public static partial class PsdExport
 
     private static void Write(Document document, Stream stream, bool largeDocument)
     {
+        if (document.Artboards.Count > 0)
+            throw new InvalidDataException("Export artboards to images or save the project as .cmps.");
         if (!stream.CanWrite || !stream.CanSeek) throw new ArgumentException("Photoshop export needs a writable, seekable stream.", nameof(stream));
         if (!DocumentLimits.FitsSurface(document.Width, document.Height)) throw PsdException.TooLarge();
         var records = Records(document);

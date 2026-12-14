@@ -160,6 +160,25 @@ internal static class StudioSettingsLayout
         return grid;
     }
 
+    internal static Grid EditorFields(params Control[] fields)
+    {
+        var grid = Columns("*,*,*", fields);
+        grid.RowDefinitions = new RowDefinitions(fields.Length == 2 ? "Auto,Auto" : "Auto,Auto,Auto");
+        grid.SizeChanged += (_, args) =>
+        {
+            bool stack = args.NewSize.Width < 3 * 190 + 2 * grid.ColumnSpacing;
+            if (stack == (Grid.GetRow(fields[1]) == 1)) return;
+            grid.RowSpacing = stack ? 10 : 0;
+            for (var i = 0; i < fields.Length; i++)
+            {
+                Grid.SetRow(fields[i], stack ? i : 0);
+                Grid.SetColumn(fields[i], stack ? 0 : i);
+                Grid.SetColumnSpan(fields[i], stack ? 3 : 1);
+            }
+        };
+        return grid;
+    }
+
     internal static Grid MasterDetail(Control master, Control detail, double wideWidth)
     {
         var grid = Columns("215,*", master, detail);

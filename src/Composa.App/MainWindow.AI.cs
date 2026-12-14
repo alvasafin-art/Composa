@@ -1038,7 +1038,14 @@ public sealed partial class MainWindow
         try
         {
             if (!await setup.InstallAsync()) ShowProblem(SettingsTransfer.Status);
-            else RefreshObjectModelChoices();
+            else
+            {
+                modelDrafts.Clear();
+                automaticModelDrafts.Clear();
+                RefreshEditorModels();
+                RefreshAiUi();
+                RefreshObjectModelChoices();
+            }
         }
         catch (Exception error) { ShowProblem(error.Message); }
         finally
@@ -1262,6 +1269,7 @@ public sealed partial class MainWindow
             if (canvasExpanded && ReferenceEquals(session, targetSession) && targetSession.Tool == Tool.Crop)
                 canvas.ResetCropToCanvas();
         }
+        catch (AiArtboardChangedException error) { ShowProblem(error.Message); }
         catch (OperationCanceledException) { }
         catch (Exception error) { AiFailed(error.Message); }
     }

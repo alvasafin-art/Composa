@@ -67,6 +67,30 @@ public sealed partial class EditorSession
     public void UpdateSmartObject(SmartObjectSource expected, Document content)
         => ReplaceSmartObject(expected, content, expected.Link is { } link ? link with { HasLocalEdits = true } : null, "Update Smart Object");
 
+    /// <summary>Commit a contents tab to the board it came from, even if another board is now active.</summary>
+    public void ReplaceSmartObjectOnArtboard(Guid? boardId, SmartObjectSource expected, Document content, SmartObjectLink? link, string name)
+    {
+        if (IsInteracting && !IsEditingText || IsInTransaction)
+            throw new InvalidOperationException("Finish the current edit before saving contents.");
+        FinishText();
+        if (boardId == ActiveArtboard?.Id)
+        {
+            ReplaceSmartObject(expected, content, link, name);
+            return;
+        }
+        var index = project?.ArtboardItems.FindIndex(board => board.Id == boardId) ?? -1;
+        if (index < 0) throw new InvalidOperationException("The original artboard is no longer available. Save these contents as a separate project.");
+        // Inactive documents are shared with history. Edit a private copy with that board's
+        // own profile, layer transforms and filters before committing it as a single change.
+        var original = project!.ArtboardItems[index];
+        var edit = new EditorSession(original.Contents.Clone());
+        edit.ReplaceSmartObject(expected, content, link, name);
+        Apply(name, () => project!.ArtboardItems[index] = original with { Contents = edit.Document });
+        NotifyArtboardChange(ActiveArtboard);
+        InvalidateAll();
+        LayersChanged?.Invoke();
+    }
+
     public void ReplaceSmartObject(SmartObjectSource expected, Document content, SmartObjectLink? link = null, string name = "Replace Smart Object Contents")
     {
         FinishText();

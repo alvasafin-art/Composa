@@ -255,6 +255,12 @@ public sealed partial class MainWindow
         // Avalonia can retain detached controls. Resolve their target on demand so an
         // old inspector cannot keep a closed layer's bitmap alive.
         var CurrentLayer = InspectorLayerTarget(s, layerId);
+        refreshOptions += () =>
+        {
+            if (CurrentLayer() is not { } current || layerTitle.Text == current.Name) return;
+            layerTitle.Text = current.Name;
+            ToolTip.SetTip(layerTitle, current.Name);
+        };
         if (s.Tool == Tool.Brush && layer is { IsLive: false, Pixels: not null })
         {
             BuildBrushColorProperties(body, s, CurrentLayer);

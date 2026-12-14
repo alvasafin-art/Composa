@@ -308,6 +308,9 @@ internal sealed partial class AiSetupWizard
         if (!demo && source == "comfy" && comfy == "install")
             list.Children.Add(Note(T("С учётом распаковки ≈ ", "Including extraction ≈ ") + Size(RequiredBytes) +
                 T("  ·  Свободно ", "  ·  Available ") + Size(FreeBytes)));
+        if (MayNeedExtraRuntime)
+            list.Children.Add(Note(T("Среда выполнения MoGe или Marigold может потребовать дополнительного места. Её загрузка не включена в оценку.",
+                "The MoGe or Marigold runtime may need additional disk space. Its download is outside this estimate.")));
         if (removals.Count > 0) list.Children.Add(Note(T("Будут удалены · ", "To remove · ") + string.Join(", ", removals), Palette.Accent));
         if (source == "comfy" && comfy == "install") list.Children.Add(Note(T("Сначала установятся инструменты Composa. Редактором можно пользоваться, пока остальные файлы загружаются в фоне.",
             "Composa tools install first. You can use the editor while the remaining files download in the background.")));

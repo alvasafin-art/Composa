@@ -284,14 +284,18 @@ public static partial class SvgImporter
             nodes.Add(BezierNode.Corner(n.X, n.Y) with { StartsContour = starts });
         }
         static SKPoint Interpolate(SKPoint a, SKPoint b, float t) => new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
-        var closed = true;
-        var ended = true;
+        var closed = false;
+        var contour = 0;
+        List<int>? openContours = null;
+        bool ended = true;
         for (var verb = iterator.Next(points); verb != SKPathVerb.Done; verb = iterator.Next(points))
         {
             switch (verb)
             {
                 case SKPathVerb.Move:
-                    closed &= ended; ended = false;
+                    if (!ended) (openContours ??= []).Add(contour);
+                    contour = nodes.Count;
+                    ended = false;
                     Add(points[0], nodes.Count > 0);
                     break;
                 case SKPathVerb.Line: Add(points[1]); break;
@@ -308,12 +312,21 @@ public static partial class SvgImporter
                     Add(last);
                     nodes[^1] = nodes[^1] with { InX = b.X, InY = b.Y };
                     break;
-                case SKPathVerb.Close: ended = true; break;
+                case SKPathVerb.Close: closed = ended = true; break;
             }
         }
-        closed &= ended;
-        if (nodes.Count < 2 || !closed && fill && nodes.Any(node => node.StartsContour)) return null;
-        return new VectorPath { Closed = closed || fill, EvenOdd = evenOdd, Nodes = nodes.ToArray() };
+        if (nodes.Count < 2 || (fill && !closed && openContours != null)) return null;
+        if (closed && (!ended || openContours != null))
+        {
+            // The editor fills only explicitly closed contours in a mixed path.
+            // Keep the existing raster fallback when SVG would also fill open contours.
+            if (fill) return null;
+            if (!ended) nodes[contour] = nodes[contour] with { OpensContour = true };
+            if (openContours != null)
+                foreach (var start in openContours) nodes[start] = nodes[start] with { OpensContour = true };
+        }
+        // The fill implicitly spans the endpoints. Only an explicit close also strokes that edge.
+        return new VectorPath { Closed = closed, EvenOdd = evenOdd, Nodes = nodes.ToArray() };
     }
 
     private static bool Paint(string value, string alpha, IReadOnlyDictionary<string, XElement> gradients, SKRect ink,
@@ -377,6 +390,12 @@ public static partial class SvgImporter
         if (value == "none") return true;
         value = value switch { "black" => "#000000", "white" => "#ffffff", "red" => "#ff0000",
             "green" => "#008000", "blue" => "#0000ff", "transparent" => "#00000000", _ => value };
+        // CSS places alpha last in #RGBA and #RRGGBBAA. SKColor expects it first.
+        if (value.StartsWith('#') && value.Length is 5 or 9)
+        {
+            if (value.Length == 5) value = $"#{value[1]}{value[1]}{value[2]}{value[2]}{value[3]}{value[3]}{value[4]}{value[4]}";
+            value = "#" + value[7..] + value[1..7];
+        }
         if (!SKColor.TryParse(value, out var parsed) || !float.TryParse(alpha, CultureInfo.InvariantCulture, out var factor)
             || !float.IsFinite(factor) || factor is < 0 or > 1) return false;
         color = (uint)parsed.WithAlpha((byte)Math.Round(parsed.Alpha * factor));

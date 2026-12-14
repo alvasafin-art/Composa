@@ -145,6 +145,24 @@ public class AiSetupWizardTests
     }
 
     [AvaloniaFact]
+    public void ReviewShowsThatOptionalRuntimeAddsToDiskEstimate()
+    {
+        var language = Locale.Language;
+        Locale.Language = "en";
+        var dialog = Wizard(new Settings()).CreateWindow();
+        dialog.Show();
+        try
+        {
+            Press(dialog, "Start_none");
+            Find<ComboBox>(dialog, "BuiltIn_Light").SelectedIndex = 1;
+            Press(dialog, "Next");
+            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(),
+                block => block.Text?.Contains("outside this estimate") == true);
+        }
+        finally { dialog.Close(); Locale.Language = language; }
+    }
+
+    [AvaloniaFact]
     public void Skip_keeps_only_base_selection_and_cancelling_leaves_profile_untouched()
     {
         var settings = new Settings();
@@ -159,6 +177,7 @@ public class AiSetupWizardTests
             Assert.Contains(wizard.SelectedGroups, group => group.Name.StartsWith("Metric3D"));
             Assert.False(Find<ToggleSwitch>(dialog, "Fog").IsEnabled);
             Press(dialog, "Back");
+            Assert.Contains("external services", Find<Button>(dialog, "Skip").Content?.ToString());
             Press(dialog, "Skip");
             Assert.Equal(["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"], wizard.SelectedGroups.Select(g => g.Name));
             Assert.False(SettingsTransfer.IsBusy);

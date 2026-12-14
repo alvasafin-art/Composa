@@ -59,8 +59,16 @@ public sealed partial class ComfyClient : IComfyConnection
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ConnectionTimeout);
         using var stats = await GetJson(Address.IsCloud ? "user" : "system_stats", timeout.Token);
-        using var objects = await GetJson("object_info", timeout.Token).ConfigureAwait(false);
+        if (stats.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException(InvalidStats);
         var info = Address.IsCloud ? new ComfyServerInfo(null, "Comfy Cloud", null, []) : ParseInfo(stats.RootElement);
+        using var objects = await GetJson("object_info", timeout.Token).ConfigureAwait(false);
+        // Empty catalogs are supported. A populated one must describe at least one node.
+        if (objects.RootElement.ValueKind == JsonValueKind.Object &&
+            objects.RootElement.EnumerateObject().Any() &&
+            !objects.RootElement.EnumerateObject().Any(node => node.Value.ValueKind == JsonValueKind.Object &&
+                ((node.Value.TryGetProperty("input", out var inputs) && inputs.ValueKind == JsonValueKind.Object) ||
+                 (node.Value.TryGetProperty("output", out var outputs) && outputs.ValueKind == JsonValueKind.Array))))
+            throw new JsonException(InvalidNodes);
         var capabilities = ParseCapabilities(objects.RootElement) with { Version = info.Version };
         if (!Address.IsCloud) await ReadModelFolders(capabilities, timeout.Token).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
@@ -434,20 +442,38 @@ public sealed partial class ComfyClient : IComfyConnection
         throw new HttpRequestException($"ComfyUI returned {(int)response.StatusCode} {response.ReasonPhrase}: {body}", null, response.StatusCode);
     }
 
+    private const string InvalidStats = "The server did not return ComfyUI system information. Check the server address.";
+    private const string InvalidNodes = "The server did not return a valid ComfyUI node catalog. Check the server address.";
+
     internal static ComfyServerInfo ParseInfo(JsonElement root)
     {
-        var system = root.TryGetProperty("system", out var value) ? value : default;
-        string? Field(string name) => system.ValueKind == JsonValueKind.Object && system.TryGetProperty(name, out var field) ? field.GetString() : null;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("system", out var system)
+            || system.ValueKind != JsonValueKind.Object) throw new JsonException(InvalidStats);
+        static string? Field(JsonElement item, string name)
+        {
+            if (!item.TryGetProperty(name, out var field) || field.ValueKind == JsonValueKind.Null) return null;
+            return field.ValueKind == JsonValueKind.String ? field.GetString() : throw new JsonException(InvalidStats);
+        }
+        var version = Field(system, "comfyui_version");
+        var os = Field(system, "os");
+        var python = Field(system, "python_version");
+        if (string.IsNullOrWhiteSpace(version) && string.IsNullOrWhiteSpace(os) && string.IsNullOrWhiteSpace(python))
+            throw new JsonException(InvalidStats);
         var devices = new List<string>();
         var memory = new List<ComfyDeviceMemory>();
-        if (root.TryGetProperty("devices", out var list) && list.ValueKind == JsonValueKind.Array)
+        if (root.TryGetProperty("devices", out var list))
+        {
+            if (list.ValueKind != JsonValueKind.Array) throw new JsonException(InvalidStats);
             foreach (var device in list.EnumerateArray())
             {
-                var name = device.TryGetProperty("name", out var n) ? n.GetString() ?? "Device" : "Device"; devices.Add(name);
+                if (device.ValueKind != JsonValueKind.Object) throw new JsonException(InvalidStats);
+                var name = Field(device, "name") ?? "Device";
+                devices.Add(name);
                 long Number(string key) => device.TryGetProperty(key, out var f) && f.ValueKind == JsonValueKind.Number && f.TryGetInt64(out var v) ? Math.Max(0, v) : 0;
-                memory.Add(new(name, device.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "", (int)Number("index"), Number("vram_total"), Number("vram_free")));
+                memory.Add(new(name, Field(device, "type") ?? "", (int)Number("index"), Number("vram_total"), Number("vram_free")));
             }
-        return new(Field("comfyui_version"), Field("os"), Field("python_version"), devices) { Memory = memory };
+        }
+        return new(version, os, python, devices) { Memory = memory };
     }
 
     internal static ComfyServerCapabilities ParseCapabilities(JsonElement root)
@@ -456,9 +482,10 @@ public sealed partial class ComfyClient : IComfyConnection
         var assets = new Dictionary<EngineAssetKind, HashSet<string>>();
         var modelChoices = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var definitions = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        if (root.ValueKind != JsonValueKind.Object) return new() { NodeTypes = nodes, Assets = assets };
+        if (root.ValueKind != JsonValueKind.Object) throw new JsonException(InvalidNodes);
         foreach (var node in root.EnumerateObject())
         {
+            if (node.Value.ValueKind != JsonValueKind.Object) throw new JsonException(InvalidNodes);
             nodes.Add(node.Name);
             if ((node.Name is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or "OpenAIChatNode" or "OpenAIChatConfig" or PartnerNodes.SeedreamNode || node.Name.StartsWith("SeedVR2", StringComparison.Ordinal))
                 && JsonNode.Parse(node.Value.GetRawText()) is JsonObject definition) definitions[node.Name] = definition;

@@ -66,7 +66,8 @@ public sealed class Recovery
                     state.LastSuccess = info.SavedAt;
                     state.Revision = revision;
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException
+                    or InvalidOperationException or ArgumentException or NotSupportedException)
                 {
                     // Recovery copies are best effort: a full or read-only cache must not interrupt editing.
                     Warning = state.LastSuccess is { } last

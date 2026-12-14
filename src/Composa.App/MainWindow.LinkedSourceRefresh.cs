@@ -46,7 +46,8 @@ public sealed partial class MainWindow
     private void RefreshSmartContentsTabs(EditorSession parent, Guid sourceId)
     {
         var replacement = parent.Document.AllLayers().First(l => l.SmartObject?.Id == sourceId).SmartObject!;
-        foreach (var (contents, tab) in embeddedTabs.Where(pair => pair.Value.Parent == parent && pair.Value.Source.Id == sourceId).ToArray())
+        foreach (var (contents, tab) in embeddedTabs.Where(pair => pair.Value.Parent == parent &&
+            pair.Value.Board == parent.ActiveArtboard?.Id && pair.Value.Source.Id == sourceId).ToArray())
         {
             if (!ReferenceEquals(tab.Source.Preview, replacement.Preview)) contents.ReloadEmbeddedContents(replacement.OpenDocument());
             embeddedTabs[contents] = tab with { Source = replacement };

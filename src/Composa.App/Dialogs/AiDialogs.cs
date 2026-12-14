@@ -1013,8 +1013,8 @@ public static partial class AiDialogs
         }
         var serverConnectionPage = firstRun ? new ContentControl() : ConnectionPage(0, Ui.Column(0, inactive, serverPanel));
         var editorPage = firstRun ? new ContentControl() : Page("Editor",
-            Card(Columns("*,*,*", Field("Language", languagePicker), Field("Interface theme", themePicker), Field("Icon style", iconPicker))),
-            Card(Columns("*,*,*", Field("Workspace layout", layoutPicker), Field("AI panel placement", aiPanelPicker))),
+            Card(EditorFields(Field("Language", languagePicker), Field("Interface theme", themePicker), Field("Icon style", iconPicker))),
+            Card(EditorFields(Field("Workspace layout", layoutPicker), Field("AI panel placement", aiPanelPicker))),
             Card(Ui.Column(5, rememberPrompts, showContext, groupedPanels, linkedSources, updates)));
         var generationsPage = Page("Generations",
             Card(Ui.Column(10, Columns("*,Auto", Heading("Selection context", 15), resetContext),

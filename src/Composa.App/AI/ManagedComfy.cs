@@ -102,27 +102,48 @@ internal static class ManagedComfy
     }
 
     internal static bool OwnsEndpoint(Settings settings) => settings.ComfyServerUrl == Endpoint &&
-        settings.ComfyLocalInstallations.GetValueOrDefault(Endpoint) == "." && Installation != null;
+        settings.ComfyLocalInstallations.GetValueOrDefault(Endpoint) == ".";
+
+    internal static void CheckPortAvailable(int number)
+    {
+        using var port = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, number);
+        try { port.Start(); }
+        catch (System.Net.Sockets.SocketException error)
+        {
+            throw new IOException($"Composa could not reserve local port {number} for ComfyUI Portable. Free the port or explicitly configure a different server in AI Settings.", error);
+        }
+        finally { port.Stop(); }
+    }
 
     internal static async Task EnsureReadyAsync(CancellationToken token)
     {
-        if (!IsRunning)
+        var started = !IsRunning;
+        if (started)
         {
-            using var port = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 8188);
-            try { port.Start(); }
-            catch (System.Net.Sockets.SocketException) { return; }
-            finally { port.Stop(); }
+            CheckPortAvailable(8188);
             token.ThrowIfCancellationRequested();
             Start(CpuOnly);
         }
-        for (int attempt = 0; attempt < 90 && IsRunning; attempt++)
+        try
         {
-            using var client = new ComfyClient(Endpoint) { ConnectionTimeout = TimeSpan.FromSeconds(2) };
-            try { await client.MemoryInfoAsync(token); return; }
-            catch (Exception e) when (e is HttpRequestException or OperationCanceledException && !token.IsCancellationRequested) { }
-            await Task.Delay(1000, token);
+            for (int attempt = 0; attempt < 90 && IsRunning; attempt++)
+            {
+                using var client = new ComfyClient(Endpoint) { ConnectionTimeout = TimeSpan.FromSeconds(2) };
+                try
+                {
+                    await client.MemoryInfoAsync(token);
+                    if (IsRunning) return;
+                }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException && !token.IsCancellationRequested) { }
+                await Task.Delay(1000, token);
+            }
+            throw new IOException("ComfyUI did not start. Check the device and installation in Settings.");
         }
-        throw new IOException("ComfyUI did not start. Check the device and installation in Settings.");
+        catch
+        {
+            if (started) Stop();
+            throw;
+        }
     }
 
     internal static void Start(bool cpu)
