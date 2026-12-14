@@ -92,6 +92,7 @@ internal sealed class PartnerImageInputs : IDisposable
                 if(Images.TryGetValue("apiSource",out var input))
                 {
                     var padded = Own(NanoBanana.Pad(input, out nanoContent));
+                    if (PixelPerfect.Enabled(request)) PixelPerfectFrame.Extend(padded, nanoContent);
                     Images["apiSource"] = padded;
                     nanoPadded = new(padded.Width, padded.Height);
                     if (nanoMask != null) Images["apiMask"] = Own(BinaryMask(nanoMask, modelBounds, nanoContent.Location, nanoPadded));
@@ -197,6 +198,11 @@ internal sealed class PartnerImageInputs : IDisposable
         if (seedream && request.RegionDelivery == RegionDelivery.Coordinates && request.Regions.Length > 0 &&
             request.Task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill)
             return PartnerNodes.SeedreamRegionPrompt(prompt, request.Regions, modelBounds);
+        if (PixelPerfect.Enabled(request) && request.Regions.Length > 0)
+        {
+            var size = Images["apiSource"].Info;
+            return new PixelPerfectFrame(nano ? nanoContent : size.Rect, size.Size).Prompt(prompt, request, modelBounds);
+        }
         if (request.Task != AiTaskKind.GenerativeFill || request.Regions.Length == 0) return prompt;
         var source = Images["apiSource"];
         return RegionPrompt.MaskedPrompt(prompt, request, modelBounds, nano ? nanoContent : source.Info.Rect,
@@ -220,7 +226,7 @@ internal sealed class PartnerImageInputs : IDisposable
         return blendMask == null ? null : Pixels.Clone(blendMask);
     }
 
-    internal SKBitmap FinishUnmasked(SKBitmap generated)
+    internal SKBitmap FinishUnmasked(SKBitmap generated, CancellationToken token = default)
     {
         if(nano) generated=NanoBanana.Unpad(generated,nanoContent,nanoPadded);
         if (request.Task == AiTaskKind.GenerateImage)
@@ -230,17 +236,29 @@ internal sealed class PartnerImageInputs : IDisposable
         }
         using (generated)
         {
-            if (AlignsFullEdit) return FitCrop(generated);
+            if (request.Task == AiTaskKind.ImageEdit)
+            {
+                var full = FitCrop(generated);
+                if (!PixelPerfect.Enabled(request)) return full;
+                try { PixelPerfect.Apply(full, original.ContextImage, crop, token); return full; }
+                catch { full.Dispose(); throw; }
+            }
             using var window = modelBounds != crop ? CropModelResult(generated) : null;
             using var fitted = FitCrop(window ?? generated);
-            var result = request.Task == AiTaskKind.GenerativeExpand ? original.ExpandedContext() : Pixels.Clone(original.ContextImage);
+            var result = PixelPerfect.Enabled(request) ? Pixels.NewColor(original.ContextImage.Width, original.ContextImage.Height)
+                : request.Task == AiTaskKind.GenerativeExpand ? original.ExpandedContext() : Pixels.Clone(original.ContextImage);
             Blend(result, fitted, null, crop);
+            if (PixelPerfect.Enabled(request))
+            {
+                try { PixelPerfect.Apply(result, original.ContextImage, crop, token); return result; }
+                catch { result.Dispose(); throw; }
+            }
             if (blendMask == null) return result;
             using (result)
             using (var context = request.Task == AiTaskKind.GenerativeExpand ? original.ExpandedContext() : Pixels.Clone(original.ContextImage))
                 return AiSeamlessFinisher.Match(result, context, blendMask, crop, plan!.SeamWidth,
                     request.Task is not (AiTaskKind.Relight or AiTaskKind.Harmonize or AiTaskKind.ChangeBackground),
-                    alignPixels: !AlignsDuringFit && request.AlignMaskedEdits && request.Task != AiTaskKind.GenerativeExpand,
+                    alignPixels: request.AlignMaskedEdits && request.Task != AiTaskKind.GenerativeExpand,
                     keepGeneratedContext: request.Task == AiTaskKind.GenerativeFill);
         }
     }
@@ -278,14 +296,10 @@ internal sealed class PartnerImageInputs : IDisposable
 
     private SKBitmap FitCrop(SKBitmap generated)
     {
-        if (!AlignsDuringFit) return Resize(generated, crop.Width, crop.Height);
+        if (request.Task is not (AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill)) return Resize(generated, crop.Width, crop.Height);
         ValidateProportions(generated, crop.Width, crop.Height);
-        return AiSeamlessFinisher.FitEdit(generated, original.ContextImage, crop, blendMask, request.AlignMaskedEdits);
+        return AiSeamlessFinisher.FitEdit(generated, original.ContextImage, crop, blendMask, align: false);
     }
-
-    private bool AlignsDuringFit => AlignsFullEdit || request.Task == AiTaskKind.GenerativeFill;
-
-    internal bool AlignsFullEdit => request.Task == AiTaskKind.ImageEdit;
 
     private SKBitmap Own(SKBitmap bitmap) { owned.Add(bitmap); return bitmap; }
     private static JsonObject Load(string filename) => new() { ["class_type"] = "LoadImage", ["inputs"] = new JsonObject { ["image"] = filename } };

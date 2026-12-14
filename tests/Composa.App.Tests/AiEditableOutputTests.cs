@@ -104,7 +104,7 @@ public class AiEditableOutputTests
     public void Flux_native_crop_matches_context_geometry_and_exports_decoded_pixels_without_stitch(bool pixaroma)
     {
         var s = EditorSession.NewCanvas(641, 423, SKColors.White); s.SelectRect(new SKRect(250, 160, 330, 240));
-        var request = new AiTaskRequest { Task = AiTaskKind.GenerativeFill, Settings = new() { Width = 1024, Height = 1024,
+        var request = new AiTaskRequest { Task = AiTaskKind.GenerativeFill, AlignMaskedEdits = false, Settings = new() { Width = 1024, Height = 1024,
             Values = new() { ["maskGrow"] = 16, ["maskBlend"] = 16, ["maskContext"] = 2, ["maskBlur"] = 16, ["imageOriginalSize"] = true } } };
         using var inputs = AiTaskInputPreparer.Prepare(s, request);
         var catalog = new EngineCatalog(System.IO.Path.Combine(AppContext.BaseDirectory, "ai", "engines")); var pack = catalog.Find("flux2-klein-intel-xpu")!;

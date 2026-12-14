@@ -87,7 +87,7 @@ public class AiPixelAlignmentTests(ITestOutputHelper output)
         if(!expand) session.SelectRect(tinyEdge ? new SKRect(0,1,1381,979) : new SKRect(80,80,1321,923));
         var request=new AiTaskRequest
         {
-            Task=expand ? AiTaskKind.GenerativeExpand : AiTaskKind.GenerativeFill,
+            Task=expand ? AiTaskKind.GenerativeExpand : AiTaskKind.GenerativeFill, AlignMaskedEdits=false,
             ExpansionBounds=expand ? new SKRectI(-17,-19,1459,1017) : null, ExpansionMinimumSide=0,
             Settings=new() { Values=new() { ["imageOriginalSize"]=originalSetting,["maskGrow"]=expand?16:4,["maskBlend"]=tinyEdge?0:expand?48:8,
                 ["maskBlur"]=expand?16:4,["maskContext"]=expand?2:1.2,["colorMatch"]=expand?"subtle":"off" } }

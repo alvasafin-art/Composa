@@ -26,12 +26,12 @@ and lossless default precision. NVIDIA uses the tested Comfy Kitchen attention;
 other devices use PyTorch attention. This is not a guarantee that all quantized
 weight formats run on every backend.
 
-Native source dimensions are padded on the right/bottom to multiples of 32 and
+Native source dimensions are padded to multiples of 32 and
 cropped back after decoding, without stretching the source frame. Masked operations
 send a marked context crop to the image encoder. The sampler receives the clean
 source latents and a grayscale noise mask in the same padded frame. Composa fits
 the decoded crop to its document position and applies the editable insertion mask.
-**Align pixels** in the prompt panel controls alignment for masked and full-image edits. Reference images follow the source in UI order; masks are never references.
+**Pixel Perfect** centers the crop, extends its edges and uses Composa Auto to restore unchanged pixels after decoding. Reference images follow the source in UI order; masks are never references.
 Use direct instructions and name a single input in plain language. With two or more
 inputs, use `<image1>`, `<image2>`, and so on, with no spaces or underscores. Image
 Edit sends the source first, followed by user references. Generate Image sends the

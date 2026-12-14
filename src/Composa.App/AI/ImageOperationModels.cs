@@ -211,7 +211,7 @@ internal static class ImageOperationModels
             try
             {
                 return service.OperationCompatibility(engine, task, selectedFiles,
-                    settings.OperationFor(engine.Id, task, engine.PaidApi), useAssigned).IsCompatible;
+                    settings.OperationFor(engine.Id, task, engine.PaidApi) with { AlignPixels = settings.AiAlignMaskedEdits }, useAssigned).IsCompatible;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                 or ArgumentException or KeyNotFoundException or System.Text.Json.JsonException)

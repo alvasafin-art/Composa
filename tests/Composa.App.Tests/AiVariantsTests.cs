@@ -309,6 +309,7 @@ public class AiVariantsTests
         public Action? DuringExecute { get; init; }
         public PromptCapture? Transport { get; init; }
         public Func<SKBitmap>? DownloadImage { get; init; }
+        private SKSizeI sourceSize = new(48, 32);
         public Action<string, SKBitmap>? InspectUpload { get; init; }
         public Dictionary<string, HashSet<string>> ModelChoices { get; init; } = [];
         public Task<(ComfyServerInfo, ComfyServerCapabilities)> TestConnectionAsync(CancellationToken cancellationToken = default)
@@ -322,6 +323,7 @@ public class AiVariantsTests
         public Task<string> UploadPngAsync(string semantic, SKBitmap image, CancellationToken cancellationToken = default)
         {
             Uploads.Add(semantic);
+            if (semantic == "sourceImage") sourceSize = image.Info.Size;
             InspectUpload?.Invoke(semantic, image);
             return Task.FromResult(semantic + ".png");
         }
@@ -349,8 +351,8 @@ public class AiVariantsTests
             var resize = Graphs[^1]["composa_upscale_size"]?["inputs"];
             var masked = Graphs[^1]["composa_edit_empty_mask"]?["inputs"];
             var generated = UseGenerationDimensions ? Graphs[^1]["latent"]?["inputs"] : null;
-            var bitmap = Pixels.NewColor(resize?["width"]?.GetValue<int>() ?? masked?["width"]?.GetValue<int>() ?? generated?["width"]?.GetValue<int>() ?? 48,
-                resize?["height"]?.GetValue<int>() ?? masked?["height"]?.GetValue<int>() ?? generated?["height"]?.GetValue<int>() ?? 32);
+            var bitmap = Pixels.NewColor(resize?["width"]?.GetValue<int>() ?? masked?["width"]?.GetValue<int>() ?? generated?["width"]?.GetValue<int>() ?? sourceSize.Width,
+                resize?["height"]?.GetValue<int>() ?? masked?["height"]?.GetValue<int>() ?? generated?["height"]?.GetValue<int>() ?? sourceSize.Height);
             bitmap.Erase(SKColors.CornflowerBlue); return Task.FromResult(bitmap);
         }
         public void Dispose() { }

@@ -30,6 +30,7 @@ public class AiUiTests
         var align = Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
             button => button.Name == "AiPixelAlignment");
         Assert.True(align.IsChecked);
+        Assert.Equal("Pixel Perfect", Avalonia.Automation.AutomationProperties.GetName(align));
         Assert.True(window.Settings.AiAlignMaskedEdits);
         var combos = window.AiFloatingPanel.GetVisualDescendants().OfType<ComboBox>().ToArray();
         var panel = window.AiFloatingPanel;

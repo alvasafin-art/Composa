@@ -2283,10 +2283,10 @@ public static partial class AiDialogs
         Button? addReference = null;
         var more = AiGenerationControls.IconAction(Icons.MoreActions, "AiMore", "Image size and quality", () => { });
         var actions = Ui.Row(3, more);
+        var imageSize = Ui.Row(8, Ui.Label(Locale.T("Image size"), Palette.Secondary), size);
         var alignPixels = settings.AiAlignMaskedEdits;
         if (AiGenerationControls.SupportsAlignment(task))
-            actions.Children.Insert(0, AiGenerationControls.AlignmentToggle(alignPixels, align => alignPixels = align));
-        var imageSize = Ui.Row(8, Ui.Label(Locale.T("Image size"), Palette.Secondary), size);
+            actions.Children.Insert(0, AiGenerationControls.AlignmentToggle(alignPixels, align => { alignPixels = align; Refresh(); }));
         more.Flyout = new Flyout { Content = Ui.Column(7, imageSize, qualityHost), Placement = PlacementMode.BottomEdgeAlignedRight };
         AiGenerationControls.StyleModelField(size, "Image size");
         qualityCombo.SelectionChanged += (_, _) =>
@@ -2326,7 +2326,7 @@ public static partial class AiDialogs
             value => { expansionMode = value; RefreshExpandChoices(); Refresh(); }, 300);
         AiOperationSettings CaptureProfile() => profile with
         {
-            Scene=scene.Normalized(), AlignPixels = settings.AiAlignMaskedEdits,
+            Scene=scene.Normalized(), AlignPixels = alignPixels,
             OriginalSize = originalSize, Megapixels = mp, ApiQuality = quality,
             ExpansionMode = task == AiTaskKind.GenerativeExpand ? expansionMode : profile.ExpansionMode,
             ExpansionMinimumSide = regionSide, WholeExpansionMinimumSide = wholeSide
@@ -2427,8 +2427,11 @@ public static partial class AiDialogs
             if (qualityCombo.SelectedIndex != qualityIndex) qualityCombo.SelectedIndex = qualityIndex;
             try
             {
+                var localFrame = alignPixels && AiGenerationControls.SupportsAlignment(task)
+                    && PixelPerfectFrame.UsesLocalFrame(service?.SelectedEngine?.Id);
                 (width, height) = task == AiTaskKind.GenerativeExpand
                     ? AiDimensions.FromMaximumSide(expansionMode == AiExpansionMode.WholeImage ? wholeSide : regionSide, documentWidth, documentHeight)
+                    : originalSize && localFrame ? (documentWidth, documentHeight)
                     : originalSize ? AiDimensions.OriginalGenerationSize(documentWidth, documentHeight) : AiDimensions.FromMegapixels(mp, documentWidth, documentHeight);
                 if (task == AiTaskKind.GenerativeExpand && (expansionMode == AiExpansionMode.WholeImage ? wholeSide : regionSide) == 0)
                     (width, height) = AiDimensions.OriginalGenerationSize(width, height);
@@ -2439,7 +2442,12 @@ public static partial class AiDialogs
                 if (sourceCanvas is { } canvas && selectionBounds is { IsEmpty: false } selection &&
                     task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand)
                     description = SelectionOutput.Describe(canvas, selection, service?.SelectedEngine,
-                        task == AiTaskKind.GenerativeExpand ? regionSide == 0 : originalSize, width, height, quality, settings.AiSelectionContextPercent, profile.NanoBananaMaskMode, tiers);
+                        task == AiTaskKind.GenerativeExpand ? regionSide == 0 : originalSize, width, height, quality, settings.AiSelectionContextPercent, profile.NanoBananaMaskMode, tiers, localFrame);
+                else if (localFrame)
+                {
+                    var frame = PixelPerfectFrame.Plan(SKRectI.Create(documentWidth, documentHeight), service?.SelectedEngine?.Id, originalSize, width, height);
+                    description = $"{frame.Content.Width} × {frame.Content.Height} px\nModel request  {frame.Size.Width} × {frame.Size.Height} px";
+                }
                 else if (nano)
                 {
                     var frame = NanoBanana.PaddedSize(width, height);

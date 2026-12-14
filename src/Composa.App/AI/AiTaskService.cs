@@ -254,7 +254,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         // Native workflows serialize regions once their input image frame is known.
         var nativeRegions = saved == null && (engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId or QwenImageWorkflow.EngineId ||
             engine.PaidApi && engine.ApiModel == PartnerNodes.Seedream && request.Task == AiTaskKind.ImageEdit);
-        if (!nativeRegions) request = PrepareGenericCoordinates(editor.Session, request);
+        if (!nativeRegions && !PixelPerfect.Enabled(request))
+            request = PrepareGenericCoordinates(editor.Session, request);
         var binding = saved != null
             ? new EngineTaskBinding { Task = request.Task, Inputs = saved.Bindings, OutputIsComposited = saved.OutputIsComposited,
                 OutputMode = request.Task == AiTaskKind.GenerateImage ? AiOutputMode.NewLayer : AiOutputMode.NewLayerWithMask }
@@ -338,6 +339,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
             }
             using var apiInputs = paid ? await Task.Run(() => new PartnerImageInputs(inputs, preparedRequest, engine.ApiModel), linked.Token) : null;
             using var localOutputMask = apiInputs?.OutputMask() ?? (qwenInputs?.Mask is { } qwenMask ? Pixels.Clone(qwenMask) : editable == null ? null : Pixels.Clone(editable.Mask));
+            PixelPerfectFrame? editFrame = PixelPerfect.Enabled(request) && qwenInputs == null && editable == null && apiInputs == null
+                ? PixelPerfectFrame.Create(inputs.SourceImage.Info.Rect, request) : null;
             var modelFiles = ModelSelections(client.Address.ToString());
             if (request.ModelFileOverrides is { Count: > 0 } overrides)
             {
@@ -354,9 +357,9 @@ public sealed partial class AiTaskService : IAiTaskRunner
             JsonObject Bind(IReadOnlyDictionary<string, string> files, int index = 0)
             {
                 var variantSeed = (seed + index) & long.MaxValue;
-                var boundGraph = saved != null ? EditableWorkflows.Bind(saved, binding, inputs, request, files, variantSeed)
+                var boundGraph = saved != null ? EditableWorkflows.Bind(saved, binding, inputs, request, files, variantSeed, editFrame)
                     : BuildExecutionGraph(graph, engine, binding, inputs, request, files, variantSeed,
-                        capabilities, initialBounds, editable, qwenInputs, apiInputs);
+                        capabilities, initialBounds, editable, qwenInputs, apiInputs, editFrame);
                 if (saved != null && engine.Lora.Supported && WorkflowExecution.LoraTarget(boundGraph) != null)
                     WorkflowExecution.Loras(boundGraph, engine, request.Settings.Loras, capabilities);
                 if (variants > 1 && request.Settings.VariantMode == AiVariantMode.Batch)
@@ -399,7 +402,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
 #if CANVAS_PERFORMANCE
                 var uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                uploaded[semantic] = await UploadImage(client, semantic, bitmap, linked);
+                using var padded = editFrame is { } frame && semantic is "sourceImage" or "contextImage" or "activeLayerImage" or "selectionMask"
+                    ? await Task.Run(() => frame.Pad(bitmap, bitmap.Info.Rect, semantic == "selectionMask"), linked.Token)
+                    : editable?.PixelFrame is { } maskFrame && semantic == (editable.ConditioningImage == null ? "sourceImage" : "conditioningImage")
+                        ? await Task.Run(() => maskFrame.Pad(bitmap, editable.Bounds), linked.Token) : null;
+                uploaded[semantic] = await UploadImage(client, semantic, padded ?? bitmap, linked);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI upload call", uploadStart);
 #endif
@@ -457,9 +464,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
                             CanvasPerformanceTrace.StageCompleted("AI download and decode call", decodeStart);
 #endif
                             // CPU finishing reads immutable snapshots; keep the editor responsive.
-                            if (apiInputs != null) image = await Task.Run(() => apiInputs.FinishUnmasked(image));
-                            else if (qwenInputs != null) image = await Task.Run(() => qwenInputs.Finish(image));
-                            else if (editable != null) image = await Task.Run(() => editable.Finish(image));
+                            if (editFrame is { } frame)
+                                image = await Task.Run(() => frame.Restore(image, inputs.ContextImage, inputs.ContextImage.Info.Rect, linked.Token));
+                            else if (apiInputs != null) image = await Task.Run(() => apiInputs.FinishUnmasked(image, linked.Token));
+                            else if (qwenInputs != null) image = await Task.Run(() => qwenInputs.Finish(image, linked.Token));
+                            else if (editable != null) image = await Task.Run(() => editable.Finish(image, linked.Token));
                             else if (request.Task == AiTaskKind.GenerativeExpand)
                             {
                                 var fitted = Resize(image, inputs.PreprocessedImage!.Width, inputs.PreprocessedImage.Height); image.Dispose(); image = fitted;
@@ -473,7 +482,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                             images.Add(image);
                             // An expansion already maps the decoded frame to the target canvas.
                             // Free translation here would copy edge pixels into uncovered areas.
-                            if (fullEdit && request.AlignMaskedEdits && request.Task != AiTaskKind.GenerativeExpand && apiInputs?.AlignsFullEdit != true)
+                            if (fullEdit && request.AlignMaskedEdits && request.Task is not (AiTaskKind.ImageEdit or AiTaskKind.GenerativeExpand))
                                 await Task.Run(() => AiSeamlessFinisher.AlignEdit(image, inputs.ContextImage), linked.Token);
                             var pixels = images.Sum(bitmap => (long)bitmap.Width * bitmap.Height);
                             if (binding.OutputMode == AiOutputMode.NewLayerWithMask && inputs.SelectionMask != null) pixels *= 2;
@@ -614,7 +623,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         };
         // Crop bounds take precedence over a selection on the old canvas.
         if (request.Task != AiTaskKind.GenerativeExpand || request.ExpansionBounds != null || session.Selection == null) return request;
-        return request with { Task = AiTaskKind.GenerativeFill, Prompt = AiPromptDefaults.Expand, BlackEditRegion = true, ExpansionMode = AiExpansionMode.MaskedRegion,
+        return request with { Task = AiTaskKind.GenerativeFill, Prompt = AiPromptDefaults.Expand, BlackEditRegion = true, AlignMaskedEdits = false, ExpansionMode = AiExpansionMode.MaskedRegion,
             Settings = request.Settings with { Values = new(request.Settings.Values) { ["imageOriginalSize"] = request.ExpansionMinimumSide == 0 } } };
     }
 
@@ -629,7 +638,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 
     private JsonObject BuildExecutionGraph(JsonObject graph, EngineProfile engine, EngineTaskBinding binding, AiTaskInputs inputs,
         AiTaskRequest request, IReadOnlyDictionary<string, string> files, long seed, ComfyServerCapabilities capabilities, SKRectI documentBounds,
-        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs)
+        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs, PixelPerfectFrame? editFrame = null)
     {
         var qwen = engine.Id == QwenImageWorkflow.EngineId;
         var values = inputs.Values(files);
@@ -659,6 +668,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
             values["width"] = Math.Max(16, (int)(original ? Math.Ceiling(width / 16.0) : Math.Round(width / 16.0)) * 16);
             values["height"] = Math.Max(16, (int)(original ? Math.Ceiling(height / 16.0) : Math.Round(height / 16.0)) * 16);
         }
+        if (editFrame is { } padded)
+            padded.Bind(values, inputs, request);
         values["seed"] = seed;
         if (editable == null && request.Task is (AiTaskKind.GenerativeFill or AiTaskKind.GenerativeExpand)) values["maskGrow"] = 0;
         var boundGraph = qwenInputs != null ? qwenInputs.Bind(graph, files, seed, engine.Id == Flux3Workflow.EngineId)
@@ -745,7 +756,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             else if (engine.Id == QwenImageWorkflow.EngineId)
             {
                 QwenImageWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1);
-                QwenImageWorkflow.Configure(graph, ServerInfo, align: profile.AlignPixels ?? true);
+                QwenImageWorkflow.Configure(graph, ServerInfo);
             }
             else WorkflowMemory.Apply(graph, ServerInfo, capabilities);
             WorkflowExecution.Loras(graph, engine, loras, capabilities);
@@ -759,7 +770,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             var inputs = new AiTaskInputs { SourceImage = source, ContextImage = source, CanvasWidth = 96, CanvasHeight = 96,
                 SelectionMask = masked ? mask : null, PreprocessedMask = mask, PreprocessedImage = source, BackgroundMask = mask, AlphaMask = mask,
                 TargetBounds = masked ? new(30, 25, 70, 65) : source.Info.Rect, ExpansionBounds = source.Info.Rect };
-            var request = new AiTaskRequest { EngineId = engine.Id, Task = task, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
+            var request = new AiTaskRequest { EngineId = engine.Id, Task = task, AlignMaskedEdits = profile.AlignPixels ?? true, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
                  UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
                  IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
                   VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? AiVariantMode.List : profile.VariantMode,

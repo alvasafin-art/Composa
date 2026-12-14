@@ -91,12 +91,16 @@ public class AiOperationSettingsTests
         finally { window.Close(); }
     }
 
-    [AvaloniaFact]
-    public async Task Fill_size_tooltip_reports_the_request_in_both_modes_without_a_permanent_output_section()
+    [AvaloniaTheory]
+    [InlineData(false, "816 × 624 px", "1168 × 880 px")]
+    [InlineData(true, "832 × 640 px", "384 × 288 px")]
+    public async Task Fill_size_tooltip_reports_the_request_in_both_modes_without_a_permanent_output_section(
+        bool pixelPerfect, string megapixels, string original)
     {
         var window=new MainWindow(); window.Settings.CheckForUpdates=false; window.Show();
         try
         {
+            window.Settings.AiAlignMaskedEdits = pixelPerfect;
             window.Settings.SetOperation(Flux,AiTaskKind.GenerativeFill,window.Settings.OperationFor(Flux,AiTaskKind.GenerativeFill)
                 with { OriginalSize=false,Megapixels=0.5,MaskGrow=4,MaskBlend=8,MaskBlur=4,MaskContext=1.2 });
             var before=JsonSerializer.Serialize(window.Settings);
@@ -115,9 +119,9 @@ public class AiOperationSettingsTests
             Dispatcher.UIThread.RunJobs();
             var size = Assert.IsType<StackPanel>(flyout.Content).GetVisualDescendants().OfType<ComboBox>().Single(c => c.Items.OfType<string>().Contains("Original size"));
             Assert.True(flyout.IsOpen);
-            Assert.Contains("816 × 624 px", Assert.IsType<string>(ToolTip.GetTip(size)));
+            Assert.Contains(megapixels, Assert.IsType<string>(ToolTip.GetTip(size)));
             size.SelectedItem="Original size"; Dispatcher.UIThread.RunJobs();
-            Assert.Contains("1168 × 880 px", Assert.IsType<string>(ToolTip.GetTip(size)));
+            Assert.Contains(original, Assert.IsType<string>(ToolTip.GetTip(size)));
             size.SelectedItem=AiDimensions.Label(0.5); Dispatcher.UIThread.RunJobs();
             flyout.Hide();
             Assert.True(Screenshots.Save(dialog,"flux-selection-resolution-and-context"));
