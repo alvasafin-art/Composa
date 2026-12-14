@@ -133,8 +133,7 @@ public class ProfessionalToolsUiTests
         var source = session.ActiveLayer!.Pixels;
         var before = session.Composite().GetPixel(39, 30);
         var history = session.History.CurrentId;
-        var display = typeof(EditorSession).GetMethod("DisplayOptions", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Layer? Preview() => ((Composa.Rendering.RenderOptions?)display.Invoke(session, null))?.Overrides?.GetValueOrDefault(session.ActiveLayer!.Id);
+        Layer? Preview() => FilterPreviewAssertions.DisplayedLayer(session);
         var method = typeof(MainWindow).GetMethod("SmartFilter", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var edit = (Task)method.Invoke(window, new object?[] { Composa.Filters.FilterKind.GaussianBlur, null, null })!; Dispatcher.UIThread.RunJobs();
         var panel = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
