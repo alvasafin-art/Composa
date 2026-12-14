@@ -13,7 +13,7 @@ Tool keys are ignored while you are typing text. While you are dragging, a comma
 - **Zoom**: from 1 to 6400 percent. View > Zoom In (Ctrl and plus) and Zoom Out (Ctrl and minus) step through fixed stops; View > Fit Canvas (Ctrl+0) fits the window without going above 100 percent; View > Actual Pixels (Ctrl+1) shows the image at 100 percent.
 - **Ctrl-drag** with any tool but Move moves the layer under the pointer, as a temporary Move tool.
 - **Arrow keys** nudge the layer by one pixel with the Move tool, or ten with Shift, and move the selection by the same steps with a selection tool.
-- **Digits**: with a brush tool, 1 to 9 set the opacity to 10 to 90 percent and 0 to 100 percent; with the Gradient tool they set its opacity; with the Move tool they set the active layer's opacity.
+- **Digits**: with a brush tool, 1 to 9 set the opacity to 10 to 90 percent and 0 to 100 percent; with the Gradient tool they set its opacity; with the Move tool they set opacity for the selected layers in one undo step.
 - **[ and ]** change the brush size; **{ and }** change its hardness by 25 percent.
 - **Escape** cancels a drag, a polygon or a crop; **Enter** closes a polygon or applies a crop.
 

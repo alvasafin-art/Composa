@@ -34,8 +34,9 @@ public sealed partial class LayersPanel : UserControl
     private ComboBox? artboardPicker;
     private bool updatingArtboards;
     private bool updating;
-    private bool opacityDragging;
-    private double opacityStart;
+    private readonly Button addMask;
+    private (Layer Layer, double Opacity)[]? opacityStart;
+    private long? eyeSwipeStep;
     private Guid? renaming;
     private Action<bool>? finishRename;
     private static readonly ConditionalWeakTable<SKBitmap, Dictionary<RgbProfile, Bitmap>> Thumbnails = new();
@@ -127,16 +128,21 @@ public sealed partial class LayersPanel : UserControl
             MinWidth = 0, Height = HeaderFieldHeight, Padding = Palette.CompactCapsulePadding };
         blend.SelectionChanged += (_, _) =>
         {
-            if (updating || session?.ActiveLayer is not { } layer || blend.SelectedIndex < 0 || blendAt[blend.SelectedIndex] is not { } mode) return;
-            foreach (var target in session.SelectedRoots()) session.SetBlend(target, mode);
+            if (updating || session?.ActiveLayer == null || blend.SelectedIndex < 0 || blendAt[blend.SelectedIndex] is not { } mode) return;
+            session.SetSelectedBlend(mode);
         };
         opacity.Changed += value =>
         {
-            if (updating || session?.ActiveLayer is not { } layer) return;
-            if (layer.Opacity == value / 100) return;
-            if (!opacityDragging) { opacityDragging = true; opacityStart = layer.Opacity; session.Begin("Opacity"); }
-            session.SetOpacity(layer, value / 100);
-            if (!opacity.IsPointerEditing) EndOpacityDrag();
+            if (updating || session?.ActiveLayer == null) return;
+            if (!opacity.IsPointerEditing) { session.ChangeSelectedOpacity(value / 100); return; }
+            if (opacityStart == null)
+            {
+                var targets = session.SelectedRoots();
+                if (targets.Any(session.IsLocked) || targets.All(l => l.Opacity == value / 100)) return;
+                opacityStart = targets.Select(l => (l, l.Opacity)).ToArray();
+                session.Begin("Opacity");
+            }
+            foreach (var (target, _) in opacityStart) session.SetOpacity(target, value / 100);
         };
         opacity.EditEnded += EndOpacityDrag;
 
@@ -167,10 +173,20 @@ public sealed partial class LayersPanel : UserControl
         var effectsButton = Ui.IconButton(Icons.Effects, "Layer effects: stroke, drop shadow, color overlay, inner shadow, outer glow, inner glow", () => { });
         effectsButton.Click += (_, _) => { if (session?.ActiveLayer is { Pixels: not null }) effectsMenu.Open(effectsButton); };
 
+        bool blackMask = false;
+        addMask = Ui.IconButton(Icons.Mask, "Add layer mask (Alt: hide all)", () =>
+        {
+            if (session?.ActiveLayer is { } layer) session.AddMask(layer, hideAll: blackMask);
+            blackMask = false;
+        });
+        addMask.AddHandler(PointerPressedEvent, (_, e) => blackMask = e.KeyModifiers.HasFlag(KeyModifiers.Alt),
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        addMask.KeyDown += (_, _) => blackMask = false;
+
         var footer = Ui.Row(2,
             Ui.IconButton(Icons.Plus, "New layer (Ctrl+Shift+N)", () => session?.AddBlankLayer()),
             Ui.IconButton(Icons.Folder, "Group selected layers (Ctrl+G)", () => session?.GroupSelectedLayers()),
-            Ui.IconButton(Icons.Mask, "Add layer mask (Alt: hide all)", () => { if (session?.ActiveLayer is { } layer) session.AddMask(layer); }),
+            addMask,
             effectsButton,
             adjustButton,
             Ui.IconButton(Icons.Trash, "Delete layer, mask or effect", () => DeleteLayerOrMask()));
@@ -186,7 +202,7 @@ public sealed partial class LayersPanel : UserControl
             var position = e.GetPosition(rows);
             if (position.X > 40) return;
             var row = LayerRowAt(position.Y);
-            if (row?.Tag is Layer under && under.Visible != show) session.SetVisible(under, show);
+            if (row?.Tag is Layer under && under.Visible != show) eyeSwipeStep = session.SwipeVisibility(under, show, eyeSwipeStep);
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel | Avalonia.Interactivity.RoutingStrategies.Bubble, true);
         rows.PointerMoved += (_, e) => { if (effectDrag != null) EffectDragMoved(e); };
         rows.PointerReleased += (_, e) => { if (effectDrag != null) EffectDragReleased(e); };
@@ -204,6 +220,7 @@ public sealed partial class LayersPanel : UserControl
 
         layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
         Grid.SetRow(scroll, 2); layerBody.Children.Add(scroll);
+        layerBody.Children.Add(resetEmptyFilter);
         Grid.SetRow(footer, 3); layerBody.Children.Add(footer);
         Content = layerBody;
     }
@@ -214,6 +231,8 @@ public sealed partial class LayersPanel : UserControl
         set
         {
             if (ReferenceEquals(session, value)) return;
+            EndOpacityDrag();
+            SaveFilter();
             if (session != null)
             {
                 session.LayersChanged -= ModelChanged;
@@ -228,6 +247,7 @@ public sealed partial class LayersPanel : UserControl
             ForgetRecentRows();
             warpThumbnailRequests.Clear(); warpThumbnails.Clear();
             session = value;
+            RestoreFilter();
             observedActiveLayer = session?.Document.ActiveLayerId;
             if (session != null)
             {
@@ -291,10 +311,10 @@ public sealed partial class LayersPanel : UserControl
 
     private void EndOpacityDrag()
     {
-        if (!opacityDragging) return;
-        opacityDragging = false;
-        // Dragging back to where it started is not an edit.
-        if (session?.ActiveLayer is { } layer && layer.Opacity == opacityStart) session.Cancel(); else session?.Commit();
+        if (opacityStart is not { } before || session == null) return;
+        opacityStart = null;
+        if (before.All(p => p.Layer.Opacity == p.Opacity)) session.Cancel();
+        else { session.Commit(); session.NotifyLayersChanged(); }
     }
 
     private void ModelChanged()
@@ -357,10 +377,23 @@ public sealed partial class LayersPanel : UserControl
     {
         updating = true;
         var active = session?.ActiveLayer;
-        blend.IsEnabled = opacity.IsEnabled = active != null;
-        blend.SelectedIndex = blendAt.IndexOf(active?.Blend ?? BlendMode.Normal);
-        if(blend.Items[blendAt.IndexOf(BlendMode.PassThrough)] is ComboBoxItem passThrough)passThrough.IsEnabled=active?.IsGroup==true;
-        if (!opacityDragging) opacity.Value = (active?.Opacity ?? 1) * 100;
+        List<Layer> targets = active == null ? [] : session!.Document.SelectedLayerIds.Count == 1
+            ? [active] : session.SelectedRoots();
+        var first = targets.FirstOrDefault();
+        blend.IsEnabled = opacity.IsEnabled = first != null && !targets.Any(session!.IsLocked);
+        addMask.IsEnabled = active != null && session!.CanAddMask(active);
+        Locale.Tip(addMask, active != null && session!.PixelsLocked(active)
+            ? "Unlock pixels to add a mask." : "Add layer mask (Alt: hide all)");
+        blend.PlaceholderText = Locale.T("Mixed");
+        blend.SelectedIndex = targets.Any(t => t.Blend != first!.Blend) ? -1 : blendAt.IndexOf(first?.Blend ?? BlendMode.Normal);
+        if (blend.Items[blendAt.IndexOf(BlendMode.PassThrough)] is ComboBoxItem passThrough)
+            passThrough.IsEnabled = targets.All(t => t.IsGroup);
+        if (opacityStart == null)
+        {
+            opacity.Value = (first?.Opacity ?? 1) * 100;
+            if (targets.Any(t => t.Opacity != first!.Opacity)) opacity.ShowMixed();
+        }
+        RefreshSolo();
         updating = false;
         RefreshRows();
     }
@@ -391,6 +424,7 @@ public sealed partial class LayersPanel : UserControl
             {
                 current.SoloLayerId = current.SoloLayerId == entry.Layer.Id ? null : entry.Layer.Id;
                 current.InvalidateAll();
+                RefreshSolo();
                 e.Handled = true;
                 return;
             }
@@ -398,7 +432,7 @@ public sealed partial class LayersPanel : UserControl
             // pointer from the eye so the list can follow the drag across rows.
             eyeSwipe = !entry.Layer.Visible;
             e.Pointer.Capture(null);
-            current.SetVisible(entry.Layer, eyeSwipe.Value);
+            eyeSwipeStep = current.SwipeVisibility(entry.Layer, eyeSwipe.Value, null);
             e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
@@ -930,8 +964,7 @@ public sealed partial class LayersPanel : UserControl
         {
             Add("Rename Layer…", () => { renaming = layer.Id; Rebuild(); }, gesture: "Rename Layer");
             menu.Items.Add(new Separator());
-            if (layer.Mask == null) Add("Add Layer Mask", () => current.AddMask(layer), editable &&
-                (current.Selection == null || layer.Pixels == null || layer.Matrix.TryInvert(out _)));
+            if (layer.Mask == null) Add("Add Layer Mask", () => current.AddMask(layer), current.CanAddMask(layer));
             else Add("Mask Properties…", () => EditMaskPropertiesRequested?.Invoke(layer));
             Add(layer.Clipped ? "Release Clipping Mask" : "Create Clipping Mask", () => current.ToggleClippingMask(layer),
                 !current.IsLocked(layer) && current.CanClip(layer), gesture: "Create Clipping Mask");
@@ -1020,9 +1053,9 @@ public sealed partial class LayersPanel : UserControl
         destination.Add(new Separator());
         if (layer.Mask == null)
         {
-            var canMask = editable && (current.Selection == null || layer.Pixels == null || layer.Matrix.TryInvert(out _));
+            var canMask = current.CanAddMask(layer);
             if (several) Add("Add Layer Mask", () => current.AddMask(layer), canMask);
-            Add("Add Black Mask", () => current.AddMask(layer, hideAll: true), canMask);
+            Add("Add Black Mask", () => current.AddMask(layer, hideAll: true), current.CanAddMask(layer, hideAll: true));
         }
         else if (!several && layer.Mask != null)
         {

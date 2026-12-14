@@ -48,6 +48,9 @@ public sealed partial class CanvasView
         warpUndo.Push(before); warpRedo.Clear();
     }
 
+    internal bool CanUndoWarp(bool redo) => session?.WarpEdit != null && !IsDragging &&
+        (redo ? warpRedo : warpUndo).Count > 0;
+
     public void UndoWarpPoint(bool redo = false)
     {
         if (session?.WarpEdit is not { } edit || IsDragging) return;
