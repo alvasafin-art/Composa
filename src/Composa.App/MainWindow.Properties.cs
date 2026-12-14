@@ -104,7 +104,7 @@ public sealed partial class MainWindow
         syncBrushColor = syncGradientColors = null;
         if (session is not { } s) { SetPropertiesHeading("Canvas"); return; }
         if (!dock.Section("Properties").State.Visible) return;
-        var body = new StackPanel { Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
+        var body = new StackPanel { Name = "ObjectProperties", Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
         propertiesView.Content = body;
         if (upscaleChoice is { } choice) { SetPropertiesHeading("Upscale"); BuildUpscaleProperties(body, choice); return; }
         if (VisibleSceneModel is { } model) { SetPropertiesHeading("3D Model"); ModelProperties(body, model); return; }
@@ -116,9 +116,15 @@ public sealed partial class MainWindow
         if (layer == null && s.ActiveArtboard is { } board && !s.IsEditingAlphaChannel)
         {
             SetPropertiesHeading("Artboard");
-            body.Children.Add(Ui.Label(board.Name));
-            body.Children.Add(Ui.Label($"{board.Contents.Width} × {board.Contents.Height} px", Palette.Secondary));
-            body.Children.Add(Ui.TextButton("Artboard Properties…", () => _ = EditArtboard()));
+            var sizeLabel = Ui.Label(Locale.T("Size"), Palette.Secondary);
+            sizeLabel.FontSize = 11.5;
+            body.Children.Add(Ui.Column(2, sizeLabel, Ui.Label($"{board.Contents.Width} × {board.Contents.Height}{Locale.Unit(" px")}")));
+            var edit = Ui.TextButton("Artboard Properties…", () => _ = EditArtboard());
+            edit.HorizontalAlignment = HorizontalAlignment.Stretch;
+            edit.HorizontalContentAlignment = HorizontalAlignment.Center;
+            edit.VerticalContentAlignment = VerticalAlignment.Center;
+            edit.MinHeight = 30;
+            body.Children.Add(edit);
             return;
         }
         var placedGradient = !s.IsEditingMask && !s.IsEditingComponent && layer?.PlacedGradient != null ? layer : null;
@@ -237,10 +243,7 @@ public sealed partial class MainWindow
             return;
         }
         SetPropertiesHeading(s.WarpEdit != null ? "Warp" : RailButton(s.Tool).Current?.Name ?? s.Tool.ToString());
-        var layerTitle = Ui.Label(layer.Name, weight: Avalonia.Media.FontWeight.SemiBold);
-        layerTitle.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
-        ToolTip.SetTip(layerTitle, layer.Name);
-        body.Children.Add(layerTitle);
+
         if (layer.IsAdjustment)
         {
             if (layer.SceneDepth is { } effect)
@@ -276,8 +279,7 @@ public sealed partial class MainWindow
             AddMoveDimensions(body, CurrentLayer);
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
-        if (optionsLayoutInspector != LayoutInspector.Group && s.Tool == Tool.Move && s.CanWrapSingleInAutoLayout)
-            body.Children.Add(CreateAutoLayoutButton());
+
         if (layer.Text != null)
         {
             AddStylePicker(body, s, CurrentLayer, LayerStyleKind.Text);

@@ -197,6 +197,103 @@ public sealed class ContextMenuUiTests
     }
 
     [AvaloniaFact]
+    public void Layer_lock_submenu_is_in_the_main_menu_and_sets_all_flags_in_one_edit()
+    {
+        WithEditor("ru", (window, session, photo, _) =>
+        {
+            session.SetLayerLocks(photo, LayerLocks.Pixels);
+            var baseline = session.History.CurrentId;
+
+            MenuItem OpenLocks()
+            {
+                Screenshots.WaitForCanvas(window);
+                var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
+                var row = panel.GetVisualDescendants().OfType<Border>()
+                    .Single(item => item.Tag is Layer layer && layer.Id == photo.Id);
+                RightClick(window, Center(window, row));
+                var root = Presenter(window);
+                var locks = Command(root, "Блокировка");
+                Assert.DoesNotContain(Command(root, "Другие действия").Items.OfType<MenuItem>(),
+                    item => Equals(item.Header, "Блокировка"));
+                window.MouseMove(Center(window, locks));
+                Assert.True(SpinWait.SpinUntil(() => { Pump(); return locks.IsSubMenuOpen; }, 2000));
+                Pump();
+                return locks;
+            }
+
+            var locks = OpenLocks();
+            MenuItem CommandIn(MenuItem menu, string caption) =>
+                Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, caption));
+            Assert.True(CommandIn(locks, "Пиксели").IsChecked);
+            Assert.False(CommandIn(locks, "Положение").IsChecked);
+            Assert.False(CommandIn(locks, "Прозрачность").IsChecked);
+            Assert.True(Screenshots.Save(window, "pr92-layer-locks-ru"));
+            Click(window, Center(window, CommandIn(locks, "Заблокировать всё")));
+            Assert.Equal(LayerLocks.All, session.ActiveLayer!.Locks);
+            session.Undo();
+            Assert.Equal(baseline, session.History.CurrentId);
+            Assert.Equal(LayerLocks.Pixels, session.ActiveLayer!.Locks);
+            session.Redo();
+
+            locks = OpenLocks();
+            Assert.True(CommandIn(locks, "Пиксели").IsChecked);
+            Assert.True(CommandIn(locks, "Положение").IsChecked);
+            Assert.True(CommandIn(locks, "Прозрачность").IsChecked);
+            Click(window, Center(window, CommandIn(locks, "Снять все блокировки")));
+            Assert.Equal(LayerLocks.None, session.ActiveLayer!.Locks);
+            locks = OpenLocks();
+            Click(window, Center(window, CommandIn(locks, "Прозрачность")));
+            Assert.Equal(LayerLocks.Transparency, session.ActiveLayer!.Locks);
+        });
+    }
+
+    [AvaloniaFact]
+    public void Layer_color_submenu_opens_left_and_can_assign_change_and_clear_a_label()
+    {
+        WithEditor("ru", (window, session, photo, _) =>
+        {
+            var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
+            Border Row() => panel.GetVisualDescendants().OfType<Border>().Single(row => row.Tag is Layer layer && layer.Id == photo.Id);
+            bool IsMarked() => Row().GetVisualDescendants().OfType<Border>().Any(item => item.Name == "LayerColorMarker");
+            MenuItem Open()
+            {
+                RightClick(window, Center(window, Row()));
+                var submenu = Command(Presenter(window), "Цвет слоя");
+                var point = Center(window, submenu);
+                window.MouseMove(point);
+                Assert.True(SpinWait.SpinUntil(() => { Pump(); return submenu.IsSubMenuOpen; }, 2000),
+                    $"Expected the submenu at {point}. Hit {window.InputHitTest(point)?.GetType().Name}; pointer over {submenu.IsPointerOver}.");
+                Pump();
+                return submenu;
+            }
+
+            Assert.False(IsMarked());
+            var menu = Open();
+            var options = menu.Items.OfType<MenuItem>().ToArray();
+            Assert.Equal(11, options.Length);
+            Assert.Equal("LayerColorNone", options[0].Name);
+            var turquoise = Assert.Single(options, item => item.Name == "LayerColorTurquoise");
+            Assert.True(Center(window, turquoise).X < Center(window, menu).X);
+            Click(window, Center(window, turquoise));
+            Assert.Equal(LayerColorLabel.Turquoise, session.ActiveLayer!.ColorLabel);
+            Assert.True(IsMarked());
+
+            menu = Open();
+            Assert.True(Screenshots.Save(window, "pr92-layer-colors-ru"));
+            Click(window, Center(window, menu.Items.OfType<MenuItem>().Single(item => item.Name == "LayerColorBlue")));
+            Assert.Equal(LayerColorLabel.Blue, session.ActiveLayer!.ColorLabel);
+            menu = Open();
+            Click(window, Center(window, menu.Items.OfType<MenuItem>().Single(item => item.Name == "LayerColorNone")));
+            Assert.Equal(LayerColorLabel.None, session.ActiveLayer!.ColorLabel);
+            Assert.False(IsMarked());
+            session.Undo();
+            Pump();
+            Assert.Equal(LayerColorLabel.Blue, session.ActiveLayer!.ColorLabel);
+            Assert.True(IsMarked());
+        });
+    }
+
+    [AvaloniaFact]
     public void Text_menu_pastes_composa_formatting_and_escape_dismisses_without_ending_the_edit()
     {
         WithEditor("en", (window, session, photo, caption) =>

@@ -108,6 +108,7 @@ public static class ProjectFile
         public Guid Id { get; set; }
         public string Name { get; set; } = "";
         public List<string>? Tags { get; set; }
+        public LayerColorLabel? ColorLabel { get; set; }
         public LayerKind Kind { get; set; }
         public bool Visible { get; set; } = true;
         public double Opacity { get; set; } = 1;
@@ -360,6 +361,7 @@ public static class ProjectFile
             return new()
             {
                 Id = layer.Id, Name = layer.Name, Tags = layer.Tags.Count > 0 ? layer.Tags.Order().ToList() : null,
+                ColorLabel = layer.ColorLabel == LayerColorLabel.None ? null : layer.ColorLabel,
                 Kind = layer.Kind, Visible = layer.Visible, Opacity = layer.Opacity, FillOpacity = layer.FillOpacity, Blend = layer.Blend,
                 BlendIf = layer.BlendIf.IsIdentity ? null : layer.BlendIf,
                 Transform = layer.Pixels != null ? layer.Transform : null,
@@ -667,6 +669,7 @@ public static class ProjectFile
             var layer = new Layer
             {
                 Id = record.Id == Guid.Empty ? Guid.NewGuid() : record.Id, Name = record.Name, Kind = record.Kind, Visible = record.Visible,
+                ColorLabel = record.ColorLabel is { } label && Enum.IsDefined(label) ? label : LayerColorLabel.None,
                 Opacity = double.IsFinite(record.Opacity) ? Math.Clamp(record.Opacity, 0, 1) : 1, FillOpacity = double.IsFinite(record.FillOpacity) ? Math.Clamp(record.FillOpacity, 0, 1) : 1,
                 Blend = version <= 10 && record.Kind == LayerKind.Group && record.Blend == BlendMode.Normal ? BlendMode.PassThrough : record.Blend,
                 BlendIf = record.BlendIf?.Normalized() ?? new(),

@@ -115,6 +115,8 @@ public sealed partial class AiTaskService
                 }, linked.Token)]);
                 prompt = "Decompose this image into 3 to 6 separate full-canvas PNG layers. Return the reconstructed background first, then isolated foreground elements on transparent layers in stacking order. Preserve the position, scale and framing of every element. " + request.Prompt;
             }
+            var generationSettings = editInputs?.ResolutionSettings(generator, request.Settings.Values, files?.Mask != null)
+                ?? request.Settings.Values;
             var variants = decompose || svg ? 1 : request.Settings.Variants;
             var stage = utility ? generator.Label : generator.Route switch
             {
@@ -132,12 +134,14 @@ public sealed partial class AiTaskService
                 if (generator.IsGemini && !selectionTask)
                 {
                     if (upscale) files = new([await Task.Run(() => DirectImageEdit.EncodePng(prepared!.SourceImage), linked.Token)]);
-                    var width = editInputs?.Width ?? (decompose ? decompositionFrame.Width : request.Settings.Width);
-                    var height = editInputs?.Height ?? (decompose ? decompositionFrame.Height : request.Settings.Height);
+                    var width = upscale ? prepared!.SourceImage.Width :
+                        editInputs?.Width ?? (decompose ? decompositionFrame.Width : request.Settings.Width);
+                    var height = upscale ? prepared!.SourceImage.Height :
+                        editInputs?.Height ?? (decompose ? decompositionFrame.Height : request.Settings.Height);
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                     timeout.CancelAfter(TimeSpan.FromMinutes(6));
                     using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
-                        width, height, files, generator.HasGeminiProfile ? request.Settings.Values : null, timeout.Token, progress));
+                        width, height, files, generator.HasGeminiProfile ? generationSettings : null, timeout.Token, progress));
                     svgSource = output.Svg;
                     if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
                     while (output.Images.Count != 0)
@@ -175,7 +179,7 @@ public sealed partial class AiTaskService
                 {
                     image = await TrackTransfer(linked, progress => generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
                         editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit,
-                        progress: progress, settings: request.Settings.Values));
+                        progress: progress, settings: generationSettings));
                     if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image));
                     if (remove && prepared!.SelectionMask is { } removal)
                     {

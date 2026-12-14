@@ -12,7 +12,7 @@ public sealed partial class LayersPanel
     private readonly ComboBox searchKind = new() { ItemsSource = new[] { "All kinds", "Pixels", "Text", "Shapes", "Adjustments", "Smart Objects", "Groups" }.Select(Locale.T).ToArray(), SelectedIndex = 0, MinWidth = 0, Height = HeaderFieldHeight, FontSize = 12, Padding = new Thickness(8, 0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly TextBlock searchStatus = new() { Foreground = Palette.Secondary, FontSize = 11, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private Button resetEmptyFilter = null!;
-    private HashSet<Guid>? filterRows;
+    private HashSet<(Guid? Board, Guid Layer)>? filterRows;
     private sealed record Filter(string? Query, int Kind);
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Composa.Editing.EditorSession, Filter> filters = new();
     private readonly Grid soloRow = new() { ColumnDefinitions = new("*,Auto"), IsVisible = false, Margin = new Thickness(0, 0, 0, 4) };
@@ -109,7 +109,7 @@ public sealed partial class LayersPanel
         resetEmptyFilter.IsVisible = false;
         resetEmptyFilter.VerticalAlignment = VerticalAlignment.Top;
         resetEmptyFilter.HorizontalAlignment = HorizontalAlignment.Center;
-        Grid.SetRow(resetEmptyFilter, 2);
+        Grid.SetRow(resetEmptyFilter, 1);
         fitSearch = FitSearch;
         openSearch.Click += (_, _) => { expanded = true; FitSearch(); search.Focus(); };
         SizeChanged += (_, _) => FitSearch();
@@ -135,17 +135,21 @@ public sealed partial class LayersPanel
             : layer.Name.Contains(word, StringComparison.OrdinalIgnoreCase) || layer.Tags.Any(tag => tag.Contains(word, StringComparison.OrdinalIgnoreCase)));
         filterRows = [];
         var count = 0;
-        bool IncludeMatches(Layer layer)
+        bool IncludeMatches(Layer layer, Guid? board)
         {
             var included = Match(layer);
             if (included) count++;
-            foreach (var child in layer.Children) included |= IncludeMatches(child);
-            if (included) filterRows.Add(layer.Id);
+            foreach (var child in layer.Children) included |= IncludeMatches(child, board);
+            if (included) filterRows.Add((board, layer.Id));
             return included;
         }
-        foreach (var root in session.Document.Layers) IncludeMatches(root);
+        if (session.ActiveArtboard == null)
+            foreach (var root in session.Document.Layers) IncludeMatches(root, null);
+        else
+            foreach (var board in session.Artboards)
+                foreach (var root in board.Contents.Layers) IncludeMatches(root, board.Id);
         resetEmptyFilter.IsVisible = count == 0;
-        var outside = session.Document.SelectedLayerIds.Count(id => !filterRows.Contains(id));
+        var outside = session.Document.SelectedLayerIds.Count(id => !filterRows.Contains((session.ActiveArtboard?.Id, id)));
         searchStatus.Text = Locale.Message($"{count} match{(count == 1 ? "" : "es")}" + (outside > 0 ? $" · {outside} selected outside filter" : "") + " · Clear to reorder");
         ClearDropHighlight();
         pressed = null; dragging = false; dropTarget = null; dropLine.IsVisible = false;

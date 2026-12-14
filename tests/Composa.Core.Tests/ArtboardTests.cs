@@ -30,6 +30,34 @@ public class ArtboardTests
     }
 
     [Fact]
+    public void Layer_color_is_undoable_metadata_and_survives_reopening_a_project()
+    {
+        var session = EditorSession.NewCanvas(80, 48, SKColors.Coral);
+        var layerId = session.ActiveLayer!.Id;
+        var second = session.AddBlankLayer();
+        session.SelectLayer(layerId, extend: true);
+        var count = session.History.Count;
+        session.SetSelectedLayerColor(LayerColorLabel.Purple);
+        Assert.Equal(count + 1, session.History.Count);
+        Assert.All(session.Document.Layers, layer => Assert.Equal(LayerColorLabel.Purple, layer.ColorLabel));
+        Assert.Equal(SKColors.Coral, session.Composite().GetPixel(10, 10));
+        session.SetSelectedLayerColor(LayerColorLabel.Purple);
+        Assert.Equal(count + 1, session.History.Count);
+        session.Undo();
+        Assert.All(session.Document.Layers, layer => Assert.Equal(LayerColorLabel.None, layer.ColorLabel));
+        session.Redo();
+        session.SelectLayer(second.Id);
+        session.SetSelectedLayerColor(LayerColorLabel.None);
+        using var buffer = new MemoryStream();
+        ProjectFile.Write(session.CaptureProject(), buffer);
+        buffer.Position = 0;
+        var reopened = new EditorSession(ProjectFile.Read(buffer));
+        Assert.Equal(LayerColorLabel.Purple, reopened.Document.Find(layerId)!.ColorLabel);
+        Assert.Equal(LayerColorLabel.None, reopened.Document.Find(second.Id)!.ColorLabel);
+        Assert.Equal(SKColors.Coral, reopened.Composite().GetPixel(10, 10));
+    }
+
+    [Fact]
     public void Moving_a_layer_between_artboards_is_one_undoable_edit()
     {
         var session = EditorSession.NewCanvas(80, 48, SKColors.Coral);

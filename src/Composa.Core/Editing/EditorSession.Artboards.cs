@@ -172,19 +172,39 @@ public sealed partial class EditorSession
 
     public void DuplicateArtboard(string name, int x, int y)
     {
-        if (ActiveArtboard is not { } before) return;
+        if (ActiveArtboard is { } active) DuplicateArtboard(active.Id, name, x, y);
+    }
+
+    public void DuplicateArtboard(Guid sourceId, string name, int x, int y, bool keepLayerSelection = true)
+    {
+        if (ActiveArtboard is not { } before || Artboards.FirstOrDefault(board => board.Id == sourceId) is not { } sourceBoard)
+            return;
         if (Artboards.Count >= Artboard.MaxCount) throw new InvalidOperationException("The project has too many artboards.");
-        ValidateArtboardBounds(SKRectI.Create(x, y, document.Width, document.Height), document.WorkingDepth);
+        var source = sourceBoard.Contents;
+        ValidateArtboardBounds(SKRectI.Create(x, y, source.Width, source.Height), source.WorkingDepth);
         Apply("Duplicate Artboard", () =>
         {
-            var source = document;
             document = source.Clone();
             document.Layers.Clear();
             document.Layers.AddRange(source.Layers.Select(layer => layer.Clone(newIds: true)));
-            var ids = source.AllLayers().Zip(document.AllLayers(), (original, clone) => (original.Id, clone))
-                .ToDictionary(pair => pair.Id, pair => pair.clone.Id);
-            document.SetActive(source.ActiveLayerId is { } selected && ids.TryGetValue(selected, out var active) ? active : null);
-            var background = before.BackgroundLayerId is { } originalBackground && ids.TryGetValue(originalBackground, out var copy) ? (Guid?)copy : null;
+            var layers = document.AllLayers().ToArray();
+            var ids = source.AllLayers().Zip(layers, (original, clone) => (original.Id, clone.Id))
+                .ToDictionary(pair => pair.Item1, pair => pair.Item2);
+            foreach (var layer in layers)
+            {
+                if (layer.ShadowOwner is { } owner && ids.TryGetValue(owner, out var clonedOwner))
+                    layer.ShadowOwner = clonedOwner;
+                if (layer.SmartMockup is { } mockup && ids.TryGetValue(mockup.Receiver, out var clonedMockupReceiver))
+                    layer.SmartMockup = mockup with { Receiver = clonedMockupReceiver };
+                if (layer.GeometryHarmonize is { } lighting && ids.TryGetValue(lighting.Receiver, out var clonedLightingReceiver))
+                    layer.GeometryHarmonize = lighting with { Receiver = clonedLightingReceiver };
+                if (layer.SceneDepth is { Registration.SourceLayer: { } depthSource } depth && ids.TryGetValue(depthSource, out var clonedDepthSource))
+                    layer.SceneDepth = depth with { Registration = depth.Registration with { SourceLayer = clonedDepthSource } };
+            }
+            if (document.SceneCamera is { Settings.SubjectLayer: { } subject } camera && ids.TryGetValue(subject, out var clonedSubject))
+                document.SceneCamera = camera with { Settings = camera.Settings with { SubjectLayer = clonedSubject } };
+            document.SetActive(keepLayerSelection && source.ActiveLayerId is { } selected && ids.TryGetValue(selected, out var active) ? active : null);
+            var background = sourceBoard.BackgroundLayerId is { } originalBackground && ids.TryGetValue(originalBackground, out var copy) ? (Guid?)copy : null;
             ActiveArtboard = new Artboard(Guid.NewGuid(), ValidateArtboardName(name), x, y, document, background);
             project!.ArtboardItems.Add(ActiveArtboard);
             ResetArtboardTargets();
@@ -324,7 +344,7 @@ public sealed partial class EditorSession
     internal static string ValidateArtboardName(string name)
     {
         name = name.Trim();
-        if (name.Length is < 1 or > 200) throw new ArgumentException("Enter an artboard name between 1 and 200 characters.");
+        if (name.Length is < 1 or > Artboard.MaxNameLength) throw new ArgumentException("Enter an artboard name between 1 and 200 characters.");
         return name;
     }
 

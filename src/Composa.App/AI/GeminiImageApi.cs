@@ -88,14 +88,14 @@ internal static class GeminiImageApi
             foreach (var reference in files.Images.Skip(1)) input.Add(Image(reference));
         }
 
+        var available = upscale ? GeminiImageProfile.UpscaleSizes : masked ? GeminiImageProfile.MaskSizes : null;
+        if (available != null && !NanoBanana.IsAutoResolution(resolution) && !available.Contains(resolution))
+            resolution = "2K";
         var output = new JsonObject
         {
             ["type"] = "image",
             ["mime_type"] = "image/png",
-            ["image_size"] = upscale
-                ? GeminiImageProfile.UpscaleSizes.Contains(resolution) ? resolution : "2K"
-                : masked ? GeminiImageProfile.MaskSizes.Contains(resolution) ? resolution : "2K"
-                : NanoBanana.Resolution(resolution, model)
+            ["image_size"] = NanoBanana.Resolution(resolution, model, width, height, available)
         };
         var config = new JsonObject();
         if (upscale) config["image_config"] = new JsonObject { ["task"] = "upscale" };

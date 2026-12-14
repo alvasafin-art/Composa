@@ -491,6 +491,7 @@ public sealed partial class Layer
 
     public Guid Id { get; init; }
     public string Name { get; set; } = "Layer";
+    public LayerColorLabel ColorLabel { get; set; }
     /// <summary>Optional normalized metadata for templates, automation and assistant layer lookup.</summary>
     public HashSet<string> Tags { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public LayerKind Kind { get; init; }
@@ -658,7 +659,7 @@ public sealed partial class Layer
     {
         var copy = new Layer
         {
-            Id = newIds ? Guid.NewGuid() : Id, Name = Name, Kind = Kind, Visible = Visible, Opacity = Opacity, FillOpacity = FillOpacity, Blend = Blend,
+            Id = newIds ? Guid.NewGuid() : Id, Name = Name, ColorLabel = ColorLabel, Kind = Kind, Visible = Visible, Opacity = Opacity, FillOpacity = FillOpacity, Blend = Blend,
             Pixels = Pixels, Transform = Transform, Warp = Warp, warpCache = warpCache, warpGeometry = warpGeometry, Mask = Mask, MaskLinked = MaskLinked, MaskFollowsWarp = MaskFollowsWarp, MaskTransform = MaskTransform, MaskDefault = MaskDefault, MaskEnabled = MaskEnabled, MaskDensity = MaskDensity, MaskFeather = MaskFeather, Clipped = Clipped, BlendIf = BlendIf,
             Adjustment = Adjustment, Shape = Shape, Text = Text, SmartObject = SmartObject, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
             AutoLayout = AutoLayout, AutoLayoutItem = AutoLayoutItem, LayoutFrame = LayoutFrame,
@@ -689,6 +690,12 @@ public sealed partial class Layer
     {
         Name = adjustment.DisplayName, Kind = LayerKind.Adjustment, Adjustment = adjustment
     };
+}
+
+/// <summary>A color marker in the layer list.</summary>
+public enum LayerColorLabel
+{
+    None, Red, Orange, Yellow, Green, Turquoise, Cyan, Blue, Purple, Pink, Gray
 }
 
 public static class LayerTags

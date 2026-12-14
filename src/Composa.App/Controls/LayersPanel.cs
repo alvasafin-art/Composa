@@ -30,9 +30,6 @@ public sealed partial class LayersPanel : UserControl
 
     private readonly Border dropLine = new() { Height = 2, Background = Palette.Accent, IsVisible = false, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
     private readonly Dictionary<Guid, Border> rowFor = [];
-    private readonly Grid layerBody;
-    private ComboBox? artboardPicker;
-    private bool updatingArtboards;
     private bool updating;
     private readonly Button addMask;
     private (Layer Layer, double Opacity)[]? opacityStart;
@@ -200,7 +197,7 @@ public sealed partial class LayersPanel : UserControl
             if (eyeSwipe is not { } show || session == null) return;
             if (!e.GetCurrentPoint(rows).Properties.IsLeftButtonPressed) { eyeSwipe = null; return; }
             var position = e.GetPosition(rows);
-            if (position.X > 40) return;
+            if (position.X > (session.ActiveArtboard == null ? 40 : 54)) return;
             var row = LayerRowAt(position.Y);
             if (row?.Tag is Layer under && under.Visible != show) eyeSwipeStep = session.SwipeVisibility(under, show, eyeSwipeStep);
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel | Avalonia.Interactivity.RoutingStrategies.Bubble, true);
@@ -218,10 +215,10 @@ public sealed partial class LayersPanel : UserControl
         var scroll = new ScrollViewer { Content = list, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         scroll.PointerPressed += (_, e) => { if (e.Source == scroll || e.Source == list) Focus(); };
 
-        layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
-        Grid.SetRow(scroll, 2); layerBody.Children.Add(scroll);
+        var layerBody = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Background = Palette.Panel, Children = { header } };
+        Grid.SetRow(scroll, 1); layerBody.Children.Add(scroll);
         layerBody.Children.Add(resetEmptyFilter);
-        Grid.SetRow(footer, 3); layerBody.Children.Add(footer);
+        Grid.SetRow(footer, 2); layerBody.Children.Add(footer);
         Content = layerBody;
     }
 
@@ -236,7 +233,7 @@ public sealed partial class LayersPanel : UserControl
             if (session != null)
             {
                 session.LayersChanged -= ModelChanged;
-                session.ArtboardsChanged -= RefreshArtboards;
+                session.ArtboardsChanged -= ArtboardTargetChanged;
             }
             ClearDropHighlight();
             ClearEffectDrop();
@@ -252,43 +249,11 @@ public sealed partial class LayersPanel : UserControl
             if (session != null)
             {
                 session.LayersChanged += ModelChanged;
-                session.ArtboardsChanged += RefreshArtboards;
+                session.ArtboardsChanged += ArtboardTargetChanged;
             }
-            RefreshArtboards(default);
             Rebuild();
             RevealActiveLayer();
         }
-    }
-
-    private void RefreshArtboards(SKPointI _)
-    {
-        if (session?.ActiveArtboard is not { } active)
-        {
-            if (artboardPicker != null) layerBody.Children.Remove(artboardPicker);
-            artboardPicker = null;
-            return;
-        }
-        if (artboardPicker == null)
-        {
-            var picker = new ComboBox { Margin = new Thickness(8, 0, 8, 4), HorizontalAlignment = HorizontalAlignment.Stretch };
-            Avalonia.Automation.AutomationProperties.SetName(picker, Locale.T("Artboards"));
-            picker.SelectionChanged += (_, _) =>
-            {
-                if (updatingArtboards || session == null || picker.SelectedIndex < 0 || picker.SelectedIndex >= session.Artboards.Count) return;
-                if (session.SelectArtboard(session.Artboards[picker.SelectedIndex].Id)) session.ClearLayerSelection();
-            };
-            Grid.SetRow(picker, 1);
-            layerBody.Children.Add(picker);
-            artboardPicker = picker;
-        }
-        updatingArtboards = true;
-        try
-        {
-            var boards = session.Artboards;
-            artboardPicker.ItemsSource = boards.Select(board => board.Name).ToArray();
-            artboardPicker.SelectedIndex = boards.ToList().FindIndex(board => board.Id == active.Id);
-        }
-        finally { updatingArtboards = false; }
     }
 
     /// <summary>The trash button and Delete: a highlighted effect goes first, then the targeted mask, then the layers.</summary>
@@ -305,7 +270,7 @@ public sealed partial class LayersPanel : UserControl
     public void BeginRename()
     {
         renaming = session?.ActiveLayer?.Id;
-        if (renaming is {} id && entriesById.TryGetValue(id, out var entry)) rows.ScrollIntoView(entry);
+        if (renaming is {} id && entriesById.TryGetValue((session?.ActiveArtboard?.Id, id), out var entry)) rows.ScrollIntoView(entry);
         Rebuild();
     }
 
@@ -346,13 +311,16 @@ public sealed partial class LayersPanel : UserControl
 
     private void RevealActiveLayer()
     {
-        if (revealQueued || session?.Document.ActiveLayerId == null) return;
+        if (revealQueued || session == null) return;
         revealQueued = true;
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             revealQueued = false;
-            if (session?.Document.ActiveLayerId is { } id && entriesById.TryGetValue(id, out var entry))
+            var board = session?.ActiveArtboard;
+            if (session?.Document.ActiveLayerId is { } id && entriesById.TryGetValue((board?.Id, id), out var entry))
                 rows.ScrollIntoView(entry);
+            else if (board != null && artboardEntries.TryGetValue(board.Id, out var header))
+                rows.ScrollIntoView(header);
         }, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
@@ -404,7 +372,8 @@ public sealed partial class LayersPanel : UserControl
     private static Button VisibilityButton(bool visible) => new()
     {
         Classes = { "flat" }, Width = VisibilityButtonSize, Height = VisibilityButtonSize,
-        MinWidth = 0, MinHeight = 0, Padding = default, Content = EyeIcon(visible)
+        MinWidth = 0, MinHeight = 0, Padding = default, Content = EyeIcon(visible),
+        HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
     };
 
     private Border BuildRow(Entry entry, Appearance state, RowHost host)
@@ -414,7 +383,9 @@ public sealed partial class LayersPanel : UserControl
         var selected = state.Selected;
         var dim = !layer.Visible || !entry.ParentVisible;
 
+        if (!state.ActiveBoard) return BuildInactiveArtboardLayer(entry, state, host);
         var eye = VisibilityButton(!dim);
+        if (entry.BoardId != null) eye.Margin = new Thickness(14, 0, 0, 0);
         host.Eye = eye;
         Locale.Tip(eye, "Show or hide (drag down the column to swipe, Alt-click to show only this layer)");
         eye.AddHandler(PointerPressedEvent, (_, e) =>
@@ -543,6 +514,8 @@ public sealed partial class LayersPanel : UserControl
         grid.Children.Add(eye);
         Grid.SetColumn(content, 1);
         grid.Children.Add(content);
+        if (state.ColorLabel != LayerColorLabel.None) grid.Children.Add(LayerColorMarker(state.ColorLabel, entry.BoardId == null ? 0 : 14));
+        if (entry.BoardId != null) AddArtboardIndent(grid);
         var row = new Border
         {
             Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(Palette.CompactCapsulePadding.Left, 3), MinHeight = 40,
@@ -783,7 +756,7 @@ public sealed partial class LayersPanel : UserControl
                 {
                     Store(image);
                     if (displayProfile.Equals(profile))
-                        foreach (var entry in entries)
+                        foreach (var entry in entries.OfType<Entry>())
                             if (entry.Host is { } host && (entry.Layer.Pixels == source || entry.Layer.Mask == source ||
                                 entry.Layer.SmartFilterMask == source || entry.Layer.HasWarp)) RefreshHost(entry, host);
                 }
@@ -835,6 +808,18 @@ public sealed partial class LayersPanel : UserControl
         return menu;
     }
 
+    private static void ConfigureLayerSubmenu(MenuItem item, bool openLeft)
+    {
+        item.PointerEntered += (_, _) => item.IsSubMenuOpen = true;
+        if (!openLeft) return;
+        item.TemplateApplied += (_, e) =>
+        {
+            // Match the available space while keeping the menu template's chevron.
+            if (e.NameScope.Find("PART_Popup") is Popup popup)
+                popup.Placement = PlacementMode.LeftEdgeAlignedTop;
+        };
+    }
+
     private void SetRowContext(Control host, Entry entry, bool maskOnly)
     {
         var menu = RowMenu();
@@ -844,7 +829,7 @@ public sealed partial class LayersPanel : UserControl
             if (menu.Items.Count > 0) return;
             previous = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
             if (maskOnly) PopulateMaskMenu(menu, entry.Layer);
-            else PopulateMenu(menu, entry.Layer);
+            else PopulateMenu(menu, entry.Layer, DockIsOnRight());
         }
         host.ContextRequested += (_, e) =>
         {
@@ -853,18 +838,19 @@ public sealed partial class LayersPanel : UserControl
                 CanOpenLayerContext?.Invoke() == false) return;
             var atPointer = e.TryGetPosition(host, out Point _);
             Control anchor = host;
-            if (!current.Document.SelectedLayerIds.Contains(entry.Layer.Id))
+            if (!IsActiveBoard(entry.BoardId) || !current.Document.SelectedLayerIds.Contains(entry.Layer.Id))
             {
-                // Selecting an inactive layer can replace its row. Do that after the completed
-                // gesture and place the menu against the row that is now in the visual tree.
-                current.SelectLayer(entry.Layer.Id);
+                // Selection can replace the row, so anchor the flyout to its new presenter.
+                if (ActivateLayer(entry) == null) return;
                 if (rowFor.TryGetValue(entry.Layer.Id, out var row))
                     anchor = maskOnly
                         ? row.GetVisualDescendants().OfType<Border>().FirstOrDefault(item => item.ContextFlyout is MenuFlyout) ?? row
                         : row;
             }
             Prepare();
-            if (menu.Items.Count > 0) menu.ShowAt(anchor, atPointer);
+            var openLeft = !maskOnly && DockIsOnRight();
+            menu.Placement = openLeft ? PlacementMode.LeftEdgeAlignedTop : PlacementMode.Bottom;
+            if (menu.Items.Count > 0) menu.ShowAt(anchor, !openLeft && atPointer);
         };
         menu.Opening += (_, _) => Prepare();
         menu.Opened += (_, _) => IsRowContextOpen = true;
@@ -915,12 +901,17 @@ public sealed partial class LayersPanel : UserControl
         Add("Delete Mask", () => current.DeleteMask(layer), editable);
     }
 
-    private void PopulateMenu(MenuFlyout menu, Layer layer)
+    private void PopulateMenu(MenuFlyout menu, Layer layer, bool openSubmenusLeft)
     {
         var current = session!;
         var more = new MenuItem { Header = Locale.T("Other Actions") };
         var destination = menu.Items;
         var locks = new MenuItem { Header = Locale.T("Lock") };
+        ConfigureLayerSubmenu(locks, openSubmenusLeft);
+        var fullyLocked = layer.Locks == LayerLocks.All;
+        Add(fullyLocked ? "Unlock All" : "Lock All",
+            () => current.SetLayerLocks(layer, fullyLocked ? LayerLocks.None : LayerLocks.All), parent: locks);
+        locks.Items.Add(new Separator());
         foreach (var (flag, title) in new[] { (LayerLocks.Pixels, "Pixels"), (LayerLocks.Position, "Position"), (LayerLocks.Transparency, "Transparency") })
         {
             var item = new MenuItem { Header = Locale.T(title), ToggleType = MenuItemToggleType.CheckBox, IsChecked = layer.Locks.HasFlag(flag) };
@@ -994,6 +985,9 @@ public sealed partial class LayersPanel : UserControl
         });
         if (!several && layer.IsLive) Add("Rasterize Layer", () => current.RasterizeShape(layer), editable);
         menu.Items.Add(new Separator());
+        menu.Items.Add(locks);
+        menu.Items.Add(LayerColorMenu(current, layer, openSubmenusLeft, Current));
+        menu.Items.Add(new Separator());
         menu.Items.Add(more);
         Add(targetsMask ? "Delete Mask" : several ? "Delete Selected Layers" : "Delete Layer",
             () => { if (targetsMask) current.DeleteMask(layer); else current.DeleteSelectedLayers(); },
@@ -1001,7 +995,6 @@ public sealed partial class LayersPanel : UserControl
 
         destination = more.Items;
         Add("Upscale layer…", () => UpscaleRequested?.Invoke(layer), !several && !targetsMask && current.CanUpscaleLayer(layer));
-        destination.Add(locks);
         Add("Tags…", () => EditTagsRequested?.Invoke(layer), !several);
         destination.Add(new Separator());
         if (layer.Adjustment != null) Add("Edit Adjustment…", () => EditAdjustmentRequested?.Invoke(layer));
@@ -1105,7 +1098,7 @@ public sealed partial class LayersPanel : UserControl
         var target = thumbnailTarget;
         thumbnailTarget = null;
         if (extend || range || !session.Document.SelectedLayerIds.Contains(layer.Id)) session.SelectLayer(layer.Id, extend, range,
-            IsFiltering ? entries.Select(entry => entry.Layer.Id).ToArray() : null);
+            IsFiltering ? entries.OfType<Entry>().Where(entry => IsActiveBoard(entry.BoardId)).Select(entry => entry.Layer.Id).ToArray() : null);
         if (target is { } mask && !extend && !range)
         {
             // Clicking a thumbnail chooses what painting affects: the layer's pixels or its mask.

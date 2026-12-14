@@ -140,7 +140,7 @@ internal sealed class DirectImageApi
     private HttpContent CreateNanoBananaBody(string model, string prompt, int width, int height, DirectImageFiles? files,
         IReadOnlyDictionary<string, object?> settings)
     {
-        var resolution = NanoBanana.Resolution(settings.GetValueOrDefault("apiQuality") as string, NanoBanana.Model3);
+        var resolution = NanoBanana.Resolution(settings.GetValueOrDefault("apiQuality") as string, NanoBanana.Model3, width, height);
         var input = new JsonObject
         {
             ["prompt"] = prompt,

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Composa.AI;
 using Composa.Rendering;
 using SkiaSharp;
@@ -19,11 +20,72 @@ internal static class NanoBanana
 
     public static bool IsModel(string? model) => model is Model or Model3;
     public static IReadOnlyList<string> Resolutions(string? model) => model == Model3 ? Resolutions3 : Resolutions2;
-    public static string Resolution(string? value, string? model = null)
+    internal const string AutoResolution = "Auto";
+
+    public static bool IsAutoResolution(string? value) => value is null or "low" or AutoResolution;
+
+    internal static string[] OrderResolutionTiers(IEnumerable<string> values) => values
+        .Distinct(StringComparer.Ordinal)
+        .Select(value => (Value: value, Scale: TierScale(value)))
+        .Where(tier => tier.Scale > 0)
+        .OrderBy(tier => tier.Scale)
+        .Select(tier => tier.Value).ToArray();
+
+    private static double TierScale(string value) =>
+        value.EndsWith("K", StringComparison.OrdinalIgnoreCase) &&
+        double.TryParse(value[..^1].Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var scale) &&
+        double.IsFinite(scale) && scale > 0 ? scale : 0;
+
+    public static string Resolution(string? value, string? model = null, int width = 0, int height = 0,
+        IReadOnlyList<string>? available = null, (int W, int H)? aspect = null)
     {
-        if (value is null or "low") return "1K";
-        if (Resolutions(model).Contains(value)) return value;
-        throw new InvalidOperationException($"Choose a supported Nano Banana resolution: {string.Join(", ", Resolutions(model))}.");
+        var tiers = available is { Count: > 0 } ? OrderResolutionTiers(available) : Resolutions(model);
+        if (tiers.Count == 0) throw new InvalidOperationException("The server offers no supported Nano Banana resolution.");
+        if (!IsAutoResolution(value))
+        {
+            if (tiers.Contains(value)) return value!;
+            throw new InvalidOperationException($"Choose a supported Nano Banana resolution: {string.Join(", ", tiers)}.");
+        }
+        if (width <= 0 || height <= 0) return tiers[0];
+        var ratio = aspect ?? Ratio(width, height);
+        foreach (var tier in tiers)
+        {
+            var (w, h) = OutputSize(tier, ratio, model == Model3);
+            if (w >= width && h >= height) return tier;
+        }
+        return tiers[^1];
+    }
+
+    // The tiers describe pixel area. At 1K, for instance, a 16:9 Nano Banana 3 image is 1344 × 756.
+    // Native image generation dimensions: https://ai.google.dev/gemini-api/docs/image-generation#aspect_ratios
+    private static (double Width, double Height) OutputSize(string tier, (int W, int H) ratio, bool version3)
+    {
+        var portrait = ratio.W < ratio.H;
+        var landscape = portrait ? (ratio.H, ratio.W) : ratio;
+        var (w1, h1, w2, h2) = (version3, landscape) switch
+        {
+            (true, (3, 2)) => (1248, 832, 2496, 1664),
+            (true, (4, 3)) => (1152, 864, 2336, 1752),
+            (true, (5, 4)) => (1120, 895, 2272, 1817),
+            (true, (16, 9)) => (1344, 756, 2720, 1530),
+            (true, (21, 9)) => (1493, 640, 3061, 1312),
+            (true, (8, 1)) => (2816, 352, 5632, 704),
+            (false, (3, 2)) => (1264, 848, 2528, 1696),
+            (false, (4, 3)) => (1200, 896, 2400, 1792),
+            (false, (5, 4)) => (1152, 928, 2304, 1856),
+            (false, (16, 9)) => (1376, 768, 2752, 1536),
+            (false, (21, 9)) => (1584, 672, 3168, 1344),
+            (false, (8, 1)) => (3072, 384, 6144, 768),
+            (_, (4, 1)) => (2048, 512, 4096, 1024),
+            _ => (1024, 1024, 2048, 2048)
+        };
+        // For extra server tiers without a dimension table, scale the nearest lower documented frame.
+        var scale = TierScale(tier);
+        var (baseWidth, baseHeight) = scale >= 2 ? (w2, h2) : (w1, h1);
+        if (scale >= 2) scale /= 2;
+        var width = baseWidth * scale;
+        var height = baseHeight * scale;
+        return portrait ? (height, width) : (width, height);
     }
 
     public static string ThinkingLevel(string? value) => value switch
@@ -39,10 +101,17 @@ internal static class NanoBanana
     public static (int W,int H) Ratio(int width,int height) => Ratios.MinBy(r=>Math.Abs(Math.Log((double)r.W/r.H/((double)width/height))));
     public static string Aspect(int width,int height) { var r=Ratio(width,height); return $"{r.W}:{r.H}"; }
 
+    internal static SKSizeI PaddedSize(int width, int height)
+    {
+        var ratio = Ratio(width, height);
+        var units = (int)Math.Ceiling(Math.Max((double)width / ratio.W, (double)height / ratio.H));
+        return new(ratio.W * units, ratio.H * units);
+    }
+
     public static SKBitmap Pad(SKBitmap source,out SKRectI content)
     {
-        var r=Ratio(source.Width,source.Height); var units=(int)Math.Ceiling(Math.Max((double)source.Width/r.W,(double)source.Height/r.H));
-        var width=r.W*units; var height=r.H*units;
+        var size = PaddedSize(source.Width, source.Height);
+        var width = size.Width; var height = size.Height;
         if(!Composa.Model.DocumentLimits.FitsSurface(width,height)) throw new InvalidOperationException("Nano Banana reference exceeds document limits.");
         var output=Pixels.NewColor(width,height); var x=(width-source.Width)/2; var y=(height-source.Height)/2;
         content=new(x,y,x+source.Width,y+source.Height);

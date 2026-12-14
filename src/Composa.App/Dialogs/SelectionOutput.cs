@@ -7,7 +7,7 @@ namespace Composa.App.Dialogs;
 internal static class SelectionOutput
 {
     internal static string Describe(SKRectI canvas, SKRectI selection, EngineProfile? engine, bool original,
-        int width, int height, string quality, int contextPercent, string? maskMode = null)
+        int width, int height, string quality, int contextPercent, string? maskMode = null, IReadOnlyList<string>? available = null)
     {
         var bounds = AutomaticAiMask.Geometry(selection, canvas, contextPercent).Bounds;
         string Pixels(int w, int h) => $"{w} × {h} px";
@@ -15,8 +15,10 @@ internal static class SelectionOutput
         var model = engine?.ApiModel;
         if (NanoBanana.IsModel(model))
         {
-            var frame = model == NanoBanana.Model3 && maskMode == NanoBanana.FullImage ? canvas : bounds;
-            request = $"{NanoBanana.Resolution(quality, model)} · {NanoBanana.Aspect(frame.Width, frame.Height)}";
+            var frame = model == NanoBanana.Model3 && (maskMode == NanoBanana.FullImage || engine?.Id == GeminiImageProfile.EngineId)
+                ? canvas : bounds;
+            var padded = NanoBanana.PaddedSize(frame.Width, frame.Height);
+            request = $"{NanoBanana.Resolution(quality, model, padded.Width, padded.Height, available)} · {NanoBanana.Aspect(frame.Width, frame.Height)}";
             if (model == NanoBanana.Model3) request += $" · {Pixels(frame.Width, frame.Height)} input";
         }
         else if (engine?.PaidApi == true)

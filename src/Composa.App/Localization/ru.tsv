@@ -756,6 +756,8 @@ Loading model and checking a real tool call…	Загрузка модели и 
 Local brush	Локальная кисть
 Local model request failed:	Ошибка запроса к локальной модели:
 Lock	Блокировка
+Lock All	Заблокировать всё
+Unlock All	Снять все блокировки
 Lock Guides	Закрепить направляющие
 Lock proportions	Сохранять пропорции
 Locked: {0}	Заблокировано: {0}
@@ -3328,6 +3330,21 @@ Background removal and object selection	Удаление фона и выдел�
 Image generation and editing models	Генерация и редактирование изображений
 Artboard	Монтажная область
 Artboards	Монтажные области
+Collapse artboard	Свернуть монтажную область
+Expand artboard	Развернуть монтажную область
+— copy	— копия
+Layer Color	Цвет слоя
+No Layer Color	Без цвета
+Layer Color Red	Красный
+Layer Color Orange	Оранжевый
+Layer Color Yellow	Жёлтый
+Layer Color Green	Зелёный
+Layer Color Turquoise	Бирюзовый
+Layer Color Cyan	Голубой
+Layer Color Blue	Синий
+Layer Color Purple	Фиолетовый
+Layer Color Pink	Розовый
+Layer Color Gray	Серый
 Artboard {0}	Монтажная область {0}
 Artboard Name	Название монтажной области
 Artboard Background (#RRGGBB)	Фон области (#RRGGBB)

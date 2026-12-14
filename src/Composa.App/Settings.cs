@@ -236,6 +236,8 @@ public sealed class Settings
         if (AiOperations.TryGetValue(OperationKey(engineId, task), out var saved)) return saved with { Loras = [..saved.Loras] };
         // Legacy fields are a read-only migration seed. Editing one profile never changes another seed.
         var fill = engineId == "flux2-klein-intel-xpu" && task == Composa.AI.AiTaskKind.GenerativeFill;
+        var resolutionTiers = engineId is "nano-banana-2" or "nano-banana-3" or AI.GeminiImageProfile.EngineId
+            || AI.GeminiImageProfile.IsGatewayEngine(engineId);
         var profile = new AiOperationSettings
         {
             Scene = task==Composa.AI.AiTaskKind.ChangeBackground ? new() {Denoise=.95} : new(),
@@ -245,7 +247,8 @@ public sealed class Settings
             MaskBlur = fill ? AiFluxFillMaskBlur : AiMaskBlur, MaskContext = fill ? AiFluxFillMaskContext : AiMaskContext,
             ColorMatch = AiColorMatch, GptContextPadding = AiGptContextPadding,
             Seed = AiSeed, Variants = AiVariants, VariantMode = AiVariantMode,
-            LorasEnabled = AiLorasEnabled, Loras = [..AiLoras], ApiQuality = AiApiQuality, UpscaleFactor = AiUpscaleFactor,
+            LorasEnabled = AiLorasEnabled, Loras = [..AiLoras],
+            ApiQuality = resolutionTiers ? AI.NanoBanana.AutoResolution : AiApiQuality, UpscaleFactor = AiUpscaleFactor,
             ExpansionMode = AiExpansionMode, ExpansionMinimumSide = AiExpansionMinimumSide, WholeExpansionMinimumSide = AiWholeExpansionMinimumSide
         };
         return engineId == "flux2-klein-intel-xpu" && task == Composa.AI.AiTaskKind.GenerativeExpand

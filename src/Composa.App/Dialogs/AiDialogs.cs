@@ -2204,8 +2204,9 @@ public static partial class AiDialogs
         AiOperationSettings Profile() => settings.OperationFor(model?.Engine.Id, AiTaskKind.Upscale, model?.Engine.PaidApi == true);
         var profile = Profile();
         bool IsGemini() => model?.Engine.Id == GeminiImageProfile.EngineId;
-        var quality = GeminiImageProfile.UpscaleSizes.Contains(profile.ApiQuality) ? profile.ApiQuality : "2K";
-        var resolution = Ui.Combo(GeminiImageProfile.UpscaleSizes, quality, value => value, value => quality = value, 100);
+        string[] upscaleResolutions = [NanoBanana.AutoResolution, ..GeminiImageProfile.UpscaleSizes];
+        var quality = upscaleResolutions.Contains(profile.ApiQuality) ? profile.ApiQuality : NanoBanana.AutoResolution;
+        var resolution = Ui.Combo(upscaleResolutions, quality, Locale.T, value => quality = value, 100);
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
         void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas"));
@@ -2290,7 +2291,13 @@ public static partial class AiDialogs
         AiGenerationControls.StyleModelField(size, "Image size");
         qualityCombo.SelectionChanged += (_, _) =>
         {
-            if (qualityCombo.SelectedItem is string value) { quality = value; Refresh(); }
+            if (qualityCombo.SelectedIndex >= 0 && qualityCombo.SelectedIndex < qualityOptions.Length)
+            {
+                var value = qualityOptions[qualityCombo.SelectedIndex];
+                if (quality == value) return;
+                quality = value;
+                Refresh();
+            }
         };
         size.SelectionChanged += (_, _) =>
         {
@@ -2333,8 +2340,8 @@ public static partial class AiDialogs
             regionSide = next.ExpansionMinimumSide; wholeSide = next.WholeExpansionMinimumSide;
             qualityOptions = ResolutionOptions();
             if (!qualityOptions.Contains(quality)) quality = qualityOptions[0];
-            qualityCombo.ItemsSource = qualityOptions;
-            qualityCombo.SelectedItem = quality;
+            qualityCombo.ItemsSource = qualityOptions.Select(Locale.T).ToArray();
+            qualityCombo.SelectedIndex = Array.IndexOf(qualityOptions, quality);
             size.SelectedItem = originalSize ? sizeOptions[0] : AiDimensions.Label(mp);
             mode.SelectedIndex = expansionMode == AiExpansionMode.WholeImage ? 1 : 0;
             RefreshExpandChoices(); Refresh();
@@ -2383,10 +2390,8 @@ public static partial class AiDialogs
         }
         string[] ResolutionOptions()
         {
-            var model = service?.SelectedEngine?.ApiModel;
-            if (!NanoBanana.IsModel(model)) return ["low", "medium", "high", "xhigh", "max"];
-            var available = PartnerPricing.Choices(service?.ServerCapabilities, model!, "resolution");
-            return (available.Count > 0 ? available : NanoBanana.Resolutions(model)).ToArray();
+            var tiers = ResolutionTiers(directEngine ?? service?.SelectedEngine, task, service);
+            return tiers.Count > 0 ? [NanoBanana.AutoResolution, ..tiers] : ["low", "medium", "high", "xhigh", "max"];
         }
 
         var resolution = hasSelection ? CanvasDialogs.Form(("Generation size", expandSize))
@@ -2395,9 +2400,11 @@ public static partial class AiDialogs
         {
             var toneOnly=task==AiTaskKind.MatchToScene && scene.MatchMode==SceneMatchMode.ToneAndColor;
             var paid = service?.SelectedEngine?.PaidApi == true && service.ActiveWorkflow(task, service.SelectedEngine) == null;
-            qualityHost.IsVisible = paid && service?.SelectedEngine?.ApiModel != PartnerNodes.Seedream && !toneOnly;
+            var engine = directEngine ?? service?.SelectedEngine;
+            var tiers = ResolutionTiers(engine, task, service);
+            var nano = tiers.Count > 0;
+            qualityHost.IsVisible = (nano || paid && engine?.ApiModel != PartnerNodes.Seedream) && !toneOnly;
             prompt.IsEnabled=!toneOnly;
-            var nano=NanoBanana.IsModel(service?.SelectedEngine?.ApiModel);
             qualityLabel.Text = Locale.T(nano ? "Resolution" : "Quality");
             imageSize.IsVisible = showImageSize && !nano && !toneOnly && task != AiTaskKind.GenerativeExpand;
             more.IsVisible = imageSize.IsVisible || qualityHost.IsVisible;
@@ -2412,10 +2419,12 @@ public static partial class AiDialogs
                 }
                 prompt.SetImages(acceptsReferences ? references.Images : []);
             }
-            qualityOptions=nano ? ["1K","2K","4K"] : ["low","medium","high","xhigh","max"];
-            if(!qualityOptions.Contains(quality)) quality=qualityOptions[0];
-            if(!qualityCombo.Items.Cast<string>().SequenceEqual(qualityOptions)) qualityCombo.ItemsSource=qualityOptions;
-            if(!Equals(qualityCombo.SelectedItem,quality)) qualityCombo.SelectedItem=quality;
+            qualityOptions = ResolutionOptions();
+            if (!qualityOptions.Contains(quality)) quality = qualityOptions[0];
+            var labels = qualityOptions.Select(Locale.T).ToArray();
+            if (!qualityCombo.Items.Cast<string>().SequenceEqual(labels)) qualityCombo.ItemsSource = labels;
+            var qualityIndex = Array.IndexOf(qualityOptions, quality);
+            if (qualityCombo.SelectedIndex != qualityIndex) qualityCombo.SelectedIndex = qualityIndex;
             try
             {
                 (width, height) = task == AiTaskKind.GenerativeExpand
@@ -2430,8 +2439,14 @@ public static partial class AiDialogs
                 if (sourceCanvas is { } canvas && selectionBounds is { IsEmpty: false } selection &&
                     task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand)
                     description = SelectionOutput.Describe(canvas, selection, service?.SelectedEngine,
-                        task == AiTaskKind.GenerativeExpand ? regionSide == 0 : originalSize, width, height, quality, settings.AiSelectionContextPercent, profile.NanoBananaMaskMode);
-                else if (nano) description += $"\nNano Banana: {quality} · {NanoBanana.Aspect(width, height)}";
+                        task == AiTaskKind.GenerativeExpand ? regionSide == 0 : originalSize, width, height, quality, settings.AiSelectionContextPercent, profile.NanoBananaMaskMode, tiers);
+                else if (nano)
+                {
+                    var frame = NanoBanana.PaddedSize(width, height);
+                    var model = engine?.ApiModel ?? NanoBanana.Model3;
+                    var tier = NanoBanana.Resolution(quality, model, frame.Width, frame.Height, tiers);
+                    description += $"\nNano Banana: {tier} · {NanoBanana.Aspect(width, height)}";
+                }
                 else if (paid && api != (width, height)) description += $"\nModel request  {api.Item1} × {api.Item2} px";
                 Locale.Tip(task == AiTaskKind.GenerativeExpand ? expandSize : size, description);
                 sizeError.IsVisible = false;
