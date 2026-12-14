@@ -13,6 +13,13 @@ public sealed class GpuBackdropViewportTests
     [InlineData(false)]
     [InlineData(true)]
     public async Task ColdBackdropUploadsOnlyThePreparedSurfaceAndTopLayer(bool transformed)
+        => await VerifyBackdrop(transformed, cover: false);
+
+    [Fact]
+    public async Task MovingAnOpaqueCoverRevealsTheOriginalGpuBackdrop()
+        => await VerifyBackdrop(transformed: false, cover: true);
+
+    private static async Task VerifyBackdrop(bool transformed, bool cover)
     {
         if (Environment.GetEnvironmentVariable("COMPOSA_TEST_RASTER_GPU") != "1") return;
         GpuAcceleration.Configure(filters: true, editor: true);
@@ -26,6 +33,13 @@ public sealed class GpuBackdropViewportTests
             using var actual = Pixels.NewLike(pixels);
             var document = new Document(actual.Width, actual.Height);
             for (var i = 0; i < 18; i++) document.Layers.Add(Layer.Raster($"Layer {i}", pixels, i % 4, i % 8));
+            using var opaque = cover ? Pixels.NewLike(pixels) : null;
+            if (opaque != null)
+            {
+                opaque.Erase(SKColors.Teal);
+                Pixels.Invalidate(opaque);
+                document.Layers.Add(Layer.Raster("Opaque cover", opaque));
+            }
             var top = document.Layers[^1];
             document.SetActive(top.Id);
             document.Layers[2].Opacity = .49;
