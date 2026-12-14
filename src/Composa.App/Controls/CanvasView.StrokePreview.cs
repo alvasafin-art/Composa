@@ -199,6 +199,7 @@ public sealed partial class CanvasView
         private SKShader? checkerShader;
         private SKPoint checkerOrigin;
         private StrokeReceipt? receipt;
+        private SKRect undrawn;
 
         public override void OnMessage(object message)
         {
@@ -218,7 +219,11 @@ public sealed partial class CanvasView
                     tiles.Add(key, tile);
                 }
                 RecycleStrokeTiles(update.Tiles);
-                Invalidate(FromSkia(update.Bounds).Inflate(2 / frame.Scaling));
+                var visible = SKRect.Intersect(frame.Screen, SKRect.Create((float)frame.Size.Width, (float)frame.Size.Height));
+                var damage = SKRect.Intersect(update.Bounds, visible);
+                if (!damage.IsEmpty) undrawn = undrawn.IsEmpty ? damage : SKRect.Union(undrawn, damage);
+                InvalidateUndrawn();
+                RegisterForNextAnimationFrameUpdate();
             }
             else if (ReferenceEquals(message, ClearStrokePreview))
             {
@@ -228,11 +233,18 @@ public sealed partial class CanvasView
                 checkerShader = null;
                 frame = null;
                 receipt = null;
+                undrawn = SKRect.Empty;
                 Invalidate();
             }
         }
 
-        private static Rect FromSkia(SKRect bounds) => new(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+        private void InvalidateUndrawn()
+        {
+            if (frame == null || undrawn.IsEmpty) return;
+            Invalidate(new Rect(undrawn.Left, undrawn.Top, undrawn.Width, undrawn.Height).Inflate(2 / frame.Scaling));
+        }
+
+        public override void OnAnimationFrameUpdate() => InvalidateUndrawn();
 
         public override void OnRender(Avalonia.Media.ImmediateDrawingContext context)
         {
@@ -265,6 +277,15 @@ public sealed partial class CanvasView
                 canvas.Restore();
             }
             canvas.Restore();
+            // The cursor can cause a render clipped to its own damage before
+            // the compositor processes the canvas tiles' invalidation. Keep
+            // the older tiles dirty until those pixels have actually drawn.
+            if (!undrawn.IsEmpty && !clip.Contains(undrawn))
+            {
+                RegisterForNextAnimationFrameUpdate();
+                return;
+            }
+            undrawn = SKRect.Empty;
             owner.RecordPresentedFrame(shown.Frame);
             Volatile.Write(ref owner.presentedStroke, shown);
 #if CANVAS_PERFORMANCE

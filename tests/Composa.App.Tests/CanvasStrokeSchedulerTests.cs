@@ -254,6 +254,137 @@ public partial class CanvasFrameSchedulerTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Paused_blur_stroke_matches_a_full_redraw_of_each_live_prefix_without_the_pointer_overlay()
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(false, false);
+        var s = StrokeScene();
+        var window = new MainWindow { Width = 1240, Height = 820 };
+        window.Show(); window.AddSession(s);
+        var canvas = window.Canvas;
+        s.ActiveLayer!.Effects = null;
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            s.Brush = new BrushSettings { Size = 46, Hardness = .55, Opacity = .9 };
+            s.Foreground = SKColors.Coral;
+            s.View = s.View with { ShowGrid = false, ShowRulers = false, ShowGuides = false };
+            canvas.ZoomTo(.85);
+            await Ready(canvas);
+            var sampled = new SKRect(107, 113, 449, 285);
+            var before = CanvasRegion(window, sampled);
+            foreach (var start in new[] { new SKPoint(220, 180), new SKPoint(220, 227) })
+            {
+                var haloPoint = new SKPoint(start.X + 31, start.Y);
+                var beforeHalo = CanvasPixel(window, haloPoint);
+                Assert.True(s.BeginStroke(start, out _, backgroundFrames: true));
+                for (var i = 0; i <= 6; i++)
+                {
+                    if (i > 0) s.ContinueStroke(new SKPoint(start.X + i * 22, start.Y + 6 * MathF.Sin(i)));
+                    // No further events arrive during the pause, including after the press.
+                    await Ready(canvas);
+                    Assert.Equal(canvas.RequestedFrameVersion, canvas.DisplayedFrameVersion);
+                    var live = CanvasRegion(window, sampled);
+                    if (i == 0)
+                    {
+                        Assert.False(before.AsSpan().SequenceEqual(live), "The first dab needs no move event to appear.");
+                        Assert.NotEqual(beforeHalo, CanvasPixel(window, haloPoint));
+                    }
+                    s.InvalidateAll();
+                    await Ready(canvas);
+                    Assert.Equal(live, CanvasRegion(window, sampled));
+                    Matches(canvas, s);
+                }
+                s.EndStroke();
+                await Ready(canvas);
+                before = CanvasRegion(window, sampled);
+            }
+        }
+        finally
+        {
+            s.CancelStroke(); s.MarkSaved("paused-brush.cmps", s.History.CurrentId); window.Close(); Pump();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task The_first_dab_and_the_next_tile_can_display_while_all_backing_buffers_have_readers()
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(false, false);
+        var s = StrokeScene();
+        var window = new MainWindow { Width = 1240, Height = 820 };
+        window.Show(); window.AddSession(s);
+        var canvas = window.Canvas;
+        var readers = new List<object>();
+        void ReleaseReaders()
+        {
+            foreach (var image in readers) image.GetType().GetMethod("Release")!.Invoke(image, null);
+            readers.Clear();
+        }
+
+        try
+        {
+            window.SelectTool(Tool.Brush);
+            s.Brush = new BrushSettings { Size = 36, Hardness = .6 };
+            s.Foreground = SKColors.Coral;
+            s.View = s.View with { ShowGrid = false, ShowRulers = false, ShowGuides = false };
+            canvas.ZoomTo(.85);
+            await Ready(canvas);
+            for (var i = 0; i < 2; i++)
+            {
+                var field = typeof(Composa.App.Controls.CanvasView).GetField("viewportImage",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                var image = field.GetValue(canvas)!;
+                image.GetType().GetMethod("Retain")!.Invoke(image, null);
+                readers.Add(image);
+                s.SetOpacity(s.Document.Layers[1], .8 - i * .1);
+                await Ready(canvas);
+            }
+            Assert.Equal(3, canvas.FrameBufferCount);
+            var start = new SKPoint(210, 175);
+            var next = new SKPoint(291, 187);
+            var before = CanvasPixel(window, start);
+            var beforeNext = CanvasPixel(window, next);
+            var tiledFrames = canvas.StrokeTileFrames;
+            Assert.True(s.BeginStroke(start, out _, backgroundFrames: true));
+            await Ready(canvas);
+            Assert.Equal(tiledFrames + 1, canvas.StrokeTileFrames);
+            Assert.NotEqual(before, CanvasPixel(window, start));
+
+            s.ContinueStroke(next);
+            await Ready(canvas);
+            Assert.Equal(tiledFrames + 2, canvas.StrokeTileFrames);
+            Assert.NotEqual(beforeNext, CanvasPixel(window, next));
+            Assert.Equal(3, canvas.FrameBufferCount);
+
+            ReleaseReaders();
+            s.EndStroke();
+            await Ready(canvas);
+            Matches(canvas, s);
+        }
+        finally
+        {
+            ReleaseReaders();
+            s.CancelStroke(); s.MarkSaved("retained-viewport.cmps", s.History.CurrentId); window.Close(); Pump();
+        }
+    }
+
+    private static byte[] CanvasRegion(MainWindow window, SKRect region)
+    {
+        using var frame = window.GetLastRenderedFrame() ?? throw new InvalidOperationException("No canvas presentation");
+        var topLeft = window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(region.Left, region.Top)), window)!.Value;
+        var bottomRight = window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(region.Right, region.Bottom)), window)!.Value;
+        var scaling = window.RenderScaling;
+        var left = (int)(topLeft.X * scaling);
+        var top = (int)(topLeft.Y * scaling);
+        var width = (int)(bottomRight.X * scaling) - left;
+        var height = (int)(bottomRight.Y * scaling) - top;
+        using var pixels = Pixels.NewColor(width, height);
+        frame.CopyPixels(new PixelRect(left, top, width, height), pixels.GetPixels(), pixels.ByteCount, pixels.RowBytes);
+        return pixels.Bytes;
+    }
+
     private static SKColor CanvasPixel(MainWindow window, SKPoint point)
     {
         using var frame = window.GetLastRenderedFrame() ?? throw new InvalidOperationException("No canvas presentation");
