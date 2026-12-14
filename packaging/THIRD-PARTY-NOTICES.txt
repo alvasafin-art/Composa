@@ -13,6 +13,13 @@ Several of those components are licensed under the GNU Lesser General Public Lic
 
 and each component's own upstream source is linked from ImageMagick-NOTICE.txt.
 
+Pixel Perfect
+
+OpenCvSharp4 and the slim native OpenCV runtime, Apache License 2.0.
+https://github.com/shimat/opencvsharp
+https://github.com/opencv/opencv
+See model-licenses/Apache-2.0.txt for the license text.
+
 PDF import
 
 PDFtoImage, Copyright sungaila and contributors, MIT license.

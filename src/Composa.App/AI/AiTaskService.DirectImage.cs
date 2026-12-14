@@ -39,7 +39,8 @@ public sealed partial class AiTaskService
         if (request.Settings.Variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
         var target = editor.Session;
         if (target.IsInteracting) throw new InvalidOperationException("Finish the current interaction before running AI.");
-        request = PrepareGenericCoordinates(target, PrepareRequest(target, request));
+        request = PrepareRequest(target, request);
+        if (!PixelPerfect.Enabled(request)) request = PrepareGenericCoordinates(target, request);
         var initialState = target.History.CurrentId;
         var initialLayer = target.Document.ActiveLayerId;
         var bounds = target.Document.Bounds;
@@ -143,7 +144,7 @@ public sealed partial class AiTaskService
                     {
                         var generated = output.TakeFirst();
                         if (decompose) generated = NanoBanana.Unpad(generated, decompositionContent, decompositionFrame);
-                        if (editInputs != null) generated = await Task.Run(() => editInputs.Finish(generated));
+                        if (editInputs != null) generated = await Task.Run(() => editInputs.Finish(generated, linked.Token));
                         if (remove && prepared!.SelectionMask is { } geminiRemoval)
                         {
                             using var unmatched = generated;
@@ -175,7 +176,7 @@ public sealed partial class AiTaskService
                     image = await TrackTransfer(linked, progress => generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
                         editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit,
                         progress: progress, settings: request.Settings.Values));
-                    if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image));
+                    if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image, linked.Token));
                     if (remove && prepared!.SelectionMask is { } removal)
                     {
                         using var unmatched = image;

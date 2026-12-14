@@ -13,6 +13,7 @@ internal sealed class DirectImageEdit : IDisposable
     private readonly SKRectI frame;
     private readonly SKRectI content;
     private readonly bool gemini;
+    private readonly bool pixelPerfect;
 
     internal int Width => frame.Width;
     internal int Height => frame.Height;
@@ -20,10 +21,12 @@ internal sealed class DirectImageEdit : IDisposable
     internal SKBitmap? OutputMask() => inputs.OutputMask();
 
     internal string RegionPromptFor(string prompt, AiTaskRequest request) =>
-        RegionPrompt.MaskedPrompt(prompt, request, inputs.ModelBounds, content, new SKSizeI(Width, Height));
+        pixelPerfect ? new PixelPerfectFrame(content, frame.Size).Prompt(prompt, request, inputs.ModelBounds)
+            : RegionPrompt.MaskedPrompt(prompt, request, inputs.ModelBounds, content, new SKSizeI(Width, Height));
 
     internal DirectImageEdit(AiTaskInputs prepared, AiTaskRequest request, DirectImageGenerator? generator = null)
     {
+        pixelPerfect = PixelPerfect.Enabled(request);
         gemini = generator?.IsGemini == true;
         inputs = new PartnerImageInputs(prepared, request, planPartnerOutput: false,
             fullMaskInput: gemini && request.Task == AiTaskKind.GenerativeFill);
@@ -49,13 +52,15 @@ internal sealed class DirectImageEdit : IDisposable
     internal DirectImageFiles Encode(AiTaskInputs prepared, SKBitmap? selection, bool nativeMask, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var sampling = new SKSamplingOptions(SKCubicResampler.Mitchell);
+        var sampling = pixelPerfect && content.Size == inputs.Images["apiSource"].Info.Size
+            ? new SKSamplingOptions(SKFilterMode.Nearest) : new SKSamplingOptions(SKCubicResampler.Mitchell);
         using var source = Pixels.NewColor(Width, Height);
         using (var canvas = new SKCanvas(source))
         {
             canvas.Clear(SKColors.Transparent);
             canvas.DrawImage(Pixels.ImageOf(inputs.Images["apiSource"]), content, sampling);
         }
+        if (pixelPerfect) PixelPerfectFrame.Extend(source, content);
         var images = new List<byte[]> { EncodePng(source) };
         foreach (var reference in prepared.ReferenceImages)
         {
@@ -101,7 +106,7 @@ internal sealed class DirectImageEdit : IDisposable
         return new(images);
     }
 
-    internal SKBitmap Finish(SKBitmap generated)
+    internal SKBitmap Finish(SKBitmap generated, CancellationToken token = default)
     {
         using (generated)
         {
@@ -115,10 +120,12 @@ internal sealed class DirectImageEdit : IDisposable
                 var area = new SKRect((float)content.Left / Width * generated.Width, (float)content.Top / Height * generated.Height,
                     (float)content.Right / Width * generated.Width, (float)content.Bottom / Height * generated.Height);
                 using var canvas = new SKCanvas(fitted);
-                canvas.DrawImage(Pixels.ImageOf(generated), area, SKRect.Create(crop.Width, crop.Height), new SKSamplingOptions(SKCubicResampler.Mitchell));
+                canvas.DrawImage(Pixels.ImageOf(generated), area, SKRect.Create(crop.Width, crop.Height),
+                    pixelPerfect && generated.Info.Size == frame.Size && content.Size == crop.Size
+                        ? new SKSamplingOptions(SKFilterMode.Nearest) : new SKSamplingOptions(SKCubicResampler.Mitchell));
             }
             catch { fitted.Dispose(); throw; }
-            return inputs.FinishUnmasked(fitted);
+            return inputs.FinishUnmasked(fitted, token);
         }
     }
 

@@ -69,12 +69,12 @@ public class IdeogramWorkflowTests
             entry =>
             {
                 Assert.Equal("obj", entry!["type"]!.GetValue<string>());
-                Assert.Equal("[250,100,750,500]", entry["bbox"]!.ToJsonString());
+                Assert.Equal("[281,131,781,531]", entry["bbox"]!.ToJsonString());
                 Assert.Equal("Make it yellow.", entry["desc"]!.GetValue<string>());
             },
             entry =>
             {
-                Assert.Equal("[121,503,402,903]", entry!["bbox"]!.ToJsonString());
+                Assert.Equal("[152,534,434,934]", entry!["bbox"]!.ToJsonString());
                 Assert.Equal("Write \"Привет\".", entry["desc"]!.GetValue<string>());
             });
         Assert.Null(caption["content_that_stay_the_same"]![0]!["bbox"]);
@@ -86,6 +86,8 @@ public class IdeogramWorkflowTests
         Assert.False(graph.ContainsKey("magicPromptLora"));
         Assert.Equal("source.png", graph["reference0"]!["inputs"]!["image"]!.GetValue<string>());
         Assert.False(graph.ContainsKey("masked"));
+        Assert.False(graph.ContainsKey("snapback"));
+        Assert.Equal("decode", graph["save"]!["inputs"]!["images"]![0]!.GetValue<string>());
     }
 
     [Theory]

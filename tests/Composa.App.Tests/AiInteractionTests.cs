@@ -122,7 +122,12 @@ public class AiInteractionTests
             var pending=w.RunAiForTests(task); Dispatcher.UIThread.RunJobs(); var dialog=Assert.Single(w.OwnedWindows);
             var toggles = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
                 .Where(button => button.Name == "AiPixelAlignment");
-            if (task == AiTaskKind.ImageEdit) Assert.True(Assert.Single(toggles).IsChecked);
+            if (task == AiTaskKind.ImageEdit)
+            {
+                var toggle = Assert.Single(toggles);
+                Assert.True(toggle.IsChecked);
+                Assert.Equal("Pixel Perfect", Avalonia.Automation.AutomationProperties.GetName(toggle));
+            }
             else Assert.Empty(toggles);
             var host=dialog.GetVisualDescendants().OfType<StackPanel>().Single(p=>p.Name=="AiDialogReferences");
             Assert.Equal("Reference images (0/6)", Avalonia.Automation.AutomationProperties.GetName(host));

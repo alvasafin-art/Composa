@@ -7,7 +7,7 @@ namespace Composa.App.Dialogs;
 internal static class SelectionOutput
 {
     internal static string Describe(SKRectI canvas, SKRectI selection, EngineProfile? engine, bool original,
-        int width, int height, string quality, int contextPercent, string? maskMode = null)
+        int width, int height, string quality, int contextPercent, string? maskMode = null, bool pixelPerfect = false)
     {
         var bounds = AutomaticAiMask.Geometry(selection, canvas, contextPercent).Bounds;
         string Pixels(int w, int h) => $"{w} × {h} px";
@@ -27,7 +27,12 @@ internal static class SelectionOutput
             var size = engine.ApiModel == PartnerNodes.Seedream ? PartnerNodes.SeedreamSize(desired.Item1, desired.Item2) : PartnerImageSize.Plan(desired.Item1, desired.Item2, original ? Composa.Model.DocumentLimits.MinimumGenerationPixels : PartnerImageSize.MinimumPixels);
             request = Pixels(size.Width, size.Height);
         }
-        else if (engine?.Id is "flux2-klein-intel-xpu" or QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId)
+        else if (pixelPerfect && PixelPerfectFrame.UsesLocalFrame(engine?.Id))
+        {
+            var size = PixelPerfectFrame.Plan(bounds, engine?.Id, original, width, height).Size;
+            request = Pixels(size.Width, size.Height);
+        }
+        else if (engine != null && PixelPerfectFrame.UsesLocalFrame(engine.Id))
         {
             var size = AiContextGeometry.FluxSize(bounds, selection, width, height, original);
             var padded = engine.Id == "flux2-klein-intel-xpu" ? size.Padded

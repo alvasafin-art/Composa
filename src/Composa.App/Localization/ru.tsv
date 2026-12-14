@@ -82,8 +82,8 @@ Align center	По центру
 Align justify	По ширине
 Align left	По левому краю
 Align middle	По вертикальному центру
-Align pixels	Совместить пиксели
-Align pixels · use unchanged image details to correct small shifts before inserting the result.	Совместить пиксели · перед вставкой скорректировать сдвиг по неизменённым деталям изображения.
+Pixel Perfect	Pixel Perfect
+Pixel Perfect · extend edges without stretching the image and restore unchanged areas after generation. Turn off for global edits.	Pixel Perfect · продолжает края без растяжения изображения и возвращает исходные пиксели в неизменённых областях. Для правок всего кадра отключите этот режим.
 Align right	По правому краю
 Align to the canvas or to the second object selected; that object stays in place. Shift-click adds objects.	Выровнять относительно холста или второго выбранного объекта. Второй объект останется на месте. Shift + щелчок добавляет объект.
 Align top	По верхнему краю

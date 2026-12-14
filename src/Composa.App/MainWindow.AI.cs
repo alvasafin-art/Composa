@@ -1138,8 +1138,10 @@ public sealed partial class MainWindow
         }
         var aspect = AiAspect(task);
         var profile = AiOptions(task, panelEngine);
+        var localFrame = settings.AiAlignMaskedEdits && AiGenerationControls.SupportsAlignment(task)
+            && PixelPerfectFrame.UsesLocalFrame(panelEngine?.Id);
         var fallback = profile.OriginalSize
-            ? task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject ? aspect : AiDimensions.OriginalGenerationSize(aspect.Width, aspect.Height)
+            ? localFrame || task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject ? aspect : AiDimensions.OriginalGenerationSize(aspect.Width, aspect.Height)
             : AiDimensions.FromMegapixels(profile.Megapixels, aspect.Width, aspect.Height);
         AiPromptResult? options = null;
         if (useInlinePrompt || task == AiTaskKind.RemoveObject && session?.Selection != null || task is AiTaskKind.GenerativeExpand or AiTaskKind.SelectSubject or AiTaskKind.ObjectSelection or AiTaskKind.Upscale or AiTaskKind.DecomposeImage)
@@ -1222,7 +1224,7 @@ public sealed partial class MainWindow
                 Regions = RegionPrompt.Supports(task) ? targetSession.Document.PromptRegions.Where(r => r.Enabled).ToArray() : [],
                 RegionDelivery = settings.RegionMode(direct == null ? engine?.Id ?? "" : ImageOperationModels.DirectChoice(direct).SelectionKey),
                 Scene=profile.Scene.Normalized(),
-                AlignMaskedEdits = settings.AiAlignMaskedEdits,
+                AlignMaskedEdits = !AiGenerationControls.SupportsAlignment(task) || settings.AiAlignMaskedEdits,
                 EngineId = engine?.Id,
                 UseAssignedWorkflow = useAssigned,
                 ModelFileOverrides = chosenModel is { FileSlot: { } slot } model

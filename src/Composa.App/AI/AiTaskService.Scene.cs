@@ -35,7 +35,8 @@ public sealed partial class AiTaskService
                 await Task.Run(() => SceneBackgroundSubject.EnsureAvailable(token), token);
             var useMaterialAwareLighting = UseMaterialAwareLighting(request, generator.Model);
             using var inputs = await Task.Run(() => SceneApiInputs(scene, request), token);
-            var edit = request with { Task = AiTaskKind.ImageEdit };
+            // Scene extraction needs the full lighting change, including low-contrast shadows.
+            var edit = request with { Task = AiTaskKind.ImageEdit, AlignMaskedEdits = false };
             for (var index = 0; index < request.Settings.Variants; index++)
             {
                 var background = request.Task == AiTaskKind.ChangeBackground;
@@ -131,7 +132,7 @@ public sealed partial class AiTaskService
             using var native=engine.PaidApi ? null : new SceneEditingWorkflow(scene,request,useImageReferences:useImageReferences);
             var useMaterialAwareLighting = engine.PaidApi && UseMaterialAwareLighting(request, engine.ApiModel);
             using var apiInputs=engine.PaidApi ? SceneApiInputs(scene,request) : null;
-            var editRequest=request with {Task=AiTaskKind.ImageEdit,Prompt=SceneEditingWorkflow.Prompt(request,scene.LightHint)};
+            var editRequest=request with {Task=AiTaskKind.ImageEdit,AlignMaskedEdits=false,Prompt=SceneEditingWorkflow.Prompt(request,scene.LightHint)};
             using var partner=apiInputs==null ? null : new PartnerImageInputs(apiInputs,editRequest,engine.ApiModel);
             var workflow=EngineCatalog.WorkflowFor(engine, request.Task);
             var baseGraph=Engines.ReadWorkflow(engine,workflow);
@@ -251,7 +252,7 @@ public sealed partial class AiTaskService
                     var cleanupRequest=request with {ReferenceImages=[],ReferenceImage=null,Prompt=SceneEditingWorkflow.CleanupPrompt(request),AdditionalPrompt=""};
                     using var cleanupNative=engine.PaidApi?null:new SceneEditingWorkflow(scene,cleanupRequest,plate.Image,plate.Mask,useImageReferences:useImageReferences);
                     using var cleanupInputs=engine.PaidApi?new AiTaskInputs {SourceImage=Pixels.Clone(plate.Image),ContextImage=Pixels.Clone(plate.Image),CanvasWidth=scene.Before.Width,CanvasHeight=scene.Before.Height,TargetBounds=scene.Before.Info.Rect,Prompt=cleanupRequest.Prompt}:null;
-                    using var cleanupPartner=cleanupInputs==null?null:new PartnerImageInputs(cleanupInputs,cleanupRequest with {Task=AiTaskKind.ImageEdit},engine.ApiModel);
+                    using var cleanupPartner=cleanupInputs==null?null:new PartnerImageInputs(cleanupInputs,cleanupRequest with {Task=AiTaskKind.ImageEdit,AlignMaskedEdits=false},engine.ApiModel);
                     var cleanupImages=cleanupNative==null?cleanupPartner!.Images:new Dictionary<string,SKBitmap> {{"sourceImage",cleanupNative.Source},{"sceneMask",cleanupNative.Mask}};
                     if(useImageReferences) cleanupImages.Remove("sceneMask");
                     _=Bind(cleanupImages.ToDictionary(item=>item.Key,_=>"plate-preflight.png"),index,cleanupNative,cleanupPartner,true);
