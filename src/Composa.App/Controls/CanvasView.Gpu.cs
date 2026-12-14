@@ -27,6 +27,7 @@ public sealed partial class CanvasView
 
     private bool DetectViewportGraphics(GRContext? graphics)
     {
+        viewportSurface.CheckOwner(graphics);
         var available = graphics is { IsAbandoned: false } && !ReferenceEquals(graphics, rejectedViewportGraphics);
         Volatile.Write(ref viewportGraphics, (int)(available ? ViewportGraphics.Hardware : ViewportGraphics.Software));
         return available;
@@ -90,7 +91,7 @@ public sealed partial class CanvasView
     private AcceleratedViewport? CaptureAcceleratedViewport(Size size, Point displayOrigin)
     {
         var movingLayer = drag == Drag.Transform;
-        if (HardwareViewportAvailable != true || zoom >= 1 || session == null || !displayProfile.Equals(RgbProfile.Srgb)
+        if (HardwareViewportAvailable != true || session == null || !displayProfile.Equals(RgbProfile.Srgb)
             || (!movingLayer && navigationPreview?.IsEnabled != true)) return null;
 
         var scaling = Scaling;
@@ -128,24 +129,88 @@ public sealed partial class CanvasView
 
     private ViewportSurface viewportSurface = new();
 
-    // Accessed only during playback on the composition thread. Recorded operations share this slot.
-    private sealed class ViewportSurface
+    // Only the composition thread owns these objects. The snapshot stays on this context and
+    // its storage is reused by the surface after the snapshot is released.
+    internal sealed class ViewportSurface
     {
-        private SKSurface? surface;
+        private SKSurface? surface, backdropSurface;
+        private SKImage? frame, backdrop;
+        private DocumentRenderer.ViewportFrameKey? lastFrame, backdropFrame;
         private SKImageInfo format;
         private GRContext? owner;
-        internal bool Hardware { get; private set; }
 
-        internal SKSurface? Get(SKImageInfo info, GRContext? context)
+        internal void CheckOwner(GRContext? graphics)
         {
-            if (context?.IsAbandoned == true) context = null;
-            if (surface != null && format == info && ReferenceEquals(context, owner)) return surface;
-            surface?.Dispose();
+            if (ReferenceEquals(graphics, owner) && graphics?.IsAbandoned != true) return;
+            Reset();
+        }
+
+        internal SKImage? DrawTexture(SKImageInfo info, GRContext? context, DocumentRenderer.ViewportScene scene)
+        {
+            if (context is not { IsAbandoned: false }) return null;
+            if (info.Width <= 0 || info.Height <= 0 || (long)info.Width * info.Height > 8_000_000) return null;
+            if (format != info || !ReferenceEquals(context, owner)) Reset();
+            if (frame != null && lastFrame != null && scene.Matches(lastFrame)) return frame;
+            surface ??= SKSurface.Create(context, true, info);
+            if (surface == null) return null;
             owner = context;
             format = info;
-            surface = context == null ? null : SKSurface.Create(context, true, info);
-            Hardware = surface != null;
-            return surface ??= SKSurface.Create(info);
+            var matching = lastFrame == null ? 0 : scene.CommonPrefixLength(lastFrame);
+            frame?.Dispose();
+            frame = null;
+            lastFrame = null;
+            var prefix = backdropFrame?.LayerCount ?? 0;
+            if (backdropFrame == null || scene.CommonPrefixLength(backdropFrame) != prefix)
+            {
+                backdrop?.Dispose();
+                backdrop = null;
+                backdropFrame = null;
+                prefix = Math.Min(matching, scene.LayerCount);
+                if (prefix >= 4)
+                {
+                    backdropSurface ??= SKSurface.Create(context, true, info);
+                    if (backdropSurface != null)
+                    {
+                        backdropSurface.Canvas.Clear(SKColors.Transparent);
+                        scene.Draw(backdropSurface.Canvas, 0, prefix);
+                        backdrop = backdropSurface.Snapshot();
+                        backdropFrame = scene.CaptureKey(prefix);
+                    }
+                }
+            }
+
+            surface.Canvas.Clear(SKColors.Transparent);
+            if (backdrop is { IsTextureBacked: true })
+            {
+                using var copy = new SKPaint { BlendMode = SKBlendMode.Src };
+                surface.Canvas.DrawImage(backdrop, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest), copy);
+                scene.Draw(surface.Canvas, prefix, scene.LayerCount - prefix);
+            }
+            else scene.Draw(surface.Canvas);
+            frame = surface.Snapshot();
+            if (frame is not { IsTextureBacked: true })
+            {
+                Reset();
+                return null;
+            }
+            lastFrame = scene.CaptureKey(scene.LayerCount);
+            return frame;
+        }
+
+        internal void Reset()
+        {
+            frame?.Dispose();
+            surface?.Dispose();
+            backdrop?.Dispose();
+            backdropSurface?.Dispose();
+            frame = null;
+            surface = null;
+            backdrop = null;
+            backdropSurface = null;
+            lastFrame = null;
+            backdropFrame = null;
+            format = default;
+            owner = null;
         }
     }
 
@@ -154,24 +219,35 @@ public sealed partial class CanvasView
         public bool Draw(SKCanvas destination, GRContext? graphics, SKRect page)
         {
 #if CANVAS_PERFORMANCE
-            var allocating = System.Diagnostics.Stopwatch.GetTimestamp();
-#endif
-            if (cache.Get(info, graphics) is not { } surface) return false;
-#if CANVAS_PERFORMANCE
-            CanvasPerformanceTrace.StageCompleted(!cache.Hardware ? "Skia raster viewport surface" : "Skia texture viewport surface", allocating);
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            surface.Canvas.Clear(SKColors.Transparent);
-            scene.Draw(surface.Canvas);
-            using var image = surface.Snapshot();
-            destination.Save();
-            destination.ClipRect(page);
-            destination.DrawImage(image, target, new SKSamplingOptions(SKFilterMode.Linear));
-            destination.Restore();
+            var texture = cache.DrawTexture(info, graphics, scene);
+            if (texture != null)
+            {
+                Present(texture);
 #if CANVAS_PERFORMANCE
-            if (cache.Hardware) CanvasPerformanceTrace.StageCompleted("GPU texture viewport", started);
+                CanvasPerformanceTrace.StageCompleted("GPU texture viewport", started);
 #endif
-            return cache.Hardware;
+                return true;
+            }
+
+            // The context may be lost between recording the draw and playing it back.
+            // Replay the complete scene on a bounded raster surface for this presentation.
+            using var fallback = SKSurface.Create(info);
+            if (fallback == null) return false;
+            fallback.Canvas.Clear(SKColors.Transparent);
+            scene.Draw(fallback.Canvas);
+            using var image = fallback.Snapshot();
+            Present(image);
+            return false;
+
+            void Present(SKImage image)
+            {
+                destination.Save();
+                destination.ClipRect(page);
+                destination.DrawImage(image, target, new SKSamplingOptions(SKFilterMode.Linear));
+                destination.Restore();
+            }
         }
     }
 }

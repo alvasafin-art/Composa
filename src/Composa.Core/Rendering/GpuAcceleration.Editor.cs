@@ -9,11 +9,12 @@ public static partial class GpuAcceleration
     internal static bool EditorEnabled => editorEnabled;
     internal static bool CanCompositeGpu => editorEnabled && RequestEditorDevice() is { CompositeAvailable: true };
 
-    internal static bool TryComposite(SKBitmap destination, SKRectI area, IReadOnlyList<GpuCompositeLayer> layers) =>
-        editorEnabled && ReadyDevice is { CompositeAvailable: true } backend && backend.TryComposite(destination, area, layers, retainInputs: true);
-
-    internal static bool CompositeInputsReady(IReadOnlyList<GpuCompositeLayer> layers) =>
-        ReadyDevice is { CompositeAvailable: true } backend && backend.CompositeInputsReady(layers);
+    internal static bool TryComposite(SKBitmap destination, SKRectI area, IReadOnlyList<GpuCompositeLayer> layers,
+        bool coverage, bool color, bool blends, SKRectI region) =>
+        editorEnabled && ReadyDevice is { CompositeAvailable: true } backend &&
+        (!coverage || backend.CompositeCoverageAvailable) && (!color || backend.CompositeColorAvailable) &&
+        (!blends || backend.CompositeBlendAvailable) &&
+        backend.TryComposite(destination, area, layers, retainInputs: true, region);
 
     public static void ReleaseCanvasCache()
     {

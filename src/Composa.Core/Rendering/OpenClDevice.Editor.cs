@@ -176,43 +176,45 @@ internal sealed unsafe partial class OpenClDevice
             }
         }
 
-        float4 color_at(__global const uchar* src, int at, int fp)
-        {
-            if (fp) return ((__global const float4*)src)[at];
-            return convert_float4(((__global const uchar4*)src)[at]);
-        }
+        uint4 div255(uint4 value) { return (value + 127) / 255; }
+        uint4 skia_scale(uint4 value) { return (value + 255) / 256; }
 
         __kernel void composite_normal(__global const uchar* source, __global uchar* destination,
                                        int width, int stride, int x, int y, int float_pixels,
-                                       int source_stride, int source_x, int source_y, int sw, int sh,
-                                       float step_size, float first_x, float first_y)
+                                       int source_stride, int source_offset, __global const uchar* mask,
+                                       int mask_stride, int mask_offset, int opacity, int blend)
         {
-            int i = get_global_id(0);
-            int d = (y + i / width) * stride + x + i % width;
-            float px = clamp(first_x + (i % width) * step_size, 0.0f, (float)(sw - 1));
-            float py = clamp(first_y + (i / width) * step_size, 0.0f, (float)(sh - 1));
-            int origin = source_y * source_stride + source_x;
-            float4 sampled;
-            if (step_size <= 1.0f) {
-                sampled = color_at(source, origin + (int)floor(py+.5f)*source_stride + (int)floor(px+.5f), float_pixels);
-            } else {
-                int x0 = (int)px, y0 = (int)py, x1 = min(x0+1, sw-1), y1 = min(y0+1, sh-1);
-                float4 a = mix(color_at(source, origin+y0*source_stride+x0, float_pixels),
-                               color_at(source, origin+y0*source_stride+x1, float_pixels), px-x0);
-                float4 b = mix(color_at(source, origin+y1*source_stride+x0, float_pixels),
-                               color_at(source, origin+y1*source_stride+x1, float_pixels), px-x0);
-                sampled = mix(a, b, py-y0);
-            }
+            int i = get_global_id(0), rx = i % width, ry = i / width;
+            int d = (y + ry) * stride + x + rx;
+            int src = source_offset + ry * source_stride + rx;
             if (float_pixels) {
-                float4 s = sampled;
+                float4 s = ((__global const float4*)source)[src];
                 __global float4* out = (__global float4*)destination;
                 out[d] = s + out[d] * (1.0f - s.w);
             } else {
-                uint4 s = convert_uint4_sat_rte(sampled);
+                uint4 s = convert_uint4(((__global const uchar4*)source)[src]);
                 __global uchar4* out = (__global uchar4*)destination;
                 uint4 b = convert_uint4(out[d]);
-                out[d] = convert_uchar4_sat(s + (b * (255 - s.w) + 127) / 255);
+                if (mask_stride) s = div255(s * mask[mask_offset + ry * mask_stride + rx]);
+                if (opacity != 255) s = skia_scale(s * opacity);
+                uint4 value = s + div255(b * (255 - s.w));
+                if (blend == 1) value = s + b - div255(s * b);
+                if (blend == 2) {
+                    value = skia_scale(s * (255 - b.w) + b * (255 - s.w) + s * b);
+                }
+                out[d] = convert_uchar4_sat(value);
             }
+        }
+
+        __kernel void composite_adjust(__global uchar4* result, __global const uchar* table)
+        {
+            int i = get_global_id(0);
+            uint4 p = convert_uint4(result[i]);
+            uint a = p.w;
+            if (a == 0) return;
+            uint3 c = min((p.xyz * 255 + a / 2) / a, (uint3)(255));
+            uint3 adjusted = (uint3)(table[c.x], table[256 + c.y], table[512 + c.z]);
+            result[i] = (uchar4)(convert_uchar3((adjusted * a + 127) / 255), (uchar)a);
         }
         """;
 }
