@@ -28,7 +28,7 @@ public class FilterDraftTests
         Assert.NotEqual(expected.GetPixel(50, 50), newer.GetPixel(50, 50));
         session.CancelPreview();
         Assert.False(capture.IsCurrent(session));
-        using var result = await Task.Run(() => { capture.Prepare(); return Render(capture.Snapshot); }, TestContext.Current.CancellationToken);
+        using var result = await Task.Run(() => { capture.Prepare(); return Render(capture.Snapshot); });
         Assert.Equal(expected.Bytes, result.Bytes);
         using var restored = Render(session);
         Assert.Equal(initial.Bytes, restored.Bytes);
