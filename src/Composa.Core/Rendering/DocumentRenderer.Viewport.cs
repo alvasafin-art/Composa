@@ -53,11 +53,13 @@ public static partial class DocumentRenderer
 
         public int LayerCount => layers.Length;
 
+        public bool HasSameMapping(ViewportFrameKey key) => view.Equals(key.View);
+
         public bool Matches(ViewportFrameKey key) => LayerCount == key.LayerCount && CommonPrefixLength(key) == LayerCount;
 
         public int CommonPrefixLength(ViewportFrameKey key)
         {
-            if (!view.Equals(key.View)) return 0;
+            if (!HasSameMapping(key)) return 0;
             var index = 0;
             while (index < layers.Length && index < key.LayerCount && key.Nodes[index].Matches(layers[index])) index++;
             return index;

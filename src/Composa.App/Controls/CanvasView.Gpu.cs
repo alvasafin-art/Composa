@@ -134,9 +134,9 @@ public sealed partial class CanvasView
     internal sealed class ViewportSurface
     {
         private SKSurface? surface, backdropSurface;
-        private SKImage? frame, backdrop;
-        private DocumentRenderer.ViewportFrameKey? lastFrame, backdropFrame;
-        private SKImageInfo format;
+        private SKImage? frame, backdrop, recentView;
+        private DocumentRenderer.ViewportFrameKey? lastFrame, backdropFrame, recentViewKey;
+        private SKImageInfo format, recentViewFormat;
         private GRContext? owner;
 
         internal void CheckOwner(GRContext? graphics)
@@ -149,16 +149,32 @@ public sealed partial class CanvasView
         {
             if (context is not { IsAbandoned: false }) return null;
             if (info.Width <= 0 || info.Height <= 0 || (long)info.Width * info.Height > 8_000_000) return null;
-            if (format != info || !ReferenceEquals(context, owner)) Reset();
-            if (frame != null && lastFrame != null && scene.Matches(lastFrame)) return frame;
+            if (!ReferenceEquals(context, owner)) Reset();
+            if (format == info && frame != null && lastFrame != null && scene.Matches(lastFrame)) return frame;
+            if (recentViewFormat == info && recentView != null && recentViewKey != null && scene.Matches(recentViewKey))
+                return recentView;
+
+            var matching = format == info && lastFrame != null ? scene.CommonPrefixLength(lastFrame) : 0;
+            if (frame != null && lastFrame != null && (format != info || !scene.HasSameMapping(lastFrame)))
+            {
+                // Preserve one previous mapping for back-and-forth navigation. Content
+                // edits on the same grid continue to reuse the primary surface.
+                recentView?.Dispose();
+                (recentView, recentViewKey, recentViewFormat) = (frame, lastFrame, format);
+            }
+            else frame?.Dispose();
+            frame = null;
+            lastFrame = null;
+            if (format != info)
+            {
+                ClearBackdrop();
+                surface?.Dispose();
+                surface = null;
+            }
             surface ??= SKSurface.Create(context, true, info);
             if (surface == null) return null;
             owner = context;
             format = info;
-            var matching = lastFrame == null ? 0 : scene.CommonPrefixLength(lastFrame);
-            frame?.Dispose();
-            frame = null;
-            lastFrame = null;
             var prefix = backdropFrame?.LayerCount ?? 0;
             if (backdropFrame == null || scene.CommonPrefixLength(backdropFrame) != prefix)
             {
@@ -197,19 +213,27 @@ public sealed partial class CanvasView
             return frame;
         }
 
+        private void ClearBackdrop()
+        {
+            backdrop?.Dispose();
+            backdropSurface?.Dispose();
+            backdrop = null;
+            backdropSurface = null;
+            backdropFrame = null;
+        }
+
         internal void Reset()
         {
             frame?.Dispose();
             surface?.Dispose();
-            backdrop?.Dispose();
-            backdropSurface?.Dispose();
+            recentView?.Dispose();
+            ClearBackdrop();
             frame = null;
             surface = null;
-            backdrop = null;
-            backdropSurface = null;
+            recentView = null;
             lastFrame = null;
-            backdropFrame = null;
-            format = default;
+            recentViewKey = null;
+            format = recentViewFormat = default;
             owner = null;
         }
     }

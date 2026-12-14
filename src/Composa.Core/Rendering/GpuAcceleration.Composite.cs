@@ -67,4 +67,40 @@ public static partial class GpuAcceleration
         return backend.TryComposite(actual, actual.Info.Rect, operations, retainInputs: false)
             && actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan());
     }
+
+    private static bool ValidateSampledFloatComposite(OpenClDevice backend)
+    {
+        using var bottom = SampleRaster(71, 65, ColorDepth.Sixteen, 286);
+        using var top = SampleRaster(257, 229, ColorDepth.Sixteen, 288);
+        using var sampled = Pixels.NewLike(bottom);
+        using var actual = Pixels.NewLike(bottom);
+        using var expected = Pixels.NewLike(bottom);
+        using var paint = new SKPaint { IsAntialias = true };
+        var area = bottom.Info.Rect;
+        foreach (float zoom in new[] { .38f, .81f, 1, 1.23f })
+        {
+            using (var canvas = new SKCanvas(sampled))
+            {
+                canvas.Clear(SKColors.Transparent);
+                Draw(canvas);
+            }
+            using (var canvas = new SKCanvas(expected))
+            {
+                canvas.Clear(SKColors.Transparent);
+                canvas.DrawImage(Pixels.ImageOf(bottom), 0, 0);
+                Draw(canvas);
+            }
+            GpuCompositeLayer[] operations = [new(bottom, area, default), new(sampled, area, default)];
+            if (!backend.TryComposite(actual, area, operations, retainInputs: false) ||
+                !actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan())) return false;
+
+            void Draw(SKCanvas canvas)
+            {
+                canvas.Translate(-8.125f, -11.6875f);
+                canvas.Scale(zoom);
+                DocumentRenderer.DrawBitmap(canvas, top, paint);
+            }
+        }
+        return true;
+    }
 }

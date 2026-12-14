@@ -27,6 +27,7 @@ internal sealed unsafe partial class OpenClDevice : IDisposable
     internal bool CompositeAvailable { get; set; }
     internal bool CompositeColorAvailable { get; set; }
     internal bool CompositeCoverageAvailable { get; set; }
+    internal bool CompositeSampledFloatAvailable { get; set; }
     internal bool CompositeBlendAvailable { get; set; }
 
     internal OpenClDevice()

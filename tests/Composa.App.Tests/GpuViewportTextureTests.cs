@@ -69,6 +69,12 @@ public sealed class GpuViewportTextureTests
                 Assert.True(reference.ReadPixels(info, expected.GetPixels(), expected.RowBytes));
                 Assert.True(actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan()), $"Texture pixels at X={x}");
             }
+            var changedSize = new SKImageInfo(info.Width + 7, info.Height + 9, info.ColorType, info.AlphaType, info.ColorSpace);
+            var shifted = Assert.IsType<DocumentRenderer.ViewportScene>(session.CaptureGpuViewport(
+                new(changedSize.Width, changedSize.Height), new RenderView(.73f, new(8.75f, 12.625f)), movingLayer: false));
+            var otherFrame = Assert.IsType<SKImage>(cache.DrawTexture(changedSize, graphics, shifted));
+            Assert.Same(frame, cache.DrawTexture(info, graphics, Capture()));
+            Assert.Same(otherFrame, cache.DrawTexture(changedSize, graphics, shifted));
             Assert.Null(cache.DrawTexture(new SKImageInfo(8192, 8192), graphics, Capture()));
             graphics.AbandonContext(releaseResources: true);
             cache.CheckOwner(graphics);

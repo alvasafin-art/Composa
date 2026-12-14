@@ -288,6 +288,7 @@ public static partial class DocumentRenderer
             Pixels.Invalidate(target);
             return true;
         }
+        if (TryRenderGpuBackdrop(document, target, area, view, options, viewport, parallelizeLayerStrips)) return false;
         if (TryRenderGpu(document, target, area, view, options))
         {
             Pixels.ClampColor(target, area);
@@ -405,7 +406,7 @@ public static partial class DocumentRenderer
     private static void RenderCpu(Document document, SKBitmap target, SKRectI area, SKRectI changed, RenderView view,
         RenderOptions? options, double samplingMargin, IReadOnlyList<Layer>? layers = null, SKBitmap? backdrop = null,
         bool parallelizeLayerStrips = false, bool clipBandWidth = false, bool cropBandWidth = false, bool exactDamage = false,
-        bool allowLocalColumns = false)
+        bool allowLocalColumns = false, SKBitmap? captureGpuBackdrop = null, int? gpuBandHeight = null)
     {
 #if CANVAS_PERFORMANCE
         var cpuStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -416,21 +417,22 @@ public static partial class DocumentRenderer
         // adjustments: their bands are rendered with a halo of the picture around them that is then left out.
         // A tall exposed strip can be cheap in pixels but still composite many layers.
         var work = (long)area.Width * area.Height * (parallelizeLayerStrips ? Math.Clamp(layers.Count, 1, 4) : 1);
-        var bands = work < 300_000 ? 1 : Math.Clamp(area.Height / 48, 1, Environment.ProcessorCount);
-        var bandHeight = (area.Height + bands - 1) / bands;
+        var bands = gpuBandHeight is { } height ? (area.Height + height - 1) / height
+            : work < 300_000 ? 1 : Math.Clamp(area.Height / 48, 1, Environment.ProcessorCount);
+        var bandHeight = gpuBandHeight ?? (area.Height + bands - 1) / bands;
         var margin = (int)Math.Ceiling(samplingMargin * view.Scale);
         // Preserve the original band boundaries. A fully covering normal layer makes the
         // entire prefix irrelevant, including its effect preparation and tile checkpoints.
-        if (backdrop == null && margin == 0 && document.WorkingDepth == ColorDepth.Eight &&
+        if (backdrop == null && captureGpuBackdrop == null && margin == 0 && document.WorkingDepth == ColorDepth.Eight &&
             options is not ({ BypassCompositionCache: true } or { Overrides: not null } or { PreparedLevels: not null }
                 or { PreparedEffects: not null } or { EffectPatch: not null } or { WarpPreview: not null }))
             layers = VisibleRasterSuffix(layers, area, view);
         IReadOnlyList<Layer>? expanded = null;
-        if (backdrop == null && options?.BypassCompositionCache != true && options?.Overrides == null &&
+        if (backdrop == null && captureGpuBackdrop == null && options?.BypassCompositionCache != true && options?.Overrides == null &&
             options?.PreparedLevels == null && options?.PreparedEffects == null)
             expanded = ExpandPassThrough(layers);
         var compositionLayers = expanded ?? layers;
-        var composition = backdrop == null && options?.BypassCompositionCache != true
+        var composition = backdrop == null && captureGpuBackdrop == null && options?.BypassCompositionCache != true
             ? CompositionPlan.Create(document, compositionLayers, view, options, area, changed, bandHeight, margin, allowLocalColumns || exactDamage) : null;
         var stableColumns = composition?.CanCutColumns == true;
         var canvas = Geometry.RoundOut(new SKRect(-view.Origin.X * view.Scale, -view.Origin.Y * view.Scale,
@@ -528,6 +530,13 @@ public static partial class DocumentRenderer
                 ? new SKRectI(area.Left, raster.Top, area.Right, raster.Bottom) : null;
             if (composition != null)
                 composition.Render(compositionLayers, tile, options, coverage, depth, document.Profile, raster, canonical);
+            else if (captureGpuBackdrop != null)
+            {
+                RenderNodes(layers, tile, options, 0, layers.Count - 1);
+                tile.Canvas.Flush();
+                CopyRows(tile.Bitmap, SKPointI.Empty, captureGpuBackdrop, part);
+                RenderNodes(layers, tile, options, layers.Count - 1);
+            }
             else RenderNodes(layers, tile, options, clearBackdrop: backdrop == null && options?.BypassCompositionCache != true);
             tile.Canvas.Flush();
             var copied = new SKRectI(copyLeft, exactDamage ? Math.Max(part.Top, changed.Top) : part.Top,

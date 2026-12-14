@@ -92,6 +92,7 @@ public static partial class GpuAcceleration
                 backend.CompositeCoverageAvailable = ValidateCompositeCoverage(backend);
                 backend.CompositeBlendAvailable = ValidateCompositeBlend(backend);
                 backend.CompositeColorAvailable = ValidateCompositeColor(backend);
+                backend.CompositeSampledFloatAvailable = ValidateSampledFloatComposite(backend);
             }
             if (backend.FloatBlurAvailable || backend.AlphaBlurAvailable || backend.StrokeRingAvailable ||
                 backend.PaintAvailable || backend.CoverageAvailable || backend.CompositeAvailable)

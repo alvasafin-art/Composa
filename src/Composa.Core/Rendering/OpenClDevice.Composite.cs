@@ -74,7 +74,7 @@ internal sealed unsafe partial class OpenClDevice
                 + (ulong)compositeTable.Capacity, workingBytes, uploadedBytes, readbackBytes, compositeDispatches, backdropHits, frameHits);
     }
 
-    internal bool TryComposite(SKBitmap destination, SKRectI area, IReadOnlyList<GpuCompositeLayer> layers, bool retainInputs, SKRectI? region = null)
+    internal bool TryComposite(SKBitmap destination, SKRectI area, IReadOnlyList<GpuCompositeLayer> layers, bool retainInputs, SKRectI? region = null, bool preferCpuWhenCold = false)
     {
         var bytes = (ulong)area.Width * (ulong)area.Height * (ulong)destination.BytesPerPixel;
         if (bytes == 0 || bytes > MaxCompositeBytes || bytes > maxAllocation || bytes * 2 > workingBytes
@@ -131,7 +131,7 @@ internal sealed unsafe partial class OpenClDevice
                 Locate(steps[i].Mask, masks, i, ref largestMask);
                 largestTable = Math.Max(largestTable, (ulong)(steps[i].Layer.ColorTable?.Length ?? 0));
             }
-            if (retainInputs && missingBytes > LocalUploadBytes)
+            if (retainInputs && missingBytes > (preferCpuWhenCold ? 0 : LocalUploadBytes))
             {
                 WarmCompositeInputs(steps, start);
                 return false;
@@ -307,6 +307,16 @@ internal sealed unsafe partial class OpenClDevice
     }
 
     private ulong CompositeInputLimit => Math.Min(MaxCompositeInputBytes, workingBytes / 4);
+
+    internal void PrepareCompositeInputs(GpuCompositeLayer[] layers)
+    {
+        if (!Monitor.TryEnter(gate)) return;
+        try
+        {
+            if (!disposed) WarmCompositeInputs(Array.ConvertAll(layers, CompositeStep.Prepare), 0);
+        }
+        finally { Monitor.Exit(gate); }
+    }
 
     private void WarmCompositeInputs(CompositeStep[] steps, int start)
     {
