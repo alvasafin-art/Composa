@@ -2,7 +2,7 @@
 
 Choose **Ideogram 4.6 dev** in the image model list for Generate Image, Image Edit, Generative Fill, Harmonize or Match to Scene. This pack uses local ComfyUI nodes. Tested with ComfyUI 0.48.0 and the three assets in [manifest.json](manifest.json). Select alternate loader files in AI settings if your installation uses different names.
 
-The default sampler is Euler with 12 steps and the 4.6 schedule (mu 1.25, standard deviation 2.25, alpha 0.25). The model receives the original first, followed by attached references in UI order. Image edits use Snapback. Masked fill also supplies a clean VAE latent and noise mask, then applies the editor's output mask. Scene edits bypass Snapback so small lighting changes reach the shadow extractor, with a separate VAE reconstruction for alignment.
+The default sampler is Euler with 12 steps and the 4.6 schedule (mu 1.25, standard deviation 2.25, alpha 0.25). The model receives the original first, followed by attached references in UI order. With **Pixel Perfect**, Composa extends edges and runs Composa Auto locally after decoding. Turning it off restores the standard Snapback workflow. Masked fill also supplies a clean VAE latent and noise mask, then applies the editor's output mask. Scene edits bypass Snapback so small lighting changes reach the shadow extractor, with a separate VAE reconstruction for alignment.
 
 ## Prompting and regions
 

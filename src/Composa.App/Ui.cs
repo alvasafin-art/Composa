@@ -45,6 +45,9 @@ public static class Ui
     public static StackPanel Row(double spacing, params Control[] children)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = spacing, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var label in children.OfType<TextBlock>())
+            if (label.TextWrapping == TextWrapping.NoWrap && !label.IsSet(Layoutable.VerticalAlignmentProperty))
+                label.VerticalAlignment = VerticalAlignment.Center;
         panel.Children.AddRange(children);
         return panel;
     }
@@ -163,6 +166,29 @@ public static class Ui
         var combo = new ComboBox { ItemsSource = list.Select(value => typeof(T).IsEnum ? Locale.T(label(value)) : label(value)).ToList(), SelectedIndex = list.IndexOf(selected), Width = width };
         combo.SelectionChanged += (_, _) => { if (combo.SelectedIndex >= 0) changed(list[combo.SelectedIndex]); };
         return combo;
+    }
+
+    internal static ToggleButton ProportionsLink(string name, bool linked)
+    {
+        var button = new ToggleButton
+        {
+            Name = name, Classes = { "layout-toggle" }, IsChecked = linked,
+            Width = 30, Height = 28, MinWidth = 0, MinHeight = 0, Padding = default,
+            CornerRadius = Palette.Capsule, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 1),
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        void Update()
+        {
+            var isLinked = button.IsChecked == true;
+            button.Content = Icons.Create(isLinked ? Icons.Link : Icons.Unlink, 15);
+            var label = isLinked ? "Unlink proportions" : "Link proportions";
+            Avalonia.Automation.AutomationProperties.SetName(button, Locale.T(label));
+            Locale.Tip(button, label);
+        }
+        Update();
+        button.IsCheckedChanged += (_, _) => Update();
+        return button;
     }
 
     public static NumericUpDown Number(double value, double min, double max, Action<double> changed, double step = 1, string format = "0", double width = 72)

@@ -14,7 +14,7 @@ internal static class IdeogramWorkflow
     internal const string MagicPromptLora = "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors";
 
     internal static void Bind(JsonObject graph, IReadOnlyDictionary<string, string> files,
-        string prompt, long seed, int width, int height, bool scene = false, bool magicPrompt = false)
+        string prompt, long seed, int width, int height, bool scene = false, bool magicPrompt = false, bool snapback = true)
     {
         graph["prompt"]!["inputs"]!["text"] = prompt;
         graph["noise"]!["inputs"]!["noise_seed"] = seed;
@@ -43,6 +43,7 @@ internal static class IdeogramWorkflow
             ReferenceWorkflow.AddBaseline(graph, "Ideogram46");
             return;
         }
+        if (!snapback) return;
         graph["snapback"] = new JsonObject { ["class_type"] = "Ideogram46Snapback", ["inputs"] = new JsonObject
         {
             ["image"] = new JsonArray("decode", 0), ["reference"] = new JsonArray(files.ContainsKey("latentSource") ? "clean" : "reference0", 0),
@@ -119,13 +120,13 @@ internal static class IdeogramWorkflow
     }
 
     internal static string Regions(string prompt, AiTaskRequest request, SKRectI frame,
-        (int Width, int Height) content, (int Width, int Height) padded)
+        (int Width, int Height) content, (int Width, int Height) padded, SKPointI offset = default)
     {
         var regions = RegionPrompt.InFrame(request.Regions, frame);
         if (regions.Length == 0) return prompt;
 
-        int X(int x) => (int)Math.Round(1000d * (x - frame.Left) / frame.Width * content.Width / padded.Width);
-        int Y(int y) => (int)Math.Round(1000d * (y - frame.Top) / frame.Height * content.Height / padded.Height);
+        int X(int x) => (int)Math.Round(1000d * (offset.X + (double)(x - frame.Left) / frame.Width * content.Width) / padded.Width);
+        int Y(int y) => (int)Math.Round(1000d * (offset.Y + (double)(y - frame.Top) / frame.Height * content.Height) / padded.Height);
         var elements = regions.Select(region => new
         {
             type = "obj",

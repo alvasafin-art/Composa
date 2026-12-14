@@ -30,8 +30,14 @@ public static class ProjectFile
     /// Version 17 retains auto layout groups, item sizing and image frames. Version 18 stores shared layer styles.
     /// Version 19 stores embedded depth effects. Version 20 retains camera poses, registrations and optional coverage inputs.
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
+    /// Version 25 stores artboards. Version 26 allows artboards inside smart objects and larger or deeper manifests.
     /// </summary>
-    public const int Version = 25;
+    public const int Version = 26;
+    private const int VersionWithArtboards = 25;
+    private const int LegacyManifestBytes = 4 * 1024 * 1024;
+    private const int MaxManifestBytes = 16 * 1024 * 1024;
+    private const int MaxLayers = 10_000;
+    internal const int MaxLayerDepth = 64;
     private const int VersionWithModels = 24;
     private const int VersionWithSurfaces = 23;
     private const long MaxProjectGlbBytes = 128L * 1024 * 1024;
@@ -42,9 +48,12 @@ public static class ProjectFile
     private const int VersionWithoutEmbeddedDepth = 18;
     private const long FastPngMinimumBytes = 128L << 20;
 
+    // Reuse one cleared buffer for ordinary manifests. Concurrent saves borrow
+    // separate buffers and oversized projects don't raise the retained capacity.
+    private static System.Buffers.ArrayBufferWriter<byte>? manifestBuffer;
     private static readonly JsonSerializerOptions Json = new()
     {
-        WriteIndented = true,
+        MaxDepth = 2 * MaxLayerDepth + 32,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
@@ -99,6 +108,7 @@ public static class ProjectFile
         public Guid Id { get; set; }
         public string Name { get; set; } = "";
         public List<string>? Tags { get; set; }
+        public LayerColorLabel? ColorLabel { get; set; }
         public LayerKind Kind { get; set; }
         public bool Visible { get; set; } = true;
         public double Opacity { get; set; } = 1;
@@ -152,12 +162,20 @@ public static class ProjectFile
         public string? SmartObject { get; set; }
     }
 
-    public static void Save(Document document, string path, Action? beforeReplace = null)
+    public static void Save(Document document, string path, Action? beforeReplace = null, Action<Stream>? encoded = null) =>
+        Save(document, path, DocumentLimits.DocumentPixelBudget, beforeReplace, encoded);
+
+    internal static void Save(Document document, string path, long rasterBudget, Action? beforeReplace = null, Action<Stream>? encoded = null)
     {
-        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
-            using (var stream = File.Create(temp)) Write(document, stream);
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+                    Write(document, zip, rasterBudget: rasterBudget);
+                if (encoded != null) { stream.Position = 0; encoded(stream); }
+            }
             beforeReplace?.Invoke();
             File.Move(temp, path, overwrite: true);
         }
@@ -177,7 +195,20 @@ public static class ProjectFile
         Write(document, zip, new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero), cancellationToken);
     }
 
-    internal static void Write(Document document, ZipArchive zip, DateTimeOffset? timestamp = null, CancellationToken cancellationToken = default)
+    private sealed class RasterBudget(long limit)
+    {
+        private long units;
+
+        public void Count(long bytes)
+        {
+            units += (bytes + 3) / 4;
+            if (units > limit)
+                throw new InvalidDataException("The project exceeds the document raster budget across all artboards and smart objects.");
+        }
+    }
+
+    internal static void Write(Document document, ZipArchive zip, DateTimeOffset? timestamp = null,
+        CancellationToken cancellationToken = default, long? rasterBudget = null)
     {
         var written = new Dictionary<SKBitmap, string>(ReferenceEqualityComparer.Instance);
         var sources = new Dictionary<SmartObjectSource, string>(ReferenceEqualityComparer.Instance);
@@ -188,6 +219,10 @@ public static class ProjectFile
         var coverings = new Dictionary<SceneDepthCoverage, string>(ReferenceEqualityComparer.Instance);
         var analyzed = new Dictionary<string, string>(StringComparer.Ordinal);
         long mapBytes = 0;
+        var rasters = new RasterBudget(rasterBudget ?? DocumentLimits.DocumentPixelBudget);
+        int layerCount = 0;
+        bool hasEmbeddedArtboards = false;
+        bool hasDeepGroups = false;
 
         ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
         {
@@ -211,6 +246,7 @@ public static class ProjectFile
         string StoreModel(SceneModelAsset asset)
         {
             if (savedModels.TryGetValue(asset, out var existing)) return existing;
+            foreach (var texture in asset.Bitmaps) rasters.Count(texture.ByteCount);
             savedModelBytes += asset.Data.Length;
             if (savedModelBytes > MaxProjectGlbBytes) throw new InvalidDataException("The project GLBs exceed the supported memory budget.");
             var name = savedModels.Count + ".glb";
@@ -260,6 +296,8 @@ public static class ProjectFile
             if (sources.TryGetValue(source, out var existing)) return existing;
             var key = "object-" + sources.Count;
             sources.Add(source, key);
+            rasters.Count(source.Preview.ByteCount);
+            rasters.Count(source.OriginalSvg.Length);
             var record = new SmartRecord { Id = source.Id, Link = source.Link }; objects.Add(key, record);
             if (!source.OriginalSvg.IsEmpty)
             {
@@ -267,13 +305,16 @@ public static class ProjectFile
                 svg.Write(source.OriginalSvg.Span);
                 record.HasOriginalSvg = true;
             }
-            record.Content = RecordDocument(source.OpenDocument());
+            var contents = source.OpenDocument();
+            hasEmbeddedArtboards |= contents.Artboards.Count > 0;
+            record.Content = RecordDocument(contents);
             return key;
         }
 
         string Store(SKBitmap bitmap, string name)
         {
             if (written.TryGetValue(bitmap, out var existing)) return existing;
+            rasters.Count(bitmap.ByteCount);
             var entry = Entry("images/" + name, CompressionLevel.NoCompression);
             using var output = entry.Open();
             if (bitmap.ColorType == SKColorType.Alpha8)
@@ -311,47 +352,55 @@ public static class ProjectFile
             return written[bitmap] = name;
         }
 
-        LayerRecord Record(Layer layer) => new()
+        LayerRecord Record(Layer layer, int groupDepth)
         {
-            Id = layer.Id, Name = layer.Name, Tags = layer.Tags.Count > 0 ? layer.Tags.Order().ToList() : null,
-            Kind = layer.Kind, Visible = layer.Visible, Opacity = layer.Opacity, FillOpacity = layer.FillOpacity, Blend = layer.Blend,
-            BlendIf = layer.BlendIf.IsIdentity ? null : layer.BlendIf,
-            Transform = layer.Pixels != null ? layer.Transform : null,
-            Warp = layer.Warp,
-            SmartMockup = layer.SmartMockup,
-            SmartMockupDepth = layer.SmartMockup?.PhotoDepth is { } surfaceDepth ? StoreDepth(surfaceDepth) : null,
-            GeometryHarmonize = layer.GeometryHarmonize, ShadowOwner = layer.ShadowOwner,
-            SceneModel = layer.SceneModel is { } model ? new(model.Controls, model.Width, model.Height, StoreDepth(model.Map), StoreModel(model.Asset)) : null,
-            CameraRestoration = layer.IsCameraRestoration ? true : null,
-            SceneDepth = layer.SceneDepth is { } depth ? new DepthRecord(depth.Kind, depth.Controls, depth.Registration,
-                StoreDepth(depth.Map), depth.Brush == null ? null : Store(depth.Brush, $"{written.Count}.depth-brush.png"),
-                depth.BrushPlacement, depth.Coverage is { } coverage ? StoreCoverage(coverage) : null,
-                depth.Controls.AdditionalLights.Select(light => light.Mask != null && light.MaskPlacement is { } placement
-                    ? new LightMaskRecord(Store(light.Mask, $"{written.Count}.light-mask.png"), placement) : null).ToArray()) : null,
-            ImageFile = layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
-            FilterSourceFile = layer.FilterSource != null ? Store(layer.FilterSource, $"{written.Count}.filter-source.png") : null,
-            SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters.Select(f =>
-                f.Settings.Kind is FilterKind.Sharpen or FilterKind.LensCorrection && f.Settings.LegacyKernel == null
-                    ? f with { Settings = f.Settings with { LegacyKernel = false } } : f).ToArray(),
-            FilterPaddingX = layer.FilterPaddingX, FilterPaddingY = layer.FilterPaddingY,
-            SmartFilterMaskFile = layer.SmartFilterMask != null ? Store(layer.SmartFilterMask, $"{written.Count}.filter-mask.png") : null,
-            SmartFilterMaskEnabled = layer.SmartFilterMaskEnabled, SmartFilterMaskDefault = layer.SmartFilterMaskDefault,
-            SmartFilterMaskX = layer.SmartFilterMaskX, SmartFilterMaskY = layer.SmartFilterMaskY,
-            VectorMask = layer.VectorMask, VectorMaskEnabled = layer.VectorMask == null ? null : layer.VectorMaskEnabled, VectorMaskFollowsWarp = layer.VectorMaskFollowsWarp,
-            MaskFile = layer.Mask != null ? Store(layer.Mask, $"{written.Count}.mask.png") : null,
-            MaskLinked = layer.MaskLinked, MaskFollowsWarp = layer.MaskFollowsWarp, MaskTransform = layer.MaskTransform, MaskDefault = layer.MaskDefault,
-            MaskEnabled = layer.Mask != null ? layer.MaskEnabled : null, Locks = layer.Locks,
-            MaskDensity = layer.MaskDensity, MaskFeather = layer.MaskFeather,
-            Clipped = layer.Clipped ? true : null,
-            Collapsed = layer.Collapsed ? true : null,
-            Adjustment = layer.Adjustment is ColorLookupAdjustment lookup ? lookup with { Table = null } : layer.Adjustment,
-            LookupFile = layer.Adjustment is ColorLookupAdjustment { Table: { } table } ? StoreLookup(table) : null,
-            Shape = layer.Shape, Text = layer.Text, Effects = layer.Effects,
-            AutoLayout = layer.AutoLayout, AutoLayoutItem = layer.AutoLayoutItem, LayoutFrame = layer.LayoutFrame,
-            SharedTextStyle = layer.SharedTextStyle, SharedAppearanceStyle = layer.SharedAppearanceStyle,
-            Children = layer.IsGroup ? layer.Children.Select(Record).ToList() : null,
-            SmartObject = layer.SmartObject is { } source ? StoreSource(source) : null
-        };
+            // Older readers use a 64-level JSON parser, including collection and embedded-object wrappers.
+            hasDeepGroups |= groupDepth >= 27;
+            if (++layerCount > MaxLayers || groupDepth > MaxLayerDepth)
+                throw new InvalidDataException("The project has too many layers or nested groups.");
+            return new()
+            {
+                Id = layer.Id, Name = layer.Name, Tags = layer.Tags.Count > 0 ? layer.Tags.Order().ToList() : null,
+                ColorLabel = layer.ColorLabel == LayerColorLabel.None ? null : layer.ColorLabel,
+                Kind = layer.Kind, Visible = layer.Visible, Opacity = layer.Opacity, FillOpacity = layer.FillOpacity, Blend = layer.Blend,
+                BlendIf = layer.BlendIf.IsIdentity ? null : layer.BlendIf,
+                Transform = layer.Pixels != null ? layer.Transform : null,
+                Warp = layer.Warp,
+                SmartMockup = layer.SmartMockup,
+                SmartMockupDepth = layer.SmartMockup?.PhotoDepth is { } surfaceDepth ? StoreDepth(surfaceDepth) : null,
+                GeometryHarmonize = layer.GeometryHarmonize, ShadowOwner = layer.ShadowOwner,
+                SceneModel = layer.SceneModel is { } model ? new(model.Controls, model.Width, model.Height, StoreDepth(model.Map), StoreModel(model.Asset)) : null,
+                CameraRestoration = layer.IsCameraRestoration ? true : null,
+                SceneDepth = layer.SceneDepth is { } depth ? new DepthRecord(depth.Kind, depth.Controls, depth.Registration,
+                    StoreDepth(depth.Map), depth.Brush == null ? null : Store(depth.Brush, $"{written.Count}.depth-brush.png"),
+                    depth.BrushPlacement, depth.Coverage is { } coverage ? StoreCoverage(coverage) : null,
+                    depth.Controls.AdditionalLights.Select(light => light.Mask != null && light.MaskPlacement is { } placement
+                        ? new LightMaskRecord(Store(light.Mask, $"{written.Count}.light-mask.png"), placement) : null).ToArray()) : null,
+                ImageFile = layer.Pixels != null && (!layer.IsSmartObject || layer.FilterSource != null || !ReferenceEquals(layer.Pixels, layer.SmartObject!.Preview)) ? Store(layer.Pixels, $"{written.Count}.png") : null,
+                FilterSourceFile = layer.FilterSource != null ? Store(layer.FilterSource, $"{written.Count}.filter-source.png") : null,
+                SmartFilters = layer.SmartFilters.Length == 0 ? null : layer.SmartFilters.Select(f =>
+                    f.Settings.Kind is FilterKind.Sharpen or FilterKind.LensCorrection && f.Settings.LegacyKernel == null
+                        ? f with { Settings = f.Settings with { LegacyKernel = false } } : f).ToArray(),
+                FilterPaddingX = layer.FilterPaddingX, FilterPaddingY = layer.FilterPaddingY,
+                SmartFilterMaskFile = layer.SmartFilterMask != null ? Store(layer.SmartFilterMask, $"{written.Count}.filter-mask.png") : null,
+                SmartFilterMaskEnabled = layer.SmartFilterMaskEnabled, SmartFilterMaskDefault = layer.SmartFilterMaskDefault,
+                SmartFilterMaskX = layer.SmartFilterMaskX, SmartFilterMaskY = layer.SmartFilterMaskY,
+                VectorMask = layer.VectorMask, VectorMaskEnabled = layer.VectorMask == null ? null : layer.VectorMaskEnabled, VectorMaskFollowsWarp = layer.VectorMaskFollowsWarp,
+                MaskFile = layer.Mask != null ? Store(layer.Mask, $"{written.Count}.mask.png") : null,
+                MaskLinked = layer.MaskLinked, MaskFollowsWarp = layer.MaskFollowsWarp, MaskTransform = layer.MaskTransform, MaskDefault = layer.MaskDefault,
+                MaskEnabled = layer.Mask != null ? layer.MaskEnabled : null, Locks = layer.Locks,
+                MaskDensity = layer.MaskDensity, MaskFeather = layer.MaskFeather,
+                Clipped = layer.Clipped ? true : null,
+                Collapsed = layer.Collapsed ? true : null,
+                Adjustment = layer.Adjustment is ColorLookupAdjustment lookup ? lookup with { Table = null } : layer.Adjustment,
+                LookupFile = layer.Adjustment is ColorLookupAdjustment { Table: { } table } ? StoreLookup(table) : null,
+                Shape = layer.Shape, Text = layer.Text, Effects = layer.Effects,
+                AutoLayout = layer.AutoLayout, AutoLayoutItem = layer.AutoLayoutItem, LayoutFrame = layer.LayoutFrame,
+                SharedTextStyle = layer.SharedTextStyle, SharedAppearanceStyle = layer.SharedAppearanceStyle,
+                Children = layer.IsGroup ? layer.Children.Select(child => Record(child, groupDepth + 1)).ToList() : null,
+                SmartObject = layer.SmartObject is { } source ? StoreSource(source) : null
+            };
+        }
 
         var hasCamera = false;
         var hasGeometricHarmonize = false;
@@ -382,7 +431,11 @@ public static class ProjectFile
                 CanvasLayout = value.Layout != CanvasLayout.Empty ? value.Layout : null,
                 BitDepth = value.WorkingDepth,
                 ColorSpace = value.Profile.Name, ColorProfileFile = StoreProfile(value.Profile),
-                ActiveLayerId = value.ActiveLayerId, Layers = value.Layers.Select(Record).ToList(),
+                ActiveLayerId = value.ActiveLayerId, Layers = value.Layers.Select(layer => Record(layer, 0)).ToList(),
+                Version = value.Artboards.Count > 0 ? VersionWithArtboards : VersionWithoutEmbeddedDepth,
+                ActiveArtboardId = value.ActiveArtboardId,
+                Artboards = value.Artboards.Count == 0 ? null : value.Artboards.Select(board =>
+                    new ArtboardRecord(board.Id, board.Name, board.X, board.Y, RecordDocument(board.Contents), board.BackgroundLayerId)).ToList(),
                 SceneCamera = RecordCamera(value.SceneCamera),
                 Styles = value.Styles.Count > 0 ? value.Styles.Values.ToList() : null,
                 PromptRegions = value.PromptRegions.Count > 0 ? value.PromptRegions.ToList() : null,
@@ -392,22 +445,41 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (document.Artboards.Count > 0)
-        {
-            manifest.ActiveArtboardId = document.ActiveArtboardId;
-            manifest.Artboards = document.Artboards.Select(board =>
-                new ArtboardRecord(board.Id, board.Name, board.X, board.Y, RecordDocument(board.Contents), board.BackgroundLayerId)).ToList();
-            manifest.SmartObjects = objects.Count > 0 ? objects : null;
-            manifest.Version = Version;
-        }
+        if (hasEmbeddedArtboards || hasDeepGroups) manifest.Version = Version;
+        else if (manifest.Artboards != null) manifest.Version = VersionWithArtboards;
         else if (savedModels.Count > 0) manifest.Version = VersionWithModels;
         else if (hasMockupSurface) manifest.Version = VersionWithSurfaces;
         else if (hasSceneLight) manifest.Version = VersionWithSceneLight;
         else if (hasGeometricHarmonize) manifest.Version = VersionWithGeometricHarmonize;
         else if (hasCamera) manifest.Version = VersionWithCamera;
         else if (maps.Count > 0) manifest.Version = VersionWithDepth;
-        using var manifestStream = Entry("manifest.json").Open();
-        JsonSerializer.Serialize(manifestStream, manifest, Json);
+        var buffer = Interlocked.Exchange(ref manifestBuffer, null) ?? new System.Buffers.ArrayBufferWriter<byte>(16384);
+        try
+        {
+            using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = Json.MaxDepth });
+            JsonSerializer.Serialize(writer, manifest, Json);
+            writer.Flush();
+            if (buffer.WrittenCount > LegacyManifestBytes && manifest.Version < Version)
+            {
+                manifest.Version = Version;
+                buffer.Clear();
+                writer.Reset(buffer);
+                JsonSerializer.Serialize(writer, manifest, Json);
+                writer.Flush();
+            }
+            if (buffer.WrittenCount > MaxManifestBytes)
+                throw new InvalidDataException("The project's manifest is too large. Reduce its number of layers or artboards before saving.");
+            using var manifestStream = Entry("manifest.json").Open();
+            manifestStream.Write(buffer.WrittenSpan);
+        }
+        finally
+        {
+            if (buffer.Capacity <= LegacyManifestBytes)
+            {
+                buffer.Clear();
+                Interlocked.CompareExchange(ref manifestBuffer, buffer, null);
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
     }
 
@@ -417,7 +489,9 @@ public static class ProjectFile
         return Read(stream);
     }
 
-    public static Document Read(Stream stream)
+    public static Document Read(Stream stream) => Read(stream, DocumentLimits.DocumentPixelBudget);
+
+    internal static Document Read(Stream stream, long rasterBudget)
     {
 #if CANVAS_PERFORMANCE
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -426,19 +500,29 @@ public static class ProjectFile
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("CMPS open ZIP", started);
 #endif
-        return Read(zip, stream);
+        return Read(zip, stream, rasterBudget);
     }
 
-    internal static Document Read(ZipArchive zip, Stream stream)
+    internal static bool ContainsArtboards(Stream stream)
+    {
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+        return ReadManifest(zip).Artboards is { Count: > 0 };
+    }
+
+    private static Manifest ReadManifest(ZipArchive zip)
+    {
+        var entry = zip.GetEntry("manifest.json") ?? throw new InvalidDataException("This is not a Composa project: it has no manifest.");
+        if (entry.Length > MaxManifestBytes) throw new InvalidDataException("The project's manifest is too large.");
+        using var manifestStream = entry.Open();
+        return JsonSerializer.Deserialize<Manifest>(manifestStream, Json) ?? throw new InvalidDataException("The project's manifest is empty.");
+    }
+
+    internal static Document Read(ZipArchive zip, Stream stream, long? rasterBudget = null)
     {
 #if CANVAS_PERFORMANCE
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        var entry = zip.GetEntry("manifest.json") ?? throw new InvalidDataException("This is not a Composa project: it has no manifest.");
-        if (entry.Length > 4 * 1024 * 1024) throw new InvalidDataException("The project's manifest is too large.");
-        Manifest manifest;
-        using (var manifestStream = entry.Open())
-            manifest = JsonSerializer.Deserialize<Manifest>(manifestStream, Json) ?? throw new InvalidDataException("The project's manifest is empty.");
+        var manifest = ReadManifest(zip);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("CMPS load manifest", started);
 #endif
@@ -455,7 +539,7 @@ public static class ProjectFile
         var maps = new Dictionary<string, MoGeMap>(StringComparer.Ordinal);
         var coverings = new Dictionary<string, SceneDepthCoverage>(StringComparer.Ordinal);
         long mapBytes = 0;
-        long allocatedPixels = 0;
+        var rasters = new RasterBudget(rasterBudget ?? DocumentLimits.DocumentPixelBudget);
         var count = 0;
 
         CubeLut FetchLookup(string name)
@@ -481,9 +565,9 @@ public static class ProjectFile
             using var input = entry.Open();
             var model = SceneModelAsset.Read(input, entry.Length);
             modelBytes += entry.Length;
-            allocatedPixels += model.Bitmaps.Sum(image => ((long)image.ByteCount + 3) / 4);
-            if (allocatedPixels > DocumentLimits.DocumentPixelBudget) throw new InvalidDataException("The project exceeds the document raster budget.");
-            return embeddedModels[name] = model;
+            embeddedModels[name] = model;
+            foreach (var texture in model.Bitmaps) rasters.Count(texture.ByteCount);
+            return model;
         }
 
         MoGeMap FetchDepth(string name)
@@ -535,9 +619,8 @@ public static class ProjectFile
                 && image.Length <= Math.Min(DocumentLimits.MaxSurfaceBytes, int.MaxValue)
                 && image.CompressedLength == image.Length && image.Length <= stream.Length;
             var bitmap = ReadRaster(image, name, mask, useNativeBuffer);
-            allocatedPixels += ((long)bitmap.ByteCount + 3) / 4;
             cache[name] = bitmap;
-            if (allocatedPixels > DocumentLimits.DocumentPixelBudget) throw new InvalidDataException("The project exceeds the document raster budget.");
+            rasters.Count(bitmap.ByteCount);
             return bitmap;
         }
 
@@ -548,7 +631,7 @@ public static class ProjectFile
                 throw new InvalidDataException("The project contains cyclic or overly nested smart objects.");
             if (manifest.SmartObjects == null || !manifest.SmartObjects.TryGetValue(key, out var record))
                 throw new InvalidDataException("Embedded smart object content is missing.");
-            var value = BuildDocument(record.Content);
+            var value = BuildProject(record.Content);
 #if CANVAS_PERFORMANCE
             var previewStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
@@ -558,9 +641,7 @@ public static class ProjectFile
                 var svgEntry = zip.GetEntry("objects/" + key + ".svg");
                 if (svgEntry == null || svgEntry.Length is < 1 or > SmartObjectSource.MaxOriginalSvgBytes)
                     throw new InvalidDataException("The embedded SVG source is missing or too large.");
-                allocatedPixels += (svgEntry.Length + 3) / 4;
-                if (allocatedPixels > DocumentLimits.DocumentPixelBudget)
-                    throw new InvalidDataException("The project exceeds the document raster budget.");
+                rasters.Count(svgEntry.Length);
                 originalSvg = new byte[(int)svgEntry.Length];
                 using var svg = svgEntry.Open();
                 svg.ReadExactly(originalSvg);
@@ -570,14 +651,13 @@ public static class ProjectFile
             CanvasPerformanceTrace.StageCompleted("CMPS materialize embedded preview", previewStart);
 #endif
             sources.Add(key, source); visiting.Remove(key);
-            allocatedPixels += ((long)source.Preview.ByteCount + 3) / 4;
-            if (allocatedPixels > DocumentLimits.DocumentPixelBudget) throw new InvalidDataException("The project exceeds the document raster budget.");
+            rasters.Count(source.Preview.ByteCount);
             return source;
         }
 
         Layer Build(LayerRecord record, int depth, int version)
         {
-            if (++count > 10_000 || depth > 64) throw new InvalidDataException("The project has too many layers.");
+            if (++count > MaxLayers || depth > MaxLayerDepth) throw new InvalidDataException("The project has too many layers.");
             var adjustment = record.Adjustment;
             if (adjustment is ColorLookupAdjustment lookup)
             {
@@ -589,6 +669,7 @@ public static class ProjectFile
             var layer = new Layer
             {
                 Id = record.Id == Guid.Empty ? Guid.NewGuid() : record.Id, Name = record.Name, Kind = record.Kind, Visible = record.Visible,
+                ColorLabel = record.ColorLabel is { } label && Enum.IsDefined(label) ? label : LayerColorLabel.None,
                 Opacity = double.IsFinite(record.Opacity) ? Math.Clamp(record.Opacity, 0, 1) : 1, FillOpacity = double.IsFinite(record.FillOpacity) ? Math.Clamp(record.FillOpacity, 0, 1) : 1,
                 Blend = version <= 10 && record.Kind == LayerKind.Group && record.Blend == BlendMode.Normal ? BlendMode.PassThrough : record.Blend,
                 BlendIf = record.BlendIf?.Normalized() ?? new(),
@@ -763,10 +844,12 @@ public static class ProjectFile
             var active = value.ActiveLayerId is { } id && result.Find(id) != null ? id : result.Layers.LastOrDefault()?.Id;
             result.SetActive(active); return result;
         }
-        try
+        Document BuildProject(Manifest value)
         {
-            if (manifest.Artboards is not { } boards) return BuildDocument(manifest);
-            if (manifest.Version < Version || boards.Count is < 1 or > Artboard.MaxCount || manifest.Layers.Count != 0)
+            if (value.Artboards is not { } boards) return BuildDocument(value);
+            if (value.Version < VersionWithArtboards || value.Version > Version ||
+                value.Format != Format || boards.Count is < 1 or > Artboard.MaxCount || value.Layers.Count != 0 ||
+                (!ReferenceEquals(value, manifest) && manifest.Version < Version))
                 throw new InvalidDataException("Invalid artboard project.");
             var result = new Document(1, 1);
             var ids = new HashSet<Guid>();
@@ -782,12 +865,14 @@ public static class ProjectFile
                     throw new InvalidDataException("The artboard dimensions exceed the supported memory limit.");
                 result.ArtboardItems.Add(new Artboard(board.Id, board.Name, board.X, board.Y, contents, board.BackgroundLayerId));
             }
-            result.ActiveArtboardId = manifest.ActiveArtboardId is { } id && ids.Contains(id) ? id : boards[0].Id;
+            result.ActiveArtboardId = value.ActiveArtboardId is { } id && ids.Contains(id) ? id : boards[0].Id;
             return result;
         }
+        try { return BuildProject(manifest); }
         catch
         {
-            var allocated = cache.Values.Concat(sources.Values.Select(source => source.Preview)).Distinct();
+            var allocated = cache.Values.Concat(sources.Values.Select(source => source.Preview))
+                .Concat(embeddedModels.Values.SelectMany(model => model.Bitmaps)).Distinct();
             foreach (var bitmap in allocated) bitmap.Dispose();
             throw;
         }

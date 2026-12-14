@@ -44,7 +44,7 @@ public sealed class CommandSearchWindow : Window
     }
 
     private static string DisplayTitle(Shortcut c) => c.Id.StartsWith("automation:", StringComparison.Ordinal) ? c.Title
-        : (Locale.Language == "ru" || c.Id is "Undo" or "Redo") ? (c.Item?.Header as string ?? Locale.T(c.Title)).TrimEnd('…') : c.Id;
+        : (Locale.Language == "ru" || c.Id is "Undo" or "Redo" or "Clear") ? (c.Item?.Header as string ?? Locale.T(c.Title)).TrimEnd('…') : c.Id;
     private static string PathFor(Shortcut c)
     {
         if (c.Item == null) return c.Group;

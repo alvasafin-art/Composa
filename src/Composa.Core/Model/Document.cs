@@ -142,12 +142,29 @@ public sealed class Document
         if (id is { } selected) SelectionOrder.Add(selected);
     }
 
+    internal static int SubtreeHeight(Layer layer) =>
+        layer.Children.Count == 0 ? 0 : 1 + layer.Children.Max(SubtreeHeight);
+
     /// <summary>Inserts above the active layer (inside its group), or on top when there is none.</summary>
-    public void InsertAboveActive(Layer layer)
+    public void InsertAboveActive(Layer layer) => InsertAboveActive(layer, SubtreeHeight(layer));
+
+    internal void InsertAboveActive(Layer layer, int height)
     {
-        if (ActiveLayer is { } active)
+        var active = ActiveLayer;
+        var inside = active is { IsGroup: true, Collapsed: false };
+        if (inside || height > 0)
         {
-            if (active.IsGroup && !active.Collapsed) active.Children.Add(layer);
+            int depth = 0;
+            for (var parent = active == null ? null : ParentOf(active.Id); parent != null; parent = ParentOf(parent.Id))
+                depth++;
+            if (depth + height > IO.ProjectFile.MaxLayerDepth)
+                throw new InvalidOperationException($"Groups can be nested at most {IO.ProjectFile.MaxLayerDepth} levels.");
+            // A group on the last permissible level can only have siblings.
+            if (depth + height == IO.ProjectFile.MaxLayerDepth) inside = false;
+        }
+        if (active != null)
+        {
+            if (inside) active.Children.Add(layer);
             else
             {
                 var siblings = SiblingsOf(active.Id)!;
@@ -172,7 +189,7 @@ public sealed class Document
     public void CollectBitmaps(HashSet<SKBitmap> into)
         => CollectBitmaps(into, new(), includeSelection: true);
 
-    internal void CollectBitmaps(HashSet<SKBitmap> into, HashSet<SmartObjectSource> visited, bool includeSelection, Layer? replacingRaster = null)
+    internal void CollectBitmaps(HashSet<SKBitmap> into, HashSet<SmartObjectSource> visited, bool includeSelection, Layer? replacingRaster = null, string? replacingChannel = null)
     {
         foreach (var layer in AllLayers())
         {
@@ -195,6 +212,7 @@ public sealed class Document
         if (SceneCamera?.SubjectSelection is { } cameraMask) into.Add(cameraMask);
         if (SceneCamera?.Fill is { } cameraFill) into.Add(cameraFill);
         if (includeSelection && Selection != null) into.Add(Selection);
-        foreach (var channel in AlphaChannels.Values) into.Add(channel);
+        foreach (var (name, channel) in AlphaChannels)
+            if (!string.Equals(name, replacingChannel, StringComparison.OrdinalIgnoreCase)) into.Add(channel);
     }
 }

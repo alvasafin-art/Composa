@@ -44,6 +44,10 @@ public sealed class AutoLayoutUiTests
             window.SelectTool(Tool.Move);
             s.SelectLayer(photo.Id);
             Pump();
+            var properties = Find<StackPanel>("ObjectProperties");
+            Assert.DoesNotContain(properties.GetVisualDescendants().OfType<TextBlock>(), item => item.Text == photo.Name);
+            Assert.DoesNotContain(properties.GetVisualDescendants().OfType<Button>(), item => item.Name == "CreateAutoLayout");
+            Assert.True(Screenshots.Save(window, "pr92-single-layer-properties"));
             Assert.Equal($"260 × 174{Locale.Unit(" px")}", Find<TextBlock>("MoveLayerSize").Text);
             Assert.Equal("100%", Find<TextBlock>("MoveLayerScale").Text);
             var original = photo.Transform;
@@ -53,6 +57,8 @@ public sealed class AutoLayoutUiTests
             Assert.Equal("50% × 150%", Find<TextBlock>("MoveLayerScale").Text);
             s.SetTransform(photo, original);
             s.SelectLayer(title.Id, extend: true);
+            Pump();
+            Assert.True(Find<Button>("CreateAutoLayout").IsVisible);
             s.SelectLayer(price.Id, extend: true);
             Pump();
 

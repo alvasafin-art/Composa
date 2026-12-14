@@ -43,24 +43,7 @@ internal static class RasterExportDialog
         };
         AutomationProperties.SetName(scale, Locale.T("Scale"));
 
-        var link = new ToggleButton
-        {
-            Name = "LinkExportDimensions", Classes = { "layout-toggle" }, IsChecked = true,
-            Width = 30, Height = 28, MinWidth = 0, MinHeight = 0, Padding = default,
-            CornerRadius = Palette.Capsule, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 1),
-            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
-        };
-        void SetLinkIcon()
-        {
-            var linked = link.IsChecked == true;
-            link.Content = Icons.Create(linked ? Icons.Link : Icons.Unlink, 15);
-            var description = Locale.T(linked ? "Unlink proportions" : "Link proportions");
-            AutomationProperties.SetName(link, description);
-            Locale.Tip(link, description);
-        }
-        SetLinkIcon();
-        link.IsCheckedChanged += (_, _) => SetLinkIcon();
+        var link = Ui.ProportionsLink("LinkExportDimensions", linked: true);
 
         var convert = Ui.Switch("Convert to sRGB", document.ColorMode != CanvasColorMode.CMYK, _ => { });
         var metadata = Ui.Switch("Keep metadata", false, _ => { });
@@ -101,7 +84,7 @@ internal static class RasterExportDialog
         var frame = new Image { Name = "ExportPreview", Stretch = Stretch.Uniform };
         var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
         var scaling = screen?.Scaling ?? 1;
-        var frameWidth = Math.Clamp((screen?.WorkingArea.Width ?? 1200) / scaling - 410, 180, 552);
+        var frameWidth = Math.Clamp((screen?.WorkingArea.Width ?? 1200) / scaling - 432, 148, 552);
         var frameHeight = Math.Clamp((screen?.WorkingArea.Height ?? 800) / scaling - 160, 150, 369);
         var stage = new ScrollViewer
         {
@@ -152,11 +135,25 @@ internal static class RasterExportDialog
             Ui.Column(8, Ui.Row(13, Caption("Background"), Ui.Row(8, backgrounds)), convert, metadata));
         settings.Width = 336;
         settings.VerticalAlignment = VerticalAlignment.Top;
-        var preview = Ui.Column(10, zoomRow, stage);
-        preview.Width = frameWidth;
-        preview.VerticalAlignment = VerticalAlignment.Top;
+        var previewHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var previewLabel = Ui.Label(Locale.T("Preview"), weight: FontWeight.SemiBold);
+        previewLabel.VerticalAlignment = VerticalAlignment.Center;
+        previewHeader.Children.Add(previewLabel);
+        Grid.SetColumn(zoomRow, 1);
+        previewHeader.Children.Add(zoomRow);
+        var preview = new Border
+        {
+            Name = "ExportPreviewStage", Background = Palette.Panel, CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14), VerticalAlignment = VerticalAlignment.Top,
+            Child = Ui.Column(10, frameWidth >= 245 ? previewHeader : CompactPreviewHeader(), stage)
+        };
+        Control CompactPreviewHeader()
+        {
+            previewHeader.Children.Clear();
+            return Ui.Column(5, previewLabel, zoomRow);
+        }
         var body = Ui.Column(18, Ui.Label(Locale.T("Export Image"), size: 19, weight: FontWeight.SemiBold),
-            Ui.Row(36, preview, settings));
+            Ui.Row(24, preview, settings));
         var dialog = new DialogWindow("Export Image", body, "Save");
         var panel = (StackPanel)dialog.Content!;
         panel.Margin = new Thickness(22, 19, 22, 16);

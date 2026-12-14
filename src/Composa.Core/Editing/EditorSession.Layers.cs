@@ -123,10 +123,14 @@ public sealed partial class EditorSession
         }
     }
 
-    public Layer AddBlankLayer()
+    public Layer AddBlankLayer() => AddBlankLayer(DocumentLimits.DocumentPixelBudget);
+
+    internal Layer AddBlankLayer(long rasterBudget)
     {
         var units = (long)document.Width * document.Height * (document.WorkingDepth == ColorDepth.Sixteen ? 4 : 1);
-        if (document.RasterPixels() + units > DocumentLimits.DocumentPixelBudget) throw new InvalidOperationException("The new layer exceeds the document raster memory budget.");
+        var (_, used) = ProjectRasterUsage();
+        if (used + units > rasterBudget)
+            throw new InvalidOperationException("The new layer exceeds the project raster memory budget.");
         var layer = Layer.Raster(document.UniqueName("Layer"), Pixels.NewLayerColor(document.Width, document.Height, document.WorkingDepth, document.Profile));
         Apply("New Layer", () => InsertAndReflow(layer));
         LayersChanged?.Invoke();
@@ -151,9 +155,8 @@ public sealed partial class EditorSession
     {
         var converted = pixels.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(pixels).Equals(document.Profile);
         if (converted) pixels = Pixels.ConvertWorking(pixels, Pixels.DepthOf(pixels), document.Profile);
-        var existing = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
-        document.CollectBitmaps(existing, new(), includeSelection: false);
-        if (!existing.Contains(pixels) && document.RasterPixels() + ((long)pixels.ByteCount + 3) / 4 > DocumentLimits.DocumentPixelBudget)
+        var (existing, used) = ProjectRasterUsage(pixels);
+        if (!existing && used + ((long)pixels.ByteCount + 3) / 4 > DocumentLimits.DocumentPixelBudget)
         {
             if (converted) pixels.Dispose();
             throw new InvalidOperationException("The imported layer exceeds the document raster memory budget.");
@@ -300,6 +303,41 @@ public sealed partial class EditorSession
         LayersChanged?.Invoke();
     }
 
+    /// <summary>Each pointer move is immediately visible and safe to save. Fold only consecutive
+    /// steps of this gesture, never a command that intervened or a saved state.</summary>
+    public long SwipeVisibility(Layer layer, bool visible, long? previous)
+    {
+        var fold = previous == History.CurrentId && IsModified && !IsInteracting;
+        if (layer.Visible == visible) return History.CurrentId;
+        SetVisible(layer, visible);
+        if (fold) FoldLastStep(visible ? "Show Layer" : "Hide Layer");
+        return History.CurrentId;
+    }
+
+    public void ChangeSelectedOpacity(double opacity)
+    {
+        var targets = SelectedRoots();
+        if (targets.Any(IsLocked) || targets.All(layer => layer.Opacity == opacity)) return;
+        Apply("Opacity", () =>
+        {
+            foreach (var layer in targets) SetOpacity(layer, opacity);
+        });
+        LayersChanged?.Invoke();
+    }
+
+    public void SetSelectedBlend(BlendMode blend)
+    {
+        var targets = SelectedRoots();
+        if (targets.Any(layer => IsLocked(layer) || blend == BlendMode.PassThrough && !layer.IsGroup) ||
+            targets.All(layer => layer.Blend == blend)) return;
+        Apply("Blend Mode", () =>
+        {
+            foreach (var layer in targets) layer.Blend = blend;
+        });
+        InvalidateAll();
+        LayersChanged?.Invoke();
+    }
+
     public void SetOpacity(Layer layer, double opacity)
     {
         if (IsLocked(layer)) return;
@@ -312,6 +350,18 @@ public sealed partial class EditorSession
         if (IsLocked(layer) || layer.Blend == blend || blend == BlendMode.PassThrough && !layer.IsGroup) return;
         Apply("Blend Mode", () => layer.Blend = blend);
         Invalidate(AffectedArea(layer));
+        LayersChanged?.Invoke();
+    }
+
+    public void SetSelectedLayerColor(LayerColorLabel color)
+    {
+        if (!Enum.IsDefined(color)) throw new ArgumentOutOfRangeException(nameof(color));
+        var changed = SelectedRoots().Where(layer => layer.ColorLabel != color).ToArray();
+        if (changed.Length == 0) return;
+        Apply("Layer Color", () =>
+        {
+            foreach (var layer in changed) layer.ColorLabel = color;
+        });
         LayersChanged?.Invoke();
     }
 
@@ -337,10 +387,19 @@ public sealed partial class EditorSession
         LayersChanged?.Invoke();
     }
 
+    private bool FitsLayerDepth(IReadOnlyList<Layer> roots, Layer? parent, int extraGroups = 0)
+    {
+        var nesting = extraGroups;
+        for (; parent != null; parent = document.ParentOf(parent.Id)) nesting++;
+        if (nesting + roots.Max(Document.SubtreeHeight) <= IO.ProjectFile.MaxLayerDepth) return true;
+        Problem?.Invoke($"Groups can be nested at most {IO.ProjectFile.MaxLayerDepth} levels.");
+        return false;
+    }
+
     public void GroupSelectedLayers()
     {
         var roots = SelectedRoots();
-        if (roots.Count == 0) return;
+        if (roots.Count == 0 || !FitsLayerDepth(roots, document.ParentOf(roots[^1].Id), extraGroups: 1)) return;
         Apply("Group Layers", () =>
         {
             var top = roots[^1];
@@ -400,6 +459,7 @@ public sealed partial class EditorSession
         if (layers.Count == 0) return;
         var oldParents = layers.ToDictionary(layer => layer, layer => document.ParentOf(layer.Id));
         var newParent = target == null ? null : drop == LayerDrop.Into && target.IsGroup ? target : document.ParentOf(target.Id);
+        if (newParent != null && !FitsLayerDepth(layers, newParent)) return;
         if (newParent?.AutoLayout != null || oldParents.Values.Any(parent => parent?.AutoLayout != null))
         {
             var selected = layers.ToHashSet();
@@ -643,22 +703,25 @@ public sealed partial class EditorSession
 
     // ---- Layer masks --------------------------------------------------------------------------------------------
 
-    /// <summary>Adds a mask revealing everything, or consumes the current selection as mask coverage.</summary>
+    public bool CanAddMask(Layer layer, bool hideAll = false) =>
+        layer.Mask == null && !PixelsLocked(layer) &&
+        (hideAll || document.Selection == null || layer.Pixels == null || layer.Matrix.TryInvert(out _));
+
+    /// <summary>A black mask leaves the selection intact. An ordinary mask consumes it as coverage.</summary>
     public void AddMask(Layer layer, bool hideAll = false, bool activateLayer = true)
     {
-        if (PixelsLocked(layer) || layer.Mask != null) return;
-        var usesSelection = document.Selection != null;
-        if (usesSelection && layer.Pixels != null && !layer.Matrix.TryInvert(out _)) return;
+        if (!CanAddMask(layer, hideAll)) return;
+        var usesSelection = !hideAll && document.Selection != null;
         Apply("Add Layer Mask", () =>
         {
             if (layer.Pixels == null)
-                layer.Mask = document.Selection != null ? Pixels.Clone(document.Selection) : Pixels.NewLayerMask(document.Width, document.Height, hideAll ? (byte)0 : (byte)255);
+                layer.Mask = usesSelection ? Pixels.Clone(document.Selection!) : Pixels.NewLayerMask(document.Width, document.Height, hideAll ? (byte)0 : (byte)255);
             else
-                layer.Mask = SelectionInLayerSpace(layer) ?? Pixels.NewLayerMask(layer.Pixels.Width, layer.Pixels.Height, hideAll ? (byte)0 : (byte)255);
+                layer.Mask = (usesSelection ? SelectionInLayerSpace(layer) : null) ?? Pixels.NewLayerMask(layer.Pixels.Width, layer.Pixels.Height, hideAll ? (byte)0 : (byte)255);
             layer.MaskEnabled = true;
             layer.MaskDensity = 1; layer.MaskFeather = 0;
             layer.MaskLinked = true; layer.MaskFollowsWarp = !layer.HasWarp; layer.MaskTransform = null; layer.MaskDefault = 0;
-            if (document.Selection != null)
+            if (usesSelection)
             {
                 document.Selection = null;
                 if (activateLayer && ActiveLayer != layer) document.SetActive(layer.Id);

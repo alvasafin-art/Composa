@@ -34,12 +34,42 @@ public sealed partial class MainWindow
         try { target.RenameAlphaChannel(original, name.Text ?? ""); } catch (Exception error) { ShowProblem(error.Message); }
     }
 
-    private async Task SaveSelectionChannel()
+    internal async Task SaveSelectionChannel()
     {
-        var target = session!;
-        var name = new TextBox { Text = Locale.Message("Selection " + (target.Document.AlphaChannels.Count + 1)), Width = 280, MaxLength = 200 };
-        var dialog = new DialogWindow("Save Selection", Ui.Row(10, Ui.Label(Locale.T("Name")), name));
-        if (await dialog.Ask(this)) target.SaveSelection(name.Text ?? "");
+        if (session is not { Selection: { } selection } target) return;
+        var artboard = target.ActiveArtboard?.Id;
+        var channels = target.Document.AlphaChannels;
+        var number = 1;
+        while (channels.ContainsKey(Locale.Message("Selection " + number))) number++;
+        var name = new TextBox { Text = Locale.Message("Selection " + number), Width = 280, MaxLength = 200 };
+        var message = Ui.Label("", Palette.SettingsWarningText);
+        message.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        message.MaxWidth = 320;
+        var warning = Ui.Warning(message);
+        var dialog = new DialogWindow("Save Selection", Ui.Column(8, Ui.Row(10, Ui.Label(Locale.T("Name")), name), warning));
+        void Validate()
+        {
+            var entered = name.Text?.Trim() ?? "";
+            var atLimit = channels.Count >= 64 && !channels.ContainsKey(entered);
+            message.Text = atLimit ? Locale.Message("The project already has 64 alpha channels. Enter an existing name to replace it.") : "";
+            warning.IsVisible = atLimit;
+            dialog.CanAccept = entered.Length > 0 && !atLimit;
+        }
+        name.TextChanged += (_, _) => Validate();
+        Validate();
+        bool SameTarget() => sessions.Contains(target) && target.ActiveArtboard?.Id == artboard &&
+            ReferenceEquals(channels, target.Document.AlphaChannels) && ReferenceEquals(selection, target.Selection);
+        if (!await dialog.Ask(this) || !SameTarget()) return;
+        var chosen = name.Text!.Trim();
+        if (channels.TryGetValue(chosen, out var existing))
+        {
+            if (!await Prompts.Confirm(this, "Replace alpha channel?", $"Replace the saved alpha channel \"{chosen}\"?", "Replace"))
+                return;
+            if (!SameTarget() || !channels.TryGetValue(chosen, out var current) || !ReferenceEquals(existing, current))
+                return;
+        }
+        try { target.SaveSelection(chosen); }
+        catch (Exception error) { ShowProblem(error.Message); }
     }
     private async Task LoadSelectionChannel()
     {

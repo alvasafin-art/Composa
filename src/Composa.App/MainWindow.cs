@@ -83,6 +83,12 @@ public sealed partial class MainWindow : Window
             installationScripts ?? (Settings.Persist ? Path.Combine(AppContext.BaseDirectory, "scripts") : null));
         aiTasks = new AiTaskService(() => settings.ComfyServerUrl, Path.Combine(AppContext.BaseDirectory, "ai", "engines"), comfyClientFactory)
         {
+            ValidateServer = url =>
+            {
+                if (ManagedComfy.OwnsEndpoint(settings) && ComfyServerAddress.Parse(url) == ComfyServerAddress.Parse(ManagedComfy.Endpoint) &&
+                    !ManagedComfy.IsRunning)
+                    throw new IOException("ComfyUI Portable is unavailable. Start the managed installation or select a different server in AI Settings.");
+            },
             ConnectionTimeoutSeconds = settings.ComfyConnectionTimeoutSeconds,
             ModelSelections = settings.ComfyModelsFor,
             WorkflowSettings = () => settings.Workflows,
@@ -104,15 +110,15 @@ public sealed partial class MainWindow : Window
         aiTasks.StateChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiState);
         assistantServer = new LlamaServerHost(settings);
         Title = "Composa";
-        Width = Math.Clamp(settings.WindowWidth, 800, 10000);
-        Height = Math.Clamp(settings.WindowHeight, 520, 10000);
+        Width = Math.Clamp(settings.WindowWidth, 560, 10000);
+        Height = Math.Clamp(settings.WindowHeight, 280, 10000);
+        FitWorkspace(Screens.Primary);
+        ScalingChanged += (_, _) => FitWorkspace(Screens.ScreenFromWindow(this) ?? Screens.Primary);
         if (settings.Maximized) WindowState = WindowState.Maximized;
         canvas.ShowPixelGrid = settings.ShowPixelGrid;
         canvas.ShowTransformControls = settings.ShowTransformControls;
         canvas.AutoSelect = settings.AutoSelect;
         jpegQuality = Math.Clamp(settings.JpegQuality, 1, 100);
-        MinWidth = 800;
-        MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://composa/Assets/icon.png")));
 
@@ -350,6 +356,7 @@ public sealed partial class MainWindow : Window
                     }
                     finally { Closed -= StopStartup; }
                 }
+                catch (IOException error) { ShowProblem(error.Message); }
                 catch { /* ComfyUI is optional; the menu becomes active when a later connection test succeeds. */ }
             };
 
@@ -427,6 +434,20 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(control, column);
         grid.Children.Add(control);
         return control;
+    }
+
+    private void FitWorkspace(Avalonia.Platform.Screen? screen)
+    {
+        var area = screen?.WorkingArea;
+        var scale = screen?.Scaling ?? 1;
+        // Leave room for the window frame, as in StudioSettingsLayout.
+        var width = area is { Width: > 0 } w ? Math.Max(1, w.Width / scale - 18) : 10000;
+        var height = area is { Height: > 0 } h ? Math.Max(1, h.Height / scale - 54) : 10000;
+        MinWidth = Math.Min(560, width);
+        MinHeight = Math.Min(280, height);
+        if (WindowState != WindowState.Normal) return;
+        if (Width > width) Width = width;
+        if (Height > height) Height = height;
     }
 
     private static void AddRow(Grid grid, Control control, int row)
@@ -1406,7 +1427,7 @@ public sealed partial class MainWindow : Window
         RebuildOptions();
         UpdateTabTitles();
         UpdateStatus();
-        foreach(var tool in toolButtons.Values) tool.Refresh();
+        RefreshToolTips();
     }
 
     private void UpdateStatus()

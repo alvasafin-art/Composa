@@ -11,6 +11,7 @@ internal sealed class EditableMaskedWorkflow : IDisposable
 {
     internal SKRectI Bounds { get; }
     internal SKBitmap Mask { get; }
+    internal PixelPerfectFrame? PixelFrame { get; }
     internal SKBitmap? ConditioningImage { get; }
     private readonly AiTaskInputs inputs;
     private readonly AiTaskRequest request;
@@ -29,6 +30,7 @@ internal sealed class EditableMaskedWorkflow : IDisposable
         plan = inputs.MaskPlan ?? AutomaticAiMask.Analyze(core, context);
         Bounds = plan.Bounds;
         if (Bounds.IsEmpty) throw new InvalidOperationException("The edit mask is empty.");
+        if (PixelPerfect.Enabled(request)) PixelFrame = PixelPerfectFrame.Create(Bounds, request);
         Mask = AutomaticAiMask.OutputMask(core, context, plan, request.Task == AiTaskKind.GenerativeExpand);
         // Expansion already has a black frame that matches its prompt and carries
         // the known scene in its final position.
@@ -43,13 +45,21 @@ internal sealed class EditableMaskedWorkflow : IDisposable
         var image = crop["image"]!.DeepClone(); var mask = crop["mask"]!.DeepClone();
         var original = Convert.ToBoolean(request.Settings.Values.GetValueOrDefault("imageOriginalSize") ?? false);
         nativePixels = request.Task == AiTaskKind.GenerativeExpand ? request.ExpansionMinimumSide == 0 : original;
-        (ContentSize, GenerationSize) = AiContextGeometry.FluxSize(Bounds, inputs.TargetBounds, inputs.CanvasWidth, inputs.CanvasHeight,
-            nativePixels, request.Task == AiTaskKind.GenerativeExpand ? request.ExpansionMinimumSide : null);
+        if (PixelFrame is { } frame)
+        {
+            ContentSize = (frame.Content.Width, frame.Content.Height);
+            GenerationSize = (frame.Size.Width, frame.Size.Height);
+            nativePixels = true;
+        }
+        else
+            (ContentSize, GenerationSize) = AiContextGeometry.FluxSize(Bounds, inputs.TargetBounds, inputs.CanvasWidth, inputs.CanvasHeight,
+                nativePixels, request.Task == AiTaskKind.GenerativeExpand ? request.ExpansionMinimumSide : null);
         nativePixels = nativePixels && ContentSize == (Bounds.Width, Bounds.Height);
         var (width,height) = GenerationSize;
+        var content = PixelFrame?.Content ?? SKRectI.Create(ContentSize.Width, ContentSize.Height);
         if (request.Task == AiTaskKind.GenerativeFill && request.Regions.Length > 0)
             graph["prompt"]!["inputs"]!["text"] = RegionPrompt.MaskedPrompt(inputs.Prompt, request, Bounds,
-                SKRectI.Create(ContentSize.Width, ContentSize.Height), new SKSizeI(width, height));
+                content, new SKSizeI(width, height));
         var grow = plan.ConditioningGrow(Math.Min((double)ContentSize.Width / Bounds.Width, (double)ContentSize.Height / Bounds.Height));
         const int blur = AiMaskPlan.ModelBlur;
         JsonObject Node(string type, JsonObject values) => new() { ["class_type"] = type, ["inputs"] = values };
@@ -64,12 +74,20 @@ internal sealed class EditableMaskedWorkflow : IDisposable
             graph["composa_edit_source"] = Node("LoadImage", new() { ["image"] = conditioningFile ?? "composa-conditioning-preflight.png" });
             image = new JsonArray("composa_edit_source", 0);
         }
-        graph["composa_edit_crop"] = Node("ImageCrop", new() { ["image"] = image, ["x"] = Bounds.Left, ["y"] = Bounds.Top, ["width"] = Bounds.Width, ["height"] = Bounds.Height });
-        if (!nativePixels)
-            graph["composa_edit_resize"] = Node("ImageScale", new() { ["image"] = new JsonArray("composa_edit_crop", 0),
-                ["width"] = ContentSize.Width, ["height"] = ContentSize.Height, ["upscale_method"] = "lanczos", ["crop"] = "disabled" });
-        graph["composa_edit_size"] = Node("ImagePadForOutpaint", new() { ["image"] = new JsonArray(nativePixels ? "composa_edit_crop" : "composa_edit_resize",0),
-            ["left"] = 0, ["top"] = 0, ["right"] = width-ContentSize.Width, ["bottom"] = height-ContentSize.Height, ["feathering"] = 0 });
+        if (PixelFrame != null)
+        {
+            // The uploaded conditioning image is already cropped and edge-padded.
+            graph["composa_edit_size"] = graph[image[0]!.GetValue<string>()]!.DeepClone();
+        }
+        else
+        {
+            graph["composa_edit_crop"] = Node("ImageCrop", new() { ["image"] = image, ["x"] = Bounds.Left, ["y"] = Bounds.Top, ["width"] = Bounds.Width, ["height"] = Bounds.Height });
+            if (!nativePixels)
+                graph["composa_edit_resize"] = Node("ImageScale", new() { ["image"] = new JsonArray("composa_edit_crop", 0),
+                    ["width"] = ContentSize.Width, ["height"] = ContentSize.Height, ["upscale_method"] = "lanczos", ["crop"] = "disabled" });
+            graph["composa_edit_size"] = Node("ImagePadForOutpaint", new() { ["image"] = new JsonArray(nativePixels ? "composa_edit_crop" : "composa_edit_resize",0),
+                ["left"] = 0, ["top"] = 0, ["right"] = width-ContentSize.Width, ["bottom"] = height-ContentSize.Height, ["feathering"] = 0 });
+        }
         graph["composa_edit_mask_grow"] = Node("GrowMask", new() { ["mask"] = mask, ["expand"] = grow, ["tapered_corners"] = true });
         graph["composa_edit_mask_crop"] = Node("CropMask", new() { ["mask"] = new JsonArray("composa_edit_mask_grow", 0), ["x"] = Bounds.Left, ["y"] = Bounds.Top, ["width"] = Bounds.Width, ["height"] = Bounds.Height });
         graph["composa_edit_mask_image"] = Node("MaskToImage", new() { ["mask"] = new JsonArray("composa_edit_mask_crop", 0) });
@@ -105,7 +123,7 @@ internal sealed class EditableMaskedWorkflow : IDisposable
         // For outpainting, denoise the technical padding too. Frozen padding
         // gives the model an artificial gray border next to the new content.
         graph["composa_edit_padded_mask"] = Node("MaskComposite", new() { ["destination"] = paddingMask,
-            ["source"] = new JsonArray("composa_edit_mask",0), ["x"] = 0, ["y"] = 0, ["operation"] = "add" });
+            ["source"] = new JsonArray("composa_edit_mask",0), ["x"] = content.Left, ["y"] = content.Top, ["operation"] = "add" });
         foreach (var (_, node) in graph)
             if (node?["inputs"] is JsonObject fields)
                 foreach (var key in fields.Select(pair => pair.Key).ToArray())
@@ -148,8 +166,9 @@ internal sealed class EditableMaskedWorkflow : IDisposable
         graph.Remove("stitch"); graph.Remove("crop");
     }
 
-    internal SKBitmap Finish(SKBitmap decoded)
+    internal SKBitmap Finish(SKBitmap decoded, CancellationToken token = default)
     {
+        if (PixelFrame is { } frame) return frame.Restore(decoded, inputs.ContextImage, Bounds, token);
         using (decoded)
         {
             if ((decoded.Width,decoded.Height) != GenerationSize)

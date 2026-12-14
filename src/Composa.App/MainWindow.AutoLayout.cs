@@ -26,7 +26,7 @@ public sealed partial class MainWindow
         if (layoutProposal is { } pending && pending.Session == target && pending.Proposal.Revision == target.Revision
             && target.SelectedRoots().Select(layer => layer.Id).SequenceEqual(pending.Proposal.Selection)) return LayoutInspector.Preview;
         if (target.Document.SelectedLayerIds.Count == 1 && target.ActiveLayer?.AutoLayout != null) return LayoutInspector.Group;
-        if (target.CanOfferAutoLayout && !target.CanWrapSingleInAutoLayout) return LayoutInspector.Offer;
+        if (target.Document.SelectedLayerIds.Count > 1 && target.CanOfferAutoLayout) return LayoutInspector.Offer;
         if (target.ActiveLayer is { } child && !child.Clipped && target.CanSetLayoutSize(child) && target.AutoLayoutParent(child) != null)
             return LayoutInspector.Child;
         return LayoutInspector.None;
@@ -118,8 +118,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            body.Children.Add(Ui.Label(target.Document.SelectedLayerIds.Count == 1 ? target.ActiveLayer!.Name :
-                $"{Locale.T("Selected Layers")} · {target.Document.SelectedLayerIds.Count}", weight: FontWeight.SemiBold));
+            body.Children.Add(Ui.Label($"{Locale.T("Selected Layers")} · {target.Document.SelectedLayerIds.Count}", weight: FontWeight.SemiBold));
             body.Children.Add(CreateAutoLayoutButton());
         }
     }

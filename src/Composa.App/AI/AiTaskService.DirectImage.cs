@@ -38,8 +38,10 @@ public sealed partial class AiTaskService
         if (unavailable != null) throw new InvalidOperationException(unavailable);
         if (request.Settings.Variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
         var target = editor.Session;
+        var artboard = target.ActiveArtboard?.Id;
         if (target.IsInteracting) throw new InvalidOperationException("Finish the current interaction before running AI.");
-        request = PrepareGenericCoordinates(target, PrepareRequest(target, request));
+        request = PrepareRequest(target, request);
+        if (!PixelPerfect.Enabled(request)) request = PrepareGenericCoordinates(target, request);
         var initialState = target.History.CurrentId;
         var initialLayer = target.Document.ActiveLayerId;
         var bounds = target.Document.Bounds;
@@ -114,6 +116,8 @@ public sealed partial class AiTaskService
                 }, linked.Token)]);
                 prompt = "Decompose this image into 3 to 6 separate full-canvas PNG layers. Return the reconstructed background first, then isolated foreground elements on transparent layers in stacking order. Preserve the position, scale and framing of every element. " + request.Prompt;
             }
+            var generationSettings = editInputs?.ResolutionSettings(generator, request.Settings.Values, files?.Mask != null)
+                ?? request.Settings.Values;
             var variants = decompose || svg ? 1 : request.Settings.Variants;
             var stage = utility ? generator.Label : generator.Route switch
             {
@@ -131,19 +135,21 @@ public sealed partial class AiTaskService
                 if (generator.IsGemini && !selectionTask)
                 {
                     if (upscale) files = new([await Task.Run(() => DirectImageEdit.EncodePng(prepared!.SourceImage), linked.Token)]);
-                    var width = editInputs?.Width ?? (decompose ? decompositionFrame.Width : request.Settings.Width);
-                    var height = editInputs?.Height ?? (decompose ? decompositionFrame.Height : request.Settings.Height);
+                    var width = upscale ? prepared!.SourceImage.Width :
+                        editInputs?.Width ?? (decompose ? decompositionFrame.Width : request.Settings.Width);
+                    var height = upscale ? prepared!.SourceImage.Height :
+                        editInputs?.Height ?? (decompose ? decompositionFrame.Height : request.Settings.Height);
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                     timeout.CancelAfter(TimeSpan.FromMinutes(6));
                     using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
-                        width, height, files, generator.HasGeminiProfile ? request.Settings.Values : null, timeout.Token, progress));
+                        width, height, files, generator.HasGeminiProfile ? generationSettings : null, timeout.Token, progress));
                     svgSource = output.Svg;
                     if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
                     while (output.Images.Count != 0)
                     {
                         var generated = output.TakeFirst();
                         if (decompose) generated = NanoBanana.Unpad(generated, decompositionContent, decompositionFrame);
-                        if (editInputs != null) generated = await Task.Run(() => editInputs.Finish(generated));
+                        if (editInputs != null) generated = await Task.Run(() => editInputs.Finish(generated, linked.Token));
                         if (remove && prepared!.SelectionMask is { } geminiRemoval)
                         {
                             using var unmatched = generated;
@@ -174,8 +180,8 @@ public sealed partial class AiTaskService
                 {
                     image = await TrackTransfer(linked, progress => generator.GenerateAsync(prompt, editInputs?.Width ?? request.Settings.Width,
                         editInputs?.Height ?? request.Settings.Height, linked.Token, files: files, onCharge: ReportCharge, edit: edit,
-                        progress: progress, settings: request.Settings.Values));
-                    if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image));
+                        progress: progress, settings: generationSettings));
+                    if (editInputs != null) image = await Task.Run(() => editInputs.Finish(image, linked.Token));
                     if (remove && prepared!.SelectionMask is { } removal)
                     {
                         using var unmatched = image;
@@ -193,7 +199,7 @@ public sealed partial class AiTaskService
             var placement = svg ? bounds : upscale ? prepared!.TargetBounds : edit || selectionTask ? bounds : Fit(remaining[0], bounds);
             Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null, TransferBytes = null };
             StateChanged?.Invoke();
-            await WaitForResultTargetAsync(target, targetAvailable, linked.Token);
+            await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard);
             var depthScale = target.Document.Depth == ColorDepth.Sixteen ? 4 : 1;
             if (!utility && target.Document.RasterPixels() + outputPixels * depthScale + maskPixels * variants > DocumentLimits.DocumentPixelBudget)
                 throw new InvalidOperationException("These variants exceed the document's raster budget.");
@@ -219,7 +225,7 @@ public sealed partial class AiTaskService
                 }
                 try
                 {
-                    await WaitForResultTargetAsync(target, targetAvailable, linked.Token);
+                    await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard);
                     target.PlaceSmartObject(content, "Nano Banana 3 SVG", originalSvg: svgSource);
                 }
                 catch

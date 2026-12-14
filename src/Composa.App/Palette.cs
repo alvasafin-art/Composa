@@ -199,11 +199,19 @@ public static class Palette
         });
         styles.Add(new Style(x => x.Is<TextBox>().PropertyEquals(TextBox.AcceptsReturnProperty, false))
         {
-            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
+            Setters =
+            {
+                new Setter(TemplatedControl.CornerRadiusProperty, Capsule),
+                new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center)
+            }
         });
         styles.Add(new Style(x => x.Is<NumericUpDown>())
         {
-            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
+            Setters =
+            {
+                new Setter(TemplatedControl.CornerRadiusProperty, Capsule),
+                new Setter(NumericUpDown.VerticalContentAlignmentProperty, VerticalAlignment.Center)
+            }
         });
         foreach (var (state, brush) in new[] { (":pointerover", Hover), (":focus-within", FieldEditing) })
             styles.Add(new Style(x => x.Is<NumericUpDown>().Class(state))

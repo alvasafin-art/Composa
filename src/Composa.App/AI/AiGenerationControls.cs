@@ -66,8 +66,8 @@ internal static class AiGenerationControls
         var toggle = new ToggleButton { Name = "AiPixelAlignment", Classes = { "tool" },
             Width = 30, Height = 28, Padding = new Thickness(4), IsChecked = enabled,
             Content = Icons.Create(Icons.PixelAlignment, 18) };
-        AutomationProperties.SetName(toggle, Locale.T("Align pixels"));
-        Locale.Tip(toggle, "Align pixels · use unchanged image details to correct small shifts before inserting the result.");
+        AutomationProperties.SetName(toggle, Locale.T("Pixel Perfect"));
+        Locale.Tip(toggle, "Pixel Perfect · extend edges without stretching the image and restore unchanged areas after generation. Turn off for global edits.");
         toggle.Click += (_, _) => changed(toggle.IsChecked == true);
         return toggle;
     }

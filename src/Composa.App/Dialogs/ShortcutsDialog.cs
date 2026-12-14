@@ -51,6 +51,12 @@ public sealed class Shortcut(string id, string title, string group, KeyGesture? 
 /// <summary>Lets every menu command and tool key be given another key. Changes apply when saved and are kept between launches.</summary>
 public static class ShortcutsDialog
 {
+    internal static bool IsReserved(KeyGesture gesture) =>
+        gesture.KeyModifiers == KeyModifiers.None && gesture.Key is Key.Apps or >= Key.D0 and <= Key.D9 ||
+        gesture.KeyModifiers == KeyModifiers.Shift && gesture.Key == Key.F10 ||
+        gesture.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
+            gesture.Key is Key.Space or Key.OemOpenBrackets or Key.OemCloseBrackets;
+
     /// <summary>Returns the new gesture for every listed shortcut, or null when cancelled.</summary>
     public static async Task<Dictionary<string, KeyGesture?>?> Edit(Window owner, IReadOnlyList<Shortcut> shortcuts)
     {
@@ -68,14 +74,18 @@ public static class ShortcutsDialog
 
         string? Problem()
         {
-            var seen = new Dictionary<string, string>();
+            var seen = new Dictionary<KeyGesture, string>();
+            foreach (var alternate in shortcuts.Where(s => s.Hidden && s.Gesture != null))
+                seen[alternate.Gesture!] = Locale.T(alternate.Title);
             foreach (var shortcut in listed)
             {
                 var gesture = draft[shortcut.Id];
                 if (gesture == null) continue;
-                var key = gesture.ToString();
-                if (seen.TryGetValue(key, out var other)) return $"{Shortcut.Label(gesture)} is assigned to both {other} and {shortcut.Title}.";
-                seen[key] = shortcut.Title;
+                if (IsReserved(gesture))
+                    return string.Format(Locale.T("{0} is reserved for the canvas."), Shortcut.Label(gesture));
+                if (seen.TryGetValue(gesture, out var other))
+                    return string.Format(Locale.T("{0} is assigned to both {1} and {2}."), Shortcut.Label(gesture), other, Locale.T(shortcut.Title));
+                seen[gesture] = Locale.T(shortcut.Title);
             }
             return null;
         }
@@ -85,7 +95,7 @@ public static class ShortcutsDialog
             foreach (var shortcut in listed)
             {
                 var button = buttons[shortcut.Id];
-                button.Content = recording == shortcut ? Locale.T("Press keys…") : Shortcut.Label(draft[shortcut.Id]);
+                button.Content = recording == shortcut ? Locale.T("Press keys…") : Locale.T(Shortcut.Label(draft[shortcut.Id]));
                 button.Classes.Set("accent", recording == shortcut);
             }
             var text = Problem();
@@ -100,9 +110,12 @@ public static class ShortcutsDialog
             var filter = search.Text?.Trim() ?? "";
             foreach (var group in new[] { "Menus", "Tools and Canvas" })
             {
-                var matching = listed.Where(s => s.Group == group && (filter.Length == 0 || s.Title.Contains(filter, StringComparison.OrdinalIgnoreCase))).ToList();
+                var matching = listed.Where(s => s.Group == group && (filter.Length == 0 ||
+                    s.Title.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                    Locale.T(s.Title).Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                    Shortcut.Label(draft[s.Id]).Equals(filter, StringComparison.OrdinalIgnoreCase))).ToList();
                 if (matching.Count == 0) continue;
-                var heading = Ui.Label(group, weight: FontWeight.SemiBold);
+                var heading = Ui.Label(Locale.T(group), weight: FontWeight.SemiBold);
                 heading.Margin = new Thickness(0, 8, 0, 4);
                 rows.Children.Add(heading);
                 foreach (var shortcut in matching)
@@ -111,16 +124,19 @@ public static class ShortcutsDialog
                     button.Click += (_, _) => { recording = recording == shortcut ? null : shortcut; Refresh(); };
                     buttons[shortcut.Id] = button;
                     var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Width = 560 };
-                    var title = Ui.Label(shortcut.Title);
+                    var title = Ui.Label(Locale.T(shortcut.Title));
+                    title.TextTrimming = TextTrimming.CharacterEllipsis;
+                    Locale.Tip(title, shortcut.Title);
                     grid.Children.Add(title);
                     Grid.SetColumn(button, 1);
                     grid.Children.Add(button);
                     rows.Children.Add(grid);
                 }
             }
+            if (rows.Children.Count == 0) rows.Children.Add(Ui.Label(Locale.T("No matching commands"), Palette.Secondary));
             Refresh();
         }
-        search.TextChanged += (_, _) => Build();
+        search.TextChanged += (_, _) => { recording = null; Build(); };
 
         var scroll = new ScrollViewer { Content = rows, Height = 420, Width = 590, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         var restore = Ui.TextButton("Restore Defaults", () => { foreach (var shortcut in listed) draft[shortcut.Id] = shortcut.Default; recording = null; Refresh(); });

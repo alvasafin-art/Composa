@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.VisualTree;
@@ -25,7 +26,7 @@ public sealed partial class MainWindow
     /// <summary>Keys that pick tools or act on the canvas without a menu entry; letters also work with Shift held.</summary>
     private readonly List<Shortcut> toolKeys = [];
     private readonly List<(MenuItem Item, Shortcut Command)> menuItems = [];
-    private MenuItem? undoItem, redoItem, mergeItem, clipItem;
+    private MenuItem? undoItem, redoItem, mergeItem, clipItem, clearItem;
     private readonly List<(MenuItem Item, Func<ViewOptions, bool> Checked)> viewToggles = [];
     /// <summary>The Window menu's checkboxes, by the title of the dock section each shows or hides.</summary>
     private readonly List<(MenuItem Item, string Section)> panelToggles = [];
@@ -42,7 +43,12 @@ public sealed partial class MainWindow
 
     private Menu BuildMenu()
     {
-        var menu = new Menu { Background = Palette.Window };
+        var menu = new Menu
+        {
+            Background = Palette.Window,
+            Height = double.NaN, MinHeight = 30,
+            ItemsPanel = new FuncTemplate<Panel?>(() => new WrapPanel())
+        };
         const KeyModifiers ctrl = KeyModifiers.Control, shift = KeyModifiers.Shift, alt = KeyModifiers.Alt;
 
         MenuItem Top(string header, params object[] items)
@@ -114,9 +120,9 @@ public sealed partial class MainWindow
             recentMenu.IsEnabled = recentMenu.Items.Count > 0;
         };
 
-        undoItem = Item("Undo", () => session!.Undo(), Key.Z, ctrl, () => VisibleMockup?.Draft.CanUndo ?? session!.CanUndo);
-        redoItem = Item("Redo", () => session!.Redo(), Key.Z, ctrl | shift, () => VisibleMockup?.Draft.CanRedo ?? session!.CanRedo);
-        commands.Add(new Shortcut("Redo (Ctrl+Y)", "Redo", "Menus", new KeyGesture(Key.Y, ctrl), () => session!.Redo(), () => HasDocument && session!.CanRedo, hidden: true));
+        undoItem = Item("Undo", () => session!.Undo(), Key.Z, ctrl, () => CanNavigateHistory(false));
+        redoItem = Item("Redo", () => session!.Redo(), Key.Z, ctrl | shift, () => CanNavigateHistory(true));
+        commands.Add(new Shortcut("Redo (Ctrl+Y)", "Redo", "Menus", new KeyGesture(Key.Y, ctrl), () => session!.Redo(), () => HasDocument && CanNavigateHistory(true), hidden: true));
         Top("_Edit", undoItem, redoItem, Line(),
             Item("Cut", () => _ = Cut(), Key.X, ctrl, () => session!.CanCopy, unavailableReason: "Select a layer or channel to copy."),
             Item("Copy", () => _ = Copy(merged: false), Key.C, ctrl, () => session!.CanCopy, unavailableReason: "Select a layer or channel to copy."),
@@ -128,9 +134,9 @@ public sealed partial class MainWindow
             Line(),
             Item("Fill with Foreground Color", () => session!.Fill(session.Foreground, "Fill"), Key.Back, alt, () => session!.CanFill, unavailableReason: "Select an editable layer or mask to fill."),
             Item("Fill with Background Color", () => session!.Fill(session.Background, "Fill"), Key.Back, ctrl, () => session!.CanFill, unavailableReason: "Select an editable layer or mask to fill."),
-            Item("Clear", DeletePressed, Key.Delete),
+            clearItem = Item("Clear", DeletePressed, Key.Delete, enabled: () => DeleteCaption() != null),
             Item("Content-Aware Fill", () => _ = RunContentAwareFill(interactive: false), Key.F5, shift, () => session!.Selection != null && session.CanEditPixels && !session.IsEditingMask),
-            Item("Content-Aware Fill Workspace…", () => _ = ContentAwareFillWorkspace(), enabled: () => session!.Selection != null && session.CanEditPixels && !session.IsEditingMask),
+            Item("Content-Aware Fill Workspace…", () => _ = ContentAwareFillWorkspace(), Key.Back, shift, enabled: () => session!.Selection != null && session.CanEditPixels && !session.IsEditingMask),
             Line(),
             Item("Preferences…", () => _ = ShowAiSettings(3), needsDocument: false, viewOnly: true),
             Item("Keyboard Shortcuts…", () => _ = ShowShortcuts(), needsDocument: false, id: "Keyboard Shortcuts (Edit menu)"));
@@ -263,7 +269,7 @@ public sealed partial class MainWindow
                 Item("Depth Range Mask…", () => StartSceneDepth(SceneDepthKind.RangeMask), enabled: () => CanStartDepth(SceneDepthKind.RangeMask), viewOnly: true),
                 Item("Copy Depth Range Mask", CopyDepthMask, enabled: () => session!.ActiveLayer?.SceneDepth?.Kind == SceneDepthKind.RangeMask),
                 Item("Paste Depth Range Mask", PasteDepthMask, enabled: () => CanPasteDepth(session!.ActiveLayer))),
-            Item("Add Layer Mask", () => session!.AddMask(session.ActiveLayer!), enabled: () => session!.ActiveLayer is { Mask: null }),
+            Item("Add Layer Mask", () => session!.AddMask(session.ActiveLayer!), enabled: () => session!.ActiveLayer is { } target && session.CanAddMask(target)),
             Item("Link Layer Mask", () => session!.SetMaskLinked(session.ActiveLayer!, true), enabled: () => session!.ActiveLayer is { Mask: not null, MaskLinked: false }),
             Item("Unlink Layer Mask", () => session!.SetMaskLinked(session.ActiveLayer!, false), enabled: () => session!.ActiveLayer is { Mask: not null, MaskLinked: true }),
             Item("Invert Layer Mask", () => { session!.EditingMask = true; session.Adjust(new InvertAdjustment()); }, enabled: () => session!.ActiveLayer?.Mask != null),
@@ -457,17 +463,47 @@ public sealed partial class MainWindow
     /// <summary>Puts the keys saved in the settings on their commands.</summary>
     private void ApplyShortcutOverrides()
     {
-        foreach (var shortcut in AllShortcuts)
+        var all = AllShortcuts;
+        var alternates = all.Where(s => s.Hidden && s.Gesture != null).Select(s => s.Gesture!).ToHashSet();
+        foreach (var shortcut in all)
         {
-            if (!settings.Shortcuts.TryGetValue(shortcut.Id, out var stored)) continue;
+            if (shortcut.Hidden || !settings.Shortcuts.TryGetValue(shortcut.Id, out var stored)) continue;
             KeyGesture? gesture = null;
             if (!string.IsNullOrEmpty(stored))
             {
                 try { gesture = KeyGesture.Parse(stored); }
                 catch (Exception) { continue; } // A damaged entry keeps the default.
+                // Old profiles could bind a hidden alternate. Never display a key that
+                // will invoke a different action, or steal a deliberately remapped default.
+                if (alternates.Contains(gesture) || ShortcutsDialog.IsReserved(gesture))
+                    gesture = shortcut.Default is { } fallback && !settings.Shortcuts.Values.Contains(fallback.ToString())
+                        ? fallback : null;
             }
             shortcut.Gesture = gesture;
             if (shortcut.Item != null) shortcut.Item.InputGesture = gesture;
+        }
+        RefreshToolTips();
+    }
+
+    private void RefreshToolTips()
+    {
+        foreach (var (tool, _, tip) in ToolList)
+        {
+            if (!toolButtons.TryGetValue(tool, out var button)) continue;
+            if (button.HasGroup) { button.Refresh(); continue; }
+            var id = tool switch
+            {
+                Tool.Move => "Move tool", Tool.Crop => "Crop tool", Tool.Brush => BrushKey,
+                Tool.Eraser => EraserKey, Tool.Eyedropper => "Eyedropper tool", Tool.Pen => "Pen tool",
+                Tool.Hand => "Hand tool", Tool.Zoom => "Zoom tool", _ => null
+            };
+            var caption = Locale.T(tip);
+            if (toolKeys.FirstOrDefault(k => k.Id == id) is { } shortcut)
+            {
+                var key = shortcut.Gesture == null ? "" : $" ({Shortcut.Label(shortcut.Gesture)})";
+                caption = caption.Replace($" ({Shortcut.Label(shortcut.Default)})", key, StringComparison.Ordinal);
+            }
+            Controls.ToolButton.SetPassiveTip(button, caption);
         }
     }
 
@@ -484,6 +520,7 @@ public sealed partial class MainWindow
             if (shortcut.Item != null) shortcut.Item.InputGesture = gesture;
             if (!Equals(gesture, shortcut.Default)) settings.Shortcuts[shortcut.Id] = gesture?.ToString() ?? "";
         }
+        RefreshToolTips();
         settings.Save();
     }
 
@@ -510,6 +547,24 @@ public sealed partial class MainWindow
         finally { checkingRecentPaths = false; }
     }
 
+    private bool CanNavigateHistory(bool redo)
+    {
+        if (VisibleMockup is { } mock) return redo ? mock.Draft.CanRedo : mock.Draft.CanUndo;
+        if (session?.WarpEdit != null) return canvas.CanUndoWarp(redo);
+        return redo ? session?.CanRedo == true : session?.CanUndo == true;
+    }
+
+    private string? DeleteCaption()
+    {
+        if (session == null) return null;
+        if (session.SelectedEffect != null) return "Delete Effect";
+        if (session.Selection != null && session.CanEditPixels) return "Clear Selection";
+        if (session.IsEditingAlphaChannel || session.IsEditingComponent) return "Clear Channel";
+        if (session.Selection != null || session.ActiveLayer == null) return null;
+        if (session.IsEditingMask || session.IsEditingSmartFilterMask) return "Delete Mask";
+        return session.Document.SelectedLayerIds.Count > 1 ? "Delete Selected Layers" : "Delete Layer";
+    }
+
     private void RefreshMenuState(MenuItem? opened = null)
     {
         bool Includes(MenuItem? item) => item != null && (opened == null || opened.Items.Contains(item));
@@ -524,6 +579,12 @@ public sealed partial class MainWindow
         if (session == null) return;
         if (Includes(undoItem)) undoItem!.Header = session.History.CanUndo ? Locale.T("Undo") + " " + Locale.T(session.History.UndoName ?? "") : Locale.T("Undo");
         if (Includes(redoItem)) redoItem!.Header = session.History.CanRedo ? Locale.T("Redo") + " " + Locale.T(session.History.RedoName ?? "") : Locale.T("Redo");
+        if (session.WarpEdit != null)
+        {
+            if (Includes(undoItem)) undoItem!.Header = Locale.T("Undo Warp Change");
+            if (Includes(redoItem)) redoItem!.Header = Locale.T("Redo Warp Change");
+        }
+        if (Includes(clearItem)) clearItem!.Header = Locale.T(DeleteCaption() ?? "Clear");
         if (Includes(mergeItem)) mergeItem!.Header = Locale.T(session.MergeTitle);
         if (Includes(clipItem)) clipItem!.Header = session.ActiveLayer?.Clipped == true ? Locale.T("Release Clipping Mask") : Locale.T("Create Clipping Mask");
     }
@@ -531,8 +592,18 @@ public sealed partial class MainWindow
     private void Execute(Shortcut command)
     {
         if (Content is Control { IsEnabled: false }) return;
-        if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (IsDragging) return;
+        if (command.Enabled?.Invoke() == false)
+        {
+            if (command.UnavailableReason != null) ShowNote(command.UnavailableReason);
+            return;
+        }
         if (finishFilterWorkspace != null && !command.ViewOnly) return;
+        if (session?.WarpEdit != null && command.Title is "Undo" or "Redo")
+        {
+            canvas.UndoWarpPoint(command.Title == "Redo");
+            return;
+        }
         if (VisibleSceneModel != null && !command.ViewOnly && command.Title != "Close Project")
         {
             ShowNote("Apply or cancel the 3D model draft first.");
@@ -686,8 +757,10 @@ public sealed partial class MainWindow
         }
         if (focused is Control control && control.FindAncestorOfType<MenuItem>() != null) return;
         // A focused slider keeps the keys that step or jump its value; letters still reach the tool shortcuts.
-        if (focused is Controls.SliderField && e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End) return;
-        if (focused is ComboBox && session?.WarpEdit != null && e.Key is Key.Up or Key.Down or Key.Left or Key.Right) return;
+        if (focused is Controls.SliderField or Slider or ComboBox or Controls.LightDirectionPad &&
+            e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End) return;
+        if (focused is Button && e.Key == Key.Space) return;
+        if (focused != null && focused != canvas && e.Key == Key.Tab) return;
         if (navigator.OwnsPanKeys(focused) && e.Key is Key.Up or Key.Down or Key.Left or Key.Right) return;
 
         // Searching does not finish a canvas text edit or a retained transform.
@@ -706,9 +779,16 @@ public sealed partial class MainWindow
         if (session == null) return;
         // Tool letters also work with Shift held (Shift+U has its own meaning, so an exact match wins).
         var tool = toolKeys.FirstOrDefault(c => c.Matches(e))
-            ?? (e.KeyModifiers == KeyModifiers.Shift ? toolKeys.FirstOrDefault(c => c.Gesture is { KeyModifiers: KeyModifiers.None } g && g.Key == e.Key) : null);
+            ?? (e.KeyModifiers == KeyModifiers.Shift && e.Key is >= Key.A and <= Key.Z
+                ? toolKeys.FirstOrDefault(c => c.Run != DeletePressed && c.Gesture is { KeyModifiers: KeyModifiers.None } g && g.Key == e.Key) : null);
         if (tool == null) return;
         e.Handled = true;
+        if (VisibleMockup != null || VisibleDepthEdit != null || VisibleCamera != null ||
+            VisibleHarmonize != null || VisibleSceneModel != null)
+        {
+            Execute(tool); // Show the same draft-specific notice as the menu.
+            return;
+        }
         problem = note = null;
         tool.Run();
         UpdateStatus();
@@ -722,6 +802,7 @@ public sealed partial class MainWindow
     {
         if (session == null || e.Key is not (Key.LeftAlt or Key.RightAlt)) return false;
         e.Handled = true;
+        if (e.RoutedEvent == KeyDownEvent && session.Tool == Tool.Pen && FocusManager?.GetFocusedElement() is not TextBox) canvas.HandleKeyDown(e);
         canvas.InvalidateCanvas();
         return true;
     }
@@ -777,6 +858,7 @@ public sealed partial class MainWindow
     /// </summary>
     private static readonly StringComparer FileNames = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly Dictionary<string, Task<EditorSession?>> opening = new(FileNames);
+    private readonly HashSet<string> fileOperations = new(FileNames);
     private readonly CancellationTokenSource projectOpeningCancellation = new();
     private EditorSession? DocumentAt(string path) => sessions.FirstOrDefault(s => s.FilePath != null && FileNames.Equals(Path.GetFullPath(s.FilePath), path));
 
@@ -802,11 +884,16 @@ public sealed partial class MainWindow
         path = Path.GetFullPath(path);
         if (DocumentAt(path) is { } open) { SetSession(open); return open; }
         if (opening.TryGetValue(path, out var pending)) return await pending;
-        ShowNote("Opening " + Path.GetFileName(path) + "…");
-        var load = LoadDocument(path, photoshopTransfer);
-        opening[path] = load;
+        if (!fileOperations.Add(path))
+        {
+            ShowProblem("This file is being written. Open it after the write finishes.");
+            return null;
+        }
         try
         {
+            ShowNote("Opening " + Path.GetFileName(path) + "…");
+            var load = LoadDocument(path, photoshopTransfer);
+            opening[path] = load;
             var result = await load;
             if (result != null && !projectOpeningCancellation.IsCancellationRequested) ShowNote("Opened " + Path.GetFileName(path));
             return result;
@@ -814,6 +901,7 @@ public sealed partial class MainWindow
         finally
         {
             opening.Remove(path);
+            fileOperations.Remove(path);
             if (!projectOpeningCancellation.IsCancellationRequested && opening.Count == 0 && note == "Opening " + Path.GetFileName(path) + "…") { note = null; UpdateStatus(); }
         }
     }
@@ -825,17 +913,28 @@ public sealed partial class MainWindow
 
         if (PsdImport.IsPsd(path))
         {
-            // Photoshop files open as unsaved documents; what had to be converted is shown before anything is applied.
+            var nativePsd = !photoshopTransfer && Path.GetExtension(path).Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase);
+            using var stable = nativePsd ? File.OpenRead(path) : null;
+            var originalHash = stable == null ? null : await Task.Run(() => HashFile(stable));
+            // Photoshop files with conversions open as unsaved documents after conversion review.
             if (await ImportPhotoshop(path, DocumentLimits.DocumentPixelBudget) is not { } import) return null;
-            AddSession(opened = EditorSession.OpenPhotoshop(import, Path.GetFileNameWithoutExtension(path)));
+            if (projectOpeningCancellation.IsCancellationRequested) { import.Discard(); return null; }
+            opened = EditorSession.OpenPhotoshop(import, Path.GetFileNameWithoutExtension(path));
+            if (import.Conversions.Count == 0 && originalHash != null &&
+                originalHash == await Task.Run(() => ReadFileHash(path)))
+            {
+                opened.MarkSaved(path);
+                fileVersions[opened] = (path, originalHash);
+            }
+            AddSession(opened);
             // The exchange copy is temporary. Save the resulting document to a user-chosen location.
             if (photoshopTransfer) return opened;
-            if (import.Conversions.Count == 0 && Path.GetExtension(path).Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase)) opened.MarkSaved(path);
         }
         else if (Path.GetExtension(path).Equals(ProjectFile.Extension, StringComparison.OrdinalIgnoreCase))
         {
-            if (await LoadPreparedProject(path) is not { } document) return null;
-            opened = new EditorSession(document);
+            if (await LoadPreparedProject(path) is not { } prepared) return null;
+            opened = new EditorSession(prepared.Document);
+            fileVersions[opened] = (path, prepared.Hash);
 #if CANVAS_PERFORMANCE
             var publicationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
@@ -875,23 +974,35 @@ public sealed partial class MainWindow
             AddSession(opened = new EditorSession(document) { SuggestedName = Path.GetFileNameWithoutExtension(path) });
         }
         if (Settings.Persist) _ = RecentPreviews.Remember(path, opened.Document.Clone());
-        if (opened.FilePath != null) RecordFileVersion(opened, path);
+
         settings.AddRecent(Path.GetFullPath(path));
         _ = RefreshRecentPaths();
         return opened;
     }
 
-    private async Task<Document?> LoadPreparedProject(string path)
+    private async Task<(Document Document, string Hash)?> LoadPreparedProject(string path)
     {
         var cancellation = projectOpeningCancellation.Token;
-        Document? loaded = null;
+        (Document Document, string Hash)? loaded = null;
         try
         {
-            loaded = await Task.Run(() =>
+            loaded = await Task.Run(async () =>
             {
-                var document = ProjectFile.Load(path);
+                using var stream = File.OpenRead(path);
+                // Positional reads share the original file handle without moving the
+                // ZIP reader's cursor or resolving the path again during a replacement.
+                var handle = stream.SafeFileHandle;
+                // Only overlap reads when FileShare.Read excludes in-place writes.
+                var revision = OperatingSystem.IsWindows() && stream.Length >= 1024 * 1024
+                    ? Task.Run(() => HashAtOffsets(handle, cancellation), cancellation)
+                    : Task.FromResult(HashFile(stream));
+                stream.Position = 0;
+                Document document;
+                try { document = ProjectFile.Read(stream); }
+                catch { await revision; throw; }
                 try
                 {
+                    var hash = await revision;
 #if CANVAS_PERFORMANCE
                     var preparationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
@@ -899,7 +1010,7 @@ public sealed partial class MainWindow
 #if CANVAS_PERFORMANCE
                     CanvasPerformanceTrace.StageCompleted("CMPS effect preparation", preparationStarted);
 #endif
-                    return document;
+                    return (document, hash);
                 }
                 catch { new EditorSession(document).ReleaseClosedResources([]); throw; }
             }, cancellation);
@@ -909,7 +1020,7 @@ public sealed partial class MainWindow
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            if (loaded != null) new EditorSession(loaded).ReleaseClosedResources([]);
+            if (loaded is { } cancelled) new EditorSession(cancelled.Document).ReleaseClosedResources([]);
             return null;
         }
     }
@@ -1093,11 +1204,7 @@ public sealed partial class MainWindow
         var path = target.FilePath;
         if (target.ActiveArtboard != null && path?.EndsWith(PsdExport.Extension, StringComparison.OrdinalIgnoreCase) == true)
             saveAs = true;
-        if (!saveAs && path != null && ChangedExternally(target, Path.GetFullPath(path)))
-        {
-            if (!await Prompts.Confirm(this, "File changed on disk", "Save your edits under a different name to keep both versions.", "Save a copy…")) return false;
-            saveAs = true;
-        }
+
         if (saveAs || path == null)
         {
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -1118,26 +1225,56 @@ public sealed partial class MainWindow
             if (conversions.Count > 0 && !await PsdConversionDialog.Confirm(this, Path.GetFileName(path), conversions, exporting: true, saveCopy: () => copy = true)) return false;
         }
         if (await SaveTo(target, path, copy) is not { } error) return true;
+        if (!saveAs && error is ExternalFileChange)
+        {
+            if (!await Prompts.Confirm(this, "File changed on disk", "Save your edits under a different name to keep both versions.", "Save a copy…")) return false;
+            return await Save(target, saveAs: true, photoshop);
+        }
         await Prompts.Alert(this, "Couldn't save", error.Message);
         return false;
     }
 
-    /// <summary>
-    /// Saves the document to a project file, as Ctrl+S does once the path is known, and returns what went wrong or
-    /// null. Another save of this document still writing finishes first; this one then saves whatever changed since.
-    /// </summary>
-    private readonly Dictionary<EditorSession, (string Path, long Size, DateTime Modified)> fileVersions = [];
-    private void RecordFileVersion(EditorSession target, string path)
+    private sealed class ExternalFileChange() : IOException("The file on disk changed. Use Save As and choose a different filename.");
+    private readonly Dictionary<EditorSession, (string Path, string Hash)> fileVersions = [];
+
+    private static string HashFile(Stream stream) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+
+    private static string HashAtOffsets(Microsoft.Win32.SafeHandles.SafeFileHandle file, CancellationToken cancellation)
     {
-        var info = new FileInfo(path);
-        if (info.Exists) fileVersions[target] = (path, info.Length, info.LastWriteTimeUtc);
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            long offset = 0;
+            while (true)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var count = RandomAccess.Read(file, buffer, offset);
+                if (count == 0) return Convert.ToHexString(hash.GetHashAndReset());
+                hash.AppendData(buffer, 0, count);
+                offset += count;
+            }
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
-    private bool ChangedExternally(EditorSession target, string path)
+
+    private static string? ReadFileHash(string path)
     {
-        if (!fileVersions.TryGetValue(target, out var previous) || !FileNames.Equals(previous.Path, path)) return false;
-        var info = new FileInfo(path);
-        return !info.Exists || info.Length != previous.Size || info.LastWriteTimeUtc != previous.Modified;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return HashFile(stream);
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
+
+    private bool IsPathBusy(string path, EditorSession? owner = null) =>
+        fileOperations.Contains(path) || (DocumentAt(path) is { } open && open != owner);
+
+    private static bool UsesLinkedSource(Document project, string path) =>
+        SmartObjectSource.HasLinkedSource(project, source => FileNames.Equals(Path.GetFullPath(source), path));
 
     private async Task WaitForSave(EditorSession target)
     {
@@ -1148,29 +1285,38 @@ public sealed partial class MainWindow
         }
     }
 
-    public Task<Exception?> SaveTo(EditorSession target, string path) => SaveTo(target, path, copy: false);
+    /// <summary>Saves the current state after any preceding save and returns an error if writing fails.</summary>
+    public async Task<Exception?> SaveTo(EditorSession target, string path)
+    {
+        var error = await SaveTo(target, path, copy: false);
+        return error is ExternalFileChange ? new IOException(error.Message, error) : error;
+    }
     private async Task<Exception?> SaveTo(EditorSession target, string path, bool copy)
     {
         path = Path.GetFullPath(path);
         await WaitForSave(target);
-        if (DocumentAt(path) is { } owner && owner != target || saving.Any(pair => pair.Key != target && FileNames.Equals(pair.Value.Path, path)))
-            return new IOException("This file is open in another tab. Choose a different filename.");
-        if (ChangedExternally(target, path)) return new IOException("The file on disk changed. Use Save As and choose a different filename.");
+        if (IsPathBusy(path, target))
+            return new IOException("This file is open in another tab or in use. Choose a different filename.");
+
         if (copy && target.FilePath != null && FileNames.Equals(Path.GetFullPath(target.FilePath), path))
             return new IOException("Choose a different filename for the PSD copy.");
-        return await TrackSave(target, path, Write(target, path, copy));
+        fileOperations.Add(path);
+        try { return await TrackSave(target, path, () => Write(target, path, copy)); }
+        finally { fileOperations.Remove(path); }
     }
 
-    private async Task<Exception?> TrackSave(EditorSession target, string path, Task<Exception?> task)
+    private async Task<Exception?> TrackSave(EditorSession target, string path, Func<Task<Exception?>> write)
     {
-        saving[target] = (path, task);
+        var completion = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        saving[target] = (path, completion.Task);
         UpdateStatus();
-        try { return await task; }
-        finally
-        {
-            if (saving.TryGetValue(target, out var current) && current.Task == task) saving.Remove(target);
-            UpdateStatus();
-        }
+        Exception? error;
+        try { error = await write(); }
+        catch (Exception failure) { error = failure; }
+        if (saving.TryGetValue(target, out var current) && current.Task == completion.Task) saving.Remove(target);
+        completion.SetResult(error);
+        UpdateStatus();
+        return error;
     }
 
     /// <summary>The saves still writing, by document. Close and quit wait for them, and the status bar names them.</summary>
@@ -1199,24 +1345,28 @@ public sealed partial class MainWindow
         var snapshot = target.CaptureProject();
         var state = target.History.CurrentId;
         // Also protect Save As targets that another program changes during the encode.
-        var destination = new FileInfo(path);
-        (long, DateTime)? expected = destination.Exists ? (destination.Length, destination.LastWriteTimeUtc) : null;
-        void CheckDestination()
-        {
-            var file = new FileInfo(path);
-            (long, DateTime)? current = file.Exists ? (file.Length, file.LastWriteTimeUtc) : null;
-            if (expected != current) throw new IOException("The destination changed during the save. Choose a different filename.");
-        }
+        var known = fileVersions.TryGetValue(target, out var previous) && FileNames.Equals(previous.Path, path) ? previous.Hash : null;
+        var trackRevision = !copy && !embeddedTabs.ContainsKey(target);
+        string? written = null;
         try { await Task.Run(() =>
         {
-            if (extension.Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase)) PsdExport.Save(snapshot, path, CheckDestination);
-            else ProjectFile.Save(snapshot, path, CheckDestination);
+            if (UsesLinkedSource(snapshot, path)) throw new IOException("This file is a linked source in the project. Choose a different filename.");
+            var expected = known ?? ReadFileHash(path);
+            void CheckDestination()
+            {
+                if (expected == ReadFileHash(path)) return;
+                if (known != null) throw new ExternalFileChange();
+                throw new IOException("The destination changed during the save. Choose a different filename.");
+            }
+            Action<Stream>? capture = trackRevision ? stream => written = HashFile(stream) : null;
+            if (photoshop) PsdExport.Save(snapshot, path, CheckDestination, capture);
+            else ProjectFile.Save(snapshot, path, CheckDestination, capture);
         }); }
         catch (Exception error) { return error; }
-        if (!copy && !embeddedTabs.ContainsKey(target))
+        if (trackRevision)
         {
             target.MarkSaved(path, state);
-            RecordFileVersion(target, path);
+            fileVersions[target] = (path, written!);
         }
         if (Settings.Persist) _ = RecentPreviews.Remember(path,
             snapshot.Artboards.FirstOrDefault(board => board.Id == snapshot.ActiveArtboardId)?.Contents ?? snapshot);
@@ -1246,17 +1396,36 @@ public sealed partial class MainWindow
                     { Patterns = options.Format switch { ExportFormat.Jpeg => ["*.jpg", "*.jpeg"], ExportFormat.Tiff => ["*.tif", "*.tiff"], _ => ["*." + extension] } }]
             });
             if (file?.TryGetLocalPath() is not { } path) return;
-            if (options.Format is ExportFormat.Jpeg or ExportFormat.Webp) jpegQuality = options.Quality;
-            if (await ExportStep($"Exporting {Path.GetFileName(path)}…", token =>
+            path = Path.GetFullPath(path);
+            ValidateRasterExportPath(path, options.Format, extension);
+            if (IsPathBusy(path)) throw new IOException("The export destination is open or in use. Choose a different filename.");
+            if (UsesLinkedSource(target.CaptureProject(), path))
+                throw new IOException("The export destination is a linked source in this project. Choose a different filename.");
+            fileOperations.Add(path);
+            try
             {
-                token.ThrowIfCancellationRequested();
-                using var prepared = options.Prepare(flattened!);
-                ImageFiles.Save(prepared ?? flattened!, path, options.Format, options.Quality,
-                    options.KeepMetadata ? snapshot.Resolution : null, token, options.OutputMode(snapshot.ColorMode));
-            })) ShowNote($"Exported {Path.GetFileName(path)}");
+                if (options.Format is ExportFormat.Jpeg or ExportFormat.Webp) jpegQuality = options.Quality;
+                if (await ExportStep($"Exporting {Path.GetFileName(path)}…", token =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    using var prepared = options.Prepare(flattened!);
+                    ImageFiles.Save(prepared ?? flattened!, path, options.Format, options.Quality,
+                        options.KeepMetadata ? snapshot.Resolution : null, token, options.OutputMode(snapshot.ColorMode));
+                })) ShowNote($"Exported {Path.GetFileName(path)}");
+            }
+            finally { fileOperations.Remove(path); }
         }
         catch (Exception error) { await Prompts.Alert(this, "Couldn't export", error.Message); }
         finally { flattened?.Dispose(); }
+    }
+
+    internal static void ValidateRasterExportPath(string path, ExportFormat format, string extension)
+    {
+        var actual = Path.GetExtension(path).ToLowerInvariant();
+        if (actual != "." + extension &&
+            !(format == ExportFormat.Jpeg && actual is ".jpg" or ".jpeg") &&
+            !(format == ExportFormat.Tiff && actual is ".tif" or ".tiff"))
+            throw new IOException($"Choose a filename with the .{extension} extension for this export.");
     }
 
     private async Task<bool> ExportStep(string message, Action<CancellationToken> work)

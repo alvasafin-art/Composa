@@ -1,10 +1,13 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Composa.App.Controls;
 using Composa.Editing;
 using Composa.Model;
@@ -104,6 +107,131 @@ public class ArtboardsUiTests
             await Settle(window.Canvas);
             Assert.Equal(other.Id, session.ActiveArtboard.Id);
             Assert.True(Screenshots.Save(window, "artboards-three-visible"));
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Layers_show_all_artboards_and_alt_drag_duplicates_an_inactive_artboard_once()
+    {
+        Settings.Persist = false;
+        Locale.Language = "en";
+        var window = new MainWindow { Width = 1440, Height = 900 };
+        var session = Setup(2, spread: false);
+        var original = session.ActiveArtboard!;
+        var source = session.Artboards[1];
+        var photo = source.Contents.Layers[0];
+        photo.ColorLabel = LayerColorLabel.Turquoise;
+        var detail = source.Contents.Layers[1];
+        detail.ShadowOwner = photo.Id;
+        var folder = Layer.Group("Artwork");
+        folder.Children.Add(photo);
+        source.Contents.Layers[0] = folder;
+        session.ClearLayerSelection();
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.Canvas.FitAllArtboards();
+            await Settle(window.Canvas);
+            var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
+            var layout = dock.CaptureLayout();
+            layout["Properties"] = layout["Properties"] with { Height = 180 };
+            layout["History"] = layout["History"] with { Visible = false };
+            dock.RestoreLayout(layout, persist: false);
+            Pump();
+            var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
+            Border Header(Guid id) => panel.GetVisualDescendants().OfType<Border>().Single(row =>
+                row.Name == "ArtboardLayerRow" && row.Tag is Artboard board && board.Id == id);
+            Border? LayerRow(Guid id) => panel.GetVisualDescendants().OfType<Border>()
+                .SingleOrDefault(row => row.Tag is Layer layer && layer.Id == id);
+            Point Center(Control control) => control.TranslatePoint(control.Bounds.Center - control.Bounds.Position, window)!.Value;
+            void Click(Point where)
+            {
+                window.MouseMove(where);
+                window.MouseDown(where, MouseButton.Left);
+                window.MouseUp(where, MouseButton.Left);
+                Pump();
+            }
+
+            Assert.All(session.Artboards, board => Assert.NotNull(Header(board.Id)));
+            Assert.Null(LayerRow(photo.Id));
+            Button Disclosure(Artboard board) => Header(board.Id).GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Name == "ArtboardExpansion");
+            Click(Center(Disclosure(original)));
+            var disclosure = Disclosure(source);
+            var disclosurePoint = Center(disclosure);
+            var target = Assert.IsAssignableFrom<Visual>(window.InputHitTest(disclosurePoint));
+            Assert.True(target == disclosure || disclosure.IsVisualAncestorOf(target), $"Expected artboard toggle at {disclosurePoint}, hit {target}.");
+            Click(disclosurePoint);
+            Assert.Equal(original.Id, session.ActiveArtboard!.Id);
+            Assert.True(Screenshots.Save(window, "pr92-artboard-tree"));
+            var photoRow = Assert.IsType<Border>(LayerRow(photo.Id));
+            Assert.Contains(photoRow.GetVisualDescendants().OfType<Border>(), item => item.Name == "LayerColorMarker");
+            var eye = Assert.IsType<Viewbox>(Assert.Single(photoRow.GetVisualDescendants().OfType<Button>()).Content);
+            Assert.Equal(15, eye.Bounds.Width);
+            Assert.Equal(eye.Bounds.Width, eye.Bounds.Height);
+            Assert.Null(eye.RenderTransform);
+            Click(Center(photoRow));
+            Assert.Equal(source.Id, session.ActiveArtboard!.Id);
+            Assert.Equal(photo.Id, session.ActiveLayer!.Id);
+            Click(Center(Header(original.Id)));
+            Assert.Equal(original.Id, session.ActiveArtboard!.Id);
+            Assert.Null(session.ActiveLayer);
+
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, y)), window)!.Value;
+            var label = At(source.X, source.Y) + new Vector(8, -9);
+            var end = label + (At(80, 300) - At(0, 0));
+            var history = session.History.CurrentId;
+            var count = session.Artboards.Count;
+            window.MouseDown(label, MouseButton.Left, RawInputModifiers.Alt);
+            window.MouseUp(label, MouseButton.Left, RawInputModifiers.Alt);
+            Assert.Equal(count, session.Artboards.Count);
+            Assert.Equal(original.Id, session.ActiveArtboard!.Id);
+
+            window.MouseDown(label, MouseButton.Left, RawInputModifiers.Alt);
+            window.MouseMove(end, RawInputModifiers.Alt | RawInputModifiers.LeftMouseButton);
+            Assert.True(window.Canvas.IsDragging);
+            var started = Stopwatch.GetTimestamp();
+            while (!window.Canvas.ArtboardCopyPreviewReady && Stopwatch.GetElapsedTime(started).TotalSeconds < 10)
+            {
+                Pump();
+                await Task.Delay(2);
+            }
+            Assert.True(window.Canvas.ArtboardCopyPreviewReady);
+            Assert.Equal(history, session.History.CurrentId);
+            Assert.True(Screenshots.Save(window, "pr92-alt-copy-preview"));
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.Alt);
+            window.MouseUp(end, MouseButton.Left, RawInputModifiers.Alt);
+            Pump();
+            Assert.False(window.Canvas.IsDragging);
+            Assert.Equal(count, session.Artboards.Count);
+            Assert.Equal(history, session.History.CurrentId);
+
+            window.MouseDown(label, MouseButton.Left, RawInputModifiers.Alt);
+            window.MouseMove(end, RawInputModifiers.Alt | RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            await Settle(window.Canvas);
+            var copy = session.ActiveArtboard!;
+            Assert.Equal("Layout 1 — copy", copy.Name);
+            Assert.Equal(SKRectI.Create(source.X + 80, source.Y + 300, source.Contents.Width, source.Contents.Height), copy.Bounds);
+            Assert.Equal(count + 1, session.Artboards.Count);
+            Assert.Null(session.ActiveLayer);
+            Assert.NotNull(Header(copy.Id));
+            var cloned = copy.Contents.AllLayers().Single(layer => layer.Name == photo.Name);
+            Assert.NotEqual(photo.Id, cloned.Id);
+            Assert.NotEqual(folder.Id, copy.Contents.Layers[0].Id);
+            Assert.Equal(photo.ColorLabel, cloned.ColorLabel);
+            Assert.NotNull(cloned.Mask);
+            Assert.NotNull(cloned.Effects!.Shadow);
+            Assert.Equal(cloned.Id, copy.Contents.Layers[1].ShadowOwner);
+            Assert.True(Screenshots.Save(window, "pr92-artboard-duplicated"));
+            session.Undo();
+            Assert.Equal(history, session.History.CurrentId);
+            Assert.Equal(count, session.Artboards.Count);
+            Assert.Equal(original.Id, session.ActiveArtboard!.Id);
+            session.Redo();
+            Assert.Equal(copy.Id, session.ActiveArtboard!.Id);
         }
         finally { session.MarkEmbeddedSaved(); window.Close(); }
     }

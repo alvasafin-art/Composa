@@ -652,7 +652,7 @@ public sealed partial class EditorSession
         using var fillShader = style.FillGradient?.Shader(pixels, gradientBounds);
         using var strokeShader = style.StrokeEnabled && style.Stroke != null ? style.StrokeGradient?.Shader(pixels, gradientBounds) : null;
         var strokeWidth = style.Kind == ShapeKind.Line ? (float)style.LineWidth
-            : style.Stroke != null ? (float)Math.Min(style.StrokeWidth, Math.Min(width, height)) : 0;
+            : style.StrokeEnabled && style.Stroke != null ? (float)Math.Min(style.StrokeWidth, Math.Min(width, height)) : 0;
         using var dash = style.StrokeEnabled && strokeWidth > 0 ? style.Dash?.CreateEffect(strokeWidth) : null;
         paint.SetColor((SKColorF)new SKColor(style.Fill), pixels.ColorSpace);
         paint.Shader = fillShader;
@@ -793,9 +793,11 @@ public sealed partial class EditorSession
         var changes = selection.Select(l => (Layer: l, Style: change(l.Shape!).Clamped()))
             .Where(item => item.Style != item.Layer.Shape).ToArray();
         if (changes.Length == 0) return;
+        var planned = changes.Select(item => (item.Layer, Plan: PlanShapeStyle(item.Layer, item.Style))).ToArray();
+        if (planned.Any(item => item.Plan == null)) { ReportShapeSize(); return; }
         void Update()
         {
-            foreach (var item in changes) ChangeShapeStyle(item.Layer, item.Style, preview: true);
+            foreach (var item in planned) ApplyShapeStyle(item.Layer, item.Plan!.Value, preview: true, merge: false);
         }
         if (preview) Update();
         else Apply("Shape Properties", Update);
@@ -806,12 +808,21 @@ public sealed partial class EditorSession
         if (layer.Shape == null || layer.Pixels is not { } pixels || PixelsLocked(layer)) return;
         style = style.Clamped();
         if (layer.Shape == style) return;
-        var before = AffectedArea(layer);
+        if (PlanShapeStyle(layer, style) is not { } plan) { ReportShapeSize(); return; }
+        ApplyShapeStyle(layer, plan, preview, merge);
+    }
+
+    private void ReportShapeSize() =>
+        Problem?.Invoke($"That shape is too large. A shape can cover up to {DocumentLimits.MaxSurfaceMegapixels} megapixels.");
+
+    private (ShapeStyle Style, int Width, int Height, int Pad)? PlanShapeStyle(Layer layer, ShapeStyle style)
+    {
+        var pixels = layer.Pixels!;
         var width = pixels.Width; var height = pixels.Height;
         var pad = 0;
         if (style.Kind == ShapeKind.Line)
         {
-            var oldThickness = layer.Shape.LineWidth;
+            var oldThickness = layer.Shape!.LineWidth;
             var from = new SKPoint((float)(style.StartX * width ?? Math.Min(oldThickness, width) / 2), (float)(style.StartY * height ?? Math.Min(oldThickness, height) / 2));
             var to = new SKPoint((float)(style.EndX * width ?? width - Math.Min(oldThickness, width) / 2), (float)(style.EndY * height ?? height - Math.Min(oldThickness, height) / 2));
             var gap = Math.Min(Math.Min(from.X, to.X), Math.Min(width - Math.Max(from.X, to.X), Math.Min(Math.Min(from.Y, to.Y), height - Math.Max(from.Y, to.Y))));
@@ -828,12 +839,20 @@ public sealed partial class EditorSession
         {
             width += pad * 2; height += pad * 2;
             if (!DocumentLimits.FitsSurface(width, height, document.WorkingDepth == ColorDepth.Sixteen ? 16 : 4))
-            { Problem?.Invoke($"That shape is too large. A shape can cover up to {DocumentLimits.MaxSurfaceMegapixels} megapixels."); return; }
+                return null;
             if (style.Kind == ShapeKind.Line)
                 style = style with { StartX = (style.StartX * pixels.Width + pad) / width, StartY = (style.StartY * pixels.Height + pad) / height,
                     EndX = (style.EndX * pixels.Width + pad) / width, EndY = (style.EndY * pixels.Height + pad) / height };
             if (style.Path is { } path) style = style with { Path = RemapVectorGrid(path, pixels.Width, pixels.Height, -pad, -pad, width, height) };
         }
+        return (style, width, height, pad);
+    }
+
+    private void ApplyShapeStyle(Layer layer, (ShapeStyle Style, int Width, int Height, int Pad) plan, bool preview, bool merge)
+    {
+        var (style, width, height, pad) = plan;
+        var pixels = layer.Pixels!;
+        var before = AffectedArea(layer);
         void Change()
         {
             var maskPlacement = layer.MaskTransform != null ? layer.MaskMatrix : (SKMatrix?)null;

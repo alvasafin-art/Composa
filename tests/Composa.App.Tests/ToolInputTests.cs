@@ -948,6 +948,31 @@ public class ZoomAndCropTests
     }
 
     [AvaloniaFact]
+    public void Moving_the_crop_box_snaps_the_edge_and_shift_locks_either_axis()
+    {
+        var window = new MainWindow { Width = 1100, Height = 750 };
+        window.Show();
+        var session = EditorSession.NewCanvas(400, 300, SKColors.White);
+        session.SelectRect(new SKRect(40, 50, 140, 130));
+        window.AddSession(session);
+        window.SelectTool(Tool.Crop);
+        Dispatcher.UIThread.RunJobs();
+        window.Canvas.ZoomTo(1);
+        Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(x, y)), window)!.Value;
+
+        window.MouseDown(At(83, 86), MouseButton.Left);
+        window.MouseMove(At(46, 96), RawInputModifiers.LeftMouseButton | RawInputModifiers.Shift);
+        Assert.Equal(new SKRect(0, 50, 100, 130), window.Canvas.CropRect);
+        window.MouseUp(At(46, 96), MouseButton.Left, RawInputModifiers.Shift);
+
+        window.MouseDown(At(46, 89), MouseButton.Left);
+        window.MouseMove(At(56, 256), RawInputModifiers.LeftMouseButton | RawInputModifiers.Shift);
+        window.MouseUp(At(56, 256), MouseButton.Left, RawInputModifiers.Shift);
+        Assert.Equal(new SKRect(0, 220, 100, 300), window.Canvas.CropRect);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void The_crop_box_starts_at_the_selection_and_follows_the_ratio()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };

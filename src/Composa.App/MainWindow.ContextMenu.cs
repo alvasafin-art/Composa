@@ -168,8 +168,7 @@ public sealed partial class MainWindow
             yield return Item("Duplicate Layer / Layer via Copy", enabled: () => target?.Pixels != null, targetLayer: false);
             yield return new Separator();
             yield return Item("Select and Mask", targetLayer: false);
-            yield return Item("Add Layer Mask", enabled: () => target is { Mask: null } && !current.PixelsLocked(target) &&
-                (target.Pixels == null || target.Matrix.TryInvert(out _)), action: () => current.AddMask(target!), targetLayer: false);
+            yield return Item("Add Layer Mask", enabled: () => target != null && current.CanAddMask(target), action: () => current.AddMask(target!), targetLayer: false);
             foreach (var id in new[] { "Feather", "Inverse", "Deselect" })
                 yield return Item(id, targetLayer: false);
             yield return new Separator();

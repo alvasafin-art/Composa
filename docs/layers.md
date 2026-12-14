@@ -13,12 +13,16 @@ New layers are named "Layer 1", "Layer 2" and so on, folders "Folder n", shapes 
 
 ## The Layers panel
 
-Above the list, the blend mode dropdown applies to the selected layers and the Opacity slider to the active one. The buttons at the bottom add a layer, group the selected layers, add a mask, add a layer effect, add an adjustment layer, and delete the selected layer, its mask or the selected effect.
+The blend mode and opacity controls apply to the selected layers in one undo step. A selected folder includes its contents, so its selected children are not changed a second time. Mixed blend modes show “Mixed” and mixed opacities show a dash. If any target is fully locked, unlock it or remove it from the selection first.
+
+Each document keeps its own layer search and kind filter. Use Clear layer filters or press Escape in the search field to restore the full list.
+
+The buttons at the bottom add a layer, group the selected layers, add a mask, add a layer effect, add an adjustment layer, and delete the selected layer, its mask or the selected effect.
 
 In the list:
 
 - Click a layer to select it; Ctrl-click adds or removes a layer from the selection; Shift-click selects a range. Several selected layers can be moved, grouped, merged or deleted together.
-- The eye shows or hides a layer. Drag down the column of eyes to show or hide several at once. Alt-click an eye to show only that layer; Alt-click again to bring the others back.
+- The eye shows or hides a layer. Drag down the column of eyes to show or hide several in one undo step. Alt-click an eye to preview just that layer. The panel names the isolated layer. Click Exit solo or Alt-click its eye again to return. Export includes all layers with visibility enabled.
 - Drag a layer to reorder it; a line shows where it will land. Drop it onto the middle of a folder to put it inside. Hold Alt while dropping to move a copy instead. Layer > Move Layer Up (Ctrl+]) and Move Layer Down (Ctrl+[) do the same a step at a time.
 - Alt-click a layer to clip it to the layer below, or release it.
 - Double-click an adjustment layer to edit its settings, a text layer's thumbnail to edit the text, or a name to rename it.
@@ -32,7 +36,7 @@ Layer > Transform Layer (Ctrl+T) turns on the transform controls and selects the
 
 ## Masks
 
-A mask hides parts of a layer without erasing them: white shows, black hides, gray is in between. Layer > Add Layer Mask adds one that reveals everything, or takes the shape of the current selection when there is one. The layer's context menu can also add a mask that hides everything ("Hide All (Black)").
+A mask hides parts of a layer without erasing them: white shows, black hides, gray is in between. Layer > Add Layer Mask adds one that reveals everything, or takes the shape of the current selection when there is one. Alt-click the mask button or choose Other Actions > Add Black Mask in the layer menu to hide everything and keep the current selection.
 
 To paint on the mask, click its thumbnail in the panel or press the \ key, then use the brush, a gradient or a fill; press \ again to go back to the pixels. Layer > Invert Layer Mask swaps what is shown and hidden. Shift-click the thumbnail to disable the mask without deleting it. Layer > Apply Layer Mask bakes it into the layer's transparency, and the context menu's Delete Mask removes it. Ctrl-click the thumbnail to load the mask as a selection.
 

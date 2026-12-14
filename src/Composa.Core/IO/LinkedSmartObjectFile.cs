@@ -97,6 +97,7 @@ public sealed class LinkedSmartObjectFile : IDisposable
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension == ProjectFile.Extension) return [];
+        if (document.Artboards.Count > 0) throw new InvalidDataException("Save these artboard contents as a .cmps project to keep every artboard.");
         if (extension == PsdExport.Extension) return PsdExport.Conversions(document);
         if (!CanSave(path)) throw new InvalidDataException("Save these contents as a .cmps project, PSD, PNG, JPEG, WebP or TIFF.");
         var notes = new List<PsdConversion>();
@@ -114,20 +115,24 @@ public sealed class LinkedSmartObjectFile : IDisposable
 
     /// <summary>Writes a caller's immutable snapshot atomically. A known source is replaced only while its bytes
     /// still match the adopted revision; new destinations require explicit overwrite.</summary>
-    public static SmartObjectLink Save(Document snapshot, string path, SmartObjectLink? expected = null, bool overwrite = false, bool allowConversion = false)
+    public static SmartObjectLink Save(Document snapshot, string path, SmartObjectLink? expected = null, bool overwrite = false,
+        bool allowConversion = false, Action<Action>? commit = null)
     {
         path = Path.GetFullPath(path);
         if (!CanSave(path)) throw new InvalidDataException("This source format cannot be saved. Save an editable .cmps copy and relink it.");
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (snapshot.Artboards.Count > 0 && extension != ProjectFile.Extension)
+            throw new InvalidDataException("Save these artboard contents as a .cmps project to keep every artboard.");
         if (expected != null && !string.Equals(Path.GetFullPath(expected.Path), path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new ArgumentException("The expected source revision belongs to another path.");
         if (expected?.UseMergedAppearance == true) throw new InvalidOperationException("This PSD source was opened as a merged appearance. Save a separate editable copy to keep its original Photoshop layers intact.");
         if (!allowConversion && SaveConversions(snapshot, path).Count > 0) throw new InvalidOperationException("This source save needs conversion review.");
-        if (expected != null) VerifyExpectedFile(expected);
+        if (expected != null)
+            VerifyExpectedFile(expected, requireSingleCanvas: extension == ProjectFile.Extension && snapshot.Artboards.Count == 0);
         else if (File.Exists(path) && !overwrite) throw new IOException("The destination already exists. Choose another path or explicitly allow replacement.");
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
-            var extension = Path.GetExtension(path).ToLowerInvariant();
             if (extension == ProjectFile.Extension) ProjectFile.Save(snapshot, temporary);
             else if (extension == PsdExport.Extension) PsdExport.Save(snapshot, temporary);
             else
@@ -140,17 +145,23 @@ public sealed class LinkedSmartObjectFile : IDisposable
                 written = new(path, stream.Length, File.GetLastWriteTimeUtc(temporary), Convert.ToHexString(SHA256.HashData(stream)));
             if (expected != null) VerifyExpectedFile(expected);
             else if (File.Exists(path) && !overwrite) throw new IOException("The destination appeared while saving. Choose another path.");
-            File.Move(temporary, path, overwrite: expected != null || overwrite);
+            void Replace() => File.Move(temporary, path, overwrite: expected != null || overwrite);
+            if (commit == null) Replace();
+            else commit(Replace);
             return written;
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    private static void VerifyExpectedFile(SmartObjectLink expected)
+    private static void VerifyExpectedFile(SmartObjectLink expected, bool requireSingleCanvas = false)
     {
         if (!File.Exists(expected.Path)) throw new IOException("The source file is missing. Relink it or save these contents to another file.");
         using var stream = File.OpenRead(expected.Path);
         if (stream.Length != expected.ByteLength || !Convert.ToHexString(SHA256.HashData(stream)).Equals(expected.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new IOException("The source changed outside Composa. Its current file and your edits were kept. Relink or save an editable copy before replacing it.");
+        if (!requireSingleCanvas) return;
+        stream.Position = 0;
+        if (ProjectFile.ContainsArtboards(stream))
+            throw new InvalidOperationException("The linked source contains artboards. Save the full project to keep them, or save these contents to a different file.");
     }
 }

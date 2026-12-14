@@ -19,6 +19,13 @@ internal static class PartnerPricing
     public static string Reported(double credits) => $"{credits.ToString("0.##", CultureInfo.InvariantCulture)} cr / ${(credits / CreditsPerDollar).ToString("0.000", CultureInfo.InvariantCulture)}";
     public static PartnerPriceEstimate? EstimateForTask(AiTaskKind task, ComfyServerCapabilities? capabilities, string model, string quality, int images, int variants, string? thinkingLevel = null)
     {
+        if (NanoBanana.IsModel(model) && NanoBanana.IsAutoResolution(quality))
+        {
+            var estimates = Choices(capabilities, model, "resolution")
+                .Select(tier => EstimateForTask(task, capabilities, model, tier, images, variants, thinkingLevel))
+                .OfType<PartnerPriceEstimate>().ToArray();
+            return estimates.Length == 0 ? null : new(estimates.Min(value => value.MinimumUsd), estimates.Max(value => value.MaximumUsd));
+        }
         var estimate = Estimate(capabilities, model, quality, "Custom", images, variants, thinkingLevel);
         if (task != AiTaskKind.ChangeBackground || estimate == null) return estimate;
 
@@ -50,7 +57,8 @@ internal static class PartnerPricing
             }
             if (model == NanoBanana.Model3)
             {
-                var image = Table("image")?[NanoBanana.Resolution(quality, model).ToLowerInvariant()]?.GetValue<double>();
+                var resolution = NanoBanana.Resolution(quality, model, available: Choices(capabilities, model, "resolution"));
+                var image = Table("image")?[resolution.ToLowerInvariant()]?.GetValue<double>();
                 var reasoning = Table("thinking")?[(thinkingLevel ?? "MINIMAL").ToLowerInvariant()]?.GetValue<double>();
                 var price = (image + reasoning) * variants;
                 return price is { } total && double.IsFinite(total) && total >= 0 ? new(total, total) : null;
@@ -89,12 +97,18 @@ internal static class PartnerPricing
             var options = server?.NodeDefinitions.GetValueOrDefault(NanoBanana.Node3)?["input"]?["required"]?[input]?[1]?["options"] as JsonArray;
             if (options == null) return [];
             return input == "resolution"
-                ? options.Select(option => option?["key"]?.GetValue<string>()).OfType<string>()
-                    .Where(NanoBanana.Resolutions(model).Contains).ToArray()
+                ? ResolutionChoices(options)
                 : options.Select(option => option!.GetValue<string>()).ToArray();
         }
         var selected = ModelChoice(server,model);
-        return selected?["inputs"]?["required"]?[input]?[1]?["options"] is JsonArray choices
-            ? choices.Select(value => value!.GetValue<string>()).ToArray() : [];
+        if (selected?["inputs"]?["required"]?[input]?[1]?["options"] is not JsonArray choices) return [];
+        return input == "resolution" && NanoBanana.IsModel(model)
+            ? ResolutionChoices(choices)
+            : choices.Select(value => value!.GetValue<string>()).ToArray();
     }
+
+    private static string[] ResolutionChoices(JsonArray options) => NanoBanana.OrderResolutionTiers(options
+        .Select(option => option is JsonObject choice ? choice["key"] : option)
+        .Select(value => value is JsonValue text && text.TryGetValue<string>(out var tier) ? tier : null)
+        .OfType<string>());
 }

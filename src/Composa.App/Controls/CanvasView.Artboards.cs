@@ -18,7 +18,7 @@ public sealed partial class CanvasView
     private ArtboardPreviewPlan? artboardPending;
     private ArtboardPreviewKey? artboardLayoutKey;
     private List<ArtboardPaint>? artboardAreas;
-    private List<(string Name, SKRect Rect)>? artboardNames;
+    private List<(Guid Id, string Name, SKRect Rect)>? artboardNames;
 
     internal bool ArtboardPreviewReady => artboardRequested == artboardPublished || artboardAreas is { Count: 0 };
     internal int VisibleNeighborArtboards => artboardAreas?.Count ?? 0;
@@ -76,6 +76,7 @@ public sealed partial class CanvasView
 
     private void OnArtboardsChanged(SKPointI offset)
     {
+        ClearArtboardCopy();
         origin += new Vector(offset.X * UnitsPerPixel, offset.Y * UnitsPerPixel);
         moveGroupScope = moveHover = null;
         cropRect = null;
@@ -130,8 +131,11 @@ public sealed partial class CanvasView
         var width = (int)Math.Ceiling(size.Width * scaling);
         var height = (int)Math.Ceiling(size.Height * scaling);
         List<ArtboardPaint> inactive = artboardAreas ?? [];
-        List<(string Name, SKRect Rect)> names = artboardNames ?? [];
+        List<(Guid Id, string Name, SKRect Rect)> names = artboardNames ?? [];
         var text = Palette.Secondary.Color.ToSkia();
+        var accent = Palette.Accent.Color.ToSkia();
+        var selectedBoard = session?.ActiveLayer == null && artboardCopy is not { Visible: true } ? active?.Id : null;
+        var copy = CaptureArtboardCopy(view, active);
         var draft = drag == Drag.Artboard ? view.MapRect(ArtboardDraft(pressDocument, currentDocument)) : (SKRect?)null;
         if (active != null && session != null)
         {
@@ -147,7 +151,7 @@ public sealed partial class CanvasView
                         board.Bounds.Right - active.X, board.Bounds.Bottom - active.Y);
                     var screen = view.MapRect(bounds);
                     if (screen.Top >= 0 && screen.Top <= viewport.Bottom + 20 && screen.Left <= viewport.Right && screen.Left >= -320)
-                        names.Add((board.Name, screen));
+                        names.Add((board.Id, board.Name, screen));
                     if (board.Id == active.Id || !screen.IntersectsWith(viewport)) continue;
                     var pixels = Geometry.Intersect(Geometry.RoundOut(new SKRect(screen.Left * scaling, screen.Top * scaling,
                         screen.Right * scaling, screen.Bottom * scaling)), SKRectI.Create(width, height));
@@ -191,15 +195,25 @@ public sealed partial class CanvasView
             {
                 using var font = new SKFont(SKTypeface.Default, 12);
                 using var paint = new SKPaint { Color = text, IsAntialias = true };
-                foreach (var (name, rect) in names)
+                foreach (var (id, name, rect) in names)
+                {
+                    paint.Color = id == selectedBoard ? accent : text;
                     target.DrawText(name, rect.Left, rect.Top - 5, SKTextAlign.Left, font, paint);
+                    if (id == selectedBoard) DrawArtboardFrame(target, rect, accent);
+                }
+                paint.Color = text;
                 if (draft is { } value)
                 {
                     paint.Color = text.WithAlpha(52);
                     target.DrawRect(value, paint);
                 }
+                if (copy != null) DrawArtboardCopy(target, copy, font, accent);
             },
-            () => image?.Release());
+            () =>
+            {
+                image?.Release();
+                copy?.Image?.Release();
+            });
     }
 
     private async void StartArtboardPreview()

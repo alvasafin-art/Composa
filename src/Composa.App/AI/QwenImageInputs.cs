@@ -15,6 +15,7 @@ internal sealed class QwenImageInputs : IDisposable
     internal SKRectI Bounds { get; }
     internal (int Width, int Height) ContentSize { get; }
     internal (int Width, int Height) PaddedSize { get; }
+    private readonly PixelPerfectFrame? pixelFrame;
     private readonly AiTaskInputs inputs;
     private readonly AiTaskRequest request;
     private readonly AiMaskPlan? plan;
@@ -58,25 +59,36 @@ internal sealed class QwenImageInputs : IDisposable
             else
             {
                 var original = expand ? request.ExpansionMinimumSide == 0 : Convert.ToBoolean(request.Settings.Values.GetValueOrDefault("imageOriginalSize") ?? false);
-                ContentSize = AiContextGeometry.FluxSize(Bounds, inputs.TargetBounds, inputs.CanvasWidth, inputs.CanvasHeight, original,
-                    expand ? request.ExpansionMinimumSide : null).Content;
-                PaddedSize = PadSize(ContentSize, request.EngineId == IdeogramWorkflow.EngineId);
-                Images["sourceImage"] = Own(Pad(source, Bounds, ContentSize, PaddedSize));
+                if (PixelPerfect.Enabled(request))
+                {
+                    var frame = PixelPerfectFrame.Create(Bounds, request);
+                    pixelFrame = frame;
+                    ContentSize = (frame.Content.Width, frame.Content.Height);
+                    PaddedSize = (frame.Size.Width, frame.Size.Height);
+                }
+                else
+                {
+                    ContentSize = AiContextGeometry.FluxSize(Bounds, inputs.TargetBounds, inputs.CanvasWidth, inputs.CanvasHeight, original,
+                        expand ? request.ExpansionMinimumSide : null).Content;
+                    PaddedSize = PadSize(ContentSize, request.EngineId == IdeogramWorkflow.EngineId);
+                }
+                SKBitmap Input(SKBitmap image) => Own(pixelFrame?.Pad(image, Bounds) ?? Pad(image, Bounds, ContentSize, PaddedSize));
+                Images["sourceImage"] = Input(source);
                 // Never use the colored annotation as Snapback's restoration target.
                 if (mask == null && request.EngineId == IdeogramWorkflow.EngineId &&
                     request.RegionDelivery == RegionDelivery.Overlay && request.Regions.Length > 0)
-                    Images["latentSource"] = Own(Pad(inputs.ContextImage, Bounds, ContentSize, PaddedSize));
+                    Images["latentSource"] = Input(inputs.ContextImage);
                 if (mask != null)
                 {
                     // Diffusion needs source latents outside the hole. The conditioning node supplies
                     // a blank sampling latent, even when its image reference contains real pixels.
                     using var clean = expand ? inputs.ExpandedContext() : Pixels.Clone(inputs.ContextImage);
-                    Images["latentSource"] = Own(Pad(clean, Bounds, ContentSize, PaddedSize));
+                    Images["latentSource"] = Input(clean);
                     using var grown = SelectionMask.Expand(mask, plan!.ConditioningGrow(ContentSize.Width / (double)Bounds.Width));
                     var noiseMask = Own(Pixels.NewMask(PaddedSize.Width, PaddedSize.Height));
                     using (var draw = new SKCanvas(noiseMask))
                         draw.DrawImage(Pixels.ImageOf(grown), new SKRect(Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom),
-                            SKRect.Create(ContentSize.Width, ContentSize.Height), new SKSamplingOptions(SKFilterMode.Linear));
+                            ContentBounds, new SKSamplingOptions(SKFilterMode.Linear));
                     Pixels.Invalidate(noiseMask);
                     Images["noiseMask"] = noiseMask;
                 }
@@ -93,13 +105,14 @@ internal sealed class QwenImageInputs : IDisposable
                     prompt += "\n" + request.AdditionalPrompt.Trim();
             }
             if (request.EngineId == IdeogramWorkflow.EngineId && request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates)
-                prompt = IdeogramWorkflow.Regions(prompt, request, Bounds, ContentSize, PaddedSize);
+                prompt = IdeogramWorkflow.Regions(prompt, request, Bounds, ContentSize, PaddedSize, ContentBounds.Location);
             else if (request.Task == AiTaskKind.GenerativeFill)
-                prompt = RegionPrompt.MaskedPrompt(prompt, request, Bounds, SKRectI.Create(ContentSize.Width, ContentSize.Height),
+                prompt = RegionPrompt.MaskedPrompt(prompt, request, Bounds, ContentBounds,
                     new SKSizeI(PaddedSize.Width, PaddedSize.Height), fluxCaption: request.EngineId == Flux3Workflow.EngineId);
             else if (request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates)
                 prompt = RegionPrompt.Coordinates(prompt, request.Regions, Bounds, ContentSize.Width / (double)PaddedSize.Width,
-                    ContentSize.Height / (double)PaddedSize.Height, !generate, request.EngineId == Flux3Workflow.EngineId);
+                    ContentSize.Height / (double)PaddedSize.Height, !generate, request.EngineId == Flux3Workflow.EngineId,
+                    (double)ContentBounds.Left / PaddedSize.Width, (double)ContentBounds.Top / PaddedSize.Height);
             for (var index = 0; index < inputs.ReferenceImages.Count; index++) Images["referenceImage" + (index + 1)] = inputs.ReferenceImages[index];
         }
         catch { Dispose(); throw; }
@@ -109,7 +122,7 @@ internal sealed class QwenImageInputs : IDisposable
     {
         var result = (JsonObject)graph.DeepClone();
         if (request.EngineId == IdeogramWorkflow.EngineId)
-            IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height, magicPrompt: request.Settings.IdeogramMagicPrompt);
+            IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height, magicPrompt: request.Settings.IdeogramMagicPrompt, snapback: pixelFrame == null);
         else if (flux3) Flux3Workflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         else QwenImageWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         if (files.ContainsKey("latentSource"))
@@ -125,8 +138,17 @@ internal sealed class QwenImageInputs : IDisposable
         return result;
     }
 
-    internal SKBitmap Finish(SKBitmap decoded)
+    internal SKRectI ContentBounds => pixelFrame?.Content ?? SKRectI.Create(ContentSize.Width, ContentSize.Height);
+
+    internal SKBitmap Finish(SKBitmap decoded, CancellationToken token = default)
     {
+        if (pixelFrame is { } frame)
+        {
+            var edited = frame.Restore(decoded, inputs.ContextImage, Bounds, token);
+            if (request.EngineId == IdeogramWorkflow.EngineId && request.RegionDelivery == RegionDelivery.Overlay && request.Regions.Length > 0)
+                IdeogramWorkflow.RestoreGuides(edited, inputs.ContextImage, request.Regions);
+            return edited;
+        }
         using (decoded)
         {
             if ((decoded.Width, decoded.Height) != PaddedSize)

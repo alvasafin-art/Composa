@@ -31,6 +31,7 @@ internal sealed partial class AiSetupWizard
         .Any(task => Available(task).Any());
     internal static bool CanInstall => ManagedComfy.Packages.Length > 0 && !Directory.Exists(ManagedComfy.Folder);
     private string readToken = "";
+    private Dictionary<string, string?>? pendingPortableCredentials;
     private string? checkedServer;
     private string? previousAddress;
 
@@ -73,11 +74,15 @@ internal sealed partial class AiSetupWizard
     private long RequiredBytes => MissingBytes(Selection.Concat(tools)) +
         (source == "comfy" && comfy == "install" ? (Package(Device)?.Size ?? 0) * 4 + DownloadBytes(PortablePlan) : 0);
 
+    private bool MayNeedExtraRuntime => tools.Contains(Geometry) && MoGeDepth.RequiresGeometryRuntime(DepthChoice) ||
+        tools.Contains(Light) && lightChoice > 0;
+
     private static long FreeBytes => new DriveInfo(Path.GetPathRoot(AiStorage.Root)!).AvailableFreeSpace;
 
     private async Task InstallServer(IProgress<TransferProgress> observer, CancellationToken cancel)
     {
         var package = Package(Device) ?? throw new PlatformNotSupportedException();
+        if (!ManagedComfy.IsRunning) ManagedComfy.CheckPortAvailable(8188);
         await ManagedComfy.InstallAsync(package, observer, cancel);
         var installation = ManagedComfy.Installation ?? throw new IOException("ComfyUI was not installed.");
         foreach (var (slot, file) in PortablePlan.DistinctBy(item => item.File))
@@ -88,20 +93,9 @@ internal sealed partial class AiSetupWizard
             await ComfyModelInstallation.InstallLocalAsync(installation, slot, model, observer, cancel, readToken);
         }
         cancel.ThrowIfCancellationRequested();
-        using var port = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 8188);
-        try { port.Start(); }
-        catch (System.Net.Sockets.SocketException) { throw new IOException("A ComfyUI server already uses the local port."); }
-        finally { port.Stop(); }
-        observer.Report(new("ComfyUI is starting. Test the connection when it is ready."));
-        ManagedComfy.Start(Device == 3);
-        for (int attempt = 0; attempt < 90 && ManagedComfy.IsRunning; attempt++)
-        {
-            await Task.Delay(1000, cancel);
-            using var client = new ComfyClient(ManagedComfy.Endpoint) { ConnectionTimeout = TimeSpan.FromSeconds(2) };
-            try { await client.MemoryInfoAsync(cancel); return; }
-            catch (Exception e) when (e is HttpRequestException or OperationCanceledException && !cancel.IsCancellationRequested) { }
-        }
-        throw new IOException("ComfyUI did not start. Check the device and installation in Settings.");
+        observer.Report(new("ComfyUI is starting…"));
+        ManagedComfy.SetProcessor(Device == 3);
+        await ManagedComfy.EnsureReadyAsync(cancel);
     }
     private bool editingEntry;
 
@@ -301,11 +295,22 @@ internal sealed partial class AiSetupWizard
             var changes = source == "api" ? ValidateApi() : new Dictionary<string, string?>();
             if (source == "comfy" && (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi) || selectedTools.Values.Any(c => c.Engine.PaidApi)))
                 changes[UserApiKeys.Target("Comfy", ComfyServerAddress.Parse(address).HttpBase)] = cloudKey.Trim();
-            if (Settings.Persist) UserApiKeys.Apply(changes);
-            ApplyChoices();
+            AcceptChoices(changes, source == "comfy" && comfy == "install");
             wizard.Close(true);
         }
         catch (Exception error) { status.Text = Locale.Message(error.Message); }
+    }
+
+    internal void AcceptChoices(Dictionary<string, string?> credentials, bool installPortable)
+    {
+        if (installPortable) pendingPortableCredentials = credentials;
+        else CommitChoices(credentials);
+    }
+
+    private void CommitChoices(Dictionary<string, string?> credentials)
+    {
+        if (Settings.Persist) UserApiKeys.Apply(credentials);
+        ApplyChoices();
     }
 
     private void ApplyChoices()
@@ -327,6 +332,7 @@ internal sealed partial class AiSetupWizard
                 s.ImageModelFamily = ImageModelFamily.Automatic;
             }
             s.ImageGenerationApiUrl = endpoint.Trim();
+            s.ImageGenerationApiModel = "";
             s.ImageApiDisplayName = apiName.Trim();
             var scope = api.CredentialEndpoint.AbsoluteUri;
             s.ImageApiCatalogs[scope] = entries.ToDictionary(e => e.Id, e => e.Name);
@@ -359,7 +365,13 @@ internal sealed partial class AiSetupWizard
                     GeminiImageProfile.IsLayered(task) ? native :
                     task == AiTaskKind.Upscale ? entries.FirstOrDefault(e => e.Role == 2) ?? native :
                     entries.OrderByDescending(e => e.Id == prior).FirstOrDefault(e => e.Role == 0 || task == AiTaskKind.GenerateImage && e.Role == 1);
-                if (entry == null) continue;
+                if (entry == null)
+                {
+                    s.ImageOperationApiModels.Remove(task);
+                    if (s.ImageRouteFor(task) == ImageGenerationRoute.DirectApi)
+                        s.ImageOperationRoutes[task] = task == AiTaskKind.ObjectSelection ? ImageGenerationRoute.BuiltIn : ImageGenerationRoute.ComfyWorkflow;
+                    continue;
+                }
                 s.ImageOperationApiModels[task] = entry.Id;
                 if (task == AiTaskKind.GenerateImage) s.ImageGenerationApiModel = entry.Id;
                 s.ImageOperationRoutes[task] = ImageGenerationRoute.DirectApi;
@@ -412,19 +424,32 @@ internal sealed partial class AiSetupWizard
     internal IEnumerable<BuiltInModels.Group> SelectedGroups => Selection.Concat(tools).Distinct()
         .Select(name => BuiltInModels.Groups.Single(group => group.Name == name));
 
-    internal async Task<bool> InstallAsync()
+    internal async Task<bool> InstallAsync(Func<IProgress<TransferProgress>, CancellationToken, Task>? install = null)
     {
-        bool install = source == "comfy" && comfy == "install";
+        var pending = pendingPortableCredentials;
+        var previousServer = destination.ComfyServerUrl;
+        var committed = false;
         try
         {
-            return await SettingsTransfer.Run("Downloading model…", async (observer, cancel) =>
+            var succeeded = await SettingsTransfer.Run("Downloading model…", async (observer, cancel) =>
             {
-                await Task.Run(() => InstallComponents(observer, cancel, install), cancel);
-                if (install && destination.ComfyServerUrl == address)
-                    await live.TestConnectionAsync(cancel);
+                await Task.Run(() => install?.Invoke(observer, cancel) ?? InstallComponents(observer, cancel, pending != null), cancel);
+                cancel.ThrowIfCancellationRequested();
+                if (pending == null) return;
+                if (destination.ComfyServerUrl != previousServer)
+                    throw new IOException("The ComfyUI server setting changed during installation. Select the installed server in AI Settings.");
+                CommitChoices(pending);
+                destination.Save();
+                committed = true;
             });
+            if (committed) await live.TestConnectionAsync();
+            return succeeded;
         }
-        finally { readToken = ""; }
+        finally
+        {
+            pendingPortableCredentials = null;
+            readToken = "";
+        }
     }
 
     private async Task InstallComponents(IProgress<TransferProgress> observer, CancellationToken cancel, bool install)

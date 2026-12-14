@@ -133,6 +133,14 @@ public class DialogTests
         var entrySurface = widthEntry.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
         Assert.Equal(default, entrySurface.BorderThickness);
         Assert.Equal(Palette.Capsule, width.CornerRadius);
+        Assert.Equal(Avalonia.Layout.VerticalAlignment.Center, widthEntry.VerticalContentAlignment);
+        Assert.Equal(width.TranslatePoint(default, dialog)!.Value.Y, height.TranslatePoint(default, dialog)!.Value.Y, 1);
+        Assert.All(boxes, box => Assert.Equal(new Thickness(12, 0), box.Padding));
+        var printSize = Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>().Where(label => label.Name == "ImagePrintSize"));
+        Assert.Equal(Avalonia.Layout.VerticalAlignment.Center, printSize.VerticalAlignment);
+        Point Center(Control item) => item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), dialog)!.Value;
+        Assert.Equal(Center(resolution).Y, Center(printSize).Y, 1);
+        Assert.True(Center(printSize).X > Center(resolution).X);
         Assert.Same(Palette.FieldEditing, width.Background);
         Assert.Same(Avalonia.Media.Brushes.Transparent, entrySurface.Background);
         resolution.Value = 300;
@@ -143,6 +151,31 @@ public class DialogTests
         dialog.Close(true);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal((960, 540, 300d), task.Result);
+    }
+
+    [AvaloniaFact]
+    public async Task Canvas_size_relative_changes_are_linked_as_proportions_of_the_canvas()
+    {
+        var window = new MainWindow { Width = 900, Height = 660 };
+        window.Show();
+        var task = CanvasDialogs.CanvasSize(window, 1200, 800);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        var boxes = dialog.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
+        var link = dialog.GetVisualDescendants().OfType<ToggleButton>().Single(item => item.Name == "LinkCanvasDimensions");
+        var relative = dialog.GetVisualDescendants().OfType<CheckBox>().Single(item => Equals(item.Content, Locale.T("Relative")));
+        Assert.False(link.IsChecked);
+        relative.IsChecked = true;
+        Assert.Equal(0m, boxes[0].Value);
+        Assert.Equal(0m, boxes[1].Value);
+        link.IsChecked = true;
+        boxes[0].Value = 120;
+        Assert.Equal(80m, boxes[1].Value);
+        boxes[1].Value = -80;
+        Assert.Equal(-120m, boxes[0].Value);
+        dialog.Close(true);
+        Assert.Equal((1080, 720, Anchor.Center), (await task)!.Value);
+        window.Close();
     }
 
     [AvaloniaFact]
@@ -174,11 +207,33 @@ public class DialogTests
 
 public class RasterExportDialogTests
 {
-    [AvaloniaFact]
-    public async Task Export_previews_encoded_pixels_and_reuses_the_approved_dimensions()
+    [AvaloniaTheory]
+    [InlineData("en", EditorTheme.Classic)]
+    [InlineData("ru", EditorTheme.DarkNeutral)]
+    [InlineData("en", EditorTheme.LightNeutral)]
+    public async Task Export_previews_encoded_pixels_and_reuses_the_approved_dimensions(string language, EditorTheme theme)
     {
         var window = new MainWindow { Width = 1100, Height = 750 };
         window.Show();
+        var previousLanguage = Locale.Language;
+        var app = Assert.IsType<App>(Application.Current);
+        var previousTheme = app.CurrentTheme;
+        try
+        {
+            Locale.Language = language;
+            app.ApplyTheme(theme);
+            await VerifyExport(window, language, theme);
+        }
+        finally
+        {
+            Locale.Language = previousLanguage;
+            app.ApplyTheme(previousTheme);
+            window.Close();
+        }
+    }
+
+    private static async Task VerifyExport(MainWindow window, string language, EditorTheme theme)
+    {
         using var picture = new SKBitmap(new SKImageInfo(640, 420, SKColorType.Rgba8888, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(picture))
         {
@@ -210,13 +265,15 @@ public class RasterExportDialogTests
         }
         var bitmap = Assert.IsType<Avalonia.Media.Imaging.Bitmap>(preview.Source);
         Assert.Equal(new PixelSize(440, 263), bitmap.PixelSize);
-        Assert.True(Screenshots.Save(dialog, "21-raster-export"));
+        var stage = Assert.IsType<Border>(Assert.Single(controls, item => item.Name == "ExportPreviewStage"));
+        Assert.Same(Palette.Panel, stage.Background);
+        Assert.Contains(stage.GetVisualDescendants().OfType<TextBlock>(), item => item.Text == Locale.T("Preview"));
+        Assert.True(Screenshots.Save(dialog, "21-raster-export-" + language + "-" + theme));
         dialog.Close(true);
         var result = (await task)!.Value;
         Assert.Equal(ExportFormat.Webp, result.Format);
         Assert.Equal((440, 263, 26), (result.Width, result.Height, result.Quality));
         Assert.Equal(ExportBackground.Transparent, result.Background);
-        window.Close();
     }
 }
 

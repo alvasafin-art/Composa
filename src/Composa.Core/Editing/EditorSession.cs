@@ -454,6 +454,7 @@ public sealed partial class EditorSession
     /// <summary>Releases the closed tab's document, history and caches. Captured snapshots keep their own bitmaps.</summary>
     public void ReleaseClosedResources(IEnumerable<EditorSession> remaining)
     {
+        inactiveRasters = null;
         var closed = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         var inUse = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         DiscardPreparedBrushDab();
@@ -474,6 +475,7 @@ public sealed partial class EditorSession
         // Asynchronous UI work can still hold the session after the tab is gone.
         // Drop its ownership without changing a document or pixels a reader already captured.
         project = null;
+        ActiveArtboard = null;
         document = new Document(document.Width, document.Height)
         {
             Depth = document.Depth,

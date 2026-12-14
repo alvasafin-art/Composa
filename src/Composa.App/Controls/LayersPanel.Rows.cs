@@ -14,18 +14,29 @@ public sealed partial class LayersPanel
 {
     // The collection contains filtered display order, including off-screen items. Only realized
     // entries own controls. Undo restores new Layer objects with the same document IDs.
-    private sealed class Entry(Layer layer)
+    private abstract class ListEntry
     {
-        internal Layer Layer = layer;
-        internal int Depth;
-        internal bool ParentVisible;
         internal long Seen;
         internal bool InList;
         internal RowHost? Host;
     }
 
+    private sealed class Entry(Layer layer, Guid? boardId) : ListEntry
+    {
+        internal Layer Layer = layer;
+        internal readonly Guid? BoardId = boardId;
+        internal int Depth;
+        internal bool ParentVisible;
+    }
+
+    private sealed class ArtboardEntry(Artboard board) : ListEntry
+    {
+        internal Artboard Board = board;
+    }
+
     private sealed class RowHost : Decorator
     {
+        internal (string Name, bool Expanded, bool Active, bool Selected)? ArtboardState;
         internal Border? Main;
         internal Appearance? Shown;
         internal FilterPreview? Preview;
@@ -36,16 +47,17 @@ public sealed partial class LayersPanel
     private sealed record FilterPreview(object Pixels, object Source, object Mask, int PadX, int PadY,
         double X, double Y, byte Outside, SKMatrix MaskMatrix, SKMatrix Frame, RgbProfile Profile, Bitmap Image);
 
-    private readonly record struct Appearance(Composa.Editing.EditorSession Session, Layer? CommandOwner, LayerKind Kind, string Name, string? Tags, LayerLocks Locks, int Depth,
+    private readonly record struct Appearance(Composa.Editing.EditorSession Session, Layer? CommandOwner, LayerKind Kind, string Name, string? Tags, LayerColorLabel ColorLabel, LayerLocks Locks, int Depth,
         bool ParentVisible, bool Visible, bool Collapsed, bool FilteredGroup, bool Clipped, bool Live, bool VectorMask,
-        bool Selected, bool ActivePixels, bool ActiveMask, bool ActiveFilterMask, bool Renaming,
+        bool ActiveBoard, bool Selected, bool ActivePixels, bool ActiveMask, bool ActiveFilterMask, bool Renaming,
         Bitmap? Pixels, Bitmap? Mask, bool MaskEnabled, bool MaskLinked, bool SmartObject, SmartObjectLink? Link,
         LinkedSourceStatus? LinkStatus, LayerEffects? Effects, LayerEffectKind? SelectedEffect, SmartFilter[] Filters,
         Bitmap? FilterMask, bool FilterMaskEnabled);
 
-    private readonly AvaloniaList<Entry> entries = [];
-    private readonly Dictionary<Guid, Entry> entriesById = [];
-    private readonly List<Entry> desired = [];
+    private readonly AvaloniaList<ListEntry> entries = [];
+    private readonly Dictionary<(Guid? Board, Guid Layer), Entry> entriesById = [];
+    private readonly Dictionary<Guid, ArtboardEntry> artboardEntries = [];
+    private readonly List<ListEntry> desired = [];
     private long listVersion;
 
     // A short search or scroll often brings back the same raster rows. Keep a bounded
@@ -97,22 +109,23 @@ public sealed partial class LayersPanel
     {
         DetachedFromVisualTree += (_, _) => ForgetRecentRows();
         rows.ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel { CacheLength = 0.25 });
-        rows.ItemTemplate = new FuncDataTemplate<Entry>((item, _) =>
+        rows.ItemTemplate = new FuncDataTemplate<ListEntry>((item, _) =>
         {
-            if (item is not {} entry) return null;
+            if (item == null) return null;
             var host = new RowHost();
             host.AttachedToVisualTree += (_, _) =>
             {
-                entry.Host = host;
-                RestoreRow(entry, host);
-                RefreshHost(entry, host);
-                if (host.Main != null) rowFor[entry.Layer.Id] = host.Main;
+                item.Host = host;
+                if (item is Entry entry && IsActiveBoard(entry.BoardId)) RestoreRow(entry, host);
+                RefreshEntry(item, host);
+                if (item is Entry active && IsActiveBoard(active.BoardId) && host.Main != null) rowFor[active.Layer.Id] = host.Main;
             };
             host.DetachedFromVisualTree += (_, _) =>
             {
-                if (entry.Host != host) return;
-                entry.Host = null;
-                RememberRow(entry, host);
+                if (item.Host != host) return;
+                item.Host = null;
+                if (item is not Entry entry) return;
+                if (IsActiveBoard(entry.BoardId)) RememberRow(entry, host);
                 if (rowFor.GetValueOrDefault(entry.Layer.Id) == host.Main) rowFor.Remove(entry.Layer.Id);
             };
             return host;
@@ -125,7 +138,20 @@ public sealed partial class LayersPanel
         PrepareFilter();
         desired.Clear();
         listVersion++;
-        if (session != null) Collect(session.Document.Layers, 0, true);
+        if (session?.ActiveArtboard is { } active)
+        {
+            ArtboardExpansion.TryAdd(active.Id, true);
+            foreach (var board in session.Artboards)
+            {
+                if (!artboardEntries.TryGetValue(board.Id, out var header))
+                    artboardEntries.Add(board.Id, header = new(board));
+                header.Board = board;
+                header.Seen = listVersion;
+                desired.Add(header);
+                if (ArtboardIsExpanded(board.Id)) Collect(board.Contents.Layers, board.Id, 0, true);
+            }
+        }
+        else if (session != null) Collect(session.Document.Layers, null, 0, true);
 
         // Remove contiguous hidden/deleted ranges before moving survivors. A plain edit or
         // selection change leaves the items collection and scroll position alone.
@@ -138,7 +164,8 @@ public sealed partial class LayersPanel
                 {
                     var removed = entries[--start];
                     removed.InList = false;
-                    entriesById.Remove(removed.Layer.Id);
+                    if (removed is Entry layer) entriesById.Remove((layer.BoardId, layer.Layer.Id));
+                    else if (removed is ArtboardEntry header) artboardEntries.Remove(header.Board.Id);
                 }
                 if (start < end) entries.RemoveRange(start, end - start);
                 end = start - 1;
@@ -165,19 +192,27 @@ public sealed partial class LayersPanel
             }
         }
         foreach (var entry in desired)
-            if (entry.Host is { } host) RefreshHost(entry, host);
+            if (entry.Host is { } host) RefreshEntry(entry, host);
     }
 
-    private void Collect(List<Layer> layers, int depth, bool parentVisible)
+    private void RefreshEntry(ListEntry entry, RowHost host)
+    {
+        if (entry is ArtboardEntry board) RefreshArtboardHeader(board, host);
+        else if (entry is Entry layer) RefreshHost(layer, host);
+    }
+
+    private void Collect(List<Layer> layers, Guid? boardId, int depth, bool parentVisible)
     {
         for (var i = layers.Count - 1; i >= 0; i--)
         {
             var layer = layers[i];
-            if (filterRows != null && !filterRows.Contains(layer.Id)) continue;
-            if (!entriesById.TryGetValue(layer.Id, out var entry))
+            var key = (boardId, layer.Id);
+            if (filterRows != null && !filterRows.Contains(key)) continue;
+            if (!entriesById.TryGetValue(key, out var entry))
             {
-                entry = recentRows.TryGetValue(layer, out var cached) ? cached.Value.Entry : new(layer);
-                entriesById.Add(layer.Id, entry);
+                entry = recentRows.TryGetValue(layer, out var cached) && cached.Value.Entry.BoardId == boardId
+                    ? cached.Value.Entry : new(layer, boardId);
+                entriesById.Add(key, entry);
             }
             entry.Layer = layer;
             entry.Depth = depth;
@@ -185,7 +220,7 @@ public sealed partial class LayersPanel
             entry.Seen = listVersion;
             desired.Add(entry);
             if (layer.IsGroup && (!layer.Collapsed || IsFiltering))
-                Collect(layer.Children, depth + 1, parentVisible && layer.Visible);
+                Collect(layer.Children, boardId, depth + 1, parentVisible && layer.Visible);
         }
     }
 
@@ -193,21 +228,22 @@ public sealed partial class LayersPanel
     {
         if (session == null) return;
         var layer = entry.Layer;
-        var active = layer.Id == session.Document.ActiveLayerId;
-        var selected = session.Document.SelectedLayerIds.Contains(layer.Id);
+        var activeBoard = IsActiveBoard(entry.BoardId);
+        var active = activeBoard && layer.Id == session.Document.ActiveLayerId;
+        var selected = activeBoard && session.Document.SelectedLayerIds.Contains(layer.Id);
         var maskTarget = active && session.IsEditingMask;
         var filterTarget = active && session.IsEditingSmartFilterMask;
-        var preview = PreviewImage(layer, host);
+        var preview = activeBoard ? PreviewImage(layer, host) : layer.Pixels is { } pixels ? Thumbnail(pixels) : null;
         var tags = layer.Tags.Count == 0 ? null : string.Join(", ", layer.Tags.Order(StringComparer.OrdinalIgnoreCase));
         // The base row resolves commands through its stable entry. Effect/filter children
         // and an open rename editor capture the layer they were created for.
         var owner = layer.Effects is { IsEmpty: false } || layer.SmartFilters.Length > 0 || renaming == layer.Id ? layer : null;
-        var state = new Appearance(session, owner, layer.Kind, layer.Name, tags, layer.Locks, entry.Depth, entry.ParentVisible, layer.Visible,
-            layer.Collapsed, layer.IsGroup && IsFiltering, layer.Clipped, layer.IsLive, layer.VectorMask != null, selected,
+        var state = new Appearance(session, owner, layer.Kind, layer.Name, tags, layer.ColorLabel, layer.Locks, entry.Depth, entry.ParentVisible, layer.Visible,
+            layer.Collapsed, layer.IsGroup && IsFiltering, layer.Clipped, layer.IsLive, layer.VectorMask != null, activeBoard, selected,
             layer.IsAdjustment ? selected && !session.IsEditingMask : active && !maskTarget, maskTarget && !filterTarget,
-            filterTarget, renaming == layer.Id, preview, layer.Mask is {} mask ? Thumbnail(mask) : null, layer.MaskEnabled,
+            filterTarget, activeBoard && renaming == layer.Id, preview, layer.Mask is {} mask ? Thumbnail(mask) : null, layer.MaskEnabled,
             layer.MaskLinked, layer.IsSmartObject, layer.SmartObject?.Link, layer.SmartObject?.Link != null ? LinkedSourceStatus?.Invoke(layer) : null,
-            layer.Effects, session.SelectedEffect is {} effect && effect.LayerId == layer.Id ? effect.Kind : null,
+            layer.Effects, activeBoard && session.SelectedEffect is {} effect && effect.LayerId == layer.Id ? effect.Kind : null,
             layer.SmartFilters, layer.SmartFilterMask is {} filterMask ? Thumbnail(filterMask) : null, layer.SmartFilterMaskEnabled);
         if (host.Main is {} existing && !ReferenceEquals(existing.Tag, layer))
         {
@@ -232,9 +268,11 @@ public sealed partial class LayersPanel
                         effectContent.Opacity = opacity;
             return;
         }
+        if (!activeBoard && rowFor.GetValueOrDefault(layer.Id) == host.Main) rowFor.Remove(layer.Id);
         var main = BuildRow(entry, state, host);
-        host.Main = rowFor[layer.Id] = main;
-        if (layer.Effects is not { IsEmpty: false } && layer.SmartFilters.Length == 0)
+        host.Main = main;
+        if (activeBoard) rowFor[layer.Id] = main;
+        if (!activeBoard || layer.Effects is not { IsEmpty: false } && layer.SmartFilters.Length == 0)
         {
             host.Child = main;
             return;

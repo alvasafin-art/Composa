@@ -35,12 +35,14 @@ public class PromptRegionTests
     }
 
     [Theory]
-    [InlineData(IdeogramWorkflow.EngineId, RegionDelivery.Coordinates)]
-    [InlineData(IdeogramWorkflow.EngineId, RegionDelivery.Overlay)]
-    [InlineData("flux3-image-klein", RegionDelivery.Coordinates)]
-    [InlineData("qwen-image-2.1-turbo", RegionDelivery.Coordinates)]
-    [InlineData("qwen-image-2.1-turbo", RegionDelivery.Overlay)]
-    public void Native_masked_region_workflows_keep_both_selected_islands(string engine, RegionDelivery method)
+    [InlineData(IdeogramWorkflow.EngineId, RegionDelivery.Coordinates, false)]
+    [InlineData(IdeogramWorkflow.EngineId, RegionDelivery.Overlay, false)]
+    [InlineData(IdeogramWorkflow.EngineId, RegionDelivery.Coordinates, true)]
+    [InlineData(IdeogramWorkflow.EngineId, RegionDelivery.Overlay, true)]
+    [InlineData(Flux3Workflow.EngineId, RegionDelivery.Coordinates, true)]
+    [InlineData(QwenImageWorkflow.EngineId, RegionDelivery.Coordinates, true)]
+    [InlineData(QwenImageWorkflow.EngineId, RegionDelivery.Overlay, true)]
+    public void Native_masked_region_workflows_keep_both_selected_islands(string engine, RegionDelivery method, bool pixelPerfect)
     {
         var session = EditorSession.NewCanvas(480, 320, SKColors.White);
         session.SelectRect(new SKRect(124, 109, 154, 139));
@@ -48,6 +50,7 @@ public class PromptRegionTests
         var request = new AiTaskRequest
         {
             EngineId = engine, Task = AiTaskKind.GenerativeFill, Prompt = "Fill the two objects",
+            AlignMaskedEdits = pixelPerfect,
             RegionDelivery = method,
             Regions = [new(1, 124, 109, 154, 139, "First island"), new(2, 231, 157, 261, 187, "Second island"),
                        new(3, 445, 270, 465, 290, "Outside crop")],
@@ -75,14 +78,19 @@ public class PromptRegionTests
         }
         else if (engine == IdeogramWorkflow.EngineId) Assert.Contains("of image 1", prompt);
         else Assert.Contains(flux ? "\"src_bbox\"" : "\"bbox\"", prompt);
-        if (engine == IdeogramWorkflow.EngineId)
+        if (pixelPerfect)
+        {
+            Assert.False(graph.ContainsKey("snapback"));
+            Assert.Equal("clean", graph["encode"]!["inputs"]!["pixels"]![0]!.GetValue<string>());
+        }
+        else if (engine == IdeogramWorkflow.EngineId)
         {
             Assert.Equal("clean", graph["snapback"]!["inputs"]!["reference"]![0]!.GetValue<string>());
             Assert.Equal("mask", graph["snapback"]!["inputs"]!["mask"]![0]!.GetValue<string>());
         }
         var noise = native.Images["noiseMask"];
-        byte At(int x, int y) => noise.GetPixel((x - native.Bounds.Left) * native.ContentSize.Width / native.Bounds.Width,
-            (y - native.Bounds.Top) * native.ContentSize.Height / native.Bounds.Height).Alpha;
+        byte At(int x, int y) => noise.GetPixel(native.ContentBounds.Left + (x - native.Bounds.Left) * native.ContentSize.Width / native.Bounds.Width,
+            native.ContentBounds.Top + (y - native.Bounds.Top) * native.ContentSize.Height / native.Bounds.Height).Alpha;
         Assert.Equal(255, At(138, 121));
         Assert.Equal(255, At(244, 172));
         Assert.Equal(0, At(190, 144));

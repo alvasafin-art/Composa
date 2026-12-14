@@ -72,7 +72,7 @@ public sealed partial class LayersPanel
                     !warpThumbnails.TryGetValue(current, out var live) || !ReferenceEquals(live, entry) || !wanted.Matches(current, displayProfile))
                 { image.Dispose(); continue; }
                 entry.Ready = wanted; entry.Image = image;
-                foreach (var row in entries)
+                foreach (var row in entries.OfType<Entry>())
                     if (ReferenceEquals(row.Layer, current) && row.Host is { } host) RefreshHost(row, host);
                 current = null;
             }

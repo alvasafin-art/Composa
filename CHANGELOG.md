@@ -4,6 +4,15 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.42] - 2026-12-14
+
+- Use Pixel Perfect in Image Edit and Generative Fill to preserve unchanged pixels. At Original Size, built-in FLUX 2, FLUX 3, Qwen 2.1 and Ideogram process the input at 1:1 scale with edge padding.
+- Snap crop edges and constrain crop movement with Shift. Automatically choose Nano Banana output resolution from supported tiers. Improve the Image Size, Canvas Size and export preview layouts.
+- Assign layer colors, lock or unlock a layer in one action, and browse and duplicate artboards in a single layer tree. Show Auto Layout creation for eligible selections in Properties.
+- Keep layer searches per document and make solo mode easier to exit. Improve keyboard focus, shortcut search, mask creation and undo for group opacity, blend and visibility changes.
+- Preserve artboards inside smart objects, detect external edits before saving linked files, and fix regressions in import, document limits, layer operations and AI setup.
+- Compatibility: projects with artboards inside smart objects, deep group nesting or large manifests may use CMPS 26 and require Studio 17.42 or newer.
+
 ## [1.3.0-preview.4.studio.17.41] - 2026-12-13
 
 - Edit common properties of selected text layers and vector shapes together. Undo each group edit in one step.

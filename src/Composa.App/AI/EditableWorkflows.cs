@@ -158,12 +158,13 @@ internal static class EditableWorkflows
     }
 
     internal static JsonObject Bind(SavedWorkflow workflow, EngineTaskBinding binding, AiTaskInputs inputs,
-        AiTaskRequest request, IReadOnlyDictionary<string, string> files, long seed)
+        AiTaskRequest request, IReadOnlyDictionary<string, string> files, long seed, PixelPerfectFrame? editFrame = null)
     {
         var values = inputs.Values(files);
         var frame = inputs.SourceImage.Info.Rect;
         values["prompt"] = RegionPrompt.MaskedPrompt(inputs.Prompt, request, frame, frame,
             new SKSizeI(frame.Width, frame.Height), annotationBounds: inputs.MaskPlan?.Bounds);
+        editFrame?.Bind(values, inputs, request);
         values["seed"] = seed;
         foreach (var key in new[] { "steps", "sampler" })
             if (request.Settings.Values.TryGetValue(key, out var value) && value != null) values[key] = value;
