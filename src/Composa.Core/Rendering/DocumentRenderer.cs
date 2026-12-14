@@ -80,14 +80,17 @@ internal sealed class Tile : IDisposable
     public RenderView View { get; }
     public ColorDepth Depth { get; }
     public SKRect DocumentBounds { get; }
+    internal LayerEffectsRenderer.Frame? EffectFrame { get; }
     private readonly RgbProfile profile;
     private readonly SKRectI? sampled;
 
-    public Tile(SKRectI area, RenderView view, bool mask = false, ColorDepth depth = ColorDepth.Eight, RgbProfile? profile = null, SKRectI? sampled = null)
+    public Tile(SKRectI area, RenderView view, bool mask = false, ColorDepth depth = ColorDepth.Eight, RgbProfile? profile = null,
+        SKRectI? sampled = null, LayerEffectsRenderer.Frame? effectFrame = null)
     {
         Area = area;
         View = view;
         Depth = depth;
+        EffectFrame = effectFrame;
         // Keep a sampling fringe and account for float rounding at band edges.
         this.sampled = sampled;
         DocumentBounds = SamplingBounds(sampled ?? area, view);
@@ -112,7 +115,7 @@ internal sealed class Tile : IDisposable
         view.Origin.X + (area.Right + SamplingFringe) / view.Scale, view.Origin.Y + (area.Bottom + SamplingFringe) / view.Scale);
 
     /// <summary>A sibling buffer over the same area.</summary>
-    public Tile Sibling(bool mask = false) => new(Area, View, mask, Depth, profile, sampled);
+    public Tile Sibling(bool mask = false) => new(Area, View, mask, Depth, profile, sampled, EffectFrame);
 
     /// <summary>Draws a bitmap covering the same area straight onto this tile, pixel for pixel.</summary>
     public void DrawRaw(SKBitmap bitmap, SKPaint? paint = null)
@@ -363,19 +366,25 @@ public static partial class DocumentRenderer
     // Used only with a cached full frame and an effect stack without neighborhood sampling.
     internal static void RenderLocalPatches(Document document, SKBitmap target, List<SKRectI> patches, RenderView view)
     {
+        if (patches.Count == 0)
+        {
+            Pixels.Invalidate(target);
+            return;
+        }
+        var sampled = patches[0];
+        for (var i = 1; i < patches.Count; i++) sampled = Geometry.Union(sampled, patches[i]);
+        using var effectFrame = new LayerEffectsRenderer.Frame(EffectBounds(sampled, view));
         if (patches.Count > 1)
         {
-            var sampled = patches[0];
-            foreach (var patch in patches.Skip(1)) sampled = Geometry.Union(sampled, patch);
             PrepareViewportLevels(document.Layers, view, sampled, null);
             Parallel.ForEach(patches, RenderPatch);
         }
-        else if (patches.Count == 1) RenderPatch(patches[0]);
+        else RenderPatch(patches[0]);
         Pixels.Invalidate(target);
 
         void RenderPatch(SKRectI patch)
         {
-            using var tile = new Tile(patch, view, depth: document.WorkingDepth, profile: document.Profile);
+            using var tile = new Tile(patch, view, depth: document.WorkingDepth, profile: document.Profile, effectFrame: effectFrame);
             RenderNodes(document.Layers, tile, null);
             tile.Canvas.Flush();
             CopyRows(tile.Bitmap, SKPointI.Empty, target, patch);
@@ -412,6 +421,10 @@ public static partial class DocumentRenderer
         var cropBandHeight = exactDamage && cropBandWidth && CanReuseViewportPan(document);
         var firstBand = (changed.Top - area.Top) / bandHeight;
         var lastBand = (changed.Bottom - 1 - area.Top) / bandHeight;
+        var effectArea = exactDamage ? changed : new SKRectI(copyLeft,
+            area.Top + firstBand * bandHeight, copyRight, Math.Min(area.Bottom, area.Top + (lastBand + 1) * bandHeight));
+        effectArea.Inflate(margin, margin);
+        using var effectFrame = new LayerEffectsRenderer.Frame(EffectBounds(effectArea, view));
         // A warm lease already pins the sampled effects/mask levels. Preparing
         // original planes here could wait for an unrelated builder or build unused levels.
         if (bands > 1 && options?.PreparedLevels == null)
@@ -450,7 +463,7 @@ public static partial class DocumentRenderer
             var sampled = changed;
             if (margin > 0) sampled.Inflate(margin, margin);
             using var tile = new Tile(padded, view, depth: depth, profile: document.Profile,
-                sampled: exactDamage ? Geometry.Intersect(sampled, padded) : null);
+                sampled: exactDamage ? Geometry.Intersect(sampled, padded) : null, effectFrame: effectFrame);
             if (exactDamage || clipBandWidth && !cropBandWidth && (copyLeft != left || copyRight != right))
             {
                 // Clip on the existing device grid. Rebasing a scaled band can
@@ -503,6 +516,13 @@ public static partial class DocumentRenderer
         var sampled = Tile.SamplingBounds(area, view);
         Pixels.PrepareLevels(layers, view.Scale, layer => options?.EffectPatch?.LayerId != layer.Id &&
             TryRasterBounds(layer, out var bounds) && !sampled.IntersectsWith(bounds));
+    }
+
+    private static SKRect EffectBounds(SKRectI area, RenderView view)
+    {
+        if (view.OutputOffset is { } offset)
+            view = view with { Origin = new SKPoint(-offset.X / view.Scale, -offset.Y / view.Scale) };
+        return Tile.SamplingBounds(area, view);
     }
 
     /// <summary>The widest halo any visible adjustment layer needs around an area rendered on its own, in document pixels.</summary>
@@ -853,14 +873,19 @@ public static partial class DocumentRenderer
         local = null;
         if (options?.EffectPatch is { } patch && patch.LayerId == layer.Id)
             return new EffectImage(patch.Image, patch.Inset, patch);
-        if (layer.Pixels == null || layer.Effects == null && layer.FillOpacity >= 1) return null;
+        if (layer.Pixels == null || layer.Effects?.Visible() is not { IsEmpty: false } visible) return null;
         var pixels = layer.RenderFilterPixels()!;
         var mask = layer.RenderMask();
-        if (LayerEffectsRenderer.Cached(pixels, mask, layer.Effects, layer.FillOpacity) is { } full)
+        if (tile.EffectFrame is { } frame)
+        {
+            if (LayerEffectsRenderer.CachedVisible(pixels, mask, visible, layer.FillOpacity, existingOnly: true, frame) is { } ready)
+                return new EffectImage(ready.Image, ready.Inset);
+            if (LayerEffectsRenderer.CachedRegion(layer, pixels, mask, visible, frame, tile.View) is { } region)
+                return new EffectImage(region.Image, region.Inset, region);
+        }
+        if (LayerEffectsRenderer.CachedVisible(pixels, mask, visible, layer.FillOpacity, existingOnly: false, tile.EffectFrame) is { } full)
             return new EffectImage(full.Image, full.Inset);
-        var visible = layer.Effects?.Visible();
-        if (visible is { IsEmpty: false })
-            local = LayerEffectsRenderer.RenderVisible(layer, pixels, mask, visible, tile.DocumentBounds);
+        local = LayerEffectsRenderer.RenderVisible(layer, pixels, mask, visible, tile.DocumentBounds);
         return local is { } part ? new EffectImage(part.Image, part.Inset, part) : null;
     }
 
