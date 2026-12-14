@@ -157,7 +157,7 @@ internal static class CardBatch
                     token.ThrowIfCancellationRequested();
                     using (var stream = new FileStream(project, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
-                        ProjectFile.WriteWithStableTimestamps(session.Document, stream, token);
+                        ProjectFile.WriteWithStableTimestamps(session.CaptureProject(), stream, token);
                         stream.Flush(flushToDisk: true);
                     }
                     report(new("writing-png", current, destination));

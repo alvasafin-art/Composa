@@ -301,6 +301,9 @@ ComfyUI accepted the request without returning a prompt id.	ComfyUI принял
 ComfyUI closed the progress connection before completion.	ComfyUI закрыл соединение для передачи прогресса до завершения задачи.
 ComfyUI history polling ended unexpectedly.	Опрос истории ComfyUI неожиданно прервался.
 ComfyUI returned an empty prompt.	ComfyUI вернул пустой промпт.
+The server did not return ComfyUI system information. Check the server address.	Сервер не вернул сведения о системе ComfyUI. Проверьте адрес сервера.
+The server did not return a valid ComfyUI node catalog. Check the server address.	Сервер не вернул корректный каталог узлов ComfyUI. Проверьте адрес сервера.
+The original artboard is no longer available. Save these contents as a separate project.	Исходная монтажная область недоступна. Сохраните содержимое как отдельный проект.
 ComfyUI returned {0} images; expected {1}. No result was applied. Try List mode if this workflow does not support Batch.	ComfyUI вернул изображений: {0}, ожидалось: {1}. Результат не применён. Если пакетный режим недоступен, попробуйте режим списка.
 ComfyUI server	Сервер ComfyUI
 Commands · shortcuts can be assigned in Help > Keyboard Shortcuts	Команды · сочетания клавиш можно назначить в меню «Справка» → «Сочетания клавиш»
@@ -1534,6 +1537,28 @@ The profile conversion exceeds the document raster memory budget.	Преобра
 The project LUTs exceed the supported memory budget.	Таблицы LUT проекта превышают лимит памяти.
 The project LUTs exceed {0} MB.	Таблицы LUT проекта превышают {0} МБ.
 The project already has 64 alpha channels.	В проекте уже 64 альфа-канала.
+The project already has 64 alpha channels. Enter an existing name to replace it.	В проекте уже 64 альфа-канала. Введите имя существующего канала, чтобы заменить его.
+The project already has 64 alpha channels. Replace an existing channel or delete one first.	В проекте уже 64 альфа-канала. Замените или удалите существующий канал.
+Replace alpha channel?	Заменить альфа-канал?
+Replace the saved alpha channel "{0}"?	Заменить сохранённый альфа-канал «{0}»?
+Replace	Заменить
+AI result was cancelled because the active artboard changed.	Результат ИИ отменён, поскольку активная монтажная область изменилась.
+This file is being written. Open it after the write finishes.	Файл записывается. Откройте его после завершения записи.
+This file is open in another tab or in use. Choose a different filename.	Файл открыт в другой вкладке или занят. Выберите другое имя.
+This file is a linked source in the project. Choose a different filename.	Этот файл используется в проекте как связанный источник. Выберите другое имя.
+The file on disk changed. Use Save As and choose a different filename.	Файл на диске изменился. Используйте «Сохранить как» и выберите другое имя.
+The export destination is open or in use. Choose a different filename.	Файл для экспорта открыт или занят. Выберите другое имя.
+The export destination is a linked source in this project. Choose a different filename.	Файл для экспорта используется в проекте как связанный источник. Выберите другое имя.
+Choose a filename with the .{0} extension for this export.	Для этого экспорта выберите имя с расширением .{0}.
+Save these artboard contents as a .cmps project to keep every artboard.	Сохраните содержимое в проекте .cmps, чтобы сохранить все монтажные области.
+The linked source contains artboards. Save the full project to keep them, or save these contents to a different file.	Связанный источник содержит монтажные области. Сохраните весь проект, чтобы сохранить области, или запишите это содержимое в другой файл.
+The project has too many layers or nested groups.	В проекте слишком много слоёв или вложенных групп.
+Groups can be nested at most {0} levels.	Группы можно вкладывать не более чем на {0} уровней.
+The project's manifest is too large. Reduce its number of layers or artboards before saving.	Описание проекта слишком большое. Уменьшите число слоёв или областей перед сохранением.
+The project exceeds the document raster budget across all artboards and smart objects.	Суммарный объём растров всех областей и смарт-объектов превышает лимит проекта.
+The new layer exceeds the project raster memory budget.	Объём растров с новым слоем превышает лимит проекта.
+Composa could not reserve local port {0} for ComfyUI Portable. Free the port or explicitly configure a different server in AI Settings.	Composa не удалось занять локальный порт {0} для ComfyUI Portable. Освободите порт или укажите другой сервер в настройках ИИ.
+ComfyUI Portable is unavailable. Start the managed installation or select a different server in AI Settings.	ComfyUI Portable недоступен. Запустите установленный экземпляр или выберите другой сервер в настройках ИИ.
 The project already has 64 saved selections.	В проекте уже 64 сохранённых выделения.
 The project color profile has an invalid size.	Недопустимый размер цветового профиля проекта.
 The project color profile is missing.	Цветовой профиль проекта отсутствует.

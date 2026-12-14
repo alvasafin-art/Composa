@@ -11,7 +11,7 @@ public static partial class PsdExport
         source.IsPortablePsdSource && layer.Transform.Corners(layer.Pixels.Width, layer.Pixels.Height).All(p =>
             float.IsFinite(p.X) && float.IsFinite(p.Y));
 
-    internal static bool PortablePsdSource(Document document) => document.SceneCamera is not { HasMotion: true }
+    internal static bool PortablePsdSource(Document document) => document.Artboards.Count == 0 && document.SceneCamera is not { HasMotion: true }
         && document.AlphaChannels.Count == 0 && document.AllLayers().All(layer =>
             !layer.IsAdjustment && !layer.HasWarp && layer.FilterSource == null && layer.VectorMask == null
             && layer.LayoutFrame == null && layer.AutoLayout == null && layer.FillOpacity == 1

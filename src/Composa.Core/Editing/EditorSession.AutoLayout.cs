@@ -82,6 +82,8 @@ public sealed partial class EditorSession
         var roots = SelectedRoots();
         var group = proposal.ExistingGroup is { } id ? document.Find(id) : Layer.Group(document.UniqueName(name));
         if (group == null) return false;
+        if (proposal.ExistingGroup == null && (roots.Count == 0 ||
+            !FitsLayerDepth(roots, document.ParentOf(roots[^1].Id), extraGroups: 1))) return false;
         Apply("Auto Layout", () =>
         {
             if (proposal.ExistingGroup == null)

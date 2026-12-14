@@ -38,6 +38,7 @@ public sealed partial class AiTaskService
         if (unavailable != null) throw new InvalidOperationException(unavailable);
         if (request.Settings.Variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
         var target = editor.Session;
+        var artboard = target.ActiveArtboard?.Id;
         if (target.IsInteracting) throw new InvalidOperationException("Finish the current interaction before running AI.");
         request = PrepareGenericCoordinates(target, PrepareRequest(target, request));
         var initialState = target.History.CurrentId;
@@ -193,7 +194,7 @@ public sealed partial class AiTaskService
             var placement = svg ? bounds : upscale ? prepared!.TargetBounds : edit || selectionTask ? bounds : Fit(remaining[0], bounds);
             Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null, TransferBytes = null };
             StateChanged?.Invoke();
-            await WaitForResultTargetAsync(target, targetAvailable, linked.Token);
+            await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard);
             var depthScale = target.Document.Depth == ColorDepth.Sixteen ? 4 : 1;
             if (!utility && target.Document.RasterPixels() + outputPixels * depthScale + maskPixels * variants > DocumentLimits.DocumentPixelBudget)
                 throw new InvalidOperationException("These variants exceed the document's raster budget.");
@@ -219,7 +220,7 @@ public sealed partial class AiTaskService
                 }
                 try
                 {
-                    await WaitForResultTargetAsync(target, targetAvailable, linked.Token);
+                    await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard);
                     target.PlaceSmartObject(content, "Nano Banana 3 SVG", originalSvg: svgSource);
                 }
                 catch

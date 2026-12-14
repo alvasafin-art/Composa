@@ -543,8 +543,9 @@ public class TextColorTests
         ProjectFile.Write(session.Document, stream);
         stream.Position = 0;
         using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read, leaveOpen: true))
-        using (var reader = new StreamReader(zip.GetEntry("manifest.json")!.Open()))
-            Assert.Contains("\"version\": 18", reader.ReadToEnd());
+        using (var entry = zip.GetEntry("manifest.json")!.Open())
+        using (var manifest = System.Text.Json.JsonDocument.Parse(entry))
+            Assert.Equal(18, manifest.RootElement.GetProperty("version").GetInt32());
         stream.Position = 0;
         var loaded = ProjectFile.Read(stream).Find(layer.Id)!.Text!;
         Assert.Equal(layer.Text, loaded);
@@ -712,8 +713,9 @@ public class TextFaceTests
         ProjectFile.Write(session.Document, stream);
         stream.Position = 0;
         using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read, leaveOpen: true))
-        using (var reader = new StreamReader(zip.GetEntry("manifest.json")!.Open()))
-            Assert.Contains("\"version\": 18", reader.ReadToEnd()); // Text-only projects remain readable by pre-depth builds.
+        using (var entry = zip.GetEntry("manifest.json")!.Open())
+        using (var manifest = System.Text.Json.JsonDocument.Parse(entry))
+            Assert.Equal(18, manifest.RootElement.GetProperty("version").GetInt32()); // Text-only projects remain readable by pre-depth builds.
         stream.Position = 0;
         var loaded = ProjectFile.Read(stream).Find(layer.Id)!.Text!;
         Assert.Equal(layer.Text, loaded);

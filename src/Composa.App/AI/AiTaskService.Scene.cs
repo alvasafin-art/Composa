@@ -11,6 +11,7 @@ public sealed partial class AiTaskService
         Func<bool> targetAvailable, long initialState, Guid? initialLayer, CancellationTokenSource operation, Action<ImageApiRate> onCharge)
     {
         var token = operation.Token;
+        var artboard = editor.Session.ActiveArtboard?.Id;
         request = request with { Scene = request.Scene.Normalized(),
             AdditionalPrompt = AdditionalPromptForPack?.Invoke(generator.Id) ?? AdditionalPrompt() };
         if (request.AdditionalPrompt == AiPromptDefaults.PreserveAppearance) request = request with { AdditionalPrompt = "" };
@@ -58,7 +59,7 @@ public sealed partial class AiTaskService
                     results.Add(await Task.Run(() => SceneEditResult.Extract(scene, generated, request, token, useMaterialAwareLighting: useMaterialAwareLighting), token));
                 }
             }
-            await WaitForResultTargetAsync(editor.Session, targetAvailable, token);
+            await WaitForResultTargetAsync(editor.Session, targetAvailable, token, artboard);
             var layerOnly = ResultNeedsSeparateLayer(editor.Session, initialState, initialLayer);
             editor.Session.InsertSceneEdit(request.Task, scene.SourceLayerId, results, scene.IsCutout, scene.WholeImage,
                 scene.PreviousResultIds, scene.SourceFrame, layerOnly: layerOnly);
@@ -94,6 +95,7 @@ public sealed partial class AiTaskService
 
     private async Task RunSceneAsync(IEditorCommandService editor, AiTaskRequest request, Func<bool>? targetAvailable, CancellationToken token)
     {
+        var artboard = editor.Session.ActiveArtboard?.Id;
         var engine=EngineFor(request.Task,request.EngineId);
         if(engine==null && request.Task==AiTaskKind.MatchToScene) engine=EngineFor(AiTaskKind.Harmonize,request.EngineId);
         if(engine==null) throw new InvalidOperationException("Choose a scene-editing workflow in AI Settings.");
@@ -267,7 +269,7 @@ public sealed partial class AiTaskService
                 }
                 results.Add(result);
             }
-            await WaitForResultTargetAsync(editor.Session, targetAvailable, linked.Token);
+            await WaitForResultTargetAsync(editor.Session, targetAvailable, linked.Token, artboard);
             var layerOnly = ResultNeedsSeparateLayer(editor.Session, state, source);
             editor.Session.InsertSceneEdit(request.Task, scene.SourceLayerId, results, scene.IsCutout, scene.WholeImage,
                 scene.PreviousResultIds, scene.SourceFrame, layerOnly: layerOnly);

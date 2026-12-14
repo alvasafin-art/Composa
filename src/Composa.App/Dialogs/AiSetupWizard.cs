@@ -348,7 +348,7 @@ internal sealed partial class AiSetupWizard
                 content.Children.Add(found);
             }
 #endif
-            footer.Add(ActionButton("Skip", T("Продолжить без ИИ", "Continue without AI"), () => Start("skip")));
+            footer.Add(ActionButton("Skip", T("Без внешних сервисов", "Continue without external services"), () => Start("skip")));
             return;
         }
         if (step == "comfy") content.Children.Add(Note(T("Обычный ComfyUI подключается по адресу. Для Comfy Cloud нужен ключ.",

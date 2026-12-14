@@ -13,13 +13,15 @@ public sealed partial class EditorSession
     public bool SplitChannels()
     {
         if (IsInteracting || !CanSplitChannels || ActiveLayer is not { Pixels: { } source } layer) return false;
+        var parent = document.ParentOf(layer.Id);
+        if (!FitsLayerDepth([layer], parent, extraGroups: 1)) return false;
         var group = Layer.Group(layer.Name);
         group.Visible = layer.Visible;
         var names = new[] { "Alpha", "Blue", "Green", "Red" };
-        var siblings = document.ParentOf(layer.Id)?.Children ?? document.Layers;
+        var siblings = parent?.Children ?? document.Layers;
         int index = siblings.IndexOf(layer);
         if (index < 0) return false;
-        if (document.RasterPixels() + (long)source.ByteCount / 4 * names.Length > DocumentLimits.DocumentPixelBudget)
+        if (ProjectRasterUsage().Units + (long)source.ByteCount / 4 * names.Length > DocumentLimits.DocumentPixelBudget)
             throw new InvalidOperationException("The channel layers exceed the document raster memory budget.");
         try
         {

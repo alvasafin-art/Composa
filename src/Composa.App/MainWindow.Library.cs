@@ -92,7 +92,7 @@ public sealed partial class MainWindow
             if (!sessions.Contains(target)) return;
 
             LibraryEntry? saved = null;
-            var error = await TrackSave(target, name, Task.Run<Exception?>(() =>
+            var error = await TrackSave(target, name, () => Task.Run<Exception?>(() =>
             {
                 try { saved = elementLibrary.Save(name, snapshot, thumbnail, embedded, replace); return null; }
                 catch (Exception failure) { return failure; }

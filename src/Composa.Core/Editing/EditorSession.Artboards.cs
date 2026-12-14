@@ -25,6 +25,43 @@ public sealed partial class EditorSession
         return snapshot;
     }
 
+    // Only the active document is mutable. Reuse the other boards' inventory until
+    // a board edit, a switch or a history restore changes which assets they own.
+    private RasterInventory? inactiveRasters;
+
+    private sealed class RasterInventory
+    {
+        public readonly HashSet<SKBitmap> Bitmaps = new(ReferenceEqualityComparer.Instance);
+        public readonly HashSet<SmartObjectSource> Sources = new(ReferenceEqualityComparer.Instance);
+        public long Units;
+
+        public void Measure(RasterInventory? other = null)
+        {
+            Units = other?.Units ?? 0;
+            foreach (var bitmap in Bitmaps)
+                if (other == null || !other.Bitmaps.Contains(bitmap)) Units += ((long)bitmap.ByteCount + 3) / 4;
+            foreach (var source in Sources)
+                if (other == null || !other.Sources.Contains(source)) Units += (source.OriginalSvg.Length + 3L) / 4;
+        }
+    }
+
+    private (bool Includes, long Units) ProjectRasterUsage(SKBitmap? shared = null, string? replacingChannel = null)
+    {
+        if (inactiveRasters == null && Artboards.Count > 1)
+        {
+            var others = new RasterInventory();
+            foreach (var board in Artboards)
+                if (board.Id != ActiveArtboard?.Id)
+                    board.Contents.CollectBitmaps(others.Bitmaps, others.Sources, includeSelection: false);
+            others.Measure();
+            inactiveRasters = others;
+        }
+        var active = new RasterInventory();
+        document.CollectBitmaps(active.Bitmaps, active.Sources, includeSelection: false, replacingChannel: replacingChannel);
+        active.Measure(inactiveRasters);
+        return (shared != null && (active.Bitmaps.Contains(shared) || inactiveRasters?.Bitmaps.Contains(shared) == true), active.Units);
+    }
+
     private Document OpenProjectDocument(Document state)
     {
         if (state.Artboards.Count == 0)
@@ -167,19 +204,57 @@ public sealed partial class EditorSession
         var destinationContents = project.ArtboardItems[index].Contents;
         if (!destinationContents.Profile.Equals(document.Profile) || destinationContents.Depth != document.Depth || destinationContents.ColorMode != document.ColorMode)
             throw new InvalidOperationException("Set both artboards to the same color profile, mode and precision before moving layers.");
+        var next = project.ArtboardItems[index];
+        var target = next.Contents.Clone();
+        var styleIds = new Dictionary<Guid, Guid>();
+        foreach (var layer in Document.Flatten(roots))
+            foreach (var kind in Enum.GetValues<LayerStyleKind>())
+            {
+                if (layer.StyleBinding(kind) is not { } binding || styleIds.ContainsKey(binding.Id) ||
+                    !document.Styles.TryGetValue(binding.Id, out var style)) continue;
+                if (target.Styles.TryGetValue(style.Id, out var existing) && existing == style)
+                {
+                    styleIds.Add(style.Id, style.Id);
+                    continue;
+                }
+                if (target.Styles.Count >= DocumentLimits.MaxLayerStyles)
+                    throw new InvalidOperationException("The destination artboard has too many layer styles.");
+                var name = style.Name;
+                for (var suffix = 2; target.Styles.Values.Any(other => other.Kind == kind &&
+                    string.Equals(other.Name, name, StringComparison.OrdinalIgnoreCase)); suffix++)
+                {
+                    var ending = $" ({suffix})";
+                    name = style.Name[..Math.Min(style.Name.Length, LayerStyleDefinition.MaxNameLength - ending.Length)] + ending;
+                }
+                var id = existing == null ? style.Id : Guid.NewGuid();
+                target.Styles.Add(id, style with { Id = id, Name = name });
+                styleIds.Add(style.Id, id);
+            }
+        var clipping = roots.ToDictionary(layer => layer, layer =>
+        {
+            var siblings = document.SiblingsOf(layer.Id)!;
+            var at = siblings.IndexOf(layer);
+            var baseIndex = at - 1;
+            while (baseIndex >= 0 && siblings[baseIndex].Clipped) baseIndex--;
+            return layer.Clipped && baseIndex >= 0 && roots.Contains(siblings[baseIndex]);
+        });
+        var released = roots.Where(layer => !layer.Clipped).SelectMany(layer =>
+        {
+            var siblings = document.SiblingsOf(layer.Id)!;
+            return siblings.Skip(siblings.IndexOf(layer) + 1).TakeWhile(child => child.Clipped);
+        }).Where(layer => !roots.Contains(layer)).ToArray();
+
         Apply("Move Layers to Artboard", () =>
         {
-            var next = project.ArtboardItems[index];
-            var target = next.Contents.Clone();
-            foreach (var definition in document.Styles) target.Styles.TryAdd(definition.Key, definition.Value);
+            foreach (var layer in Document.Flatten(roots))
+                foreach (var kind in Enum.GetValues<LayerStyleKind>())
+                    if (layer.StyleBinding(kind) is { } binding && styleIds.TryGetValue(binding.Id, out var id))
+                        layer.SetStyleBinding(kind, binding with { Id = id });
+            foreach (var layer in released) layer.Clipped = false;
             var parents = roots.Select(layer => document.ParentOf(layer.Id)).OfType<Layer>().Distinct().ToArray();
             foreach (var layer in roots)
             {
-                var siblings = document.SiblingsOf(layer.Id)!;
-                var previousIndex = siblings.IndexOf(layer);
-                var baseIndex = previousIndex - 1;
-                while (baseIndex >= 0 && siblings[baseIndex].Clipped) baseIndex--;
-                if (layer.Clipped && (baseIndex < 0 || !roots.Contains(siblings[baseIndex]))) layer.Clipped = false;
+                layer.Clipped = clipping[layer];
                 if (document.ParentOf(layer.Id)?.AutoLayout != null) layer.AutoLayoutItem = null;
                 target.Layers.Add(layer);
             }
@@ -230,6 +305,7 @@ public sealed partial class EditorSession
 
     private void NotifyArtboardChange(Artboard? before)
     {
+        inactiveRasters = null;
         ArtboardRevision++;
         ArtboardsChanged?.Invoke(new((ActiveArtboard?.X ?? 0) - (before?.X ?? 0),
             (ActiveArtboard?.Y ?? 0) - (before?.Y ?? 0)));

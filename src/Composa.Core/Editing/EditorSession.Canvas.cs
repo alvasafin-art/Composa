@@ -32,6 +32,8 @@ public sealed partial class EditorSession
             for (var i = 0; i < document.Guides.Count; i++) document.Guides[i] = document.Guides[i].Offset(-rect.Left, -rect.Top);
             document.Width = rect.Width;
             document.Height = rect.Height;
+            if (ActiveArtboard?.BackgroundLayerId is { } backgroundId && document.Find(backgroundId) is { } background)
+                background.Transform = LayerTransform.Identity(1, 1) with { Width = rect.Width, Height = rect.Height };
         });
         composite = null;
         InvalidateAll();
@@ -106,7 +108,7 @@ public sealed partial class EditorSession
                 if (layer.Pixels is { } pixels)
                 {
                     var t = layer.Transform;
-                    if (layer.IsSmartObject || layer.FilterSource != null)
+                    if (layer.IsSmartObject || layer.FilterSource != null || layer.VectorMask != null || layer.HasWarp || layer.SceneDepth != null)
                     {
                         // Keep original content pixels intact even when the outer canvas is resized.
                         var scaled = t with { X = t.X * sx, Y = t.Y * sy, Width = t.Width * sx, Height = t.Height * sy,
@@ -143,7 +145,7 @@ public sealed partial class EditorSession
                             if (path?.Nodes.Any(node => node.CornerRadius > 0) == true)
                                 path = path with { Nodes = path.Nodes.Select(node => node with { CornerRadius = node.CornerRadius * shapeScale }).ToArray() };
                             layer.Shape = shape with { CornerRadius = shape.CornerRadius * shapeScale, Corners = shape.Corners?.Scaled(shapeScale),
-                                LineWidth = shape.LineWidth * shapeScale, Path = path };
+                                LineWidth = shape.LineWidth * shapeScale, StrokeWidth = shape.StrokeWidth * shapeScale, Path = path };
                             layer.Pixels = RenderWorkingShape(layer.Shape, w, h);
                         }
                         else
@@ -162,6 +164,8 @@ public sealed partial class EditorSession
                         var plain = layer.Clone();
                         plain.Visible = true; plain.Opacity = 1; plain.Blend = BlendMode.Normal; plain.Clipped = false; plain.Mask = null;
                         plain.BlendIf = new();
+                        plain.Effects = null;
+                        plain.FillOpacity = 1;
                         using var drawn = DocumentRenderer.RenderLayers(document, [plain], bounds);
                         int w = Math.Max(1, (int)Math.Round(bounds.Width * sx)), h = Math.Max(1, (int)Math.Round(bounds.Height * sy));
                         if (!explicitMask && layer.Mask != null)

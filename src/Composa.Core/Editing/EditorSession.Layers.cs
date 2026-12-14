@@ -123,10 +123,14 @@ public sealed partial class EditorSession
         }
     }
 
-    public Layer AddBlankLayer()
+    public Layer AddBlankLayer() => AddBlankLayer(DocumentLimits.DocumentPixelBudget);
+
+    internal Layer AddBlankLayer(long rasterBudget)
     {
         var units = (long)document.Width * document.Height * (document.WorkingDepth == ColorDepth.Sixteen ? 4 : 1);
-        if (document.RasterPixels() + units > DocumentLimits.DocumentPixelBudget) throw new InvalidOperationException("The new layer exceeds the document raster memory budget.");
+        var (_, used) = ProjectRasterUsage();
+        if (used + units > rasterBudget)
+            throw new InvalidOperationException("The new layer exceeds the project raster memory budget.");
         var layer = Layer.Raster(document.UniqueName("Layer"), Pixels.NewLayerColor(document.Width, document.Height, document.WorkingDepth, document.Profile));
         Apply("New Layer", () => InsertAndReflow(layer));
         LayersChanged?.Invoke();
@@ -151,9 +155,8 @@ public sealed partial class EditorSession
     {
         var converted = pixels.ColorType is not (SKColorType.Rgba8888 or SKColorType.RgbaF32) || !Pixels.ProfileOf(pixels).Equals(document.Profile);
         if (converted) pixels = Pixels.ConvertWorking(pixels, Pixels.DepthOf(pixels), document.Profile);
-        var existing = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
-        document.CollectBitmaps(existing, new(), includeSelection: false);
-        if (!existing.Contains(pixels) && document.RasterPixels() + ((long)pixels.ByteCount + 3) / 4 > DocumentLimits.DocumentPixelBudget)
+        var (existing, used) = ProjectRasterUsage(pixels);
+        if (!existing && used + ((long)pixels.ByteCount + 3) / 4 > DocumentLimits.DocumentPixelBudget)
         {
             if (converted) pixels.Dispose();
             throw new InvalidOperationException("The imported layer exceeds the document raster memory budget.");
@@ -337,10 +340,19 @@ public sealed partial class EditorSession
         LayersChanged?.Invoke();
     }
 
+    private bool FitsLayerDepth(IReadOnlyList<Layer> roots, Layer? parent, int extraGroups = 0)
+    {
+        var nesting = extraGroups;
+        for (; parent != null; parent = document.ParentOf(parent.Id)) nesting++;
+        if (nesting + roots.Max(Document.SubtreeHeight) <= IO.ProjectFile.MaxLayerDepth) return true;
+        Problem?.Invoke($"Groups can be nested at most {IO.ProjectFile.MaxLayerDepth} levels.");
+        return false;
+    }
+
     public void GroupSelectedLayers()
     {
         var roots = SelectedRoots();
-        if (roots.Count == 0) return;
+        if (roots.Count == 0 || !FitsLayerDepth(roots, document.ParentOf(roots[^1].Id), extraGroups: 1)) return;
         Apply("Group Layers", () =>
         {
             var top = roots[^1];
@@ -400,6 +412,7 @@ public sealed partial class EditorSession
         if (layers.Count == 0) return;
         var oldParents = layers.ToDictionary(layer => layer, layer => document.ParentOf(layer.Id));
         var newParent = target == null ? null : drop == LayerDrop.Into && target.IsGroup ? target : document.ParentOf(target.Id);
+        if (newParent != null && !FitsLayerDepth(layers, newParent)) return;
         if (newParent?.AutoLayout != null || oldParents.Values.Any(parent => parent?.AutoLayout != null))
         {
             var selected = layers.ToHashSet();
