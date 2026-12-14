@@ -835,7 +835,11 @@ public sealed partial class CanvasView : Decorator
         { fullFrame = true; dirtyForFrame = whole; }
         var plan = new FramePlan(new(scale, viewOrigin, width, height), mapping, source, target, view, CurrentFrameView,
             dirtyForFrame, Pixels.WorkingInfo(Math.Max(width + 64, viewCache?.Width ?? 0),
-                Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile), FrameRegions(dirtyForFrame, whole, fullFrame));
+                Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile), FrameRegions(dirtyForFrame, whole, fullFrame))
+        {
+            TransientZoom = publishedFrame is { } previous && previous.Grid.Scale != scale && scale is >= .5f and < 1 &&
+                session.ActiveArtboard == null && !session.IsInteracting && !viewStale && viewDirty.IsEmpty,
+        };
         if (TryResumeArtboardFrame(plan)) return (viewCache, source, target);
         if (asynchronousOnly && TryRenderArtboardFocusFrame(plan)) return (viewCache, source, target);
         if (session.IsStroking && strokePreviewFrame != null && strokePreviewVersion == frameVersion

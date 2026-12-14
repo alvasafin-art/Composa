@@ -11,6 +11,8 @@ public readonly record struct RenderView(float Scale, SKPoint Origin)
     // A reduced viewport already knows the document origin on its snapped output grid.
     // Keep it as an output offset so rebasing a cached viewport never rounds it through document coordinates.
     public SKPoint? OutputOffset { get; init; }
+    /// <summary>A full navigation frame on a newly requested reduced sampling grid.</summary>
+    public bool TransientZoom { get; init; }
 }
 
 /// <summary>Bounded storage for transient compositing bands and effect planes.</summary>
@@ -104,10 +106,15 @@ internal sealed class Tile : IDisposable
         CanvasPerformanceTrace.SurfaceAllocated(mask ? "render mask tile" : "render color tile", Bitmap);
 #endif
         Canvas = new SKCanvas(Bitmap);
-        Canvas.Translate(-area.Left, -area.Top);
-        if (view.OutputOffset is { } offset) Canvas.Translate(offset.X, offset.Y);
-        Canvas.Scale(view.Scale);
-        if (view.OutputOffset == null) Canvas.Translate(-view.Origin.X, -view.Origin.Y);
+        PlaceDocument(Canvas, area, view);
+    }
+
+    internal static void PlaceDocument(SKCanvas canvas, SKRectI area, RenderView view)
+    {
+        canvas.Translate(-area.Left, -area.Top);
+        if (view.OutputOffset is { } offset) canvas.Translate(offset.X, offset.Y);
+        canvas.Scale(view.Scale);
+        if (view.OutputOffset == null) canvas.Translate(-view.Origin.X, -view.Origin.Y);
     }
 
     internal static SKRect SamplingBounds(SKRectI area, RenderView view) => new(
@@ -427,6 +434,16 @@ public static partial class DocumentRenderer
             options is not ({ BypassCompositionCache: true } or { Overrides: not null } or { PreparedLevels: not null }
                 or { PreparedEffects: not null } or { EffectPatch: not null } or { WarpPreview: not null }))
             layers = VisibleRasterSuffix(layers, area, view);
+        if (view.TransientZoom && view.Scale is >= .5f and < 1 && margin == 0 && area == changed &&
+            backdrop == null && captureGpuBackdrop == null &&
+            TryRenderZoomRaster(document, layers, target, area, view, options, bands, bandHeight))
+        {
+#if CANVAS_PERFORMANCE
+            CanvasPerformanceTrace.StageCompleted("reduced zoom raster bands", cpuStart);
+#endif
+            return;
+        }
+        if (view.TransientZoom) view = view with { TransientZoom = false };
         IReadOnlyList<Layer>? expanded = null;
         if (backdrop == null && captureGpuBackdrop == null && options?.BypassCompositionCache != true && options?.Overrides == null &&
             options?.PreparedLevels == null && options?.PreparedEffects == null)

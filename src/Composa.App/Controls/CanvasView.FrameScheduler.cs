@@ -18,6 +18,8 @@ public sealed partial class CanvasView
         SKMatrix View, FrameView ViewStamp, SKRectI Damage, SKImageInfo Info, SKRectI[] Regions, SKPointI? Scroll = null,
         StrokePreviewFrame? StrokeTiles = null, long StrokeGeneration = 0)
     {
+        internal bool TransientZoom { get; init; }
+        internal RenderView RenderMapping => TransientZoom ? Mapping with { TransientZoom = true } : Mapping;
         internal SKRectI[] TileRegions { get; init; } = [];
         internal StrokePreviewFrame? CommittedStroke { get; init; }
         internal bool VerifyCommittedStroke { get; init; }
@@ -388,7 +390,7 @@ public sealed partial class CanvasView
             foreach (var rectangle in regions)
             {
                 work.Cancellation.Token.ThrowIfCancellationRequested();
-                bands &= full ? work.Capture.Snapshot.RenderViewportFrame(target, rectangle, work.Plan.Mapping,
+                bands &= full ? work.Capture.Snapshot.RenderViewportFrame(target, rectangle, work.Plan.RenderMapping,
                     interactiveWarp: work.Plan.ViewStamp.WarpMoving, cancellation: work.Cancellation.Token) :
                     work.Capture.Snapshot.RenderViewportRegion(target, rectangle, work.Plan.Mapping, whole, work.Cancellation.Token);
             }
@@ -481,7 +483,7 @@ public sealed partial class CanvasView
             if (viewCache != null) foreach (var rectangle in copy) CopyFrameRows(viewCache, target, rectangle, SKPointI.Empty);
             FrameCopiedPixels += copy.Sum(r => (long)r.Width * r.Height);
             var whole = new SKRectI(0, 0, plan.Grid.Width, plan.Grid.Height);
-            foreach (var region in plan.Regions) snapshot.Render(target, region, plan.Mapping, whole);
+            foreach (var region in plan.Regions) snapshot.Render(target, region, plan.RenderMapping, whole);
             Pixels.Invalidate(target);
             FrameRenderedPixels += plan.Regions.Sum(r => (long)r.Width * r.Height);
             PublishCanvasFrame(buffer, plan, frameVersion, frameInputAt, fullBands: false);
