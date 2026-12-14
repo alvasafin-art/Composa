@@ -19,6 +19,32 @@ public class CameraRawTests
 
     private static readonly SKColor Gray = new(128, 128, 128);
 
+    [Theory]
+    [InlineData(1.37, 32, -47, 12)]
+    [InlineData(-2.4, -16, 23, -55)]
+    public void Byte_channel_curves_match_scalar_grading_for_all_levels_and_transparency(
+        double exposure, double contrast, double temperature, double tint)
+    {
+        var settings = new CameraRawSettings
+        {
+            Exposure = exposure, Contrast = contrast, Temperature = temperature, Tint = tint
+        };
+        using var image = Solid(256, 8, SKColors.Transparent);
+        using var row = Solid(256, 1, SKColors.Transparent);
+        for (int y = 0; y < image.Height; y++)
+        for (int x = 0; x < image.Width; x++)
+            image.SetPixel(x, y, new SKColor((byte)x, (byte)(255 - x), (byte)((x * 71) % 256),
+                y == 0 ? (byte)255 : (byte)((x + y) % 256)));
+
+        using var result = CameraRawPixels.Apply(image, settings);
+        for (int y = 0; y < image.Height; y++)
+        {
+            image.GetPixelSpan().Slice(y * image.RowBytes, row.RowBytes).CopyTo(row.GetPixelSpan());
+            using var expected = CameraRawPixels.Apply(row, settings);
+            Assert.True(expected.GetPixelSpan().SequenceEqual(result.GetPixelSpan().Slice(y * result.RowBytes, row.RowBytes)));
+        }
+    }
+
     private static double Saturation(SKColor c)
     {
         ColorMath.RgbToHsv(c.Red / 255.0, c.Green / 255.0, c.Blue / 255.0, out _, out var s, out _);

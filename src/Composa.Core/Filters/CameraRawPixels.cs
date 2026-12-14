@@ -157,6 +157,17 @@ public static unsafe class CameraRawPixels
 
         void RunLocal(FloatPixelOp? first, FloatPixelOp? second, FloatPixelOp? third, FloatPixelOp? fourth, FloatPixelOp? noise)
         {
+            // The RGB channels are independent only for white balance, exposure and contrast.
+            // Compile the actual profile transform at all byte values once per pass. Keep
+            // fractional straight colors (translucent pixels) on the original double path.
+            if (!floating && (long)width * height >= 1024 && first == null && second != null &&
+                third == null && fourth == null && noise == null &&
+                s.Highlights == 0 && s.Shadows == 0 && s.Whites == 0 && s.Blacks == 0 &&
+                s.Vibrance == 0 && s.Saturation == 0)
+            {
+                ApplyChannelCurves(pixels, width, height, stride, second, cancellation);
+                return;
+            }
             ForRows(height, [MethodImpl(MethodImplOptions.AggressiveOptimization)] (int y) =>
             {
                 var row = pixels + (long)y * stride;
@@ -174,6 +185,45 @@ public static unsafe class CameraRawPixels
                 }
             }, cancellation);
         }
+    }
+
+    private static void ApplyChannelCurves(byte* pixels, int width, int height, int stride,
+        FloatPixelOp transform, CancellationToken cancellation)
+    {
+        var red = new byte[256];
+        var green = new byte[256];
+        var blue = new byte[256];
+        byte* sample = stackalloc byte[4];
+        sample[3] = 255;
+        for (int i = 0; i < 256; i++)
+        {
+            double r = i / 255d, g = r, b = r;
+            transform(ref r, ref g, ref b, 0, 0);
+            Write(sample, r, g, b, false);
+            red[i] = sample[0];
+            green[i] = sample[1];
+            blue[i] = sample[2];
+        }
+
+        ForRows(height, [MethodImpl(MethodImplOptions.AggressiveOptimization)] (int y) =>
+        {
+            var p = pixels + (long)y * stride;
+            for (int x = 0; x < width; x++, p += 4)
+            {
+                if (p[3] == 255)
+                {
+                    p[0] = red[p[0]];
+                    p[1] = green[p[1]];
+                    p[2] = blue[p[2]];
+                }
+                else if (p[3] != 0)
+                {
+                    Read(p, false, out var r, out var g, out var b);
+                    transform(ref r, ref g, ref b, x, y);
+                    Write(p, r, g, b, false);
+                }
+            }
+        }, cancellation);
     }
 
     internal sealed class DraftCache
