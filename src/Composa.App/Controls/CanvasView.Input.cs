@@ -446,7 +446,7 @@ public sealed partial class CanvasView
                 if (alt && session.Tool == Tool.Brush) { PickColor(background: false); drag = Drag.Eyedropper; break; }
                 session.ViewZoom = UnitsPerPixel;
                 if (session.BeginStroke(pressDocument, out var problem, lineFromLast: shift && session.LastStrokeEnd != null,
-                    pressure: e.Pointer.Type == PointerType.Pen ? point.Properties.Pressure : 1)) drag = Drag.Stroke;
+                    pressure: e.Pointer.Type == PointerType.Pen ? point.Properties.Pressure : 1, backgroundFrames: true)) drag = Drag.Stroke;
                 else if (problem != null) Problem?.Invoke(problem);
                 break;
             case Tool.Gradient:

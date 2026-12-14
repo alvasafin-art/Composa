@@ -137,7 +137,7 @@ public sealed partial class LayersPanel : UserControl
                 var targets = session.SelectedRoots();
                 if (targets.Any(session.IsLocked) || targets.All(l => l.Opacity == value / 100)) return;
                 opacityStart = targets.Select(l => (l, l.Opacity)).ToArray();
-                session.Begin("Opacity");
+                session.BeginCanvasPropertyEdit("Opacity");
             }
             foreach (var (target, _) in opacityStart) session.SetOpacity(target, value / 100);
         };

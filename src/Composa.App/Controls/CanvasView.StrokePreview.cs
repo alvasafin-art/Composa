@@ -16,16 +16,13 @@ public sealed partial class CanvasView
     private readonly BrushCursorOverlay brushCursorOverlay;
     private readonly StrokePreviewSurface strokePreview = new() { IsHitTestVisible = false };
     private StrokePreviewFrame? strokePreviewFrame;
-    private SKBitmap? strokePreviewScratch;
     private bool strokePreviewDisplayed;
-    private SKRectI pendingStrokePreview;
-    private bool strokePreviewScheduled;
     private long strokePreviewGeneration, strokePreviewVersion = -1;
     private StrokeReceipt? presentedStroke;
 
     private sealed record StrokePreviewFrame(Size Size, SKRect Screen, SKRectI Source, SKRect Target, float Scaling,
         float PixelSize, bool Nearest, RenderView View);
-    private sealed record StrokePreviewTile(SKBitmap Bitmap, SKRectI Pixels, SKRect Bounds);
+    private sealed record StrokePreviewTile(ViewportImage Image, SKRectI Pixels, SKRect Bounds);
     private sealed record StrokeReceipt(WeakReference<CanvasView> Owner, PresentedFrame Frame, long Generation);
     private sealed record StrokePreviewUpdate(StrokePreviewFrame Frame, Dictionary<SKPointI, StrokePreviewTile> Tiles, SKRect Bounds, StrokeReceipt Receipt);
     private static readonly Dictionary<(int Width, int Height), Stack<SKBitmap>> freeStrokeTiles = [];
@@ -54,7 +51,6 @@ public sealed partial class CanvasView
         Interlocked.Increment(ref strokePreviewGeneration);
         strokePreviewVersion = -1;
         strokePreviewFrame = null;
-        pendingStrokePreview = SKRectI.Empty;
         if (!strokePreviewDisplayed) return;
         strokePreviewDisplayed = false;
         strokePreview.Send(ClearStrokePreview);
@@ -83,86 +79,82 @@ public sealed partial class CanvasView
         strokePreviewVersion = frameVersion;
     }
 
-    private bool QueueStrokePreview(SKRectI dirty)
+    private FramePlan PlanStrokeTiles(FramePlan plan)
     {
-        if (strokePreviewFrame is not { } frame || !strokePreview.Ready || session is not { IsStroking: true } || viewCache == null
-            || drag is not (Drag.None or Drag.Stroke) || session.Selection != null
-            || strokePreviewVersion != frameVersion - 1 || publishedFrame?.ViewStamp != CurrentFrameView
-            || frame.Size != Bounds.Size || frame.Scaling != (float)Scaling) return false;
-        dirty.Inflate(2, 2);
-        dirty = Geometry.Intersect(dirty, frame.Source);
-        if (dirty.IsEmpty) return false;
-        var pending = Geometry.Union(pendingStrokePreview, dirty);
-        // At native zoom the patch only composites its damaged columns. Even
-        // a large brush can keep most of the existing presentation on screen.
-        var pendingPixels = (long)pending.Width * pending.Height;
-        var framePixels = (long)frame.Source.Width * frame.Source.Height;
-        if (frame.Nearest ? pendingPixels * 4 > framePixels * 3 : pendingPixels * 3 > framePixels)
+        if (strokePreviewFrame is not { } frame || !strokePreview.Ready || session is not { IsStroking: true }
+            || drag is not (Drag.None or Drag.Stroke) || session.Selection != null || viewStale
+            || session.IsEditingAlphaChannel || session.VisibleRgbChannels != RgbChannels.All
+            || session.Document.SceneCamera is { HasMotion: true } || publishedFrameVersion > strokePreviewVersion
+            || frame.Size != Bounds.Size || frame.Scaling != (float)Scaling || publishedFrame?.ViewStamp != plan.ViewStamp
+            || publishedFrame?.Grid != plan.Grid || plan.Regions.Length == 0 || zoom >= 8 && ShowPixelGrid)
+            return plan;
+
+        const int side = StrokePreviewTileSide;
+        var regions = CanvasFrameDamage.Merge(frameDamage.Where(d => d.Version > strokePreviewVersion && d.Area != null).Select(d =>
         {
-            pendingStrokePreview = SKRectI.Empty;
-            return false;
-        }
-        pendingStrokePreview = pending;
-        strokePreviewVersion = frameVersion;
-        if (!strokePreviewScheduled)
-        {
-            strokePreviewScheduled = true;
-            Dispatcher.UIThread.Post(PresentStroke, DispatcherPriority.Render);
-        }
-        return true;
+            var damage = Geometry.Intersect(d.Area!.Value, frame.Source);
+            if (damage.IsEmpty) return damage;
+            damage.Inflate(2, 2);
+            damage = Geometry.Intersect(damage, frame.Source);
+            return Geometry.Intersect(new SKRectI(damage.Left / side * side, damage.Top / side * side,
+                (damage.Right + side - 1) / side * side, (damage.Bottom + side - 1) / side * side), frame.Source);
+        }));
+        if (regions.Length == 0) return plan;
+        var pixels = regions.Sum(r => (long)r.Width * r.Height);
+        var window = (long)frame.Source.Width * frame.Source.Height;
+        if (frame.Nearest ? pixels * 4 > window * 3 : pixels * 3 > window) return plan;
+        return plan with { Regions = regions, StrokeTiles = frame, StrokeGeneration = strokePreviewGeneration };
     }
 
-    private void PresentStroke()
+    private static Dictionary<SKPointI, StrokePreviewTile> CreateStrokeTiles(SKBitmap scratch, SKRectI[] regions, StrokePreviewFrame frame)
     {
-        strokePreviewScheduled = false;
-        var dirty = pendingStrokePreview;
-        pendingStrokePreview = SKRectI.Empty;
-        if (dirty.IsEmpty) return;
-        if (strokePreviewFrame is not { } frame || !strokePreview.Ready || session is not { IsStroking: true }
-            || drag is not (Drag.None or Drag.Stroke) || frame.Size != Bounds.Size || frame.Scaling != (float)Scaling)
-        {
-            InvalidateCanvas();
-            return;
-        }
-#if CANVAS_PERFORMANCE
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-#endif
-        const int side = StrokePreviewTileSide;
-        var covered = Geometry.Intersect(new SKRectI(dirty.Left / side * side, dirty.Top / side * side,
-            (dirty.Right + side - 1) / side * side, (dirty.Bottom + side - 1) / side * side), frame.Source);
-        var scratch = strokePreviewScratch;
-        if (scratch == null || scratch.Width < viewKey.Width || scratch.Height < viewKey.Height)
-        {
-            scratch?.Dispose();
-            strokePreviewScratch = scratch = Pixels.NewColor(viewKey.Width, viewKey.Height);
-        }
-        session.RenderViewportFrame(scratch, covered, frame.View, bandExtent: new SKRectI(0, 0, viewKey.Width, viewKey.Height));
         Dictionary<SKPointI, StrokePreviewTile> replacements;
         lock (freeUpdates) replacements = freeUpdates.TryPop(out var saved) ? saved : [];
-        var input = scratch.GetPixelSpan();
-        var stride = scratch.RowBytes;
-        for (var y = covered.Top / side * side; y < covered.Bottom; y += side)
-        for (var x = covered.Left / side * side; x < covered.Right; x += side)
+        try
         {
-            var part = Geometry.Intersect(SKRectI.Create(x, y, side, side), covered);
-            var tile = RentStrokeTile(part.Width, part.Height);
-            var bytes = part.Width * 4;
-            var output = tile.GetPixelSpan();
-            var tileStride = tile.RowBytes;
-            for (var row = 0; row < part.Height; row++)
-                input.Slice((part.Top + row) * stride + part.Left * 4, bytes)
-                    .CopyTo(output.Slice(row * tileStride, bytes));
-            var target = StrokePreviewBounds(frame, part);
-            var local = part;
-            local.Offset(-frame.Source.Left, -frame.Source.Top);
-            replacements.Add(new(x, y), new(tile, local, target));
+            const int side = StrokePreviewTileSide;
+            foreach (var covered in regions)
+            for (var y = covered.Top / side * side; y < covered.Bottom; y += side)
+            for (var x = covered.Left / side * side; x < covered.Right; x += side)
+            {
+                var part = Geometry.Intersect(SKRectI.Create(x, y, side, side), covered);
+                var tile = RentStrokeTile(part.Width, part.Height);
+                try
+                {
+                    CopyFrameRows(scratch, tile, SKRectI.Create(0, 0, part.Width, part.Height), new(part.Left, part.Top));
+                    var target = StrokePreviewBounds(frame, part);
+                    var local = part;
+                    local.Offset(-frame.Source.Left, -frame.Source.Top);
+                    replacements.Add(new(x, y), new(new(tile, released: () => ReturnStrokeTile(tile)), local, target));
+                }
+                catch { ReturnStrokeTile(tile); throw; }
+            }
+            return replacements;
         }
+        catch { ReleaseStrokeTiles(replacements); throw; }
+    }
+
+    private static void ReleaseStrokeTiles(Dictionary<SKPointI, StrokePreviewTile> tiles)
+    {
+        foreach (var tile in tiles.Values) tile.Image.Release();
+        RecycleStrokeTiles(tiles);
+    }
+
+    private static void RecycleStrokeTiles(Dictionary<SKPointI, StrokePreviewTile> tiles)
+    {
+        tiles.Clear();
+        lock (freeUpdates) if (freeUpdates.Count < 4) freeUpdates.Push(tiles);
+    }
+
+    private void PublishStrokeTiles(FrameWork work, Dictionary<SKPointI, StrokePreviewTile> tiles)
+    {
+        var frame = work.Plan.StrokeTiles!;
         strokePreviewDisplayed = true;
-        var receipt = new StrokeReceipt(new(this), new(++frameDrawOrder, frameVersion, frameEpoch, CurrentFrameView, frameInputAt), strokePreviewGeneration);
-        strokePreview.Send(new StrokePreviewUpdate(frame, replacements, StrokePreviewBounds(frame, covered), receipt));
-#if CANVAS_PERFORMANCE
-        CanvasPerformanceTrace.StageCompleted("stroke viewport damage", started);
-#endif
+        strokePreviewVersion = work.Version;
+        var receipt = new StrokeReceipt(new(this),
+            new(++frameDrawOrder, work.Version, work.Epoch, work.Plan.ViewStamp, work.InputAt), work.Plan.StrokeGeneration);
+        var bounds = work.Plan.Regions.Aggregate(Geometry.Union);
+        strokePreview.Send(new StrokePreviewUpdate(frame, tiles, StrokePreviewBounds(frame, bounds), receipt));
     }
 
     private static SKRect StrokePreviewBounds(StrokePreviewFrame frame, SKRectI pixels) =>
@@ -212,46 +204,35 @@ public sealed partial class CanvasView
         {
             if (message is StrokePreviewUpdate update)
             {
+                if (!update.Receipt.Owner.TryGetTarget(out var owner) ||
+                    Volatile.Read(ref owner.strokePreviewGeneration) != update.Receipt.Generation)
+                {
+                    ReleaseStrokeTiles(update.Tiles);
+                    return;
+                }
                 frame = update.Frame;
                 receipt = update.Receipt;
                 foreach (var (key, tile) in update.Tiles)
                 {
-                    if (tiles.Remove(key, out var previous)) Release(previous);
+                    if (tiles.Remove(key, out var previous)) previous.Image.Release();
                     tiles.Add(key, tile);
                 }
-                update.Tiles.Clear();
-                lock (freeUpdates) if (freeUpdates.Count < 4) freeUpdates.Push(update.Tiles);
+                RecycleStrokeTiles(update.Tiles);
                 Invalidate(FromSkia(update.Bounds).Inflate(2 / frame.Scaling));
             }
             else if (ReferenceEquals(message, ClearStrokePreview))
             {
-                foreach (var tile in tiles.Values) Release(tile);
+                foreach (var tile in tiles.Values) tile.Image.Release();
                 tiles.Clear();
                 checkerShader?.Dispose();
                 checkerShader = null;
                 frame = null;
                 receipt = null;
+                Invalidate();
             }
         }
 
         private static Rect FromSkia(SKRect bounds) => new(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
-
-        private static void Release(StrokePreviewTile tile)
-        {
-            Pixels.Invalidate(tile.Bitmap);
-            lock (freeStrokeTiles)
-            {
-                if (freeTileCount < 256)
-                {
-                    var key = (tile.Bitmap.Width, tile.Bitmap.Height);
-                    if (!freeStrokeTiles.TryGetValue(key, out var stack)) freeStrokeTiles.Add(key, stack = new());
-                    stack.Push(tile.Bitmap);
-                    freeTileCount++;
-                    return;
-                }
-            }
-            tile.Bitmap.Dispose();
-        }
 
         public override void OnRender(Avalonia.Media.ImmediateDrawingContext context)
         {
@@ -280,7 +261,7 @@ public sealed partial class CanvasView
                 canvas.DrawRect(tile.Bounds, checker);
                 canvas.Translate(frame.Target.Left, frame.Target.Top);
                 canvas.Scale(frame.PixelSize);
-                canvas.DrawImage(Pixels.ImageOf(tile.Bitmap), tile.Pixels.Left, tile.Pixels.Top, sampling);
+                canvas.DrawImage(tile.Image.Image, tile.Pixels.Left, tile.Pixels.Top, sampling);
                 canvas.Restore();
             }
             canvas.Restore();
@@ -290,5 +271,21 @@ public sealed partial class CanvasView
             CanvasPerformanceTrace.FrameCompleted();
 #endif
         }
+    }
+
+    private static void ReturnStrokeTile(SKBitmap tile)
+    {
+        lock (freeStrokeTiles)
+        {
+            if (freeTileCount < 256)
+            {
+                var key = (tile.Width, tile.Height);
+                if (!freeStrokeTiles.TryGetValue(key, out var stack)) freeStrokeTiles.Add(key, stack = new());
+                stack.Push(tile);
+                freeTileCount++;
+                return;
+            }
+        }
+        tile.Dispose();
     }
 }

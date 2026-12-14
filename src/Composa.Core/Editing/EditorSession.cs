@@ -218,6 +218,7 @@ public sealed partial class EditorSession
         FinishInteraction();
         pendingBefore = CaptureProject();
         pendingName = name;
+        canvasPropertyEdit = false;
     }
 
     /// <summary>
@@ -249,6 +250,7 @@ public sealed partial class EditorSession
         if (pendingBefore == null) return;
         History.Push(pendingName, pendingBefore);
         pendingBefore = null;
+        canvasPropertyEdit = false;
         Revision++;
         HistoryChanged?.Invoke();
     }
@@ -257,6 +259,7 @@ public sealed partial class EditorSession
     {
         if (transactionDepth > 0) return; // A no-op inner stroke must not discard the outer edit.
         if (pendingBefore == null) return;
+        canvasPropertyEdit = false;
         Restore(pendingBefore);
         pendingBefore = null;
     }
@@ -594,12 +597,13 @@ public sealed partial class EditorSession
     private Guid? capturedWarpLayer;
     private long capturedWarpIdentity;
 
-    public EditorSession? CaptureCanvasFrame()
+    public EditorSession? CaptureCanvasFrame() => CanCaptureCanvasFrame ? CaptureCanvasFrameState() : null;
+
+    private EditorSession CaptureCanvasFrameState()
     {
-        if (!CanCaptureCanvasFrame) return null;
         // EndStroke has committed immutable pixels. A worker prepares the canonical
         // result, rather than borrowing the final interactive effect patch.
-        finishingStrokeEffect = null;
+        if (!IsStroking) finishingStrokeEffect = null;
         // CurrentOptions normally clears a deleted solo target while rendering. Do it
         // on the editor before cloning, so normalization cannot make every snapshot stale.
         if (SoloLayerId is { } solo && document.Find(solo) == null) SoloLayerId = null;

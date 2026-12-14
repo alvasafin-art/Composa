@@ -1754,7 +1754,7 @@ public sealed partial class MainWindow
         var target = session;
         var original = layer.Adjustment;
         if (original is InvertAdjustment) return;
-        target.Begin("Edit Adjustment");
+        target.BeginCanvasPropertyEdit("Edit Adjustment");
         var result = await EditLayerAdjustmentSettings(target, layer, original);
         if (result != null && !result.ContentEquals(original))
         {
@@ -1815,7 +1815,7 @@ public sealed partial class MainWindow
         var target = session;
         var original = layer.Effects;
         target.SelectedEffect = (layer.Id, kind);
-        target.Begin("Edit " + LayerEffects.DisplayName(kind));
+        target.BeginCanvasPropertyEdit("Edit " + LayerEffects.DisplayName(kind));
         if (await EffectsDialog.Edit(this, target, layer, kind, (title, body) => ShowPropertiesEditor(title, body)) && layer.Effects != original) target.Commit();
         else target.Cancel();
         target.NotifyLayersChanged();

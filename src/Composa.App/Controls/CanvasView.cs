@@ -91,6 +91,7 @@ public sealed partial class CanvasView : Decorator
         DetachedFromVisualTree += (_, _) =>
         {
             ResetFrameScheduler(detach: true);
+            if (drag == Drag.Stroke) CancelInteraction();
             antsTimer.Stop();
             navigationPreview?.Stop();
             viewportSurface = new(); // Pending playback retains the old surface until its last operation finishes.
@@ -101,9 +102,6 @@ public sealed partial class CanvasView : Decorator
             ShowSceneLightGesture(null);
             ShowMockupGesture(null);
             ShowSceneModelGesture(null);
-            ResetStrokePreview();
-            strokePreviewScratch?.Dispose();
-            strokePreviewScratch = null;
             session?.DiscardPreparedBrushDab();
             brushPreparationRequested = false;
         };
@@ -120,8 +118,6 @@ public sealed partial class CanvasView : Decorator
     {
         NoteFrameViewChange();
         RequestFramePreparation();
-        strokePreviewFrame = null;
-        pendingStrokePreview = SKRectI.Empty;
         InvalidateVisual();
         InvalidateBrushCursor();
     }
@@ -262,16 +258,6 @@ public sealed partial class CanvasView : Decorator
                 (int)Math.Ceiling((changed.Right - shown.X) * scale) + fringe, (int)Math.Ceiling((changed.Bottom - shown.Y) * scale) + fringe);
             viewDirty = Geometry.Union(viewDirty, mapped);
             NoteFrameDamage(mapped);
-            // The ordinary viewport can publish the first small dab on a plain
-            // single layer without starting a second compositor surface.
-            var inexpensiveFirstDab = drag == Drag.None && session is { Tool: Tool.Brush or Tool.Eraser,
-                ActiveLayer: { Effects: null, FillOpacity: 1, Mask: null, FilterSource: null, Warp: null } }
-                && session.Document.Layers.Count == 1;
-            if (!inexpensiveFirstDab && QueueStrokePreview(mapped))
-            {
-                InvalidateBrushCursor();
-                return;
-            }
         }
         else
         {
@@ -566,7 +552,7 @@ public sealed partial class CanvasView : Decorator
 #if CANVAS_PERFORMANCE
         var preparing = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        ResetStrokePreview();
+        if (strokePreviewFrame != null && publishedFrameVersion > strokePreviewVersion) ResetStrokePreview();
         var backdrop = Palette.Pasteboard.Color.ToSkia();
         antsRedrawPending = false;
         if (fitPending && FitCore()) Dispatcher.UIThread.Post(() => ViewChanged?.Invoke());
@@ -633,7 +619,10 @@ public sealed partial class CanvasView : Decorator
         var phase = antsPhase;
         var scaling = (float)Scaling;
         if (cache != null && !rescaledViewportVisible && overlay == null && rulers == null && outline == null && !grid)
-            PrepareStrokePreview(size, view.MapRect(documentRect), cacheSource, cacheTarget, scaling, nearest);
+        {
+            if (strokePreviewFrame == null) PrepareStrokePreview(size, view.MapRect(documentRect), cacheSource, cacheTarget, scaling, nearest);
+        }
+        else if (strokePreviewFrame != null) ResetStrokePreview();
 
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("canvas prepare", preparing);
@@ -814,6 +803,9 @@ public sealed partial class CanvasView : Decorator
         var plan = new FramePlan(new(scale, viewOrigin, width, height), mapping, source, target, view, CurrentFrameView,
             dirtyForFrame, Pixels.WorkingInfo(Math.Max(width + 64, viewCache?.Width ?? 0),
                 Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile), FrameRegions(dirtyForFrame, whole, fullFrame));
+        if (session.IsStroking && strokePreviewFrame != null && strokePreviewVersion == frameVersion
+            && publishedFrame?.ViewStamp == plan.ViewStamp && publishedFrame.Grid == plan.Grid)
+            return CachedFramePresentation(view);
         if (CanRenderSmallFrame(plan) && session.CaptureSmallCanvasFrame() is { } prepared) return RenderSmallFrame(plan, prepared);
         if (!dirtyForFrame.IsEmpty && publishedFrame != null && failedFrame != (frameVersion, plan.ViewStamp) &&
             !(key != viewKey && scale == viewKey.Scale && session.CanReuseCanvasPan) &&
@@ -830,7 +822,7 @@ public sealed partial class CanvasView : Decorator
                 MarkSynchronousFrame(plan, conservative: false); // A pan entirely inside the cached border needs no compositor.
                 return (viewCache, source, target);
             }
-            return QueueCanvasFrame(plan);
+            return QueueCanvasFrame(PlanStrokeTiles(plan));
         }
         if (asynchronousOnly) return CachedFramePresentation(view);
         PrepareSynchronousFrame(!dirtyForFrame.IsEmpty);
