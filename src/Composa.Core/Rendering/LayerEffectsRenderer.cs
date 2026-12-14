@@ -188,14 +188,18 @@ public static partial class LayerEffectsRenderer
             Math.Max((effects.InnerShadow?.Distance ?? 0) + (effects.InnerShadow?.Blur ?? 0) * 1.5,
                 (effects.InnerGlow?.Size ?? 0) * 1.5)))) + 4;
 
-    /// <summary>Only translated raster content with spatially local effects takes the patch path.</summary>
-    internal static LayerEffects? PatchEffects(Layer layer)
+    /// <summary>Retained stroke bases need integer translation. A positioned patch can
+    /// also be sampled through an axis-aligned scale on its original pixel grid.</summary>
+    internal static LayerEffects? PatchEffects(Layer layer, bool allowScaled = false)
     {
         if (layer.Pixels == null || layer.IsSmartObject || layer.FilterSource != null || layer.HasWarp
             || layer.VectorMask != null || layer.MaskTransform != null || layer.MaskFeather > 0) return null;
         var m = layer.Matrix;
-        if (m.ScaleX != 1 || m.ScaleY != 1 || m.SkewX != 0 || m.SkewY != 0 || m.Persp0 != 0 || m.Persp1 != 0 || m.Persp2 != 1
-            || m.TransX != MathF.Round(m.TransX) || m.TransY != MathF.Round(m.TransY)) return null;
+        if (m.SkewX != 0 || m.SkewY != 0 || m.Persp0 != 0 || m.Persp1 != 0 || m.Persp2 != 1) return null;
+        if (m.ScaleX != 1 || m.ScaleY != 1 || m.TransX != MathF.Round(m.TransX) || m.TransY != MathF.Round(m.TransY))
+        {
+            if (!allowScaled || !(m.ScaleX is >= .5f and <= 2 && m.ScaleY is >= .5f and <= 2)) return null;
+        }
         var effects = layer.Effects?.Visible();
         return effects is { IsEmpty: false }
             ? effects : null;

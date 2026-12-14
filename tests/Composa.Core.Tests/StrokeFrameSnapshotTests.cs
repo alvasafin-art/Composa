@@ -9,6 +9,48 @@ namespace Composa.Core.Tests;
 public class StrokeFrameSnapshotTests
 {
     [Theory]
+    [InlineData(.95, .95, 1)]
+    [InlineData(.65, .85, .42)]
+    [InlineData(1.4, 1.1, .8)]
+    public void Scaled_styled_stroke_matches_full_recomposition_after_each_dab(double sx, double sy, float zoom)
+    {
+        var s = EditorSession.NewCanvas(860, 650, SKColors.Transparent);
+        var layer = s.ActiveLayer!;
+        layer.Transform = layer.Transform with { Width = 860 * sx, Height = 650 * sy, X = 3.25, Y = 7.5 };
+        layer.Effects = new LayerEffects { Shadow = new() { Blur = 12, Distance = 8 }, Stroke = new() { Size = 3 } };
+        s.ViewZoom = zoom;
+        s.Brush = new BrushSettings { Size = 50, Hardness = .45, Opacity = .72 };
+        s.Foreground = SKColors.Orange;
+        var view = new RenderView(zoom, SKPoint.Empty);
+        using var shown = Pixels.NewColor((int)(860 * zoom), (int)(650 * zoom));
+        var full = shown.Info.Rect;
+        s.RenderViewportFrame(shown, full, view);
+        SKRectI? dirty = null;
+        s.CanvasChanged += area => dirty = area;
+        for (int i = 0; i < 5; i++)
+        {
+            var point = new SKPoint(215 + 31 * i, 174 + i * 6);
+            dirty = null;
+            if (i == 0) Assert.True(s.BeginStroke(point, out _, backgroundFrames: true));
+            else s.ContinueStroke(point);
+            var rect = Assert.IsType<SKRectI>(dirty);
+            Assert.True(rect.Width < 430 && rect.Height < 325);
+            var region = SKRectI.Intersect(full, new SKRectI((int)(rect.Left * zoom), (int)(rect.Top * zoom),
+                (int)Math.Ceiling(rect.Right * zoom), (int)Math.Ceiling(rect.Bottom * zoom)));
+            using var capture = Assert.IsType<EditorSession.CanvasFrameCapture>(s.CaptureCanvasRenderFrame());
+            capture.Prepare();
+            capture.Snapshot.RenderViewportFrame(shown, region, view, bandExtent: full);
+            var document = s.Document.Clone();
+            using var copy = Pixels.Clone(layer.Pixels!);
+            document.Find(layer.Id)!.Pixels = copy;
+            using var expected = Pixels.NewLike(shown);
+            DocumentRenderer.Render(document, expected, full, view);
+            Assert.True(expected.GetPixelSpan().SequenceEqual(shown.GetPixelSpan()), $"dab {i}");
+        }
+        s.CancelStroke();
+    }
+
+    [Theory]
     [InlineData(ColorDepth.Eight, false)]
     [InlineData(ColorDepth.Sixteen, false)]
     [InlineData(ColorDepth.Eight, true)]

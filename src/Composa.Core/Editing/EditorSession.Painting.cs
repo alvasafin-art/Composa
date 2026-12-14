@@ -410,7 +410,9 @@ public sealed partial class EditorSession
         if (StrokeCanUsePatch(layer) is { } effects)
         {
             // A reduced view can sample over the changed source pixels from an adjacent pixel.
-            var halo = LayerEffectsRenderer.PatchHalo(effects) + (int)Math.Ceiling(2 / Math.Clamp(ViewZoom, .001, 1));
+            var m = layer.Matrix;
+            var halo = (int)Math.Ceiling(LayerEffectsRenderer.PatchHalo(effects) * Math.Max(m.ScaleX, m.ScaleY)
+                + 2 / Math.Clamp(ViewZoom, .001, 1));
             area.Inflate(halo, halo);
         }
         else if (layer.Effects?.Visible().IsEmpty == false || layer.HasWarp)
@@ -422,7 +424,7 @@ public sealed partial class EditorSession
     private static bool CanPatchStroke(BrushMode mode) => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Heal;
 
     private LayerEffects? StrokeCanUsePatch(Layer layer) =>
-        CanPatchStroke(strokeMode) ? LayerEffectsRenderer.PatchEffects(layer) : null;
+        CanPatchStroke(strokeMode) ? LayerEffectsRenderer.PatchEffects(layer, allowScaled: document.WorkingDepth == ColorDepth.Eight) : null;
 
     private LayerEffectsRenderer.Patch? StrokeEffectPatch(SKRectI targetArea, RenderView view)
     {
@@ -437,12 +439,18 @@ public sealed partial class EditorSession
         var y = view.Origin.Y - matrix.TransY;
         var halo = (int)Math.Ceiling(DocumentRenderer.SamplingMargin(document) * view.Scale);
         targetArea.Inflate(halo, halo);
-        var localArea = Geometry.RoundOut(new SKRect(
+        var local = new SKRect(
             x + targetArea.Left / view.Scale, y + targetArea.Top / view.Scale,
-            x + targetArea.Right / view.Scale, y + targetArea.Bottom / view.Scale));
-        var nativeGrid = view.Scale == 1 && x == MathF.Round(x) && y == MathF.Round(y);
+            x + targetArea.Right / view.Scale, y + targetArea.Bottom / view.Scale);
+        var scaled = matrix.ScaleX != 1 || matrix.ScaleY != 1;
+        // The effect kernel operates in layer pixels. Keep the full image origin for
+        // fractional sampling and choose the same pyramid level as DrawBitmap.
+        var localArea = Geometry.RoundOut(new SKRect(local.Left / matrix.ScaleX, local.Top / matrix.ScaleY,
+            local.Right / matrix.ScaleX, local.Bottom / matrix.ScaleY));
+        var nativeGrid = !scaled && view.Scale == 1 && x == MathF.Round(x) && y == MathF.Round(y);
+        var scale = scaled ? (float)Math.Sqrt((double)(view.Scale * matrix.ScaleX) * (view.Scale * matrix.ScaleY)) : view.Scale;
         var grid = !nativeGrid ? strokeEffectGrid ?? (stroke != null ? strokeEffectGrid = new() : null) : null;
-        return LayerEffectsRenderer.RenderPatch(layer, localArea, effects, view.Scale, nativeGrid, strokeEffectBase, grid);
+        return LayerEffectsRenderer.RenderPatch(layer, localArea, effects, scale, nativeGrid, strokeEffectBase, grid);
     }
 
     public void EndStroke()
