@@ -60,26 +60,51 @@ public static unsafe partial class CameraRawPixels
                 int outgoing = ClampedIndex(y - radius, height) * width + left;
                 BlurLumaColumnRow(horizontal.AsSpan(incoming, count), horizontal.AsSpan(outgoing, count), sums, blurred, window);
                 for (int x = 0; x < count; x++, row += bytes)
-                {
-                    if (Alpha(row, floating) == 0) continue;
-                    if (!floating && row[3] == 255)
-                    {
-                        double tone = LumaRed[row[0]] + LumaGreen[row[1]] + LumaBlue[row[2]];
-                        double r = ByteUnit[row[0]], g = ByteUnit[row[1]], b = ByteUnit[row[2]];
-                        ApplyClarityPixel(ref r, ref g, ref b, tone, blurred[x], strength);
-                        row[0] = (byte)Math.Round(r * 255);
-                        row[1] = (byte)Math.Round(g * 255);
-                        row[2] = (byte)Math.Round(b * 255);
-                    }
-                    else
-                    {
-                        Read(row, floating, out var r, out var g, out var b);
-                        ApplyClarityPixel(ref r, ref g, ref b, Rec709(r, g, b), blurred[x], strength);
-                        Write(row, r, g, b, floating);
-                    }
-                }
+                    WriteClarity(row, floating, blurred[x], strength);
             }
         }, cancellation);
+    }
+
+    private static void ApplyCachedClarity(byte* pixels, int width, int height, int stride, bool floating,
+        int radius, double strength, DraftCache cache, CancellationToken cancellation)
+    {
+        using var planes = new PlanePool();
+        var blurred = cache.Blur(false, radius, () =>
+        {
+            var luma = cache.Luma(() => LumaPlane(planes, pixels, width, height, stride, floating, owned: true, cancellation));
+            var result = GC.AllocateUninitializedArray<float>(width * height);
+            BoxBlur(luma, result, width, height, radius, cancellation);
+            return result;
+        });
+        int bytes = floating ? 16 : 4;
+        ForRows(height, y =>
+        {
+            var row = pixels + (long)y * stride;
+            int offset = y * width;
+            for (int x = 0; x < width; x++, row += bytes)
+                WriteClarity(row, floating, blurred[offset + x], strength);
+        }, cancellation);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WriteClarity(byte* pixel, bool floating, float blurred, double strength)
+    {
+        if (Alpha(pixel, floating) == 0) return;
+        if (!floating && pixel[3] == 255)
+        {
+            double tone = LumaRed[pixel[0]] + LumaGreen[pixel[1]] + LumaBlue[pixel[2]];
+            double r = ByteUnit[pixel[0]], g = ByteUnit[pixel[1]], b = ByteUnit[pixel[2]];
+            ApplyClarityPixel(ref r, ref g, ref b, tone, blurred, strength);
+            pixel[0] = (byte)Math.Round(r * 255);
+            pixel[1] = (byte)Math.Round(g * 255);
+            pixel[2] = (byte)Math.Round(b * 255);
+        }
+        else
+        {
+            Read(pixel, floating, out var r, out var g, out var b);
+            ApplyClarityPixel(ref r, ref g, ref b, Rec709(r, g, b), blurred, strength);
+            Write(pixel, r, g, b, floating);
+        }
     }
 
     private static void BlurLumaRow(ReadOnlySpan<float> input, Span<float> output, int radius, int window)

@@ -43,7 +43,7 @@ public static unsafe partial class CameraRawPixels
             ? s.Mixer.Points[preview.PointIndex] : null;
         bool sharpenMask = preview.Mode == CameraRawPreviewMode.SharpenMask;
         if (scale <= 0) scale = 1;
-        if (preview == default && cache == null && source.ColorType == SKColorType.Rgba8888 &&
+        if (preview == default && (cache == null || !s.AdjustsEffects) && source.ColorType == SKColorType.Rgba8888 &&
             (long)source.Width * source.Height >= 1024 && (s.AdjustsLight || s.AdjustsColor) && HasIndependentTone(s) &&
             !s.Geometry.Adjusts && !s.Calibration.Adjusts && !s.Curve.Adjusts && !s.Mixer.Adjusts && !s.Grading.Adjusts &&
             !s.Optics.Adjusts && !s.Detail.Adjusts && (!s.AdjustsEffects || HasOnlyClarity(s)))
@@ -131,9 +131,12 @@ public static unsafe partial class CameraRawPixels
             if (cache != null && !hasPrefix) cache.Prefix = Pixels.Clone(result);
             calibration = basic = curve = null;
         }
-        if (cache == null && HasOnlyClarity(s))
+        if (HasOnlyClarity(s))
         {
-            ApplyClarity(pixels, width, height, stride, floating, EffectsRadius(4, scale), s.Clarity / 100, cancellation);
+            int radius = EffectsRadius(4, scale);
+            double strength = s.Clarity / 100;
+            if (cache == null) ApplyClarity(pixels, width, height, stride, floating, radius, strength, cancellation);
+            else ApplyCachedClarity(pixels, width, height, stride, floating, radius, strength, cache, cancellation);
             return;
         }
         using var planes = new PlanePool();
