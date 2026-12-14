@@ -570,7 +570,7 @@ public sealed partial class CanvasView : Decorator
 #if CANVAS_PERFORMANCE
         var preparing = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        if (strokePreviewFrame != null && publishedFrameVersion > strokePreviewVersion) ResetStrokePreview();
+        if (strokePreviewFrame != null && publishedFrameVersion > strokePreviewVersion) ResetStrokePreview(viewportReplacingStroke: true);
         var backdrop = Palette.Pasteboard.Color.ToSkia();
         antsRedrawPending = false;
         if (fitPending && FitCore()) Dispatcher.UIThread.Post(() => ViewChanged?.Invoke());

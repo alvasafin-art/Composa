@@ -76,9 +76,9 @@ public sealed partial class CanvasView
         }
     }
 
-    private static readonly object ClearStrokePreview = new();
+    private enum ClearStroke { Invalidate, ReplacedByViewport }
 
-    private void ResetStrokePreview()
+    private void ResetStrokePreview(bool viewportReplacingStroke = false)
     {
         Interlocked.Increment(ref strokePreviewGeneration);
         strokePreviewVersion = -1;
@@ -87,7 +87,7 @@ public sealed partial class CanvasView
         strokePreviewFrame = null;
         if (!strokePreviewDisplayed) return;
         strokePreviewDisplayed = false;
-        strokePreview.Send(ClearStrokePreview);
+        strokePreview.Send(viewportReplacingStroke ? ClearStroke.ReplacedByViewport : ClearStroke.Invalidate);
     }
 
     private void PrepareStrokePreview(Size size, SKRect screen, SKRect source, SKRect target, float scaling, bool nearest)
@@ -121,12 +121,13 @@ public sealed partial class CanvasView
             return plan;
 
         const int side = StrokePreviewTileSide;
+        var visible = SKRect.Intersect(frame.Screen, SKRect.Create((float)frame.Size.Width, (float)frame.Size.Height));
         var regions = CanvasFrameDamage.Merge(frameDamage.Where(d => d.Version > strokePreviewVersion && d.Area != null).Select(d =>
         {
             var damage = d.Area!.Value;
             damage.Inflate(2, 2);
             return Geometry.Intersect(damage, frame.Source);
-        }));
+        }).Where(r => !r.IsEmpty && StrokePreviewBounds(frame, r).IntersectsWith(visible)));
         if (regions.Length == 0) return plan;
         var covered = CanvasFrameDamage.Merge(regions.Select(r => Geometry.Intersect(new SKRectI(
             r.Left / side * side, r.Top / side * side, (r.Right + side - 1) / side * side,
@@ -216,7 +217,7 @@ public sealed partial class CanvasView
 
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
-            Send(ClearStrokePreview);
+            Send(ClearStroke.Invalidate);
             ElementComposition.SetElementChildVisual(this, null);
             visual = null;
             base.OnDetachedFromVisualTree(e);
@@ -260,9 +261,8 @@ public sealed partial class CanvasView
                 var damage = SKRect.Intersect(update.Bounds, visible);
                 if (!damage.IsEmpty) undrawn = undrawn.IsEmpty ? damage : SKRect.Union(undrawn, damage);
                 InvalidateUndrawn();
-                RegisterForNextAnimationFrameUpdate();
             }
-            else if (ReferenceEquals(message, ClearStrokePreview))
+            else if (message is ClearStroke clear)
             {
                 foreach (var tile in tiles.Values) tile.Image.Release();
                 tiles.Clear();
@@ -271,7 +271,8 @@ public sealed partial class CanvasView
                 frame = null;
                 receipt = null;
                 undrawn = SKRect.Empty;
-                Invalidate();
+                // A newly recorded viewport already dirties the whole canvas.
+                if (clear == ClearStroke.Invalidate) Invalidate();
             }
         }
 
