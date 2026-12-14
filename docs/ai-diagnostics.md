@@ -1,5 +1,23 @@
 # AI correctness checks
 
+## Nano Banana 3 edge clipping
+
+The saved ComfyUI run `nano-banana-3_00023_` uses `GeminiNanoBanana3` at `1K` and `1:1`. The workflow loads the mask through the second `IMAGE` input with a prompt that describes its meaning. The model can draw outside the white region. The raw ComfyUI result already contains generated objects on both technical side bands.
+
+Pixel measurements from the exact PNGs referenced by the workflow use zero-based, half-open intervals.
+
+| Stage | Measured geometry |
+| --- | --- |
+| Uploaded source | 1352 × 1352. Original content occupies columns `[66, 1286)`, or 1220 × 1352 pixels. The 66 pixels on either side repeat the adjacent content column on every row. |
+| Uploaded mask | 1352 × 1352. The only colors are opaque black and white. White spans columns `[66, 450)` and `[1010, 1286)`, reaching both source edges and the last row. Both technical side bands are black. |
+| Raw output | 1024 × 1024. The source rectangle maps to approximately `[50, 974)` horizontally. The generated food and serving surfaces extend into the bands outside those columns. |
+
+[`NanoBanana.Pad`](../src/Composa.App/AI/NanoBanana.cs#L42) centers the image in the supported aspect ratio and repeats edge colors into the extra space. [`PartnerImageInputs.BinaryMask`](../src/Composa.App/AI/PartnerImageInputs.cs#L257) copies the full selection at the same offset. [`FinishUnmasked`](../src/Composa.App/AI/PartnerImageInputs.cs#L219) then calls [`NanoBanana.Unpad`](../src/Composa.App/AI/NanoBanana.cs#L59), which samples only the original content rectangle before insertion. In this run it drops about 50 model pixels per side, cutting off any part of an object drawn there. This is a deterministic consequence of padding whenever the model draws into a band that is subsequently removed. The positions of generated objects vary by run.
+
+The editor screenshot shows the arrangement of the next saved run, `nano-banana-3_00024_`. Its embedded graph has one image input and the uploaded source PNG is byte-for-byte identical to the source in run 23. Its raw output also contains objects across the removable bands. The screenshot does not supply the editable layer and mask, so the exact extent of the soft fade farther inside the displayed image cannot be verified from these files.
+
+The shared [`AutomaticAiMask.Geometry`](../src/Composa.Core/AI/AutomaticAiMask.cs#L84) clamps the context window to the canvas and keeps a selection that reaches a canvas edge inside the window. Local FLUX and Qwen workflows use separate mask conditioning and result mapping. The attached incident establishes the Nano Banana padding path and does not establish a general selection inset across masked workflows. The verification used the saved files and source code without another provider request.
+
 ## Generative Fill context and Klein noise
 
 The fill layer retains the model's decoded context in document coordinates. Its soft mask controls visibility. Regression cases put a saturated object across the mask edge, disable or delete the mask, and check the revealed pixels. Color matching uses the median and median absolute deviation of differences in the surrounding context to reject samples from the new object.
