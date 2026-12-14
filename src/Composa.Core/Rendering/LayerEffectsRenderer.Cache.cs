@@ -268,7 +268,8 @@ public static partial class LayerEffectsRenderer
     internal static void PrepareFrame(IReadOnlyList<Layer> layers, Frame frame, CancellationToken cancellation)
     {
         const int minLayers = 8;
-        const long minWork = 512 * 1024;
+        // Small frames finish quickly in layer order and need no worker fan-out.
+        const long minWork = 1024 * 1024;
         if (layers.Count < minLayers || Environment.ProcessorCount < 2) return;
         int available;
         long availableBytes;
