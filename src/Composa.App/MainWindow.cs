@@ -480,6 +480,13 @@ public sealed partial class MainWindow : Window
 
     public void AddSession(EditorSession added)
     {
+        // Reopening an editor already owned by this window activates its tab.
+        // One tab owns exactly one set of subscriptions until it closes.
+        if (detachSessionHandlers.ContainsKey(added))
+        {
+            if (session != added) SetSession(added);
+            return;
+        }
         // The first document starts from the remembered view options; later ones inherit them from the current tab.
         if (lastToolSource == null)
         {
@@ -527,30 +534,28 @@ public sealed partial class MainWindow : Window
             if (added == session && !listedRegions.SequenceEqual(added.Document.PromptRegions))
                 Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiUi);
         }
-        historySubscriptions.Add(added, HistoryChanged);
-        added.HistoryChanged += HistoryChanged;
-        added.Problem += message => { if (added == session) ShowProblem(message); };
-        added.LayersChanged += () =>
+        void Problem(string message) { if (added == session) ShowProblem(message); }
+        void LayersChanged()
         {
             if (added != session) return;
             if (added.IsChangingArtboardFocus) floatingBoundsMask = null;
             OnSessionLayersChanged();
             UpdateStatus();
-        };
-        added.ChannelsChanged += () =>
+        }
+        void ChannelsChanged()
         {
             if (added != session || added.IsChangingArtboardFocus) return;
             UpdateStatus();
             UpdateLayerOptions();
-        };
-        added.TextChanged += () =>
+        }
+        void TextChanged()
         {
             if (added != session) return;
             refreshOptions?.Invoke();
             UpdateStatus();
-        };
+        }
         var wasPaintingSelection = false;
-        added.SelectionChanged += () =>
+        void SelectionChanged()
         {
             if (added != session) return;
             var paintingSelection = added.IsPaintingSelection;
@@ -566,7 +571,22 @@ public sealed partial class MainWindow : Window
             }
             refreshOptions?.Invoke();
             RefreshAiUi();
-        };
+        }
+        added.HistoryChanged += HistoryChanged;
+        added.Problem += Problem;
+        added.LayersChanged += LayersChanged;
+        added.ChannelsChanged += ChannelsChanged;
+        added.TextChanged += TextChanged;
+        added.SelectionChanged += SelectionChanged;
+        detachSessionHandlers.Add(added, () =>
+        {
+            added.HistoryChanged -= HistoryChanged;
+            added.Problem -= Problem;
+            added.LayersChanged -= LayersChanged;
+            added.ChannelsChanged -= ChannelsChanged;
+            added.TextChanged -= TextChanged;
+            added.SelectionChanged -= SelectionChanged;
+        });
         SetSession(added);
     }
 
@@ -688,7 +708,7 @@ public sealed partial class MainWindow : Window
         ShowTool(target.Tool);
     }
 
-    private readonly Dictionary<EditorSession, Action> historySubscriptions = [];
+    private readonly Dictionary<EditorSession, Action> detachSessionHandlers = [];
     private readonly Dictionary<EditorSession, (TextBlock Title, TextBlock Mode, MenuItem Folder)> tabTitles = [];
     private (int Width, int Height, double Resolution, string Language)? shownDocumentInfo;
 
@@ -887,7 +907,7 @@ public sealed partial class MainWindow : Window
         foreach (var key in linkedObservations.Keys.Where(key => key.Parent == item).ToArray()) linkedObservations.Remove(key);
         embeddedTabs.Remove(item);
         recovery?.Forget(item);
-        if (historySubscriptions.Remove(item, out var historyChanged)) item.HistoryChanged -= historyChanged;
+        if (detachSessionHandlers.Remove(item, out var detach)) detach();
         if (item == session) SetSession(sessions.Count == 0 ? null : sessions[Math.Clamp(index, 0, sessions.Count - 1)]);
         else RebuildTabs();
         if (lastToolSource == item) lastToolSource = null;

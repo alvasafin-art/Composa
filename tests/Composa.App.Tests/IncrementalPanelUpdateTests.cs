@@ -15,6 +15,30 @@ namespace Composa.App.Tests;
 public class IncrementalPanelUpdateTests
 {
     [AvaloniaFact]
+    public void Reopening_a_session_activates_its_existing_tab_exactly_once()
+    {
+        var window = new MainWindow();
+        var first = EditorSession.NewCanvas(96, 72, SKColors.White);
+        var second = EditorSession.NewCanvas(96, 72, SKColors.Teal);
+        window.Show();
+        try
+        {
+            window.AddSession(first);
+            window.AddSession(second);
+            for (var i = 0; i < 4; i++)
+            {
+                var selected = i % 2 == 0 ? first : second;
+                window.AddSession(selected);
+                window.AddSession(selected);
+                Pump(window);
+                Assert.Same(selected, window.Canvas.Session);
+                Assert.Collection(window.Sessions, tab => Assert.Same(first, tab), tab => Assert.Same(second, tab));
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Zoom_readout_updates_without_moving_the_tab_bar_controls()
     {
         var window = new MainWindow { Width = 622, Height = 306 };
