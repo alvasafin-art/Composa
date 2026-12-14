@@ -174,18 +174,14 @@ public static unsafe partial class ImageFilters
                 // colors continued outwards. Spreading it into transparency would leave a see-through frame.
                 var sigma = (float)Math.Max(0.1, settings.Radius);
                 using var filter = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
-                var result = Pixels.NewLike(source);
-                using var canvas = new SKCanvas(result);
-                using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
-                canvas.DrawBitmap(source, 0, 0, paint);
-                return (result, 0, 0);
+                return (DrawGaussian(source, 0, sigma, filter), 0, 0);
             }
             case FilterKind.GaussianBlur:
             {
                 var sigma = (float)Math.Max(0.1, settings.Radius);
                 var pad = (int)Math.Ceiling(sigma * 3);
                 using var filter = SKImageFilter.CreateBlur(sigma, sigma);
-                return (Draw(source, pad, pad, filter), pad, pad);
+                return (DrawGaussian(source, pad, sigma, filter), pad, pad);
             }
             case FilterKind.MotionBlur:
                 return MotionBlur(source, settings.Radius, settings.Angle, settings.ClampEdges && HasOpaqueBorder(source));
@@ -246,19 +242,49 @@ public static unsafe partial class ImageFilters
         return result;
     }
 
-    private static SKBitmap Draw(SKBitmap source, int padX, int padY, SKImageFilter filter)
+    private static SKBitmap DrawGaussian(SKBitmap source, int pad, float sigma, SKImageFilter filter)
     {
 #if CANVAS_PERFORMANCE
         var allocationStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        var result = Pixels.NewLike(source, source.Width + padX * 2, source.Height + padY * 2);
+        var result = Pixels.NewLike(source, source.Width + pad * 2, source.Height + pad * 2);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Skia filter output allocation", allocationStart);
 #endif
-        using var canvas = new SKCanvas(result);
-        using var paint = new SKPaint { ImageFilter = filter };
-        canvas.DrawBitmap(source, padX, padY, paint);
-        return result;
+        try
+        {
+            // Split only the destination. Every draw sees the complete source, so Skia
+            // obtains its own kernel halo and clamps only at the real image edges.
+            // Keep large radii on a single surface to preserve the downsample grid.
+            int bands = Math.Min(Math.Min(Environment.ProcessorCount, 12), source.Height / 224);
+            if (bands < 2 || sigma > 32 || (long)source.Width * source.Height < 1_000_000)
+            {
+                using var canvas = new SKCanvas(result);
+                using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
+                canvas.DrawBitmap(source, pad, pad, paint);
+                return result;
+            }
+            using var image = SKImage.FromBitmap(source);
+            var info = result.Info;
+            var address = result.GetPixels();
+            int stride = result.RowBytes;
+            Parallel.For(0, bands, i =>
+            {
+                int start = info.Height * i / bands;
+                int end = info.Height * (i + 1) / bands;
+                using var surface = SKSurface.Create(info.WithSize(info.Width, end - start),
+                    (nint)((byte*)address + (long)start * stride), stride);
+                using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
+                surface.Canvas.DrawImage(image, pad, pad - start, paint);
+            });
+            result.NotifyPixelsChanged();
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 
     /// <summary>True when every pixel along the four edges is fully opaque.</summary>
