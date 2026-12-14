@@ -50,7 +50,7 @@ public static unsafe partial class ImageFilters
         using var linear = Pixels.NewWorkingColor(width, height, Model.ColorDepth.Sixteen, profile);
         var input = new PixelBuffer(source);
         var light = new PixelBuffer(linear);
-        Parallel.For(0, height, y =>
+        FilterExecution.For(0, height, y =>
         {
             for (int x = 0; x < width; x++)
             {
@@ -84,7 +84,7 @@ public static unsafe partial class ImageFilters
         }).ToArray();
         var result = Pixels.NewLike(source);
         var output = new PixelBuffer(result);
-        Parallel.For(0, height, y =>
+        FilterExecution.For(0, height, y =>
         {
             for (int x = 0; x < width; x++)
             {

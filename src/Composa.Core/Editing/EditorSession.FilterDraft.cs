@@ -7,11 +7,37 @@ namespace Composa.Editing;
 
 public sealed partial class EditorSession
 {
-    private FilterDraftFrame? filterDraftFrame;
-    private sealed record FilterDraftFrame(Layer? Layer, string? AlphaChannel, SKBitmap? Alpha, SKMatrix AlphaToDocument);
+    private FilterDraftFrame? filterDraftFrame, capturedFilterDraft;
+    private Document? capturedFilterEdit;
+    private FilterDraftFrame? ViewFilterDraft =>
+        (capturedFilterDraft ?? (IsInteracting ? filterDraftFrame : null)) is { IsCurrent: true } frame ? frame : null;
+
+    private void CaptureFilterDraft(EditorSession snapshot)
+    {
+        if (ViewFilterDraft is not { } frame) return;
+        snapshot.capturedFilterDraft = frame with { Layer = frame.Layer?.Clone() };
+        snapshot.capturedFilterEdit = pendingBefore;
+    }
+
+    private bool MatchesFilterDraft(EditorSession snapshot) => snapshot.capturedFilterDraft?.IsCurrent != false &&
+        (snapshot.capturedFilterEdit == null ? ViewFilterDraft == null :
+            ViewFilterDraft != null && ReferenceEquals(snapshot.capturedFilterEdit, pendingBefore));
+
+    private sealed record FilterDraftFrame(Layer? Layer, string? AlphaChannel, SKBitmap? Alpha, SKMatrix AlphaToDocument)
+    {
+        public ExactFrameLifetime? Exact { get; init; }
+        public bool IsCurrent => Exact?.IsCurrent != false;
+    }
+
+    private sealed class ExactFrameLifetime
+    {
+        private int obsolete;
+        public bool IsCurrent => Volatile.Read(ref obsolete) == 0;
+        public void Invalidate() => Volatile.Write(ref obsolete, 1);
+    }
 
     /// <summary>A serial viewport worker for one filter dialog. The edit's source remains unchanged until Apply.</summary>
-    public sealed class FilterDraft : IDisposable
+    public sealed partial class FilterDraft : IDisposable
     {
         private readonly EditorSession owner;
         private readonly Document? edit;
@@ -80,6 +106,7 @@ public sealed partial class EditorSession
                 pixels.Dispose();
                 return false;
             }
+            InvalidateExactFrame();
             published = frame;
             publishedGrid = nextGrid;
             owner.SetFilterDraftFrame(frame, layer);
@@ -88,7 +115,7 @@ public sealed partial class EditorSession
 
         public void ViewChanged(SKRect visible)
         {
-            if (published == null || !ReferenceEquals(owner.filterDraftFrame, published) ||
+            if (published == null || published.Exact != null || !ReferenceEquals(owner.filterDraftFrame, published) ||
                 publishedGrid.Region == source.Info.Rect || !toDocument.TryInvert(out var inverse)) return;
             var needed = Geometry.Intersect(source.Info.Rect, Geometry.RoundOut(inverse.MapRect(visible)));
             if (!needed.IsEmpty && !publishedGrid.Region.Contains(needed))
@@ -184,6 +211,9 @@ public sealed partial class EditorSession
         {
             if (disposed) return;
             disposed = true;
+            InvalidateExactFrame();
+            exact?.Release();
+            exact = null;
             if (published != null && ReferenceEquals(owner.filterDraftFrame, published))
                 owner.SetFilterDraftFrame(null, layer);
             ReleaseSamples();
@@ -210,9 +240,13 @@ public sealed partial class EditorSession
     private static SKBitmap AlignDraft(SKBitmap grid, SKBitmap pixels, int x, int y)
     {
         var result = Pixels.NewLike(grid);
-        using var canvas = new SKCanvas(result);
-        using var paint = new SKPaint { BlendMode = SKBlendMode.Src };
-        canvas.DrawImage(Pixels.ImageOf(pixels), x, y, paint);
-        return result;
+        try
+        {
+            using var canvas = new SKCanvas(result);
+            using var paint = new SKPaint { BlendMode = SKBlendMode.Src };
+            canvas.DrawImage(Pixels.ImageOf(pixels), x, y, paint);
+            return result;
+        }
+        catch { result.Dispose(); throw; }
     }
 }

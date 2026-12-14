@@ -33,12 +33,24 @@ public sealed partial class EditorSession
         await Task.Run(() => RenderSmartFilters(candidate, snapshot, cameraRawFilter, cameraRawPreview));
         if (!current() || pendingBefore != edit || document.Find(layer.Id) != layer || layer.Pixels != oldPixels)
         {
-            if (candidate.Pixels != oldPixels && candidate.Pixels != oldSource && candidate.Pixels != candidate.FilterSource)
-                candidate.Pixels?.Dispose();
-            if (candidate.FilterSource != oldSource) candidate.FilterSource?.Dispose();
-            if (candidate.Mask != oldMask) candidate.Mask?.Dispose();
+            DiscardSmartFilterCandidate(candidate, oldPixels!, oldSource!, oldMask);
             return false;
         }
+        CopySmartFilterCandidate(layer, candidate);
+        InvalidateAll(); LayersChanged?.Invoke();
+        return true;
+    }
+
+    private static void DiscardSmartFilterCandidate(Layer candidate, SKBitmap oldPixels, SKBitmap oldSource, SKBitmap? oldMask)
+    {
+        if (candidate.Pixels != oldPixels && candidate.Pixels != oldSource && candidate.Pixels != candidate.FilterSource)
+            candidate.Pixels?.Dispose();
+        if (candidate.FilterSource != oldSource) candidate.FilterSource?.Dispose();
+        if (candidate.Mask != oldMask) candidate.Mask?.Dispose();
+    }
+
+    private static void CopySmartFilterCandidate(Layer layer, Layer candidate)
+    {
         layer.Pixels = candidate.Pixels;
         layer.FilterSource = candidate.FilterSource;
         layer.SmartFilters = candidate.SmartFilters;
@@ -48,8 +60,6 @@ public sealed partial class EditorSession
         layer.VectorMask = candidate.VectorMask;
         layer.FilterPaddingX = candidate.FilterPaddingX;
         layer.FilterPaddingY = candidate.FilterPaddingY;
-        InvalidateAll(); LayersChanged?.Invoke();
-        return true;
     }
     public void AddSmartFilter(Layer layer, FilterSettings settings)
     {
@@ -112,8 +122,9 @@ public sealed partial class EditorSession
     }
 
     private static (SKBitmap Result, int GrowX, int GrowY) RunSmartFilter(SKBitmap input, SmartFilter filter, bool coversCanvas, double scale = 1,
-        CameraRawPreview preview = default)
+        CameraRawPreview preview = default, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         var settings = filter.Settings;
         if (scale != 1)
         {
@@ -125,10 +136,12 @@ public sealed partial class EditorSession
             };
         }
         if (preview != default && settings.Kind == FilterKind.CameraRaw)
-            return (CameraRawPixels.Apply(input, settings.CameraRaw, settings.CameraRawScale, settings.Seed, preview), 0, 0);
-        var next = ImageFilters.Run(input, settings with { ClampEdges = coversCanvas || settings.ClampEdges });
+            return (CameraRawPixels.Apply(input, settings.CameraRaw, settings.CameraRawScale, settings.Seed, preview,
+                cancellation: cancellation), 0, 0);
+        var next = FilterPixels(input, settings with { ClampEdges = coversCanvas || settings.ClampEdges }, cancellation: cancellation);
         try
         {
+            cancellation.ThrowIfCancellationRequested();
             if (!DocumentLimits.FitsSurface(next.Result.Width, next.Result.Height))
                 throw new InvalidOperationException("The smart filter exceeds the surface size limit.");
             FilterBlending.Apply(input, next.Result, next.GrowX, next.GrowY, filter.Opacity, filter.Blend);
@@ -162,8 +175,9 @@ public sealed partial class EditorSession
     private const long PrefixByteLimit = 128L * 1024 * 1024;
 
     private void RenderSmartFilters(Layer layer, Document? budgetDocument = null, Guid? cameraRawFilter = null,
-        CameraRawPreview cameraRawPreview = default)
+        CameraRawPreview cameraRawPreview = default, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         var source = layer.FilterSource!; var old = layer.Pixels!;
         var maskPlacement = layer.MaskTransform != null ? layer.MaskMatrix : (SKMatrix?)null;
         var originalSource = source;
@@ -205,7 +219,7 @@ public sealed partial class EditorSession
                 var runStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
                 var next = RunSmartFilter(result, filters[i], coversCanvas,
-                    preview: filters[i].Id == cameraRawFilter ? cameraRawPreview : default);
+                    preview: filters[i].Id == cameraRawFilter ? cameraRawPreview : default, cancellation: cancellation);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("Smart Filter kernel and output", runStart);
 #endif
@@ -233,6 +247,7 @@ public sealed partial class EditorSession
                 ownsResult = true;
                 growX = layer.FilterPaddingX; growY = layer.FilterPaddingY;
             }
+            cancellation.ThrowIfCancellationRequested();
             var resizeMask = maskPlacement == null && layer.Mask != null && (old.Width != result.Width ||
                 old.Height != result.Height || growX != layer.FilterPaddingX || growY != layer.FilterPaddingY);
             var retained = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance) { result, source };

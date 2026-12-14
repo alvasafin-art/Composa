@@ -59,10 +59,10 @@ internal static unsafe class FloatGaussian
         var pixels = (Vector4*)image.GetPixels();
         var scratch = (Vector4*)temporary.GetPixels();
         int stride = image.RowBytes / 16, scratchStride = temporary.RowBytes / 16;
-        Parallel.For(0, h, y => Row(pixels + y * stride, scratch + y * scratchStride, w, radius, kernel, clamp));
+        FilterExecution.For(0, h, y => Row(pixels + y * stride, scratch + y * scratchStride, w, radius, kernel, clamp));
 
         const int block = 32;
-        Parallel.For(0, (w + block - 1) / block, band =>
+        FilterExecution.For(0, (w + block - 1) / block, band =>
         {
             int left = band * block, count = Math.Min(block, w - left);
             var strip = ArrayPool<Vector4>.Shared.Rent(2 * count * h);

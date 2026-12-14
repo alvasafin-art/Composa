@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using Avalonia;
@@ -612,7 +613,11 @@ public sealed class InteractiveFilterUiTests
         session.ActiveLayer.Pixels = source;
         var reference = new EditorSession(session.Document.Clone());
         var history = session.History.CurrentId;
-        var window = Open(session);
+        var window = new MainWindow { Width = 1280, Height = 820 };
+        var probe = CanvasNativeFrameProbe.Install(window);
+        window.Show();
+        window.AddSession(session);
+        Pump();
         try
         {
             var (operation, editor) = await OpenFilter(window, kind, smart: false);
@@ -624,50 +629,54 @@ public sealed class InteractiveFilterUiTests
             var start = field.TranslatePoint(field.TrackBounds.Center, window)!.Value;
             var initialValue = field.Value;
             var patch = Screen(window.Canvas, window, new(width / 2, height / 2));
-            using var pixels = Pixels.NewColor(64, 30);
-            var sample = new PixelRect((int)(patch.X * window.RenderScaling) - 32, (int)(patch.Y * window.RenderScaling) - 15, 64, 30);
-            byte[] Frame()
+            probe.Sample = SKRectI.Create((int)(patch.X * window.RenderScaling) - 32, (int)(patch.Y * window.RenderScaling) - 15, 64, 30);
+            string Frame()
             {
+                probe.InvalidateVisual();
                 Pump();
-                using var bitmap = window.GetLastRenderedFrame() ?? window.CaptureRenderedFrame();
-                Assert.NotNull(bitmap);
-                bitmap.CopyPixels(sample, pixels.GetPixels(), pixels.ByteCount, pixels.RowBytes);
-                return pixels.Bytes;
+                Assert.Null(probe.Error);
+                return probe.Latest;
             }
 
-            // Let the initial grade settle and then use actual track input. Observe only image pixels in the displayed frame.
+            // Capture the first non-neutral update separately from the continuous input stream.
             await Task.Delay(200, token);
-            var previous = Frame();
+            var initial = Frame();
+            var coldInput = Stopwatch.GetTimestamp();
+            SetField(controls, label, initialValue + (label == "Exposure" ? 1 : 15));
+            await Await(() => Frame() != initial);
+            var firstAdjustment = Stopwatch.GetElapsedTime(coldInput, Volatile.Read(ref probe.LastAt)).TotalMilliseconds;
+            SetField(controls, label, initialValue);
+            await Await(() => Frame() == initial);
+            var previous = initial;
             var seen = new List<long>();
             const int moves = 32;
             double travel = field.TrackBounds.Width * .39;
             Avalonia.Point To(int step) => start + new Avalonia.Vector(step * travel / moves, 0);
-            var released = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var input = new ConcurrentQueue<int>();
             window.MouseDown(start, MouseButton.Left);
             long firstInput = Stopwatch.GetTimestamp();
+            // The producer timestamps arrivals independently of frame capture and input processing on the UI thread.
             var producer = Task.Run(async () =>
             {
                 for (int i = 1; i <= moves; i++)
                 {
                     var remaining = TimeSpan.FromMilliseconds((i - 1) * 16) - Stopwatch.GetElapsedTime(firstInput);
                     if (remaining > TimeSpan.Zero) await Task.Delay(remaining, token);
-                    var point = To(i);
-                    Dispatcher.UIThread.Post(() => window.MouseMove(point, RawInputModifiers.LeftMouseButton), DispatcherPriority.Input);
+                    input.Enqueue(i);
                 }
-                Dispatcher.UIThread.Post(() =>
-                {
-                    window.MouseUp(To(moves), MouseButton.Left);
-                    released.TrySetResult(Stopwatch.GetTimestamp());
-                }, DispatcherPriority.Input);
+                var releaseDelay = TimeSpan.FromMilliseconds(moves * 16) - Stopwatch.GetElapsedTime(firstInput);
+                if (releaseDelay > TimeSpan.Zero) await Task.Delay(releaseDelay, token);
             }, token);
-            while (!released.Task.IsCompleted)
+            while (!producer.IsCompleted || !input.IsEmpty)
             {
+                while (input.TryDequeue(out var step)) window.MouseMove(To(step), RawInputModifiers.LeftMouseButton);
                 var next = Frame();
-                if (!next.AsSpan().SequenceEqual(previous)) { previous = next; seen.Add(Stopwatch.GetTimestamp()); }
+                if (next != previous) { previous = next; seen.Add(Volatile.Read(ref probe.LastAt)); }
                 await Task.Delay(4, token);
             }
             await producer;
-            var release = await released.Task;
+            var release = Stopwatch.GetTimestamp();
+            window.MouseUp(To(moves), MouseButton.Left);
             var finalValue = field.Value;
             Assert.True(finalValue > initialValue);
             Assert.Same(source, session.ActiveLayer.Pixels);
@@ -679,15 +688,15 @@ public sealed class InteractiveFilterUiTests
             for (int i = 0; i < 35; i++)
             {
                 var next = Frame();
-                if (!next.AsSpan().SequenceEqual(previous)) { previous = next; lastChange = Stopwatch.GetTimestamp(); }
+                if (next != previous) { previous = next; lastChange = Volatile.Read(ref probe.LastAt); }
                 await Task.Delay(8, token);
             }
 
             // Replay the last value independently to ensure the last displayed frame was the latest input.
             SetField(controls, label, initialValue);
-            await Await(() => !Frame().AsSpan().SequenceEqual(previous));
+            await Await(() => Frame() != previous);
             SetField(controls, label, finalValue);
-            await Await(() => Frame().AsSpan().SequenceEqual(previous));
+            await Await(() => Frame() == previous);
             var apply = Stopwatch.GetTimestamp();
             Accept(editor);
             await operation.WaitAsync(TimeSpan.FromSeconds(20), token);
@@ -700,10 +709,76 @@ public sealed class InteractiveFilterUiTests
             session.Undo();
             Assert.Same(source, session.ActiveLayer!.Pixels);
             TestContext.Current.TestOutputHelper?.WriteLine(
-                $"{kind}/{label} changed frames during drag={duringDrag}, first-visible={Stopwatch.GetElapsedTime(firstInput, seen[0]).TotalMilliseconds:F1} ms, " +
+                $"{kind}/{label} first adjustment={firstAdjustment:F1} ms, changed frames during drag={duringDrag}, " +
+                $"first-visible={Stopwatch.GetElapsedTime(firstInput, seen[0]).TotalMilliseconds:F1} ms, " +
                 $"last-visible after release={(lastChange == 0 ? 0 : Stopwatch.GetElapsedTime(release, lastChange).TotalMilliseconds):F1} ms, apply={applyMs:F1} ms");
         }
         finally { Close(window, session); }
+    }
+
+    [AvaloniaFact]
+    public async Task A_paused_4K_filter_at_100_percent_shows_the_exact_view_and_cancel_rejects_late_frames()
+    {
+        const int width = 3840, height = 2160;
+        var token = TestContext.Current.CancellationToken;
+        var session = EditorSession.NewCanvas(width, height, new SKColor(62, 37, 110));
+        var layer = session.ActiveLayer!;
+        var image = Pixels.Clone(layer.Pixels!);
+        using (var drawing = new SKCanvas(image))
+        using (var paint = new SKPaint { Color = new SKColor(160, 122, 41) })
+            for (int x = 3; x < width; x += 11) drawing.DrawRect(x, 0, 4, height, paint);
+        layer.Pixels = image;
+        var initialState = session.History.CurrentId;
+        const double finalRadius = 13;
+        var settings = new FilterSettings { Kind = FilterKind.GaussianBlur, Radius = finalRadius };
+        var reference = new EditorSession(session.Document.Clone());
+        reference.ApplyFilter(settings);
+        var exact = Sample(reference);
+        var original = Sample(session);
+        Assert.False(original.AsSpan().SequenceEqual(exact));
+
+        var window = Open(session);
+        try
+        {
+            var (operation, editor) = await OpenFilter(window, settings.Kind, smart: false);
+            window.Canvas.ZoomTo(1);
+            window.Canvas.CenterOn(new SKPoint(width / 2, height / 2));
+            Pump();
+            var firstInput = Stopwatch.GetTimestamp();
+            SetField(editor, "Radius", 27);
+            SetField(editor, "Radius", 31);
+            SetField(editor, "Radius", finalRadius);
+            await Await(() => Sample(session).AsSpan().SequenceEqual(exact));
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                $"3840x2160 at 100%, latest input to exact viewport={Stopwatch.GetElapsedTime(firstInput).TotalMilliseconds:F1} ms");
+            Assert.Same(image, layer.Pixels);
+            Assert.Equal(initialState, session.History.CurrentId);
+
+            // Invalidate the exact generation, let another expensive job start, then close the dialog.
+            SetField(editor, "Radius", 37);
+            Assert.False(Sample(session).AsSpan().SequenceEqual(exact));
+            await Task.Delay(180, token);
+            SetField(editor, "Radius", 41);
+            SetField(editor, "Radius", 46);
+            Cancel(editor);
+            await operation.WaitAsync(TimeSpan.FromSeconds(12), token);
+            for (var i = 0; i < 12; i++)
+            {
+                await Task.Delay(20, token);
+                Pump();
+                Assert.Equal(original, Sample(session));
+            }
+            Assert.Same(image, session.ActiveLayer!.Pixels);
+            Assert.Equal(initialState, session.History.CurrentId);
+        }
+        finally { Close(window, session); }
+
+        static byte[] Sample(EditorSession editor)
+        {
+            using var patch = Pixels.NewColor(127, 91);
+            editor.RenderViewportFrame(patch, patch.Info.Rect, new RenderView(1, new SKPoint(width / 2 - 64, height / 2 - 46)));
+            return patch.Bytes;
+        }
     }
 
     [AvaloniaFact]

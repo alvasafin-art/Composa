@@ -68,10 +68,15 @@ public sealed partial class EditorSession
         if (IsEditingComponent && constrainChannels && layer.Pixels is { } before && !ReferenceEquals(before, bitmap)) Pixels.ConstrainChannels(bitmap, before, EditingRgbChannels);
         if (!IsEditingMask && !IsEditingComponent && !IsStroking && layer.Pixels is { } original && EffectiveLocks(layer).HasFlag(LayerLocks.Transparency)
             && !ReferenceEquals(bitmap, original)) bitmap = Pixels.WithAlphaOf(bitmap, original);
+        StoreTarget(layer, bitmap);
+        return bitmap;
+    }
+
+    private void StoreTarget(Layer layer, SKBitmap bitmap)
+    {
         if (EditingAlphaChannel is { } alpha) document.AlphaChannels[alpha] = bitmap;
         else if (IsEditingSmartFilterMask) layer.SmartFilterMask = bitmap;
         else if (IsEditingMask) layer.Mask = bitmap; else layer.Pixels = bitmap;
-        return bitmap;
     }
 
     /// <summary>The matrix from the edit target's pixel grid to the document.</summary>
@@ -196,7 +201,7 @@ public sealed partial class EditorSession
     }
 
     /// <summary>original + (modified - original) × selection, for both color and mask bitmaps. Takes ownership of <paramref name="modified"/>.</summary>
-    public static unsafe SKBitmap MixBySelection(SKBitmap original, SKBitmap modified, SKBitmap? selection)
+    public static unsafe SKBitmap MixBySelection(SKBitmap original, SKBitmap modified, SKBitmap? selection, CancellationToken cancellation = default)
     {
         if (selection == null) return modified;
         int width = original.Width, height = original.Height;
@@ -207,10 +212,13 @@ public sealed partial class EditorSession
             var before = new PixelBuffer(original); var after = new PixelBuffer(modified);
             var coverage = selection.GetPixelSpan();
             for (var y = 0; y < height; y++)
-            for (var x = 0; x < width; x++)
             {
-                var amount = x < maskWidth && y < maskHeight ? coverage[y * maskStride + x] / 255f : 0;
-                after.Write(x, y, before.Read(x, y) * (1 - amount) + after.Read(x, y) * amount);
+                cancellation.ThrowIfCancellationRequested();
+                for (var x = 0; x < width; x++)
+                {
+                    var amount = x < maskWidth && y < maskHeight ? coverage[y * maskStride + x] / 255f : 0;
+                    after.Write(x, y, before.Read(x, y) * (1 - amount) + after.Read(x, y) * amount);
+                }
             }
             Pixels.Invalidate(modified);
             return modified;
@@ -218,7 +226,7 @@ public sealed partial class EditorSession
         var bpp = original.BytesPerPixel;
         byte* o = (byte*)original.GetPixels(), m = (byte*)modified.GetPixels(), s = (byte*)selection.GetPixels();
         int originalStride = original.RowBytes, modifiedStride = modified.RowBytes;
-        Parallel.For(0, height, y =>
+        FilterExecution.For(0, height, y =>
         {
             byte* orow = o + (long)y * originalStride, mrow = m + (long)y * modifiedStride;
             for (var x = 0; x < width; x++)
@@ -231,7 +239,7 @@ public sealed partial class EditorSession
                     mrow[i] = (byte)(orow[i] + ((mrow[i] - orow[i]) * cover + 127) / 255);
                 }
             }
-        });
+        }, cancellation);
         return modified;
     }
 
@@ -460,6 +468,8 @@ public sealed partial class EditorSession
     private static (SKBitmap Result, int GrowX, int GrowY) FilterPixels(SKBitmap source, FilterSettings settings,
         CameraRawPreview preview = default, CameraRawPixels.DraftCache? cache = null, CancellationToken cancellation = default)
     {
+        using var work = FilterExecution.Begin(cancellation);
+        cancellation.ThrowIfCancellationRequested();
         (SKBitmap Result, int GrowX, int GrowY) Run(SKBitmap pixels) =>
             settings.Kind == FilterKind.CameraRaw
                 ? (CameraRawPixels.Apply(pixels, settings.CameraRaw, settings.CameraRawScale, settings.Seed, preview, cache, cancellation), 0, 0)
@@ -494,24 +504,33 @@ public sealed partial class EditorSession
         var canGrow = !IsEditingMask && !IsEditingComponent && previewSelection == null && previewOriginalMask == null
             && !EffectiveLocks(layer).HasFlag(LayerLocks.Transparency)
             && previewTransform!.IsPureTranslation(original.Width, original.Height);
-        if ((growX > 0 || growY > 0) && !canGrow)
-        {
-            var cropped = new SKBitmap(original.Info);
-            using (var canvas = new SKCanvas(cropped))
-            using (var paint = new SKPaint { BlendMode = SKBlendMode.Src })
-                canvas.DrawBitmap(result, -growX, -growY, paint);
-            result.Dispose();
-            result = cropped;
-            growX = growY = 0;
-        }
-        if (growX == 0 && growY == 0 && mix) result = MixBySelection(original, result, previewSelection);
+        (result, growX, growY) = PreparePreviewPixels(original, result, growX, growY, canGrow, mix ? previewSelection : null);
         var previous = Target(layer);
         if (!ReferenceEquals(SetTarget(layer, result), result)) result.Dispose();
         if (!ReferenceEquals(previous, original)) { Pixels.Invalidate(previous); previous.Dispose(); }
-        layer.Transform = growX == 0 && growY == 0
-            ? previewTransform!
-            : LayerTransform.Identity(result.Width, result.Height) with { X = previewTransform!.X - growX, Y = previewTransform.Y - growY };
+        layer.Transform = FilterResultTransform(previewTransform!, result, growX, growY);
         Invalidate(Geometry.Union(before, AffectedArea(layer)));
+    }
+
+    private static LayerTransform FilterResultTransform(LayerTransform basis, SKBitmap result, int growX, int growY) =>
+        growX == 0 && growY == 0 ? basis : LayerTransform.Identity(result.Width, result.Height) with { X = basis.X - growX, Y = basis.Y - growY };
+
+    private static (SKBitmap Pixels, int GrowX, int GrowY) PreparePreviewPixels(SKBitmap original, SKBitmap result,
+        int growX, int growY, bool canGrow, SKBitmap? selection, CancellationToken cancellation = default)
+    {
+        try
+        {
+            if ((growX > 0 || growY > 0) && !canGrow)
+            {
+                var cropped = AlignDraft(original, result, -growX, -growY);
+                result.Dispose();
+                result = cropped;
+                growX = growY = 0;
+            }
+            if (growX == 0 && growY == 0) MixBySelection(original, result, selection, cancellation);
+            return (result, growX, growY);
+        }
+        catch { result.Dispose(); throw; }
     }
 
     public void CommitPreview()

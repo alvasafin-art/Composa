@@ -1693,13 +1693,12 @@ public sealed partial class MainWindow
                 result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = draft.Render(value); },
                     changing: draft.Invalidate, showProperties: (title, body) => ShowPropertiesEditor(title, body));
             }
-            await draft.StopAsync();
             if (result == null || result.IsIdentity || !Current()) { target.CancelPreview(); return; }
             var enabled = IsEnabled;
             IsEnabled = false;
             try
             {
-                if (await target.PreviewFilterAsync(result, Current))
+                if (await draft.ApplyAsync(result))
                 {
                     target.CommitPreview();
                     lastFilter = result;
@@ -1709,7 +1708,7 @@ public sealed partial class MainWindow
             }
             finally { IsEnabled = enabled; }
         }
-        catch (Exception error) { await draft.StopAsync(); target.CancelPreview(); ShowProblem(error.Message); }
+        catch (Exception error) { target.CancelPreview(); ShowProblem(error.Message); }
     }
 
     private async Task NewAdjustmentLayer(AdjustmentKind kind)

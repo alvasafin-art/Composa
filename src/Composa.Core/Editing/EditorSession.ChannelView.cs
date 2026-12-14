@@ -36,7 +36,7 @@ public sealed partial class EditorSession
         {
             using var canvas = new SKCanvas(coverage); canvas.Scale(view.Scale); canvas.Translate(-localView.Origin.X, -localView.Origin.Y);
             var plane = document.AlphaChannels[EditingAlphaChannel!];
-            if (DisplayFilterFrame is { Alpha: { } preview } draft && draft.AlphaChannel == EditingAlphaChannel)
+            if (ViewFilterDraft is { Alpha: { } preview } draft && draft.AlphaChannel == EditingAlphaChannel)
             {
                 plane = preview;
                 var placement = draft.AlphaToDocument;

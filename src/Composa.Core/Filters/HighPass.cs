@@ -27,7 +27,7 @@ public static unsafe partial class ImageFilters
                 using (var canvas = new SKCanvas(blurred))
                 using (var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src }) canvas.DrawBitmap(tile, 0, 0, paint);
                 var soft = new PixelBuffer(blurred);
-                Parallel.For(top, bottom, y =>
+                FilterExecution.For(top, bottom, y =>
                 {
                     for (var x = 0; x < width; x++)
                     {

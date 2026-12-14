@@ -228,7 +228,7 @@ public static unsafe partial class ImageFilters
         }
         var input = new PixelBuffer(source);
         var output = new PixelBuffer(result);
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             for (var x = 0; x < source.Width; x++)
             {
@@ -268,7 +268,7 @@ public static unsafe partial class ImageFilters
             var info = result.Info;
             var address = result.GetPixels();
             int stride = result.RowBytes;
-            Parallel.For(0, bands, i =>
+            FilterExecution.For(0, bands, i =>
             {
                 int start = info.Height * i / bands;
                 int end = info.Height * (i + 1) / bands;
@@ -277,7 +277,7 @@ public static unsafe partial class ImageFilters
                 using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
                 surface.Canvas.DrawImage(image, pad, pad - start, paint);
             });
-            result.NotifyPixelsChanged();
+            Pixels.Invalidate(result);
             return result;
         }
         catch
@@ -352,7 +352,7 @@ public static unsafe partial class ImageFilters
         var result = Pixels.Clone(source);
         byte* dst = (byte*)result.GetPixels(), soft = (byte*)blurred.GetPixels();
         var s = (float)strength;
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             var blur = soft + (long)y * blurred.RowBytes;
@@ -370,7 +370,7 @@ public static unsafe partial class ImageFilters
         var result = Pixels.Clone(source);
         var dst = (byte*)result.GetPixels();
         var spread = (float)(Math.Clamp(amount, 0, AddNoiseAdjustment.MaxAmount) / 100 * 127.5);
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             for (var x = 0; x < source.Width; x++)
@@ -400,7 +400,7 @@ public static unsafe partial class ImageFilters
         byte* src = (byte*)source.GetPixels(), dst = (byte*)result.GetPixels();
         double cx = w / 2.0, cy = h / 2.0, norm = Math.Sqrt(cx * cx + cy * cy);
         var k = distortion * 0.5;
-        Parallel.For(0, h, y =>
+        FilterExecution.For(0, h, y =>
         {
             for (var x = 0; x < w; x++)
             {
@@ -468,7 +468,7 @@ public static unsafe partial class ImageFilters
         double midpoint = Math.Clamp(settings.VignetteMidpoint, 0, 100), roundness = Math.Clamp(settings.VignetteRoundness, -100, 100);
         double feather = Math.Clamp(settings.VignetteFeather, 0, 100), highlights = Math.Clamp(settings.VignetteHighlights, 0, 100) / 100;
         var dst = (byte*)result.GetPixels();
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             for (var x = 0; x < source.Width; x++)
@@ -524,7 +524,7 @@ public static unsafe partial class ImageFilters
         // The lights alone: each pixel scaled by how far its brightness rises above the knee, so gray areas shed nothing.
         using var lights = Pixels.Clone(source);
         var lit = (byte*)lights.GetPixels();
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = lit + (long)y * lights.RowBytes;
             for (var x = 0; x < source.Width; x++)
@@ -545,7 +545,7 @@ public static unsafe partial class ImageFilters
         using (var canvas = new SKCanvas(result)) canvas.DrawBitmap(source, pad, pad);
         byte* dst = (byte*)result.GetPixels(), soft = (byte*)glow.GetPixels();
         var gain = Math.Max(0, intensity);
-        Parallel.For(0, h, y =>
+        FilterExecution.For(0, h, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             var shed = soft + (long)y * glow.RowBytes;
@@ -581,7 +581,7 @@ public static unsafe partial class ImageFilters
         BlurInPlace(blurred, (float)Math.Max(0.5, settings.TonalRadius));
         var strength = amount / 50;
         byte* dst = (byte*)result.GetPixels(), soft = (byte*)blurred.GetPixels();
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             var baseRow = soft + (long)y * blurred.RowBytes;
@@ -643,6 +643,7 @@ public static unsafe partial class ImageFilters
         var bg = (byte*)background.GetPixels();
         foreach (var (x, y) in seeds)
         {
+            FilterExecution.Checkpoint();
             if (bg[(long)y * background.RowBytes + x] != 0) continue;
             using var region = Selections.MagicWand.Select(source, x, y, tol, contiguous: true, smooth: false);
             var r = (byte*)region.GetPixels();

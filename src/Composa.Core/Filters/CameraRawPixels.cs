@@ -289,7 +289,7 @@ public static unsafe class CameraRawPixels
             if ((long)width * height > 4 * 1024 * 1024)
                 return (x, y) => sample((int)Math.Floor(x * step), (int)Math.Floor(y * step));
             var values = new float[checked(width * height)];
-            Parallel.For(0, height, y =>
+            FilterExecution.For(0, height, y =>
             {
                 var row = y * width;
                 var cy = (int)Math.Floor(y * step);
@@ -462,11 +462,7 @@ public static unsafe class CameraRawPixels
         return hue < 0 ? hue + 360 : hue;
     }
 
-    private static void ForRows(int height, Action<int> row, CancellationToken cancellation = default)
-    {
-        if (cancellation.CanBeCanceled) Parallel.For(0, height, new ParallelOptions { CancellationToken = cancellation }, row);
-        else Parallel.For(0, height, row);
-    }
+    private static void ForRows(int height, Action<int> row, CancellationToken cancellation = default) => FilterExecution.For(0, height, row, cancellation);
 
     private static int ClampedIndex(int index, int limit) => index < 0 ? 0 : index >= limit ? limit - 1 : index;
 

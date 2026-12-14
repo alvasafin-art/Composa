@@ -88,7 +88,6 @@ public sealed partial class MainWindow
                 result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = preview.Render(value); },
                     changing: preview.Invalidate, allowNeutralNoise: existing != null, showProperties: (title, body) => ShowPropertiesEditor(title, body));
             }
-            await draft!.StopAsync();
             if (result == null || existing == null && result.IsIdentity || !Current()) target.Cancel();
             else
             {
@@ -96,9 +95,7 @@ public sealed partial class MainWindow
                 IsEnabled = false;
                 try
                 {
-                    var filters = existing == null ? old.Append(new SmartFilter(id, result)).ToArray()
-                        : old.Select(f => f.Id == id ? f with { Settings = result } : f).ToArray();
-                    if (await Busy(() => target.PreviewSmartFiltersAsync(layer, filters, Current))) target.Commit();
+                    if (await Busy(() => draft!.ApplyAsync(result))) target.Commit();
                     else target.Cancel();
                 }
                 finally { IsEnabled = enabled; }
@@ -106,7 +103,7 @@ public sealed partial class MainWindow
         }
         catch
         {
-            if (draft != null) { await draft.StopAsync(); target.Cancel(); }
+            if (draft != null) target.Cancel();
             throw;
         }
         finally { if (draft != null) await draft.DisposeAsync(); }

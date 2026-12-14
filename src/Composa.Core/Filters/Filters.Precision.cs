@@ -33,7 +33,7 @@ public static unsafe partial class ImageFilters
         FloatGaussian.ApplyInPlace(blurred, sigma);
         var result = Pixels.Clone(source);
         var output = new PixelBuffer(result); var soft = new PixelBuffer(blurred);
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             for (var x = 0; x < source.Width; x++)
             {
@@ -49,7 +49,7 @@ public static unsafe partial class ImageFilters
         var result = Pixels.NewLike(source);
         var input = new PixelBuffer(source); var output = new PixelBuffer(result);
         double cx = source.Width / 2.0, cy = source.Height / 2.0, norm = Math.Sqrt(cx * cx + cy * cy);
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             for (var x = 0; x < source.Width; x++)
             {
@@ -72,7 +72,7 @@ public static unsafe partial class ImageFilters
         if (settings.VignetteAmount <= 0 || frame.Width <= 0 || frame.Height <= 0) return result;
         var output = new PixelBuffer(result);
         var color = new SKColor(settings.VignetteColor);
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             for (var x = 0; x < source.Width; x++)
             {
@@ -108,7 +108,7 @@ public static unsafe partial class ImageFilters
         using (var canvas = new SKCanvas(result)) canvas.DrawBitmap(source, pad, pad);
         var output = new PixelBuffer(result);
         var gain = (float)Math.Max(0, intensity);
-        Parallel.For(0, result.Height, y =>
+        FilterExecution.For(0, result.Height, y =>
         {
             for (var x = 0; x < result.Width; x++)
             {
@@ -129,7 +129,7 @@ public static unsafe partial class ImageFilters
         using var blurred = Pixels.Clone(source);
         FloatGaussian.ApplyInPlace(blurred, Math.Max(.5, settings.TonalRadius));
         var output = new PixelBuffer(result); var soft = new PixelBuffer(blurred);
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             for (var x = 0; x < source.Width; x++)
             {

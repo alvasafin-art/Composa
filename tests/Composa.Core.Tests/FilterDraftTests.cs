@@ -115,6 +115,56 @@ public class FilterDraftTests
         Assert.Same(image, session.ActiveLayer!.Pixels);
     }
 
+    [Theory]
+    [InlineData(ColorDepth.Eight)]
+    [InlineData(ColorDepth.Sixteen)]
+    public async Task Exact_refinement_matches_native_view_and_reuse_preserves_selection_and_history(ColorDepth depth)
+    {
+        var document = new Document(810, 510) { Depth = depth, Profile = RgbProfile.DisplayP3 };
+        using var image = Pattern(810, 510, depth);
+        document.InsertAboveActive(Layer.Raster("Image", image));
+        var session = new EditorSession(document);
+        session.SelectRect(SKRect.Create(72, 33, 390, 220));
+        var reference = new EditorSession(document.Clone());
+        var initial = session.History.CurrentId;
+        var settings = new FilterSettings { Kind = FilterKind.CameraRaw, CameraRaw = new() { Exposure = .62, Clarity = 29 } };
+        reference.ApplyFilter(settings);
+        using var canonical = Render(reference);
+        using var before = Render(session);
+        Assert.True(session.BeginFilter(settings.Kind));
+        using var draft = session.CreateFilterDraft();
+
+        Assert.True(await draft.RenderAsync(settings, default, (SKRect)document.Bounds, .5, () => true, default));
+        using var approximate = Render(session);
+        Assert.NotEqual(canonical.Bytes, approximate.Bytes);
+        Assert.True(await draft.RenderExactAsync(settings, default, () => true, default));
+        using var refined = Render(session);
+        Assert.Equal(canonical.Bytes, refined.Bytes);
+        Assert.Same(image, session.ActiveLayer!.Pixels);
+        Assert.Equal(initial, session.History.CurrentId);
+        var captured = session.CaptureCanvasFrame();
+        Assert.NotNull(captured);
+        Assert.True(session.MatchesCanvasPresentation(captured!));
+
+        draft.InvalidateExactFrame();
+        Assert.False(session.MatchesCanvasPresentation(captured!));
+        using var revoked = Render(session);
+        Assert.Equal(before.Bytes, revoked.Bytes);
+        int checks = 0;
+        var stale = settings with { CameraRaw = settings.CameraRaw with { Exposure = -1 } };
+        Assert.False(await draft.RenderExactAsync(stale, default, () => Interlocked.Increment(ref checks) == 1, default));
+        using var afterStale = Render(session);
+        Assert.Equal(before.Bytes, afterStale.Bytes);
+
+        Assert.True(draft.TryApplyExact(settings));
+        session.CommitPreview();
+        Assert.Equal(reference.ActiveLayer!.Pixels!.Bytes, session.ActiveLayer!.Pixels!.Bytes);
+        Assert.Equal(depth, Pixels.DepthOf(session.ActiveLayer.Pixels));
+        Assert.Equal(RgbProfile.DisplayP3, Pixels.ProfileOf(session.ActiveLayer.Pixels));
+        session.Undo();
+        Assert.Same(image, session.ActiveLayer!.Pixels);
+    }
+
     [Fact]
     public async Task Alpha_plane_preview_uses_selection_and_clears_on_cancel()
     {
@@ -178,7 +228,20 @@ public class FilterDraftTests
             Assert.Same(original, layer.Pixels);
             Assert.Same(originalStack, layer.SmartFilters);
         }
-        session.Cancel();
+
+        var final = grade with { CameraRaw = new() { Exposure = 1.3, Clarity = 18 } };
+        reference.ChangeSmartFilter(reference.ActiveLayer!, id, final);
+        Assert.True(await draft.RenderExactAsync(final, default, () => true, default));
+        using var exactView = Render(session);
+        using var exactReference = Render(reference);
+        Assert.Equal(exactReference.Bytes, exactView.Bytes);
+        Assert.Same(original, layer.Pixels);
+        Assert.Same(mask, layer.SmartFilterMask);
+        Assert.True(draft.TryApplyExact(final));
+        session.Commit();
+        Assert.Equal(reference.ActiveLayer!.Pixels!.Bytes, layer.Pixels!.Bytes);
+        Assert.Same(mask, layer.SmartFilterMask);
+        Assert.Equal(final, layer.SmartFilters.Single(filter => filter.Id == id).Settings);
     }
 
     private static SKBitmap Pattern(int width, int height, ColorDepth depth)

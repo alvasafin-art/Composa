@@ -9,10 +9,6 @@ public sealed partial class EditorSession
 {
     private StrokeFramePixels? strokeFramePixels;
     private bool canvasPropertyEdit;
-    // A published filter result is immutable. Keep it out of the document used
-    // by export, history and the navigator, even when a worker owns the frame.
-    private FilterDraftFrame? capturedFilterFrame;
-    private FilterDraftFrame? DisplayFilterFrame => capturedFilterFrame ?? (IsInteracting ? filterDraftFrame : null);
 
     /// <summary>Starts a preview whose edits replace properties and share immutable pixel planes.</summary>
     public void BeginCanvasPropertyEdit(string name)
@@ -22,8 +18,7 @@ public sealed partial class EditorSession
     }
 
     public bool CanCaptureCanvasRenderFrame => CanCaptureCanvasFrame ||
-        (strokeFramePixels != null && transactionDepth == 0 || canvasPropertyEdit && IsInteracting ||
-         filterDraftFrame != null && IsInteracting && transactionDepth == 0) &&
+        (strokeFramePixels != null && transactionDepth == 0 || canvasPropertyEdit && IsInteracting) &&
         mockupViewport == null && fontSample == null && !IsEditingText;
 
     /// <summary>Captures render metadata and the source damage since the last stroke capture.</summary>
@@ -31,11 +26,6 @@ public sealed partial class EditorSession
     {
         if (!CanCaptureCanvasRenderFrame) return null;
         var snapshot = CaptureCanvasFrameState();
-        if (filterDraftFrame is { } draft && IsInteracting)
-        {
-            snapshot.capturedFilterFrame = draft with { Layer = draft.Layer?.Clone() };
-            return new(snapshot, null, null) { FilterEdit = pendingBefore };
-        }
         if (strokeFramePixels is not { } pixels || stroke is not { } current || strokeLayer is not { } owner)
             return new(snapshot, null, null);
 
@@ -74,13 +64,11 @@ public sealed partial class EditorSession
         }
 
         public EditorSession Snapshot { get; }
-        internal Document? FilterEdit { get; init; }
         public bool IsStroke => update != null;
         internal long PatchedBytes => update?.PatchedBytes ?? 0;
 
         // A commit can end the stroke without replacing the Document.
         public bool IsCurrent(EditorSession source) => (update == null || ReferenceEquals(update.Owner, source.strokeFramePixels)) &&
-            (FilterEdit == null || ReferenceEquals(FilterEdit, source.pendingBefore) && source.filterDraftFrame != null) &&
             source.MatchesCanvasPresentation(Snapshot);
 
         public void Prepare()

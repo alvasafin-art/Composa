@@ -610,13 +610,14 @@ public sealed partial class EditorSession
         var snapshot = CaptureNavigatorView();
         snapshot.capturedWarpLayer = WarpEdit?.Layer.Id;
         snapshot.capturedWarpIdentity = CanvasWarpIdentity;
+        CaptureFilterDraft(snapshot);
         return snapshot;
     }
 
     // TransformEdit changes placement records, never the borrowed source planes.
     // Channel/floating previews and enclosing scripted transactions own mutable pixels.
     public bool CanCaptureCanvasFrame => (!IsInteracting || Transform != null && channelTransform == null &&
-        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || WarpEdit != null && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
+        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || (WarpEdit != null || ViewFilterDraft != null) && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
         mockupViewport == null && fontSample == null;
 
     public bool MatchesCanvasPresentation(EditorSession snapshot) =>
@@ -624,7 +625,7 @@ public sealed partial class EditorSession
         document.Depth == snapshot.document.Depth && document.ColorMode == snapshot.document.ColorMode && document.Profile.Equals(snapshot.document.Profile) &&
         editingAlphaChannel == snapshot.editingAlphaChannel && VisibleRgbChannels == snapshot.VisibleRgbChannels &&
         AlphaChannelOverlay == snapshot.AlphaChannelOverlay && SoloLayerId == snapshot.SoloLayerId &&
-        comparisonGroup == snapshot.comparisonGroup && CanvasWarpIdentity == snapshot.capturedWarpIdentity;
+        comparisonGroup == snapshot.comparisonGroup && CanvasWarpIdentity == snapshot.capturedWarpIdentity && MatchesFilterDraft(snapshot);
 
     public void RenderView(SKBitmap target, SKRectI area, RenderView view) => RenderViewportFrame(target, area, view);
 
@@ -691,7 +692,7 @@ public sealed partial class EditorSession
     {
         var options = CurrentOptions();
         var sample = ActiveLayer?.Id == fontSample?.Id ? fontSample : null;
-        var draft = DisplayFilterFrame?.Layer;
+        var draft = ViewFilterDraft?.Layer;
         if (sample == null && draft == null) return options;
         var replacements = options?.Overrides ?? new Dictionary<Guid, Layer>();
         if (draft != null) replacements.TryAdd(draft.Id, draft);

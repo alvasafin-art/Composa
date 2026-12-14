@@ -70,7 +70,7 @@ public static unsafe partial class ImageFilters
         int radius = (length - 1) / 2;
         bool halfEnds = (length & 1) == 0;
         var divisor = 1d / length;
-        Parallel.For(0, lineCount, line =>
+        FilterExecution.For(0, lineCount, line =>
         {
             PixelValue Read(int position)
             {
@@ -105,7 +105,7 @@ public static unsafe partial class ImageFilters
         int begin = Math.Clamp(padX - taps.Min(tap => tap.X), 0, result.Width);
         int end = Math.Clamp(padX + sourceWidth - taps.Max(tap => tap.X), begin, result.Width);
         var weights = taps.Select(tap => Vector256.Create(tap.Weight)).ToArray();
-        Parallel.For(0, result.Height, y =>
+        FilterExecution.For(0, result.Height, y =>
         {
             byte** rows = stackalloc byte*[taps.Length];
             int count = 0;

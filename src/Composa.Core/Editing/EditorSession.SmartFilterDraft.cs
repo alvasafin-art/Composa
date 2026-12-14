@@ -15,6 +15,10 @@ public sealed partial class EditorSession
         private SKBitmap? prefix, previewSource, alphaGrid;
         private SKPointI prefixPadding;
 
+        public Guid EditedId => id;
+        private SmartFilter Edited(FilterSettings settings) => (edited ?? new SmartFilter(id, settings)) with { Settings = settings };
+        public SmartFilter[] WithEdited(FilterSettings settings) => [.. before, Edited(settings), .. after];
+
         public void Reset()
         {
             prefix?.Dispose();
@@ -38,7 +42,7 @@ public sealed partial class EditorSession
                 prefix = result.TakeOwned();
             }
             using var draft = new DraftStackResult(prefix, prefixPadding);
-            var current = (edited ?? new SmartFilter(id, settings)) with { Settings = settings };
+            var current = Edited(settings);
             Run(draft, current, preview);
             if (preview == default)
                 foreach (var filter in after) Run(draft, filter);
@@ -78,7 +82,7 @@ public sealed partial class EditorSession
             proxy.Pixels = draft.Pixels;
             proxy.Transform = LayerTransform.FromMatrix(matrix, draft.Pixels.Width, draft.Pixels.Height);
             proxy.FilterSource = previewSource;
-            proxy.SmartFilters = before.Append(current).Concat(after).ToArray();
+            proxy.SmartFilters = WithEdited(settings);
             proxy.FilterPaddingX = draft.Padding.X;
             proxy.FilterPaddingY = draft.Padding.Y;
             if (proxy.Mask != null) proxy.PlaceMask(layer.MaskMatrix);
