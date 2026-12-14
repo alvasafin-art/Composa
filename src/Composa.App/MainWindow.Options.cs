@@ -118,6 +118,8 @@ public sealed partial class MainWindow
         {
             var apply = Ui.TextButton("Apply", () => FinishSceneDepth(depth, true), accent: true);
             apply.Name = "DepthApply";
+            depth.ApplyButton = apply;
+            apply.IsEnabled = depth.ReadyToApply;
             var cancel = Flat("Cancel", () => FinishSceneDepth(depth, false));
             cancel.Name = "DepthCancel";
             Add(Ui.Label(Locale.T(DepthName(depth.Draft.Kind)), weight: Avalonia.Media.FontWeight.SemiBold),

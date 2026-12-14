@@ -1427,7 +1427,7 @@ public sealed partial class MainWindow : Window
         RebuildOptions();
         UpdateTabTitles();
         UpdateStatus();
-        foreach(var tool in toolButtons.Values) tool.Refresh();
+        RefreshToolTips();
     }
 
     private void UpdateStatus()

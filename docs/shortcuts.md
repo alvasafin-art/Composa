@@ -28,7 +28,8 @@ These are the default shortcuts. Every menu command and tool key can be changed:
 | Fill with Foreground Color | Alt+Backspace |
 | Fill with Background Color | Ctrl+Backspace |
 | Clear | Delete |
-| Content-Aware Fill | Shift+Backspace |
+| Content-Aware Fill | Shift+F5 |
+| Content-Aware Fill Workspace | Shift+Backspace |
 
 ## Select
 

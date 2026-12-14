@@ -30,6 +30,8 @@ public sealed partial class MainWindow
         public string? Status { get; set; }
         public SceneDepthEffect? Initial { get; } = draft.Effect;
         public bool CanApply => Draft.CanApply && (!Draft.UsesRelativeDepth || RelativeSceneDepth.DetailOf(Draft.Effect?.Map) == Draft.Detail);
+        public Button? ApplyButton;
+        public bool ReadyToApply => CanApply && Analysis == null && !RunningLight;
         public EditorSession? Linked;
         public int LightIndex;
         public SceneLightControls ActiveLight => Draft.Controls.LightAt(LightIndex);
@@ -418,7 +420,7 @@ public sealed partial class MainWindow
 
     private bool FinishSceneDepth(DepthWorkspace workspace, bool apply)
     {
-        if (canvas.IsDragging || apply && workspace.Analysis != null) return false;
+        if (canvas.IsDragging || apply && (workspace.Analysis != null || workspace.RunningLight)) return false;
         if (apply)
         {
             if (!workspace.CanApply)
@@ -909,7 +911,8 @@ public sealed partial class MainWindow
             var rendering = workspace.RunningLight && !canvas.IsDragging;
             var ready = workspace.CanApply && !analyzing;
             canvas.DepthEditBusy = analyzing;
-            apply.IsEnabled = ready && !rendering;
+            apply.IsEnabled = workspace.ReadyToApply;
+            if (workspace.ApplyButton != null) workspace.ApplyButton.IsEnabled = apply.IsEnabled;
             progress.IsVisible = analyzing || rendering;
             resetEffect.IsEnabled = draft.IsCurrent;
             if (obstacles != null) obstacles.IsVisible = directional || workspace.ActiveLight.Rays > 0;

@@ -303,6 +303,41 @@ public sealed partial class EditorSession
         LayersChanged?.Invoke();
     }
 
+    /// <summary>Each pointer move is immediately visible and safe to save. Fold only consecutive
+    /// steps of this gesture, never a command that intervened or a saved state.</summary>
+    public long SwipeVisibility(Layer layer, bool visible, long? previous)
+    {
+        var fold = previous == History.CurrentId && IsModified && !IsInteracting;
+        if (layer.Visible == visible) return History.CurrentId;
+        SetVisible(layer, visible);
+        if (fold) FoldLastStep(visible ? "Show Layer" : "Hide Layer");
+        return History.CurrentId;
+    }
+
+    public void ChangeSelectedOpacity(double opacity)
+    {
+        var targets = SelectedRoots();
+        if (targets.Any(IsLocked) || targets.All(layer => layer.Opacity == opacity)) return;
+        Apply("Opacity", () =>
+        {
+            foreach (var layer in targets) SetOpacity(layer, opacity);
+        });
+        LayersChanged?.Invoke();
+    }
+
+    public void SetSelectedBlend(BlendMode blend)
+    {
+        var targets = SelectedRoots();
+        if (targets.Any(layer => IsLocked(layer) || blend == BlendMode.PassThrough && !layer.IsGroup) ||
+            targets.All(layer => layer.Blend == blend)) return;
+        Apply("Blend Mode", () =>
+        {
+            foreach (var layer in targets) layer.Blend = blend;
+        });
+        InvalidateAll();
+        LayersChanged?.Invoke();
+    }
+
     public void SetOpacity(Layer layer, double opacity)
     {
         if (IsLocked(layer)) return;
@@ -656,22 +691,25 @@ public sealed partial class EditorSession
 
     // ---- Layer masks --------------------------------------------------------------------------------------------
 
-    /// <summary>Adds a mask revealing everything, or consumes the current selection as mask coverage.</summary>
+    public bool CanAddMask(Layer layer, bool hideAll = false) =>
+        layer.Mask == null && !PixelsLocked(layer) &&
+        (hideAll || document.Selection == null || layer.Pixels == null || layer.Matrix.TryInvert(out _));
+
+    /// <summary>A black mask leaves the selection intact. An ordinary mask consumes it as coverage.</summary>
     public void AddMask(Layer layer, bool hideAll = false, bool activateLayer = true)
     {
-        if (PixelsLocked(layer) || layer.Mask != null) return;
-        var usesSelection = document.Selection != null;
-        if (usesSelection && layer.Pixels != null && !layer.Matrix.TryInvert(out _)) return;
+        if (!CanAddMask(layer, hideAll)) return;
+        var usesSelection = !hideAll && document.Selection != null;
         Apply("Add Layer Mask", () =>
         {
             if (layer.Pixels == null)
-                layer.Mask = document.Selection != null ? Pixels.Clone(document.Selection) : Pixels.NewLayerMask(document.Width, document.Height, hideAll ? (byte)0 : (byte)255);
+                layer.Mask = usesSelection ? Pixels.Clone(document.Selection!) : Pixels.NewLayerMask(document.Width, document.Height, hideAll ? (byte)0 : (byte)255);
             else
-                layer.Mask = SelectionInLayerSpace(layer) ?? Pixels.NewLayerMask(layer.Pixels.Width, layer.Pixels.Height, hideAll ? (byte)0 : (byte)255);
+                layer.Mask = (usesSelection ? SelectionInLayerSpace(layer) : null) ?? Pixels.NewLayerMask(layer.Pixels.Width, layer.Pixels.Height, hideAll ? (byte)0 : (byte)255);
             layer.MaskEnabled = true;
             layer.MaskDensity = 1; layer.MaskFeather = 0;
             layer.MaskLinked = true; layer.MaskFollowsWarp = !layer.HasWarp; layer.MaskTransform = null; layer.MaskDefault = 0;
-            if (document.Selection != null)
+            if (usesSelection)
             {
                 document.Selection = null;
                 if (activateLayer && ActiveLayer != layer) document.SetActive(layer.Id);

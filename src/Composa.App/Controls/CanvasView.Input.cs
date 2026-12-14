@@ -1603,6 +1603,14 @@ public sealed partial class CanvasView
         if (cameraPose != null && HandleCameraKey(e)) return true;
         if (depthDraft != null && HandleDepthKey(e)) return true;
         if (mockup != null && HandleMockupKey(e)) return true;
+        // A draft owns the canvas. Unused keys may still reach window commands, but must
+        // never edit the underlying document through the current painting/move tool.
+        if (sceneModelDraft != null || geometryHarmonize != null || cameraPose != null || depthDraft != null || mockup != null)
+        {
+            if (e.Key != Key.Space) return false;
+            if (!spaceDown) { spaceDown = true; UpdateCursor(); }
+            return true;
+        }
         if (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None && drag == Drag.None
             && session?.Tool == Tool.PromptRegion && ActiveRegion() is { } region)
         {
@@ -1632,9 +1640,9 @@ public sealed partial class CanvasView
                 }
             }
             if (e.Key == Key.Enter) { FinishPen(); return true; }
-            if (drag == Drag.None && e.Key is Key.Back or Key.Delete && penDraft.Count > 0) { DeleteDraftPoint(); return true; }
+            if (drag == Drag.None && e.KeyModifiers == KeyModifiers.None && e.Key is Key.Back or Key.Delete && penDraft.Count > 0) { DeleteDraftPoint(); return true; }
         }
-        if (session.Tool is Tool.Pen or Tool.Shape && drag == Drag.None && e.Key is Key.Back or Key.Delete && DeletePenNode()) return true;
+        if (session.Tool is Tool.Pen or Tool.Shape && drag == Drag.None && e.KeyModifiers == KeyModifiers.None && e.Key is Key.Back or Key.Delete && DeletePenNode()) return true;
         if (session.ColorRange != null && drag == Drag.None)
         {
             // The panel's OK and Cancel, reached from the canvas too.
@@ -1674,7 +1682,7 @@ public sealed partial class CanvasView
                 if (polygon.Count > 0) { FinishPolygon(); InvalidateCanvas(); return true; }
                 if (cropRect != null) { ApplyCrop(); return true; }
                 return false;
-            case Key.Back or Key.Delete when polygon.Count > 0:
+            case Key.Back or Key.Delete when polygon.Count > 0 && !shift:
                 polygon.RemoveAt(polygon.Count - 1);
                 if (polygon.Count == 0) drag = Drag.None;
                 InvalidateCanvas();
@@ -1705,11 +1713,8 @@ public sealed partial class CanvasView
                     session.ChangeGradientLayer(placed, gradient, value);
                 else session.GradientOpacity = value;
             }
-            else if (session.Tool == Tool.Move && session.ActiveLayer is { } layer)
-            {
-                session.Apply("Opacity", () => session.SetOpacity(layer, value));
-                session.NotifyLayersChanged();
-            }
+            else if (session.Tool == Tool.Move && session.ActiveLayer != null)
+                session.ChangeSelectedOpacity(value);
             else return false;
             ToolStateChanged?.Invoke();
             return true;

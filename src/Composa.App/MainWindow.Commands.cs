@@ -26,7 +26,7 @@ public sealed partial class MainWindow
     /// <summary>Keys that pick tools or act on the canvas without a menu entry; letters also work with Shift held.</summary>
     private readonly List<Shortcut> toolKeys = [];
     private readonly List<(MenuItem Item, Shortcut Command)> menuItems = [];
-    private MenuItem? undoItem, redoItem, mergeItem, clipItem;
+    private MenuItem? undoItem, redoItem, mergeItem, clipItem, clearItem;
     private readonly List<(MenuItem Item, Func<ViewOptions, bool> Checked)> viewToggles = [];
     /// <summary>The Window menu's checkboxes, by the title of the dock section each shows or hides.</summary>
     private readonly List<(MenuItem Item, string Section)> panelToggles = [];
@@ -120,9 +120,9 @@ public sealed partial class MainWindow
             recentMenu.IsEnabled = recentMenu.Items.Count > 0;
         };
 
-        undoItem = Item("Undo", () => session!.Undo(), Key.Z, ctrl, () => VisibleMockup?.Draft.CanUndo ?? session!.CanUndo);
-        redoItem = Item("Redo", () => session!.Redo(), Key.Z, ctrl | shift, () => VisibleMockup?.Draft.CanRedo ?? session!.CanRedo);
-        commands.Add(new Shortcut("Redo (Ctrl+Y)", "Redo", "Menus", new KeyGesture(Key.Y, ctrl), () => session!.Redo(), () => HasDocument && session!.CanRedo, hidden: true));
+        undoItem = Item("Undo", () => session!.Undo(), Key.Z, ctrl, () => CanNavigateHistory(false));
+        redoItem = Item("Redo", () => session!.Redo(), Key.Z, ctrl | shift, () => CanNavigateHistory(true));
+        commands.Add(new Shortcut("Redo (Ctrl+Y)", "Redo", "Menus", new KeyGesture(Key.Y, ctrl), () => session!.Redo(), () => HasDocument && CanNavigateHistory(true), hidden: true));
         Top("_Edit", undoItem, redoItem, Line(),
             Item("Cut", () => _ = Cut(), Key.X, ctrl, () => session!.CanCopy, unavailableReason: "Select a layer or channel to copy."),
             Item("Copy", () => _ = Copy(merged: false), Key.C, ctrl, () => session!.CanCopy, unavailableReason: "Select a layer or channel to copy."),
@@ -134,9 +134,9 @@ public sealed partial class MainWindow
             Line(),
             Item("Fill with Foreground Color", () => session!.Fill(session.Foreground, "Fill"), Key.Back, alt, () => session!.CanFill, unavailableReason: "Select an editable layer or mask to fill."),
             Item("Fill with Background Color", () => session!.Fill(session.Background, "Fill"), Key.Back, ctrl, () => session!.CanFill, unavailableReason: "Select an editable layer or mask to fill."),
-            Item("Clear", DeletePressed, Key.Delete),
+            clearItem = Item("Clear", DeletePressed, Key.Delete, enabled: () => DeleteCaption() != null),
             Item("Content-Aware Fill", () => _ = RunContentAwareFill(interactive: false), Key.F5, shift, () => session!.Selection != null && session.CanEditPixels && !session.IsEditingMask),
-            Item("Content-Aware Fill Workspace…", () => _ = ContentAwareFillWorkspace(), enabled: () => session!.Selection != null && session.CanEditPixels && !session.IsEditingMask),
+            Item("Content-Aware Fill Workspace…", () => _ = ContentAwareFillWorkspace(), Key.Back, shift, enabled: () => session!.Selection != null && session.CanEditPixels && !session.IsEditingMask),
             Line(),
             Item("Preferences…", () => _ = ShowAiSettings(3), needsDocument: false, viewOnly: true),
             Item("Keyboard Shortcuts…", () => _ = ShowShortcuts(), needsDocument: false, id: "Keyboard Shortcuts (Edit menu)"));
@@ -269,7 +269,7 @@ public sealed partial class MainWindow
                 Item("Depth Range Mask…", () => StartSceneDepth(SceneDepthKind.RangeMask), enabled: () => CanStartDepth(SceneDepthKind.RangeMask), viewOnly: true),
                 Item("Copy Depth Range Mask", CopyDepthMask, enabled: () => session!.ActiveLayer?.SceneDepth?.Kind == SceneDepthKind.RangeMask),
                 Item("Paste Depth Range Mask", PasteDepthMask, enabled: () => CanPasteDepth(session!.ActiveLayer))),
-            Item("Add Layer Mask", () => session!.AddMask(session.ActiveLayer!), enabled: () => session!.ActiveLayer is { Mask: null }),
+            Item("Add Layer Mask", () => session!.AddMask(session.ActiveLayer!), enabled: () => session!.ActiveLayer is { } target && session.CanAddMask(target)),
             Item("Link Layer Mask", () => session!.SetMaskLinked(session.ActiveLayer!, true), enabled: () => session!.ActiveLayer is { Mask: not null, MaskLinked: false }),
             Item("Unlink Layer Mask", () => session!.SetMaskLinked(session.ActiveLayer!, false), enabled: () => session!.ActiveLayer is { Mask: not null, MaskLinked: true }),
             Item("Invert Layer Mask", () => { session!.EditingMask = true; session.Adjust(new InvertAdjustment()); }, enabled: () => session!.ActiveLayer?.Mask != null),
@@ -463,17 +463,47 @@ public sealed partial class MainWindow
     /// <summary>Puts the keys saved in the settings on their commands.</summary>
     private void ApplyShortcutOverrides()
     {
-        foreach (var shortcut in AllShortcuts)
+        var all = AllShortcuts;
+        var alternates = all.Where(s => s.Hidden && s.Gesture != null).Select(s => s.Gesture!).ToHashSet();
+        foreach (var shortcut in all)
         {
-            if (!settings.Shortcuts.TryGetValue(shortcut.Id, out var stored)) continue;
+            if (shortcut.Hidden || !settings.Shortcuts.TryGetValue(shortcut.Id, out var stored)) continue;
             KeyGesture? gesture = null;
             if (!string.IsNullOrEmpty(stored))
             {
                 try { gesture = KeyGesture.Parse(stored); }
                 catch (Exception) { continue; } // A damaged entry keeps the default.
+                // Old profiles could bind a hidden alternate. Never display a key that
+                // will invoke a different action, or steal a deliberately remapped default.
+                if (alternates.Contains(gesture) || ShortcutsDialog.IsReserved(gesture))
+                    gesture = shortcut.Default is { } fallback && !settings.Shortcuts.Values.Contains(fallback.ToString())
+                        ? fallback : null;
             }
             shortcut.Gesture = gesture;
             if (shortcut.Item != null) shortcut.Item.InputGesture = gesture;
+        }
+        RefreshToolTips();
+    }
+
+    private void RefreshToolTips()
+    {
+        foreach (var (tool, _, tip) in ToolList)
+        {
+            if (!toolButtons.TryGetValue(tool, out var button)) continue;
+            if (button.HasGroup) { button.Refresh(); continue; }
+            var id = tool switch
+            {
+                Tool.Move => "Move tool", Tool.Crop => "Crop tool", Tool.Brush => BrushKey,
+                Tool.Eraser => EraserKey, Tool.Eyedropper => "Eyedropper tool", Tool.Pen => "Pen tool",
+                Tool.Hand => "Hand tool", Tool.Zoom => "Zoom tool", _ => null
+            };
+            var caption = Locale.T(tip);
+            if (toolKeys.FirstOrDefault(k => k.Id == id) is { } shortcut)
+            {
+                var key = shortcut.Gesture == null ? "" : $" ({Shortcut.Label(shortcut.Gesture)})";
+                caption = caption.Replace($" ({Shortcut.Label(shortcut.Default)})", key, StringComparison.Ordinal);
+            }
+            Controls.ToolButton.SetPassiveTip(button, caption);
         }
     }
 
@@ -490,6 +520,7 @@ public sealed partial class MainWindow
             if (shortcut.Item != null) shortcut.Item.InputGesture = gesture;
             if (!Equals(gesture, shortcut.Default)) settings.Shortcuts[shortcut.Id] = gesture?.ToString() ?? "";
         }
+        RefreshToolTips();
         settings.Save();
     }
 
@@ -516,6 +547,24 @@ public sealed partial class MainWindow
         finally { checkingRecentPaths = false; }
     }
 
+    private bool CanNavigateHistory(bool redo)
+    {
+        if (VisibleMockup is { } mock) return redo ? mock.Draft.CanRedo : mock.Draft.CanUndo;
+        if (session?.WarpEdit != null) return canvas.CanUndoWarp(redo);
+        return redo ? session?.CanRedo == true : session?.CanUndo == true;
+    }
+
+    private string? DeleteCaption()
+    {
+        if (session == null) return null;
+        if (session.SelectedEffect != null) return "Delete Effect";
+        if (session.Selection != null && session.CanEditPixels) return "Clear Selection";
+        if (session.IsEditingAlphaChannel || session.IsEditingComponent) return "Clear Channel";
+        if (session.Selection != null || session.ActiveLayer == null) return null;
+        if (session.IsEditingMask || session.IsEditingSmartFilterMask) return "Delete Mask";
+        return session.Document.SelectedLayerIds.Count > 1 ? "Delete Selected Layers" : "Delete Layer";
+    }
+
     private void RefreshMenuState(MenuItem? opened = null)
     {
         bool Includes(MenuItem? item) => item != null && (opened == null || opened.Items.Contains(item));
@@ -530,6 +579,12 @@ public sealed partial class MainWindow
         if (session == null) return;
         if (Includes(undoItem)) undoItem!.Header = session.History.CanUndo ? Locale.T("Undo") + " " + Locale.T(session.History.UndoName ?? "") : Locale.T("Undo");
         if (Includes(redoItem)) redoItem!.Header = session.History.CanRedo ? Locale.T("Redo") + " " + Locale.T(session.History.RedoName ?? "") : Locale.T("Redo");
+        if (session.WarpEdit != null)
+        {
+            if (Includes(undoItem)) undoItem!.Header = Locale.T("Undo Warp Change");
+            if (Includes(redoItem)) redoItem!.Header = Locale.T("Redo Warp Change");
+        }
+        if (Includes(clearItem)) clearItem!.Header = Locale.T(DeleteCaption() ?? "Clear");
         if (Includes(mergeItem)) mergeItem!.Header = Locale.T(session.MergeTitle);
         if (Includes(clipItem)) clipItem!.Header = session.ActiveLayer?.Clipped == true ? Locale.T("Release Clipping Mask") : Locale.T("Create Clipping Mask");
     }
@@ -537,8 +592,18 @@ public sealed partial class MainWindow
     private void Execute(Shortcut command)
     {
         if (Content is Control { IsEnabled: false }) return;
-        if (command.Enabled?.Invoke() == false || IsDragging) return;
+        if (IsDragging) return;
+        if (command.Enabled?.Invoke() == false)
+        {
+            if (command.UnavailableReason != null) ShowNote(command.UnavailableReason);
+            return;
+        }
         if (finishFilterWorkspace != null && !command.ViewOnly) return;
+        if (session?.WarpEdit != null && command.Title is "Undo" or "Redo")
+        {
+            canvas.UndoWarpPoint(command.Title == "Redo");
+            return;
+        }
         if (VisibleSceneModel != null && !command.ViewOnly && command.Title != "Close Project")
         {
             ShowNote("Apply or cancel the 3D model draft first.");
@@ -692,8 +757,10 @@ public sealed partial class MainWindow
         }
         if (focused is Control control && control.FindAncestorOfType<MenuItem>() != null) return;
         // A focused slider keeps the keys that step or jump its value; letters still reach the tool shortcuts.
-        if (focused is Controls.SliderField && e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End) return;
-        if (focused is ComboBox && session?.WarpEdit != null && e.Key is Key.Up or Key.Down or Key.Left or Key.Right) return;
+        if (focused is Controls.SliderField or Slider or ComboBox or Controls.LightDirectionPad &&
+            e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End) return;
+        if (focused is Button && e.Key == Key.Space) return;
+        if (focused != null && focused != canvas && e.Key == Key.Tab) return;
         if (navigator.OwnsPanKeys(focused) && e.Key is Key.Up or Key.Down or Key.Left or Key.Right) return;
 
         // Searching does not finish a canvas text edit or a retained transform.
@@ -712,9 +779,16 @@ public sealed partial class MainWindow
         if (session == null) return;
         // Tool letters also work with Shift held (Shift+U has its own meaning, so an exact match wins).
         var tool = toolKeys.FirstOrDefault(c => c.Matches(e))
-            ?? (e.KeyModifiers == KeyModifiers.Shift ? toolKeys.FirstOrDefault(c => c.Gesture is { KeyModifiers: KeyModifiers.None } g && g.Key == e.Key) : null);
+            ?? (e.KeyModifiers == KeyModifiers.Shift && e.Key is >= Key.A and <= Key.Z
+                ? toolKeys.FirstOrDefault(c => c.Run != DeletePressed && c.Gesture is { KeyModifiers: KeyModifiers.None } g && g.Key == e.Key) : null);
         if (tool == null) return;
         e.Handled = true;
+        if (VisibleMockup != null || VisibleDepthEdit != null || VisibleCamera != null ||
+            VisibleHarmonize != null || VisibleSceneModel != null)
+        {
+            Execute(tool); // Show the same draft-specific notice as the menu.
+            return;
+        }
         problem = note = null;
         tool.Run();
         UpdateStatus();
@@ -728,6 +802,7 @@ public sealed partial class MainWindow
     {
         if (session == null || e.Key is not (Key.LeftAlt or Key.RightAlt)) return false;
         e.Handled = true;
+        if (e.RoutedEvent == KeyDownEvent && session.Tool == Tool.Pen && FocusManager?.GetFocusedElement() is not TextBox) canvas.HandleKeyDown(e);
         canvas.InvalidateCanvas();
         return true;
     }

@@ -3091,6 +3091,7 @@ Loading page preview…	Готовим предпросмотр…
 Selected pages	Выбранные страницы
 All pages	Все страницы
 Pass Through	Сквозной
+Mixed	Разные
 Mixed values	Разные значения
 After	После
 Align {0}	Выравнивание: {0}
@@ -3367,3 +3368,35 @@ Connect Nano Banana 3 through the Google Gemini API.	Подключите Nano B
 Choose Nano Banana 3 for the Google Gemini image connection.	Выберите Nano Banana 3 для подключения Google Gemini.
 Waiting for Gemini…	Ожидание ответа Gemini…
 Gemini returned a single image instead of separate layers.	Gemini вернул одно изображение вместо отдельных слоёв.
+Menus	Меню
+Tools and Canvas	Инструменты и холст
+Move tool	Перемещение
+Hand tool	Рука
+Marquee tool	Выделение
+Lasso group	Лассо
+Magic tool	Волшебная палочка
+Crop tool	Кадрирование
+Brush tool	Кисть
+Pen tool	Перо
+Zoom tool	Масштаб
+Smear tool	Палец
+Gradient tool	Градиент
+Shape tool	Фигура
+Type tool	Текст
+Eyedropper tool	Пипетка
+Next shape	Следующая фигура
+Cycle tool mode	Переключить режим инструмента
+Swap foreground and background	Поменять местами основной и фоновый цвета
+Reset colors to black and white	Вернуть чёрный и белый цвета
+Delete selection, layer or effect	Удалить выделение, слой или эффект
+Toggle painting on the mask	Переключить рисование на маске
+Clear Channel	Очистить канал
+Clear Selection	Очистить выделение
+Undo Warp Change	Отменить изменение деформации
+Redo Warp Change	Повторить изменение деформации
+Select an editable layer or mask to fill.	Выберите доступный для редактирования слой или маску для заливки.
+Unlock pixels to add a mask.	Снимите блокировку пикселей, чтобы добавить маску.
+Solo preview	Изоляция
+Exit solo	Выйти из изоляции
+{0} is reserved for the canvas.	Сочетание {0} зарезервировано для холста.
+{0} is assigned to both {1} and {2}.	Сочетание {0} назначено двум командам «{1}» и «{2}».

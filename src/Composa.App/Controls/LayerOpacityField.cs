@@ -21,6 +21,11 @@ internal sealed class LayerOpacityField : Grid
         Width = 36, Minimum = 0, Maximum = 100, Increment = 1, ShowButtonSpinner = false, ClipValueToMinMax = true,
         FormatString = "0", Padding = new Thickness(3, 0), VerticalContentAlignment = VerticalAlignment.Center
     };
+    private readonly TextBlock mixed = new()
+    {
+        Text = "—", IsHitTestVisible = false, IsVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+    };
     private bool updating;
 
     internal LayerOpacityField(string name)
@@ -50,6 +55,10 @@ internal sealed class LayerOpacityField : Grid
         Children.Add(slider);
         SetColumn(number, 1);
         Children.Add(number);
+        SetColumn(mixed, 1);
+        Children.Add(mixed);
+        number.GotFocus += (_, _) => mixed.IsVisible = false;
+        number.LostFocus += (_, _) => mixed.IsVisible = number.Value == null;
         var percent = Ui.Label("%", Palette.Secondary, 11);
         SetColumn(percent, 2);
         Children.Add(percent);
@@ -78,11 +87,23 @@ internal sealed class LayerOpacityField : Grid
             updating = true;
             try
             {
+                mixed.IsVisible = false;
                 slider.Value = value;
                 number.SetCurrentValue(NumericUpDown.ValueProperty, (decimal)Math.Round(slider.Value));
             }
             finally { updating = false; }
         }
+    }
+
+    internal void ShowMixed()
+    {
+        updating = true;
+        try
+        {
+            mixed.IsVisible = !number.IsKeyboardFocusWithin;
+            number.SetCurrentValue(NumericUpDown.ValueProperty, null);
+        }
+        finally { updating = false; }
     }
 
     private void Publish(double value)
