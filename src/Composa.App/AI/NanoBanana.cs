@@ -1,3 +1,4 @@
+using System.Globalization;
 using Composa.AI;
 using Composa.Rendering;
 using SkiaSharp;
@@ -23,11 +24,22 @@ internal static class NanoBanana
 
     public static bool IsAutoResolution(string? value) => value is null or "low" or AutoResolution;
 
+    internal static string[] OrderResolutionTiers(IEnumerable<string> values) => values
+        .Distinct(StringComparer.Ordinal)
+        .Select(value => (Value: value, Scale: TierScale(value)))
+        .Where(tier => tier.Scale > 0)
+        .OrderBy(tier => tier.Scale)
+        .Select(tier => tier.Value).ToArray();
+
+    private static double TierScale(string value) =>
+        value.EndsWith("K", StringComparison.OrdinalIgnoreCase) &&
+        double.TryParse(value[..^1].Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var scale) &&
+        double.IsFinite(scale) && scale > 0 ? scale : 0;
+
     public static string Resolution(string? value, string? model = null, int width = 0, int height = 0,
         IReadOnlyList<string>? available = null, (int W, int H)? aspect = null)
     {
-        var native = Resolutions(model);
-        var tiers = available is { Count: > 0 } ? native.Where(available.Contains).ToArray() : native;
+        var tiers = available is { Count: > 0 } ? OrderResolutionTiers(available) : Resolutions(model);
         if (tiers.Count == 0) throw new InvalidOperationException("The server offers no supported Nano Banana resolution.");
         if (!IsAutoResolution(value))
         {
@@ -46,7 +58,7 @@ internal static class NanoBanana
 
     // The tiers describe pixel area. At 1K, for instance, a 16:9 Nano Banana 3 image is 1344 × 756.
     // Native image generation dimensions: https://ai.google.dev/gemini-api/docs/image-generation#aspect_ratios
-    private static (int Width, int Height) OutputSize(string tier, (int W, int H) ratio, bool version3)
+    private static (double Width, double Height) OutputSize(string tier, (int W, int H) ratio, bool version3)
     {
         var portrait = ratio.W < ratio.H;
         var landscape = portrait ? (ratio.H, ratio.W) : ratio;
@@ -67,13 +79,12 @@ internal static class NanoBanana
             (_, (4, 1)) => (2048, 512, 4096, 1024),
             _ => (1024, 1024, 2048, 2048)
         };
-        var (width, height) = tier switch
-        {
-            "2K" => (w2, h2),
-            "4K" => (w2 * 2, h2 * 2),
-            "8K" => (w2 * 4, h2 * 4),
-            _ => (w1, h1)
-        };
+        // For extra server tiers without a dimension table, scale the nearest lower documented frame.
+        var scale = TierScale(tier);
+        var (baseWidth, baseHeight) = scale >= 2 ? (w2, h2) : (w1, h1);
+        if (scale >= 2) scale /= 2;
+        var width = baseWidth * scale;
+        var height = baseHeight * scale;
         return portrait ? (height, width) : (width, height);
     }
 

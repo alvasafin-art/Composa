@@ -17,16 +17,19 @@ public class NanoBanana3Tests
     private static EngineCatalog Catalog() => new(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
     private static EngineProfile Pack() => Catalog().Profiles.Single(engine => engine.ApiModel == NanoBanana.Model3);
 
-    private static ComfyServerCapabilities Capabilities()
+    private static ComfyServerCapabilities Capabilities(bool intermediateResolution = false)
     {
-        using var json = JsonDocument.Parse("""
+        var schema = """
             {"GeminiNanoBanana3": {
               "input":{"required":{
                 "resolution":["COMFY_DYNAMICCOMBO_V3",{"options":[{"key":"1K"},{"key":"2K"},{"key":"4K"},{"key":"8K"},{"key":"custom"}]}],
                 "thinking_level":["COMBO",{"options":["MINIMAL","MEDIUM","HIGH"]}]}},
               "price_badge":{"expr":"($image := {\"1k\":0.048048,\"8k\":0.486486}; $thinking := {\"minimal\":0,\"medium\":0.010725,\"high\":0.01769625};)"}},
              "LoadImage":{},"SaveImage":{}}
-            """);
+            """;
+        if (intermediateResolution)
+            schema = schema.Replace("""{"key":"custom"}""", """{"key":"custom"},{"key":"1.5K"}""", StringComparison.Ordinal);
+        using var json = JsonDocument.Parse(schema);
         return ComfyClient.ParseCapabilities(json.RootElement);
     }
 
@@ -47,12 +50,14 @@ public class NanoBanana3Tests
         Assert.Equal("1K", NanoBanana.Resolution("1K", NanoBanana.Model3, width, height));
     }
 
-    [Fact]
-    public async Task Auto_fill_respects_server_tiers_using_the_uploaded_image_and_mask_frame()
+    [Theory]
+    [InlineData(false, "2K")]
+    [InlineData(true, "1.5K")]
+    public async Task Auto_fill_respects_server_tiers_using_the_uploaded_image_and_mask_frame(bool intermediateResolution, string expected)
     {
         var session = EditorSession.NewCanvas(1250, 1250, SKColors.White);
         session.SelectRect(new(125, 250, 700, 950));
-        var connection = new PartnerImageTests.Connection { Server = Capabilities() };
+        var connection = new PartnerImageTests.Connection { Server = Capabilities(intermediateResolution) };
         var settings = new Settings().OperationFor("nano-banana-3", AiTaskKind.GenerativeFill);
         Assert.Equal(NanoBanana.AutoResolution, settings.ApiQuality);
 
@@ -61,9 +66,25 @@ public class NanoBanana3Tests
             Task = AiTaskKind.GenerativeFill, Prompt = "Add a blue object",
             Settings = new() { Values = new() { [NanoBanana.MaskModeSetting] = NanoBanana.FullImage } },
         }, TestContext.Current.CancellationToken);
-        Assert.Equal("2K", Assert.Single(connection.Graphs)["gpt"]!["inputs"]!["resolution"]!.GetValue<string>());
+        Assert.Equal(expected, Assert.Single(connection.Graphs)["gpt"]!["inputs"]!["resolution"]!.GetValue<string>());
         Assert.Contains("apiMask", connection.Uploads);
         Assert.Equal("4K", NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3, 1250, 1250, ["1K", "4K"]));
+    }
+
+    [Theory]
+    [InlineData("1.5K", 1250, 1250, "1.5K")]
+    [InlineData("1.5K", 1536, 1536, "1.5K")]
+    [InlineData("1.5K", 1537, 1537, "2K")]
+    [InlineData("1.5K", 1888, 1125, "1.5K")]
+    [InlineData("1.5K", 2016, 1152, "2K")]
+    [InlineData("1.25K", 1250, 1250, "1.25K")]
+    [InlineData("1.25K", 1281, 1281, "2K")]
+    public void Auto_chooses_an_advertised_intermediate_tier_only_if_both_axes_fit(
+        string intermediate, int width, int height, string expected)
+    {
+        string[] advertised = ["2K", "custom", "1K", intermediate];
+        Assert.Equal(expected, NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3, width, height, advertised));
+        Assert.Equal(intermediate, NanoBanana.Resolution(intermediate, NanoBanana.Model3, width, height, advertised));
     }
 
     [Theory]
