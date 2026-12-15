@@ -261,11 +261,12 @@ public static partial class AdjustmentDialogs
     /// <summary>The editor for a Filter menu command.</summary>
     public static async Task<FilterSettings?> EditFilter(Window owner, FilterSettings initial, Action<FilterSettings> changed,
         SKBitmap? original = null, Action? changing = null, Func<FilterSettings, FilterSettings>? draftSettings = null,
-        bool allowNeutralNoise = false, Func<string, Control, Task<bool>>? showProperties = null)
+        bool allowNeutralNoise = false, Func<string, Control, Func<Task<bool>>, Task<bool>>? showProperties = null,
+        Func<FilterSettings, Task<bool>>? prepare = null)
     {
         var current = initial;
         var useDraft = showProperties == null && original != null && initial.Kind is FilterKind.GaussianBlur or FilterKind.MotionBlur;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(useDraft ? 180 : 40) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         timer.Tick += (_, _) => { timer.Stop(); changed(current); };
         var panel = new StackPanel { Spacing = 8, Width = showProperties == null ? PanelParameter.Width : double.NaN };
         FilterDraftPreview? draft = null;
@@ -286,10 +287,11 @@ public static partial class AdjustmentDialogs
         void Update(FilterSettings value)
         {
             current = value;
-            if (showProperties == null) changing?.Invoke();
-            if (draft != null) draft.Request(draftSettings?.Invoke(value) ?? value);
-            if (useDraft) timer.Stop();
-            if (!timer.IsEnabled) timer.Start();
+            if (!useDraft) { changed(value); return; }
+            changing?.Invoke();
+            draft?.Request(draftSettings?.Invoke(value) ?? value);
+            timer.Stop();
+            timer.Start();
         }
         // A filter opens with its defaults, so Reset puts a slider back to the value it opened with.
         void Slider(string label, double value, double min, double max, Func<double, FilterSettings> apply, double step = 1,
@@ -406,11 +408,16 @@ public static partial class AdjustmentDialogs
                 break;
         }
         var title = FilterSettings.DisplayName(initial.Kind);
+        FilterSettings? confirmed = null;
         bool accepted;
         if (showProperties != null)
         {
-            timer.Start();
-            accepted = await showProperties(title, panel);
+            changed(current);
+            accepted = await showProperties(title, panel, () =>
+            {
+                confirmed = current;
+                return prepare?.Invoke(confirmed) ?? Task.FromResult(true);
+            });
         }
         else
         {
@@ -427,7 +434,7 @@ public static partial class AdjustmentDialogs
         if (draft != null) await draft.DisposeAsync();
         if (sample != null) sample.Source = null;
         thumbnail?.Dispose();
-        return accepted ? current : null;
+        return accepted ? confirmed ?? current : null;
     }
 }
 

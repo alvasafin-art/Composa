@@ -30,7 +30,6 @@ public sealed partial class MainWindow
     private readonly List<(MenuItem Item, Func<ViewOptions, bool> Checked)> viewToggles = [];
     /// <summary>The Window menu's checkboxes, by the title of the dock section each shows or hides.</summary>
     private readonly List<(MenuItem Item, string Section)> panelToggles = [];
-    private Guid? optionsLayer;
     private int jpegQuality = 90;
     private MenuItem? recentMenu, tabbedPanelItem;
     private string[] availableRecentPaths = [];
@@ -668,37 +667,31 @@ public sealed partial class MainWindow
             part = System.Diagnostics.Stopwatch.GetTimestamp();
         }
 #endif
-        RefreshLibraryActions();
-        RefreshCanvasLayoutView();
+        var change = session?.LayerChange ?? LayerChangeKind.General;
+        var contentOnly = change is LayerChangeKind.Stroke or LayerChangeKind.Opacity;
+        if (!contentOnly) RefreshLibraryActions();
+        if (change == LayerChangeKind.General) RefreshCanvasLayoutView();
 #if CANVAS_PERFORMANCE
         Stage("library and layout");
 #endif
-        RefreshAiUi();
+        if (!contentOnly || change == LayerChangeKind.Stroke &&
+            (DockEditorVisible || ShowSelectionPanel || session?.AiVariantGroup != null)) RefreshAiUi();
 #if CANVAS_PERFORMANCE
         Stage("AI state");
 #endif
-        UpdateColors();
+        if (!contentOnly) UpdateColors();
 #if CANVAS_PERFORMANCE
         Stage("color swatches");
 #endif
-        if (session == null) return;
-        ClearStaleLayoutProposal();
-        var rebuild = session.ActiveLayerIdOrNull() != optionsLayer || InspectorShapeKind(session.ActiveLayer?.Shape) != optionsShapeKind || (session.WarpEdit != null) != optionsHaveWarp || session.IsEditingText != optionsEditingText || session.IsEditingMask != optionsEditingMask || LayoutInspectorFor(session) != optionsLayoutInspector;
 #if CANVAS_PERFORMANCE
-        Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Options decision", part);
         var optionsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        // A plain Move press already owns canvas focus. Coalesce layout with the
-        // layers-panel selection update and the next frame, rather than arranging
-        // the whole window midway through the selection notification. Move deltas
-        // are measured in stable window coordinates by DragTransform.
-        if (rebuild) RebuildOptions(updateLayout: !canvas.SelectingMoveTarget);
-        else refreshOptions?.Invoke();
+        // The rows and inspector both update during this notification. Avalonia can
+        // arrange their final state in one pass before drawing the next frame.
+        var refreshToolbar = change != LayerChangeKind.Stroke || session?.Tool is not (Tool.Brush or Tool.Eraser);
+        var rebuilt = UpdateLayerOptions(refreshToolbar);
 #if CANVAS_PERFORMANCE
-        Composa.Rendering.CanvasPerformanceTrace.StageCompleted(rebuild ? "Options rebuild" : "Options refresh", optionsStarted);
-#endif
-        optionsLayer = session.ActiveLayerIdOrNull();
-#if CANVAS_PERFORMANCE
+        Composa.Rendering.CanvasPerformanceTrace.StageCompleted(rebuilt ? "Options rebuild" : "Options refresh", optionsStarted);
         Stage("options");
         Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Main window layer update", started);
 #endif
@@ -1660,7 +1653,6 @@ public sealed partial class MainWindow
     /// <summary>The last Camera Raw grade, so the panel opens where it was left; a hidden group is absent from it.</summary>
     private CameraRawSettings lastCameraRaw = new();
     private FilterSettings? lastFilter;
-    private readonly SemaphoreSlim filterRenderGate = new(1);
 
     private Task Filter(FilterKind kind) => RunFilter(kind);
 
@@ -1669,15 +1661,9 @@ public sealed partial class MainWindow
         if (session == null) return;
         var target = session;
         if (!target.BeginFilter(kind)) { ShowProblem("Select a pixel layer or a mask first."); return; }
-        CameraRawPreview cameraRawPreview = default;
-        var queue = new FilterPreviewQueue((value, valid) => target.PreviewFilterAsync(value, valid, cameraRawPreview),
-            () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
-
-        async Task<bool> Preview(FilterSettings value, bool publishInFlight = false)
-        {
-            try { return await queue.Render(value, publishInFlight); }
-            catch (Exception error) { if (ReferenceEquals(session, target) && target.IsPreviewing) ShowProblem(error.Message); return false; }
-        }
+        bool Current() => IsVisible && ReferenceEquals(session, target) && target.IsPreviewing;
+        await using var draft = new CanvasFilterPreview(canvas, target.CreateFilterDraft(), Current,
+            error => { if (Current()) ShowProblem(error.Message); });
         try
         {
             FilterSettings? result;
@@ -1688,36 +1674,36 @@ public sealed partial class MainWindow
             }
             else if (kind == FilterKind.ProgressiveBlur)
             {
-                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate);
+                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => draft.Render(value), draft.Invalidate);
             }
             else if (kind == FilterKind.RgbSplit)
             {
-                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => Preview(value), queue.Invalidate);
+                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => draft.Render(value), draft.Invalidate);
             }
             else if (kind == FilterKind.CameraRaw)
             {
                 FilterSettings Grade(CameraRawSettings value) => new() { Kind = kind, CameraRaw = value, Seed = seed };
                 var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!,
-                    (value, view) => { cameraRawPreview = view; return Preview(Grade(value), publishInFlight: true); },
-                    queue.Reset, value => target.FilterForPreview(Grade(value)),
+                    (value, view) => draft.Render(Grade(value), view),
+                    draft.Invalidate, value => target.FilterForPreview(Grade(value)),
                     ShowCameraRawProperties, canvas,
                     target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity,
-                    target.PreviewSelectionInPixels);
-                cameraRawPreview = default;
+                    value => value.IsIdentity ? Task.FromResult(true) : draft.PrepareAsync(Grade(value)), target.PreviewSelectionInPixels);
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
             }
             else
             {
                 var initial = FilterSettings.Defaults(kind, seed);
-                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value, publishInFlight: true); },
-                    changing: queue.Invalidate, showProperties: (title, body) => ShowPropertiesEditor(title, body));
+                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = draft.Render(value); },
+                    changing: draft.Invalidate, showProperties: (title, body, prepare) => ShowPropertiesEditor(title, body, prepareAccept: prepare),
+                    prepare: value => value.IsIdentity ? Task.FromResult(true) : draft.PrepareAsync(value));
             }
-            if (result == null || result.IsIdentity) { queue.Invalidate(); target.CancelPreview(); return; }
-            var enabled = IsEnabled;
-            IsEnabled = false;
+            if (result == null || result.IsIdentity || !Current()) { target.CancelPreview(); return; }
+            var temporarilyDisable = IsEnabled && !draft.HasPrepared(result);
+            if (temporarilyDisable) IsEnabled = false;
             try
             {
-                if (await queue.Render(result))
+                if (await draft.ApplyAsync(result))
                 {
                     target.CommitPreview();
                     lastFilter = result;
@@ -1725,9 +1711,9 @@ public sealed partial class MainWindow
                 }
                 else target.CancelPreview();
             }
-            finally { IsEnabled = enabled; }
+            finally { if (temporarilyDisable) IsEnabled = true; }
         }
-        catch (Exception error) { queue.Invalidate(); target.CancelPreview(); ShowProblem(error.Message); }
+        catch (Exception error) { target.CancelPreview(); ShowProblem(error.Message); }
     }
 
     private async Task NewAdjustmentLayer(AdjustmentKind kind)
@@ -1754,7 +1740,7 @@ public sealed partial class MainWindow
         var target = session;
         var original = layer.Adjustment;
         if (original is InvertAdjustment) return;
-        target.Begin("Edit Adjustment");
+        target.BeginCanvasPropertyEdit("Edit Adjustment");
         var result = await EditLayerAdjustmentSettings(target, layer, original);
         if (result != null && !result.ContentEquals(original))
         {
@@ -1815,7 +1801,7 @@ public sealed partial class MainWindow
         var target = session;
         var original = layer.Effects;
         target.SelectedEffect = (layer.Id, kind);
-        target.Begin("Edit " + LayerEffects.DisplayName(kind));
+        target.BeginCanvasPropertyEdit("Edit " + LayerEffects.DisplayName(kind));
         if (await EffectsDialog.Edit(this, target, layer, kind, (title, body) => ShowPropertiesEditor(title, body)) && layer.Effects != original) target.Commit();
         else target.Cancel();
         target.NotifyLayersChanged();
@@ -1870,9 +1856,4 @@ public sealed partial class MainWindow
         canvas.InvalidateCanvas();
         RememberToolSettings();
     }
-}
-
-internal static class SessionExtensions
-{
-    public static Guid? ActiveLayerIdOrNull(this EditorSession session) => session.Document.ActiveLayerId;
 }

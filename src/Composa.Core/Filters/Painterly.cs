@@ -81,7 +81,7 @@ public static unsafe class Painterly
             if (softened.ColorType == SKColorType.RgbaF32)
             {
                 var pixels = new PixelBuffer(softened);
-                Parallel.For(0, Height, y =>
+                FilterExecution.For(0, Height, y =>
                 {
                     for (var x = 0; x < Width; x++)
                     {
@@ -94,7 +94,7 @@ public static unsafe class Painterly
             }
             var src = (byte*)softened.GetPixels();
             var stride = softened.RowBytes;
-            Parallel.For(0, Height, y =>
+            FilterExecution.For(0, Height, y =>
             {
                 var row = src + (long)y * stride;
                 for (var x = 0; x < Width; x++)
@@ -142,17 +142,22 @@ public static unsafe class Painterly
             if (radius < 1 && radii.Count > 0) break;
             radii.Add(Math.Max(1, radius));
         }
-        foreach (var radius in radii)
+        try
         {
-            using var softened = Pixels.Clone(source);
-            ImageFilters.BlurInPlace(softened, (float)(radius * style.Blur));
-            var reference = new Reference(softened);
-            var strokes = Plan(reference, result, radius, threshold, style);
-            Shuffle(strokes, random);
-            PaintAll(result, strokes, new Brush(radius, (float)style.Hardness), style, random);
+            foreach (var radius in radii)
+            {
+                FilterExecution.Checkpoint();
+                using var softened = Pixels.Clone(source);
+                ImageFilters.BlurInPlace(softened, (float)(radius * style.Blur));
+                var reference = new Reference(softened);
+                var strokes = Plan(reference, result, radius, threshold, style);
+                Shuffle(strokes, random);
+                PaintAll(result, strokes, new Brush(radius, (float)style.Hardness), style, random);
+            }
+            Pixels.Invalidate(result);
+            return result;
         }
-        Pixels.Invalidate(result);
-        return result;
+        catch { result.Dispose(); throw; }
     }
 
     /// <summary>The strokes one pass wants, from the cells of the canvas that still differ from the picture. One per cell at most, starting at its worst pixel.</summary>
@@ -166,7 +171,7 @@ public static unsafe class Painterly
         var stride = canvas.RowBytes;
         var floating = canvas.ColorType == SKColorType.RgbaF32;
         var colors = new PixelBuffer(canvas);
-        Parallel.For(0, rows, row =>
+        FilterExecution.For(0, rows, row =>
         {
             var found = new List<Stroke>();
             for (var x0 = 0; x0 < w; x0 += grid)
@@ -337,7 +342,7 @@ public static unsafe class Painterly
             var band = Math.Clamp(top / bandHeight, 0, bands - 1);
             if (top >= 0 && bottom <= (band + 1) * bandHeight) perBand[band].Add(i); else crossing.Add(i);
         }
-        Parallel.For(0, bands, band =>
+        FilterExecution.For(0, bands, band =>
         {
             var coverage = new float[1024];
             foreach (var i in perBand[band]) PaintStroke(canvas, strokes[i], colors[i], brush, style, ref coverage);

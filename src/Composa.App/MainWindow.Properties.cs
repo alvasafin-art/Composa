@@ -16,11 +16,12 @@ public sealed partial class MainWindow
     // A local function inside BuildObjectProperties shares its compiler-generated closure
     // with callbacks that capture Layer. Detached Avalonia controls can retain that closure.
     // Give the resolver its own scope and borrow the session while its tab is live.
-    private Func<Layer?> InspectorLayerTarget(EditorSession target, Guid layerId)
+    private Func<Layer?> InspectorLayerTarget(EditorSession target, Guid layerId, OptionsTarget? binding = null)
     {
         var owner = new WeakReference<EditorSession>(target);
         return () => owner.TryGetTarget(out var liveSession) && session == liveSession &&
-            liveSession.ActiveLayer is { } live && live.Id == layerId ? live : null;
+            (binding == null || binding == optionsTarget) && liveSession.ActiveLayer is { } live &&
+            live.Id == (binding?.LayerId ?? layerId) ? live : null;
     }
 
     private void SetPropertiesHeading(string title, Control? actions = null)
@@ -105,7 +106,12 @@ public sealed partial class MainWindow
         if (session is not { } s) { SetPropertiesHeading("Canvas"); return; }
         if (!dock.Section("Properties").State.Visible) return;
         var body = new StackPanel { Name = "ObjectProperties", Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
+        PopulateObjectProperties(body, s);
         propertiesView.Content = body;
+    }
+
+    private void PopulateObjectProperties(StackPanel body, EditorSession s)
+    {
         if (upscaleChoice is { } choice) { SetPropertiesHeading("Upscale"); BuildUpscaleProperties(body, choice); return; }
         if (VisibleSceneModel is { } model) { SetPropertiesHeading("3D Model"); ModelProperties(body, model); return; }
         if (VisibleHarmonize is { } shadow) { SetPropertiesHeading("Geometric Harmonize"); BuildHarmonizeProperties(body, shadow); return; }
@@ -257,7 +263,7 @@ public sealed partial class MainWindow
         var layerId = layer.Id;
         // Avalonia can retain detached controls. Resolve their target on demand so an
         // old inspector cannot keep a closed layer's bitmap alive.
-        var CurrentLayer = InspectorLayerTarget(s, layerId);
+        var CurrentLayer = InspectorLayerTarget(s, layerId, optionsTarget);
         if (s.Tool == Tool.Brush && layer is { IsLive: false, Pixels: not null })
         {
             BuildBrushColorProperties(body, s, CurrentLayer);

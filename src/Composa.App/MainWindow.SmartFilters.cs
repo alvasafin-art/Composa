@@ -39,40 +39,31 @@ public sealed partial class MainWindow
         var old = layer.SmartFilters; var id = existing?.Id ?? Guid.NewGuid();
         var initial = existing?.Settings ?? FilterSettings.Defaults(kind, (uint)Random.Shared.Next());
         var revision = target.Revision;
-        var editing = false;
-        CameraRawPreview cameraRawPreview = default;
-        void BeginEdit()
+        CanvasFilterPreview? draft = null;
+        bool Current() => IsVisible && ReferenceEquals(session, target) && target.IsInteracting &&
+            target.Revision == revision && target.Document.Find(layer.Id) == layer;
+        CanvasFilterPreview BeginEdit()
         {
             target.Begin(existing == null ? "Add Smart Filter" : "Change Smart Filter");
-            editing = true;
-        }
-        var queue = new FilterPreviewQueue((settings, current) =>
-        {
-            var filters = existing == null ? old.Append(new SmartFilter(id, settings)).ToArray() : old.Select(f => f.Id == id ? f with { Settings = settings } : f).ToArray();
-            return target.PreviewSmartFiltersAsync(layer, filters, current,
-                cameraRawPreview == default ? null : id, cameraRawPreview);
-        }, () => IsVisible && ReferenceEquals(session, target), filterRenderGate);
-        async Task<bool> Preview(FilterSettings settings, bool publishInFlight = false)
-        {
-            try { return await queue.Render(settings, publishInFlight); }
-            catch (Exception error) { if (ReferenceEquals(session, target) && target.IsInteracting) ShowProblem(error.Message); return false; }
+            return draft = new CanvasFilterPreview(canvas, target.CreateSmartFilterDraft(layer, old, id), Current,
+                error => { if (Current()) ShowProblem(error.Message); });
         }
         try
         {
             FilterSettings? result;
             if (kind == FilterKind.CameraRaw)
             {
-                var source = existing == null ? layer.Pixels : layer.FilterSource ?? layer.Pixels;
-                var preceding = existing == null ? [] : old.TakeWhile(f => f.Id != id).Where(f => f.Enabled && !f.Settings.IsIdentity).ToArray();
+                var source = layer.FilterSource ?? layer.Pixels;
+                var preceding = old.TakeWhile(f => f.Id != id).Where(f => f.Enabled && !f.Settings.IsIdentity).ToArray();
                 var draftScale = preceding.Length == 0 ? 1 : FilterDraftPreview.ScaleToSide(source, 570);
                 var mapping = target.TargetMatrix(layer);
-                if (existing != null && layer.FilterSource != null)
+                if (layer.FilterSource != null)
                     mapping = SKMatrix.CreateTranslation(layer.FilterPaddingX, layer.FilterPaddingY).PostConcat(mapping);
-                (SKBitmap? Pixels, SKMatrix DraftToSource) draft = (null, SKMatrix.Identity);
+                (SKBitmap? Pixels, SKMatrix DraftToSource) scopeInput = (null, SKMatrix.Identity);
                 if (preceding.Length != 0)
                 {
                     var coversCanvas = target.SmartFilterSourceCoversCanvas(layer);
-                    draft = await Task.Run(() =>
+                    scopeInput = await Task.Run(() =>
                     {
                         var reduced = FilterDraftPreview.Resize(source, source, 570);
                         float sx = (float)source.Width / reduced.Width, sy = (float)source.Height / reduced.Height;
@@ -81,32 +72,37 @@ public sealed partial class MainWindow
                         return (pixels, toSource);
                     });
                 }
-                using var prefix = draft.Pixels;
+                using var prefix = scopeInput.Pixels;
                 if (!IsVisible || !ReferenceEquals(session, target) || target.Revision != revision ||
                     target.IsInteracting || target.Document.Find(layer.Id) != layer) return;
-                BeginEdit();
+                var preview = BeginEdit();
                 var grade = await CameraRawDialog.Show(this, initial.CameraRaw, prefix ?? source,
-                    (g, view) => { cameraRawPreview = view; return Preview(initial with { CameraRaw = g }, publishInFlight: true); }, queue.Reset,
+                    (g, view) => preview.Render(initial with { CameraRaw = g }, view), preview.Invalidate,
                     g => initial with { CameraRaw = g, CameraRawScale = initial.CameraRawScale * draftScale },
-                    ShowCameraRawProperties, canvas, draft.DraftToSource.PostConcat(mapping));
-                cameraRawPreview = default;
+                    ShowCameraRawProperties, canvas, scopeInput.DraftToSource.PostConcat(mapping),
+                    g => existing == null && g.IsIdentity ? Task.FromResult(true) : preview.PrepareAsync(initial with { CameraRaw = g }));
                 result = grade == null ? null : initial with { CameraRaw = grade };
             }
             else
             {
-                BeginEdit();
-                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = Preview(value, publishInFlight: true); },
-                    changing: queue.Invalidate, allowNeutralNoise: existing != null, showProperties: (title, body) => ShowPropertiesEditor(title, body));
+                var preview = BeginEdit();
+                result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = preview.Render(value); },
+                    changing: preview.Invalidate, allowNeutralNoise: existing != null,
+                    showProperties: (title, body, prepare) => ShowPropertiesEditor(title, body, prepareAccept: prepare),
+                    prepare: settings => existing == null && settings.IsIdentity ? Task.FromResult(true) : preview.PrepareAsync(settings));
             }
-            if (result == null || existing == null && result.IsIdentity) { queue.Invalidate(); target.Cancel(); }
+            if (result == null || existing == null && result.IsIdentity || !Current()) target.Cancel();
             else
             {
-                var enabled = IsEnabled;
-                IsEnabled = false;
-                try { if (await Busy(() => Preview(result))) target.Commit(); else target.Cancel(); }
-                finally { IsEnabled = enabled; }
+                if (await draft!.ApplyAsync(result)) target.Commit();
+                else target.Cancel();
             }
         }
-        catch { queue.Invalidate(); if (editing) target.Cancel(); throw; }
+        catch
+        {
+            if (draft != null) target.Cancel();
+            throw;
+        }
+        finally { if (draft != null) await draft.DisposeAsync(); }
     }
 }

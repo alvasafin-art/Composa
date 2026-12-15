@@ -92,6 +92,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
     public SKBitmap Working { get; }
     /// <summary>Everything the stroke has touched so far, in bitmap coordinates.</summary>
     public SKRectI Touched { get; private set; } = SKRectI.Empty;
+    internal Action<SKRectI>? TrackDamage { get; set; }
 
     private readonly byte* selectionPixels;
     private readonly int selectionWidth, selectionHeight, selectionStride;
@@ -322,6 +323,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
         if (rect.IsEmpty) return rect;
         // Track the individual footprint even when one input event crosses a long diagonal.
         LayerPixelStorage.Changed(Working, rect);
+        TrackDamage?.Invoke(rect);
         if (mode == BrushMode.Smudge) return Smudge(center, rect) ? rect : SKRectI.Empty;
         if (mode == BrushMode.Liquify) return Push(center, rect);
 
@@ -511,6 +513,7 @@ public sealed unsafe partial class BrushStroke : IDisposable
             var tile = tiles[i];
             if (tile.Damage.IsEmpty) continue;
             LayerPixelStorage.Changed(Working, tile.Damage);
+            TrackDamage?.Invoke(tile.Damage);
             dirty = Geometry.Union(dirty, tile.Damage);
         }
         return dirty;

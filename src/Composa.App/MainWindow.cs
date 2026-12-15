@@ -214,7 +214,7 @@ public sealed partial class MainWindow : Window
         canvas.CreateShapeRequested += at => _ = CreateShapeAt(at);
         canvas.Problem += message => { problem = message; UpdateStatus(); };
         canvas.TransformPreviewChanged += QueueTransformFields;
-        canvas.ToolStateChanged += () => { if (session?.WarpEdit != null || optionsHaveWarp) RebuildOptions(); else refreshOptions?.Invoke(); UpdateColors(); RefreshAiUi(); UpdateStatus(); };
+        canvas.ToolStateChanged += () => { if (session?.WarpEdit != null || optionsPresentation.Warp) RebuildOptions(); else refreshOptions?.Invoke(); UpdateColors(); RefreshAiUi(); UpdateStatus(); };
         canvas.AiToolsAvailable = () => settings.ImageRouteFor(AiTaskKind.RemoveObject) == ImageGenerationRoute.ComfyWorkflow
             ? aiTasks.ConnectionState == ComfyConnectionState.Connected && CanRunAi(AiTaskKind.RemoveObject)
             : CanRunAi(AiTaskKind.RemoveObject);
@@ -480,6 +480,13 @@ public sealed partial class MainWindow : Window
 
     public void AddSession(EditorSession added)
     {
+        // Reopening an editor already owned by this window activates its tab.
+        // One tab owns exactly one set of subscriptions until it closes.
+        if (detachSessionHandlers.ContainsKey(added))
+        {
+            if (session != added) SetSession(added);
+            return;
+        }
         // The first document starts from the remembered view options; later ones inherit them from the current tab.
         if (lastToolSource == null)
         {
@@ -521,40 +528,42 @@ public sealed partial class MainWindow : Window
         }
         sessions.Add(added);
         documentAiReferences.TryAdd(added, []);
-        added.HistoryChanged += UpdateTabTitles;
-        added.HistoryChanged += () =>
+        void HistoryChanged()
         {
+            UpdateTabTitle(added);
             if (added == session && !listedRegions.SequenceEqual(added.Document.PromptRegions))
                 Avalonia.Threading.Dispatcher.UIThread.Post(RefreshAiUi);
-        };
-        added.Problem += message => { if (added == session) ShowProblem(message); };
-        added.LayersChanged += () =>
+        }
+        void Problem(string message) { if (added == session) ShowProblem(message); }
+        void LayersChanged()
         {
             if (added != session) return;
+            if (added.IsChangingArtboardFocus) floatingBoundsMask = null;
             OnSessionLayersChanged();
             UpdateStatus();
-        };
-        added.ChannelsChanged += () =>
+        }
+        void ChannelsChanged()
         {
-            if (added != session) return;
+            if (added != session || added.IsChangingArtboardFocus) return;
             UpdateStatus();
-            if (added.IsEditingMask != optionsEditingMask || added.IsEditingComponent != optionsEditingComponent) RebuildOptions();
-            else refreshOptions?.Invoke();
-        };
-        added.TextChanged += () =>
+            UpdateLayerOptions();
+        }
+        void TextChanged()
         {
             if (added != session) return;
             refreshOptions?.Invoke();
             UpdateStatus();
-        };
+        }
         var wasPaintingSelection = false;
-        added.SelectionChanged += () =>
+        void SelectionChanged()
         {
             if (added != session) return;
             var paintingSelection = added.IsPaintingSelection;
             if (paintingSelection && wasPaintingSelection) return;
             wasPaintingSelection = paintingSelection;
             floatingBoundsMask = null;
+            // The final target was already refreshed by LayersChanged during artboard navigation.
+            if (added.IsChangingArtboardFocus) return;
             if (added.IsMovingPixels)
             {
                 RefreshAiFloatingPosition();
@@ -562,7 +571,22 @@ public sealed partial class MainWindow : Window
             }
             refreshOptions?.Invoke();
             RefreshAiUi();
-        };
+        }
+        added.HistoryChanged += HistoryChanged;
+        added.Problem += Problem;
+        added.LayersChanged += LayersChanged;
+        added.ChannelsChanged += ChannelsChanged;
+        added.TextChanged += TextChanged;
+        added.SelectionChanged += SelectionChanged;
+        detachSessionHandlers.Add(added, () =>
+        {
+            added.HistoryChanged -= HistoryChanged;
+            added.Problem -= Problem;
+            added.LayersChanged -= LayersChanged;
+            added.ChannelsChanged -= ChannelsChanged;
+            added.TextChanged -= TextChanged;
+            added.SelectionChanged -= SelectionChanged;
+        });
         SetSession(added);
     }
 
@@ -684,24 +708,44 @@ public sealed partial class MainWindow : Window
         ShowTool(target.Tool);
     }
 
-    private readonly List<(EditorSession Document, TextBlock Title, TextBlock Mode, MenuItem Folder)> tabTitles = [];
+    private readonly Dictionary<EditorSession, Action> detachSessionHandlers = [];
+    private readonly Dictionary<EditorSession, (TextBlock Title, TextBlock Mode, MenuItem Folder)> tabTitles = [];
+    private (int Width, int Height, double Resolution, string Language)? shownDocumentInfo;
 
     private void UpdateDocumentInfo()
     {
-        documentInfo.Text = session?.Document is { } document
-            ? Locale.Message($"{document.Width} × {document.Height} px · {document.Resolution:0.##} PPI") : "";
+        var document = session?.Document;
+        (int Width, int Height, double Resolution, string Language)? info = document == null ? null :
+            (document.Width, document.Height, document.Resolution, Locale.Language);
+        if (shownDocumentInfo == info) return;
+        shownDocumentInfo = info;
+        documentInfo.Text = info is { } value
+            ? Locale.Message($"{value.Width} × {value.Height} px · {value.Resolution:0.##} PPI") : "";
         ToolTip.SetTip(documentInfo, documentInfo.Text);
+    }
+
+    private void UpdateTabTitle(EditorSession item)
+    {
+        if (tabTitles.TryGetValue(item, out var controls))
+        {
+            var (title, mode, folder) = controls;
+            title.Text = (item.FilePath == null && item.SuggestedName == null ? Locale.T("Untitled") : item.Title) + (item.IsModified ? " •" : "");
+            mode.Text = $"(RGB/{(int)item.Document.WorkingDepth})";
+            var profile = item.Document.Profile.Name;
+            if (!Equals(ToolTip.GetTip(mode), profile)) ToolTip.SetTip(mode, profile);
+            folder.IsEnabled = item.FilePath != null;
+        }
+        if (session == item) UpdateWindowTitle();
     }
 
     private void UpdateTabTitles()
     {
-        foreach (var (item, title, mode, folder) in tabTitles)
-        {
-            title.Text = (item.FilePath == null && item.SuggestedName == null ? Locale.T("Untitled") : item.Title) + (item.IsModified ? " •" : "");
-            mode.Text = $"(RGB/{(int)item.Document.WorkingDepth})";
-            ToolTip.SetTip(mode, item.Document.Profile.Name);
-            folder.IsEnabled = item.FilePath != null;
-        }
+        foreach (var item in tabTitles.Keys) UpdateTabTitle(item);
+        if (session == null) UpdateWindowTitle();
+    }
+
+    private void UpdateWindowTitle()
+    {
         UpdateDocumentInfo();
         var appTitle = "Composa";
         Title = session == null ? appTitle : $"{session.Title}{(session.IsModified ? " •" : "")} - {appTitle}";
@@ -737,7 +781,7 @@ public sealed partial class MainWindow : Window
             };
             tab.ContextMenu = TabMenu(item, out var folder);
             DragDrop.SetAllowDrop(tab, true);
-            tabTitles.Add((item, label, mode, folder));
+            tabTitles.Add(item, (label, mode, folder));
             tabs.Children.Add(tab);
             if (item == session)
                 Dispatcher.UIThread.Post(() => { if (ReferenceEquals(tab.Parent, tabs)) tab.BringIntoView(); }, DispatcherPriority.Loaded);
@@ -863,7 +907,7 @@ public sealed partial class MainWindow : Window
         foreach (var key in linkedObservations.Keys.Where(key => key.Parent == item).ToArray()) linkedObservations.Remove(key);
         embeddedTabs.Remove(item);
         recovery?.Forget(item);
-        item.HistoryChanged -= UpdateTabTitles;
+        if (detachSessionHandlers.Remove(item, out var detach)) detach();
         if (item == session) SetSession(sessions.Count == 0 ? null : sessions[Math.Clamp(index, 0, sessions.Count - 1)]);
         else RebuildTabs();
         if (lastToolSource == item) lastToolSource = null;
@@ -1070,6 +1114,8 @@ public sealed partial class MainWindow : Window
         documentTabScroll = scroll;
         zoomText.Name = "DocumentZoom";
         zoomText.Margin = new Thickness(6, 0);
+        zoomText.Width = 48;
+        zoomText.TextAlignment = Avalonia.Media.TextAlignment.Right;
         var zoomControls = Ui.Row(2, LayoutViewButtons(), zoomText,
             Ui.TextButton("Fit", () => canvas.Fit()), Ui.TextButton("100%", () => canvas.ZoomTo(1)),
             Ui.IconButton(Icons.ZoomOut, "Zoom out (Ctrl+-)", canvas.ZoomOut), Ui.IconButton(Icons.ZoomIn, "Zoom in (Ctrl++)", canvas.ZoomIn));
@@ -1441,8 +1487,15 @@ public sealed partial class MainWindow : Window
         UpdateZoomStatus();
     }
 
-    private void UpdateZoomStatus() => zoomText.Text = session == null ? ""
-        : canvas.Zoom >= 0.1 ? $"{canvas.Zoom * 100:0.#}%" : $"{canvas.Zoom * 100:0.##}%";
+    private double? shownZoom;
+
+    private void UpdateZoomStatus()
+    {
+        double? zoom = session == null ? null : canvas.Zoom;
+        if (zoom == shownZoom) return;
+        shownZoom = zoom;
+        zoomText.Text = zoom is not { } value ? "" : value >= 0.1 ? $"{value * 100:0.#}%" : $"{value * 100:0.##}%";
+    }
 
     private static string Hint(EditorSession s) => s.WarpEdit != null ? "Drag Warp nodes · Shift locks direction · Arrows nudge selected node · Ctrl+Z undoes a point · Enter applies · Esc cancels"
         : s.IsEditingAlphaChannel || s.IsEditingComponent

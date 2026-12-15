@@ -71,7 +71,7 @@ public sealed class ChannelsPanel : UserControl
     private void OnLayersChanged()
     {
         if (showedMaskTarget != (session?.IsEditingMask == true)) Rebuild();
-        else QueueRefresh(null);
+        else if (session?.LayerChange is not (LayerChangeKind.Stroke or LayerChangeKind.Opacity or LayerChangeKind.Selection)) QueueRefresh(null);
     }
 
     private void OnSelectionChanged() => saveSelection.IsEnabled = add.IsEnabled && session?.Selection != null;

@@ -8,7 +8,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
 using Composa.Filters;
 using SkiaSharp;
 
@@ -22,8 +21,8 @@ internal static class CameraRawDialog
     /// <param name="original">The layer's pixels before the filter, for the eyedropper and Auto.</param>
     internal static async Task<CameraRawSettings?> Show(Window owner, CameraRawSettings initial, SKBitmap original,
         Func<CameraRawSettings, CameraRawPreview, Task<bool>> render, Action resetPreview, Func<CameraRawSettings, FilterSettings> draftSettings,
-        Func<Control, Control, Control, Task<bool>> show, Controls.CanvasView canvas, SKMatrix sourceToDocument,
-        SKBitmap? selection = null)
+        Func<Control, Control, Control, Func<Task<bool>>, Task<bool>> show, Controls.CanvasView canvas, SKMatrix sourceToDocument,
+        Func<CameraRawSettings, Task<bool>> prepare, SKBitmap? selection = null)
     {
         var current = initial;
         var hidden = new HashSet<CameraRawGroup>();
@@ -55,7 +54,8 @@ internal static class CameraRawDialog
         }
         scopeGraph.ContextMenu = new ContextMenu { ItemsSource = scopeItems };
         Locale.Tip(scopeGraph, "Right-click the scope to switch between Histogram and Vectorscope.");
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
+        long scopeRevision = 0;
+        bool closed = false;
         var compare = PanelParameter.OriginalComparison("CameraRawBefore");
         bool ShowingOriginal() => compare.IsChecked == true;
         CameraRawSettings PreviewGrade() => ShowingOriginal() ? new() : Rendered();
@@ -123,7 +123,7 @@ internal static class CameraRawDialog
             selection, vectorscope.SetBins, bins =>
         {
             histogram.Histogram = bins; histogram.InvalidateVisual();
-        });
+        }, delayMs: 100);
         scopeGraph.Children.Add(ClippingButton(true));
         scopeGraph.Children.Add(ClippingButton(false));
         compare.IsCheckedChanged += (_, _) =>
@@ -133,11 +133,6 @@ internal static class CameraRawDialog
             canvas.InvalidateVisual();
             Refresh();
         };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            _ = render(PreviewGrade(), preview);
-        };
         void Refresh()
         {
             var mode = PreviewMode();
@@ -146,8 +141,14 @@ internal static class CameraRawDialog
                 preview = mode;
                 resetPreview();
             }
-            draft.Request(draftSettings(PreviewGrade()));
-            if (!timer.IsEnabled) timer.Start();
+            draft.Invalidate();
+            _ = RenderThenUpdateScopes(PreviewGrade(), mode, ++scopeRevision);
+        }
+
+        async Task RenderThenUpdateScopes(CameraRawSettings grade, CameraRawPreview mode, long revision)
+        {
+            await render(grade, mode);
+            if (!closed && revision == scopeRevision) draft.Request(draftSettings(grade));
         }
         var eyes = new Dictionary<CameraRawGroup, Button>();
         var resets = new Dictionary<CameraRawGroup, Button>();
@@ -724,11 +725,18 @@ internal static class CameraRawDialog
             owner.AddHandler(InputElement.KeyUpEvent, AltUp, RoutingStrategies.Tunnel, handledEventsToo: true);
             owner.Deactivated += WindowDeactivated;
             Refresh();
-            return await show(groups, compare, scopes) ? Rendered() : null;
+            CameraRawSettings? confirmed = null;
+            return await show(groups, compare, scopes, () =>
+            {
+                draft.Invalidate();
+                scopeRevision++;
+                confirmed = Rendered();
+                return prepare(confirmed);
+            }) ? confirmed : null;
         }
         finally
         {
-            timer.Stop();
+            closed = true;
             resetPreview();
             owner.RemoveHandler(InputElement.KeyDownEvent, AltDown);
             owner.RemoveHandler(InputElement.KeyUpEvent, AltUp);

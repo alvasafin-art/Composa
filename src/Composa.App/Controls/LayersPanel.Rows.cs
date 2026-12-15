@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Composa.ColorManagement;
 using Composa.IO;
@@ -37,27 +38,32 @@ public sealed partial class LayersPanel
     private sealed class RowHost : Decorator
     {
         internal (string Name, bool Expanded, bool Active, bool Selected)? ArtboardState;
+        internal ArtboardHeader? Header;
         internal Border? Main;
         internal Appearance? Shown;
         internal FilterPreview? Preview;
         internal Button? Eye;
         internal Control? Contents;
+        internal Border? PixelThumb;
+        internal Border? MaskThumb;
+        internal Border? FilterMaskThumb;
     }
 
     private sealed record FilterPreview(object Pixels, object Source, object Mask, int PadX, int PadY,
         double X, double Y, byte Outside, SKMatrix MaskMatrix, SKMatrix Frame, RgbProfile Profile, Bitmap Image);
 
     private readonly record struct Appearance(Composa.Editing.EditorSession Session, Layer? CommandOwner, LayerKind Kind, string Name, string? Tags, LayerColorLabel ColorLabel, LayerLocks Locks, int Depth,
-        bool ParentVisible, bool Visible, bool Collapsed, bool FilteredGroup, bool Clipped, bool Live, bool VectorMask,
+        bool ParentVisible, bool Visible, bool Collapsed, bool FilteredGroup, bool Clipped, bool Live, bool VectorMask, bool Gradient,
         bool ActiveBoard, bool Selected, bool ActivePixels, bool ActiveMask, bool ActiveFilterMask, bool Renaming,
-        Bitmap? Pixels, Bitmap? Mask, bool MaskEnabled, bool MaskLinked, bool SmartObject, SmartObjectLink? Link,
+        bool HasPixels, bool HasMask, Bitmap? Pixels, Bitmap? Mask, bool MaskEnabled, bool MaskLinked, bool SmartObject, SmartObjectLink? Link,
         LinkedSourceStatus? LinkStatus, LayerEffects? Effects, LayerEffectKind? SelectedEffect, SmartFilter[] Filters,
-        Bitmap? FilterMask, bool FilterMaskEnabled);
+        bool HasFilterMask, Bitmap? FilterMask, bool FilterMaskEnabled);
 
     private readonly AvaloniaList<ListEntry> entries = [];
     private readonly Dictionary<(Guid? Board, Guid Layer), Entry> entriesById = [];
     private readonly Dictionary<Guid, ArtboardEntry> artboardEntries = [];
     private readonly List<ListEntry> desired = [];
+    private readonly HashSet<ListEntry> realized = [];
     private long listVersion;
 
     // A short search or scroll often brings back the same raster rows. Keep a bounded
@@ -99,10 +105,12 @@ public sealed partial class LayersPanel
         host.Child = host.Main = old.Main;
         host.Eye = old.Eye;
         host.Contents = old.Contents;
+        host.PixelThumb = old.PixelThumb;
         old.Main = null;
         old.Shown = null;
         old.Eye = null;
         old.Contents = null;
+        old.PixelThumb = null;
     }
 
     private void InitializeRows()
@@ -116,6 +124,7 @@ public sealed partial class LayersPanel
             host.AttachedToVisualTree += (_, _) =>
             {
                 item.Host = host;
+                realized.Add(item);
                 if (item is Entry entry && IsActiveBoard(entry.BoardId)) RestoreRow(entry, host);
                 RefreshEntry(item, host);
                 if (item is Entry active && IsActiveBoard(active.BoardId) && host.Main != null) rowFor[active.Layer.Id] = host.Main;
@@ -124,6 +133,7 @@ public sealed partial class LayersPanel
             {
                 if (item.Host != host) return;
                 item.Host = null;
+                realized.Remove(item);
                 if (item is not Entry entry) return;
                 if (IsActiveBoard(entry.BoardId)) RememberRow(entry, host);
                 if (rowFor.GetValueOrDefault(entry.Layer.Id) == host.Main) rowFor.Remove(entry.Layer.Id);
@@ -201,6 +211,54 @@ public sealed partial class LayersPanel
         else if (entry is Entry layer) RefreshHost(layer, host);
     }
 
+    private Appearance WithSelection(Entry entry, Appearance state)
+    {
+        var current = session!;
+        var layer = entry.Layer;
+        var active = state.ActiveBoard && layer.Id == current.Document.ActiveLayerId;
+        var selected = state.ActiveBoard && current.Document.SelectedLayerIds.Contains(layer.Id);
+        var mask = active && current.IsEditingMask;
+        var filterMask = active && current.IsEditingSmartFilterMask;
+        return state with
+        {
+            Selected = selected,
+            ActivePixels = layer.IsAdjustment ? selected && !current.IsEditingMask : active && !mask,
+            ActiveMask = mask && !filterMask,
+            ActiveFilterMask = filterMask,
+            SelectedEffect = state.ActiveBoard && current.SelectedEffect is { } effect && effect.LayerId == layer.Id ? effect.Kind : null
+        };
+    }
+
+    private void RefreshRowSelection()
+    {
+        RefreshFilterStatus();
+        if (session == null) return;
+        foreach (var item in realized)
+        {
+            var host = item.Host!;
+            if (item is ArtboardEntry board) RefreshArtboardHeader(board, host);
+            else if (item is Entry entry && host.Shown is { ActiveBoard: true } shown)
+            {
+                var state = WithSelection(entry, shown);
+                if (shown != state) ApplySelection(host, shown, state);
+            }
+        }
+    }
+
+    private static void ApplySelection(RowHost host, Appearance previous, Appearance state)
+    {
+        host.Shown = state;
+        if (previous.Selected != state.Selected) host.Main!.Background = state.Selected ? Palette.Selected : Brushes.Transparent;
+        if (previous.ActivePixels != state.ActivePixels && host.PixelThumb is { } pixels) SetThumbnailHighlight(pixels, state.ActivePixels);
+        if (previous.ActiveMask != state.ActiveMask && host.MaskThumb is { } mask) SetThumbnailHighlight(mask, state.ActiveMask, mask: true);
+        if (previous.ActiveFilterMask != state.ActiveFilterMask && host.FilterMaskThumb is { } filterMask)
+            SetThumbnailHighlight(filterMask, state.ActiveFilterMask, mask: true);
+        if (previous.SelectedEffect != state.SelectedEffect && host.Child is StackPanel subRows)
+            foreach (var child in subRows.Children)
+                if (child is Border { Tag: ValueTuple<Layer, LayerEffectKind> effect } row)
+                    row.Background = effect.Item2 == state.SelectedEffect ? Palette.Selected : Brushes.Transparent;
+    }
+
     private void Collect(List<Layer> layers, Guid? boardId, int depth, bool parentVisible)
     {
         for (var i = layers.Count - 1; i >= 0; i--)
@@ -229,22 +287,18 @@ public sealed partial class LayersPanel
         if (session == null) return;
         var layer = entry.Layer;
         var activeBoard = IsActiveBoard(entry.BoardId);
-        var active = activeBoard && layer.Id == session.Document.ActiveLayerId;
-        var selected = activeBoard && session.Document.SelectedLayerIds.Contains(layer.Id);
-        var maskTarget = active && session.IsEditingMask;
-        var filterTarget = active && session.IsEditingSmartFilterMask;
         var preview = activeBoard ? PreviewImage(layer, host) : layer.Pixels is { } pixels ? Thumbnail(pixels) : null;
         var tags = layer.Tags.Count == 0 ? null : string.Join(", ", layer.Tags.Order(StringComparer.OrdinalIgnoreCase));
         // The base row resolves commands through its stable entry. Effect/filter children
         // and an open rename editor capture the layer they were created for.
         var owner = layer.Effects is { IsEmpty: false } || layer.SmartFilters.Length > 0 || renaming == layer.Id ? layer : null;
-        var state = new Appearance(session, owner, layer.Kind, layer.Name, tags, layer.ColorLabel, layer.Locks, entry.Depth, entry.ParentVisible, layer.Visible,
-            layer.Collapsed, layer.IsGroup && IsFiltering, layer.Clipped, layer.IsLive, layer.VectorMask != null, activeBoard, selected,
-            layer.IsAdjustment ? selected && !session.IsEditingMask : active && !maskTarget, maskTarget && !filterTarget,
-            filterTarget, activeBoard && renaming == layer.Id, preview, layer.Mask is {} mask ? Thumbnail(mask) : null, layer.MaskEnabled,
+        var state = WithSelection(entry, new Appearance(session, owner, layer.Kind, layer.Name, tags, layer.ColorLabel, layer.Locks, entry.Depth, entry.ParentVisible, layer.Visible,
+            layer.Collapsed, layer.IsGroup && IsFiltering, layer.Clipped, layer.IsLive, layer.VectorMask != null, layer.PlacedGradient != null, activeBoard,
+            false, false, false, false, activeBoard && renaming == layer.Id, layer.Pixels != null, layer.Mask != null,
+            preview, layer.Mask is {} mask ? Thumbnail(mask) : null, layer.MaskEnabled,
             layer.MaskLinked, layer.IsSmartObject, layer.SmartObject?.Link, layer.SmartObject?.Link != null ? LinkedSourceStatus?.Invoke(layer) : null,
-            layer.Effects, activeBoard && session.SelectedEffect is {} effect && effect.LayerId == layer.Id ? effect.Kind : null,
-            layer.SmartFilters, layer.SmartFilterMask is {} filterMask ? Thumbnail(filterMask) : null, layer.SmartFilterMaskEnabled);
+            layer.Effects, null, layer.SmartFilters, layer.SmartFilterMask != null,
+            layer.SmartFilterMask is {} filterMask ? Thumbnail(filterMask) : null, layer.SmartFilterMaskEnabled));
         if (host.Main is {} existing && !ReferenceEquals(existing.Tag, layer))
         {
             if (existing.ContextFlyout is MenuFlyout { IsOpen: true } menu) menu.Hide();
@@ -252,6 +306,24 @@ public sealed partial class LayersPanel
         }
         if (host.Shown == state) return;
         var previous = host.Shown;
+        if (previous is { } thumbnails && state.ActiveBoard && !state.Renaming && thumbnails with
+            { Pixels = state.Pixels, Mask = state.Mask, FilterMask = state.FilterMask } == state)
+        {
+            if (host.PixelThumb?.Child is Image pixelImage) pixelImage.Source = state.Pixels;
+            if (host.MaskThumb?.Child is Border { Child: Image maskImage }) maskImage.Source = state.Mask;
+            if (host.FilterMaskThumb?.Child is Border { Child: Image filterImage }) filterImage.Source = state.FilterMask;
+            host.Shown = state;
+            return;
+        }
+        if (previous is { } selection && state.ActiveBoard && selection with
+            {
+                Selected = state.Selected, ActivePixels = state.ActivePixels, ActiveMask = state.ActiveMask,
+                ActiveFilterMask = state.ActiveFilterMask, SelectedEffect = state.SelectedEffect
+            } == state)
+        {
+            ApplySelection(host, selection, state);
+            return;
+        }
         host.Shown = state;
         if (previous is { } shown && !state.Renaming && host.Main is { } row &&
             host.Eye is { } eye && host.Contents is { } content &&
@@ -269,6 +341,7 @@ public sealed partial class LayersPanel
             return;
         }
         if (!activeBoard && rowFor.GetValueOrDefault(layer.Id) == host.Main) rowFor.Remove(layer.Id);
+        host.PixelThumb = host.MaskThumb = host.FilterMaskThumb = null;
         var main = BuildRow(entry, state, host);
         host.Main = main;
         if (activeBoard) rowFor[layer.Id] = main;
@@ -280,7 +353,7 @@ public sealed partial class LayersPanel
         var group = new StackPanel { Children = { main } };
         if (layer.Effects is { } effects)
             foreach (var kind in effects.Kinds) group.Children.Add(BuildEffectRow(layer, kind, entry.Depth, entry.ParentVisible && layer.Visible));
-        if (layer.SmartFilters.Length > 0) group.Children.Add(BuildSmartFilterMaskRow(layer, entry.Depth));
+        if (layer.SmartFilters.Length > 0) group.Children.Add(BuildSmartFilterMaskRow(layer, entry.Depth, host));
         for (var i = layer.SmartFilters.Length - 1; i >= 0; i--)
             group.Children.Add(BuildSmartFilterRow(layer, layer.SmartFilters[i], entry.Depth));
         host.Child = group;

@@ -1,4 +1,3 @@
-#if CANVAS_PERFORMANCE
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Avalonia;
@@ -19,7 +18,8 @@ internal sealed class CanvasNativeFrameProbe(MainWindow window) : Control
     private string? latest;
     internal string Latest => Volatile.Read(ref latest) ?? throw new InvalidOperationException("No native canvas frame");
     internal Exception? Error;
-    internal Action<long, string>? Presented;
+    internal Action<long, string>? Presented = null;
+    internal SKRectI? Sample;
     internal int Frames;
     internal long LastAt;
     internal long ReadbackTicks;
@@ -67,7 +67,7 @@ internal sealed class CanvasNativeFrameProbe(MainWindow window) : Control
         var p = window.Canvas.TranslatePoint(default, window)!.Value; var scaling = window.RenderScaling;
         var crop = new SKRectI((int)Math.Round(p.X * scaling), (int)Math.Round(p.Y * scaling),
             (int)Math.Round((p.X + window.Canvas.Bounds.Width) * scaling), (int)Math.Round((p.Y + window.Canvas.Bounds.Height) * scaling));
-        context.Custom(new Operation(new(Bounds.Size), crop, this));
+        context.Custom(new Operation(new(Bounds.Size), Sample ?? crop, this));
     }
     private sealed class Operation(Rect bounds, SKRectI crop, CanvasNativeFrameProbe owner) : ICustomDrawOperation
     {
@@ -100,4 +100,3 @@ internal sealed class CanvasNativeFrameProbe(MainWindow window) : Control
         return probe;
     }
 }
-#endif

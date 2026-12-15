@@ -91,6 +91,7 @@ public sealed partial class CanvasView : Decorator
         DetachedFromVisualTree += (_, _) =>
         {
             ResetFrameScheduler(detach: true);
+            if (drag == Drag.Stroke) CancelInteraction();
             antsTimer.Stop();
             navigationPreview?.Stop();
             viewportSurface = new(); // Pending playback retains the old surface until its last operation finishes.
@@ -101,9 +102,6 @@ public sealed partial class CanvasView : Decorator
             ShowSceneLightGesture(null);
             ShowMockupGesture(null);
             ShowSceneModelGesture(null);
-            ResetStrokePreview();
-            strokePreviewScratch?.Dispose();
-            strokePreviewScratch = null;
             session?.DiscardPreparedBrushDab();
             brushPreparationRequested = false;
         };
@@ -120,8 +118,6 @@ public sealed partial class CanvasView : Decorator
     {
         NoteFrameViewChange();
         RequestFramePreparation();
-        strokePreviewFrame = null;
-        pendingStrokePreview = SKRectI.Empty;
         InvalidateVisual();
         InvalidateBrushCursor();
     }
@@ -262,16 +258,6 @@ public sealed partial class CanvasView : Decorator
                 (int)Math.Ceiling((changed.Right - shown.X) * scale) + fringe, (int)Math.Ceiling((changed.Bottom - shown.Y) * scale) + fringe);
             viewDirty = Geometry.Union(viewDirty, mapped);
             NoteFrameDamage(mapped);
-            // The ordinary viewport can publish the first small dab on a plain
-            // single layer without starting a second compositor surface.
-            var inexpensiveFirstDab = drag == Drag.None && session is { Tool: Tool.Brush or Tool.Eraser,
-                ActiveLayer: { Effects: null, FillOpacity: 1, Mask: null, FilterSource: null, Warp: null } }
-                && session.Document.Layers.Count == 1;
-            if (!inexpensiveFirstDab && QueueStrokePreview(mapped))
-            {
-                InvalidateBrushCursor();
-                return;
-            }
         }
         else
         {
@@ -314,7 +300,8 @@ public sealed partial class CanvasView : Decorator
         moveHover = null;
         if (transformSelection != null && session != null && !transformSelection.SetEquals(session.Document.SelectedLayerIds))
             transformSelection = null;
-        InvalidateCanvas();
+        if (session?.IsCompletingCanvasStroke == true) InvalidateCanvasPixels();
+        else InvalidateCanvas();
     }
 
     // ---- Viewport -----------------------------------------------------------------------------------------------
@@ -491,7 +478,7 @@ public sealed partial class CanvasView : Decorator
             using var lease = feature.Lease();
             var canvas = lease.SkCanvas;
             canvas.Save();
-            canvas.ClipRect(new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height));
+            canvas.ClipRect(new SKRect((float)Bounds.Left, (float)Bounds.Top, (float)Bounds.Right, (float)Bounds.Bottom));
             draw(canvas, lease.GrContext);
             canvas.Restore();
         }
@@ -523,7 +510,8 @@ public sealed partial class CanvasView : Decorator
         }
         private readonly PixelLease lease = new(pixels, ownsPixels, released);
         public SKBitmap Pixels => pixels;
-        private SKImage? image;
+        private SKImage? image, opaqueImage;
+        private bool testedOpacity;
         private int references = 1;
 
         public SKImage Image
@@ -531,16 +519,31 @@ public sealed partial class CanvasView : Decorator
             get
             {
                 if (image != null) return image;
-                // The pixels already contain the display's RGB values.
-                using var raw = new SKPixmap(pixels.Info.WithColorSpace(null), pixels.GetPixels(), pixels.RowBytes);
-                var native = lease.Borrow();
-                try
-                {
-                    return image = SKImage.FromPixels(raw, static (_, context) => ((NativeLease)context).Release(), native)
-                        ?? throw new InvalidOperationException("The canvas image could not be created.");
-                }
-                catch { native.Release(); throw; }
+                return image = BorrowImage(pixels.Info);
             }
+        }
+
+        public SKImage? OpaqueImage(SKSizeI valid)
+        {
+            if (testedOpacity) return opaqueImage;
+            var info = pixels.Info.WithSize(valid.Width, valid.Height);
+            using var pixmap = new SKPixmap(info, pixels.GetPixels(), pixels.RowBytes);
+            if (pixmap.ComputeIsOpaque()) opaqueImage = BorrowImage(info.WithAlphaType(SKAlphaType.Opaque));
+            testedOpacity = true;
+            return opaqueImage;
+        }
+
+        private SKImage BorrowImage(SKImageInfo info)
+        {
+            // The pixels already contain the display's RGB values.
+            using var raw = new SKPixmap(info.WithColorSpace(null), pixels.GetPixels(), pixels.RowBytes);
+            var native = lease.Borrow();
+            try
+            {
+                return SKImage.FromPixels(raw, static (_, context) => ((NativeLease)context).Release(), native)
+                    ?? throw new InvalidOperationException("The canvas image could not be created.");
+            }
+            catch { native.Release(); throw; }
         }
 
         public void Retain() => Interlocked.Increment(ref references);
@@ -549,6 +552,7 @@ public sealed partial class CanvasView : Decorator
         {
             if (Interlocked.Decrement(ref references) != 0) return;
             image?.Dispose();
+            opaqueImage?.Dispose();
             lease.Release();
         }
     }
@@ -566,7 +570,9 @@ public sealed partial class CanvasView : Decorator
 #if CANVAS_PERFORMANCE
         var preparing = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        ResetStrokePreview();
+        if (strokePreviewFrame != null && (publishedFrameVersion > strokePreviewVersion ||
+            session?.IsStroking != true && strokePreviewDisplayed && publishedFrameVersion == strokePreviewVersion))
+            ResetStrokePreview(viewportReplacingStroke: true);
         var backdrop = Palette.Pasteboard.Color.ToSkia();
         antsRedrawPending = false;
         if (fitPending && FitCore()) Dispatcher.UIThread.Post(() => ViewChanged?.Invoke());
@@ -618,6 +624,7 @@ public sealed partial class CanvasView : Decorator
         var frameReceipt = cache != null && !rescaledViewportVisible && publishedFrame is { } precise
             ? new PresentedFrame(++frameDrawOrder, publishedFrameVersion, frameEpoch, precise.ViewStamp, publishedFrameInputAt) : null;
         var renderEpoch = frameEpoch;
+        var currentPresentation = frameReceipt?.View == CurrentFrameView;
         var frameObserver = FramePresentedForDiagnostics;
         var observerGrid = publishedFrame?.Grid;
         presentation?.Retain();
@@ -626,6 +633,7 @@ public sealed partial class CanvasView : Decorator
         var rulers = CaptureRulers((float)Scaling);
         var grid = ShowPixelGrid && zoom >= 8;
         var nearest = gestureImage == null && zoom >= 1;
+        var rescaled = rescaledViewportVisible;
         // While the selection is being dragged, the overlay draws it at its new place; the outline it left behind stays hidden.
         var outline = drag is Drag.MoveSelection or Drag.SceneCamera ? null : AntsOutline();
         // Reduced views expose more contours at once. Live brush previews also change before batches can be reused.
@@ -633,7 +641,10 @@ public sealed partial class CanvasView : Decorator
         var phase = antsPhase;
         var scaling = (float)Scaling;
         if (cache != null && !rescaledViewportVisible && overlay == null && rulers == null && outline == null && !grid)
-            PrepareStrokePreview(size, view.MapRect(documentRect), cacheSource, cacheTarget, scaling, nearest);
+        {
+            if (strokePreviewFrame == null) PrepareStrokePreview(size, view.MapRect(documentRect), cacheSource, cacheTarget, scaling, nearest);
+        }
+        else if (strokePreviewFrame != null) ResetStrokePreview(viewportReplacingStroke: true);
 
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("canvas prepare", preparing);
@@ -647,11 +658,20 @@ public sealed partial class CanvasView : Decorator
 #if CANVAS_PERFORMANCE
             var backdropStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            canvas.Clear(backdrop);
             var screenRect = view.MapRect(documentRect);
-            artboardOverlay?.Backdrop(canvas);
-            if (artboardOverlay == null) DrawPageShadow(canvas, screenRect, size);
-            DrawCheckerboard(canvas, screenRect);
+            var aligned = gestureImage == null && !rescaled && IsDevicePixelCopy(canvas, cacheSource, cacheTarget);
+            var visible = SKRect.Create((float)size.Width, (float)size.Height);
+            var covered = artboardOverlay == null && aligned && currentPresentation &&
+                cacheTarget.Contains(visible) && screenRect.Contains(visible);
+            var opaque = covered && observerGrid is { } gridExtent && presentation != null
+                ? presentation.OpaqueImage(new(gridExtent.Width, gridExtent.Height)) : null;
+            if (opaque == null)
+            {
+                canvas.Clear(backdrop);
+                artboardOverlay?.Backdrop(canvas);
+                if (artboardOverlay == null) DrawPageShadow(canvas, screenRect, size);
+                DrawCheckerboard(canvas, screenRect);
+            }
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("canvas backdrop", backdropStarted);
             var displaying = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -669,8 +689,10 @@ public sealed partial class CanvasView : Decorator
             {
                 canvas.Save();
                 canvas.ClipRect(screenRect);
-                canvas.DrawImage(presentation.Image, cacheSource, cacheTarget,
-                    new SKSamplingOptions(nearest ? SKFilterMode.Nearest : SKFilterMode.Linear));
+                // Reduced frames are already filtered on the device grid. Use the
+                // direct sampler when Avalonia places that grid on exact pixel centers.
+                canvas.DrawImage(opaque ?? presentation.Image, cacheSource, cacheTarget,
+                    new SKSamplingOptions(nearest || aligned ? SKFilterMode.Nearest : SKFilterMode.Linear));
                 if (pinnedImage != null)
                     canvas.DrawImage(pinnedImage.Image, screenRect, new SKSamplingOptions(SKFilterMode.Linear));
                 canvas.Restore();
@@ -813,7 +835,16 @@ public sealed partial class CanvasView : Decorator
         { fullFrame = true; dirtyForFrame = whole; }
         var plan = new FramePlan(new(scale, viewOrigin, width, height), mapping, source, target, view, CurrentFrameView,
             dirtyForFrame, Pixels.WorkingInfo(Math.Max(width + 64, viewCache?.Width ?? 0),
-                Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile), FrameRegions(dirtyForFrame, whole, fullFrame));
+                Math.Max(height + 64, viewCache?.Height ?? 0), ColorDepth.Eight, displayProfile), FrameRegions(dirtyForFrame, whole, fullFrame))
+        {
+            TransientZoom = publishedFrame is { } previous && previous.Grid.Scale != scale && scale is >= .5f and < 1 &&
+                session.ActiveArtboard == null && !session.IsInteracting && !viewStale && viewDirty.IsEmpty,
+        };
+        if (TryResumeArtboardFrame(plan)) return (viewCache, source, target);
+        if (asynchronousOnly && TryRenderArtboardFocusFrame(plan)) return (viewCache, source, target);
+        if (session.IsStroking && strokePreviewFrame != null && strokePreviewVersion == frameVersion
+            && publishedFrame?.ViewStamp == plan.ViewStamp && publishedFrame.Grid == plan.Grid)
+            return CachedFramePresentation(view);
         if (CanRenderSmallFrame(plan) && session.CaptureSmallCanvasFrame() is { } prepared) return RenderSmallFrame(plan, prepared);
         if (!dirtyForFrame.IsEmpty && publishedFrame != null && failedFrame != (frameVersion, plan.ViewStamp) &&
             !(key != viewKey && scale == viewKey.Scale && session.CanReuseCanvasPan) &&
@@ -830,7 +861,7 @@ public sealed partial class CanvasView : Decorator
                 MarkSynchronousFrame(plan, conservative: false); // A pan entirely inside the cached border needs no compositor.
                 return (viewCache, source, target);
             }
-            return QueueCanvasFrame(plan);
+            return QueueCanvasFrame(PlanStrokeTiles(plan), asynchronousOnly);
         }
         if (asynchronousOnly) return CachedFramePresentation(view);
         PrepareSynchronousFrame(!dirtyForFrame.IsEmpty);
@@ -954,6 +985,18 @@ public sealed partial class CanvasView : Decorator
             canvas.DrawRect(page, shadow);
             canvas.Restore();
         }
+    }
+
+    private static bool IsDevicePixelCopy(SKCanvas canvas, SKRect source, SKRect target)
+    {
+        var matrix = canvas.TotalMatrix;
+        if (matrix.SkewX != 0 || matrix.SkewY != 0 || matrix.Persp0 != 0 || matrix.Persp1 != 0 ||
+            matrix.ScaleX <= 0 || matrix.ScaleY <= 0) return false;
+        var device = matrix.MapRect(target);
+        return device.Width == source.Width && device.Height == source.Height &&
+            IsIntegral(source.Left) && IsIntegral(source.Top) && IsIntegral(device.Left) && IsIntegral(device.Top);
+
+        static bool IsIntegral(float value) => value == MathF.Round(value);
     }
 
     private static void DrawCheckerboard(SKCanvas canvas, SKRect rect)

@@ -35,7 +35,14 @@ public sealed partial class EditorSession
         if (coverage != null)
         {
             using var canvas = new SKCanvas(coverage); canvas.Scale(view.Scale); canvas.Translate(-localView.Origin.X, -localView.Origin.Y);
-            canvas.DrawImage(Pixels.ImageOf(document.AlphaChannels[EditingAlphaChannel!]), 0, 0, DocumentRenderer.SamplingFor(SKMatrix.CreateScale(view.Scale, view.Scale)));
+            var plane = document.AlphaChannels[EditingAlphaChannel!];
+            if (ViewFilterDraft is { Alpha: { } preview } draft && draft.AlphaChannel == EditingAlphaChannel)
+            {
+                plane = preview;
+                var placement = draft.AlphaToDocument;
+                canvas.Concat(in placement);
+            }
+            canvas.DrawImage(Pixels.ImageOf(plane), 0, 0, DocumentRenderer.SamplingFor(canvas.TotalMatrix));
         }
         var gray = alpha && !overlay || !alpha && Pixels.IsSingleChannel(visible);
         using var display = Pixels.NewWorkingColor(area.Width, area.Height, document.WorkingDepth, gray ? RgbProfile.Srgb : document.Profile);

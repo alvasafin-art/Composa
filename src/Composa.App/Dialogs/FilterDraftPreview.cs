@@ -12,13 +12,14 @@ namespace Composa.App.Dialogs;
 /// <summary>One worker and one replaceable request. The draft never enters the document or its undo history.</summary>
 internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile display, bool histogram,
     Action<Bitmap, Histogram?>? publish, SKBitmap? selection = null, Action<int[]>? publishScope = null,
-    Action<Histogram>? publishHistogram = null) : IAsyncDisposable
+    Action<Histogram>? publishHistogram = null, int delayMs = 24) : IAsyncDisposable
 {
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(24) };
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(delayMs) };
     private readonly SKBitmap? coverage = selection == null ? null : Resize(selection, source, side, mask: true);
     private SKBitmap? sample;
     private FilterSettings? pending;
     private Task? running;
+    private CancellationTokenSource? cancellation;
     private bool closed;
 
     internal void Request(FilterSettings settings)
@@ -26,6 +27,13 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
         if (closed) return;
         pending = settings;
         if (running == null && !timer.IsEnabled) Schedule();
+    }
+
+    internal void Invalidate()
+    {
+        pending = null;
+        Stop();
+        cancellation?.Cancel();
     }
 
     private void Schedule()
@@ -45,13 +53,16 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
         Stop();
         if (closed || pending is not { } settings) return;
         pending = null;
-        running = Draw(settings);
+        using var request = new CancellationTokenSource();
+        cancellation = request;
+        running = Draw(settings, request.Token);
         await running;
+        cancellation = null;
         running = null;
         if (!closed && pending != null) Schedule();
     }
 
-    private async Task Draw(FilterSettings settings)
+    private async Task Draw(FilterSettings settings, CancellationToken token)
     {
         try
         {
@@ -59,12 +70,12 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
             {
                 sample ??= Resize(source, source, side);
                 var scale = ScaleToSide(source, side);
-                var (pixels, growX, growY) = ImageFilters.Run(sample, settings with
-                {
-                    Radius = settings.Radius * scale, CameraRawScale = settings.CameraRawScale * scale
-                });
+                var (pixels, growX, growY) = settings.Kind == FilterKind.CameraRaw
+                    ? (CameraRawPixels.Apply(sample, settings.CameraRaw, token, settings.CameraRawScale * scale, settings.Seed), 0, 0)
+                    : ImageFilters.Run(sample, settings with { Radius = settings.Radius * scale });
                 using (pixels)
                 {
+                    token.ThrowIfCancellationRequested();
                     using var crop = growX == 0 && growY == 0 ? null : Pixels.NewLike(sample);
                     if (crop != null)
                     {
@@ -77,10 +88,8 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
                     return (publish == null ? null : Ui.ToAvaloniaBitmap(visible, side, display), bins,
                         publishScope != null ? VectorscopeView.Measure(visible) : null);
                 }
-            });
-            // Show intermediate completions in order while the pointer is moving. The next render always starts
-            // from the most recent value, and closing prevents any in-flight frame from replacing the final result.
-            if (closed) bitmap?.Dispose();
+            }, token);
+            if (closed || token.IsCancellationRequested) bitmap?.Dispose();
             else
             {
                 if (bitmap != null) publish!(bitmap, bins);
@@ -88,6 +97,7 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
                 if (scope != null) publishScope?.Invoke(scope);
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             System.Diagnostics.Trace.TraceWarning("Filter draft failed: {0}", error.Message);
@@ -119,8 +129,7 @@ internal sealed class FilterDraftPreview(SKBitmap source, int side, RgbProfile d
     public async ValueTask DisposeAsync()
     {
         closed = true;
-        pending = null;
-        Stop();
+        Invalidate();
         if (running != null) await running;
         coverage?.Dispose();
         sample?.Dispose();

@@ -335,14 +335,14 @@ public sealed partial class CanvasView
                 e.Handled = true;
                 return;
             }
-            session.SelectArtboard(board.Id);
             if (title)
             {
-                session.ClearLayerSelection();
+                session.FocusArtboard(board.Id);
                 e.Pointer.Capture(null);
                 e.Handled = true;
                 return;
             }
+            session.SelectArtboard(board.Id);
             pressDocument = currentDocument = ToDocument(point.Position);
             snapFrom = snapTo = pressDocument;
         }
@@ -446,7 +446,7 @@ public sealed partial class CanvasView
                 if (alt && session.Tool == Tool.Brush) { PickColor(background: false); drag = Drag.Eyedropper; break; }
                 session.ViewZoom = UnitsPerPixel;
                 if (session.BeginStroke(pressDocument, out var problem, lineFromLast: shift && session.LastStrokeEnd != null,
-                    pressure: e.Pointer.Type == PointerType.Pen ? point.Properties.Pressure : 1)) drag = Drag.Stroke;
+                    pressure: e.Pointer.Type == PointerType.Pen ? point.Properties.Pressure : 1, backgroundFrames: true)) drag = Drag.Stroke;
                 else if (problem != null) Problem?.Invoke(problem);
                 break;
             case Tool.Gradient:
@@ -934,7 +934,8 @@ public sealed partial class CanvasView
             if (session.Tool == Tool.Move) UpdateMoveHover(releasePosition, e.KeyModifiers);
         }
         if (wasTemporaryMove || finished == Drag.Eyedropper) UpdateCursor();
-        InvalidateCanvas();
+        if (finished == Drag.Stroke) InvalidateBrushCursor();
+        else InvalidateCanvas();
     }
 
     private bool IsOverLibraryCopyTarget(Point position) => !temporaryMove && session is { Tool: Tool.Move, IsEditingMask: false, IsEditingChannel: false } source

@@ -60,12 +60,13 @@ public static unsafe partial class ImageFilters
             previous = Level(from);
             for (int interval = 0; interval < intervals; interval++)
             {
+                FilterExecution.Checkpoint();
                 SKBitmap? next = Level(from + (to - from) * (interval + 1) / intervals);
                 try
                 {
                     var left = new PixelBuffer(previous);
                     var right = new PixelBuffer(next);
-                    Parallel.For(0, height, y =>
+                    FilterExecution.For(0, height, y =>
                     {
                         double py = y + .5 - pad - start.Y;
                         for (int x = 0; x < width; x++)

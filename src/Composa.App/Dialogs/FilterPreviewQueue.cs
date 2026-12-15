@@ -1,59 +1,71 @@
+using Composa.Filters;
+using SkiaSharp;
+
 namespace Composa.App.Dialogs;
 
-/// <summary>Serializes exact renders on behalf of a single dialog, skipping superseded values before they start.</summary>
-internal sealed class FilterPreviewQueue(Func<Filters.FilterSettings, Func<bool>, Task<bool>> render, Func<bool> targetIsCurrent,
-    SemaphoreSlim? renderGate = null)
+internal readonly record struct FilterPreviewRequest(FilterSettings Value, CameraRawPreview Mode = default,
+    SKRect Visible = default, double Zoom = 1);
+
+/// <summary>Runs one viewport job at a time, replacing its queued input when another value arrives.</summary>
+internal sealed class FilterPreviewQueue(Func<FilterPreviewRequest, Func<bool>, CancellationToken, Task<bool>> render,
+    Func<bool> targetIsCurrent)
 {
-    private sealed record Request(Filters.FilterSettings Value, long Revision)
+    private sealed record Request(FilterPreviewRequest Input, long Revision)
     {
         public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
+
     private long revision;
-    private Filters.FilterSettings? applied;
     private Request? pending;
-    private bool active;
+    private CancellationTokenSource? activeCancellation;
+    private Task? worker;
 
     public void Invalidate()
     {
         revision++;
         pending?.Completion.TrySetResult(false);
         pending = null;
+        activeCancellation?.Cancel();
     }
 
-    public void Reset()
-    {
-        Invalidate();
-        applied = null;
-    }
-
-    public Task<bool> Render(Filters.FilterSettings value, bool publishInFlight = false)
+    public Task<bool> Render(FilterPreviewRequest value, bool publishInFlight = false)
     {
         if (publishInFlight) pending?.Completion.TrySetResult(false);
         else Invalidate();
         var request = new Request(value, revision);
         pending = request;
-        if (!active) _ = Drain();
+        if (worker == null || worker.IsCompleted) worker = Drain();
         return request.Completion.Task;
+    }
+
+    public async Task StopAsync()
+    {
+        Invalidate();
+        if (worker != null) await worker;
     }
 
     private async Task Drain()
     {
-        active = true;
         while (pending is { } request)
         {
             pending = null;
+            using var cancellation = new CancellationTokenSource();
+            activeCancellation = cancellation;
             bool Current() => request.Revision == revision && targetIsCurrent();
             try
             {
-                if (renderGate != null) await renderGate.WaitAsync();
-                bool rendered;
-                try { rendered = Current() && (request.Value == applied || await render(request.Value, Current)); }
-                finally { renderGate?.Release(); }
-                if (rendered) applied = request.Value;
+                var rendered = Current() && await render(request.Input, Current, cancellation.Token);
                 request.Completion.TrySetResult(rendered);
             }
-            catch (Exception error) { request.Completion.TrySetException(error); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                request.Completion.TrySetResult(false);
+            }
+            catch (Exception error)
+            {
+                request.Completion.TrySetException(error);
+            }
+            finally { activeCancellation = null; }
         }
-        active = false;
     }
 }

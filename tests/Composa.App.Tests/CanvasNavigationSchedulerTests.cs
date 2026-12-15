@@ -42,4 +42,43 @@ public partial class CanvasFrameSchedulerTests
         }
         finally { foreach (var s in w.Sessions) { s.EndStroke(); s.MarkSaved("coverage-test.cmps", s.History.CurrentId); } w.Close(); Pump(); }
     }
+
+    [AvaloniaTheory]
+    [InlineData(Composa.Model.ColorDepth.Eight)]
+    [InlineData(Composa.Model.ColorDepth.Sixteen)]
+    public async Task Half_scale_pan_reuses_overlapping_samples_exactly(Composa.Model.ColorDepth depth)
+    {
+        Settings.Persist = false;
+        GpuAcceleration.Configure(filters: false, editor: false);
+        var w = new MainWindow { Width = 1000, Height = 720 };
+        w.Show();
+        var session = EditorSession.NewCanvas(3400, 2600, SKColors.Navy, depth);
+        using var foreground = Pixels.NewWorkingColor(1800, 1400, depth, session.Document.Profile);
+        using (var canvas = new SKCanvas(foreground))
+        using (var paint = new SKPaint { IsAntialias = true })
+        {
+            for (var i = 0; i < 18; i++)
+            {
+                paint.Color = new SKColor((byte)(70 + i * 5), (byte)(202 - i * 8), (byte)(68 + i * 5), 181);
+                canvas.DrawOval(SKRect.Create(23 + i * 96, 17 + i * 64, 598, 480), paint);
+            }
+        }
+        session.Document.Layers.Add(Composa.Model.Layer.Raster("Foreground", foreground, 931, 703));
+        try
+        {
+            w.AddSession(session);
+            w.Canvas.ZoomTo(.5);
+            w.Canvas.CenterOn(new(1540, 1330));
+            await Ready(w.Canvas);
+            Matches(w.Canvas, session);
+            var copied = w.Canvas.FrameCopiedPixels;
+            var rendered = w.Canvas.FrameRenderedPixels;
+            w.Canvas.CenterOn(new(1848, 1584));
+            await Ready(w.Canvas);
+            Matches(w.Canvas, session);
+            Assert.True(w.Canvas.FrameCopiedPixels > copied);
+            Assert.InRange(w.Canvas.FrameRenderedPixels - rendered, 1, w.Canvas.FrameCopiedPixels - copied);
+        }
+        finally { session.MarkSaved("half-scale-pan.cmps", session.History.CurrentId); w.Close(); Pump(); }
+    }
 }

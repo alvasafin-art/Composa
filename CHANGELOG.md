@@ -4,6 +4,14 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.43] - 2026-12-15
+
+- Reuse rendered layers and artboards when editing large documents. Refresh only the affected parts of the canvas and layer panel where possible.
+- Show brush strokes sooner by updating the tiles under the brush. Keep the stroke preview aligned with the final image on scaled layers and layers with effects.
+- Reuse GPU textures and cached backgrounds when navigating the canvas. Preserve high-precision rendering when zooming in RGB16 documents.
+- Speed up layer effects, Camera Raw adjustments and Gaussian blur. Avoid duplicate updates when switching document tabs.
+- Known limitations in this preview include slower zooming in some stacks of translucent layers and occasional delays when finishing a brush stroke, changing opacity or dragging the Gaussian blur slider.
+
 ## [1.3.0-preview.4.studio.17.42] - 2026-12-14
 
 - Use Pixel Perfect in Image Edit and Generative Fill to preserve unchanged pixels. At Original Size, built-in FLUX 2, FLUX 3, Qwen 2.1 and Ideogram process the input at 1:1 scale with edge padding.

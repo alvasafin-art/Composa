@@ -52,13 +52,16 @@ public class ChannelMixerHighPassUiTests
             var panel = Properties(window);
             Assert.Equal(2, Field(panel, "Radius").Value);
             Number(window, panel, "Radius", "3.5"); Assert.Equal(3.5, Field(panel, "Radius").Value);
-            await AwaitRadius(layer, 3.5);
-            Assert.Equal(state, session.History.CurrentId); Assert.Same(source, layer.FilterSource); Assert.Equal(bytes, source.Bytes);
+            await AwaitRadius(session, 3.5);
+            Assert.Equal(state, session.History.CurrentId); Assert.Same(source, layer.Pixels); Assert.Empty(layer.SmartFilters); Assert.Equal(bytes, source.Bytes);
             Press(panel, "Apply"); await Finish(task); Assert.Equal("Add Smart Filter", session.History.UndoName); var filter = layer.SmartFilters[0];
+            Assert.Same(source, layer.FilterSource); Assert.Equal(3.5, filter.Settings.Radius); Assert.Equal(bytes, source.Bytes);
+            var applied = layer.Pixels;
             Assert.True(Screenshots.Save(window, "high-pass-rgb16"));
             task = Invoke(window, "SmartFilter", FilterKind.HighPass, layer, filter); panel = Properties(window);
             Number(window, panel, "Radius", "12"); Assert.Equal(12, Field(panel, "Radius").Value);
-            await AwaitRadius(layer, 12);
+            await AwaitRadius(session, 12);
+            Assert.Same(applied, layer.Pixels); Assert.Equal(3.5, Assert.Single(layer.SmartFilters).Settings.Radius);
             Press(panel, "Cancel"); await Finish(task); layer = session.ActiveLayer!; Assert.Equal(3.5, layer.SmartFilters[0].Settings.Radius); Assert.Same(source, layer.FilterSource);
             session.Undo(); Assert.Empty(session.ActiveLayer!.SmartFilters); Assert.Same(source, session.ActiveLayer.Pixels); Assert.Equal(state, session.History.CurrentId);
         }
@@ -87,15 +90,20 @@ public class ChannelMixerHighPassUiTests
     { var field = Field(editor, label); field.BeginEdit(); Dispatcher.UIThread.RunJobs(); field.GetVisualDescendants().OfType<TextBox>().Single().Text = value; window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None); Dispatcher.UIThread.RunJobs(); }
     private static Task Invoke(MainWindow window, string name, params object?[] args) => (Task)typeof(MainWindow).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, args)!;
     private static async Task Tick() { await Task.Delay(60); Dispatcher.UIThread.RunJobs(); }
-    private static async Task AwaitRadius(Layer layer, double expected)
+    private static async Task AwaitRadius(EditorSession session, double expected)
     {
         var deadline = System.Diagnostics.Stopwatch.StartNew();
-        while (layer.SmartFilters.SingleOrDefault()?.Settings.Radius != expected && deadline.Elapsed < TimeSpan.FromSeconds(6))
+        while (FilterPreviewAssertions.DisplayedLayer(session)?.SmartFilters.SingleOrDefault()?.Settings.Radius != expected &&
+            deadline.Elapsed < TimeSpan.FromSeconds(6))
         {
             await Task.Delay(10, TestContext.Current.CancellationToken);
             Dispatcher.UIThread.RunJobs();
         }
-        Assert.Equal(expected, Assert.Single(layer.SmartFilters).Settings.Radius);
+        var preview = Assert.IsType<Layer>(FilterPreviewAssertions.DisplayedLayer(session));
+        Assert.Equal(expected, Assert.Single(preview.SmartFilters).Settings.Radius);
+        Assert.NotNull(preview.FilterSource);
+        Assert.NotSame(session.ActiveLayer!.Pixels, preview.Pixels);
+        Assert.Equal(SKColorType.RgbaF32, preview.Pixels!.ColorType);
     }
     private static async Task Finish(Task task)
     { for (var i = 0; i < 300 && !task.IsCompleted; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); } Assert.True(task.IsCompleted); await task; }

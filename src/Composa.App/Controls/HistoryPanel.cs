@@ -26,7 +26,6 @@ public sealed class HistoryPanel : UserControl
     private readonly ScrollViewer scroll;
     private readonly TextBlock dropped = new() { Text = Locale.T("Older steps are no longer kept"), Foreground = Palette.Secondary, FontSize = 11, Margin = new Thickness(10, 0, 10, 4), IsVisible = false };
     private readonly record struct RowState(History.Step Step, bool First, bool Current, bool Ahead, bool Saved);
-    private readonly List<RowState> displayed = [];
     private Control? scrollTarget;
     private bool scrollPosted;
     private bool scrubbing;
@@ -75,7 +74,6 @@ public sealed class HistoryPanel : UserControl
             if (session == value) return;
             if (session != null) session.HistoryChanged -= Rebuild;
             rows.Children.Clear();
-            displayed.Clear();
             scrollTarget = null;
             pending = null;
             session = value;
@@ -97,8 +95,8 @@ public sealed class HistoryPanel : UserControl
     /// </summary>
     private void Request(int index)
     {
-        if (session == null || index >= displayed.Count) return;
-        pending = (session, session.Revision, displayed[index].Step.Id);
+        if (session == null || index >= rows.Children.Count) return;
+        pending = (session, session.Revision, ((HistoryRow)rows.Children[index]).State.Step.Id);
         if (pendingPosted) return;
         pendingPosted = true;
         Dispatcher.UIThread.Post(() =>
@@ -126,25 +124,15 @@ public sealed class HistoryPanel : UserControl
         // When the oldest step expires, its successor becomes the base. Keep the surviving
         // rows attached so a brush stroke at the history limit does not recreate the list.
         var first = 0;
-        while (first < displayed.Count && displayed[first].Step.Id < steps[0].Id) first++;
-        if (first > 0)
-        {
-            displayed.RemoveRange(0, first);
-            rows.Children.RemoveRange(0, first);
-        }
-        if (displayed.Count > steps.Count)
-        {
-            var count = displayed.Count - steps.Count;
-            displayed.RemoveRange(steps.Count, count);
-            rows.Children.RemoveRange(steps.Count, count);
-        }
+        while (first < rows.Children.Count && ((HistoryRow)rows.Children[first]).State.Step.Id < steps[0].Id) first++;
+        if (first > 0) rows.Children.RemoveRange(0, first);
+        if (rows.Children.Count > steps.Count) rows.Children.RemoveRange(steps.Count, rows.Children.Count - steps.Count);
         for (var i = 0; i < steps.Count; i++)
         {
             var state = new RowState(steps[i], i == 0, i == current, i > current, session.IsSavedState(steps[i].Id));
-            if (i < displayed.Count && displayed[i] == state) continue;
-            var row = Row(state.Step, state.First, state.Current, state.Ahead, state.Saved);
-            if (i == displayed.Count) { displayed.Add(state); rows.Children.Add(row); }
-            else { displayed[i] = state; rows.Children[i] = row; }
+            if (i == rows.Children.Count) rows.Children.Add(new HistoryRow(state));
+            else if (rows.Children[i] is HistoryRow row && row.State.Step.Id == state.Step.Id) row.Update(state);
+            else rows.Children[i] = new HistoryRow(state);
         }
         scrollTarget = rows.Children[current];
         if (scrollPosted) return;
@@ -161,38 +149,69 @@ public sealed class HistoryPanel : UserControl
         }, DispatcherPriority.Loaded);
     }
 
-    private static Control Row(History.Step step, bool first, bool current, bool ahead, bool saved)
+    private sealed class HistoryRow : Border
     {
-        var brush = ahead ? Palette.Secondary : Palette.Foreground;
-        var name = new TextBlock
+        private static readonly Cursor Hand = new(StandardCursorType.Hand);
+        private readonly TextBlock name = new()
         {
-            Text = Locale.T(step.Name), Foreground = brush, FontStyle = ahead ? FontStyle.Italic : FontStyle.Normal,
             TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(8, 0, 0, 0)
         };
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
-        grid.Children.Add(Icons.Create(first ? Icons.Document : IconFor(step.Name), 14, ahead ? Palette.Secondary : null));
-        Grid.SetColumn(name, 1);
-        grid.Children.Add(name);
-        if (saved)
+        private readonly Grid grid = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        private Border? savedMark;
+        internal RowState State { get; private set; }
+
+        public HistoryRow(RowState state)
         {
-            var disk = Icons.Create(Icons.Disk, 12, Palette.Secondary);
-            // The icon itself ignores the pointer, so the tip sits on a box around it.
-            var mark = new Border { Background = Brushes.Transparent, Child = disk, Margin = new Thickness(6, 0, 0, 0) };
-            Locale.Tip(mark, "This is the state in the file");
-            Grid.SetColumn(mark, 2);
-            grid.Children.Add(mark);
+            Height = RowHeight;
+            Margin = new Thickness(4, 0);
+            CornerRadius = Palette.Capsule;
+            Padding = Palette.CompactCapsulePadding;
+            Cursor = Hand;
+            Child = grid;
+            Grid.SetColumn(name, 1);
+            grid.Children.Add(name);
+            Update(state);
+            PointerEntered += (_, _) => UpdateBackground();
+            PointerExited += (_, _) => UpdateBackground();
         }
-        var row = new Border
+
+        internal void Update(RowState next)
         {
-            Height = RowHeight, Margin = new Thickness(4, 0), CornerRadius = Palette.Capsule, Padding = Palette.CompactCapsulePadding, Child = grid, Cursor = new Cursor(StandardCursorType.Hand),
-            Background = current ? Palette.Selected : Brushes.Transparent, Tag = step
-        };
-        if (!current)
-        {
-            row.PointerEntered += (_, _) => row.Background = Palette.Hover;
-            row.PointerExited += (_, _) => row.Background = Brushes.Transparent;
+            if (State == next) return;
+            var firstUpdate = Tag == null;
+            if (firstUpdate || State.Step != next.Step)
+            {
+                Tag = next.Step;
+                name.Text = Locale.T(next.Step.Name);
+            }
+            if (firstUpdate || State.Ahead != next.Ahead)
+            {
+                name.Foreground = next.Ahead ? Palette.Secondary : Palette.Foreground;
+                name.FontStyle = next.Ahead ? FontStyle.Italic : FontStyle.Normal;
+            }
+            if (firstUpdate || State.First != next.First || State.Ahead != next.Ahead || State.Step.Name != next.Step.Name)
+            {
+                var icon = Icons.Create(next.First ? Icons.Document : IconFor(next.Step.Name), 14, next.Ahead ? Palette.Secondary : null);
+                if (firstUpdate) grid.Children.Insert(0, icon);
+                else grid.Children[0] = icon;
+            }
+            if (next.Saved != State.Saved)
+            {
+                if (next.Saved)
+                {
+                    // The icon ignores the pointer, so the tip belongs to its outer box.
+                    savedMark ??= new Border { Background = Brushes.Transparent, Child = Icons.Create(Icons.Disk, 12, Palette.Secondary), Margin = new Thickness(6, 0, 0, 0) };
+                    Locale.Tip(savedMark, "This is the state in the file");
+                    Grid.SetColumn(savedMark, 2);
+                    grid.Children.Add(savedMark);
+                }
+                else if (savedMark != null) grid.Children.Remove(savedMark);
+            }
+            State = next;
+            UpdateBackground();
         }
-        return row;
+
+        private void UpdateBackground() => Background = State.Current ? Palette.Selected : IsPointerOver ? Palette.Hover : Brushes.Transparent;
     }
 
     private static readonly HashSet<string> AdjustmentNames = Enum.GetValues<AdjustmentKind>().Select(k => Adjustment.Create(k).DisplayName).Append("Auto Levels").ToHashSet();

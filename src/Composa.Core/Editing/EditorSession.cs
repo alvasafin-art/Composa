@@ -218,6 +218,7 @@ public sealed partial class EditorSession
         FinishInteraction();
         pendingBefore = CaptureProject();
         pendingName = name;
+        canvasPropertyEdit = false;
     }
 
     /// <summary>
@@ -249,6 +250,7 @@ public sealed partial class EditorSession
         if (pendingBefore == null) return;
         History.Push(pendingName, pendingBefore);
         pendingBefore = null;
+        canvasPropertyEdit = false;
         Revision++;
         HistoryChanged?.Invoke();
     }
@@ -257,6 +259,7 @@ public sealed partial class EditorSession
     {
         if (transactionDepth > 0) return; // A no-op inner stroke must not discard the outer edit.
         if (pendingBefore == null) return;
+        canvasPropertyEdit = false;
         Restore(pendingBefore);
         pendingBefore = null;
     }
@@ -372,7 +375,8 @@ public sealed partial class EditorSession
             editingAlphaChannel = alpha == null ? null : document.AlphaChannels.FirstOrDefault(pair => ReferenceEquals(pair.Value, alpha)).Key;
         if (editingAlphaChannel == null) AlphaChannelOverlay = false;
         if (resized) composite = null;
-        InvalidateAll();
+        if (hadArtboards || project != null) InvalidateArtboardView();
+        else InvalidateAll();
         LayersChanged?.Invoke();
         SelectionChanged?.Invoke();
         ChannelsChanged?.Invoke();
@@ -429,6 +433,7 @@ public sealed partial class EditorSession
 
     public void Invalidate(SKRectI area)
     {
+        ArtboardPixelsChanged();
         dirty = Geometry.Union(dirty, Geometry.Intersect(area, document.Bounds));
         NotifyCanvasChanged(area);
     }
@@ -439,6 +444,7 @@ public sealed partial class EditorSession
 
     private void InvalidateAll(VisibilityChange? visibility)
     {
+        ArtboardPixelsChanged();
         dirty = document.Bounds;
         NotifyCanvasChanged(null, visibility);
     }
@@ -449,12 +455,16 @@ public sealed partial class EditorSession
         ViewportInvalidated?.Invoke(area, visibility);
     }
 
-    public void NotifyLayersChanged() => LayersChanged?.Invoke();
+    public void NotifyLayersChanged() => NotifyLayerChange(LayerChangeKind.General);
 
     /// <summary>Releases the closed tab's document, history and caches. Captured snapshots keep their own bitmaps.</summary>
     public void ReleaseClosedResources(IEnumerable<EditorSession> remaining)
     {
+        committedStrokeEffect?.Basis.Dispose();
+        committedStrokeEffect = null;
         inactiveRasters = null;
+        artboardContents.Clear();
+        ArtboardLayoutChanged();
         var closed = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         var inUse = new HashSet<SKBitmap>(ReferenceEqualityComparer.Instance);
         DiscardPreparedBrushDab();
@@ -589,25 +599,27 @@ public sealed partial class EditorSession
     private Guid? capturedWarpLayer;
     private long capturedWarpIdentity;
 
-    public EditorSession? CaptureCanvasFrame()
+    public EditorSession? CaptureCanvasFrame() => CanCaptureCanvasFrame ? CaptureCanvasFrameState() : null;
+
+    private EditorSession CaptureCanvasFrameState()
     {
-        if (!CanCaptureCanvasFrame) return null;
         // EndStroke has committed immutable pixels. A worker prepares the canonical
         // result, rather than borrowing the final interactive effect patch.
-        finishingStrokeEffect = null;
+        if (!IsStroking) finishingStrokeEffect = null;
         // CurrentOptions normally clears a deleted solo target while rendering. Do it
         // on the editor before cloning, so normalization cannot make every snapshot stale.
         if (SoloLayerId is { } solo && document.Find(solo) == null) SoloLayerId = null;
         var snapshot = CaptureNavigatorView();
         snapshot.capturedWarpLayer = WarpEdit?.Layer.Id;
         snapshot.capturedWarpIdentity = CanvasWarpIdentity;
+        CaptureFilterDraft(snapshot);
         return snapshot;
     }
 
     // TransformEdit changes placement records, never the borrowed source planes.
     // Channel/floating previews and enclosing scripted transactions own mutable pixels.
     public bool CanCaptureCanvasFrame => (!IsInteracting || Transform != null && channelTransform == null &&
-        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || WarpEdit != null && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
+        !IsEditingChannel && !IsMovingPixels && transactionDepth == 0 || (WarpEdit != null || ViewFilterDraft != null && !ComposeFilterDraftDirectly) && transactionDepth == 0) && !IsEditingText && strokeLayer == null &&
         mockupViewport == null && fontSample == null;
 
     public bool MatchesCanvasPresentation(EditorSession snapshot) =>
@@ -615,7 +627,7 @@ public sealed partial class EditorSession
         document.Depth == snapshot.document.Depth && document.ColorMode == snapshot.document.ColorMode && document.Profile.Equals(snapshot.document.Profile) &&
         editingAlphaChannel == snapshot.editingAlphaChannel && VisibleRgbChannels == snapshot.VisibleRgbChannels &&
         AlphaChannelOverlay == snapshot.AlphaChannelOverlay && SoloLayerId == snapshot.SoloLayerId &&
-        comparisonGroup == snapshot.comparisonGroup && CanvasWarpIdentity == snapshot.capturedWarpIdentity;
+        comparisonGroup == snapshot.comparisonGroup && CanvasWarpIdentity == snapshot.capturedWarpIdentity && MatchesFilterDraft(snapshot);
 
     public void RenderView(SKBitmap target, SKRectI area, RenderView view) => RenderViewportFrame(target, area, view);
 
@@ -645,6 +657,7 @@ public sealed partial class EditorSession
             RenderChannelView(target, area, view);
             return false;
         }
+        if (TryRenderFilterRaster(target, area, view, bandExtent, cancellation)) return false;
         var options = DisplayOptions();
         if (comparisonGroup is { } id && document.Find(id) is { } group)
         {
@@ -681,9 +694,12 @@ public sealed partial class EditorSession
     private RenderOptions? DisplayOptions()
     {
         var options = CurrentOptions();
-        if (fontSample == null || ActiveLayer?.Id != fontSample.Id) return options;
+        var sample = ActiveLayer?.Id == fontSample?.Id ? fontSample : null;
+        var draft = ViewFilterDraft?.Layer;
+        if (sample == null && draft == null) return options;
         var replacements = options?.Overrides ?? new Dictionary<Guid, Layer>();
-        replacements.TryAdd(fontSample.Id, fontSample);
+        if (draft != null) replacements.TryAdd(draft.Id, draft);
+        if (sample != null) replacements.TryAdd(sample.Id, sample);
         return new RenderOptions { Overrides = replacements };
     }
 

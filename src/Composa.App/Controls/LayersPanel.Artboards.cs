@@ -20,6 +20,8 @@ public sealed partial class LayersPanel
     private bool ArtboardIsExpanded(Guid id) => IsFiltering || ArtboardExpansion.GetValueOrDefault(id);
     private bool IsActiveBoard(Guid? id) => session?.ActiveArtboard?.Id == id;
 
+    private sealed record ArtboardHeader(Border Row, Grid Grid, Button Toggle, TextBlock Name);
+
     private void ArtboardTargetChanged(SKPointI _)
     {
         EndRowDrag();
@@ -51,24 +53,35 @@ public sealed partial class LayersPanel
         var selected = active && session?.ActiveLayer == null;
         var expanded = ArtboardIsExpanded(board.Id);
         var state = (board.Name, expanded, active, selected);
-        if (host.ArtboardState == state) return;
+        if (host.Header is { } existing && host.ArtboardState is { } old)
+        {
+            existing.Row.Tag = board;
+            if (old.Name != board.Name)
+            {
+                existing.Name.Text = board.Name;
+                ToolTip.SetTip(existing.Name, board.Name);
+                AutomationProperties.SetName(existing.Row, board.Name);
+            }
+            if (old.Expanded != expanded) ConfigureToggle(existing.Toggle, expanded);
+            existing.Toggle.IsEnabled = !IsFiltering;
+            if (old.Active != active) existing.Grid.Children[1] = ArtboardIcon(active);
+            if (old.Active != active || old.Selected != selected)
+                existing.Row.Background = selected ? Palette.Selected : active ? Palette.PanelRaised : Brushes.Transparent;
+            host.ArtboardState = state;
+            return;
+        }
         host.ArtboardState = state;
 
         var toggle = new Button
         {
             Name = "ArtboardExpansion", Classes = { "flat" }, Width = 24, Height = 26,
             MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), IsEnabled = !IsFiltering,
-            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-            Content = Icons.Create(expanded ? Icons.ChevronDown : Icons.ChevronRight, 13, Palette.Secondary)
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
         };
-        var toggleLabel = Locale.T(expanded ? "Collapse artboard" : "Expand artboard");
-        AutomationProperties.SetName(toggle, toggleLabel);
-        ToolTip.SetTip(toggle, toggleLabel);
-        toggle.Click += (_, _) => { ArtboardExpansion[board.Id] = !ArtboardIsExpanded(board.Id); Rebuild(); };
+        ConfigureToggle(toggle, expanded);
+        toggle.Click += (_, _) => { var id = entry.Board.Id; ArtboardExpansion[id] = !ArtboardIsExpanded(id); Rebuild(); };
 
-        var icon = Icons.Create(Icons.Artboard, 15, active ? Palette.Accent : Palette.Secondary);
-        icon.Margin = new Thickness(2, 0, 8, 0);
-        icon.VerticalAlignment = VerticalAlignment.Center;
+        var icon = ArtboardIcon(active);
         var name = Ui.Label(board.Name);
         name.FontWeight = FontWeight.SemiBold;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -77,7 +90,7 @@ public sealed partial class LayersPanel
 
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*") };
         grid.Children.Add(toggle);
-        Grid.SetColumn(icon, 1); grid.Children.Add(icon);
+        grid.Children.Add(icon);
         Grid.SetColumn(name, 2); grid.Children.Add(name);
         var header = new Border
         {
@@ -100,13 +113,31 @@ public sealed partial class LayersPanel
             e.Handled = true;
         };
         host.Child = header;
+        host.Header = new(header, grid, toggle, name);
 
         void SelectBoard()
         {
             if (session is not { } current) return;
             finishRename?.Invoke(true);
-            if (IsActiveBoard(board.Id) || current.SelectArtboard(board.Id)) current.ClearLayerSelection();
+            current.FocusArtboard(entry.Board.Id);
         }
+    }
+
+    private static void ConfigureToggle(Button toggle, bool expanded)
+    {
+        toggle.Content = Icons.Create(expanded ? Icons.ChevronDown : Icons.ChevronRight, 13, Palette.Secondary);
+        var label = Locale.T(expanded ? "Collapse artboard" : "Expand artboard");
+        AutomationProperties.SetName(toggle, label);
+        ToolTip.SetTip(toggle, label);
+    }
+
+    private static Control ArtboardIcon(bool active)
+    {
+        var icon = Icons.Create(Icons.Artboard, 15, active ? Palette.Accent : Palette.Secondary);
+        icon.Margin = new Thickness(2, 0, 8, 0);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(icon, 1);
+        return icon;
     }
 
     private static void AddArtboardIndent(Grid grid) => grid.Children.Add(new Border

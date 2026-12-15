@@ -45,7 +45,7 @@ public static partial class ImageFilters
         }
         var input = new PixelBuffer(source);
         var output = new PixelBuffer(result);
-        Parallel.For(0, (maxIntercept - minIntercept + 1) * phases, index =>
+        FilterExecution.For(0, (maxIntercept - minIntercept + 1) * phases, index =>
         {
             var phase = index & 3;
             var intercept = minIntercept + (index >> 2);

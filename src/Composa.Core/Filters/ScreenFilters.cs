@@ -109,6 +109,7 @@ public static unsafe partial class ImageFilters
         float gain = (float)Math.Clamp(s.Diffusion, 0, 100) / (s.Style == DitherStyle.Atkinson ? 800 : 1600);
         for (int y = 0; y < height; y++)
         {
+            FilterExecution.Checkpoint();
             bool reverse = diffusion && (y & 1) != 0;
             for (int i = 0; i < width; i++)
             {
@@ -204,6 +205,7 @@ public static unsafe partial class ImageFilters
         for (int y = 0; y < source.Height; y += height)
         for (int x = 0; x < source.Width; x += width)
         {
+            if (x == 0) FilterExecution.Checkpoint();
             var total = default(PixelValue);
             for (int iy = 0; iy < height && y + iy < source.Height; iy++)
             for (int ix = 0; ix < width && x + ix < source.Width; ix++) total += input.Read(x + ix, y + iy);
@@ -236,7 +238,7 @@ public static unsafe partial class ImageFilters
         var light = ScreenColor(s.Colors == ScreenColors.TwoColors ? s.Light : 0xFFFFFFFF);
         using var softened = displacement != 0 && s.Smoothness > 0 ? BlurSameSize(source, Math.Clamp(s.Smoothness, 0, 100) * .16) : null;
         var displacementInput = softened != null ? new PixelBuffer(softened) : input;
-        Parallel.For(0, input.Height, y =>
+        FilterExecution.For(0, input.Height, y =>
         {
             double sway = Math.Sin(y * .09) * wobble;
             for (int x = 0; x < input.Width; x++)
@@ -272,7 +274,7 @@ public static unsafe partial class ImageFilters
         using var glow = BlurSameSize(result, spacing * 1.25);
         var halos = new PixelBuffer(glow);
         var intensity = (float)Math.Clamp(s.Glow, 0, 100) / 100;
-        Parallel.For(0, output.Height, y =>
+        FilterExecution.For(0, output.Height, y =>
         {
             for (int x = 0; x < output.Width; x++)
             {

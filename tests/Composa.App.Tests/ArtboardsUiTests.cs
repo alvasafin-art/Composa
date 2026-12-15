@@ -17,7 +17,7 @@ using Xunit;
 
 namespace Composa.App.Tests;
 
-public class ArtboardsUiTests
+public partial class ArtboardsUiTests(ITestOutputHelper output)
 {
     private static void Pump()
     {
@@ -32,7 +32,7 @@ public class ArtboardsUiTests
         do
         {
             Pump();
-            if (!canvas.FramePending && canvas.ArtboardPreviewReady) break;
+            if (!canvas.FramePending && !canvas.FrameWorkPending && canvas.ArtboardPreviewReady) break;
             if (Stopwatch.GetElapsedTime(started).TotalSeconds > 12) throw new TimeoutException("The artboard viewport did not settle.");
             await Task.Delay(1);
         } while (true);

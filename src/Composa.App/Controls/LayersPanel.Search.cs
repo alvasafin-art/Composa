@@ -13,6 +13,8 @@ public sealed partial class LayersPanel
     private readonly TextBlock searchStatus = new() { Foreground = Palette.Secondary, FontSize = 11, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private Button resetEmptyFilter = null!;
     private HashSet<(Guid? Board, Guid Layer)>? filterRows;
+    private int filterMatchCount;
+    private bool restoringFilter;
     private sealed record Filter(string? Query, int Kind);
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Composa.Editing.EditorSession, Filter> filters = new();
     private readonly Grid soloRow = new() { ColumnDefinitions = new("*,Auto"), IsVisible = false, Margin = new Thickness(0, 0, 0, 4) };
@@ -32,8 +34,13 @@ public sealed partial class LayersPanel
         Filter? filter = null;
         if (session != null) filters.TryGetValue(session, out filter);
         expanded = false;
-        search.Text = filter?.Query ?? "";
-        searchKind.SelectedIndex = filter?.Kind ?? 0;
+        restoringFilter = true;
+        try
+        {
+            search.Text = filter?.Query ?? "";
+            searchKind.SelectedIndex = filter?.Kind ?? 0;
+        }
+        finally { restoringFilter = false; }
         fitSearch?.Invoke();
     }
 
@@ -115,8 +122,14 @@ public sealed partial class LayersPanel
         SizeChanged += (_, _) => FitSearch();
         clear.Click += (_, _) => { expanded = false; FitSearch(); };
         FitSearch();
-        search.TextChanged += (_, _) => { FitSearch(); Rebuild(); };
-        searchKind.SelectionChanged += (_, _) => { FitSearch(); Rebuild(); };
+        void QueryChanged()
+        {
+            if (restoringFilter) return;
+            FitSearch();
+            Rebuild();
+        }
+        search.TextChanged += (_, _) => QueryChanged();
+        searchKind.SelectionChanged += (_, _) => QueryChanged();
         search.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape) return;
@@ -134,11 +147,11 @@ public sealed partial class LayersPanel
             ? word.Length > 1 && layer.Tags.Contains(word[1..], StringComparer.OrdinalIgnoreCase)
             : layer.Name.Contains(word, StringComparison.OrdinalIgnoreCase) || layer.Tags.Any(tag => tag.Contains(word, StringComparison.OrdinalIgnoreCase)));
         filterRows = [];
-        var count = 0;
+        filterMatchCount = 0;
         bool IncludeMatches(Layer layer, Guid? board)
         {
             var included = Match(layer);
-            if (included) count++;
+            if (included) filterMatchCount++;
             foreach (var child in layer.Children) included |= IncludeMatches(child, board);
             if (included) filterRows.Add((board, layer.Id));
             return included;
@@ -148,11 +161,18 @@ public sealed partial class LayersPanel
         else
             foreach (var board in session.Artboards)
                 foreach (var root in board.Contents.Layers) IncludeMatches(root, board.Id);
-        resetEmptyFilter.IsVisible = count == 0;
-        var outside = session.Document.SelectedLayerIds.Count(id => !filterRows.Contains((session.ActiveArtboard?.Id, id)));
-        searchStatus.Text = Locale.Message($"{count} match{(count == 1 ? "" : "es")}" + (outside > 0 ? $" · {outside} selected outside filter" : "") + " · Clear to reorder");
-        ClearDropHighlight();
-        pressed = null; dragging = false; dropTarget = null; dropLine.IsVisible = false;
+        resetEmptyFilter.IsVisible = filterMatchCount == 0;
+        RefreshFilterStatus();
+        EndRowDrag();
+    }
+
+    private void RefreshFilterStatus()
+    {
+        if (filterRows == null || session == null) return;
+        var board = session.ActiveArtboard?.Id;
+        var outside = session.Document.SelectedLayerIds.Count(id => !filterRows.Contains((board, id)));
+        searchStatus.Text = Locale.Message($"{filterMatchCount} match{(filterMatchCount == 1 ? "" : "es")}" +
+            (outside > 0 ? $" · {outside} selected outside filter" : "") + " · Clear to reorder");
     }
 
     private bool KindMatches(Layer layer) => searchKind.SelectedIndex switch

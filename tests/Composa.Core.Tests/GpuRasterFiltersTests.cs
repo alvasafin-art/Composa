@@ -199,31 +199,19 @@ public sealed class GpuRasterFiltersTests
             Assert.Equal(profile, Pixels.ProfileOf(actual));
             Assert.True(expected.GetPixelSpan().SequenceEqual(actual.GetPixelSpan()));
 
+            // Fractional, reduced and magnified draws must retain the renderer's exact
+            // pyramid and cubic sampling. Compare every byte, including transparent edges.
+            using var expectedScaled = Pixels.NewLike(bottom);
+            using var actualScaled = Pixels.NewLike(bottom);
             foreach (var zoom in new[] { .3f, .75f, 1.5f })
             {
                 var scaled = new RenderView(zoom, new SKPoint(8.25f, 10.5f));
-                Assert.True(SpinWait.SpinUntil(() => DocumentRenderer.TryRenderGpu(document, actual, area, scaled, null), TimeSpan.FromSeconds(8)));
-                // Both layers are constant here. Probe inside their overlap and on the exposed backdrop.
-                var x = (int)((300 - scaled.Origin.X) * zoom);
-                var y = (int)((300 - scaled.Origin.Y) * zoom);
-                Assert.Equal(expected.GetPixel(292, 290), actual.GetPixel(x, y));
-                if (zoom >= .75f)
-                {
-                    int column = (int)((73 - scaled.Origin.X) * zoom);
-                    int row = (int)((224 - scaled.Origin.Y) * zoom);
-                    float sx = scaled.Origin.X + (column + .5f) / zoom - .5f;
-                    float sy = scaled.Origin.Y + (row + .5f) / zoom - .5f;
-                    float Stripe(float position)
-                    {
-                        if (zoom >= 1) return (int)MathF.Floor(position + .5f) & 1;
-                        var cell = (int)MathF.Floor(position);
-                        return (cell & 1) == 0 ? position - cell : 1 - (position - cell);
-                    }
-                    var pixel = new PixelBuffer(actual).Read(column, row);
-                    Assert.InRange(Math.Abs(pixel.R - Stripe(sx) * .9f), 0f, .00005f);
-                    Assert.InRange(Math.Abs(pixel.G - Stripe(sy) * .75f), 0f, .00005f);
-                }
-                if (zoom < 1) Assert.Equal((byte)0, actual.GetPixel(area.Right - 1, area.Bottom - 1).Alpha);
+                GpuAcceleration.Configure(filters: true, editor: false);
+                DocumentRenderer.Render(document, expectedScaled, area, scaled);
+                GpuAcceleration.Configure(filters: true, editor: true);
+                Assert.False(DocumentRenderer.TryRenderGpu(document, actualScaled, area, scaled, null));
+                DocumentRenderer.Render(document, actualScaled, area, scaled);
+                Assert.True(expectedScaled.GetPixelSpan().SequenceEqual(actualScaled.GetPixelSpan()), $"Scale {zoom}");
             }
             Assert.False(DocumentRenderer.TryRenderGpu(document, actual, new(31, 33, 1087, 905), view, null));
             movable.Clipped = true;

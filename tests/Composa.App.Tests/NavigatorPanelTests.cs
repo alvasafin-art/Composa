@@ -19,6 +19,41 @@ namespace Composa.App.Tests;
 
 public class NavigatorPanelTests
 {
+    [AvaloniaFact]
+    public async Task Selection_and_navigation_do_not_rebuild_the_image_but_opacity_and_alpha_targets_do()
+    {
+        var window = new MainWindow { Width = 1280, Height = 900 };
+        var session = EditorSession.NewCanvas(300, 200, SKColors.Blue);
+        var first = session.ActiveLayer!;
+        var second = session.AddBlankLayer();
+        window.Show();
+        window.AddSession(session);
+        Toggle(window);
+        try
+        {
+            var navigator = Panel(window);
+            await navigator.RefreshThumbnail();
+            var initial = navigator.ThumbnailBuilds;
+            session.SelectLayer(first.Id);
+            window.Canvas.ZoomTo(2.35);
+            window.Canvas.CenterOn(new(100, 100));
+            await navigator.RefreshThumbnail();
+            Assert.Equal(initial, navigator.ThumbnailBuilds);
+
+            session.ChangeSelectedOpacity(.6);
+            await navigator.RefreshThumbnail();
+            Assert.Equal(initial + 1, navigator.ThumbnailBuilds);
+            session.AddAlphaChannel("Alpha");
+            await navigator.RefreshThumbnail();
+            Assert.Equal(initial + 2, navigator.ThumbnailBuilds);
+            session.SelectLayer(second.Id);
+            Assert.False(session.IsEditingAlphaChannel);
+            await navigator.RefreshThumbnail();
+            Assert.Equal(initial + 3, navigator.ThumbnailBuilds);
+        }
+        finally { session.MarkSaved("navigator.cmps"); window.Close(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]

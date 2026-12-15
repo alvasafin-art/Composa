@@ -32,7 +32,7 @@ public sealed partial class MainWindow
 
     private async Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null,
         bool keepLayerList = true, BindingBase? canApply = null, Action? dismiss = null, Control? fixedHeader = null,
-        bool cancelOnly = false, bool allowSubEditor = false, CancellationToken completionToken = default)
+        bool cancelOnly = false, bool allowSubEditor = false, CancellationToken completionToken = default, Func<Task<bool>>? prepareAccept = null)
     {
         if (finishFilterWorkspace != null)
         {
@@ -63,13 +63,34 @@ public sealed partial class MainWindow
         if (wasCanvasOnly) SetCanvasOnly(false, persist: false);
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Button? apply = null;
+        bool preparing = false;
         void Finish(bool accept)
         {
-            if (completion.Task.IsCompleted || accept && (canvas.IsDragging || cancelOnly || apply?.IsEnabled != true)) return;
+            if (completion.Task.IsCompleted || accept && (preparing || canvas.IsDragging || cancelOnly || apply?.IsEnabled != true)) return;
             finishPropertiesSubEditor?.Invoke(false);
             if (canvas.IsDragging) canvas.CancelInteraction();
+            if (accept && prepareAccept != null)
+            {
+                _ = PrepareAndFinish();
+                return;
+            }
             if (!accept) dismiss?.Invoke();
             completion.TrySetResult(accept);
+        }
+
+        async Task PrepareAndFinish()
+        {
+            preparing = true;
+            var hitTest = content.IsHitTestVisible;
+            content.IsHitTestVisible = false;
+            canvas.Focus();
+            try { completion.TrySetResult(await prepareAccept!()); }
+            catch (Exception error) { completion.TrySetException(error); }
+            finally
+            {
+                content.IsHitTestVisible = hitTest;
+                preparing = false;
+            }
         }
         finishFilterWorkspace = Finish;
         editingFilterProperties = true;
@@ -182,18 +203,12 @@ public sealed partial class MainWindow
             Start = new SKPoint(shown.MidX, shown.Top + .35f * shown.Height),
             End = new SKPoint(shown.MidX, shown.Bottom)
         };
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            _ = preview(settings with { ProgressiveBlur = blur });
-        };
+        void RenderPreview() => _ = preview(settings with { ProgressiveBlur = blur });
         void Update(ProgressiveBlurSettings value)
         {
-            if (value == blur && timer.IsEnabled) return;
+            if (value == blur) return;
             blur = value;
-            invalidate();
-            if (!timer.IsEnabled) timer.Start();
+            RenderPreview();
             canvas.InvalidateVisual();
         }
         var initial = blur;
@@ -234,12 +249,11 @@ public sealed partial class MainWindow
             Ui.Switch("Invert", blur.Invert, v => Update(blur with { Invert = v })));
         try
         {
-            timer.Start();
+            RenderPreview();
             return await ShowPropertiesEditor("Progressive Blur", rows) ? settings with { ProgressiveBlur = blur } : null;
         }
         finally
         {
-            timer.Stop();
             invalidate();
             canvas.StartFilterPointer = null;
             canvas.MoveFilterPointer = null;
@@ -259,13 +273,12 @@ public sealed partial class MainWindow
         shown.Intersect(bounds);
         if (shown.IsEmpty) shown = bounds;
         var split = settings.RgbSplit with { Center = new SKPoint(shown.MidX, shown.MidY), Reach = double.Hypot(shown.Width, shown.Height) / 2 };
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
+        void RenderPreview() => _ = preview(settings with { RgbSplit = split });
         void Update(RgbSplitSettings value)
         {
             if (split == value) return;
             split = value;
-            invalidate();
-            if (!timer.IsEnabled) timer.Start();
+            RenderPreview();
             canvas.InvalidateVisual();
         }
         var rows = Ui.Column(8);
@@ -273,7 +286,6 @@ public sealed partial class MainWindow
         bool makeLayers = false;
         if (target.CanSplitChannels)
             rows.Children.Add(Ui.TextButton("Split to Layers", () => { makeLayers = true; finishFilterWorkspace?.Invoke(false); }));
-        timer.Tick += (_, _) => { timer.Stop(); _ = preview(settings with { RgbSplit = split }); };
         var centerBeforeDrag = split.Center;
         canvas.StartFilterPointer = p =>
         {
@@ -292,12 +304,11 @@ public sealed partial class MainWindow
         bool accepted;
         try
         {
-            timer.Start();
+            RenderPreview();
             accepted = await ShowPropertiesEditor("RGB Split", rows);
         }
         finally
         {
-            timer.Stop();
             invalidate();
             canvas.StartFilterPointer = null;
             canvas.MoveFilterPointer = null;
@@ -313,6 +324,6 @@ public sealed partial class MainWindow
         return accepted ? settings with { RgbSplit = split } : null;
     }
 
-    private Task<bool> ShowCameraRawProperties(Control content, Control compare, Control scopes) =>
-        ShowPropertiesEditor("Camera Raw", content, compare, keepLayerList: false, fixedHeader: scopes);
+    private Task<bool> ShowCameraRawProperties(Control content, Control compare, Control scopes, Func<Task<bool>> prepare) =>
+        ShowPropertiesEditor("Camera Raw", content, compare, keepLayerList: false, fixedHeader: scopes, prepareAccept: prepare);
 }

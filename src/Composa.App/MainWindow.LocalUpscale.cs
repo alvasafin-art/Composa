@@ -41,10 +41,10 @@ public sealed partial class MainWindow
             var section = dock.Section("Properties");
             dock.SetVisible(section, true);
             dock.Activate(section);
-            BuildObjectProperties();
+            RebuildPropertyContent();
             var scale = await choice.Task;
             upscaleChoice = null;
-            BuildObjectProperties();
+            RebuildPropertyContent();
             if (scale == 0 || session != editor || editor.Revision != revision) return;
             if (target != null && (!editor.CanUpscaleLayer(target) || target != editor.ActiveLayer)) return;
             var bitmap = target?.Pixels ?? editor.Composite();

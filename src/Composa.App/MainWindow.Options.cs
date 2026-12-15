@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.VisualTree;
 using Composa.Editing;
 using Composa.AI;
 using Composa.Model;
@@ -18,10 +19,124 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private static ShapeKind? InspectorShapeKind(ShapeStyle? style) => style?.IsRectangle() == true ? ShapeKind.Rectangle : style?.Kind;
-    private ShapeKind? optionsShapeKind;
-    private bool optionsHaveWarp;
     private Action? refreshTransformFields;
     private bool transformRefreshPending;
+    private sealed class OptionsTarget(Guid? layerId)
+    {
+        public Guid? LayerId = layerId;
+    }
+
+    private OptionsTarget optionsTarget = new(null);
+    private OptionsTarget transformTarget = new(null);
+    private Action? refreshToolOptions;
+    private Action? refreshPropertyOptions;
+    private OptionsPresentation optionsPresentation;
+    private LayoutInspector optionsLayoutInspector => optionsPresentation.Layout;
+
+    private readonly record struct OptionsPresentation(Tool Tool, Guid? Board, LayerKind? Kind, ShapeKind? Shape,
+        SceneDepthKind? Depth, bool HasPixels, bool IsLive, bool HasText, bool HasTextPath, bool HasGradient,
+        bool Warp, bool EditingText, bool LayerMask, bool Mask, bool Channel, bool Component, bool IndependentMask,
+        bool MoveDimensions, LayoutInspector Layout, LayoutDirection? ParentDirection, bool ImageFrame,
+        bool ReplaceImage, bool SharedText, bool SharedShape, bool SharedShapeStroke, bool SharedShapeHasLine, bool SharedLocked);
+
+    private OptionsPresentation DescribeOptions(EditorSession editor)
+    {
+        var layer = editor.ActiveLayer;
+        var layout = LayoutInspectorFor(editor);
+        bool sharedText = false, sharedShape = false, sharedShapeStroke = false, sharedShapeHasLine = false, sharedLocked = false;
+        if ((layer?.Text != null || layer?.Shape != null) && editor.Document.SelectedLayerIds.Count > 1 &&
+            !editor.IsEditingMask && !editor.IsEditingComponent && !editor.IsEditingText && layout != LayoutInspector.Preview)
+        {
+            var selected = editor.SelectedRoots();
+            sharedText = layer.Text != null && selected.Count > 1 && selected.All(l => l.Text != null);
+            sharedShape = layer.Shape != null && selected.Count > 1 && selected.All(l => l.Shape != null);
+            sharedShapeStroke = sharedShape && selected.All(l => l.Shape!.Kind == layer.Shape!.Kind);
+            sharedShapeHasLine = sharedShape && selected.Any(l => l.Shape!.Kind == ShapeKind.Line);
+            sharedLocked = (sharedText || sharedShape) && selected.Any(editor.PixelsLocked);
+        }
+        return new(editor.Tool, editor.ActiveArtboard?.Id, layer?.Kind, InspectorShapeKind(layer?.Shape), layer?.SceneDepth?.Kind,
+            HasPixels: layer?.Pixels != null, IsLive: layer?.IsLive == true, HasText: layer?.Text != null,
+            HasTextPath: layer?.Text?.Path != null, HasGradient: layer?.PlacedGradient != null,
+            Warp: editor.WarpEdit != null, EditingText: editor.IsEditingText, LayerMask: editor.EditingMask && layer?.Mask != null,
+            Mask: editor.IsEditingMask, Channel: editor.IsEditingChannel, Component: editor.IsEditingComponent,
+            IndependentMask: editor.IndependentMaskTarget != null, MoveDimensions: CanShowMoveDimensions(editor), Layout: layout,
+            ParentDirection: layout == LayoutInspector.Child && layer != null ? editor.AutoLayoutParent(layer)?.AutoLayout?.Direction : null,
+            ImageFrame: layout == LayoutInspector.Child && layer?.SupportsLayoutImageFrame == true,
+            ReplaceImage: layout == LayoutInspector.Child && layer != null && editor.CanReplaceLayoutImage(layer),
+            SharedText: sharedText, SharedShape: sharedShape, SharedShapeStroke: sharedShapeStroke,
+            SharedShapeHasLine: sharedShapeHasLine, SharedLocked: sharedLocked);
+    }
+
+    private bool CanRetargetProperties(OptionsPresentation state) =>
+        state is { Kind: LayerKind.Raster, Shape: null, HasText: false, HasGradient: false, Mask: false, Channel: false,
+            Warp: false, Layout: LayoutInspector.None } && upscaleChoice == null;
+
+    private bool HasStandardOptions =>
+        VisibleSceneModel == null && VisibleHarmonize == null && VisibleCamera == null && VisibleDepthEdit == null &&
+        VisibleMockup == null;
+
+    private bool CanKeepToolOptions(OptionsPresentation old, OptionsPresentation next, bool layerChanged)
+    {
+        if (!HasStandardOptions || old.Tool != next.Tool || old.Warp || next.Warp) return false;
+        var inlineShape = !dock.Section("Properties").State.Visible && (old.Shape != null || next.Shape != null);
+        return next.Tool switch
+        {
+            Tool.Move => !old.Channel && !next.Channel && old.IndependentMask == next.IndependentMask &&
+                (old.Shape != null) == (next.Shape != null) && HasGeometry(old) == HasGeometry(next) &&
+                (HasGeometry(next) || old.Kind == next.Kind) && (!inlineShape || !layerChanged && old == next),
+            Tool.Shape => (old.Shape != null) == (next.Shape != null) && (!inlineShape || !layerChanged && old == next),
+            Tool.Pen => !inlineShape || !layerChanged && old == next,
+            Tool.Text or Tool.VerticalText or Tool.TextOnPath => !layerChanged && old.HasText == next.HasText &&
+                old.EditingText == next.EditingText && old.HasTextPath == next.HasTextPath,
+            _ => true
+        };
+
+        static bool HasGeometry(OptionsPresentation state) => state.HasPixels || state.IndependentMask;
+    }
+
+    private bool UpdateLayerOptions(bool refreshToolbar = true)
+    {
+        if (editingFilterProperties || session is not { } editor) return false;
+        ClearStaleLayoutProposal();
+        var presentation = DescribeOptions(editor);
+        var id = editor.Document.ActiveLayerId;
+        var boardChanged = presentation.Board != optionsPresentation.Board;
+        var layerChanged = id != optionsTarget.LayerId || boardChanged;
+        // Move's raster inspector resolves the current layer through its binding. A board change alone
+        // leaves these controls compatible, even though the editable document was replaced.
+        var retargetArtboard = editor.IsChangingArtboardFocus && presentation.Tool == Tool.Move && CanRetargetProperties(presentation) &&
+            presentation with { Board = optionsPresentation.Board } == optionsPresentation;
+        var presentationChanged = !retargetArtboard && presentation != optionsPresentation;
+        if ((presentationChanged || layerChanged) && !CanKeepToolOptions(optionsPresentation, presentation, layerChanged))
+        {
+            RebuildOptions(updateLayout: false);
+            return true;
+        }
+        if (layerChanged) propertiesView.Offset = default;
+        if (layerChanged)
+        {
+            // A partially typed coordinate belongs to the old layer. End the edit before rebinding.
+            if (FocusManager?.GetFocusedElement() is Control focused &&
+                focused.FindAncestorOfType<NumericUpDown>(includeSelf: true) is { } field &&
+                toolOptionsHost.IsVisualAncestorOf(field)) canvas.Focus();
+            transformTarget.LayerId = id;
+        }
+        optionsPresentation = presentation;
+        var rebuildProperties = presentationChanged || layerChanged && !CanRetargetProperties(presentation);
+        if (rebuildProperties)
+        {
+            optionsTarget = new(id);
+            refreshToolOptions?.Invoke();
+            RebuildPropertyContent();
+        }
+        else
+        {
+            optionsTarget.LayerId = id;
+            if (refreshToolbar) refreshOptions?.Invoke();
+            else refreshPropertyOptions?.Invoke();
+        }
+        return rebuildProperties;
+    }
 
     private void QueueTransformFields()
     {
@@ -33,13 +148,9 @@ public sealed partial class MainWindow
             if (session?.Transform != null) refreshTransformFields?.Invoke();
         });
     }
-    private bool optionsEditingText;
-    private bool optionsEditingMask;
-    private bool optionsEditingComponent;
     private Button generativeExpandButton = null!;
 
-    /// <summary>Rebuilds the bar under the tabs with the current tool's settings.</summary>
-    private void RebuildOptions(bool updateLayout = true)
+    private void RebuildPropertyContent()
     {
         if (editingFilterProperties) return;
         syncMockupProperties = null;
@@ -47,23 +158,7 @@ public sealed partial class MainWindow
         syncHarmonize = null;
         syncModel = null;
         syncCameraProperties = null;
-        syncCameraToolbar = null;
         refreshOptions = null;
-        refreshTransformFields = null;
-        optionsHost.Height = double.NaN;
-        optionsHost.MinHeight = 40;
-        optionsShapeKind = InspectorShapeKind(session?.ActiveLayer?.Shape);
-        optionsHaveWarp = session?.WarpEdit != null;
-        optionsEditingText = session?.IsEditingText == true;
-        optionsEditingMask = session?.IsEditingMask == true;
-        optionsEditingComponent = session?.IsEditingComponent == true;
-        ClearStaleLayoutProposal();
-        optionsLayoutInspector = LayoutInspectorFor(session);
-        var nextLayer = session?.ActiveLayerIdOrNull();
-        if (nextLayer != optionsLayer) propertiesView.Offset = default;
-        optionsLayer = nextLayer;
-        generativeExpandButton.IsVisible = session?.Tool == Tool.Crop;
-        propertiesView.Content = null;
         var propertiesPanel = dock.Section("Properties");
         var inspectorHeight = optionsLayoutInspector switch
         {
@@ -87,7 +182,36 @@ public sealed partial class MainWindow
             optionsLayoutInspector is not (LayoutInspector.Offer or LayoutInspector.Preview))
             inspectorHeight = Math.Max(232, inspectorHeight) + 44;
         dock.SetExtraHeight(propertiesPanel, Math.Max(0, inspectorHeight - propertiesPanel.State.Height));
-        if (session == null) { toolOptionsHost.Child = null; SetPropertiesHeading("Canvas"); return; }
+        if (session == null || !propertiesPanel.State.Visible) propertiesView.Content = null;
+        BuildObjectProperties();
+        refreshPropertyOptions = refreshOptions;
+        refreshOptions = refreshToolOptions + refreshPropertyOptions;
+    }
+
+    private void InstallToolOptions(Control? control)
+    {
+        toolOptionsHost.Child = control;
+        refreshToolOptions = refreshOptions;
+        RebuildPropertyContent();
+    }
+
+    /// <summary>Rebuilds the bar under the tabs with the current tool's settings.</summary>
+    private void RebuildOptions(bool updateLayout = true)
+    {
+        if (editingFilterProperties) return;
+        syncCameraToolbar = null;
+        refreshOptions = null;
+        refreshTransformFields = null;
+        optionsHost.Height = double.NaN;
+        optionsHost.MinHeight = 40;
+        ClearStaleLayoutProposal();
+        optionsPresentation = session is { } current ? DescribeOptions(current) : default;
+        var nextLayer = session?.Document.ActiveLayerId;
+        if (nextLayer != optionsTarget.LayerId) propertiesView.Offset = default;
+        optionsTarget = new(nextLayer);
+        transformTarget = new(nextLayer);
+        generativeExpandButton.IsVisible = session?.Tool == Tool.Crop;
+        if (session == null) { InstallToolOptions(null); return; }
         var s = session;
         StackPanel? inspector = null;
         StackPanel? appearance = null;
@@ -96,22 +220,19 @@ public sealed partial class MainWindow
         if (VisibleSceneModel is { } model)
         {
             ModelToolbar(row, model);
-            toolOptionsHost.Child = row;
-            BuildObjectProperties();
+            InstallToolOptions(row);
             return;
         }
         if (VisibleHarmonize is { } shadow)
         {
             BuildHarmonizeToolbar(row, shadow);
-            toolOptionsHost.Child = row;
-            BuildObjectProperties();
+            InstallToolOptions(row);
             return;
         }
         if (VisibleCamera is { } camera)
         {
             BuildCameraToolbar(row, camera);
-            toolOptionsHost.Child = row;
-            BuildObjectProperties();
+            InstallToolOptions(row);
             return;
         }
         if (VisibleDepthEdit is { } depth)
@@ -126,8 +247,7 @@ public sealed partial class MainWindow
                 Flat("Properties", ShowSceneDepthProperties));
             if (depth.Draft.Kind == SceneDepthKind.SceneLight) Add(Flat("Linked Draft", () => LinkDepth(depth)));
             Add(cancel, apply);
-            toolOptionsHost.Child = row;
-            BuildObjectProperties();
+            InstallToolOptions(row);
             return;
         }
         if (VisibleMockup is { } mockup)
@@ -140,8 +260,7 @@ public sealed partial class MainWindow
             var apply = Ui.TextButton("Apply", () => FinishSmartMockup(mockup, true), accent: true);
             apply.Name = "MockupCompactApply";
             Add(props, cancel, apply);
-            toolOptionsHost.Child = row;
-            BuildObjectProperties();
+            InstallToolOptions(row);
             return;
         }
         void AddFindObject()
@@ -212,7 +331,7 @@ public sealed partial class MainWindow
                 var warpButton = Flat("Warp", StartWarp);
                 warpButton.Name = "StartWarp";
                 warpButton.Classes.Add("alignment");
-                warpButton.IsEnabled = s.CanWarp;
+                refreshOptions += () => warpButton.IsEnabled = s.CanWarp;
                 Add(warpButton);
                 BuildAlignmentFields(row);
                 break;
@@ -430,11 +549,10 @@ public sealed partial class MainWindow
                 wrap.Children.Add(new Border { Padding = new Thickness(0, 3, 6, 3), Child = control, VerticalAlignment = VerticalAlignment.Center });
             }
         }
-        toolOptionsHost.Child = wrap;
 #if CANVAS_PERFORMANCE
         var propertiesStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        BuildObjectProperties();
+        InstallToolOptions(wrap);
 #if CANVAS_PERFORMANCE
         Composa.Rendering.CanvasPerformanceTrace.StageCompleted("Options properties build", propertiesStarted);
 #endif
@@ -1025,6 +1143,7 @@ public sealed partial class MainWindow
     private void BuildTransformFields(StackPanel row)
     {
         var s = session!;
+        var target = transformTarget;
         var layer = s.IsEditingChannel ? s.ChannelControlLayer : s.ActiveLayer;
         var autoSelect = Ui.Switch("Auto Select", canvas.AutoSelect, v => { canvas.AutoSelect = v; RememberToolSettings(); });
         autoSelect.IsEnabled = !s.IsEditingChannel;
@@ -1041,6 +1160,8 @@ public sealed partial class MainWindow
         row.Children.Add(transformFields);
         var updating = false;
         TransformEdit? inspectorTransform = null;
+        Layer? CurrentLayer() => session == s && target == transformTarget && target.LayerId == s.Document.ActiveLayerId
+            ? s.IsEditingChannel ? s.ChannelControlLayer : s.ActiveLayer : null;
         void FinishChannelInspector(bool keep)
         {
             var edit = inspectorTransform; inspectorTransform = null;
@@ -1051,7 +1172,7 @@ public sealed partial class MainWindow
         {
             var box = Ui.Number(get(s.EditingControlTransform(layer)), min, max, v =>
             {
-                var live = s.IsEditingChannel ? s.ChannelControlLayer : s.Document.Find(layer.Id);
+                var live = CurrentLayer();
                 if (updating || live == null) return;
                 var transform = set(s.EditingControlTransform(live), v);
                 if (s.IsEditingChannel) { s.PreviewChannelControlTransform(transform); inspectorTransform = s.Transform; }
@@ -1093,7 +1214,7 @@ public sealed partial class MainWindow
         var angle = Field("Rotation (degrees)", t => t.Rotation, (t, v) => t with { Rotation = v }, -360, 360, "0.##");
         refreshTransformFields = () =>
         {
-            var live = s.IsEditingChannel ? s.ChannelControlLayer : s.Document.Find(layer.Id);
+            var live = CurrentLayer();
             if (live == null) return;
             updating = true;
             var control = s.EditingControlTransform(live);

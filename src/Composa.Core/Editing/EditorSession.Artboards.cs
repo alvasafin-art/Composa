@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
@@ -12,6 +13,49 @@ public sealed partial class EditorSession
     public Artboard? ActiveArtboard { get; private set; }
     public event Action<SKPointI>? ArtboardsChanged;
     public int ArtboardRevision { get; private set; }
+    public int ArtboardLayoutRevision { get; private set; }
+    public bool IsChangingArtboardFocus { get; private set; }
+
+    public bool CanCacheArtboardFrame => ActiveArtboard != null && !GpuAcceleration.EditorEnabled && CanUseRegularViewport && !IsEditingMask &&
+        !IsEditingChannel && ViewFilterDraft == null && ActiveLayer?.HasWarp != true;
+
+    // An editable clone and the frozen state it started from share a version until its pixels change.
+    // Weak keys let history and its contents expire independently of the preview cache.
+    private readonly ConditionalWeakTable<Document, ArtboardContent> artboardContents = new();
+    private sealed record ArtboardContent(long Version);
+    private long nextArtboardContent;
+
+    public long ArtboardContentVersion(Artboard board) => ContentOf(board.Contents).Version;
+
+    private ArtboardContent ContentOf(Document contents) =>
+        artboardContents.GetValue(contents, _ => new(++nextArtboardContent));
+
+    private Artboard CloneArtboardContents(Artboard board)
+    {
+        var contents = board.Contents.Clone();
+        artboardContents.Add(contents, ContentOf(board.Contents));
+        return board with { Contents = contents };
+    }
+
+    private void ArtboardPixelsChanged()
+    {
+        if (ActiveArtboard is not { } board) return;
+        if (!ReferenceEquals(board.Contents, document))
+        {
+            ActiveArtboard = board with { Contents = document };
+            project!.ArtboardItems[project.ArtboardItems.FindIndex(item => item.Id == board.Id)] = ActiveArtboard;
+            inactiveRasters = null;
+        }
+        artboardContents.Remove(document);
+        if (artboardIndex != null && !artboardIndex.Matches(ActiveArtboard!)) ArtboardLayoutChanged();
+    }
+
+    // These commands need a fresh active canvas, even when the underlying artwork is already cached.
+    private void InvalidateArtboardView()
+    {
+        dirty = document.Bounds;
+        NotifyCanvasChanged(null);
+    }
 
     // Artboards other than the active one are borrowed by snapshots. They become a
     // new editable copy when selected, so a brush edit clones only its own content.
@@ -21,7 +65,7 @@ public sealed partial class EditorSession
         var snapshot = new Document(1, 1) { ActiveArtboardId = ActiveArtboard!.Id };
         foreach (var artboard in project.ArtboardItems)
             snapshot.ArtboardItems.Add(artboard.Id == ActiveArtboard.Id
-                ? artboard with { Contents = document.Clone() } : artboard);
+                ? CloneArtboardContents(artboard with { Contents = document }) : artboard);
         return snapshot;
     }
 
@@ -76,7 +120,7 @@ public sealed partial class EditorSession
         var index = project.ArtboardItems.FindIndex(item => item.Id == state.ActiveArtboardId);
         index = Math.Max(0, index);
         var selected = project.ArtboardItems[index];
-        ActiveArtboard = selected with { Contents = selected.Contents.Clone() };
+        ActiveArtboard = CloneArtboardContents(selected);
         project.ArtboardItems[index] = ActiveArtboard;
         return ActiveArtboard.Contents;
     }
@@ -96,25 +140,48 @@ public sealed partial class EditorSession
         project.ArtboardItems.Add(ActiveArtboard);
     }
 
-    public bool SelectArtboard(Guid id)
+    public bool SelectArtboard(Guid id) => SelectArtboard(id, clearLayerSelection: false);
+
+    /// <summary>Targets the artboard itself when its title or header is selected.</summary>
+    public void FocusArtboard(Guid id)
+    {
+        if (ActiveArtboard?.Id == id) ClearLayerSelection();
+        else SelectArtboard(id, clearLayerSelection: true);
+    }
+
+    private bool SelectArtboard(Guid id, bool clearLayerSelection)
     {
         if (project == null || IsInTransaction || id == ActiveArtboard?.Id) return false;
-        var index = project.ArtboardItems.FindIndex(artboard => artboard.Id == id);
-        if (index < 0) return false;
+        if (!project.ArtboardItems.Exists(artboard => artboard.Id == id)) return false;
         FinishInteraction();
+        if (project == null) return false;
+        var index = project.ArtboardItems.FindIndex(artboard => artboard.Id == id);
+        if (index < 0 || id == ActiveArtboard?.Id) return false;
         var before = ActiveArtboard;
         var selected = project.ArtboardItems[index];
-        ActiveArtboard = selected with { Contents = selected.Contents.Clone() };
+        ActiveArtboard = CloneArtboardContents(selected);
         project.ArtboardItems[index] = ActiveArtboard;
         document = ActiveArtboard.Contents;
         ResetArtboardTargets();
+        if (clearLayerSelection)
+        {
+            document.SetActive(null);
+            alignmentAnchor = null;
+            SelectedEffect = null;
+        }
         Revision++;
-        NotifyArtboardChange(before);
-        InvalidateAll();
-        LayersChanged?.Invoke();
-        SelectionChanged?.Invoke();
-        ChannelsChanged?.Invoke();
-        PromptRegionsChanged?.Invoke();
+        var wasChangingFocus = IsChangingArtboardFocus;
+        IsChangingArtboardFocus = true;
+        try
+        {
+            NotifyArtboardChange(before, layoutChanged: false);
+            InvalidateArtboardView();
+            LayersChanged?.Invoke();
+            SelectionChanged?.Invoke();
+            ChannelsChanged?.Invoke();
+            PromptRegionsChanged?.Invoke();
+        }
+        finally { IsChangingArtboardFocus = wasChangingFocus; }
         return true;
     }
 
@@ -143,12 +210,13 @@ public sealed partial class EditorSession
         if (ActiveArtboard is not { } before) return;
         name = ValidateArtboardName(name);
         ValidateArtboardBounds(bounds, document.WorkingDepth);
-        if (before.Bounds == bounds && name == before.Name && before.Background == background) return;
+        var backgroundChanged = before.Background != background;
+        if (before.Bounds == bounds && name == before.Name && !backgroundChanged) return;
         RunTransaction("Artboard Properties", _ =>
         {
             Crop(SKRectI.Create(bounds.Width, bounds.Height), "Resize Artboard");
             var backgroundLayer = before.BackgroundLayerId is { } id ? document.Find(id) : null;
-            if (background != before.Background)
+            if (backgroundChanged)
             {
                 if (backgroundLayer != null) document.SiblingsOf(backgroundLayer.Id)!.Remove(backgroundLayer);
                 backgroundLayer = null;
@@ -164,8 +232,9 @@ public sealed partial class EditorSession
             if (backgroundLayer != null)
                 backgroundLayer.Transform = LayerTransform.Identity(1, 1) with { Width = bounds.Width, Height = bounds.Height };
             if (document.ActiveLayerId is { } active && document.Find(active) == null) document.SetActive(null);
-            ActiveArtboard = before with { Name = name, X = bounds.Left, Y = bounds.Top, BackgroundLayerId = backgroundLayer?.Id };
+            ActiveArtboard = before with { Name = name, X = bounds.Left, Y = bounds.Top, Contents = document, BackgroundLayerId = backgroundLayer?.Id };
             project!.ArtboardItems[project.ArtboardItems.FindIndex(board => board.Id == before.Id)] = ActiveArtboard;
+            if (backgroundChanged) ArtboardPixelsChanged();
         });
         FinishArtboardChange(before);
     }
@@ -286,6 +355,7 @@ public sealed partial class EditorSession
             }
             foreach (var parent in parents) ReflowLayoutParents(parent);
             document.SetActive(null);
+            ArtboardPixelsChanged();
             target.SetActive(roots[^1].Id);
             ActiveArtboard = next with { Contents = target };
             project.ArtboardItems[index] = ActiveArtboard;
@@ -305,7 +375,7 @@ public sealed partial class EditorSession
             items.RemoveAt(index);
             index = Math.Min(index, items.Count - 1);
             var next = items[index];
-            ActiveArtboard = next with { Contents = next.Contents.Clone() };
+            ActiveArtboard = CloneArtboardContents(next);
             items[index] = ActiveArtboard;
             document = ActiveArtboard.Contents;
             ResetArtboardTargets();
@@ -316,17 +386,18 @@ public sealed partial class EditorSession
     private void FinishArtboardChange(Artboard? before)
     {
         NotifyArtboardChange(before);
-        InvalidateAll();
+        InvalidateArtboardView();
         LayersChanged?.Invoke();
         SelectionChanged?.Invoke();
         ChannelsChanged?.Invoke();
         PromptRegionsChanged?.Invoke();
     }
 
-    private void NotifyArtboardChange(Artboard? before)
+    private void NotifyArtboardChange(Artboard? before, bool layoutChanged = true)
     {
         inactiveRasters = null;
         ArtboardRevision++;
+        if (layoutChanged) ArtboardLayoutChanged();
         ArtboardsChanged?.Invoke(new((ActiveArtboard?.X ?? 0) - (before?.X ?? 0),
             (ActiveArtboard?.Y ?? 0) - (before?.Y ?? 0)));
     }

@@ -17,13 +17,16 @@ public sealed partial class Layer
     internal SKMatrix? SmartFilterMaskPlacement { get; set; }
 
     public bool HasSmartFilterMask => FilterSource != null && SmartFilters.Length > 0 && SmartFilterMask != null && SmartFilterMaskEnabled;
-    public SKMatrix SmartFilterMaskMatrix => SKMatrix.CreateTranslation((float)(SmartFilterMaskX + FilterPaddingX), (float)(SmartFilterMaskY + FilterPaddingY)).PostConcat(Matrix);
+    public SKMatrix SmartFilterMaskMatrix => FilterMaskToPixels.PostConcat(Matrix);
+
+    private SKMatrix FilterMaskToPixels => SmartFilterMaskPlacement ??
+        SKMatrix.CreateTranslation((float)(SmartFilterMaskX + FilterPaddingX), (float)(SmartFilterMaskY + FilterPaddingY));
 
     private SKBitmap FilterMaskStencil()
     {
         var mask = SmartFilterMask!; var pixels = Pixels!;
         var generation = Rendering.Pixels.ImageOf(mask);
-        var matrix = SmartFilterMaskPlacement ?? SKMatrix.CreateTranslation((float)(SmartFilterMaskX + FilterPaddingX), (float)(SmartFilterMaskY + FilterPaddingY));
+        var matrix = FilterMaskToPixels;
         lock (filterMaskCache.Gate)
         {
             if (filterMaskCache.Stencil is { } cached && ReferenceEquals(cached.Mask, mask) && ReferenceEquals(cached.Generation, generation)

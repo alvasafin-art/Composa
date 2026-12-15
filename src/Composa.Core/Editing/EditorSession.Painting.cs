@@ -73,6 +73,7 @@ public sealed partial class EditorSession
     private Guid? finishingStrokeEffect;
     private SKMatrix strokeToLayer;
     private BrushMode strokeMode;
+    private int strokeSamplingMargin;
     private SKPoint? cloneSource;
     private SKPoint? cloneOffset;
     private SKPoint? lastStrokeEnd;
@@ -83,6 +84,10 @@ public sealed partial class EditorSession
     public float BrushPressure => IsStroking && PressureSensitive ? strokePressure : 1;
 
     public bool IsStroking => stroke != null;
+
+    /// <summary>The invalidation ends a paint or erase stroke whose native raster sampling stays identical at commit.</summary>
+    public bool IsCommittingNativeRasterStroke { get; private set; }
+    public bool IsCompletingCanvasStroke { get; private set; }
     /// <summary>Screen pixels per document pixel, told by the canvas, so Smoothing feels the same at any zoom.</summary>
     public double ViewZoom { get; set; } = 1;
     /// <summary>Lets a pen's pressure vary the brush size.</summary>
@@ -157,7 +162,8 @@ public sealed partial class EditorSession
 
     /// <summary>Starts painting at a document point. Returns false (with a reason) when the active layer can't be painted.</summary>
     /// <param name="mode">The brush to use; the current tool's when left out.</param>
-    public bool BeginStroke(SKPoint point, out string? problem, bool lineFromLast = false, BrushMode? mode = null, float pressure = 1)
+    public bool BeginStroke(SKPoint point, out string? problem, bool lineFromLast = false, BrushMode? mode = null, float pressure = 1,
+        bool backgroundFrames = false)
     {
         problem = null;
         if (PixelEditLayer is not { } layer) { problem = "Select a layer to paint on."; return false; }
@@ -173,7 +179,8 @@ public sealed partial class EditorSession
 
         // The retouch veil needs live styles, but its effect cache cannot be reused
         // for the healed pixels installed at the end of the stroke.
-        var effectBase = ViewZoom < 1 && document.WorkingDepth == ColorDepth.Eight && mode is (BrushMode.Paint or BrushMode.Erase)
+        var effectBase = (backgroundFrames || ViewZoom < 1) && document.WorkingDepth == ColorDepth.Eight &&
+            mode is (BrushMode.Paint or BrushMode.Erase) && (!backgroundFrames || !IsEditingMask && layer.Mask == null)
             ? LayerEffectsRenderer.CaptureStrokeBase(layer) : null;
         Begin(channelErase ? "Eraser" : mode.Value switch
         {
@@ -259,6 +266,8 @@ public sealed partial class EditorSession
 #endif
         strokeLayer = layer;
         strokeOriginal = target;
+        strokeFramePixels = new(target, backgroundFrames);
+        if (backgroundFrames) stroke.TrackDamage = strokeFramePixels.Damage;
         strokeEffectBase = effectBase;
         if (mode is BrushMode.Heal or BrushMode.Healing && RetouchSampleAllLayers && !IsEditingMask)
         {
@@ -266,6 +275,7 @@ public sealed partial class EditorSession
             retouchDonor = (document.Clone(), CurrentOptions());
         }
         strokeMode = mode.Value;
+        strokeSamplingMargin = DamageMargin;
         var firstDamage = earlyDab ? stroke.AddPoint(firstPoint, PressureSensitive ? pressure : 1) : SKRectI.Empty;
         prepared?.Completion.GetAwaiter().GetResult();
         SetTarget(layer, stroke.Working, constrainChannels: false);
@@ -395,22 +405,32 @@ public sealed partial class EditorSession
             if (!ReferenceEquals(stroke, current)) return;
         }
         strokeEffectBase?.AddDamage(changed);
+        strokeEffectGrid?.MarkDirty(changed);
+        // A clipping base or a folder/adjustment mask can affect other layers within this area.
+        Invalidate(StrokeDamageArea(current, layer, changed));
+    }
+
+    private SKRectI StrokeDamageArea(BrushStroke current, Layer layer, SKRectI changed)
+    {
         var area = Geometry.RoundOut(current.ToDocument.MapRect(SKRect.Create(changed.Left, changed.Top, changed.Width, changed.Height)));
-        if (document.WorkingDepth == ColorDepth.Eight && StrokeCanUsePatch(layer) is { } effects)
+        if (StrokeCanUsePatch(layer) is { } effects)
         {
             // A reduced view can sample over the changed source pixels from an adjacent pixel.
-            var halo = LayerEffectsRenderer.PatchHalo(effects) + (int)Math.Ceiling(2 / Math.Clamp(ViewZoom, .001, 1));
+            var m = layer.Matrix;
+            var halo = (int)Math.Ceiling(LayerEffectsRenderer.PatchHalo(effects) * Math.Max(m.ScaleX, m.ScaleY)
+                + 2 / Math.Clamp(ViewZoom, .001, 1));
             area.Inflate(halo, halo);
         }
-        area.Inflate(1, 1);
-        // A clipping base or a folder/adjustment mask can affect other layers within this area.
-        Invalidate(area);
+        else if (layer.Effects?.Visible().IsEmpty == false || layer.HasWarp)
+            area = Geometry.Union(area, AffectedArea(layer));
+        area.Inflate(strokeSamplingMargin, strokeSamplingMargin);
+        return area;
     }
 
     private static bool CanPatchStroke(BrushMode mode) => mode is BrushMode.Paint or BrushMode.Erase or BrushMode.Heal;
 
     private LayerEffects? StrokeCanUsePatch(Layer layer) =>
-        CanPatchStroke(strokeMode) ? LayerEffectsRenderer.PatchEffects(layer) : null;
+        CanPatchStroke(strokeMode) ? LayerEffectsRenderer.PatchEffects(layer, allowScaled: document.WorkingDepth == ColorDepth.Eight) : null;
 
     private LayerEffectsRenderer.Patch? StrokeEffectPatch(SKRectI targetArea, RenderView view)
     {
@@ -425,12 +445,18 @@ public sealed partial class EditorSession
         var y = view.Origin.Y - matrix.TransY;
         var halo = (int)Math.Ceiling(DocumentRenderer.SamplingMargin(document) * view.Scale);
         targetArea.Inflate(halo, halo);
-        var localArea = Geometry.RoundOut(new SKRect(
+        var local = new SKRect(
             x + targetArea.Left / view.Scale, y + targetArea.Top / view.Scale,
-            x + targetArea.Right / view.Scale, y + targetArea.Bottom / view.Scale));
-        var nativeGrid = view.Scale == 1 && x == MathF.Round(x) && y == MathF.Round(y);
-        var grid = !nativeGrid && stroke != null ? strokeEffectGrid ??= new() : null;
-        return LayerEffectsRenderer.RenderPatch(layer, localArea, effects, view.Scale, nativeGrid, strokeEffectBase, grid);
+            x + targetArea.Right / view.Scale, y + targetArea.Bottom / view.Scale);
+        var scaled = matrix.ScaleX != 1 || matrix.ScaleY != 1;
+        // The effect kernel operates in layer pixels. Keep the full image origin for
+        // fractional sampling and choose the same pyramid level as DrawBitmap.
+        var localArea = Geometry.RoundOut(new SKRect(local.Left / matrix.ScaleX, local.Top / matrix.ScaleY,
+            local.Right / matrix.ScaleX, local.Bottom / matrix.ScaleY));
+        var nativeGrid = !scaled && view.Scale == 1 && x == MathF.Round(x) && y == MathF.Round(y);
+        var scale = scaled ? (float)Math.Sqrt((double)(view.Scale * matrix.ScaleX) * (view.Scale * matrix.ScaleY)) : view.Scale;
+        var grid = strokeEffectGrid ?? (stroke != null ? strokeEffectGrid = new() : null);
+        return LayerEffectsRenderer.RenderPatch(layer, localArea, effects, scale, nativeGrid, strokeEffectBase, grid);
     }
 
     public void EndStroke()
@@ -517,14 +543,43 @@ public sealed partial class EditorSession
             SetTarget(layer, healed);
             Invalidate(AffectedArea(layer));
         }
-        using var effectBase = strokeEffectBase;
+        var background = strokeFramePixels is { PreferWorker: true } or { HasCapture: true };
+        var effectBase = strokeEffectBase;
         strokeEffectBase = null;
+        if (background && effectBase != null && ReferenceEquals(layer.Pixels, current.Working))
+        {
+            committedStrokeEffect?.Basis.Dispose();
+            committedStrokeEffect = new(layer.Id, current.Working, layer.Matrix, effectBase);
+            effectBase = null;
+        }
+        using var synchronousEffect = effectBase;
         CloseStroke(reuseLevels: strokeMode is not (BrushMode.Heal or BrushMode.Healing));
         if (strokeMode != BrushMode.Heal && document.WorkingDepth == ColorDepth.Eight && StrokeCanUsePatch(layer) != null
-            && (effectBase == null || !LayerEffectsRenderer.CacheStroke(layer, effectBase)))
+            && (background || synchronousEffect == null || !LayerEffectsRenderer.CacheStroke(layer, synchronousEffect)))
             finishingStrokeEffect = layer.Id;
         Commit();
-        LayersChanged?.Invoke();
+        IsCompletingCanvasStroke = background;
+        try
+        {
+            // Replace any interactive sampling with canonical committed pixels.
+            if (background)
+            {
+                var matrix = layer.Matrix;
+                IsCommittingNativeRasterStroke = strokeMode is BrushMode.Paint or BrushMode.Erase &&
+                    document.WorkingDepth == ColorDepth.Eight && document.SceneCamera == null &&
+                    !IsEditingChannel && !IsEditingMask && ReferenceEquals(layer.Pixels, current.Working) &&
+                    layer is { Kind: LayerKind.Raster, Effects: null, Mask: null, VectorMask: null, FilterSource: null, HasWarp: false } &&
+                    matrix == SKMatrix.CreateTranslation(matrix.TransX, matrix.TransY) &&
+                    matrix.TransX == MathF.Round(matrix.TransX) && matrix.TransY == MathF.Round(matrix.TransY);
+                Invalidate(StrokeDamageArea(current, layer, current.Touched));
+            }
+            NotifyLayerChange(LayerChangeKind.Stroke, layer);
+        }
+        finally
+        {
+            IsCommittingNativeRasterStroke = false;
+            IsCompletingCanvasStroke = false;
+        }
         PrepareFirstBrushDab();
     }
 
@@ -549,6 +604,8 @@ public sealed partial class EditorSession
         if (stroke?.CloneSource != null && !ReferenceEquals(stroke.CloneSource, strokeOriginal)) stroke.CloneSource.Dispose();
         stroke?.Dispose();
         stroke = null;
+        strokeFramePixels?.Release();
+        strokeFramePixels = null;
         strokeLayer = null;
         strokeOriginal = null;
         strokeEffectBase?.Dispose();

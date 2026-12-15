@@ -29,7 +29,7 @@ public static unsafe partial class ImageFilters
         var radians = s.Angle * Math.PI / 180;
         double cos = Math.Cos(radians), sin = -Math.Sin(radians);
         int samples = blur < .5 ? 1 : Math.Clamp((int)Math.Ceiling(blur), 3, 25);
-        Parallel.For(0, output.Height, y =>
+        FilterExecution.For(0, output.Height, y =>
         {
             for (int x = 0; x < output.Width; x++)
             {

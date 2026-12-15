@@ -10,6 +10,73 @@ namespace Composa.Core.Tests;
 public class ArtboardTests
 {
     [Fact]
+    public void Focusing_an_artboard_header_publishes_the_final_selection_once()
+    {
+        var editor = EditorSession.NewCanvas(80, 48, SKColors.Coral);
+        editor.ConvertToArtboards("First");
+        var first = editor.ActiveArtboard!.Id;
+        editor.DuplicateArtboard("Second", 110, 0);
+        int layersChanged = 0;
+        editor.LayersChanged += () =>
+        {
+            layersChanged++;
+            Assert.Equal(first, editor.ActiveArtboard!.Id);
+            Assert.Null(editor.ActiveLayer);
+            Assert.True(editor.IsChangingArtboardFocus);
+        };
+        var history = editor.History.CurrentId;
+
+        editor.FocusArtboard(first);
+
+        Assert.Equal(1, layersChanged);
+        Assert.Equal(history, editor.History.CurrentId);
+        Assert.False(editor.IsChangingArtboardFocus);
+    }
+
+    [Fact]
+    public void Artboard_content_versions_survive_navigation_position_changes_and_history()
+    {
+        var session = EditorSession.NewCanvas(80, 48, SKColors.Coral);
+        session.ConvertToArtboards("First");
+        var first = session.ActiveArtboard!.Id;
+        session.AddArtboard("Second", SKRectI.Create(-500, -300, 40, 40));
+        var second = session.ActiveArtboard!.Id;
+        long Version(Guid id) => session.ArtboardContentVersion(session.Artboards.Single(board => board.Id == id));
+        var firstVersion = Version(first);
+        var secondVersion = Version(second);
+        var layout = session.ArtboardLayoutRevision;
+        var history = session.History.CurrentId;
+
+        Assert.Equal(first, Assert.Single(session.ArtboardsIn(new(-100, -100, 100, 100))).Id);
+        Assert.True(session.SelectArtboard(first));
+        Assert.Equal(layout, session.ArtboardLayoutRevision);
+        Assert.Equal(history, session.History.CurrentId);
+        Assert.Equal(firstVersion, Version(first));
+        Assert.Equal(secondVersion, Version(second));
+
+        var moved = SKRectI.Create(-700, -300, 80, 48);
+        session.SetArtboard("Relocated", moved);
+        Assert.Equal(firstVersion, Version(first));
+        Assert.Empty(session.ArtboardsIn(new(-100, -100, 100, 100)));
+        Assert.Equal(first, Assert.Single(session.ArtboardsIn(moved)).Id);
+        session.SetArtboard("Relocated", moved, SKColors.Gold);
+        var recolored = Version(first);
+        Assert.NotEqual(firstVersion, recolored);
+        session.Undo();
+        Assert.Equal(firstVersion, Version(first));
+        session.Redo();
+        Assert.Equal(recolored, Version(first));
+        session.Crop(SKRectI.Create(110, 48));
+        Assert.Equal(first, Assert.Single(session.ArtboardsIn(new(-613, -300, -603, -260))).Id);
+        Assert.NotEqual(recolored, Version(first));
+
+        Assert.True(session.SelectArtboard(second));
+        Assert.Equal(secondVersion, Version(second));
+        session.ReleaseClosedResources([]);
+        Assert.Empty(session.ArtboardsIn(moved));
+    }
+
+    [Fact]
     public void Native_project_round_trip_preserves_artboards_and_their_artwork()
     {
         var session = EditorSession.NewCanvas(80, 48, SKColors.Coral);

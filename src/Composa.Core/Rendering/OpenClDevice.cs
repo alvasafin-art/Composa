@@ -14,7 +14,7 @@ internal sealed unsafe partial class OpenClDevice : IDisposable
     private const ulong MaxWorkingBytes = 1024 * 1024 * 1024;
     private readonly object gate = new();
     private readonly nint library;
-    private nint context, queue, program, floatBlur, alphaBlur, strokeRing, paint, brushCoverage, composite;
+    private nint context, queue, program, floatBlur, alphaBlur, strokeRing, paint, brushCoverage, composite, compositeAdjust;
     private readonly ulong maxAllocation, workingBytes;
     private bool disposed;
     internal bool IsDisposed => Volatile.Read(ref disposed);
@@ -25,6 +25,10 @@ internal sealed unsafe partial class OpenClDevice : IDisposable
     internal bool PaintAvailable { get; set; }
     internal bool CoverageAvailable { get; set; }
     internal bool CompositeAvailable { get; set; }
+    internal bool CompositeColorAvailable { get; set; }
+    internal bool CompositeCoverageAvailable { get; set; }
+    internal bool CompositeSampledFloatAvailable { get; set; }
+    internal bool CompositeBlendAvailable { get; set; }
 
     internal OpenClDevice()
     {
@@ -88,6 +92,7 @@ internal sealed unsafe partial class OpenClDevice : IDisposable
             alphaBlur = CreateKernel("alpha_blur\0"u8);
             strokeRing = CreateKernel("stroke_ring_step\0"u8);
             composite = CreateKernel("composite_normal\0"u8);
+            compositeAdjust = CreateKernel("composite_adjust\0"u8);
             if (hasExactPaint)
             {
                 paint = CreateKernel("paint_pixels\0"u8);
@@ -255,6 +260,7 @@ internal sealed unsafe partial class OpenClDevice : IDisposable
             Release("clReleaseKernel", paint);
             Release("clReleaseKernel", brushCoverage);
             Release("clReleaseKernel", composite);
+            Release("clReleaseKernel", compositeAdjust);
             Release("clReleaseKernel", alphaBlur);
             Release("clReleaseKernel", strokeRing);
             Release("clReleaseKernel", floatBlur);

@@ -174,18 +174,14 @@ public static unsafe partial class ImageFilters
                 // colors continued outwards. Spreading it into transparency would leave a see-through frame.
                 var sigma = (float)Math.Max(0.1, settings.Radius);
                 using var filter = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
-                var result = Pixels.NewLike(source);
-                using var canvas = new SKCanvas(result);
-                using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
-                canvas.DrawBitmap(source, 0, 0, paint);
-                return (result, 0, 0);
+                return (DrawGaussian(source, 0, sigma, filter), 0, 0);
             }
             case FilterKind.GaussianBlur:
             {
                 var sigma = (float)Math.Max(0.1, settings.Radius);
                 var pad = (int)Math.Ceiling(sigma * 3);
                 using var filter = SKImageFilter.CreateBlur(sigma, sigma);
-                return (Draw(source, pad, pad, filter), pad, pad);
+                return (DrawGaussian(source, pad, sigma, filter), pad, pad);
             }
             case FilterKind.MotionBlur:
                 return MotionBlur(source, settings.Radius, settings.Angle, settings.ClampEdges && HasOpaqueBorder(source));
@@ -232,7 +228,7 @@ public static unsafe partial class ImageFilters
         }
         var input = new PixelBuffer(source);
         var output = new PixelBuffer(result);
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             for (var x = 0; x < source.Width; x++)
             {
@@ -246,19 +242,58 @@ public static unsafe partial class ImageFilters
         return result;
     }
 
-    private static SKBitmap Draw(SKBitmap source, int padX, int padY, SKImageFilter filter)
+    private static SKBitmap DrawGaussian(SKBitmap source, int pad, float sigma, SKImageFilter filter)
     {
 #if CANVAS_PERFORMANCE
         var allocationStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        var result = Pixels.NewLike(source, source.Width + padX * 2, source.Height + padY * 2);
+        var result = Pixels.NewLike(source, source.Width + pad * 2, source.Height + pad * 2);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Skia filter output allocation", allocationStart);
 #endif
-        using var canvas = new SKCanvas(result);
-        using var paint = new SKPaint { ImageFilter = filter };
-        canvas.DrawBitmap(source, padX, padY, paint);
-        return result;
+        try
+        {
+            // Split only the destination. Every draw sees the complete source, so Skia
+            // obtains its own kernel halo and clamps only at the real image edges.
+            // Keep large radii on a single surface to preserve the downsample grid.
+            int bands = Math.Min(Math.Min(Environment.ProcessorCount, 12), source.Height / 128);
+            if (bands < 2 || sigma > 32 || (long)source.Width * source.Height < 192 * 1024)
+            {
+                using var canvas = new SKCanvas(result);
+                using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
+                canvas.DrawImage(Pixels.ImageOf(source), pad, pad, paint);
+                return result;
+            }
+            var info = result.Info;
+            var sourceInfo = source.Info;
+            var address = result.GetPixels();
+            var input = source.GetPixels();
+            int stride = result.RowBytes, inputStride = source.RowBytes;
+            int halo = (int)Math.Ceiling(3 * sigma) + 4;
+            FilterExecution.For(0, bands, i =>
+            {
+                int start = info.Height * i / bands;
+                int end = info.Height * (i + 1) / bands;
+                using var surface = SKSurface.Create(info.WithSize(info.Width, end - start),
+                    (nint)((byte*)address + (long)start * stride), stride);
+                // Include the full kernel support on both sides of the slice. Align the
+                // input origin so Skia's reduced grids retain their phase at band boundaries.
+                int first = Math.Max(0, (start - pad - halo) & ~31);
+                int last = Math.Min(sourceInfo.Height, (end - pad + halo + 31) & ~31);
+                using var image = SKImage.FromPixels(sourceInfo.WithSize(sourceInfo.Width, last - first),
+                    (nint)((byte*)input + (long)first * inputStride), inputStride);
+                using var paint = new SKPaint { ImageFilter = filter, BlendMode = SKBlendMode.Src };
+                surface.Canvas.DrawImage(image, pad, pad + first - start, paint);
+            });
+            GC.KeepAlive(source);
+            Pixels.Invalidate(result);
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 
     /// <summary>True when every pixel along the four edges is fully opaque.</summary>
@@ -326,7 +361,7 @@ public static unsafe partial class ImageFilters
         var result = Pixels.Clone(source);
         byte* dst = (byte*)result.GetPixels(), soft = (byte*)blurred.GetPixels();
         var s = (float)strength;
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             var blur = soft + (long)y * blurred.RowBytes;
@@ -344,7 +379,7 @@ public static unsafe partial class ImageFilters
         var result = Pixels.Clone(source);
         var dst = (byte*)result.GetPixels();
         var spread = (float)(Math.Clamp(amount, 0, AddNoiseAdjustment.MaxAmount) / 100 * 127.5);
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             for (var x = 0; x < source.Width; x++)
@@ -374,7 +409,7 @@ public static unsafe partial class ImageFilters
         byte* src = (byte*)source.GetPixels(), dst = (byte*)result.GetPixels();
         double cx = w / 2.0, cy = h / 2.0, norm = Math.Sqrt(cx * cx + cy * cy);
         var k = distortion * 0.5;
-        Parallel.For(0, h, y =>
+        FilterExecution.For(0, h, y =>
         {
             for (var x = 0; x < w; x++)
             {
@@ -442,7 +477,7 @@ public static unsafe partial class ImageFilters
         double midpoint = Math.Clamp(settings.VignetteMidpoint, 0, 100), roundness = Math.Clamp(settings.VignetteRoundness, -100, 100);
         double feather = Math.Clamp(settings.VignetteFeather, 0, 100), highlights = Math.Clamp(settings.VignetteHighlights, 0, 100) / 100;
         var dst = (byte*)result.GetPixels();
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             for (var x = 0; x < source.Width; x++)
@@ -498,7 +533,7 @@ public static unsafe partial class ImageFilters
         // The lights alone: each pixel scaled by how far its brightness rises above the knee, so gray areas shed nothing.
         using var lights = Pixels.Clone(source);
         var lit = (byte*)lights.GetPixels();
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = lit + (long)y * lights.RowBytes;
             for (var x = 0; x < source.Width; x++)
@@ -519,7 +554,7 @@ public static unsafe partial class ImageFilters
         using (var canvas = new SKCanvas(result)) canvas.DrawBitmap(source, pad, pad);
         byte* dst = (byte*)result.GetPixels(), soft = (byte*)glow.GetPixels();
         var gain = Math.Max(0, intensity);
-        Parallel.For(0, h, y =>
+        FilterExecution.For(0, h, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             var shed = soft + (long)y * glow.RowBytes;
@@ -555,7 +590,7 @@ public static unsafe partial class ImageFilters
         BlurInPlace(blurred, (float)Math.Max(0.5, settings.TonalRadius));
         var strength = amount / 50;
         byte* dst = (byte*)result.GetPixels(), soft = (byte*)blurred.GetPixels();
-        Parallel.For(0, source.Height, y =>
+        FilterExecution.For(0, source.Height, y =>
         {
             var row = dst + (long)y * result.RowBytes;
             var baseRow = soft + (long)y * blurred.RowBytes;
@@ -617,6 +652,7 @@ public static unsafe partial class ImageFilters
         var bg = (byte*)background.GetPixels();
         foreach (var (x, y) in seeds)
         {
+            FilterExecution.Checkpoint();
             if (bg[(long)y * background.RowBytes + x] != 0) continue;
             using var region = Selections.MagicWand.Select(source, x, y, tol, contiguous: true, smooth: false);
             var r = (byte*)region.GetPixels();
