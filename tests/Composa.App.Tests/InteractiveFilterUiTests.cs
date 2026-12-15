@@ -648,12 +648,17 @@ public sealed class InteractiveFilterUiTests
             SetField(controls, label, initialValue);
             await Await(() => Frame() == initial);
             var previous = initial;
-            var seen = new List<long>();
+            // MouseMove can pump nested headless renders. Under load a single drain may deliver
+            // the entire drag, so polling Latest after the drain loses intermediate presentations.
+            // Timestamp the actual canvas pixels, keeping the original polls as a diagnostic.
+            var presentations = new ConcurrentQueue<(long At, string Hash)>();
+            var polledChanges = 0;
             const int moves = 32;
             double travel = field.TrackBounds.Width * .39;
             Avalonia.Point To(int step) => start + new Avalonia.Vector(step * travel / moves, 0);
             var input = new ConcurrentQueue<int>();
             window.MouseDown(start, MouseButton.Left);
+            probe.Presented = (at, hash) => presentations.Enqueue((at, hash));
             long firstInput = Stopwatch.GetTimestamp();
             // The producer timestamps arrivals independently of frame capture and input processing on the UI thread.
             var producer = Task.Run(async () =>
@@ -671,20 +676,29 @@ public sealed class InteractiveFilterUiTests
             {
                 while (input.TryDequeue(out var step)) window.MouseMove(To(step), RawInputModifiers.LeftMouseButton);
                 var next = Frame();
-                if (next != previous) { previous = next; seen.Add(Volatile.Read(ref probe.LastAt)); }
+                if (next != previous) { previous = next; polledChanges++; }
                 await Task.Delay(4, token);
             }
             await producer;
             var release = Stopwatch.GetTimestamp();
+            probe.Presented = null;
             window.MouseUp(To(moves), MouseButton.Left);
             var finalValue = field.Value;
             Assert.True(finalValue > initialValue);
             Assert.Same(source, session.ActiveLayer.Pixels);
             Assert.Equal(history, session.History.CurrentId);
-            int duringDrag = seen.Count(at => at <= release);
-            Assert.True(duringDrag >= 2, $"Only {duringDrag} changed frames were presented with the pointer held.");
+            // Exclude the original image, repeated pixels and any frames made visible only
+            // because a busy UI delivered mouse-up later than the scheduled end of input.
+            var seen = presentations.Where(p => p.At >= firstInput && p.At <= release &&
+                Stopwatch.GetElapsedTime(firstInput, p.At).TotalMilliseconds <= moves * 16 && p.Hash != initial)
+                .DistinctBy(p => p.Hash).Select(p => p.At).ToArray();
+            int duringDrag = seen.Length;
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                $"Distinct canvas updates in {moves * 16} ms={duringDrag}, changes polled after input drains={polledChanges}, " +
+                $"release={Stopwatch.GetElapsedTime(firstInput, release).TotalMilliseconds:F1} ms");
+            Assert.True(duringDrag >= 2, $"Only {duringDrag} distinct changed frames were presented during the input interval.");
 
-            long lastChange = seen.LastOrDefault(at => at > release);
+            long lastChange = 0;
             for (int i = 0; i < 35; i++)
             {
                 var next = Frame();
