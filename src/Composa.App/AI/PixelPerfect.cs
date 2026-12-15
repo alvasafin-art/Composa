@@ -8,6 +8,9 @@ namespace Composa.App.AI;
 /// <summary>Composa Auto. Work on the unpadded edit, before applying a layer mask.</summary>
 internal static partial class PixelPerfect
 {
+    private const float SeamWidth = 6;
+    private const float ReconstructedSeamWidth = 24;
+
     internal static bool Enabled(AiTaskRequest request) =>
         request.AlignMaskedEdits && request.Task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill;
 
@@ -53,10 +56,16 @@ internal static partial class PixelPerfect
             var offset = BackgroundShift(delta);
             using var distance = ChangeDistance(delta, offset, token);
             if (distance == null) return;
-            using var seam = new Mat();
-            Cv2.Subtract(lab, offset, lab);
-            Cv2.CvtColor(lab, seam, ColorConversionCodes.Lab2RGB);
-            Composite(original, generated, area, distance, seam, token);
+            var reconstructionWidth = Math.Max(SeamWidth, ReconstructedSeamWidth * (float)scale);
+            using var background = BackgroundCorrection(a, b, distance, reconstructionWidth, token);
+            using var corrected = offset == Scalar.All(0) ? null : new Mat();
+            if (corrected != null)
+            {
+                Cv2.Subtract(lab, offset, lab);
+                Cv2.CvtColor(lab, corrected, ColorConversionCodes.Lab2RGB);
+            }
+            Composite(original, generated, area, distance, b, corrected, background,
+                background == null ? SeamWidth : reconstructionWidth, token);
         }
         finally
         {
@@ -155,7 +164,8 @@ internal static partial class PixelPerfect
         }
     }
 
-    private static void Composite(SKBitmap original, SKBitmap generated, SKRectI area, Mat distance, Mat seam, CancellationToken token)
+    private static void Composite(SKBitmap original, SKBitmap generated, SKRectI area, Mat distance,
+        Mat analysisEdit, Mat? corrected, Mat? background, float transitionWidth, CancellationToken token)
     {
         var src = original.GetPixelSpan();
         var dst = generated.GetPixelSpan();
@@ -163,7 +173,9 @@ internal static partial class PixelPerfect
         var width = distance.Width;
         var height = distance.Height;
         var d = distance.AsSpan<float>();
-        var corrected = seam.AsSpan<float>();
+        var analysis = analysisEdit.AsSpan<byte>();
+        ReadOnlySpan<float> correctedRgb = corrected == null ? [] : corrected.AsSpan<float>();
+        ReadOnlySpan<float> restoredRgb = background == null ? [] : background.AsSpan<float>();
         for (var y = 0; y < area.Height; y++)
         {
             token.ThrowIfCancellationRequested();
@@ -171,23 +183,98 @@ internal static partial class PixelPerfect
             for (var x = 0; x < area.Width; x++)
             {
                 var i = row + (int)((long)x * width / area.Width);
-                if (d[i] == 0) continue; // keep the generated core byte for byte
+                var core = d[i] == 0;
+                if (core && restoredRgb.IsEmpty) continue;
                 var a = (y + area.Top) * srcStride + 4 * (x + area.Left);
                 var b = (y + area.Top) * dstStride + 4 * (x + area.Left);
-                if (d[i] >= 6)
+                if (d[i] >= transitionWidth)
                 {
                     src.Slice(a, 4).CopyTo(dst.Slice(b, 4));
                     continue;
                 }
-                var t = 1 - d[i] / 6;
-                var w = t * t * (3 - 2 * t);
-                for (var c = 0; c < 4; c++)
+                var opaque = src[a + 3] == 255 && dst[b + 3] == 255;
+                int red = dst[b] - src[a], green = dst[b + 1] - src[a + 1], blue = dst[b + 2] - src[a + 2];
+                var difference = MaxRgb(red, green, blue);
+                var narrow = 1 - d[i] / SeamWidth;
+                var mix = SmoothWeight(narrow);
+                if (!restoredRgb.IsEmpty)
                 {
-                    var color = c == 3 ? dst[b+c] : Math.Min(dst[b+3], corrected[3*i+c] * 255);
-                    var value = (1-w) * src[a+c] + w * (w * dst[b+c] + (1-w) * color);
-                    dst[b+c] = (byte)Math.Clamp(MathF.Round(value), 0, 255);
+                    mix = ReconstructionWeight(narrow);
+                    if (opaque)
+                    {
+                        // Let matching background tones fade gradually. Strong disagreements
+                        // already have a defined edit edge, which should not spread into the background.
+                        var wider = SmoothWeight((12 - difference) / 6);
+                        mix += (ReconstructionWeight(1 - d[i] / transitionWidth) - mix) * wider;
+                    }
                 }
+                if (mix == 0)
+                {
+                    src.Slice(a, 4).CopyTo(dst.Slice(b, 4));
+                    continue;
+                }
+                var w = mix;
+                if (!core && !correctedRgb.IsEmpty && opaque)
+                {
+                    // Use the analysis image to estimate a correction, then only move along
+                    // the full-resolution color difference toward the source.
+                    var fraction = SourceFraction(red, green, blue, correctedRgb[3 * i] * 255 - analysis[4 * i],
+                        correctedRgb[3 * i + 1] * 255 - analysis[4 * i + 1], correctedRgb[3 * i + 2] * 255 - analysis[4 * i + 2]);
+                    w *= 1 - (1 - w) * fraction;
+                }
+                if (!restoredRgb.IsEmpty && opaque)
+                {
+                    var p = 3 * i;
+                    var strength = SmoothWeight(MaxRgb(restoredRgb[p], restoredRgb[p + 1], restoredRgb[p + 2]) / 2);
+                    var correction = mix * SmoothWeight(difference / 6);
+                    if (strength > 0 && correction > 0)
+                    {
+                        w += (mix - w) * strength;
+                        // Protect nearly matching background from extra darkening. Roll off
+                        // larger lifts gradually so the old silhouette does not gain a new edge.
+                        var agreement = SmoothWeight((16 - difference) / 8);
+                        var correctionLuma = Luma(restoredRgb[p], restoredRgb[p + 1], restoredRgb[p + 2]);
+                        if (agreement > 0 && correctionLuma != 0)
+                        {
+                            var inputDifference = Luma(red, green, blue);
+                            var blended = w * inputDifference;
+                            var tone = correction * correctionLuma;
+                            if (tone < 0)
+                                tone = Math.Max(tone, Math.Min(0, inputDifference) - blended);
+                            else
+                            {
+                                var excess = Math.Max(0, blended + tone - Math.Max(0, inputDifference) - 2);
+                                tone -= excess * excess / (excess + 3);
+                            }
+                            var limit = Math.Clamp(tone / correctionLuma, 0, correction);
+                            correction += agreement * (limit - correction);
+                        }
+                        for (var c = 0; c < 3; c++)
+                        {
+                            var value = src[a + c] + w * (dst[b + c] - src[a + c]) + correction * restoredRgb[p + c];
+                            dst[b + c] = (byte)Math.Clamp(MathF.Round(value), 0, 255);
+                        }
+                        continue;
+                    }
+                }
+                if (core) continue;
+                for (var c = 0; c < 4; c++)
+                    dst[b + c] = (byte)MathF.Round(src[a + c] + w * (dst[b + c] - src[a + c]));
             }
         }
+    }
+
+    private static float SourceFraction(int red, int green, int blue, float correctionR, float correctionG, float correctionB)
+    {
+        var towardSource = -(red * correctionR + green * correctionG + blue * correctionB);
+        return towardSource > 0 ? Math.Min(1, towardSource / (red * red + green * green + blue * blue)) : 0;
+    }
+
+    private static float Luma(float red, float green, float blue) => .2126f * red + .7152f * green + .0722f * blue;
+
+    private static float ReconstructionWeight(float position)
+    {
+        var t = Math.Clamp(position, 0, 1);
+        return t * t * t * (10 + t * (-15 + 6 * t));
     }
 }

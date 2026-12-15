@@ -213,6 +213,96 @@ public class PixelPerfectTests
     }
 
     [Theory]
+    [InlineData(150)]
+    [InlineData(170)]
+    public void Color_correction_leaves_identical_background_beside_the_edit(int distantGray)
+    {
+        using var source = Pixels.NewColor(256, 256);
+        using var generated = Pixels.NewColor(256, 256);
+        var gray = new SKColor(160, 160, 160);
+        var distant = (byte)distantGray;
+        source.Erase(gray);
+        generated.Erase(new SKColor(distant, distant, distant));
+        using (var canvas = new SKCanvas(generated))
+        using (var paint = new SKPaint { Color = gray })
+        {
+            canvas.DrawCircle(128, 128, 52, paint);
+            paint.Color = SKColors.OrangeRed;
+            canvas.DrawCircle(128, 128, 28, paint);
+        }
+
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SKColors.OrangeRed, generated.GetPixel(128, 128));
+        for (var x = 156; x < 180; x++)
+            Assert.Equal(gray, generated.GetPixel(x, 128));
+        Assert.Equal(gray, generated.GetPixel(200, 128));
+    }
+
+    [Theory]
+    [InlineData(150)]
+    [InlineData(170)]
+    public void Moving_an_object_matches_the_reconstructed_background_at_its_old_position(int editedGray)
+    {
+        using var source = Pixels.NewColor(256, 192);
+        using var generated = Pixels.NewColor(256, 192);
+        source.Erase(new SKColor(160, 160, 160));
+        var gray = (byte)editedGray;
+        generated.Erase(new SKColor(gray, gray, gray));
+        using var paint = new SKPaint { Color = SKColors.OrangeRed };
+        using (var canvas = new SKCanvas(source))
+            canvas.DrawCircle(69, 93, 31, paint);
+        using (var canvas = new SKCanvas(generated))
+            canvas.DrawCircle(166, 90, 31, paint);
+        // A sharp stray detail beside the new position should not enter the wider fade.
+        generated.SetPixel(215, 90, SKColors.DarkSlateGray);
+
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SKColors.OrangeRed, generated.GetPixel(166, 90));
+        Assert.Equal(source.GetPixel(18, 93), generated.GetPixel(18, 93));
+        Assert.Equal(source.GetPixel(215, 90), generated.GetPixel(215, 90));
+        for (var x = 25; x < 105; x++)
+        {
+            var color = generated.GetPixel(x, 93);
+            Assert.InRange((int)color.Red, 159, 161);
+            Assert.InRange((int)color.Green, 159, 161);
+            Assert.InRange((int)color.Blue, 159, 161);
+        }
+
+        // The background beside the relocated object should ease from the generated
+        // shade into the reference without overshooting either one.
+        for (var x = 200; x < 232; x++)
+        {
+            int channel = generated.GetPixel(x, 90).Red;
+            Assert.InRange(channel, Math.Min(160, editedGray), Math.Max(160, editedGray));
+            Assert.InRange(Math.Abs(channel - generated.GetPixel(x + 1, 90).Red), 0, 3);
+        }
+    }
+
+    [Fact]
+    public void Reduced_analysis_preserves_full_resolution_texture_at_the_seam()
+    {
+        const int side = 2048;
+        using var source = Pixels.NewColor(side, side);
+        source.Erase(new SKColor(112, 112, 112));
+        using (var canvas = new SKCanvas(source))
+        using (var paint = new SKPaint { Color = new SKColor(208, 208, 208) })
+            for (var x = 1; x < side; x += 2)
+                canvas.DrawRect(x, 0, 1, side, paint);
+        using var generated = Pixels.Clone(source);
+        using (var canvas = new SKCanvas(generated))
+        using (var paint = new SKPaint { Color = SKColors.OrangeRed })
+            canvas.DrawCircle(side / 2, side / 2, 28, paint);
+
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SKColors.OrangeRed, generated.GetPixel(side / 2, side / 2));
+        for (var dx = 28; dx < 52; dx++)
+            Assert.Equal(source.GetPixel(side / 2 + dx, side / 2), generated.GetPixel(side / 2 + dx, side / 2));
+    }
+
+    [Theory]
     [InlineData(1, 1)]
     [InlineData(96, 128)]
     [InlineData(81, 113)]
