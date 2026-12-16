@@ -54,20 +54,20 @@ public class StudioPolishTests
             Assert.Equal(canvas, BoundsIn(window.Canvas, window));
             Assert.Equal(history, poster.History.CurrentId);
 
-            var size = Visible<Button>(window, "ObjectSizeDisclosure");
-            Click(window, size);
-            var x = Visible<NumericUpDown>(window, "TransformX");
-            var y = Visible<NumericUpDown>(window, "TransformY");
-            var w = Visible<NumericUpDown>(window, "TransformW");
-            var h = Visible<NumericUpDown>(window, "TransformH");
-            var link = Visible<ToggleButton>(window, "LinkObjectSize");
+            var geometry = Visible<StackPanel>(window, "InspectorGeometry");
+            var x = Visible<NumericUpDown>(geometry, "TransformX");
+            var y = Visible<NumericUpDown>(geometry, "TransformY");
+            var w = Visible<NumericUpDown>(geometry, "TransformW");
+            var h = Visible<NumericUpDown>(geometry, "TransformH");
+            var link = Visible<ToggleButton>(geometry, "LinkObjectSize");
             h.BringIntoView();
             Capture(window, output, "i03-open-geometry");
             Assert.InRange(Math.Abs(BoundsIn(x, window).Left - BoundsIn(w, window).Left), 0, 1);
             Assert.InRange(Math.Abs(BoundsIn(y, window).Left - BoundsIn(h, window).Left), 0, 1);
             Assert.InRange(Math.Abs(BoundsIn(w, window).Center.Y - BoundsIn(h, window).Center.Y), 0, 1);
-            Assert.True(BoundsIn(link, window).Center.X > BoundsIn(w, window).Center.X);
-            Assert.True(BoundsIn(link, window).Center.X < BoundsIn(h, window).Center.X);
+            Assert.InRange(Math.Abs(BoundsIn(w, window).Center.Y - BoundsIn(link, window).Center.Y), 0, 1);
+            Assert.True(BoundsIn(link, window).Left >= BoundsIn(h, window).Right);
+            Assert.True(BoundsIn(link, window).Right <= BoundsIn(geometry, window).Right + 1);
             Assert.Equal(canvas, BoundsIn(window.Canvas, window));
             Assert.Equal(history, poster.History.CurrentId);
             if (width >= 1280)
@@ -101,6 +101,7 @@ public class StudioPolishTests
             var properties = Dock(window).Section("Properties").Content;
             var center = Assert.Single(properties.GetVisualDescendants().OfType<ToggleButton>(),
                 button => button.IsEffectivelyVisible && button.Classes.Contains("segment") &&
+                    Avalonia.Automation.AutomationProperties.GetName(button) != "Center vertically" &&
                     Equals(ToolTip.GetTip(button), Locale.T("Align center")));
             center.BringIntoView();
             Pump(window);

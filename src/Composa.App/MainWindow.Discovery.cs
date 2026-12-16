@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             yield return Property(name, (session?.Tool == Tool.Move ? "" : "Object") + "Transform" + suffix,
                 () => Available() && session is { IsEditingText: false, ActiveLayer: { Pixels: not null, PlacedGradient: null, IsAdjustment: false } },
                 "Select a layer first.", terms);
-        yield return Property("Corner radius", "CornerTopLeft", () => Available() && session!.ActiveLayer!.Shape?.IsRectangle() == true,
+        yield return Property("Corner radius", "CommonCornerRadius", () => Available() && session!.ActiveLayer!.Shape?.IsRectangle() == true,
             "Select a rectangle first.", "углы скруглить закруглить скругление углов радиус round corners rounding");
         yield return Property("Letter spacing", "InspectorTracking", () => Available() && session!.ActiveLayer!.Text != null,
             "Select a text layer first.", "межбуквенный интервал расстояние между буквами tracking character spacing");
@@ -127,7 +127,7 @@ public sealed partial class MainWindow
         Dispatcher.UIThread.Post(() =>
         {
             if (target != propertiesView.Content || target is not Control root) return;
-            var control = root.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => c.Name == field);
+            var control = inspectorHost.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => c.Name == field);
             if (control == null || !control.IsVisible) return;
             foreach (var ancestor in control.GetVisualAncestors().OfType<StackPanel>())
                 if (!ancestor.IsVisible && ancestor.Tag is Action expand) expand();

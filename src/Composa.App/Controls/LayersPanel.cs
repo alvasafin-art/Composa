@@ -148,7 +148,7 @@ public sealed partial class LayersPanel : UserControl
         };
         opacity.EditEnded += EndOpacityDrag;
 
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 8,
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("1.15*,*"), ColumnSpacing = 6,
             RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"), Margin = new Thickness(14, 3, 10, 8) };
         Grid.SetRow(blend, 1);
         header.Children.Add(blend);
@@ -895,7 +895,7 @@ public sealed partial class LayersPanel : UserControl
 
     private static void SetThumbnailHighlight(Border border, bool highlighted, bool mask = false)
     {
-        border.BorderBrush = !highlighted ? ThumbnailBorder : mask ? Palette.ActiveIndicator : Palette.Weak;
+        border.BorderBrush = mask ? (highlighted ? Palette.ActiveIndicator : ThumbnailBorder) : Brushes.Transparent;
         border.BorderThickness = new Thickness(highlighted && mask ? 2 : 1);
         if (mask && border.Child is Border inner)
         {

@@ -188,6 +188,8 @@ public class PanelTypographyTests
             Assert.Equal(sizeLabel.Foreground, trackLabel.Foreground);
             void Switch(string name)
             {
+                Unit(name).BringIntoView();
+                Dispatcher.UIThread.RunJobs();
                 var point = Center(Unit(name));
                 window.MouseDown(point, MouseButton.Left);
                 window.MouseUp(point, MouseButton.Left);
@@ -211,7 +213,7 @@ public class PanelTypographyTests
     }
 
     [AvaloniaFact]
-    public void Text_properties_remember_sections_and_accept_typed_font_names_and_numbers()
+    public void Text_settings_follow_selection_and_accept_typed_font_names_and_numbers()
     {
         var window = new MainWindow { Width = 1440, Height = 1000 };
         window.Show();
@@ -233,10 +235,16 @@ public class PanelTypographyTests
                 .Single(c => Avalonia.Automation.AutomationProperties.GetName(c) == name);
             Point Center(Control c) => c.TranslatePoint(new Point(c.Bounds.Width / 2, c.Bounds.Height / 2), window)!.Value;
             void Click(Control c) { var p = Center(c); window.MouseDown(p, MouseButton.Left); window.MouseUp(p, MouseButton.Left); Dispatcher.UIThread.RunJobs(); }
-            Click(Find<Button>("Paragraph")); Click(Find<Button>("Type details"));
-            session.SelectLayer(session.Document.Layers[0].Id); session.SelectLayer(layer.Id); Dispatcher.UIThread.RunJobs();
-            var gap = Find<NumericUpDown>("Paragraph gap"); Assert.True(gap.IsEffectivelyVisible);
+            void OpenSettings() => Click(window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "TextSettings"));
+            OpenSettings();
             Assert.True(Find<CheckBox>("Capital spacing").IsEffectivelyVisible);
+            Click(Find<Button>("Paragraph"));
+            session.SelectLayer(session.Document.Layers[0].Id); session.SelectLayer(layer.Id); Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Control>(), c => c.Name == "TextAdvancedGroup");
+            OpenSettings();
+            Click(Find<Button>("Paragraph"));
+            var gap = Find<NumericUpDown>("Paragraph gap"); Assert.True(gap.IsEffectivelyVisible);
+            Assert.False(Find<CheckBox>("Capital spacing").IsEffectivelyVisible);
             Assert.Equal(Avalonia.Layout.VerticalAlignment.Center, gap.VerticalContentAlignment);
             var start = Center(gap);
             window.MouseDown(start, MouseButton.Left);
@@ -266,7 +274,7 @@ public class PanelTypographyTests
             var wrap = Find<Avalonia.Controls.Primitives.ToggleButton>("Wrap characters");
             var caption = wrap.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Characters");
             Assert.True(wrap.Bounds.Width >= caption.DesiredSize.Width + 12);
-            Assert.True(Center(Find<Button>("Type details")).Y < Center(Find<Button>("Paragraph")).Y);
+            Assert.True(Center(Find<Button>("Type details")).X < Center(Find<Button>("Paragraph")).X);
             Assert.True(Screenshots.Save(window, "refined-type-properties"));
         }
         finally { session.MarkSaved("layout.cmps", session.History.CurrentId); window.Close(); }

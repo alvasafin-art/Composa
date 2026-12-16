@@ -453,9 +453,8 @@ public class StudioAcceptanceWorkflowTests
         poster.SelectLayer(shape.Id);
         window.SelectTool(Tool.Move);
         Pump(window);
-        var size = properties.GetVisualDescendants().OfType<Button>()
-            .Single(button => AutomationProperties.GetName(button) == "Size");
-        size.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Contains(properties.GetVisualDescendants().OfType<NumericUpDown>(),
+            field => field.Name == "TransformW" && field.IsEffectivelyVisible);
         Capture(window, output, "tool-geometry");
         window.SelectTool(Tool.Shape);
         Pump(window);

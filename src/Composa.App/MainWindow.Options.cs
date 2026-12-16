@@ -121,19 +121,30 @@ public sealed partial class MainWindow
         var retargetArtboard = editor.IsChangingArtboardFocus && presentation.Tool == Tool.Move && CanRetargetProperties(presentation) &&
             presentation with { Board = optionsPresentation.Board } == optionsPresentation;
         var presentationChanged = !retargetArtboard && presentation != optionsPresentation;
+        // A local effect card can close on pointer-down over another inspector
+        // control. Keep that control attached until its click has been delivered.
+        if (!layerChanged && optionsPresentation.Effect != null && presentation.Effect == null &&
+            optionsPresentation.DetailLayer == editor.ActiveLayer &&
+            optionsPresentation with { Effect = null, DetailLayer = null, EffectIndex = presentation.EffectIndex } == presentation)
+        {
+            optionsPresentation = presentation;
+            CloseInspectorPopup();
+            refreshOptions?.Invoke();
+            return false;
+        }
         if ((presentationChanged || layerChanged) && !CanKeepToolOptions(optionsPresentation, presentation, layerChanged))
         {
             RebuildOptions(updateLayout: false);
             return true;
         }
-        if (layerChanged || presentation.Effect != optionsPresentation.Effect || presentation.Blending != optionsPresentation.Blending)
+        if (layerChanged || presentation.Blending != optionsPresentation.Blending)
             propertiesView.Offset = default;
         if (layerChanged)
         {
             // A partially typed coordinate belongs to the old layer. End the edit before rebinding.
             if (FocusManager?.GetFocusedElement() is Control focused &&
                 focused.FindAncestorOfType<NumericUpDown>(includeSelf: true) is { } field &&
-                (toolOptionsHost.IsVisualAncestorOf(field) || propertiesView.IsVisualAncestorOf(field))) canvas.Focus();
+                (toolOptionsHost.IsVisualAncestorOf(field) || inspectorHost.IsVisualAncestorOf(field))) canvas.Focus();
             transformTarget.LayerId = id;
         }
         optionsPresentation = presentation;
@@ -376,7 +387,7 @@ public sealed partial class MainWindow
                 foreach (var toggle in geometry.Children.OfType<CheckBox>().ToArray())
                 { geometry.Children.Remove(toggle); row.Children.Add(toggle); }
                 if (geometry.Children.Count == 5 && s.IndependentMaskTarget == null && s.ActiveLayer?.PlacedGradient == null &&
-                    s.ActiveLayer?.IsAdjustment != true && s.Document.SelectedLayerIds.Count == 1)
+                    s.ActiveLayer?.IsAdjustment != true && (s.Document.SelectedLayerIds.Count == 1 || SupportsMixedGeometry(s)))
                     moveCoordinates = CoordinateGrid(geometry);
                 else if (geometry.Children.Count > 0) inspector = geometry;
                 if (!s.IsEditingMask && s.ActiveLayer?.Shape != null)
@@ -796,13 +807,17 @@ public sealed partial class MainWindow
             eye.Name=prefixName+label+"Visibility"; eye.Width=24; eye.Padding=new Thickness(2);
             var prefix = Controls.PaintLayout.Caption("#");
             prefix.Margin = new Thickness(4, 0, 0, 0);
-            var paint = Ui.Row(1, swatch, prefix, hex, opacity, Ui.Label("%", Palette.Weak, 12));
+            opacity.TextAlignment = Avalonia.Media.TextAlignment.Right;
+            opacity.Padding = new Thickness(1, 0);
+            var paint = Ui.Row(1, swatch, prefix, hex, opacity, Controls.PaintLayout.Caption("%"));
             var field = new Border { Background = inProperties ? Brushes.Transparent : Palette.PanelRaised,
                 CornerRadius = Palette.FieldRadius, Padding = Palette.CompactCapsulePadding, Child = paint };
             bool? shown=null;
             if (inProperties)
             {
-                hex.BorderThickness = opacity.BorderThickness = new Thickness(0, 0, 0, 1);
+                field.Background = Palette.Field;
+                field.Padding = new Thickness(6, 3);
+                paint.Children.Insert(3, new Border { Width = 1, Height = 14, Background = Palette.Rule });
             }
             else paint.Children.Insert(3, new Border { Width = 1, Height = 14, Background = Palette.Edge });
             refresh+=()=>
@@ -817,6 +832,16 @@ public sealed partial class MainWindow
             };
             var caption = Ui.Label(Locale.T(label), inProperties ? Palette.Subheading : Palette.Secondary);
             if (row.Orientation == Orientation.Horizontal) return Ui.Row(4, caption, field, eye);
+            if (inProperties && initial == null)
+            {
+                var palette = DocumentColors(s, rgb =>
+                {
+                    hex.Text = $"{rgb & 0xffffff:X6}";
+                    hex.CommitValue();
+                });
+                var area = Ui.Column(6, InspectorHeading(label, palette), InspectorRail(field, eye));
+                return Ui.Column(6, InspectorRule(), area);
+            }
             var paintRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,26"), ColumnSpacing = 6 };
             caption.VerticalAlignment = VerticalAlignment.Center;
             paintRow.Children.Add(caption); AddAt(paintRow, field, 1); AddAt(paintRow, eye, 2);
@@ -824,12 +849,10 @@ public sealed partial class MainWindow
         }
         Control RectangleCorners()
         {
-            var title = Ui.Label(Locale.T("Corner radii"), Palette.Subheading, 13);
-            title.VerticalAlignment = VerticalAlignment.Center;
             var link = new ToggleButton
             {
                 Name = "LinkRectangleCorners", Classes = { "layout-toggle" },
-                Width = 30, Height = 28, MinWidth = 0, MinHeight = 0, Padding = default,
+                Width = 28, Height = 28, MinWidth = 0, MinHeight = 0, Padding = default,
                 CornerRadius = Palette.FieldRadius, HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center
             };
@@ -839,9 +862,16 @@ public sealed partial class MainWindow
                 Change(st => st with { LinkCorners = link.IsChecked == true }, merge: false);
                 Sync();
             };
-            var common = new Border { Width = 72 };
-            var header = Controls.PaintLayout.Columns("*,Auto,Auto", 6, title, link, common);
-
+            var common = Ui.Number(style.RadiusAt(0), 0, DocumentLimits.MaxSide,
+                v => Change(st => st.WithRadius(v)), width: double.NaN, format: "0.##");
+            common.Name = "CommonCornerRadius";
+            common.PlaceholderText = Locale.T("Mixed");
+            var radiusIcon = new Icons.Icon("M4 20v-7a9 9 0 0 1 9-9h7");
+            var radius = Ui.Column(4, Controls.PaintLayout.Caption(Locale.T("Corner radius")),
+                PropertyNumber(common, radiusIcon, "Corner radius", new Border { IsVisible = false }));
+            var withOpacity = inProperties && initial == null;
+            link.VerticalAlignment = VerticalAlignment.Bottom;
+            var header = InspectorRail(withOpacity ? PropertyPair(OpacityField(s), radius, 190) : radius, link);
             var fields = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto"),
@@ -863,48 +893,43 @@ public sealed partial class MainWindow
                 number.Padding = Palette.CompactCapsulePadding;
                 number.VerticalContentAlignment = VerticalAlignment.Center;
                 AutomationProperties.SetName(number, caption);
-                var cell = Ui.Column(4, Ui.Label(caption, Palette.Secondary, 12), number);
+                var icon = new Icons.Icon(i switch
+                {
+                    0 => "M4 20v-7a9 9 0 0 1 9-9h7",
+                    1 => "M4 4h7a9 9 0 0 1 9 9v7",
+                    2 => "M4 4v7a9 9 0 0 0 9 9h7",
+                    _ => "M20 4v7a9 9 0 0 1-9 9H4"
+                });
+                var cell = PropertyNumber(number, icon, caption, new Border { IsVisible = false });
+                Locale.Tip(cell, label);
                 Grid.SetRow(cell, i / 2);
                 AddAt(fields, cell, i % 2);
                 refresh += () => { if (ReadStyle() is { } live) number.Value = (decimal)live.RadiusAt(index); };
             }
             bool? shownLinked = null;
-            bool? shownCommon = null;
-            var firstCell = (StackPanel)fields.Children[0];
-            var firstNumber = (NumericUpDown)firstCell.Children[1];
             refresh += () =>
             {
                 if (ReadStyle() is not { } live) return;
                 bool linked = live.AreCornersLinked();
                 link.IsChecked = linked;
-                // Linking unequal corners preserves their radii until the next edit.
-                bool uniform = linked && Enumerable.Range(1, 3).All(i => live.RadiusAt(i) == live.RadiusAt(0));
-                if (uniform != shownCommon)
-                {
-                    shownCommon = uniform;
-                    common.IsVisible = uniform;
-                    fields.IsVisible = !uniform;
-                    if (uniform)
-                    {
-                        firstCell.Children.Remove(firstNumber);
-                        common.Child = firstNumber;
-                    }
-                    else if (common.Child != null)
-                    {
-                        common.Child = null;
-                        firstCell.Children.Add(firstNumber);
-                    }
-                    AutomationProperties.SetName(firstNumber, Locale.T(uniform ? "Corner radius" : "Top left"));
-                }
+                // Keep distinct corner values until an explicit common edit.
+                common.Value = Enumerable.Range(1, 3).All(i => live.RadiusAt(i) == live.RadiusAt(0))
+                    ? (decimal)live.RadiusAt(0) : null;
+                fields.IsVisible = !linked;
                 if (shownLinked == linked) return;
-                link.Content = Icons.Create(linked ? Icons.Link : Icons.Unlink, 15);
+                link.Content = Icons.Create(linked ? Icons.Link : new Icons.Icon("M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"), 15);
                 Locale.Tip(link, linked ? "Unlink corner radii" : "Link corner radii");
                 shownLinked = linked;
             };
-            var section = Ui.Column(7, header, fields);
+            var section = Ui.Column(8, header, InspectorRail(fields));
             if (inProperties) section.Margin = new Thickness(0, 5, 0, 0);
             section.Name = "RectangleCornerRadii";
             return section;
+        }
+        bool showCornersFirst = inProperties && initial == null && !paintOnly && style.IsRectangle();
+        if (showCornersFirst)
+        {
+            row.Children.Add(RectangleCorners());
         }
         var paints=quick ?? row;
         if (!hasLine && style.Kind!=ShapeKind.Line) paints.Children.Add(PaintRow("Fill",false));
@@ -940,7 +965,7 @@ public sealed partial class MainWindow
                 row.Children.Add(radius);
                 refresh += () => { if (ReadStyle() is { } live) radius.Value = live.RadiusAt(0); };
             }
-            else if (!paintOnly && style.IsRectangle())
+            else if (!showCornersFirst && !paintOnly && style.IsRectangle())
             {
                 var corners = RectangleCorners();
                 if (row.Orientation == Orientation.Vertical)
@@ -1043,6 +1068,7 @@ public sealed partial class MainWindow
             picker.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((name, _) =>
                 new TextBlock
                 {
+                    Margin = new Thickness(0, 0, -6, 0),
                     Text = choices.FirstOrDefault(c => c.Name == name) is { } face ? FaceLabel(face) : name,
                     TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
                 });
@@ -1154,9 +1180,9 @@ public sealed partial class MainWindow
             font.Height = faceMenu.Height = 30;
             font.VerticalContentAlignment = faceMenu.VerticalContentAlignment = VerticalAlignment.Center;
             font.Padding = new Thickness(12, 0, 30, 0);
-            faceMenu.Padding = new Thickness(8, 0, 6, 0);
+            faceMenu.Padding = new Thickness(7, 0, 0, 0);
             font.FontSize = 14;
-            faceMenu.FontSize = 13;
+            faceMenu.FontSize = 12.5;
             faceMenu.FontWeight = FontWeight.Normal;
             font.TemplateApplied += (_, e) =>
             {
@@ -1168,12 +1194,15 @@ public sealed partial class MainWindow
             };
             var sizeUnit = PropertyUnit("Font size", out _);
             sizeUnit.Background = Brushes.Transparent;
-            const double compactWidth = 242;
+            const double compactWidth = 193;
+            var active = s.ActiveLayer;
+            var styles = active != null && s.Document.SelectedLayerIds.Count == 1 && EditorSession.SupportsStyle(active, LayerStyleKind.Text)
+                ? StylePicker(s, InspectorLayerTarget(s, active.Id, optionsTarget), LayerStyleKind.Text) : null;
+            row.Children.Add(InspectorHeading("Typography", styles));
             var faceAndSize = PropertyPair(faceMenu, PropertyNumber(size, Icons.FontSize, "Font size", sizeUnit), minPairedWidth: compactWidth);
-            faceAndSize.ColumnDefinitions[0].MinWidth = 128;
             var typeface = Ui.Column(6, font, faceAndSize);
             typeface.Name = "TextTypefaceGroup";
-            row.Children.Add(typeface);
+            row.Children.Add(InspectorRail(typeface));
             var lineUnit = PropertyUnit("Line height", out leadingUnit, () => Change(st =>
             {
                 bool percent = !st.Type.PercentLeading;
@@ -1213,33 +1242,46 @@ public sealed partial class MainWindow
             swatch.VerticalAlignment = VerticalAlignment.Center;
             var prefix = Controls.PaintLayout.Caption("#");
             prefix.Margin = new Thickness(4, 0, 0, 0);
-            var color = Ui.Row(0, swatch, prefix, colorHex);
-            var decoration = Ui.Row(9, Ui.Row(1, underline, strike), color);
-            decoration.HorizontalAlignment = HorizontalAlignment.Right;
+            // Text runs store opaque RGB. Keep fill strength on the layer so changing it
+            // cannot flatten a selection of differently coloured letters or fade its effects.
+            var alpha = new Controls.PaintValueField("TextFillOpacity", 33, value =>
+            {
+                if (session != s || s.ActiveLayer is not { } layer || layer.Id != layerId || s.IsInteracting ||
+                    s.IsEditingText || s.Document.SelectedLayerIds.Count != 1 || !Controls.PaintValueField.TryNumber(value, 100, out var n)) return;
+                if (Math.Abs(layer.FillOpacity - n / 100) > .00001) s.SetBlending(layer, n / 100, layer.BlendIf);
+            }) { TextAlignment = Avalonia.Media.TextAlignment.Right, Padding = new Thickness(1, 0) };
+            var marker = Controls.PaintLayout.Caption("%");
+            var divider = new Border { Height = 15, Background = Palette.Rule };
+            refreshOptions += () =>
+            {
+                alpha.IsVisible = marker.IsVisible = divider.IsVisible = s.Document.SelectedLayerIds.Count == 1 && !s.IsEditingText;
+                alpha.Show(Math.Round((s.ActiveLayer?.FillOpacity ?? 1) * 100).ToString("0"));
+            };
+            var color = Controls.PaintLayout.Columns("Auto,Auto,*,1,Auto,Auto", 2, swatch, prefix, colorHex,
+                divider, alpha, marker);
+            colorHex.HorizontalAlignment = HorizontalAlignment.Left;
+            var decoration = Ui.Segments(underline, strike);
+            underline.Width = strike.Width = double.NaN;
+            underline.HorizontalAlignment = strike.HorizontalAlignment = HorizontalAlignment.Stretch;
             var lineHeight = Ui.Column(4, Controls.PaintLayout.Caption(Locale.T("Line height")),
                 PropertyNumber(leading, Icons.LineHeight, "Line height", lineUnit));
             var letterSpacing = Ui.Column(4, Controls.PaintLayout.Caption(Locale.T("Letter spacing")),
                 PropertyNumber(tracking, Icons.LetterSpacing, "Letter spacing", letterUnit));
-            var spacing = PropertyPair(lineHeight, letterSpacing);
+            var spacing = PropertyPair(lineHeight, letterSpacing, compactWidth);
             spacing.Name = "TextSpacingGroup";
             spacing.Margin = new Thickness(0, 5, 0, 0);
             alignmentGroup.ColumnSpacing = 1;
             foreach (var alignment in alignments.Values) alignment.Padding = default;
-            var formatting = PropertyPair(alignmentGroup, decoration, minPairedWidth: compactWidth);
-            formatting.ColumnDefinitions = new ColumnDefinitions("*,Auto");
-            formatting.ColumnSpacing = 9;
-            formatting.SizeChanged += (_, e) =>
-            {
-                // Keep all six buttons at least 24 DIP wide before wrapping the row.
-                var compact = e.NewSize.Width is >= compactWidth and < 258;
-                formatting.ColumnSpacing = decoration.Spacing = compact ? 6 : 9;
-                prefix.Margin = new Thickness(compact ? 2 : 4, 0, 0, 0);
-                colorHex.Width = compact ? 47 : 49;
-            };
-            formatting.Margin = new Thickness(0, 3, 0, 0);
-            formatting.Name = "TextFormattingGroup";
-            row.Children.AddRange([spacing, formatting]);
+            row.Children.Add(InspectorRail(spacing));
+            BuildTypography(row, s, alignmentGroup, decoration);
             row.Children.Add(pathControls);
+            row.Children.Add(InspectorRule());
+            row.Children.Add(InspectorHeading("Fill", DocumentColors(s, rgb => ApplyTextColor(new SKColor(rgb)))));
+            row.Children.Add(InspectorRail(new Border
+            {
+                Background = Palette.Field, CornerRadius = Palette.FieldRadius,
+                Padding = new Thickness(5, 3), Child = color
+            }));
         }
         else
         {
@@ -1278,7 +1320,7 @@ public sealed partial class MainWindow
             updating = true;
             pathControls.IsVisible = current.Path != null;
             foreach (var (mode, button) in pathAlignments) button.IsChecked = current.Path?.Alignment == mode;
-            if (leadingUnit != null) leadingUnit.Text = current.Type.PercentLeading ? "%" : Locale.T("px");
+            if (leadingUnit != null) leadingUnit.Text = current.Type.PercentLeading ? "%" : current.Leading == 0 ? "" : Locale.T("px");
             if (trackingUnit != null) trackingUnit.Text = current.Type.PercentTracking ? "%" : Locale.T("px");
             if (underline != null) underline.IsChecked = current.Type.Underline;
             if (strike != null) strike.IsChecked = current.Type.Strike;
@@ -1391,6 +1433,11 @@ public sealed partial class MainWindow
             {
                 var live = CurrentLayer();
                 if (updating || live == null || session is not { } editor) return;
+                if (!independent && SupportsMixedGeometry(editor))
+                {
+                    editor.SetSelectedControlFrames(frame => set(frame, v));
+                    return;
+                }
                 var transform = set(editor.EditingControlTransform(live), v);
                 if (editor.IsEditingChannel) { editor.PreviewChannelControlTransform(transform); inspectorTransform = editor.Transform; }
                 else editor.SetControlTransform(live, transform);
@@ -1478,6 +1525,18 @@ public sealed partial class MainWindow
             var live = CurrentLayer();
             if (live == null) return;
             updating = true;
+            if (session != null && SupportsMixedGeometry(session))
+            {
+                var frames = session.SelectedRoots().Select(l => l.ControlTransform).ToArray();
+                decimal? Common(Func<LayerTransform, double> get) =>
+                    frames.All(t => Math.Abs(get(t) - get(frames[0])) < .0001) ? (decimal)get(frames[0]) : null;
+                foreach (var field in transformFields) field.PlaceholderText = Locale.T("Mixed");
+                x.Value = Common(t => t.X); y.Value = Common(t => t.Y);
+                w.Value = Common(t => t.Width); h.Value = Common(t => t.Height);
+                angle.Value = Common(t => t.Rotation);
+                updating = false;
+                return;
+            }
             var control = session!.EditingControlTransform(live);
             x.Value = (decimal)control.X; y.Value = (decimal)control.Y;
             w.Value = (decimal)control.Width; h.Value = (decimal)control.Height;

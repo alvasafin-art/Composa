@@ -117,9 +117,9 @@ public class MoveSelectionLayoutTests
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<NumericUpDown>(),n=>n.Name=="TransformRotation");
             s.SelectLayer(child);Pump();
             var x=X(window);Assert.Equal((decimal)s.EditingControlTransform(s.Document.Find(child)!).X,x.Value);
-            var disclosure = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ObjectSizeDisclosure");
-            disclosure.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            Pump(); x.Focus();Pump();Assert.True(x.IsKeyboardFocusWithin);
+            Assert.True(x.IsEffectivelyVisible);
+            Assert.Contains(x.GetVisualAncestors().OfType<StackPanel>(), panel => panel.Name == "InspectorGeometry");
+            x.Focus();Pump();Assert.True(x.IsKeyboardFocusWithin);
             x.Value+=11;Pump();Assert.Equal(211,s.Document.Find(child)!.Transform.X);
             s.NotifyLayersChanged();Pump();Assert.True(x.IsKeyboardFocusWithin);Assert.Equal(211,x.Value);
             s.Undo();Pump();Assert.Equal(200,X(window).Value);

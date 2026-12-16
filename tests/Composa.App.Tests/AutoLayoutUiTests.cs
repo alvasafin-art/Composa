@@ -48,12 +48,14 @@ public sealed class AutoLayoutUiTests
             Assert.DoesNotContain(properties.GetVisualDescendants().OfType<TextBlock>(), item => item.Text == photo.Name);
             Assert.DoesNotContain(properties.GetVisualDescendants().OfType<Button>(), item => item.Name == "CreateAutoLayout");
             Assert.True(Screenshots.Save(window, "pr92-single-layer-properties"));
-            Assert.Equal($"260 × 174{Locale.Unit(" px")}", Find<TextBlock>("MoveLayerSize").Text);
+            Assert.Equal(260m, Find<NumericUpDown>("TransformW").Value);
+            Assert.Equal(174m, Find<NumericUpDown>("TransformH").Value);
             Assert.Equal("100%", Find<TextBlock>("MoveLayerScale").Text);
             var original = photo.Transform;
             s.SetTransform(photo, original with { Width = 130, Height = 261, Rotation = 90 });
             Pump();
-            Assert.Equal($"130 × 261{Locale.Unit(" px")}", Find<TextBlock>("MoveLayerSize").Text);
+            Assert.Equal(130m, Find<NumericUpDown>("TransformW").Value);
+            Assert.Equal(261m, Find<NumericUpDown>("TransformH").Value);
             Assert.Equal("50% × 150%", Find<TextBlock>("MoveLayerScale").Text);
             s.SetTransform(photo, original);
             s.SelectLayer(title.Id, extend: true);

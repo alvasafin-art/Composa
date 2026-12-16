@@ -30,9 +30,11 @@ public sealed class EditorWelcomeTests
             var dialog = Assert.Single(window.OwnedWindows.OfType<EditorWelcomeWindow>());
             var preview = dialog.GetVisualDescendants().OfType<Image>().Single(image => image.Name == "WelcomePreview");
             var originalPreview = preview.Source;
-            Choose(dialog, EditorLayoutPreset.Modern);
+            Assert.Equal(2, Options(dialog).Length);
+            Assert.Contains(Options(dialog), option => Equals(option.Tag, EditorWelcomeWindow.ToolPlacement.Bottom) && option.IsChecked == true);
+            Assert.True(Screenshots.Save(dialog, "studio-settings-welcome-bottom-ru"));
+            Choose(dialog, EditorWelcomeWindow.ToolPlacement.Side);
             Assert.NotSame(originalPreview, preview.Source);
-            Choose(dialog, AiPanelPlacement.UnderSelection);
             var theme = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "WelcomeTheme");
             theme.SelectedIndex = (int)EditorTheme.LightNeutral;
             Assert.True(Screenshots.Save(dialog, "studio-settings-02-welcome-ru"));
@@ -52,25 +54,25 @@ public sealed class EditorWelcomeTests
             Press(connections, "Back");
             Press(connections, "Back");
             dialog = Assert.Single(window.OwnedWindows.OfType<EditorWelcomeWindow>());
-            Assert.Contains(Options(dialog), option => Equals(option.Tag, EditorLayoutPreset.Modern) && option.IsChecked == true);
-            Assert.Contains(Options(dialog), option => Equals(option.Tag, AiPanelPlacement.UnderSelection) && option.IsChecked == true);
+            Assert.Contains(Options(dialog), option => Equals(option.Tag, EditorWelcomeWindow.ToolPlacement.Side) && option.IsChecked == true);
             Press(dialog, "WelcomeNext");
             Assert.Single(window.OwnedWindows.OfType<StudioSettingsWindow>()).Close(false);
             await show.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.Equal(new EditorSetup(EditorTheme.LightNeutral, EditorLayoutPreset.Modern, AiPanelPlacement.UnderSelection), window.ReadEditorSetup());
+            Assert.Equal(new EditorSetup(EditorTheme.LightNeutral, EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar), window.ReadEditorSetup());
             var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
             var layers = dock.Section("Layers").State;
             Assert.True(layers.Left);
             Assert.NotNull(layers.TabGroup);
             Assert.Equal(layers.TabGroup, dock.Section("Resources").State.TabGroup);
             Assert.False(dock.Section("Properties").State.Left);
-            Assert.False(dock.Section("AI Generation").State.Visible);
-            Assert.Equal("Bottom", window.Settings.ToolsPosition);
+            Assert.True(dock.Section("AI Generation").State.Visible);
+            Assert.True(dock.Section("AI Generation").State.IconOnly);
+            Assert.Equal("Left", window.Settings.ToolsPosition);
             var saved = Settings.FromJson(JsonSerializer.Serialize(window.Settings));
             Assert.True(saved.EditorWelcomeSeen);
             Assert.Equal(EditorTheme.LightNeutral, saved.Theme);
-            Assert.Equal("Bottom", saved.ToolsPosition);
+            Assert.Equal("Left", saved.ToolsPosition);
             Assert.Equal(layers, saved.Dock["Layers"]);
 
             await window.ShowEditorWelcome().WaitAsync(TimeSpan.FromSeconds(5));

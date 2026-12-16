@@ -18,7 +18,7 @@ namespace Composa.App.Tests;
 public class ObjectPropertiesUiTests
 {
     [AvaloniaFact]
-    public void Layer_opacity_is_available_in_layers_and_absent_from_properties()
+    public void Layer_opacity_stays_in_sync_between_layers_and_appearance()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
@@ -33,8 +33,20 @@ public class ObjectPropertiesUiTests
             {
                 Dispatcher.UIThread.RunJobs();
                 var controls = window.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
-                Assert.DoesNotContain(controls, field => field.Name == "LayerPropertyOpacity");
-                Assert.Single(controls, field => field.Name == "LayerOpacity");
+                var inspector = Assert.Single(controls, field => field.Name == "InspectorLayerOpacity");
+                var layers = Assert.Single(controls, field => field.Name == "LayerOpacity");
+                Assert.Equal(layers.Value, inspector.Value);
+                inspector.Value = 65;
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(.65, session.ActiveLayer!.Opacity, 4);
+                Assert.Equal(65m, layers.Value);
+                layers.Value = 48;
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(.48, session.ActiveLayer!.Opacity, 4);
+                Assert.Equal(48m, inspector.Value);
+                session.Undo();
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(65m, inspector.Value);
             }
         }
         finally { window.Close(); }
@@ -42,6 +54,8 @@ public class ObjectPropertiesUiTests
 
     private static void Click(Window window, Control control)
     {
+        control.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
         var at = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
         window.MouseDown(at, MouseButton.Left); window.MouseUp(at, MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
@@ -54,7 +68,7 @@ public class ObjectPropertiesUiTests
         var session = EditorSession.NewCanvas(600, 400, SKColors.White); window.AddSession(session);
         var layer = session.AddShape(new ShapeStyle(ShapeKind.RoundedRectangle, (uint)new SKColor(0xFF, 0x8A, 0x3D), 20), new SKRect(150, 100, 450, 300))!;
         window.SelectTool(Tool.Move); Dispatcher.UIThread.RunJobs();
-        NumericUpDown Corner() => window.GetVisualDescendants().OfType<NumericUpDown>().Single(f => f.Name == "CornerTopLeft");
+        NumericUpDown Corner() => window.GetVisualDescendants().OfType<NumericUpDown>().Single(f => f.Name == "CommonCornerRadius");
         Button Eye(string label) => window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == label+"Visibility");
         Assert.Empty(window.OwnedWindows);
         Dispatcher.UIThread.RunJobs();
@@ -99,24 +113,27 @@ public class ObjectPropertiesUiTests
             Dispatcher.UIThread.RunJobs();
 
             ToggleButton Link() => window.GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Name == "LinkRectangleCorners");
+            NumericUpDown Common() => window.GetVisualDescendants().OfType<NumericUpDown>().Single(f => f.Name == "CommonCornerRadius");
             NumericUpDown Corner(string name) => window.GetVisualDescendants().OfType<NumericUpDown>().Single(f => f.Name == "Corner" + name);
             double[] Radii() => Enumerable.Range(0, 4).Select(session.ActiveLayer!.Shape!.RadiusAt).ToArray();
-            void ToggleLink()
-            {
-                var section = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "RectangleCornerRadii");
-                section.BringIntoView();
-                Dispatcher.UIThread.RunJobs();
-                Click(window, Link());
-            }
+            void ToggleLink() => Click(window, Link());
             Assert.True(Link().IsChecked);
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<SliderField>(), f => f.Label == "Corner radius");
-            Corner("TopRight").Value = 24;
+            Assert.True(Common().IsEffectivelyVisible);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<NumericUpDown>(),
+                field => field.Name == "CornerTopRight" && field.IsEffectivelyVisible);
+            Common().Value = 24;
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(new double[] { 24, 24, 24, 24 }, Radii());
-            Assert.Equal(24, Corner("BottomLeft").Value);
+            Assert.Equal(24, Common().Value);
 
             ToggleLink();
             Assert.False(Link().IsChecked);
+            foreach (var name in new[] { "TopLeft", "TopRight", "BottomLeft", "BottomRight" })
+            {
+                Assert.True(Corner(name).IsEffectivelyVisible);
+                Assert.Equal(24, Corner(name).Value);
+            }
             Corner("BottomLeft").Value = 12;
             Assert.Equal(new double[] { 24, 24, 24, 12 }, Radii());
             session.SelectLayer(second.Id);
@@ -136,7 +153,9 @@ public class ObjectPropertiesUiTests
             ToggleLink();
             Assert.True(Link().IsChecked);
             Assert.Equal(new double[] { 24, 24, 24, 12 }, Radii());
-            Corner("BottomRight").Value = 18;
+            Assert.True(Common().IsEffectivelyVisible);
+            Assert.False(Corner("BottomRight").IsEffectivelyVisible);
+            Common().Value = 18;
             Assert.Equal(new double[] { 18, 18, 18, 18 }, Radii());
             session.Undo();
             Assert.True(Link().IsChecked);

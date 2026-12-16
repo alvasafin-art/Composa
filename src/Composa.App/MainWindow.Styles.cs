@@ -20,7 +20,6 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private sealed record StyleChoice(Guid? Id, string Name, LayerStyleDefinition? Definition);
     private static readonly (StyleFields Field, string Caption)[] RevertibleStyleFields =
     [
         (StyleFields.Typeface, "Typeface"), (StyleFields.Size, "Font size"), (StyleFields.Color, "Text Color"),
@@ -30,26 +29,159 @@ public sealed partial class MainWindow
         .. Enum.GetValues<LayerEffectKind>().Select(kind => (AppearanceStyleDefinition.EffectField(kind), LayerEffects.DisplayName(kind)))
     ];
 
-    // The compositor can keep a detached template after closing its document.
-    // Isolate it from the editor callbacks and their visual tree.
-    private FuncDataTemplate<StyleChoice> StyleTemplate(WeakReference<EditorSession> owner) =>
-        new((item, _) => owner.TryGetTarget(out var target) ? BuildStyleChoice(target, item) : new TextBlock(),
-            supportsRecycling: false);
+    private static readonly Icons.Icon EditStyleIcon = new("M4 16L16 4Q17 3 18 4L20 6Q21 7 20 8L8 20L3 21ZM14 6L18 10");
 
-    private void AddStylePicker(StackPanel body, EditorSession source, Func<Layer?> current, LayerStyleKind kind)
+    private static Button StyleIcon(Icons.Icon icon, string title, Action click)
     {
-        if (current() is not { } original || !EditorSession.SupportsStyle(original, kind)) return;
+        var button = Ui.IconButton(icon, title, click);
+        button.Width = button.Height = 28;
+        button.MinWidth = button.MinHeight = 0;
+        button.Padding = default;
+        button.CornerRadius = Palette.FieldRadius;
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        return button;
+    }
+
+    private Control StylePicker(EditorSession source, Func<Layer?> current, LayerStyleKind kind)
+    {
         var owner = new WeakReference<EditorSession>(source);
-        var caption = kind == LayerStyleKind.Text ? "Text style" : "Appearance style";
-        var picker = new ComboBox
+        bool text = kind == LayerStyleKind.Text;
+        var title = text ? "Text styles" : "Appearance styles";
+        var picker = StyleIcon(Icons.LayoutSquares, title, () => { });
+        picker.Name = text ? "SharedTextStylePicker" : "SharedAppearanceStylePicker";
+        picker.Click += (_, _) =>
         {
-            Name = kind == LayerStyleKind.Text ? "SharedTextStylePicker" : "SharedAppearanceStylePicker",
-            ItemTemplate = StyleTemplate(owner),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            MinWidth = 0, Height = 30, CornerRadius = Palette.FieldRadius, Padding = new Thickness(8, 0, 6, 0),
-            VerticalContentAlignment = VerticalAlignment.Center
+            if (owner.TryGetTarget(out var target) && session == target && current() is { } layer)
+                ShowStyleLibrary(picker, target, current, layer, kind, title);
         };
-        AutomationProperties.SetName(picker, Locale.T(caption));
+        var label = PaintLayout.Caption("");
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        label.MaxLines = 1;
+        var status = PaintLayout.Caption("•");
+        status.Name = text ? "TextStyleOverrides" : "AppearanceStyleOverrides";
+        var linked = new Button
+        {
+            Classes = { "flat" }, Padding = new Thickness(4, 0), Height = 28, MinHeight = 0, MinWidth = 0,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = PaintLayout.Columns("*,Auto", 3, label, status)
+        };
+        linked.Click += (_, _) =>
+        {
+            if (owner.TryGetTarget(out var target) && current() is { } layer && target.LinkedStyle(layer, kind) is { } style)
+                _ = EditSharedStyle(picker, target, layer, style);
+        };
+        void Refresh()
+        {
+            if (!owner.TryGetTarget(out var target) || current() is not { } layer) return;
+            var style = target.LinkedStyle(layer, kind);
+            label.Text = style?.Name;
+            linked.IsVisible = style != null;
+            AutomationProperties.SetName(linked, Locale.T("Edit Style…") + " " + style?.Name);
+            var overrides = target.StyleOverrides(layer, kind);
+            status.IsVisible = overrides != 0;
+            ToolTip.SetTip(linked, overrides == 0 ? style?.Name : Locale.T("Local Style Overrides") + "\n" +
+                string.Join(", ", RevertibleStyleFields.Where(entry => overrides.HasFlag(entry.Field)).Select(entry => Locale.T(entry.Caption))));
+            picker.IsEnabled = target.CanEditLayerStyle(layer, kind) || target.Document.Styles.Values.Any(item => item.Kind == kind);
+        }
+        refreshOptions += Refresh;
+        Refresh();
+        var group = PaintLayout.Columns("*,Auto", 0, linked, picker);
+        group.MaxWidth = 136;
+        group.HorizontalAlignment = HorizontalAlignment.Right;
+        return group;
+    }
+
+    private void ShowStyleLibrary(Button anchor, EditorSession target, Func<Layer?> current, Layer layer, LayerStyleKind kind, string title)
+    {
+        var owner = new WeakReference<EditorSession>(target);
+        var active = target.LinkedStyle(layer, kind);
+        var applicable = kind == LayerStyleKind.Text ? StyleFields.Text : AppearanceStyleDefinition.From(layer).Fields;
+        var available = target.Document.Styles.Values
+            .Where(style => style.Kind == kind && ((style.Fields & ~applicable) == 0 || style.Id == active?.Id))
+            .OrderBy(style => style.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var more = StyleActions(anchor, owner, current, kind);
+        var add = StyleIcon(Icons.Plus, "Save as Style…", () =>
+        {
+            CloseInspectorPopup();
+            if (owner.TryGetTarget(out var editor) && current() is { } live) _ = SaveStyle(editor, live, kind);
+        });
+        add.IsEnabled = target.CanEditLayerStyle(layer, kind);
+        var head = PaintLayout.Columns("*,Auto,Auto,Auto", 2, Ui.Label(Locale.T(title), weight: FontWeight.SemiBold),
+            more, add, StyleIcon(Icons.Close, "Close", CloseInspectorPopup));
+        var search = new TextBox
+        {
+            Name = "StyleSearch", PlaceholderText = Locale.T("Search styles"), MaxLength = LayerStyleDefinition.MaxNameLength,
+            Height = 30, MinHeight = 0, Padding = new Thickness(8, 0), VerticalContentAlignment = VerticalAlignment.Center,
+            CornerRadius = Palette.FieldRadius
+        };
+        AutomationProperties.SetName(search, Locale.T("Search styles"));
+        var list = new ListBox
+        {
+            Name = "DocumentStyles", MaxHeight = 320, Background = Brushes.Transparent, BorderThickness = default,
+            ItemTemplate = StyleTemplate(owner, new WeakReference<Button>(anchor), current, active?.Id)
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        var caption = PaintLayout.Caption(Locale.T("In this document"));
+        void Filter()
+        {
+            var query = search.Text?.Trim() ?? "";
+            var matches = available.Where(s => s.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+            list.ItemsSource = matches;
+            list.IsVisible = matches.Length > 0;
+            caption.Text = Locale.T(matches.Length > 0 ? "In this document" : "No styles found");
+        }
+        search.TextChanged += (_, _) => Filter();
+        Filter();
+        var body = Ui.Column(10, head, search, caption, list);
+        if (active != null && target.CanEditLayerStyle(layer, kind))
+            body.Children.Add(Ui.TextButton("Unlink Style", () =>
+            {
+                CloseInspectorPopup();
+                if (owner.TryGetTarget(out var editor) && session == editor && current() is { } live && editor.LinkedStyle(live, kind) == active)
+                    editor.UnlinkLayerStyle(live, kind);
+            }));
+        ShowInspectorPopup(anchor, body, 304, () => { if (more.ContextMenu?.IsOpen == true) more.ContextMenu.Close(); });
+        Dispatcher.UIThread.Post(() => { if (InspectorPopupContent == body) search.Focus(); }, DispatcherPriority.Loaded);
+    }
+
+    // A detached item template can survive after its tab has been closed. Resolve the
+    // session and layer lazily instead of keeping a document alive through the template.
+    private FuncDataTemplate<LayerStyleDefinition> StyleTemplate(WeakReference<EditorSession> owner,
+        WeakReference<Button> origin, Func<Layer?> current, Guid? active) => new((style, scope) =>
+    {
+        if (style == null || !owner.TryGetTarget(out var target) || current() is not { } layer) return new TextBlock();
+        var content = BuildStyleChoice(target, style);
+        var apply = new Button
+        {
+            Classes = { "flat" }, Name = "ApplyDocumentStyle", Tag = style.Id,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 0, MinHeight = 0, Height = 32, Padding = new Thickness(4, 0), CornerRadius = Palette.FieldRadius,
+            Content = style.Text is { } text ? PaintLayout.Columns("*,Auto", 6, content, PaintLayout.Caption($"{text.Size:0.##} " + Locale.T("px"))) : content,
+            IsEnabled = target.CanEditLayerStyle(layer, style.Kind)
+        };
+        AutomationProperties.SetName(apply, style.Name);
+        if (active == style.Id) apply.Background = Palette.Selected;
+        apply.Click += (_, _) =>
+        {
+            CloseInspectorPopup();
+            if (owner.TryGetTarget(out var live) && session == live && current() is { } selected &&
+                live.Document.Styles.GetValueOrDefault(style.Id) == style)
+                live.ApplyLayerStyle(selected, style.Id);
+        };
+        var edit = StyleIcon(EditStyleIcon, "Edit Style…", () =>
+        {
+            if (owner.TryGetTarget(out var live) && current() is { } selected && origin.TryGetTarget(out var anchor))
+                _ = EditSharedStyle(anchor, live, selected, style);
+        });
+        edit.Name = "EditDocumentStyle";
+        AutomationProperties.SetName(edit, Locale.T("Edit Style…") + " " + style.Name);
+        return PaintLayout.Columns("*,Auto", 3, apply, edit);
+    }, supportsRecycling: false);
+
+    private Button StyleActions(Button anchor, WeakReference<EditorSession> owner, Func<Layer?> current, LayerStyleKind kind)
+    {
+        var caption = kind == LayerStyleKind.Text ? "Text style" : "Appearance style";
         var menu = new ContextMenu();
         var more = Ui.IconButton(Icons.MoreActions, caption, () => { });
         more.Name = kind == LayerStyleKind.Text ? "SharedTextStyleActions" : "SharedAppearanceStyleActions";
@@ -69,11 +201,11 @@ public sealed partial class MainWindow
                 Add("Edit Only This Object", () => Dispatcher.UIThread.Post(() =>
                 {
                     if (kind == LayerStyleKind.Text)
-                        body.GetVisualDescendants().OfType<NumericUpDown>().FirstOrDefault(number => number.Name == "TextSize")?.Focus();
+                        this.GetVisualDescendants().OfType<NumericUpDown>().FirstOrDefault(number => number.Name == "TextSize")?.Focus();
                     else
                         layers.GetVisualDescendants().OfType<NumericUpDown>().FirstOrDefault(number => number.Name == "LayerOpacity")?.Focus();
                 }));
-                Add("Edit Style…", () => _ = EditSharedStyle(target, layer, style));
+                Add("Edit Style…", () => _ = EditSharedStyle(anchor, target, layer, style));
                 var overrides = target.StyleOverrides(layer, kind);
                 if (overrides != 0)
                 {
@@ -82,12 +214,12 @@ public sealed partial class MainWindow
                         if (overrides.HasFlag(field))
                         {
                             var item = new MenuItem { Header = Locale.T(label) };
-                            item.Click += (_, _) => { if (current() is { } live) target.ResetStyleFields(live, kind, field); };
+                            item.Click += (_, _) => { CloseInspectorPopup(); if (current() is { } live) target.ResetStyleFields(live, kind, field); };
                             restore.Items.Add(item);
                         }
                     restore.Items.Add(new Separator());
                     var all = new MenuItem { Header = Locale.T("Revert All Overrides") };
-                    all.Click += (_, _) => { if (current() is { } live) target.ResetStyleFields(live, kind, overrides); };
+                    all.Click += (_, _) => { CloseInspectorPopup(); if (current() is { } live) target.ResetStyleFields(live, kind, overrides); };
                     restore.Items.Add(all);
                 }
                 Add("Unlink Style", () => { if (current() is { } live) target.UnlinkLayerStyle(live, kind); });
@@ -102,7 +234,7 @@ public sealed partial class MainWindow
                 foreach (var definition in others)
                 {
                     var item = new MenuItem { Header = definition.Name };
-                    item.Click += (_, _) => _ = DeleteSharedStyle(target, definition);
+                    item.Click += (_, _) => { CloseInspectorPopup(); _ = DeleteSharedStyle(target, definition); };
                     saved.Items.Add(item);
                 }
             }
@@ -110,107 +242,26 @@ public sealed partial class MainWindow
             MenuItem Add(string label, Action? action)
             {
                 var item = new MenuItem { Header = Locale.T(label) };
-                if (action != null) item.Click += (_, _) => action();
+                if (action != null) item.Click += (_, _) => { CloseInspectorPopup(); action(); };
                 menu.Items.Add(item);
                 return item;
             }
         };
-        var status = Ui.Label(Locale.T("Local Style Overrides"), Palette.Secondary, 12);
-        status.Name = kind == LayerStyleKind.Text ? "TextStyleOverrides" : "AppearanceStyleOverrides";
-        var textStyle = kind == LayerStyleKind.Text;
-        var row = CanvasLayoutEditor.Row("Auto,*,Auto");
-        var label = PaintLayout.Caption(Locale.T(textStyle ? caption : "Style"));
-        if (!textStyle) Locale.Tip(label, caption);
-        CanvasLayoutEditor.Put(row, label, 0);
-        CanvasLayoutEditor.Put(row, picker, 1);
-        CanvasLayoutEditor.Put(row, more, 2);
-        row.RowDefinitions = new RowDefinitions("Auto,Auto");
-        row.ColumnSpacing = 6;
-        row.SizeChanged += (_, e) =>
-        {
-            var narrow = e.NewSize.Width < label.DesiredSize.Width + 150;
-            Grid.SetRow(picker, narrow ? 1 : 0);
-            Grid.SetRow(more, narrow ? 1 : 0);
-            Grid.SetColumn(picker, narrow ? 0 : 1);
-            Grid.SetColumnSpan(picker, narrow ? 2 : 1);
-            row.RowSpacing = narrow ? 4 : 0;
-        };
-        var pickerBlock = Ui.Column(6, row, status);
-        pickerBlock.Name = textStyle ? "TextStyleGroup" : "AppearanceStyleGroup";
-        if (textStyle)
-        {
-            pickerBlock.Margin = new Thickness(0, 4, 0, 0);
-            pickerBlock.Children.Insert(0, new Border
-            {
-                Height = 1, Background = Palette.Edge, Opacity = .5, Margin = new Thickness(0, 0, 0, 4),
-                IsHitTestVisible = false
-            });
-        }
-        body.Children.Add(pickerBlock);
-
-        var syncing = false;
-        var shownLayer = original.Id;
-        StyleChoice[] choices = [];
-        picker.SelectionChanged += (_, _) =>
-        {
-            if (syncing || !owner.TryGetTarget(out var target) || current() is not { } layer || picker.SelectedItem is not StyleChoice choice) return;
-            if (choice.Id is { } id) target.ApplyLayerStyle(layer, id);
-            else target.UnlinkLayerStyle(layer, kind);
-        };
-        void Refresh()
-        {
-            if (!owner.TryGetTarget(out var target) || current() is not { } layer) return;
-            var active = target.LinkedStyle(layer, kind);
-            var applicable = kind == LayerStyleKind.Text ? StyleFields.Text : AppearanceStyleDefinition.From(layer).Fields;
-            var available = target.Document.Styles.Values.Where(style => style.Kind == kind && ((style.Fields & ~applicable) == 0 || style.Id == active?.Id))
-                .OrderBy(style => style.Name, StringComparer.CurrentCultureIgnoreCase)
-                .Select(style => new StyleChoice(style.Id, style.Name, style)).Prepend(new(null, Locale.T("No Style"), null)).ToArray();
-            syncing = true;
-            try
-            {
-                if (shownLayer != layer.Id)
-                {
-                    shownLayer = layer.Id;
-                    picker.IsDropDownOpen = false;
-                    if (menu.IsOpen) menu.Close();
-                }
-                if (!choices.SequenceEqual(available))
-                {
-                    choices = available;
-                    picker.ItemsSource = choices;
-                }
-                picker.SelectedIndex = Array.FindIndex(choices, choice => choice.Id == active?.Id);
-                picker.IsEnabled = target.CanEditLayerStyle(layer, kind);
-                more.IsEnabled = picker.IsEnabled || target.Document.Styles.Values.Any(style => style.Kind == kind);
-                var overrides = target.StyleOverrides(layer, kind);
-                status.IsVisible = overrides != 0;
-                ToolTip.SetTip(status, overrides == 0 ? null : string.Join(", ", RevertibleStyleFields
-                    .Where(entry => overrides.HasFlag(entry.Field)).Select(entry => Locale.T(entry.Caption))));
-            }
-            finally { syncing = false; }
-        }
-        refreshOptions += Refresh;
-        Refresh();
+        return more;
     }
 
-    private Control BuildStyleChoice(EditorSession target, StyleChoice? item)
+    private Control BuildStyleChoice(EditorSession target, LayerStyleDefinition item)
     {
-        item ??= new(null, Locale.T("No Style"), null);
         var label = Ui.Label(item.Name);
         label.MaxLines = 1;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
-        if (item.Definition == null)
-        {
-            label.Foreground = Palette.Secondary;
-            return label;
-        }
         ToolTip.SetTip(label, item.Name);
         var sample = new Border
         {
             Width = 30, Height = 18, CornerRadius = new CornerRadius(3), ClipToBounds = true,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center
         };
-        if (item.Definition?.Text is { } text)
+        if (item.Text is { } text)
         {
             var weight = text.Face.FontStyle?.Weight ?? (text.Face.Bold ? 700 : 400);
             var ink = StyleBrush(target, text.Color);
@@ -223,7 +274,7 @@ public sealed partial class MainWindow
                 VerticalAlignment = VerticalAlignment.Center
             };
         }
-        else if (item.Definition?.Appearance is { } appearance)
+        else if (item.Appearance is { } appearance)
         {
             var paint = appearance.Paint;
             var swatch = paint?.FillGradient?.Ramp.Sample(.5) is { } sampleColor ? (uint)sampleColor
@@ -276,11 +327,11 @@ public sealed partial class MainWindow
             target.CreateLayerStyle(layer, kind, value);
     }
 
-    private async Task EditSharedStyle(EditorSession target, Layer layer, LayerStyleDefinition style)
+    private async Task EditSharedStyle(Button anchor, EditorSession target, Layer layer, LayerStyleDefinition style)
     {
         if (session != target || IsDragging) return;
         target.FinishText();
-        if (target.ActiveLayer is not { } live || live.Id != layer.Id || target.LinkedStyle(live, style.Kind) != style) return;
+        if (target.ActiveLayer is not { } live || live.Id != layer.Id || target.Document.Styles.GetValueOrDefault(style.Id) != style) return;
         if (!target.CanUpdateLayerStyle(style))
         {
             ShowProblem("Unlock the linked layers before editing their style.");
@@ -288,22 +339,53 @@ public sealed partial class MainWindow
         }
         if (style.Appearance is { } appearance)
         {
+            CloseInspectorPopup();
             await EditSharedAppearanceStyle(target, style, appearance);
             return;
         }
+        if (style.Text is not { } draft || live.Text is not { } selected) return;
         var revision = target.Revision;
-        var draft = style;
-        var name = new TextBox { Text = style.Name, Name = "SharedStyleName", MaxLength = LayerStyleDefinition.MaxNameLength };
-        var count = Ui.Label(Locale.T("Linked Objects") + " · " + target.StyleLinkCount(style), Palette.Secondary);
+        var name = new TextBox
+        {
+            Text = style.Name, Name = "SharedStyleName", MaxLength = LayerStyleDefinition.MaxNameLength,
+            CornerRadius = Palette.FieldRadius, Height = 30, MinHeight = 0, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        var count = Ui.Label(Locale.T("Linked Objects") + " · " + target.StyleLinkCount(style), Palette.Secondary, 12);
         count.Name = "SharedStyleLinkedCount";
-        var body = Ui.Column(10, count, CanvasLayoutEditor.Field("Style Name", name));
-        body.Width = 368;
-        var dialog = new DialogWindow("Edit Style…", body, "Apply");
-        if (style.Text is { } text)
-            BuildTextStyleEditor(body, dialog, target, text, value => draft = draft with { Text = value });
-        name.TextChanged += (_, _) => dialog.CanAccept = target.IsStyleNameAvailable(style.Kind, name.Text, style.Id);
-        if (await dialog.Ask(this) && session == target && target.Revision == revision && name.Text is { } value)
-            target.UpdateLayerStyle(draft with { Name = value });
+        var fields = Ui.Column(8);
+        void Populate()
+        {
+            fields.Children.Clear();
+            BuildTextStyleEditor(fields, this, target, draft, next => draft = next);
+        }
+        Populate();
+        Guid? promotedFrom = null;
+        var copy = Ui.TextButton("Update from selection", () =>
+        {
+            promotedFrom = live.Id;
+            draft = TextStyleDefinition.From(selected);
+            Populate();
+        });
+        copy.Name = "UpdateStyleFromSelection";
+        var save = Ui.TextButton("Save", () =>
+        {
+            if (session == target && target.Revision == revision && target.ActiveLayer == live &&
+                target.Document.Styles.GetValueOrDefault(style.Id) == style && target.IsStyleNameAvailable(style.Kind, name.Text, style.Id))
+            {
+                var next = style with { Name = name.Text!.Trim(), Text = draft };
+                if (next != style && !target.UpdateLayerStyle(next, promotedFrom)) return;
+            }
+            CloseInspectorPopup();
+        }, accent: true);
+        save.Name = "SaveStyleChanges";
+        name.TextChanged += (_, _) => save.IsEnabled = target.IsStyleNameAvailable(style.Kind, name.Text, style.Id);
+        var title = PaintLayout.Columns("*,Auto", 6, Ui.Label(Locale.T("Edit Style…"), weight: FontWeight.SemiBold),
+            StyleIcon(Icons.Close, "Close", CloseInspectorPopup));
+        var buttons = Ui.Row(8, Ui.TextButton("Cancel", CloseInspectorPopup), save);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var body = Ui.Column(10, title, CanvasLayoutEditor.Field("Style Name", name), fields, copy, count, buttons);
+        body.Name = "SharedTextStyleEditor";
+        ShowInspectorPopup(anchor, body, 346);
     }
 
     private async Task EditSharedAppearanceStyle(EditorSession target, LayerStyleDefinition style, AppearanceStyleDefinition original)
@@ -311,6 +393,7 @@ public sealed partial class MainWindow
         var draft = original;
         var revision = target.Revision;
         bool previewing = false, dismissed = false;
+        Guid? promotedFrom = null;
 
         bool CanContinue() => !dismissed && session == target && target.Revision == revision;
         void Rollback()
@@ -327,7 +410,7 @@ public sealed partial class MainWindow
                 revision = target.Revision;
                 previewing = true;
             }
-            if (target.PreviewLayerStyle(style with { Appearance = value })) draft = value;
+            if (target.PreviewLayerStyle(style with { Appearance = value }, promotedFrom)) draft = value;
         }
 
         var name = new TextBox
@@ -338,23 +421,46 @@ public sealed partial class MainWindow
         };
         var count = Ui.Label(Locale.T("Linked Objects") + " · " + target.StyleLinkCount(style), Palette.Secondary, 11);
         count.Name = "SharedStyleLinkedCount";
-        var rows = Ui.Column(10, count, CanvasLayoutEditor.Field("Style Name", name),
-            PanelParameter.Create("Opacity", draft.Opacity * 100, 0, 100, value => Change(draft with { Opacity = value / 100 }), unit: "%"));
+        var rows = Ui.Column(10);
         rows.Margin = new Thickness(0, 0, 5, 0);
-        if (original.Paint is { } paint)
+        var source = target.ActiveLayer!;
+        var selected = AppearanceStyleDefinition.From(source);
+        var header = CanvasLayoutEditor.Field("Style Name", name);
+        var refresh = Ui.TextButton("Update from selection", () => { });
+        refresh.Click += (_, _) =>
         {
-            var paints = Ui.Column(6);
-            var shape = new ShapeStyle(ShapeKind.Rectangle, paint.Fill, 0)
+            promotedFrom = source.Id;
+            Change(selected with
             {
-                FillGradient = paint.FillGradient, FillEnabled = paint.FillEnabled, Stroke = paint.Stroke,
-                StrokeGradient = paint.StrokeGradient, StrokeEnabled = paint.StrokeEnabled, StrokeWidth = paint.StrokeWidth
-            };
-            BuildShapeFields(paints, initial: shape, draftChanged: current => Change(draft with { Paint = ShapePaintDefinition.From(current) }),
-                paintOnly: true);
-            rows.Children.Add(paints);
+                Paint = original.Paint == null ? null : selected.Paint,
+                Effects = original.Effects == null ? null : selected.Effects
+            });
+            Populate();
+        };
+        refresh.Name = "UpdateStyleFromSelection";
+        refresh.IsEnabled = (original.Fields & ~selected.Fields) == 0;
+        void Populate()
+        {
+            rows.Children.Clear();
+            rows.Children.AddRange([count, header, refresh]);
+            rows.Children.Add(
+                PanelParameter.Create("Opacity", draft.Opacity * 100, 0, 100, value => Change(draft with { Opacity = value / 100 }), unit: "%"));
+            if (draft.Paint is { } paint)
+            {
+                var paints = Ui.Column(6);
+                var shape = new ShapeStyle(ShapeKind.Rectangle, paint.Fill, 0)
+                {
+                    FillGradient = paint.FillGradient, FillEnabled = paint.FillEnabled, Stroke = paint.Stroke,
+                    StrokeGradient = paint.StrokeGradient, StrokeEnabled = paint.StrokeEnabled, StrokeWidth = paint.StrokeWidth
+                };
+                BuildShapeFields(paints, initial: shape, draftChanged: current => Change(draft with { Paint = ShapePaintDefinition.From(current) }),
+                    paintOnly: true);
+                rows.Children.Add(paints);
+            }
+            if (draft.Effects != null)
+                rows.Children.Add(BuildSharedStyleEffects(target, () => draft.Effects!, effects => Change(draft with { Effects = effects })));
         }
-        if (original.Effects != null)
-            rows.Children.Add(BuildSharedStyleEffects(target, () => draft.Effects!, effects => Change(draft with { Effects = effects })));
+        Populate();
 
         var validation = new Binding(nameof(TextBox.Text))
         {
@@ -370,11 +476,11 @@ public sealed partial class MainWindow
             if (result == style) return;
             if (previewing)
             {
-                target.PreviewLayerStyle(result);
+                target.PreviewLayerStyle(result, promotedFrom);
                 target.Commit();
                 previewing = false;
             }
-            else target.UpdateLayerStyle(result);
+            else target.UpdateLayerStyle(result, promotedFrom);
         }
         finally { Rollback(); }
     }

@@ -60,6 +60,9 @@ public class WorkspaceRailTests
                 Pump();
             }
             await Skip();
+            Assert.Equal("Bottom", window.Settings.ToolsPosition);
+            Assert.True(window.Settings.Dock["Layers"].Left);
+            Assert.False(window.Settings.Dock["Properties"].Left);
             Assert.False(window.Settings.Dock["History"].Visible);
             Assert.True(window.Settings.Dock["AI Generation"].IconOnly);
             var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
@@ -99,7 +102,7 @@ public class WorkspaceRailTests
                 Assert.False(dock.Section("History").State.Visible);
                 Assert.True(dock.Presents(dock.Section("Properties")));
                 Assert.True(dock.Presents(dock.Section("Layers")));
-                Assert.Equal(preset == EditorLayoutPreset.Modern, dock.Presents(ai));
+                Assert.False(dock.Presents(ai));
                 if (preset != EditorLayoutPreset.Classic)
                 {
                     var tools = window.RailButton(Tool.Move).FindAncestorOfType<ScrollViewer>()!;
@@ -107,9 +110,8 @@ public class WorkspaceRailTests
                     Assert.InRange(window.RailButton(Tool.Move).Bounds.Width, 28, 36);
                 }
                 Assert.Equal(preset == EditorLayoutPreset.Compact, saved.Dock["Layers"].Compact);
-                Assert.Equal(preset != EditorLayoutPreset.Modern, saved.Dock["AI Generation"].IconOnly);
+                Assert.True(saved.Dock["AI Generation"].IconOnly);
                 var snapshot = window.CaptureWorkspace();
-                if (preset == EditorLayoutPreset.Modern) continue;
                 var bounds = window.Canvas.Bounds;
                 Button Icon() => window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "DockPanelIcon" && b.Tag == ai);
                 Click(Icon());

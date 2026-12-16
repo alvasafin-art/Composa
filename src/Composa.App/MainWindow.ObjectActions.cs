@@ -20,7 +20,7 @@ public sealed partial class MainWindow
             s.IsEditingMask ? "Invert Layer Mask" : multiple ? "Group Selected Layers" :
             layer.Locks.HasFlag(LayerLocks.Pixels) ? "Unlock" : s.PixelsLocked(layer) ? null :
             layer.IsSmartObject ? "Edit Smart Object Contents" :
-            layer.Text != null ? (s.Tool is Tool.Text or Tool.VerticalText or Tool.TextOnPath ? null : "Edit Text") :
+            layer.Text != null ? null :
             layer.Shape != null ? (s.Tool is Tool.Move or Tool.Pen or Tool.Shape ? null : "Edit points") :
             layer.IsGroup ? "Ungroup" : layer.SmartFilters.Length > 0 ? "Smart Filters" :
             s.CanReplacePhoto(layer) ? "Replace Image…" : null;

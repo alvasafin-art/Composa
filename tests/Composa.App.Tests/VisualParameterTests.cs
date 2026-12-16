@@ -122,7 +122,7 @@ public sealed class VisualParameterTests
     [InlineData("ru", 1280, EditorTheme.DarkNeutral)]
     [InlineData("en", 1024, EditorTheme.Classic)]
     [InlineData("ru", 560, EditorTheme.LightNeutral)]
-    public void Text_inspector_keeps_four_groups_in_reading_order(string language, int width, EditorTheme theme)
+    public void Text_inspector_keeps_typography_groups_aligned_with_details_beside_them(string language, int width, EditorTheme theme)
     {
         var app = Assert.IsType<App>(Application.Current);
         var old = (Locale.Language, app.CurrentTheme);
@@ -138,42 +138,38 @@ public sealed class VisualParameterTests
             session.AddText(new SKPoint(64, 120), new TextStyle { Text = "Composa", Size = 46, Color = 0xFF2A4961 });
             window.SelectTool(Tool.Text);
             Pump();
-            var names = new[] { "TextTypefaceGroup", "TextSpacingGroup", "TextFormattingGroup", "TextStyleGroup" };
+            var names = new[] { "TextTypefaceGroup", "TextSpacingGroup", "TextFormattingGroup" };
             var groups = names.Select(name => window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == name)).ToArray();
             for (var i = 0; i < groups.Length; i++)
             {
                 var group = groups[i];
                 Assert.True(group.IsEffectivelyVisible);
                 Assert.True(group.Bounds.Width > 150);
-                if (i > 0) Assert.True(group.Bounds.Top >= groups[i - 1].Bounds.Bottom);
+                if (i > 0) Assert.True(group.TranslatePoint(default, window)!.Value.Y >= groups[i - 1].TranslatePoint(default, window)!.Value.Y + groups[i - 1].Bounds.Height);
             }
-            var chooser = groups[3].GetVisualDescendants().OfType<ComboBox>().Single();
-            Assert.True(chooser.Bounds.Width >= 95);
-            var rule = Assert.IsType<Border>(Assert.IsType<StackPanel>(groups[3]).Children[0]);
-            Assert.Equal(1, rule.Bounds.Height);
-            Assert.True(groups[1].Bounds.Top - groups[0].Bounds.Bottom >= 12);
+            var chooser = window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == "SharedTextStylePicker");
+            Assert.True(chooser.Bounds.Width >= 24);
+            Assert.True(groups[1].TranslatePoint(default, window)!.Value.Y - groups[0].TranslatePoint(default, window)!.Value.Y - groups[0].Bounds.Height >= 12);
             var alignment = groups[2].GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().ToArray();
             Assert.True(alignment.Length >= 6);
             Assert.All(alignment, button => Assert.True(button.Bounds.Width >= 24 && button.Bounds.Height >= 24));
+            var swatch = window.GetVisualDescendants().OfType<ColorSwatch>().Single(c => c.Name == "TextColorSwatch");
+            Assert.True(swatch.Bounds.Width >= 24 && swatch.Bounds.Height >= 24);
+            Assert.True(Screenshots.Save(window, $"visual-text-{language}-{width}-{theme}"));
+            window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == "TextSettings")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump();
             foreach (var action in new[] { "Underline", "Strikethrough" })
             {
-                var button = alignment.Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == action);
+                var button = window.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                    .Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == action);
                 Assert.IsType<Viewbox>(button.Content);
-            }
-            var swatch = groups[2].GetVisualDescendants().OfType<ColorSwatch>().Single();
-            Assert.True(swatch.Bounds.Width >= 24 && swatch.Bounds.Height >= 24);
-            if (groups[2].Bounds.Width >= 242)
-            {
-                Assert.InRange(groups[2].Bounds.Height, 28, 30);
-                Assert.InRange(groups[0].Bounds.Height, 66, 68);
             }
             CheckBox Frame() => window.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "CompactTextFrame");
             Assert.False(Frame().IsEffectivelyVisible);
-            Assert.True(Screenshots.Save(window, $"visual-text-{language}-{width}-{theme}"));
-
             var paragraph = window.GetVisualDescendants().OfType<Button>().Single(button =>
                 Avalonia.Automation.AutomationProperties.GetName(button) == "Paragraph");
-            paragraph.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.IsType<RadioButton>(paragraph).IsChecked = true;
             Pump();
             Assert.True(Frame().IsEffectivelyVisible);
             Frame().BringIntoView();

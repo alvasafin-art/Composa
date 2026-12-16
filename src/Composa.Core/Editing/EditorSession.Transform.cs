@@ -894,9 +894,37 @@ public sealed partial class EditorSession
     {
         if (IsEditingChannel && (layer == ChannelControlLayer || layer == ActiveLayer)) { SetChannelControlTransform(control); return; }
         if (IndependentMaskTarget == layer) { SetMaskTransform(layer, control); return; }
+        SetTransform(layer, MapInspectorFrame(layer, control));
+    }
+
+    private static LayerTransform MapInspectorFrame(Layer layer, LayerTransform control)
+    {
         var before = layer.ControlTransform;
-        SetTransform(layer, TransformEdit.MapControlFrame(layer.Transform, SKRect.Create((float)before.X, (float)before.Y, (float)before.Width, (float)before.Height), before.Rotation,
-            SKRect.Create((float)control.X, (float)control.Y, (float)control.Width, (float)control.Height), control.Rotation));
+        return TransformEdit.MapControlFrame(layer.Transform, SKRect.Create((float)before.X, (float)before.Y, (float)before.Width, (float)before.Height), before.Rotation,
+            SKRect.Create((float)control.X, (float)control.Y, (float)control.Width, (float)control.Height), control.Rotation);
+    }
+
+    // Mixed fields operate per selected root. Use the transform transaction so text,
+    // vector rasterizations, linked masks and layout reflow follow the canvas path.
+    public void SetSelectedControlFrames(Func<LayerTransform, LayerTransform> change)
+    {
+        if (IsInteracting || IsEditingMask || IsEditingChannel || IsEditingText) return;
+        var roots = SelectedRoots();
+        if (roots.Count < 2 || roots.Any(l => l.Pixels == null || l.IsGroup || l.IsAdjustment ||
+            l.PlacedGradient != null || PositionLocked(l))) return;
+        var edits = roots.Select(l => (Layer: l, Next: MapInspectorFrame(l, change(l.ControlTransform)))).ToArray();
+        if (edits.All(e => TransformEdit.Same(e.Layer.Transform, e.Next))) return;
+        if (BeginTransform(InspectorEditName) == null) return;
+        try
+        {
+            foreach (var (layer, next) in edits) layer.Transform = next;
+            CommitTransform();
+        }
+        catch
+        {
+            CancelTransform();
+            throw;
+        }
     }
 
     public void SetMaskTransform(Layer layer, LayerTransform transform)

@@ -27,7 +27,7 @@ public class UnifiedInspectorTests
     }
 
     [AvaloniaFact]
-    public void Property_search_opens_hidden_geometry_and_layer_actions_resolve_the_current_target()
+    public void Property_search_focuses_visible_geometry_and_layer_actions_resolve_the_current_target()
     {
         var window = new MainWindow { Width = 1280, Height = 720 };
         window.Show();
@@ -41,7 +41,7 @@ public class UnifiedInspectorTests
             var layer = s.AddShape(new ShapeStyle(ShapeKind.RoundedRectangle, (uint)SKColors.Red, 16), new SKRect(10, 10, 210, 110))!;
             Dispatcher.UIThread.RunJobs();
             var width = Named<NumericUpDown>(window, "TransformW");
-            Assert.False(width.IsEffectivelyVisible);
+            Assert.True(width.IsEffectivelyVisible);
             typeof(MainWindow).GetMethod("FocusProperty", BindingFlags.NonPublic | BindingFlags.Instance)!
                 .Invoke(window, ["TransformW", true]);
             Dispatcher.UIThread.RunJobs();
@@ -104,7 +104,7 @@ public class UnifiedInspectorTests
     }
 
     [AvaloniaFact]
-    public void Collapsed_dimensions_expand_relink_both_axes_and_leave_an_unchanged_vector_after_cancel()
+    public void Visible_dimensions_link_both_axes_and_leave_an_unchanged_vector_after_cancel()
     {
         var window = new MainWindow { Width = 1280, Height = 720 };
         window.Show();
@@ -115,10 +115,9 @@ public class UnifiedInspectorTests
             var layer = s.AddShape(new ShapeStyle(ShapeKind.RoundedRectangle, (uint)SKColors.Red, 16), new SKRect(10, 10, 210, 110))!;
             window.SelectTool(Tool.Move);
             Dispatcher.UIThread.RunJobs();
-            var disclosure = Named<Button>(window, "ObjectSizeDisclosure");
-            Assert.False(Named<NumericUpDown>(window, "TransformX").IsEffectivelyVisible);
-            Click(disclosure);
-            var height = Named<NumericUpDown>(window, "TransformH");
+            var geometry = Named<StackPanel>(window, "InspectorGeometry");
+            Assert.True(Named<NumericUpDown>(geometry, "TransformX").IsEffectivelyVisible);
+            var height = Named<NumericUpDown>(geometry, "TransformH");
             Assert.True(height.IsEffectivelyVisible);
             height.Value = 120;
             Assert.Equal(240m, Named<NumericUpDown>(window, "TransformW").Value);
@@ -128,7 +127,9 @@ public class UnifiedInspectorTests
             Named<NumericUpDown>(window, "TransformW").Value = 230;
             Assert.Equal(120m, height.Value);
             var corners = Named<ToggleButton>(window, "LinkRectangleCorners");
-            Assert.False(Named<NumericUpDown>(window, "CornerTopRight").IsEffectivelyVisible);
+            Assert.True(Named<NumericUpDown>(window, "CommonCornerRadius").IsEffectivelyVisible);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<NumericUpDown>(),
+                field => field.Name == "CornerTopRight" && field.IsEffectivelyVisible);
             corners.IsChecked = false;
             Click(corners);
             Assert.True(Named<NumericUpDown>(window, "CornerTopRight").IsEffectivelyVisible);
@@ -138,6 +139,11 @@ public class UnifiedInspectorTests
             Assert.Equal(saved, s.History.CurrentId);
             Assert.Equal(layer.Id, s.ActiveLayer!.Id);
             Assert.NotNull(s.ActiveLayer.Shape);
+            window.SelectTool(Tool.Shape);
+            Dispatcher.UIThread.RunJobs();
+            var shapeGeometry = Named<StackPanel>(window, "InspectorGeometry");
+            Assert.Equal(230m, Named<NumericUpDown>(shapeGeometry, "ObjectTransformW").Value);
+            Assert.Equal(120m, Named<NumericUpDown>(shapeGeometry, "ObjectTransformH").Value);
         }
         finally { Close(window, s); }
     }

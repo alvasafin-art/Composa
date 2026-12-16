@@ -320,8 +320,12 @@ public sealed partial class SideDock : UserControl
         var leftRail = RailWidth(true);
         var rightRail = RailWidth(false);
         double width = ColumnWidth(available - leftRail - rightRail, left + right);
-        LeftHost.Width = left * width + leftRail;
-        Width = right * width + rightRail;
+        // Preserve equal sizing for custom multi-column workspaces and narrow windows.
+        bool split = left == 1 && right == 1 && available - leftRail - rightRail >= 850 &&
+            Ordered(true).Any(s => s.Title == "Layers" && groups.ContainsKey(s)) &&
+            Ordered(false).Any(s => s.Title == "Properties" && groups.ContainsKey(s));
+        LeftHost.Width = (split ? 248 : left * width) + leftRail;
+        Width = (split ? (available >= 1400 ? 310 : 298) : right * width) + rightRail;
         PositionFlyout();
     }
 }

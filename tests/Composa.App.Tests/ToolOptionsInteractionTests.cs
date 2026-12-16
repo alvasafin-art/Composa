@@ -378,8 +378,8 @@ public class ToolOptionsInteractionTests
             Assert.Equal(9, shape.Shape!.RadiusAt(0));
             Assert.Equal(4, shape.Shape.StrokeWidth);
             Field("Corner radius").Nudge(1);
-            Assert.Equal(10m, Find<NumericUpDown>(w, "CornerTopLeft").Value);
-            Find<NumericUpDown>(w, "CornerTopLeft").Value = 17m;
+            Assert.Equal(10m, Find<NumericUpDown>(w, "CommonCornerRadius").Value);
+            Find<NumericUpDown>(w, "CommonCornerRadius").Value = 17m;
             Assert.Equal(17, Field("Corner radius").Value);
             s.Undo();
             Assert.Equal(9, Field("Corner radius").Value);
@@ -387,7 +387,7 @@ public class ToolOptionsInteractionTests
             Assert.Equal(17, Field("Corner radius").Value);
             s.SetLayerLocks(s.ActiveLayer!, LayerLocks.Pixels);
             Assert.False(Field("Corner radius").IsEffectivelyEnabled);
-            Assert.False(Find<NumericUpDown>(w, "CornerTopLeft").IsEffectivelyEnabled);
+            Assert.False(Find<NumericUpDown>(w, "CommonCornerRadius").IsEffectivelyEnabled);
             s.SelectLayer(raster.Id);
             w.Canvas.Focus();
             w.KeyPressQwerty(PhysicalKey.X, RawInputModifiers.None);

@@ -161,7 +161,7 @@ public sealed partial class MainWindow : Window
             MinimumExpandedHeight = 198,
             HeadingControl = dockOperation
         };
-        var properties = new DockSection("Properties", propertiesView, new(Height: 232));
+        var properties = new DockSection("Properties", BuildInspectorHost(), new(Height: 232));
         var documentInfoPanel = new Border
         {
             Name = "DocumentInfoPanel", Height = 26, Background = Palette.Panel, BorderBrush = Palette.Divider,
@@ -206,6 +206,9 @@ public sealed partial class MainWindow : Window
         AddRow(root, Chrome(BuildTabBar()), 2);
         AddRow(root, Chrome(optionsHost), 3);
         AddRow(root, center, 4);
+        Grid.SetRowSpan(inspectorOverlay, 5);
+        root.Children.Add(inspectorOverlay);
+        Closed += (_, _) => CloseInspectorPopup();
         Grid.SetRowSpan(optionOverlay, 5);
         root.Children.Add(optionOverlay);
         Grid.SetRowSpan(colorOverlay, 5);
@@ -312,6 +315,15 @@ public sealed partial class MainWindow : Window
         AddHandler(PointerPressedEvent, LocalColorPointer, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, (sender, e) =>
         {
+            if (finishColor == null && InspectorPopupOpen && !IsDragging && e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CloseInspectorPopup();
+                return;
+            }
+            if (finishColor == null && inspectorOverlay.IsKeyboardFocusWithin && e.KeyModifiers == KeyModifiers.None &&
+                e.Key is Key.Enter or Key.Tab or Key.Space or Key.Left or Key.Right or Key.Up or Key.Down)
+                return;
             if (finishColor == null) { OnWindowKeyDown(sender, e); return; }
             if (e.Key is Key.Escape or Key.Enter && FocusManager?.GetFocusedElement() is not ComboBox { IsDropDownOpen: true })
             {

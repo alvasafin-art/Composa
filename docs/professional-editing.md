@@ -66,9 +66,17 @@ Escape leaves the sampling view first. Escape in the picker restores the origina
 
 Camera Raw white balance, point color and defringe, Levels, Hue/Saturation and Color Range use their own sampling tools. These tools measure an image to adjust a parameter or selection. They keep the sampling behavior of their individual editors.
 
+## Properties and styles
+
+New workspaces start with Layers on the left and Properties on the right. Choose the bottom toolbar or the docked side rail during setup. Existing workspaces keep their saved layout. Use Window to change the arrangement later.
+
+Position and size stays open while you scroll a tall inspector. In a short stack the entire panel scrolls. Editing a mixed coordinate sets the same value on each eligible selected layer. Undo reverses the edit for the whole selection.
+
+Choose a text or appearance style from the library button in its section. Click the pencil to edit the definition. **Update from selection** copies the current layer settings into the draft. Review the affected layer count and save to update the linked layers. Local overrides on other layers are preserved. The document color picker copies just the color. Typography, effects and opacity stay independent.
+
 ## Layer effects
 
-In **Properties**, click **+** beside **Effects** to add a stroke, shadow, glow or overlay. Adding the same effect twice gives you two independent rows. For example, put a narrow white outside stroke above a wider dark one. Click a row to adjust its settings and use the eye to compare the result. The **…** menu offers **Duplicate**, **Move Up** and **Move Down**. Reset and delete affect just the selected row. A layer can hold up to 64 effects.
+In **Properties**, click **+** beside **Effects** to add a stroke, shadow, glow or overlay. Adding the same effect twice gives you two independent rows. For example, put a narrow white outside stroke above a wider dark one. Click a row to adjust its settings beside the inspector and use the eye to compare the result. The **…** menu offers **Duplicate**, **Move Up** and **Move Down**. Reset and delete affect just the selected row. A layer can hold up to 64 effects.
 
 Composa first draws outside strokes, outer glows and drop shadows behind the source. It then blends overlays into the source and draws inside strokes, inner shadows and inner glows over it. Within each of these three groups, higher rows appear on top. Moving an effect past a row from another group leaves their relative appearance unchanged.
 

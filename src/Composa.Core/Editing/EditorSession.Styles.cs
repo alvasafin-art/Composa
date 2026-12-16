@@ -126,17 +126,19 @@ public sealed partial class EditorSession
         return true;
     }
 
-    public bool UpdateLayerStyle(LayerStyleDefinition definition)
+    /// <summary>Only an explicit promotion from a linked layer can adopt its matching overrides.
+    /// A regular edit preserves independent overrides even when the values temporarily coincide.</summary>
+    public bool UpdateLayerStyle(LayerStyleDefinition definition, Guid? promotedFrom = null)
     {
         FinishInteraction();
-        return UpdateLayerStyle(definition, preview: false);
+        return UpdateLayerStyle(definition, preview: false, promotedFrom);
     }
 
     /// <summary>Previews a shared-style change within an open editor transaction.</summary>
-    public bool PreviewLayerStyle(LayerStyleDefinition definition) =>
-        IsInteracting && UpdateLayerStyle(definition, preview: true);
+    public bool PreviewLayerStyle(LayerStyleDefinition definition, Guid? promotedFrom = null) =>
+        IsInteracting && UpdateLayerStyle(definition, preview: true, promotedFrom);
 
-    private bool UpdateLayerStyle(LayerStyleDefinition definition, bool preview)
+    private bool UpdateLayerStyle(LayerStyleDefinition definition, bool preview, Guid? promotedFrom)
     {
         if (definition.Normalized() is not { } next || !document.Styles.TryGetValue(next.Id, out var old)
             || old.Kind != next.Kind || old.Fields != next.Fields || next == old
@@ -151,6 +153,9 @@ public sealed partial class EditorSession
         foreach (var layer in links)
         {
             var overrides = StyleOverrides(layer, next.Kind);
+            if (layer.Id == promotedFrom && overrides != StyleFields.None)
+                overrides &= next.Text is { } text ? text.Differences(layer.Text!)
+                    : next.Appearance!.Differences(AppearanceStyleDefinition.From(layer));
             if (!FitsStyleEffects(layer, next, ApplicableFields(layer, next) & ~overrides)) return false;
             changes.Add(layer, overrides);
         }

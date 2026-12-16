@@ -142,6 +142,31 @@ public sealed class SharedStylesTests
     }
 
     [Fact]
+    public void Promoting_a_linked_source_adopts_only_that_layers_matching_overrides_and_can_be_undone()
+    {
+        var s = EditorSession.NewCanvas(500, 320);
+        var source = s.AddText(new SKPoint(20, 40), new TextStyle { Text = "Source", Size = 24, Color = 0xff123456 });
+        var style = s.CreateLayerStyle(source, LayerStyleKind.Text, "Title")!;
+        var other = s.AddText(new SKPoint(20, 160), new TextStyle { Text = "Other" });
+        Assert.True(s.ApplyLayerStyle(other, style.Id));
+        s.SelectLayer(other.Id);
+        s.SetTextColor(0xff444444);
+        s.SelectLayer(source.Id);
+        s.SetTextColor(0xff444444);
+        var promoted = style with { Text = TextStyleDefinition.From(source.Text!) };
+        Assert.True(s.UpdateLayerStyle(promoted, promotedFrom: source.Id));
+        Assert.Equal(StyleFields.None, s.StyleOverrides(source, style.Kind));
+        Assert.Equal(StyleFields.Color, s.StyleOverrides(other, style.Kind));
+        s.Undo();
+        source = s.Document.Find(source.Id)!;
+        Assert.Equal(StyleFields.Color, s.StyleOverrides(source, style.Kind));
+        s.Redo();
+        Assert.True(s.UpdateLayerStyle(style));
+        Assert.Equal(0xff123456u, s.Document.Find(source.Id)!.Text!.Color);
+        Assert.Equal(0xff444444u, s.Document.Find(other.Id)!.Text!.Color);
+    }
+
+    [Fact]
     public void Group_uses_opacity_and_inapplicable_fields_do_not_change_its_children()
     {
         var s = EditorSession.NewCanvas(400, 220);

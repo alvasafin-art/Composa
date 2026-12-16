@@ -53,6 +53,60 @@ public class EffectsUiTests
     }
 
     [AvaloniaFact]
+    public void Shadow_card_shares_one_instance_between_coordinates_polar_controls_and_layer_commands()
+    {
+        var window = new MainWindow { Width = 1280, Height = 720 };
+        var editor = EditorSession.NewCanvas(220, 130, SKColors.Beige);
+        void Pump() { Dispatcher.UIThread.RunJobs(); window.UpdateLayout(); }
+        T Find<T>(string name) where T : Control =>
+            window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+        void Click(string name)
+        {
+            Find<Button>(name).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump();
+        }
+        try
+        {
+            window.Show();
+            window.AddSession(editor);
+            var layer = editor.ActiveLayer!;
+            editor.AddEffect(layer, LayerEffectKind.DropShadow);
+            editor.DuplicateEffect(layer, LayerEffectKind.DropShadow, 0);
+            Pump();
+            Click("InspectEffect1");
+            var first = layer.Effects!.Entries[0].Shadow;
+            var card = Find<StackPanel>("LayerEffectProperties");
+            var x = Find<NumericUpDown>("EffectOffsetX");
+            x.Value = -3;
+            Find<NumericUpDown>("EffectOffsetY").Value = 4;
+            Find<NumericUpDown>("EffectOpacity").Value = 27;
+            Pump();
+            var shadow = layer.Effects!.Entries[1].Shadow!;
+            Assert.Equal(5, shadow.Distance, 6);
+            Assert.Equal(-3, shadow.Offset.X, 6);
+            Assert.Equal(4, shadow.Offset.Y, 6);
+            Assert.Equal(.27, shadow.Opacity, 6);
+            Assert.Equal(first, layer.Effects.Entries[0].Shadow);
+            Assert.Same(card, Find<StackPanel>("LayerEffectProperties"));
+            Click("ShadowAdvanced");
+            card.GetVisualDescendants().OfType<SliderField>().Single(c => c.Label == "Distance").Nudge(5);
+            Pump();
+            Assert.Equal(-6m, x.Value);
+            Assert.Equal(8m, Find<NumericUpDown>("EffectOffsetY").Value);
+            Click("InspectEffect0");
+            Assert.Equal(0, editor.SelectedEffectIndex);
+            x.Value = 55;
+            Assert.Equal(first, layer.Effects!.Entries[0].Shadow);
+            Click("RemoveLayerEffect0");
+            Assert.Null(editor.SelectedEffect);
+            Assert.Single(layer.Effects!.Entries);
+            Assert.Equal(10, layer.Effects.Shadow!.Distance, 6);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<StackPanel>(), p => p.Name == "LayerEffectProperties");
+        }
+        finally { editor.MarkSaved("shadows.cmps"); window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Direct_gestures_keep_focus_style_links_and_target_across_undo_and_tabs()
     {
         var window = new MainWindow { Width = 1180, Height = 870 };
@@ -202,7 +256,9 @@ public class EffectsUiTests
         Assert.Null(PropertiesTest.Find(window));
         var editor = window.GetVisualDescendants().OfType<StackPanel>().Single(panel => panel.Name == "LayerEffectProperties");
         Assert.False(session.IsInteracting);
-        Assert.Equal("Stroke", editor.GetVisualAncestors().OfType<DockGroup>().First().Active.ContextTitle);
+        Assert.Empty(editor.GetVisualAncestors().OfType<DockGroup>());
+        Assert.Contains(window.GetVisualDescendants().OfType<StackPanel>(), p => p.Name == "ObjectProperties" && p.IsEffectivelyVisible);
+        Assert.Contains(editor.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Stroke");
         Screenshots.Save(window, "23-stroke-properties");
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();

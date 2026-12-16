@@ -5,7 +5,8 @@ public sealed partial class MainWindow
     private static readonly DockPanelState DefaultResourcePlacement = new(Visible: false, Height: 285, Column: 1, Standalone: true);
 
     internal EditorSetup ReadEditorSetup() => new(settings.Theme,
-        settings.ToolsPosition == "Bottom" && dock.Section("Layers").State.Left ? EditorLayoutPreset.Modern : EditorLayoutPreset.Classic,
+        dock.Section("Layers").State.Compact ? EditorLayoutPreset.Compact :
+        dock.Section("Layers").State.Left ? EditorLayoutPreset.Modern : EditorLayoutPreset.Classic,
         generationSection.State.Visible ? AiPanelPlacement.Sidebar : AiPanelPlacement.UnderSelection);
 
     internal void ApplyEditorArrangement(EditorLayoutPreset? layout, AiPanelPlacement? aiPanel, bool firstArrangement = false)
@@ -20,23 +21,41 @@ public sealed partial class MainWindow
             return;
         }
 
-        bool modern = layout == EditorLayoutPreset.Modern;
         bool sideAi = (aiPanel ?? ReadEditorSetup().AiPanel) == AiPanelPlacement.Sidebar;
+        ApplyWorkspace(BuiltinLayout(layout.Value, sideAi, firstArrangement ? null : dock.CaptureLayout())
+            with { CanvasOnly = settings.CanvasOnly, TabbedPanels = settings.TabbedPanels });
+    }
+
+    internal const EditorLayoutPreset DefaultPreset = EditorLayoutPreset.Modern;
+
+    internal static WorkspaceLayout BuiltinLayout(EditorLayoutPreset layout, bool sideAi = true,
+        Dictionary<string, DockPanelState>? existing = null)
+    {
+        bool modern = layout == EditorLayoutPreset.Modern;
+        bool compact = layout == EditorLayoutPreset.Compact;
         var tabs = modern ? Guid.NewGuid() : (Guid?)null;
-        var panels = dock.CaptureLayout();
-        panels["Layers"] = new(Height: 420, Left: modern, Order: -4, TabGroup: tabs, ActiveTab: modern);
+        var panels = existing ?? new Dictionary<string, DockPanelState>();
+        panels["Layers"] = new(Height: 420, Left: modern || compact, Order: -4, TabGroup: tabs, ActiveTab: modern, Compact: compact);
         panels["Resources"] = modern
             ? new(Height: 420, Left: true, Order: -3, TabGroup: tabs)
             : DefaultResourcePlacement;
-        panels["Properties"] = new(Height: 235, Order: -2, Standalone: true);
-        panels["AI Generation"] = new(Visible: sideAi, Height: 194, Order: -1, Standalone: true);
-        if (firstArrangement) panels["History"] = panels["History"] with { Visible = false };
-        ApplyWorkspace(new(panels, settings.CanvasOnly, settings.TabbedPanels, modern ? "Bottom" : "Left"));
+        panels["Properties"] = new(Height: 320, Order: -2, Standalone: true, AutoHeight: layout == EditorLayoutPreset.Classic);
+        panels["AI Generation"] = new(Visible: sideAi, Height: 198, Order: -1, Standalone: true, IconOnly: sideAi);
+        if (compact) panels["Resources"] = new(Height: 285, Standalone: true, IconOnly: true);
+        if (existing == null)
+        {
+            panels["History"] = new(Visible: false);
+            panels["Channels"] = new(Visible: false, Height: 250);
+            panels["Navigator"] = new(Visible: false);
+            panels["Document Info"] = new(Height: 26, Order: int.MaxValue, Standalone: true);
+        }
+        return new(panels, false, false, modern || compact ? "Bottom" : "Left");
     }
 
     internal WorkspaceLayout CaptureWorkspace() => new(dock.CaptureLayout(), settings.CanvasOnly, dock.Tabbed, settings.ToolsPosition);
     internal void ApplyWorkspace(WorkspaceLayout layout)
     {
+        canvas.PreserveFitForWorkspaceChange();
         dock.SetTabbed(layout.TabbedPanels);
         settings.TabbedPanels = layout.TabbedPanels;
         var panels = new Dictionary<string, DockPanelState>(layout.Panels ?? []);

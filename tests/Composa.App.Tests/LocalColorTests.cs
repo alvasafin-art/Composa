@@ -41,12 +41,12 @@ public class LocalColorTests
         var dock = w.GetVisualDescendants().OfType<SideDock>().Single();
         var properties = dock.Section("Properties");
         var frame = properties.Frame;
-        var content = Assert.IsType<ScrollViewer>(properties.Content).Content;
+        var content = Assert.IsType<Grid>(properties.Content).Children.OfType<ScrollViewer>().Single().Content;
         var origin = w.Canvas.TranslatePoint(default, w);
         Click(w, source, at);
         var editor = PropertiesTest.Color(w);
         Assert.Same(frame, properties.Frame);
-        Assert.Same(content, Assert.IsType<ScrollViewer>(properties.Content).Content);
+        Assert.Same(content, Assert.IsType<Grid>(properties.Content).Children.OfType<ScrollViewer>().Single().Content);
         Assert.Equal(origin, w.Canvas.TranslatePoint(default, w));
         var card = Find<Border>(w, "ColorPickerCard");
         var point = card.TranslatePoint(default, w)!.Value;

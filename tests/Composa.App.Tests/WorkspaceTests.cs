@@ -52,6 +52,9 @@ public class WorkspaceTests
             Click(dialog, "Default Layout"); Assert.False(dock.Section("Navigator").State.Visible);
             Assert.False(dock.Section("History").State.Visible); Assert.False(dock.Section("History").State.Collapsed);
             Assert.True(dock.Section("AI Generation").State.IconOnly); Assert.Single(owner.Settings.Workspaces);
+            Assert.True(dock.Section("Layers").State.Left);
+            Assert.False(dock.Section("Properties").State.Left);
+            Assert.Equal("Bottom", owner.Settings.ToolsPosition);
             Pump(); Assert.True(Screenshots.Save(dialog, "workspaces"));
         }
         finally { dialog.Close(); owner.Close(); }
