@@ -346,4 +346,111 @@ public class PixelPerfectTests
             source.Info.Rect, new CancellationToken(true)));
         Assert.Equal(SKColors.White, source.GetPixel(0, 0));
     }
+
+    [Fact]
+    public void A_small_addition_survives_a_frame_wide_colour_cast_without_replacing_the_sky()
+    {
+        using var source = Pixels.NewColor(384, 288);
+        using var generated = Pixels.NewColor(384, 288);
+        source.Erase(new SKColor(4, 154, 252));
+        generated.Erase(new SKColor(56, 127, 188));
+        using (var canvas = new SKCanvas(generated))
+        using (var paint = new SKPaint { Color = SKColors.OrangeRed })
+        {
+            canvas.DrawRect(227, 125, 55, 10, paint);
+            canvas.DrawRect(241, 118, 9, 27, paint);
+        }
+
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SKColors.OrangeRed, generated.GetPixel(243, 120));
+        Assert.Equal(SKColors.OrangeRed, generated.GetPixel(273, 128));
+        for (var y = 0; y < source.Height; y++)
+        for (var x = 0; x < source.Width; x++)
+            if (x < 227 || x >= 282 || y < 118 || y >= 145)
+                Assert.Equal(source.GetPixel(x, y), generated.GetPixel(x, y));
+    }
+
+    [Fact]
+    public void A_connected_patch_of_weak_drift_cannot_extend_the_edit_across_the_background()
+    {
+        using var source = Pixels.NewColor(384, 256);
+        source.Erase(new SKColor(15, 147, 249));
+        using var generated = Pixels.Clone(source);
+        using (var canvas = new SKCanvas(generated))
+        using (var paint = new SKPaint { Color = new SKColor(24, 137, 237) })
+        {
+            canvas.DrawRect(0, 48, 266, 132, paint);
+            paint.Color = SKColors.Brown;
+            canvas.DrawCircle(265, 130, 38, paint);
+        }
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SKColors.Brown, generated.GetPixel(265, 130));
+        for (var y = 0; y < source.Height; y++)
+            Assert.Equal(source.GetPixel(140, y), generated.GetPixel(140, y));
+    }
+
+    [Fact]
+    public void Removal_matches_both_surfaces_and_clears_the_faint_edge_of_the_old_object()
+    {
+        using var source = Pixels.NewColor(320, 240);
+        using var generated = Pixels.NewColor(320, 240);
+        var left = new SKColor(105, 22, 16);
+        var right = new SKColor(190, 54, 33);
+        source.Erase(left);
+        generated.Erase(new SKColor(91, 17, 14));
+        using (var a = new SKCanvas(source))
+        using (var b = new SKCanvas(generated))
+        using (var paint = new SKPaint { Color = right })
+        {
+            a.DrawRect(160, 0, 160, 240, paint);
+            paint.Color = new SKColor(201, 61, 37);
+            b.DrawRect(160, 0, 160, 240, paint);
+            paint.Color = new SKColor(133, 49, 45);
+            a.DrawRect(121, 44, 30, 60, paint);
+            paint.Color = SKColors.BlanchedAlmond;
+            a.DrawCircle(160, 130, 60, paint);
+        }
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+
+        for (var x = 70; x < 250; x++)
+            Assert.Equal(x < 160 ? left : right, generated.GetPixel(x, 130));
+        Assert.Equal(left, generated.GetPixel(135, 54));
+    }
+
+    [Fact]
+    public void A_new_outline_does_not_claim_a_redrawn_detail_inside_the_opening()
+    {
+        using var source = Pixels.NewColor(256, 256);
+        using var generated = Pixels.NewColor(256, 256);
+        source.Erase(new SKColor(215, 215, 215));
+        generated.Erase(new SKColor(205, 205, 205));
+        using (var canvas = new SKCanvas(generated))
+        using (var paint = new SKPaint { Color = SKColors.SaddleBrown, Style = SKPaintStyle.Stroke, StrokeWidth = 14 })
+            canvas.DrawCircle(128, 128, 64, paint);
+        generated.SetPixel(128, 128, SKColors.Black);
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+        Assert.Equal(SKColors.SaddleBrown, generated.GetPixel(192, 128));
+        Assert.Equal(source.GetPixel(128, 128), generated.GetPixel(128, 128));
+    }
+
+    [Fact]
+    public void A_low_contrast_fringe_next_to_a_disappearing_edge_is_removed()
+    {
+        using var source = Pixels.NewColor(300, 220);
+        var wall = new SKColor(104, 25, 24);
+        source.Erase(wall);
+        using var generated = Pixels.Clone(source);
+        using (var canvas = new SKCanvas(source))
+        using (var paint = new SKPaint { Color = new SKColor(111, 32, 31) })
+        {
+            canvas.DrawCircle(114, 110, 63, paint);
+            paint.Color = SKColors.White;
+            canvas.DrawCircle(114, 110, 51, paint);
+        }
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+        for (var x = 40; x < 190; x++)
+            Assert.Equal(wall, generated.GetPixel(x, 110));
+    }
 }
