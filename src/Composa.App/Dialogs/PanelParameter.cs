@@ -16,7 +16,7 @@ internal static class PanelParameter
 
     internal static Button ResetButton(string name, string tip, Action reset)
     {
-        var button = Ui.IconButton(Icons.Packed("rotate-left"), tip, reset, 14);
+        var button = Ui.IconButton(Icons.Undo, tip, reset, 14);
         button.Name = name;
         button.Width = button.Height = ControlHeight;
         button.MinWidth = button.MinHeight = 0;
@@ -83,6 +83,7 @@ internal static class PanelParameter
         caption.Margin = new Thickness(2, 0, 0, 0);
         if (control is ComboBox combo)
         {
+            combo.FontWeight = FontWeight.Normal;
             combo.Width = double.NaN;
             combo.MinWidth = 0;
             combo.MinHeight = 0;

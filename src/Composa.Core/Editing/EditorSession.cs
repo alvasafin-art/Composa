@@ -176,8 +176,45 @@ public sealed partial class EditorSession
     public double ShapeCornerRadius { get; set; }
     public int ShapePoints { get; set; } = 5;
     public double StarInnerRatio { get; set; } = .5;
-    public ShapeStyle CurrentShapeStyle => new ShapeStyle(ShapeKind, (uint)Foreground, ShapeCornerRadius)
-        { Points = ShapePoints, InnerRatio = StarInnerRatio, LineWidth = ShapeLineWidth }.WithRadius(ShapeCornerRadius);
+    // Tool defaults contain no document geometry. A line uses the foreground as its ink,
+    // independently of whether the outline of a closed shape is enabled.
+    private ShapeStyle shapeDefaults = new(ShapeKind.Rectangle, 0, 0);
+    private bool lineEnabled = true;
+
+    public void CopyShapeDefaultsFrom(EditorSession source)
+    {
+        shapeDefaults = source.shapeDefaults;
+        lineEnabled = source.lineEnabled;
+        ShapeKind = source.ShapeKind;
+        ShapeCornerRadius = source.ShapeCornerRadius;
+        ShapePoints = source.ShapePoints;
+        StarInnerRatio = source.StarInnerRatio;
+        ShapeLineWidth = source.ShapeLineWidth;
+    }
+
+    public ShapeStyle CurrentShapeStyle
+    {
+        get => (shapeDefaults with
+        {
+            Kind = ShapeKind, Fill = (uint)Foreground, Points = ShapePoints, InnerRatio = StarInnerRatio,
+            LineWidth = ShapeLineWidth, StrokeEnabled = ShapeKind == ShapeKind.Line ? lineEnabled : shapeDefaults.StrokeEnabled
+        }).WithRadius(ShapeCornerRadius);
+        set
+        {
+            Foreground = new SKColor(value.Fill);
+            ShapeCornerRadius = value.CornerRadius;
+            ShapePoints = value.Points;
+            StarInnerRatio = value.InnerRatio;
+            ShapeLineWidth = value.LineWidth;
+            if (value.Kind == ShapeKind.Line) lineEnabled = value.StrokeEnabled;
+            shapeDefaults = shapeDefaults with
+            {
+                FillGradient = value.FillGradient, FillEnabled = value.FillEnabled, Stroke = value.Stroke,
+                StrokeGradient = value.StrokeGradient, StrokeWidth = value.StrokeWidth,
+                StrokeEnabled = value.Kind == ShapeKind.Line ? shapeDefaults.StrokeEnabled : value.StrokeEnabled
+            };
+        }
+    }
     public GradientRamp? GradientRamp { get; set; }
     /// <summary>A Line shape's thickness in document pixels.</summary>
     public double ShapeLineWidth { get; set; } = 4;

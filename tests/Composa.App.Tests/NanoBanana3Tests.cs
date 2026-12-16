@@ -203,7 +203,7 @@ public class NanoBanana3Tests
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(window.OwnedWindows);
             var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
-            Assert.All(combos, item => Assert.Equal(Palette.Capsule, item.CornerRadius));
+            Assert.All(combos, item => Assert.Equal(Palette.FieldRadius, item.CornerRadius));
             Assert.Single(combos, item => item.Items.OfType<string>().Contains("8K")).SelectedItem = "8K";
             Assert.Single(combos, item => item.Items.OfType<string>().Contains("MEDIUM")).SelectedItem = "MEDIUM";
             var crop = Locale.T("Context crop");

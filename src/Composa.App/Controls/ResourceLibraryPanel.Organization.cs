@@ -17,8 +17,8 @@ internal sealed partial class ResourceLibraryPanel
     private readonly Border saveDrop = new()
     {
         Name = "LibrarySaveDropCue", IsVisible = false, IsHitTestVisible = false, Margin = new Thickness(7, 0, 7, 7),
-        BorderBrush = Palette.Accent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
-        Background = new SolidColorBrush(Color.FromArgb(55, 65, 155, 255)),
+        BorderBrush = Palette.ActiveIndicator, BorderThickness = new Thickness(1), CornerRadius = Palette.FieldRadius,
+        Background = Palette.DropFill,
         Child = Ui.Label("", Palette.Foreground, 12)
     };
 
@@ -27,7 +27,10 @@ internal sealed partial class ResourceLibraryPanel
         if (saveDrop.Child is TextBlock tip)
         {
             tip.Text = Locale.T("Drop to save to the library");
-            tip.Margin = new Thickness(6, 6, 6, 0);
+            tip.Background = Palette.PanelRaised;
+            tip.Padding = new Thickness(8, 6);
+            tip.TextWrapping = TextWrapping.Wrap;
+            tip.Margin = new Thickness(3);
             tip.VerticalAlignment = VerticalAlignment.Top;
         }
         contents.Children.Add(saveDrop);
@@ -133,15 +136,16 @@ internal sealed partial class ResourceLibraryPanel
     {
         var glyph = Icons.Create(Icons.ChevronDown, 10, Palette.Secondary);
         if (group.Collapsed) glyph.RenderTransform = new RotateTransform(-90);
-        var text = Ui.Label(group.Name, weight: FontWeight.SemiBold, size: 12);
+        var text = Ui.Label(group.Name, weight: FontWeight.SemiBold, size: 13);
         text.TextTrimming = TextTrimming.CharacterEllipsis;
-        var count = Ui.Label(group.Resources.Length.ToString(), Palette.Secondary, 11);
+        var count = Ui.Label(group.Resources.Length.ToString(), Palette.Weak, 12);
+        text.VerticalAlignment = count.VerticalAlignment = VerticalAlignment.Center;
         var line = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 7 };
         line.Children.Add(Ui.Row(5, glyph, Icons.Create(Icons.Folder, 14)));
         Grid.SetColumn(text, 1); line.Children.Add(text);
         Grid.SetColumn(count, 2); line.Children.Add(count);
         var button = new Button { Name = "LibraryGroup", Tag = group, Content = line, MinHeight = 30, MinWidth = 0,
-            Padding = new Thickness(6, 1), HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(6, 1), HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = Palette.FieldRadius,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, BorderThickness = new Thickness(1) };
         AutomationProperties.SetName(button, group.Name + " · " + Locale.T(group.Collapsed ? "Collapsed" : "Expanded"));
         button.Click += (_, _) => { if (selectedIds.Count == 1) _ = ToggleGroup(group.Id); };

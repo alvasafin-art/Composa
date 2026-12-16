@@ -3,14 +3,29 @@ using Avalonia.Layout;
 using Composa.App.Controls;
 using Composa.Editing;
 using Composa.Model;
+using SkiaSharp;
 
 namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    private void PickGradientStop(EditorSession target, ColorSwatch anchor, SKColor initial,
+        Action<SKColor> update, string? history)
+    {
+        if (!CanPickColor || session != target || target.IsInteracting) return;
+        var edit = new ColorEdit(this, target, history);
+        var picker = ColorPicker(target, initial);
+        picker.Changed += value => edit.Preview(() => update(value));
+        _ = ShowLocalColor(anchor, "Gradient stop", picker, picker.Set, edit, accept =>
+        {
+            // The tool's default ramp is outside the document's undo stack.
+            if (!accept && history == null) update(initial);
+        });
+    }
+
     private void BuildGradientProperties(StackPanel body, EditorSession target, Layer? layer)
     {
-        SetPropertiesHeading("Gradient");
+        if (layer != null) SetPropertiesHeading("Gradient");
         var layerId = layer?.Id;
         Layer? CurrentLayer() => session == target && layerId != null && target.ActiveLayer?.Id == layerId ? target.ActiveLayer : null;
         var gradient = layer?.PlacedGradient;
@@ -20,9 +35,14 @@ public sealed partial class MainWindow
         {
             if (session != target) return;
             if (CurrentLayer() is { PlacedGradient: { } placed } live)
-                target.ChangeGradientLayer(live, placed with { Ramp = value }, live.Opacity, merge: ramp!.MergeChange);
+                target.ChangeGradientLayer(live, placed with { Ramp = value }, live.Opacity, preview: ramp!.PreviewingStop, merge: ramp.MergeChange);
             else if (layerId == null) target.GradientRamp = value;
         }, inline: true, foregroundRamp: target.ForegroundGradient);
+        ramp.PickStop = (anchor, initial, apply) =>
+        {
+            if (layerId == null || CurrentLayer() != null)
+                PickGradientStop(target, anchor, initial, apply, layerId == null ? null : "Gradient Properties");
+        };
         var kind = Ui.Combo(new[] { "Linear", "Radial" }, (gradient?.Radial ?? target.GradientRadial) ? "Radial" : "Linear", Locale.T, value =>
         {
             if (syncing || session != target) return;
@@ -47,6 +67,7 @@ public sealed partial class MainWindow
         opacity.EditEnded += () => opacityChanged = false;
         body.Children.Add(PaintLayout.Columns("*,*", 8, Ui.Label(Locale.T("Gradient type"), Palette.Secondary), kind));
         body.Children.Add(PaintLayout.Columns("*,*", 8, Ui.Label(Locale.T("Opacity"), Palette.Secondary), opacity));
+        ramp.Margin = new Avalonia.Thickness(0, 6, 0, 0);
         body.Children.Add(ramp);
         void Refresh()
         {

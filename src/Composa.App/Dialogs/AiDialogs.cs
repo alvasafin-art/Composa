@@ -144,7 +144,7 @@ public static partial class AiDialogs
         var contextPercent = Ui.Number(settings.AiSelectionContextPercent, AutomaticAiMask.MinimumContextPercent,
             AutomaticAiMask.MaximumContextPercent, _ => { }, step: 5, width: 130);
         contextPercent.Name = "AiSelectionContextPercent";
-        contextPercent.CornerRadius = Palette.Capsule;
+        contextPercent.CornerRadius = Palette.FieldRadius;
         contextPercent.Padding = GenerationCapsulePadding;
         contextPercent.VerticalAlignment = VerticalAlignment.Center;
         Avalonia.Automation.AutomationProperties.SetName(contextPercent, Locale.T(contextPaddingLabel));
@@ -1297,7 +1297,7 @@ public static partial class AiDialogs
         validation.IsVisible = false; validation.MaxWidth = 520; validation.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         var search = SetupInput(new TextBox { Name = "SettingsSearch", PlaceholderText = Locale.T("Search settings…"), MaxLength = 120,
             Margin = new Thickness(0, 12, 0, 9) });
-        search.CornerRadius = Palette.Capsule;
+        search.CornerRadius = Palette.FieldRadius;
         search.Padding = GenerationCapsulePadding;
         var matches = new ListBox { Name = "SettingsMatches", IsVisible = false, MaxHeight = 165 };
         var anchors = new List<(string Title, string Keywords, int Page, Control Target, Expander? Section, Action? Select)>
@@ -1318,7 +1318,7 @@ public static partial class AiDialogs
             ("System instructions", "системный промт", 2, instructions, null, null),
             ("Image generation", "api cli подключение генерация изображений", 5, imageConnection.ApiUrl, null, null),
             ("Language", "language russian english русский английский язык", 3, languagePicker, null, null),
-            ("Interface theme", "appearance light dark neutral classic blue оформление тема светлая тёмная", 3, themePicker, null, null),
+            ("Interface theme", "appearance light dark neutral classic graphite оформление тема светлая тёмная графит", 3, themePicker, null, null),
             ("Icon style", "appearance outline filled иконки линейные заливка", 3, iconPicker, null, null),
             ("Workspace layout", "classic modern tools panels классическая новая панели раскладка", 3, layoutPicker, null, null),
             ("AI panel placement", "sidebar selection положение ии выделение", 3, aiPanelPicker, null, null),

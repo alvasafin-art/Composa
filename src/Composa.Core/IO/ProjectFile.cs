@@ -32,7 +32,8 @@ public static class ProjectFile
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// Version 25 stores artboards. Version 26 allows artboards inside smart objects and larger or deeper manifests.
     /// </summary>
-    public const int Version = 26;
+    public const int Version = 27; // Ordered layer effects and repeated effects.
+    private const int VersionWithEmbeddedArtboards = 26;
     private const int VersionWithArtboards = 25;
     private const int LegacyManifestBytes = 4 * 1024 * 1024;
     private const int MaxManifestBytes = 16 * 1024 * 1024;
@@ -222,7 +223,7 @@ public static class ProjectFile
         var rasters = new RasterBudget(rasterBudget ?? DocumentLimits.DocumentPixelBudget);
         int layerCount = 0;
         bool hasEmbeddedArtboards = false;
-        bool hasDeepGroups = false;
+        bool hasDeepGroups = false, hasEffectStack = false;
 
         ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
         {
@@ -355,6 +356,7 @@ public static class ProjectFile
         LayerRecord Record(Layer layer, int groupDepth)
         {
             // Older readers use a 64-level JSON parser, including collection and embedded-object wrappers.
+            hasEffectStack |= layer.Effects?.Stack != null;
             hasDeepGroups |= groupDepth >= 27;
             if (++layerCount > MaxLayers || groupDepth > MaxLayerDepth)
                 throw new InvalidDataException("The project has too many layers or nested groups.");
@@ -418,6 +420,7 @@ public static class ProjectFile
 
         Manifest RecordDocument(Document value)
         {
+            hasEffectStack |= value.Styles.Values.Any(style => style.Appearance?.Effects?.Stack != null);
             foreach (var layer in value.AllLayers())
             {
                 hasGeometricHarmonize |= layer.GeometryHarmonize != null;
@@ -445,7 +448,8 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasEmbeddedArtboards || hasDeepGroups) manifest.Version = Version;
+        if (hasEffectStack) manifest.Version = Version;
+        else if (hasEmbeddedArtboards || hasDeepGroups) manifest.Version = VersionWithEmbeddedArtboards;
         else if (manifest.Artboards != null) manifest.Version = VersionWithArtboards;
         else if (savedModels.Count > 0) manifest.Version = VersionWithModels;
         else if (hasMockupSurface) manifest.Version = VersionWithSurfaces;
@@ -459,9 +463,9 @@ public static class ProjectFile
             using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = Json.MaxDepth });
             JsonSerializer.Serialize(writer, manifest, Json);
             writer.Flush();
-            if (buffer.WrittenCount > LegacyManifestBytes && manifest.Version < Version)
+            if (buffer.WrittenCount > LegacyManifestBytes && manifest.Version < VersionWithEmbeddedArtboards)
             {
-                manifest.Version = Version;
+                manifest.Version = VersionWithEmbeddedArtboards;
                 buffer.Clear();
                 writer.Reset(buffer);
                 JsonSerializer.Serialize(writer, manifest, Json);
@@ -849,7 +853,7 @@ public static class ProjectFile
             if (value.Artboards is not { } boards) return BuildDocument(value);
             if (value.Version < VersionWithArtboards || value.Version > Version ||
                 value.Format != Format || boards.Count is < 1 or > Artboard.MaxCount || value.Layers.Count != 0 ||
-                (!ReferenceEquals(value, manifest) && manifest.Version < Version))
+                (!ReferenceEquals(value, manifest) && manifest.Version < VersionWithEmbeddedArtboards))
                 throw new InvalidDataException("Invalid artboard project.");
             var result = new Document(1, 1);
             var ids = new HashSet<Guid>();

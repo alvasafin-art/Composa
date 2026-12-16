@@ -39,6 +39,7 @@ public sealed partial class CanvasView
         foreach (var board in session.Artboards) bounds = Geometry.Union(bounds, board.Bounds);
         bounds.Offset(-active.X, -active.Y);
         if (!FitArtboardBounds(bounds)) return;
+        fittedView = null;
         NoteFrameViewChange();
         InvalidateCanvas();
         ViewChanged?.Invoke();
@@ -49,9 +50,9 @@ public sealed partial class CanvasView
         if (Bounds.Width < 10 || Bounds.Height < 10 || bounds.IsEmpty) return false;
         var inset = RulerInset;
         zoom = Math.Clamp(Math.Min(1, Math.Min((Bounds.Width - inset - 48) * Scaling / bounds.Width,
-            (Bounds.Height - inset - 56) * Scaling / bounds.Height)), .00001, 64);
+            (FitViewportHeight - inset - 56) * Scaling / bounds.Height)), .00001, 64);
         origin = new Point((inset + Bounds.Width) / 2 - (bounds.Left + bounds.Width / 2d) * UnitsPerPixel,
-            (inset + Bounds.Height) / 2 - (bounds.Top + bounds.Height / 2d) * UnitsPerPixel);
+            (inset + FitViewportHeight) / 2 - (bounds.Top + bounds.Height / 2d) * UnitsPerPixel);
         return true;
     }
 

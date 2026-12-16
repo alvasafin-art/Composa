@@ -41,6 +41,7 @@ public sealed partial class MainWindow
         toolChrome.HorizontalAlignment = bottom ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         toolChrome.VerticalAlignment = bottom ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         toolChrome.Margin = bottom ? new Thickness(10, 0, 10, 12) : default;
+        UpdateFitInset();
         rail.Margin = bottom ? default : new Thickness(0, 8);
         if (rail.Children.LastOrDefault() is StackPanel colors)
         {
@@ -61,10 +62,29 @@ public sealed partial class MainWindow
         {
             button.GroupPlacement = bottom ? PlacementMode.Top : right ? PlacementMode.LeftEdgeAlignedTop : PlacementMode.RightEdgeAlignedTop;
             if (bottom) button.Height = 32;
+            else button.ClearValue(WidthProperty);
         }
+        if (bottom) FitBottomTools(rail);
+        else rail.Spacing = 2;
         ToolButton.SetPassiveTip(toolSurface, "Drag the top edge to dock tools on the left, right or bottom");
         toolChrome.ZIndex = 3;
         Grid.SetColumn(toolChrome, bottom ? 3 : right ? (inner ? 4 : 6) : (inner ? 2 : 0));
+    }
+
+    private void UpdateFitInset() => canvas.FitBottomInset = !settings.CanvasOnly && settings.ToolsPosition == "Bottom"
+        ? toolChrome.Margin.Bottom + toolSurface.Padding.Top + 32 + toolSurface.Padding.Bottom : 0;
+
+    private void FitBottomTools(StackPanel rail)
+    {
+        if (rail.Orientation != Orientation.Horizontal || canvas.Bounds.Width <= 0) return;
+        // Size against the canvas, not the tool strip's desired size: a narrow strip must
+        // also grow back after a side panel is closed. Keep the swatches and swap accessible.
+        const double colors = 32 + 4 + 26 + 6;
+        double room = canvas.Bounds.Width - toolChrome.Margin.Left - toolChrome.Margin.Right
+            - toolSurface.Padding.Left - toolSurface.Padding.Right - colors - 2;
+        rail.Spacing = room >= ToolList.Length * 34 ? 2 : 1;
+        var width = Math.Clamp(Math.Floor(room / ToolList.Length) - rail.Spacing, 28, 36);
+        foreach (var button in rail.Children.OfType<ToolButton>()) button.Width = width;
     }
 
     private void AttachPanelDrag(Control header, string title, bool topOnly = false)

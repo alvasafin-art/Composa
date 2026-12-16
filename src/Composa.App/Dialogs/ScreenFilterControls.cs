@@ -113,7 +113,7 @@ public static partial class AdjustmentDialogs
             var textSize = Field("Text Size", d.TextSize, 6, 64, v => D(s => s with { TextSize = (int)v }), " px");
             var cell = Field("Cell Size", d.CellSize, 4, 64, v => D(s => s with { CellSize = (int)v }), " px");
             var angle = Field("Angle", d.Angle, -90, 90, v => D(s => s with { Angle = v }), "°");
-            var characters = new TextBox { Text = d.Characters, MaxLength = 64, CornerRadius = Palette.Capsule, Padding = new Thickness(12, 3) };
+            var characters = new TextBox { Text = d.Characters, MaxLength = 64, CornerRadius = Palette.FieldRadius, Padding = new Thickness(12, 3) };
             characters.TextChanged += (_, _) => D(s => s with { Characters = characters.Text ?? "" });
             var ascii = PanelParameter.Labeled("ASCII Characters", characters);
             panel.Children.Add(ascii);

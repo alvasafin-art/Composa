@@ -30,6 +30,12 @@ public sealed partial class MainWindow
         .. Enum.GetValues<LayerEffectKind>().Select(kind => (AppearanceStyleDefinition.EffectField(kind), LayerEffects.DisplayName(kind)))
     ];
 
+    // The compositor can keep a detached template after closing its document.
+    // Isolate it from the editor callbacks and their visual tree.
+    private FuncDataTemplate<StyleChoice> StyleTemplate(WeakReference<EditorSession> owner) =>
+        new((item, _) => owner.TryGetTarget(out var target) ? BuildStyleChoice(target, item) : new TextBlock(),
+            supportsRecycling: false);
+
     private void AddStylePicker(StackPanel body, EditorSession source, Func<Layer?> current, LayerStyleKind kind)
     {
         if (current() is not { } original || !EditorSession.SupportsStyle(original, kind)) return;
@@ -38,9 +44,9 @@ public sealed partial class MainWindow
         var picker = new ComboBox
         {
             Name = kind == LayerStyleKind.Text ? "SharedTextStylePicker" : "SharedAppearanceStylePicker",
-            ItemTemplate = new FuncDataTemplate<StyleChoice>((item, _) => owner.TryGetTarget(out var target)
-                ? BuildStyleChoice(target, item) : new TextBlock(), supportsRecycling: false),
-            MinWidth = 0, Height = 30, Padding = new Thickness(12, 0, 8, 0),
+            ItemTemplate = StyleTemplate(owner),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 0, Height = 30, CornerRadius = Palette.FieldRadius, Padding = new Thickness(8, 0, 6, 0),
             VerticalContentAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetName(picker, Locale.T(caption));
@@ -48,10 +54,9 @@ public sealed partial class MainWindow
         var more = Ui.IconButton(Icons.MoreActions, caption, () => { });
         more.Name = kind == LayerStyleKind.Text ? "SharedTextStyleActions" : "SharedAppearanceStyleActions";
         more.ContextMenu = menu;
-        more.Classes.Remove("flat");
         more.Width = more.Height = 30;
         more.MinWidth = more.MinHeight = 0;
-        more.CornerRadius = Palette.Capsule;
+        more.CornerRadius = Palette.FieldRadius;
         more.VerticalAlignment = VerticalAlignment.Bottom;
         more.Click += (_, _) =>
         {
@@ -110,13 +115,37 @@ public sealed partial class MainWindow
                 return item;
             }
         };
-        var status = Ui.Label(Locale.T("Local Style Overrides"), Palette.Secondary, 11);
+        var status = Ui.Label(Locale.T("Local Style Overrides"), Palette.Secondary, 12);
         status.Name = kind == LayerStyleKind.Text ? "TextStyleOverrides" : "AppearanceStyleOverrides";
-        var row = CanvasLayoutEditor.Row("*,Auto");
-        CanvasLayoutEditor.Put(row, CanvasLayoutEditor.Field(caption, picker), 0);
-        CanvasLayoutEditor.Put(row, more, 1);
-        var pickerBlock = Ui.Column(8, row, status);
-        if (kind == LayerStyleKind.Appearance) pickerBlock.Margin = new Thickness(0, 0, 0, 6);
+        var textStyle = kind == LayerStyleKind.Text;
+        var row = CanvasLayoutEditor.Row("Auto,*,Auto");
+        var label = PaintLayout.Caption(Locale.T(textStyle ? caption : "Style"));
+        if (!textStyle) Locale.Tip(label, caption);
+        CanvasLayoutEditor.Put(row, label, 0);
+        CanvasLayoutEditor.Put(row, picker, 1);
+        CanvasLayoutEditor.Put(row, more, 2);
+        row.RowDefinitions = new RowDefinitions("Auto,Auto");
+        row.ColumnSpacing = 6;
+        row.SizeChanged += (_, e) =>
+        {
+            var narrow = e.NewSize.Width < label.DesiredSize.Width + 150;
+            Grid.SetRow(picker, narrow ? 1 : 0);
+            Grid.SetRow(more, narrow ? 1 : 0);
+            Grid.SetColumn(picker, narrow ? 0 : 1);
+            Grid.SetColumnSpan(picker, narrow ? 2 : 1);
+            row.RowSpacing = narrow ? 4 : 0;
+        };
+        var pickerBlock = Ui.Column(6, row, status);
+        pickerBlock.Name = textStyle ? "TextStyleGroup" : "AppearanceStyleGroup";
+        if (textStyle)
+        {
+            pickerBlock.Margin = new Thickness(0, 4, 0, 0);
+            pickerBlock.Children.Insert(0, new Border
+            {
+                Height = 1, Background = Palette.Edge, Opacity = .5, Margin = new Thickness(0, 0, 0, 4),
+                IsHitTestVisible = false
+            });
+        }
         body.Children.Add(pickerBlock);
 
         var syncing = false;
@@ -171,7 +200,11 @@ public sealed partial class MainWindow
         label.MaxLines = 1;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         if (item.Definition == null)
-            return Ui.Row(8, Ui.Label("—", Palette.Secondary), label);
+        {
+            label.Foreground = Palette.Secondary;
+            return label;
+        }
+        ToolTip.SetTip(label, item.Name);
         var sample = new Border
         {
             Width = 30, Height = 18, CornerRadius = new CornerRadius(3), ClipToBounds = true,
@@ -294,14 +327,13 @@ public sealed partial class MainWindow
                 revision = target.Revision;
                 previewing = true;
             }
-            target.PreviewLayerStyle(style with { Appearance = value });
-            draft = value;
+            if (target.PreviewLayerStyle(style with { Appearance = value })) draft = value;
         }
 
         var name = new TextBox
         {
             Text = style.Name, Name = "SharedStyleName", MaxLength = LayerStyleDefinition.MaxNameLength,
-            CornerRadius = Palette.Capsule, MinHeight = 0, Height = PanelParameter.ControlHeight,
+            CornerRadius = Palette.FieldRadius, MinHeight = 0, Height = PanelParameter.ControlHeight,
             Padding = Palette.CompactCapsulePadding, VerticalContentAlignment = VerticalAlignment.Center
         };
         var count = Ui.Label(Locale.T("Linked Objects") + " · " + target.StyleLinkCount(style), Palette.Secondary, 11);
@@ -367,7 +399,7 @@ public sealed partial class MainWindow
             {
                 if (draft.Color != (uint)color) Change(draft with { Color = (uint)color });
             }
-            Preview(await Prompts.Color(dialog, "Text Color", original, Preview, target.Document.Profile) ?? original);
+            Preview(await Prompts.Color(dialog, "Text Color", original, Preview, target.Document.Profile, swatch) ?? original);
         }
         void UpdateSample()
         {
@@ -428,7 +460,7 @@ public sealed partial class MainWindow
         var title = Ui.Label(Locale.T("Effects"), weight: FontWeight.SemiBold);
         var section = Ui.Column(5, PaintLayout.Columns("*,Auto", 6, title, add), list);
         section.Margin = new Thickness(0, 5, 0, 0);
-        foreach (var kind in read().Kinds) Append(kind);
+        foreach (var item in read().Entries) Append(item.Kinds.Single());
         RefreshMenu();
         return section;
 
@@ -436,33 +468,53 @@ public sealed partial class MainWindow
         {
             var current = read();
             menu.Items.Clear();
-            foreach (var kind in Enum.GetValues<LayerEffectKind>().Where(kind => !current.Contains(kind)))
+            foreach (var kind in Enum.GetValues<LayerEffectKind>())
             {
                 var item = new MenuItem { Header = Locale.T(LayerEffects.DisplayName(kind)) };
                 item.Click += (_, _) =>
                 {
                     menu.Close();
-                    change(EditorSession.AddDefaultStyleEffect(read(), kind, (uint)target.Foreground, (uint)target.Background | 0xff000000));
+                    var initial = EditorSession.AddDefaultStyleEffect(LayerEffects.Empty, kind, (uint)target.Foreground, (uint)target.Background | 0xff000000);
+                    var before = read();
+                    if (before.Count >= LayerEffects.MaxInstances) return;
+                    change(LayerEffects.FromEntries(before.Entries.Add(initial)));
+                    if (read().Count == before.Count) return;
                     var added = Append(kind);
                     RefreshMenu();
                     Dispatcher.UIThread.Post(() => added.BringIntoView(), DispatcherPriority.Loaded);
                 };
                 menu.Items.Add(item);
             }
-            add.IsEnabled = menu.Items.Count > 0;
+            add.IsEnabled = current.Count < LayerEffects.MaxInstances;
+            foreach (var entry in list.Children.OfType<StackPanel>())
+                if (entry.DataContext is Action rename) rename();
         }
 
         Control Append(LayerEffectKind kind)
         {
             var caption = Locale.T(LayerEffects.DisplayName(kind));
             var label = Ui.Label(caption);
+            var entry = Ui.Column(3);
+            entry.Tag = kind;
+            int Index()
+            {
+                var ordinal = list.Children.TakeWhile(row => row != entry).Count(row => Equals(row.Tag, kind));
+                return read().Entries.Select((value, index) => (value, index))
+                    .Where(pair => pair.value.Contains(kind)).Skip(ordinal).Select(pair => pair.index).FirstOrDefault(-1);
+            }
+            entry.DataContext = (Action)(() => label.Text = caption + read().NumberSuffix(kind, Index()));
+            LayerEffects ReadInstance() => read().Instance(kind, Index()) ?? LayerEffects.Empty;
+            void UpdateInstance(LayerEffects next)
+            {
+                if (entry.Parent == list && Index() is >= 0 and var index) change(read().ReplaceInstance(kind, index, next));
+            }
             var settings = new Border { IsVisible = false, Padding = new Thickness(0, 2, 0, 7) };
             var toggle = ActionButton(Icons.ChevronDown, "Expand effect settings", () => { });
             toggle.Name = "SharedStyleExpand" + kind;
             toggle.Content = Icons.Create(Icons.ChevronDown, 16, Palette.Secondary);
             toggle.Click += (_, _) =>
             {
-                settings.Child ??= EffectsDialog.BuildSettings(this, target.Document.Profile, kind, read, change);
+                settings.Child ??= EffectsDialog.BuildSettings(this, target.Document.Profile, kind, ReadInstance, UpdateInstance);
                 settings.IsVisible = !settings.IsVisible;
                 toggle.Content = Icons.Create(settings.IsVisible ? Icons.ChevronUp : Icons.ChevronDown, 16, Palette.Secondary);
                 var hint = Locale.T(settings.IsVisible ? "Collapse effect settings" : "Expand effect settings");
@@ -470,27 +522,26 @@ public sealed partial class MainWindow
                 Locale.Tip(toggle, hint);
             };
             AutomationProperties.SetName(toggle, caption + " · " + Locale.T("Expand effect settings"));
-            var visibility = ActionButton(Icons.Eye, "Show or Hide", () => change(read().WithEnabled(kind, !read().IsEnabled(kind))));
+            var visibility = ActionButton(Icons.Eye, "Show or Hide", () => UpdateInstance(ReadInstance().WithEnabled(kind, !ReadInstance().IsEnabled(kind))));
             visibility.Name = "SharedStyleVisibility" + kind;
             void SyncVisibility()
             {
-                var visible = read().IsEnabled(kind);
+                var visible = ReadInstance().IsEnabled(kind);
                 visibility.Content = Icons.Create(visible ? Icons.Eye : Icons.EyeOff, 14, Palette.Secondary);
                 label.Foreground = visible ? Palette.Foreground : Palette.Secondary;
             }
             visibility.Click += (_, _) => SyncVisibility();
-            var entry = Ui.Column(3);
             var remove = ActionButton(Icons.Trash, "Remove", () =>
             {
-                change(read().Without(kind));
+                change(read().RemoveInstance(kind, Index()));
                 list.Children.Remove(entry);
                 RefreshMenu();
             });
             remove.Name = "SharedStyleRemove" + kind;
             entry.Children.Add(PaintLayout.Columns("*,Auto,Auto,Auto", 3, label, visibility, remove, toggle));
             entry.Children.Add(settings);
-            SyncVisibility();
             list.Children.Add(entry);
+            SyncVisibility();
             return entry;
         }
 

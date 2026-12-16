@@ -241,7 +241,7 @@ public static partial class AdjustmentDialogs
                     Paint();
                     update(map);
                 }
-                Preview(await Prompts.Color((Window)TopLevel.GetTopLevel(button)!, label, original, Preview) ?? original);
+                Preview(await Prompts.Color((Window)TopLevel.GetTopLevel(button)!, label, original, Preview, anchor: button) ?? original);
             };
             return button;
         }

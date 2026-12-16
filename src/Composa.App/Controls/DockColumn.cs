@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 
 namespace Composa.App.Controls;
 
@@ -20,8 +21,8 @@ internal sealed class DockGroup : UserControl
     private readonly Border tabbedHeading = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly ScrollViewer? stripScroll;
     private readonly Grid contextRow = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-        Margin = new Thickness(12, 0, 12, 0), MinHeight = 30 };
-    private readonly TextBlock contextLabel = Ui.Label("", size: 13, weight: FontWeight.SemiBold);
+        Margin = new Thickness(14, 0, 8, 4), MinHeight = 30 };
+    private readonly TextBlock contextLabel = Ui.Label("", size: 15, weight: FontWeight.SemiBold);
     private readonly Button? menu;
     private readonly Dictionary<DockSection, Button> tabs = new();
     private readonly DockSection[] visible;
@@ -30,7 +31,8 @@ internal sealed class DockGroup : UserControl
     public Grid Header { get; } = new() { Name = "DockTabStrip", ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
         Height = 40, Margin = new Thickness(8, 0), Background = Brushes.Transparent };
     public bool IsCompact => visible.Length == 1 && Active.CompactHeight.HasValue;
-    public bool Collapsed => !IsCompact && (Active.State.Collapsed || Active.TemporarilyCollapsed);
+    internal bool FoldedForFocus { get; set; }
+    public bool Collapsed => !IsCompact && (FoldedForFocus || Active.State.Collapsed || Active.TemporarilyCollapsed);
     public bool ContainsLayers => visible.Any(section => section.Title == "Layers");
     public double PreferredHeight => IsCompact ? MinimumHeight : Math.Max(MinimumHeight, visible.Max(section => section.State.Height) + Active.ExtraHeight);
     public double MinimumHeight => IsCompact ? Active.CompactHeight!.Value
@@ -61,32 +63,41 @@ internal sealed class DockGroup : UserControl
         };
         foreach (var section in visible)
         {
-            var title = Ui.Label(Locale.T(section.Title), size: 13, weight: FontWeight.SemiBold);
-            title.Height = title.LineHeight = 18;
+            var title = Ui.Label(Locale.T(section.Title), size: 14, weight: FontWeight.SemiBold);
+            title.Height = title.LineHeight = 20;
             var tab = new Button
             {
                 Name = "DockPanelTab", Tag = section, Classes = { "dock-tab" },
-                HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+                HorizontalContentAlignment = visible.Length == 1 ? HorizontalAlignment.Left : HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
                 Height = 30, MinHeight = 0, MinWidth = 0,
                 Padding = visible.Length == 1
-                    ? new Thickness(section.Title == "Layers" ? 2 : 4, 0, 8, 0) : new Thickness(8, 0),
-                BorderThickness = new Thickness(0), CornerRadius = Palette.Capsule,
+                    ? new Thickness(6, 0, 8, 0) : new Thickness(8, 0),
+                BorderThickness = new Thickness(0), CornerRadius = Palette.FieldRadius,
                 Content = title
             };
             tab.Click += (_, _) =>
             {
-                if (visible.Length == 1 && section.Title != "Layers") dock.SetCollapsed(section, !section.State.Collapsed);
+                if (this.FindAncestorOfType<DockColumn>() is { FocusedGroup: not null } column)
+                {
+                    column.FocusPanel(null);
+                    dock.Activate(section);
+                    return;
+                }
+                if (dock.IsFlyout(section)) dock.DismissFlyout();
+                else if (visible.Length == 1) dock.SetCollapsed(section, !section.State.Collapsed);
                 else dock.Activate(section);
             };
             tab.KeyDown += (_, e) => Navigate(section, e);
             tabs.Add(section, tab);
-            strip.Children.Add(tab);
+            if (visible.Length > 1) strip.Children.Add(tab);
             dragHeader(tab, section.Title);
             section.Frame = this;
         }
         stripScroll = new ScrollViewer
         {
-            Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            Content = visible.Length == 1 ? tabs[Active] : strip,
+            HorizontalScrollBarVisibility = visible.Length == 1 ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false
         };
         Header.Children.Add(stripScroll);
@@ -96,7 +107,8 @@ internal sealed class DockGroup : UserControl
         var more = Ui.IconButton(Icons.MoreActions, "Panel Menu", () => { }, 14);
         menu = more;
         more.Name = "DockPanelMenu";
-        more.Width = more.Height = 26;
+        more.Width = more.Height = 28;
+        DockRow.SupportingAction(more, Palette.Weak);
         more.MinHeight = more.MinWidth = 0;
         more.Padding = new Thickness(0);
         more.VerticalAlignment = VerticalAlignment.Center;
@@ -131,8 +143,11 @@ internal sealed class DockGroup : UserControl
             var selected = visible.Length > 1 && item == section;
             tab.Classes.Set(SelectedClass, selected);
             tab.Background = selected ? Palette.ActiveTab : Brushes.Transparent;
-            ((TextBlock)tab.Content!).Foreground = visible.Length == 1 || selected ? Palette.Foreground : Palette.Secondary;
-            var caption = visible.Length > 1 || item.Title == "Layers" ? item.Title
+            var label = (TextBlock)tab.Content!;
+            var emphasized = !Collapsed && (visible.Length == 1 || selected);
+            label.Foreground = emphasized ? Palette.Foreground : Palette.Secondary;
+            label.FontWeight = emphasized ? FontWeight.SemiBold : FontWeight.Normal;
+            var caption = visible.Length > 1 || item.Title == "Layers" || item.State.IconOnly ? item.Title
                 : (item.State.Collapsed ? "Expand " : "Collapse ") + item.Title;
             AutomationProperties.SetName(tab, Locale.T(caption));
             Locale.Tip(tab, caption);
@@ -150,7 +165,10 @@ internal sealed class DockGroup : UserControl
             var tab = tabs[Active];
             var title = (TextBlock)tab.Content!;
             title.Text = caption ?? Locale.T(Active.Title);
+            title.FontSize = caption != null && !Collapsed ? 15 : 14;
             title.TextTrimming = TextTrimming.CharacterEllipsis;
+            var hint = AutomationProperties.GetName(tab);
+            ToolTip.SetTip(tab, caption == null ? hint : caption + "\n" + hint);
         }
         contextLabel.Text = caption;
         var customHeading = Collapsed ? null : Active.HeadingControl;
@@ -220,6 +238,24 @@ internal sealed class DockGroup : UserControl
             }
             menu.Items.Add(new Separator());
         }
+        if (this.FindAncestorOfType<DockColumn>() is { } column && column.Groups.Count(g => !g.IsCompact) > 1)
+        {
+            if (column.FocusedGroup != null) Add("Restore Panels", () => column.FocusPanel(null));
+            else if (!Collapsed) Add("Maximize Panel", () => column.FocusPanel(this));
+        }
+        if (dock.IsFlyout(section))
+        {
+            Add("Pin panel", () => dock.SetIconOnly(section, false));
+            Add("Restore column", () => dock.SetIconOnly(section, false, wholeColumn: true));
+            Add("Close Panel", () => dock.SetVisible(section, false));
+            menu.Open(anchor);
+            return;
+        }
+        if (section.Title == "Layers") Add("Compact layers", () => dock.SetCompactLayers(true));
+        Add("Minimize to icon", () => dock.SetIconOnly(section, true));
+        if (dock.Ordered(section.State.Left).Any(item => item.State.Visible && item.State.Column == section.State.Column &&
+            item != section && item.CompactHeight == null && !item.State.IconOnly))
+            Add("Minimize column", () => dock.SetIconOnly(section, true, wholeColumn: true));
         if (Members.Count > 1 || dock.Ordered(section.State.Left).Any(item => item.State.Visible && item.State.Column == section.State.Column && item != section))
             Add("Move Panel to New Column", () => dock.Move(section.Title, section.State.Left, null, section.State.Column + 1, insertColumn: true));
         Add(section.State.Collapsed ? "Expand Panel" : "Collapse Panel", () => dock.SetCollapsed(section, !section.State.Collapsed));
@@ -245,6 +281,23 @@ internal sealed class DockColumn : UserControl
     private bool fitting;
 
     public IReadOnlyList<DockGroup> Groups => groups;
+    internal DockGroup? FocusedGroup { get; private set; }
+    internal event Action? PanelFocusChanged;
+
+    // Keep the other headings reachable. Focusing a panel changes no saved heights or tabs.
+    internal void FocusPanel(DockGroup? target)
+    {
+        if (target != null && (!groups.Contains(target) || target.Collapsed || target.IsCompact)) return;
+        FocusedGroup = target;
+        foreach (var group in groups.Where(g => !g.IsCompact))
+        {
+            group.FoldedForFocus = target != null && group != target;
+            group.Display(group.Active);
+        }
+        FitHeight();
+        scroll.Offset = default;
+        PanelFocusChanged?.Invoke();
+    }
 
     public DockColumn(DockGroup[] groups, Action resized)
     {
@@ -301,7 +354,7 @@ internal sealed class DockColumn : UserControl
     {
         if (group.IsCompact || !row.Height.IsAbsolute || row.ActualHeight <= 0) return;
         var height = Math.Clamp(Math.Round(row.ActualHeight) - group.Active.ExtraHeight, DockSection.MinHeight, 600);
-        foreach (var panel in group.Members) panel.State = panel.State with { Height = height };
+        foreach (var panel in group.Members) panel.State = panel.State with { Height = height, AutoHeight = false };
     }
 
     internal void FitHeight()
@@ -314,12 +367,43 @@ internal sealed class DockColumn : UserControl
             int primary = editing >= 0 ? editing : Array.FindIndex(groups, group => !group.Collapsed && !group.IsCompact);
             var top = groups[0];
             double height = Math.Max(0, Bounds.Height - (footer?.MinimumHeight ?? 0));
-            double Minimum(DockGroup group) => editing >= 0 && !group.Active.IsEditing && group.ContainsLayers
-                ? Math.Min(group.MinimumHeight, height * .35) : group.MinimumHeight;
-            double Preferred(DockGroup group) => editing >= 0 && group.ContainsLayers ? Minimum(group) : group.PreferredHeight;
+            // Fit the ordinary three-panel arrangement after pinning AI on a short screen.
+            // Preserve the saved splitter positions and restore them as soon as the room returns.
+            var pinnedEditor = editing < 0 && primary == 0 && top.ContainsLayers && !top.Collapsed &&
+                groups.Any(g => !g.Collapsed && g.Active.Title == "AI Generation") &&
+                groups.Any(g => !g.Collapsed && g.Active.Title == "Properties");
+            var pinnedSpace = height - splitters.Length * 5 - groups.Where(g => g != footer && g != top &&
+                (g.Collapsed || g.Active.Title is not ("Properties" or "AI Generation")))
+                .Sum(g => g.Collapsed ? g.Header.Height : g.PreferredHeight);
+            double Minimum(DockGroup group)
+            {
+                if (editing >= 0 && !group.Active.IsEditing && group.ContainsLayers)
+                    return Math.Min(group.MinimumHeight, Math.Min(height * .35, Math.Max(0, height - 145)));
+                if (pinnedEditor && group == top) return Math.Clamp(Math.Floor(pinnedSpace * .34), 180, group.MinimumHeight);
+                return group.MinimumHeight;
+            }
+            double Preferred(DockGroup group)
+            {
+                if (editing >= 0 && group.ContainsLayers) return Minimum(group);
+                // Give the inspector a share of the extra vertical room in the standard
+                // two-panel layout. Never resize on a selection, row count or property change.
+                bool adaptive = editing < 0 && primary == 0 && top.ContainsLayers && group.Active.Title == "Properties" &&
+                    group.Active.State is { AutoHeight: true, Height: 320 } && group.Members.Count == 1 &&
+                    groups.Count(g => g != footer && !g.Collapsed) == 2;
+                if (adaptive) return Math.Clamp(Math.Round(height * .54 + Math.Clamp((height - 600) * .45, 0, 54)), 320, 600);
+                if (pinnedEditor && group.Active.Title is "Properties" or "AI Generation")
+                {
+                    var remaining = pinnedSpace - Minimum(top);
+                    var ai = groups.First(g => g.Active.Title == "AI Generation").PreferredHeight;
+                    var aiHeight = Math.Clamp(remaining - 150, 198, Math.Max(198, ai));
+                    return group.Active.Title == "AI Generation" ? aiHeight
+                        : Math.Clamp(remaining - aiHeight, 110, Math.Max(110, group.PreferredHeight));
+                }
+                return group.PreferredHeight;
+            }
             double minimum = groups.Select((group, i) => group == footer ? 0 : group.Collapsed ? group.Header.Height :
                 i == primary ? Minimum(group) : Preferred(group)).Sum() + splitters.Length * 5;
-            bool pinned = primary == 0 && top.ContainsLayers && height > 0 && minimum > height;
+            bool pinned = primary == 0 && top.ContainsLayers && height > 0 && minimum > height + .5;
             if (pinned && top.Parent == grid)
             {
                 grid.Children.Remove(top);

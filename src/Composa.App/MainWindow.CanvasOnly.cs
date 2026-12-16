@@ -14,6 +14,7 @@ public sealed partial class MainWindow
     {
         if (settings.CanvasOnly == enabled) return;
         settings.CanvasOnly = enabled;
+        UpdateFitInset();
         if (persist) settings.Save();
         foreach (var host in canvasChrome) host.IsVisible = !enabled;
         aiFloatingLayer.IsVisible = !enabled;

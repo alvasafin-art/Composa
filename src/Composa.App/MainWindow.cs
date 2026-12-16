@@ -27,7 +27,7 @@ public sealed partial class MainWindow : Window
     private readonly List<EditorSession> sessions = [];
     private EditorSession? session;
     private readonly CanvasView canvas = new();
-    private readonly LayersPanel layers = new() { Width = 296 };
+    private readonly LayersPanel layers = new();
     private readonly HistoryPanel history = new();
     private readonly ChannelsPanel channels = new();
     private readonly NavigatorPanel navigator;
@@ -37,17 +37,19 @@ public sealed partial class MainWindow : Window
     private readonly StackPanel tabs = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private Grid documentTabBar = null!;
     private ScrollViewer documentTabScroll = null!;
-    private readonly TextBlock documentInfo = new() { Name = "DocumentInfo", FontSize = 11, Foreground = Palette.Secondary,
+    private readonly TextBlock documentInfo = new() { Name = "DocumentInfo", FontSize = 12, Foreground = Palette.Secondary,
         VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Border optionsHost = new() { Height = 40, Background = Palette.Panel, Padding = new Thickness(12, 0) };
-    private readonly Border toolOptionsHost = new();
+    private readonly Border toolOptionsHost = new() { Name = "ToolOptions" };
+    private readonly StackPanel toolActions = Ui.Row(5);
     private readonly Grid combinedOptions = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
     private readonly Dictionary<Tool, ToolButton> toolButtons = [];
-    private readonly TextBlock zoomText = new() { FontSize = 11.5, Foreground = Palette.Secondary };
+    private readonly TextBlock zoomText = new() { FontSize = UiTypography.Caption, Foreground = Palette.Secondary };
     private readonly Border commandNotice = new() { Background = Palette.PanelRaised, CornerRadius = new CornerRadius(5),
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false,
         Padding = new Thickness(12,6), Margin = new Thickness(10,8), IsVisible = false };
     private readonly TextBlock hintText = new() { Foreground = Palette.Secondary, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly StackPanel exportActions = Ui.Row(4);
     private readonly TextBlock warningText = new() { Foreground = Palette.SettingsWarningText, TextWrapping = TextWrapping.Wrap };
     private readonly Border canvasWarning;
     private readonly TextBlock aiText = new() { Foreground = Palette.Accent };
@@ -129,7 +131,7 @@ public sealed partial class MainWindow : Window
         EnableAiReferenceDrop(aiFloatingHost);
         aiFloatingHost.SizeChanged += (_, _) => RefreshAiFloatingPosition();
         aiFloatingLayer.Children.Add(aiFloatingHost);
-        commandNotice.Child = hintText;
+        commandNotice.Child = PaintLayout.Columns("*,Auto", 0, hintText, exportActions);
         canvasWarning = Ui.Warning(warningText);
         canvasWarning.Name = "CanvasWarning";
         canvasWarning.HorizontalAlignment = HorizontalAlignment.Center;
@@ -176,35 +178,38 @@ public sealed partial class MainWindow : Window
         PlaceTools(settings.ToolsPosition);
         SizeChanged += (_, _) => dock.UpdateWidths();
         dock.PresentationChanged += RefreshAiUi;
+        dock.PresentationChanged += RefreshPropertiesAccess;
         dock.SetTabbed(settings.TabbedPanels);
         AddAt(center, Chrome(dock), 5);
+        var dockOverlay = Chrome(dock.Overlay);
+        dockOverlay.ZIndex = 5;
+        Grid.SetColumnSpan(dockOverlay, center.ColumnDefinitions.Count);
+        center.Children.Add(dockOverlay);
         history.GoToRequested += GoToHistory;
 
         // The update notice sits under the menu, where it is visible without covering anything.
         BuildAiContextBar();
         combinedOptions.Children.Add(toolOptionsHost);
-        var assistantButton = Ui.TextButton("Assistant", ShowAssistant);
-        assistantButton.IsEnabled = false;
-        assistantButton.Content = Ui.Row(5, Icons.Create(Icons.Assistant, 15, Palette.Secondary),
-            Ui.Label(Locale.T("Assistant"), Palette.Secondary));
-        Avalonia.Automation.AutomationProperties.SetName(assistantButton, Locale.T("Assistant"));
-        assistantButton.Classes.Add("flat");
-        assistantButton.Classes.Add("header-action");
-        assistantButton.MinWidth = 0;
-        Locale.Tip(assistantButton, "Open the local editing Assistant");
-        generativeExpandButton = Ui.TextButton("Generative expand", () => _ = RunAi(AiTaskKind.GenerativeExpand));
-        generativeExpandButton.IsVisible = false;
-        Locale.Tip(generativeExpandButton, "Generate image content inside the extended crop frame");
+        AddHandler(PointerPressedEvent, DismissOptions, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        SizeChanged += (_, _) => CloseExtraOptions();
+        Deactivated += (_, _) => CloseExtraOptions();
         aiText.IsVisible = false;
-        var intelligentTools = Ui.Row(8, generativeExpandButton, aiContextHost, aiText, assistantButton);
-        AddAt(combinedOptions, intelligentTools, 1);
+        var intelligentTools = Ui.Row(8, aiContextHost, aiText);
+        toolActions.HorizontalAlignment = HorizontalAlignment.Right;
+        var optionsEnd = Ui.Row(8, intelligentTools, toolActions);
+        optionsEnd.VerticalAlignment = VerticalAlignment.Center;
+        AddAt(combinedOptions, optionsEnd, 1);
         optionsHost.Child = combinedOptions;
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*") };
-        root.Children.Add(BuildMenu());
+        root.Children.Add(BuildCommandBar());
         AddRow(root, Chrome(updateNotice), 1);
         AddRow(root, Chrome(BuildTabBar()), 2);
         AddRow(root, Chrome(optionsHost), 3);
         AddRow(root, center, 4);
+        Grid.SetRowSpan(optionOverlay, 5);
+        root.Children.Add(optionOverlay);
+        Grid.SetRowSpan(colorOverlay, 5);
+        root.Children.Add(colorOverlay);
         Content = root;
         aiFloatingLayer.IsVisible = !settings.CanvasOnly;
 
@@ -212,6 +217,7 @@ public sealed partial class MainWindow : Window
 
         canvas.ViewChanged += () => { UpdateZoomStatus(); RefreshAiFloatingPosition(); };
         canvas.CreateShapeRequested += at => _ = CreateShapeAt(at);
+        canvas.PaintShapeRequested += ChooseShapePaintTarget;
         canvas.Problem += message => { problem = message; UpdateStatus(); };
         canvas.TransformPreviewChanged += QueueTransformFields;
         canvas.ToolStateChanged += () => { if (session?.WarpEdit != null || optionsPresentation.Warp) RebuildOptions(); else refreshOptions?.Invoke(); UpdateColors(); RefreshAiUi(); UpdateStatus(); };
@@ -247,11 +253,11 @@ public sealed partial class MainWindow : Window
             : CanStartSmartMockupFor(session, layer));
         layers.EditAdjustmentRequested += layer => _ = EditAdjustmentLayer(layer, isNew: false);
         layers.NewAdjustmentRequested += kind => _ = NewAdjustmentLayer(kind);
-        layers.EditEffectRequested += (layer, kind) => _ = EditEffect(layer, kind);
+        layers.EditEffectRequested += (layer, kind, index) => _ = EditEffect(layer, kind, index);
         layers.NewEffectRequested += kind => _ = NewEffect(kind);
         layers.EditTagsRequested += layer => _ = EditLayerTags(layer);
         layers.EditBlendingRequested += layer => _ = EditBlending(layer);
-        layers.EditMaskPropertiesRequested += layer => _ = EditMaskProperties(layer);
+        layers.EditMaskPropertiesRequested += EditMaskProperties;
         layers.EditSmartObjectRequested += layer => OpenSmartObject(layer);
         layers.UpscaleRequested += layer => _ = UpscaleLocal(layer);
         layers.SmartMockupRequested += (layer, fromPhoto) => StartSmartMockup(layer, fromPhoto);
@@ -303,7 +309,16 @@ public sealed partial class MainWindow : Window
         layers.EditSmartFilterRequested += (layer, filter) => _ = SmartFilter(filter.Settings.Kind, layer, filter);
         layers.EditSmartFilterBlendingRequested += (layer, filter) => _ = SmartFilterBlending(layer, filter);
 
-        AddHandler(KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, LocalColorPointer, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, (sender, e) =>
+        {
+            if (finishColor == null) { OnWindowKeyDown(sender, e); return; }
+            if (e.Key is Key.Escape or Key.Enter && FocusManager?.GetFocusedElement() is not ComboBox { IsDropDownOpen: true })
+            {
+                finishColor(e.Key == Key.Enter);
+                e.Handled = true;
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnEditorContextKeyUp, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, e) =>
         {
@@ -597,6 +612,7 @@ public sealed partial class MainWindow : Window
 #endif
         if (session != null && session != next)
         {
+            finishColor?.Invoke(true);
             finishFilterWorkspace?.Invoke(false);
             editorContextFlyout?.Hide();
             upscaleChoice?.TrySetResult(0);
@@ -666,6 +682,7 @@ public sealed partial class MainWindow : Window
         CanvasPerformanceTrace.StageCompleted("Switch tab panels", panelsStart);
 #endif
         welcome.IsVisible = session == null;
+        if (session == null) dock.DismissFlyout();
         dock.LeftHost.IsVisible = dock.IsVisible = session != null;
         RebuildTabs();
         RebuildOptions();
@@ -696,9 +713,9 @@ public sealed partial class MainWindow : Window
             target.SmearMode = from.SmearMode; target.MarqueeKind = from.MarqueeKind; target.LassoKind = from.LassoKind;
             target.WandTolerance = from.WandTolerance; target.WandContiguous = from.WandContiguous;
             target.SampleAllLayers = from.SampleAllLayers;
-            target.ShapeKind = from.ShapeKind;
-            target.ShapePoints=from.ShapePoints; target.StarInnerRatio=from.StarInnerRatio; target.ShapeCornerRadius = from.ShapeCornerRadius; target.GradientRadial = from.GradientRadial; target.GradientToTransparent = from.GradientToTransparent; target.TextDefaults = from.TextDefaults;
-            target.ShapeLineWidth = from.ShapeLineWidth; target.WandMode = from.WandMode; target.ObjectEdgeOffset = from.ObjectEdgeOffset; target.View = from.View;
+            target.CopyShapeDefaultsFrom(from);
+            target.GradientRadial = from.GradientRadial; target.GradientToTransparent = from.GradientToTransparent; target.TextDefaults = from.TextDefaults;
+            target.WandMode = from.WandMode; target.ObjectEdgeOffset = from.ObjectEdgeOffset; target.View = from.View;
             target.SelectionExpandAmount = from.SelectionExpandAmount; target.SelectionContractAmount = from.SelectionContractAmount; target.SelectionFeatherAmount = from.SelectionFeatherAmount;
             target.CropRatio = from.CropRatio;
             target.SelectionBrushSize = from.SelectionBrushSize; target.SelectionBrushFeather = from.SelectionBrushFeather; target.SelectionBrushMode = from.SelectionBrushMode;
@@ -757,14 +774,17 @@ public sealed partial class MainWindow : Window
         tabTitles.Clear();
         foreach (var item in sessions)
         {
-            var label = Ui.Label("", item == session ? Palette.Foreground : Palette.Secondary);
-            var mode = Ui.Label("", Palette.Secondary, 11.5);
-            var close = new Button { Classes = { "flat" }, Padding = new Thickness(3), Content = Icons.Create(Icons.Close, 10), VerticalAlignment = VerticalAlignment.Center };
+            var label = Ui.Label("", item == session ? Palette.Foreground : Palette.Secondary,
+                weight: item == session ? FontWeight.SemiBold : FontWeight.Normal);
+            var mode = Ui.Label("", Palette.Weak, UiTypography.Caption);
+            var close = new Button { Classes = { "flat" }, Padding = new Thickness(3), Content = Icons.Create(Icons.Close, 11, Palette.Secondary), VerticalAlignment = VerticalAlignment.Center };
+            close.Width = close.Height = 24;
+            close.MinHeight = close.MinWidth = 0;
             close.Click += (_, e) => { _ = CloseSession(item); e.Handled = true; };
             var tab = new Border
             {
                 Tag = item,
-                Child = Ui.Row(5, label, mode, close), Padding = new Thickness(12, 4, 8, 4), CornerRadius = Palette.Capsule,
+                Child = Ui.Row(5, label, mode, close), Padding = new Thickness(11, 0, 7, 0), Height = 28, CornerRadius = Palette.FieldRadius,
                 Background = item == session ? Palette.ActiveTab : Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand)
             };
             if (item != session)
@@ -846,6 +866,7 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CloseSession(EditorSession item)
     {
         if (!sessions.Contains(item)) return true;
+        if (item == session) finishColor?.Invoke(true);
         if (item == session && finishFilterWorkspace is { } finish)
         {
             finish(false);
@@ -995,6 +1016,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        finishColor?.Invoke(true);
         if (finishFilterWorkspace is { } finish)
         {
             finish(false);
@@ -1107,6 +1129,46 @@ public sealed partial class MainWindow : Window
 
     // ---- Chrome -------------------------------------------------------------------------------------------------
 
+    internal const double ScrollArrowWidth = 24;
+
+    private static Grid ScrollStrip(ScrollViewer scroll, string left, string right, string namePrefix, bool pages = false)
+    {
+        var strip = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 0) };
+        Button Arrow(int direction, Icons.Icon icon, string tooltip, string name)
+        {
+            var button = Ui.IconButton(icon, tooltip, () =>
+            {
+                var width = Math.Max(1, scroll.Viewport.Width);
+                var next = scroll.Offset.X + direction * Math.Max(32, width * .75);
+                if (pages)
+                    next = direction > 0 ? (Math.Floor((scroll.Offset.X + .5) / width) + 1) * width
+                        : (Math.Ceiling((scroll.Offset.X - .5) / width) - 1) * width;
+                var end = Math.Max(0, scroll.Extent.Width - width);
+                scroll.Offset = new Vector(Math.Clamp(next, 0, end), 0);
+            }, 14);
+            button.Name = name;
+            button.Classes.Add("flat");
+            button.Width = ScrollArrowWidth;
+            button.MinWidth = 0;
+            button.Padding = new Thickness(0);
+            button.IsVisible = false;
+            return button;
+        }
+        var before = Arrow(-1, Icons.ChevronLeft, left, namePrefix + "Left");
+        var after = Arrow(1, Icons.ChevronRight, right, namePrefix + "Right");
+        strip.Children.Add(before);
+        AddAt(strip, scroll, 1);
+        AddAt(strip, after, 2);
+        scroll.ScrollChanged += (_, _) =>
+        {
+            var overflow = scroll.Extent.Width > strip.Bounds.Width + .5;
+            before.IsVisible = after.IsVisible = overflow;
+            before.IsEnabled = scroll.Offset.X > .5;
+            after.IsEnabled = scroll.Offset.X + scroll.Viewport.Width < scroll.Extent.Width - .5;
+        };
+        return strip;
+    }
+
     private Control BuildTabBar()
     {
         var newButton = Ui.IconButton(Icons.Plus, "New canvas (Ctrl+N)", () => _ = NewCanvas());
@@ -1121,37 +1183,18 @@ public sealed partial class MainWindow : Window
             Ui.IconButton(Icons.ZoomOut, "Zoom out (Ctrl+-)", canvas.ZoomOut), Ui.IconButton(Icons.ZoomIn, "Zoom in (Ctrl++)", canvas.ZoomIn));
         foreach (var button in zoomControls.Children.OfType<Button>()) { button.MinWidth = 0; button.Classes.Add("flat"); }
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Background = Palette.Window, Margin = new Thickness(6, 2) };
+        // The tab strip must not resize the viewport when UI font metrics change.
+        grid.MinHeight = 28;
+        foreach (var action in zoomControls.Children.OfType<Button>().Where(b => b.Content is string))
+        {
+            action.Padding = new Thickness(6, 0);
+            action.MinHeight = 0;
+            action.Height = 28;
+            action.VerticalContentAlignment = VerticalAlignment.Center;
+        }
         documentTabBar = grid;
         grid.Children.Add(newButton);
-        var strip = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 0) };
-        Button Arrow(int direction, Icons.Icon icon, string tooltip, string name)
-        {
-            var button = Ui.IconButton(icon, tooltip, () =>
-            {
-                var step = Math.Max(32, scroll.Viewport.Width * .75);
-                var end = Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width);
-                scroll.Offset = new Vector(Math.Clamp(scroll.Offset.X + direction * step, 0, end), 0);
-            }, 14);
-            button.Name = name;
-            button.Classes.Add("flat");
-            button.Width = 24;
-            button.MinWidth = 0;
-            button.Padding = new Thickness(0);
-            button.IsVisible = false;
-            return button;
-        }
-        var before = Arrow(-1, Icons.ChevronLeft, "Scroll document tabs left", "DocumentTabsLeft");
-        var after = Arrow(1, Icons.ChevronRight, "Scroll document tabs right", "DocumentTabsRight");
-        strip.Children.Add(before);
-        AddAt(strip, scroll, 1);
-        AddAt(strip, after, 2);
-        scroll.ScrollChanged += (_, _) =>
-        {
-            var overflow = scroll.Extent.Width > strip.Bounds.Width + .5;
-            before.IsVisible = after.IsVisible = overflow;
-            before.IsEnabled = scroll.Offset.X > .5;
-            after.IsEnabled = scroll.Offset.X + scroll.Viewport.Width < scroll.Extent.Width - .5;
-        };
+        var strip = ScrollStrip(scroll, "Scroll document tabs left", "Scroll document tabs right", "DocumentTabs");
         AddAt(grid, strip, 1);
         AddAt(grid, zoomControls, 2);
         grid.Name = "DocumentTabBar";
@@ -1264,8 +1307,8 @@ public sealed partial class MainWindow : Window
         foregroundSwatch.Cursor = backgroundSwatch.Cursor = new Cursor(StandardCursorType.Hand);
         Locale.Tip(foregroundSwatch, Locale.T("Foreground color"));
         Locale.Tip(backgroundSwatch, Locale.T("Background color"));
-        foregroundSwatch.PointerPressed += (_, _) => _ = PickColor(foreground: true);
-        backgroundSwatch.PointerPressed += (_, _) => _ = PickColor(foreground: false);
+        foregroundSwatch.PointerPressed += (_, e) => { if (e.GetCurrentPoint(foregroundSwatch).Properties.IsLeftButtonPressed) _ = PickColor(true); };
+        backgroundSwatch.PointerPressed += (_, e) => { if (e.GetCurrentPoint(backgroundSwatch).Properties.IsLeftButtonPressed) _ = PickColor(false); };
         backgroundSwatch.Margin = new Thickness(14, 14, 0, 0);
         foregroundSwatch.HorizontalAlignment = backgroundSwatch.HorizontalAlignment = HorizontalAlignment.Left;
         foregroundSwatch.VerticalAlignment = backgroundSwatch.VerticalAlignment = VerticalAlignment.Top;
@@ -1284,6 +1327,7 @@ public sealed partial class MainWindow : Window
         };
         // Keep all tools and the swatches together on ordinary-height windows.
         // Very small windows can still scroll the complete rail.
+        canvas.SizeChanged += (_, _) => FitBottomTools(rail);
         tools.SizeChanged += (_, e) =>
         {
             if (rail.Orientation == Orientation.Horizontal) return;
@@ -1354,56 +1398,7 @@ public sealed partial class MainWindow : Window
         backgroundSwatch.Background = new SolidColorBrush(session.Background.ToDisplay(session.Document.Profile, DisplayProfile));
         syncBrushColor?.Invoke();
         syncGradientColors?.Invoke();
-    }
-
-    private async Task PickColor(bool foreground)
-    {
-        if (session == null || finishFilterWorkspace != null) return;
-        var target = session;
-        // Text being typed follows the foreground color, so it previews the picker's working color as the Type bar's own
-        // swatch does (on the selected letters, or all of them), and goes back to its own colors on Cancel.
-        var editing = foreground ? target.TextEdit : null;
-        var original = target.CurrentTextStyle;
-        var textLayer = foreground && editing == null && RailTool(target.Tool) == Tool.Text &&
-            target.ActiveLayer is { Text: not null } selected && !target.PixelsLocked(selected) ? selected : null;
-        if (textLayer != null) target.Begin("Change Text Style");
-        void Recolor(SKColor color)
-        {
-            var opaque = (uint)color | 0xFF000000;
-            if (editing != null && target.TextEdit == editing) target.SetTextColor(opaque);
-            else if (textLayer != null) target.PreviewTextStyle(textLayer, style => style.WithColor(opaque, 0, 0));
-        }
-        var picker = new WorkingColorPicker(foreground ? target.Foreground : target.Background, target.Document.Profile,
-            DisplayProfile, compact: true, colorMode: target.Document.ColorMode);
-        picker.Changed += Recolor;
-        bool accepted;
-        canvas.StartFilterPointer = point =>
-        {
-            var x = (int)Math.Floor(point.X);
-            var y = (int)Math.Floor(point.Y);
-            if (target.Document.Bounds.Contains(x, y) && target.SampleColor(x, y) is { Alpha: > 0 } sampled)
-                picker.Set(sampled);
-            return false;
-        };
-        canvas.SetFilterPicker(true);
-        try { accepted = await ShowPropertiesEditor(foreground ? "Foreground Color" : "Background Color", picker); }
-        finally
-        {
-            canvas.StartFilterPointer = null;
-            canvas.SetFilterPicker(false);
-            if (textLayer != null) target.Cancel();
-        }
-        SKColor? picked = accepted && session == target ? picker.Color : null;
-        if (picked is not { } color)
-        {
-            if (editing != null && target.TextEdit == editing) target.RestoreTextColors(original);
-            return;
-        }
-        if (foreground) target.Foreground = color; else target.Background = color;
-        if (textLayer != null && target.ActiveLayer?.Id == textLayer.Id) target.SetTextColor((uint)color | 0xFF000000);
-        else Recolor(color);
-        UpdateColors();
-        refreshOptions?.Invoke();
+        syncShapeColors?.Invoke();
     }
 
     /// <summary>Opens a text layer for typing on the canvas.</summary>
@@ -1419,21 +1414,15 @@ public sealed partial class MainWindow : Window
 
     public void SelectTool(Tool tool)
     {
+        finishColor?.Invoke(true);
         if (session == null) return;
         session.Tool = tool;
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();
-        if (!settings.CanvasOnly && (tool == Tool.Gradient ||
-            tool == Tool.Brush && session.CanEditPixels && !session.IsEditingMask && !session.IsEditingComponent))
-        {
-            var properties = dock.Section("Properties");
-            dock.SetVisible(properties, true);
-            dock.Activate(properties);
-        }
         RebuildOptions(updateLayout: false);
         UpdateStatus();
-        // The Move bar has a second row. Settle the viewport before the next pointer event maps its coordinates.
+        // Settle the viewport before the next pointer event maps its coordinates.
         UpdateLayout();
     }
 

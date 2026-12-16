@@ -159,8 +159,7 @@ public class ProfessionalToolsUiTests
         using (var exported = session.Flatten()) Assert.Equal(before, exported.GetPixel(39, 30));
         Assert.Equal(history, session.History.CurrentId);
         Screenshots.Save(window, "professional-smart-filter-preview");
-        panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Cancel"))
-            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PropertiesTest.Press(panel, "Cancel");
         await edit;
         Assert.Null(Preview()); Assert.Equal(before, ViewportPixel()); Assert.Equal(history, session.History.CurrentId);
         Assert.Same(source, session.ActiveLayer!.Pixels); Assert.Null(session.ActiveLayer.FilterSource); Assert.False(session.IsInteracting);

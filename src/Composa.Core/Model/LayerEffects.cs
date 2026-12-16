@@ -130,7 +130,7 @@ public sealed record GradientOverlayEffect
 /// any time; the pixels themselves are never touched. A null member means the effect is absent; a disabled one keeps
 /// its settings and stays listed under the layer.
 /// </summary>
-public sealed record LayerEffects
+public sealed partial record LayerEffects
 {
     public StrokeEffect? Stroke { get; init; }
     public ShadowEffect? Shadow { get; init; }
@@ -145,7 +145,7 @@ public sealed record LayerEffects
 
     [JsonIgnore] public bool IsEmpty => Stroke == null && Shadow == null && ColorOverlay == null && InnerShadow == null && OuterGlow == null && InnerGlow == null && GradientOverlay == null;
 
-    /// <summary>The effects present, in the order they are listed under a layer.</summary>
+    /// <summary>The distinct effect types. Use Entries to preserve order and repeated instances.</summary>
     [JsonIgnore] public IEnumerable<LayerEffectKind> Kinds => Enum.GetValues<LayerEffectKind>().Where(Contains);
 
     public bool Contains(LayerEffectKind kind) => kind switch
@@ -181,7 +181,8 @@ public sealed record LayerEffects
         _ => InnerShadow?.Color
     };
 
-    public LayerEffects WithColor(LayerEffectKind kind, uint color) => kind switch
+    public LayerEffects WithColor(LayerEffectKind kind, uint color) =>
+        Stack != null && Instance(kind, -1) is { } item ? ReplaceInstance(kind, -1, item.WithColor(kind, color)) : kind switch
     {
         LayerEffectKind.Stroke => this with { Stroke = Stroke == null ? null : Stroke with { Color = color } },
         LayerEffectKind.DropShadow => this with { Shadow = Shadow == null ? null : Shadow with { Color = color } },
@@ -192,7 +193,8 @@ public sealed record LayerEffects
         _ => this with { InnerShadow = InnerShadow == null ? null : InnerShadow with { Color = color } }
     };
 
-    public LayerEffects WithEnabled(LayerEffectKind kind, bool enabled) => kind switch
+    public LayerEffects WithEnabled(LayerEffectKind kind, bool enabled) =>
+        Stack != null && Instance(kind, -1) is { } item ? ReplaceInstance(kind, -1, item.WithEnabled(kind, enabled)) : kind switch
     {
         LayerEffectKind.Stroke => this with { Stroke = Stroke == null ? null : Stroke with { Enabled = enabled } },
         LayerEffectKind.DropShadow => this with { Shadow = Shadow == null ? null : Shadow with { Enabled = enabled } },
@@ -203,7 +205,7 @@ public sealed record LayerEffects
         _ => this with { InnerShadow = InnerShadow == null ? null : InnerShadow with { Enabled = enabled } }
     };
 
-    public LayerEffects Without(LayerEffectKind kind) => kind switch
+    public LayerEffects Without(LayerEffectKind kind) => Stack != null ? RemoveInstance(kind, -1) : kind switch
     {
         LayerEffectKind.Stroke => this with { Stroke = null },
         LayerEffectKind.DropShadow => this with { Shadow = null },
@@ -215,7 +217,8 @@ public sealed record LayerEffects
     };
 
     /// <summary>Takes one effect (present or absent) over from another set.</summary>
-    public LayerEffects WithFrom(LayerEffectKind kind, LayerEffects source) => kind switch
+    public LayerEffects WithFrom(LayerEffectKind kind, LayerEffects source) =>
+        Stack != null ? ReplaceOrInsertFirst(kind, source) : kind switch
     {
         LayerEffectKind.Stroke => this with { Stroke = source.Stroke },
         LayerEffectKind.DropShadow => this with { Shadow = source.Shadow },
@@ -227,7 +230,12 @@ public sealed record LayerEffects
     };
 
     /// <summary>Only the effects that are switched on, with every value inside its range.</summary>
-    public LayerEffects Visible() => new()
+    public LayerEffects Visible() => Stack == null ? VisibleFields()
+        : VisibleStacks.GetValue(Stack, static stack => FromEntries(stack.Items.Select(item => item.VisibleFields())));
+
+    // A single input stack can be queried many times per frame by bounds, culling and tile rendering.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<EffectStack, LayerEffects> VisibleStacks = new();
+    private LayerEffects VisibleFields() => new()
     {
         Stroke = Stroke?.Enabled == true ? Stroke.Clamped() : null,
         Shadow = Shadow?.Enabled == true ? Shadow.Clamped() : null,
@@ -239,7 +247,8 @@ public sealed record LayerEffects
     };
 
     /// <summary>Every value inside its range, for settings read from a file.</summary>
-    public LayerEffects Clamped() => new()
+    public LayerEffects Clamped() => Stack == null ? ClampedFields() : MapEntries(item => item.ClampedFields());
+    private LayerEffects ClampedFields() => new()
     {
         Stroke = Stroke?.Clamped(), Shadow = Shadow?.Clamped(), ColorOverlay = ColorOverlay?.Clamped(), InnerShadow = InnerShadow?.Clamped(),
         OuterGlow = OuterGlow?.Clamped(), InnerGlow = InnerGlow?.Clamped(), GradientOverlay = GradientOverlay?.Clamped()
@@ -248,6 +257,7 @@ public sealed record LayerEffects
     /// <summary>How far the visible effects reach beyond the layer's pixels, in layer pixels.</summary>
     public int Margin()
     {
+        if (Stack != null) return Stack.Items.Max(item => item.Margin());
         var visible = Visible();
         double margin = 0;
         if (visible.Stroke is { Inside: false } stroke && stroke.Opacity > 0) margin = Math.Max(margin, stroke.Size);

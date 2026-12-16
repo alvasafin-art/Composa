@@ -100,6 +100,7 @@ public sealed partial class CanvasView
 
         if (aiContextBounds is { } aiBounds && session.Selection != null && !session.IsPaintingSelection && drag == Drag.None)
         {
+            var contextLabel = Locale.T("AI context");
             var screen = view.MapRect(new SKRect(aiBounds.Left, aiBounds.Top, aiBounds.Right, aiBounds.Bottom));
             steps.Add(canvas =>
             {
@@ -110,9 +111,9 @@ public sealed partial class CanvasView
                 using var label = new SKPaint { Color = line.Color, IsAntialias = true };
                 var baseline = Math.Max(13 * hair, screen.Top - 4 * hair);
                 using var plate = new SKPaint { Color = new SKColor(29, 24, 41, 225), IsAntialias = true };
-                canvas.DrawRoundRect(new SKRect(screen.Left, baseline - 12 * hair, screen.Left + font.MeasureText("AI context") + 8 * hair, baseline + 3 * hair), 2 * hair, 2 * hair, plate);
+                canvas.DrawRoundRect(new SKRect(screen.Left, baseline - 12 * hair, screen.Left + font.MeasureText(contextLabel) + 8 * hair, baseline + 3 * hair), 2 * hair, 2 * hair, plate);
                 label.Color = new SKColor(225, 215, 255);
-                canvas.DrawText("AI context", screen.Left + 4 * hair, baseline, font, label);
+                canvas.DrawText(contextLabel, screen.Left + 4 * hair, baseline, font, label);
             });
         }
 
@@ -222,6 +223,7 @@ public sealed partial class CanvasView
             });
         }
 
+        CaptureShadowHandle(steps, view);
         if (ShowShapeParameters() && session.ActiveLayer is {} shapeLayer && drag is Drag.None or Drag.ShapeParameter)
         {
             var handles = ShapeHandles(shapeLayer).Select(h => (h.Index, Point: view.MapPoint(shapeLayer.Matrix.MapPoint(h.Local)))).ToArray();

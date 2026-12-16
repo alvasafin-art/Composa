@@ -66,7 +66,9 @@ public sealed class EditorWorkflowUiTests
             Assert.Equal(left, title.ControlBounds.Left, 3);
             Assert.Equal(left, price.ControlBounds.Left, 3);
 
-            var photoAt = At(w, photo.ControlBounds.MidX, photo.ControlBounds.MidY);
+            // Keep the anchor click separate from the later group click at the center.
+            // Grouping via the session does not reset the platform's double-click counter.
+            var photoAt = At(w, photo.ControlBounds.MidX + 24, photo.ControlBounds.MidY);
             Click(w, photoAt);
             Assert.Equal(photo.Id, s.AlignmentAnchor?.Id);
             Assert.Equal(3, s.Document.SelectedLayerIds.Count);

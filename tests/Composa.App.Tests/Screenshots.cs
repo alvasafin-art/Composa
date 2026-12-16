@@ -31,7 +31,16 @@ internal static class Screenshots
             Thread.Sleep(1); // Test-only pump: the normal asynchronous worker and publication remain enabled.
         }
     }
-    public static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "../../../../../artifacts/screenshots");
+    // --artifacts-path changes the number of parent directories above the test host.
+    private static string Repository()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "Composa.slnx"))) return dir.FullName;
+        return Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+    }
+
+    internal static readonly string Root = Repository();
+    public static readonly string Folder = Path.Combine(Root, "artifacts", "screenshots");
 
     /// <summary>Renders what is pending for a window and saves its frame as name.png. Returns false when there is no frame.</summary>
     public static bool Save(TopLevel window, string name, bool recording = false)

@@ -25,7 +25,7 @@ public sealed class DockSection(string title, Control content, DockPanelState st
 }
 
 /// <summary>Both sides share one ordered set of panel placements. Only the active tab is attached to each group.</summary>
-public sealed class SideDock : UserControl
+public sealed partial class SideDock : UserControl
 {
     private readonly DockSection[] sections;
     private readonly Action<Control, string> dragHeader;
@@ -42,6 +42,9 @@ public sealed class SideDock : UserControl
         this.dragHeader = dragHeader;
         sections = panels;
         Content = rightHost;
+        Overlay.SizeChanged += (_, _) => PositionFlyout();
+        if (sections.FirstOrDefault(s => s.Title == "Layers")?.Content is LayersPanel layers)
+            layers.RequestFullList = () => SetCompactLayers(false);
         Rebuild();
     }
 
@@ -50,15 +53,32 @@ public sealed class SideDock : UserControl
     internal IEnumerable<(int Index, DockColumn View)> Columns(bool onLeft) =>
         columns.Where(pair => pair.Key.Left == onLeft).Select(pair => (pair.Key.Column, pair.Value));
 
+    internal IEnumerable<DockSection> FocusedPanels => columns.Values
+        .Select(column => column.FocusedGroup?.Active).OfType<DockSection>();
+
+    internal void RestoreFocus(IEnumerable<DockSection> panels)
+    {
+        foreach (var panel in panels)
+            if (groups.TryGetValue(panel, out var group) && group.Active == panel)
+                Column(panel).FocusPanel(group);
+    }
+
     internal bool ShareTabs(DockSection first, DockSection second) =>
         first.State.Left == second.State.Left && first.State.Column == second.State.Column &&
         GroupKey(first) == GroupKey(second);
 
-    public bool Presents(DockSection section) => groups.TryGetValue(section, out var group) && group.Active == section && !section.State.Collapsed;
+    public bool Presents(DockSection section) => section.State.Visible && (flyout?.Active == section ||
+        CompactList(section) || groups.TryGetValue(section, out var group) && group.Active == section && !group.Collapsed);
 
     public void Activate(DockSection section)
     {
+        if (IsMinimized(section))
+        {
+            if (flyout?.Active != section) ShowFlyout(section);
+            return;
+        }
         if (!section.State.Visible || !groups.TryGetValue(section, out var group)) return;
+        if (group.FoldedForFocus) Column(section).FocusPanel(null);
         if (group.Active == section && !section.State.Collapsed) return;
         section.State = section.State with { Collapsed = false };
         MarkActive(section);
@@ -69,6 +89,8 @@ public sealed class SideDock : UserControl
 
     public void SetCollapsed(DockSection section, bool collapsed)
     {
+        if (groups.TryGetValue(section, out var current) && (current.FoldedForFocus || Column(section).FocusedGroup == current))
+            Column(section).FocusPanel(null);
         if (section.State.Collapsed == collapsed) return;
         section.State = section.State with { Collapsed = collapsed };
         if (groups.TryGetValue(section, out var group) && group.Active == section)
@@ -92,7 +114,8 @@ public sealed class SideDock : UserControl
     {
         if (section.ExtraHeight == height) return;
         section.ExtraHeight = height;
-        if (Presents(section)) Column(section).FitHeight();
+        if (flyout?.Active == section) PositionFlyout();
+        else if (groups.ContainsKey(section) && Presents(section)) Column(section).FitHeight();
     }
 
     public void SetVisible(DockSection section, bool visible)
@@ -149,7 +172,8 @@ public sealed class SideDock : UserControl
             foreach (var panel in Ordered(onLeft).Where(panel => panel != moved && panel.State.Column >= column))
                 panel.State = panel.State with { Column = panel.State.Column + 1 };
         var weight = order.FirstOrDefault()?.State.ColumnWeight ?? 1;
-        moved.State = moved.State with { TabGroup = null, Standalone = true, ActiveTab = true, ColumnWeight = weight };
+        moved.State = moved.State with { TabGroup = null, Standalone = true, ActiveTab = true, ColumnWeight = weight,
+            Compact = false, IconOnly = false, Collapsed = false };
         order.Insert(index < 0 ? order.Count : index, moved);
         ApplyOrder(order, onLeft, column);
     }
@@ -173,7 +197,7 @@ public sealed class SideDock : UserControl
         order.InsertRange(first, target);
         foreach (var panel in target)
             panel.State = panel.State with { TabGroup = groupId, Standalone = false, ActiveTab = panel == moved, ColumnWeight = anchor.State.ColumnWeight };
-        moved.State = moved.State with { Collapsed = false };
+        moved.State = moved.State with { Collapsed = false, Compact = false, IconOnly = false };
         ApplyOrder(order, onLeft, column);
     }
 
@@ -219,12 +243,18 @@ public sealed class SideDock : UserControl
 
     private void Rebuild()
     {
+        DismissFlyout(notify: false);
+        railButtons.Clear();
+        if (compactHolder != null) compactHolder.Child = null;
+        compactHolder = null;
         foreach (var group in groups.Values.Distinct()) group.Release();
         groups.Clear();
         columns.Clear();
         LeftHost.Child = null;
         rightHost.Child = null;
         foreach (var section in sections) section.Frame = null;
+        foreach (var section in sections)
+            if (section.Content is LayersPanel list) list.UseCompactList(CompactList(section));
         LeftHost.Child = BuildSide(true);
         rightHost.Child = BuildSide(false);
         UpdateWidths();
@@ -234,7 +264,8 @@ public sealed class SideDock : UserControl
     private Grid BuildSide(bool onLeft)
     {
         var host = new Grid();
-        foreach (var columnPanels in Ordered(onLeft).GroupBy(panel => panel.State.Column).OrderBy(group => group.Key))
+        foreach (var columnPanels in Ordered(onLeft).Where(section => !InRail(section) && !CompactList(section))
+            .GroupBy(panel => panel.State.Column).OrderBy(group => group.Key))
         {
             var panelGroups = new List<DockGroup>();
             foreach (var members in columnPanels.GroupBy(GroupKey))
@@ -246,6 +277,7 @@ public sealed class SideDock : UserControl
             }
             if (panelGroups.Count == 0) continue;
             var column = new DockColumn(panelGroups.ToArray(), () => LayoutChanged?.Invoke());
+            column.PanelFocusChanged += () => PresentationChanged?.Invoke();
             columns[(onLeft, columnPanels.Key)] = column;
             if (host.ColumnDefinitions.Count > 0)
             {
@@ -275,7 +307,7 @@ public sealed class SideDock : UserControl
             Grid.SetColumn(column, host.ColumnDefinitions.Count - 1);
             host.Children.Add(column);
         }
-        return host;
+        return WithRail(onLeft, host);
     }
 
     internal static double ColumnWidth(double available, int count) =>
@@ -285,8 +317,11 @@ public sealed class SideDock : UserControl
     {
         int left = Columns(true).Count(), right = Columns(false).Count();
         var available = TopLevel.GetTopLevel(this)?.ClientSize.Width ?? 1440;
-        double width = ColumnWidth(available, left + right);
-        LeftHost.Width = left * width;
-        Width = right * width;
+        var leftRail = RailWidth(true);
+        var rightRail = RailWidth(false);
+        double width = ColumnWidth(available - leftRail - rightRail, left + right);
+        LeftHost.Width = left * width + leftRail;
+        Width = right * width + rightRail;
+        PositionFlyout();
     }
 }

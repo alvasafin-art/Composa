@@ -15,6 +15,155 @@ namespace Composa.App.Tests;
 public class EffectsUiTests
 {
     [AvaloniaFact]
+    public void Selecting_the_second_outline_in_properties_targets_the_right_layer_row_and_delete()
+    {
+        var window = new MainWindow { Width = 1200, Height = 850 };
+        var editor = EditorSession.NewCanvas(180, 180, SKColors.Beige);
+        void Pump() { Dispatcher.UIThread.RunJobs(); window.UpdateLayout(); }
+        void Click(string name)
+        {
+            var button = window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == name);
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump();
+        }
+        try
+        {
+            window.Show();
+            window.AddSession(editor);
+            var layer = editor.ActiveLayer!;
+            editor.AddEffect(layer, LayerEffectKind.Stroke);
+            editor.DuplicateEffect(layer, LayerEffectKind.Stroke, 0);
+            Pump();
+            Click("InspectEffect1");
+            Assert.Equal(1, editor.SelectedEffectIndex);
+            var size = window.GetVisualDescendants().OfType<StackPanel>().Single(c => c.Name == "LayerEffectProperties")
+                .GetVisualDescendants().OfType<SliderField>().Single(c => c.Label == "Size");
+            size.Nudge(5);
+            Pump();
+            Assert.Equal(4, layer.Effects!.Entries[0].Stroke!.Size);
+            Assert.Equal(9, layer.Effects.Entries[1].Stroke!.Size);
+            Assert.True(Screenshots.Save(window, "ordered-layer-effects"));
+            Click("RemoveEffect");
+            Assert.Single(layer.Effects!.Entries);
+            Assert.Equal(4, layer.Effects.Stroke!.Size);
+            editor.Undo();
+            Assert.Equal(9, editor.ActiveLayer!.Effects!.Entries[1].Stroke!.Size);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void Direct_gestures_keep_focus_style_links_and_target_across_undo_and_tabs()
+    {
+        var window = new MainWindow { Width = 1180, Height = 870 };
+        var s = EditorSession.NewCanvas(320, 220, SKColors.SlateGray);
+        var other = EditorSession.NewCanvas(200, 100, SKColors.White);
+        void Pump() { Dispatcher.UIThread.RunJobs(); window.UpdateLayout(); }
+        T Find<T>(string name) where T : Control => window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+        void Click(string name)
+        {
+            var button = Find<Button>(name);
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump();
+        }
+        SliderField Size() => Find<StackPanel>("LayerEffectProperties").GetVisualDescendants()
+            .OfType<SliderField>().Single(f => f.Label == "Size");
+        try
+        {
+            window.Show();
+            window.AddSession(s);
+            var first = s.ActiveLayer!;
+            s.AddBlankLayer();
+            var second = s.ActiveLayer!;
+            s.SelectLayer(first.Id);
+            s.AddEffect(first, LayerEffectKind.Stroke);
+            var style = s.CreateLayerStyle(first, LayerStyleKind.Appearance, "Outline")!;
+            Pump();
+            var slider = Size();
+            var step = s.History.Count;
+            var track = slider.TrackBounds;
+            Point At(double t) => slider.TranslatePoint(new Point(track.Left + track.Width * t, track.Center.Y), window)!.Value;
+            window.MouseDown(At(.4), MouseButton.Left);
+            window.MouseMove(At(.6), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(At(.8), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(At(.8), MouseButton.Left);
+            Pump();
+            Assert.Equal(step + 1, s.History.Count);
+            Assert.Same(slider, Size());
+            Assert.True(slider.IsKeyboardFocusWithin);
+            var changed = first.Effects!.Stroke!.Size;
+            Assert.True(changed > 10);
+            Assert.True(s.StyleOverrides(first, LayerStyleKind.Appearance).HasFlag(StyleFields.EffectStroke));
+            s.Undo();
+            Pump();
+            Assert.Equal(4, Size().Value);
+            s.Redo();
+            Pump();
+            Assert.Equal(changed, Size().Value);
+            Assert.Equal(style.Id, s.LinkedStyle(s.ActiveLayer!, LayerStyleKind.Appearance)!.Id);
+            Find<CheckBox>("EffectEnabled").IsChecked = false;
+            Pump();
+            Assert.False(s.ActiveLayer!.Effects!.Stroke!.Enabled);
+            Click("ResetEffect");
+            Assert.False(s.ActiveLayer.Effects.Stroke.Enabled);
+            Assert.Equal(4, Size().Value);
+            s.Undo();
+            Pump();
+            Assert.Equal(changed, Size().Value);
+            var old = Size();
+            window.SelectTool(Tool.Brush);
+            Assert.Equal(Tool.Brush, s.Tool);
+            window.AddSession(other);
+            other.AddEffect(other.ActiveLayer!, LayerEffectKind.Stroke);
+            old.Nudge(5);
+            Assert.Equal(4, other.ActiveLayer!.Effects!.Stroke!.Size);
+            window.AddSession(s);
+            Pump();
+            Assert.Equal(changed, Size().Value);
+            var stale = Size();
+            s.SelectLayer(second.Id);
+            stale.Nudge(-1);
+            Assert.Null(s.SelectedEffect);
+            Assert.Null(s.ActiveLayer!.Effects);
+            Assert.Equal(changed, s.Document.Find(first.Id)!.Effects!.Stroke!.Size);
+            s.SelectLayer(first.Id);
+            s.SelectEffect(s.ActiveLayer!, LayerEffectKind.Stroke);
+            s.NotifyLayersChanged();
+            Pump();
+            Click("BackToLayer");
+            Assert.Null(s.SelectedEffect);
+            Assert.NotNull(Find<StackPanel>("ObjectProperties"));
+            s.SelectEffect(s.ActiveLayer!, LayerEffectKind.Stroke);
+            s.NotifyLayersChanged();
+            Pump();
+            Click("RemoveEffect");
+            Assert.Null(s.SelectedEffect);
+            Assert.Null(s.ActiveLayer!.Effects);
+            s.Undo();
+            Assert.Equal(changed, s.ActiveLayer!.Effects!.Stroke!.Size);
+            s.SelectEffect(s.ActiveLayer, LayerEffectKind.Stroke);
+            s.NotifyLayersChanged();
+            Pump();
+            var beforeMask = Size();
+            s.AddMask(s.ActiveLayer!);
+            Pump();
+            Assert.Null(s.SelectedEffect);
+            Assert.False(s.CanAddEffect);
+            beforeMask.Nudge(-1);
+            Assert.Equal(changed, s.ActiveLayer!.Effects!.Stroke!.Size);
+            s.EditRgbChannels();
+            s.SelectLayer(second.Id, extend: true);
+            Assert.False(s.CanAddEffect);
+        }
+        finally
+        {
+            s.MarkSaved("effects.cmps");
+            other.MarkSaved("other.cmps");
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void Effect_rows_select_edit_and_delete()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
@@ -41,7 +190,7 @@ public class EffectsUiTests
         var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
         var rows = panel.GetVisualDescendants().OfType<Border>().Where(b => b.Tag is ValueTuple<Layer, LayerEffectKind>).ToList();
         Assert.Equal(3, rows.Count);
-        Assert.Equal(LayerEffectKind.OuterGlow, ((ValueTuple<Layer, LayerEffectKind>)rows[^1].Tag!).Item2);
+        Assert.Equal(LayerEffectKind.DropShadow, ((ValueTuple<Layer, LayerEffectKind>)rows[^1].Tag!).Item2);
         var strokeRow = rows.Single(r => ((ValueTuple<Layer, LayerEffectKind>)r.Tag!).Item2 == LayerEffectKind.Stroke);
         var point = strokeRow.TranslatePoint(new Point(120, strokeRow.Bounds.Height / 2), window)!.Value;
         window.MouseDown(point, MouseButton.Left);
@@ -49,16 +198,15 @@ public class EffectsUiTests
         Dispatcher.UIThread.RunJobs();
         Assert.Equal((layer.Id, LayerEffectKind.Stroke), session.SelectedEffect);
 
-        // The second click of a double-click opens the effect's settings with a live preview.
-        window.MouseDown(point, MouseButton.Left);
-        window.MouseUp(point, MouseButton.Left);
-        Dispatcher.UIThread.RunJobs();
         Assert.Empty(window.OwnedWindows);
-        var editor = window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
+        Assert.Null(PropertiesTest.Find(window));
+        var editor = window.GetVisualDescendants().OfType<StackPanel>().Single(panel => panel.Name == "LayerEffectProperties");
+        Assert.False(session.IsInteracting);
         Assert.Equal("Stroke", editor.GetVisualAncestors().OfType<DockGroup>().First().Active.ContextTitle);
         Screenshots.Save(window, "23-stroke-properties");
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
+        Assert.Null(session.SelectedEffect);
         Assert.Equal(8, session.Document.Find(layer.Id)!.Effects!.Stroke!.Size);
 
         // Delete removes the highlighted effect rather than the layer.

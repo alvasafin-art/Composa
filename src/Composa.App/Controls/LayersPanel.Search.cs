@@ -10,7 +10,7 @@ public sealed partial class LayersPanel
 {
     private readonly TextBox search = new() { PlaceholderText = Locale.T("Find layers / #tag"), MaxLength = 256, MinWidth = 0 };
     private readonly ComboBox searchKind = new() { ItemsSource = new[] { "All kinds", "Pixels", "Text", "Shapes", "Adjustments", "Smart Objects", "Groups" }.Select(Locale.T).ToArray(), SelectedIndex = 0, MinWidth = 0, Height = HeaderFieldHeight, FontSize = 12, Padding = new Thickness(8, 0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center };
-    private readonly TextBlock searchStatus = new() { Foreground = Palette.Secondary, FontSize = 11, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    private readonly TextBlock searchStatus = new() { Foreground = Palette.Secondary, FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private Button resetEmptyFilter = null!;
     private HashSet<(Guid? Board, Guid Layer)>? filterRows;
     private int filterMatchCount;
@@ -68,6 +68,7 @@ public sealed partial class LayersPanel
         clear.VerticalContentAlignment = VerticalAlignment.Center;
         clear.HorizontalContentAlignment = HorizontalAlignment.Center;
         clear.Padding = new Thickness(0);
+        DockRow.SupportingAction(clear, Palette.Weak);
         Locale.Tip(clear, "Clear layer filters (Escape)");
         queryRow.Children.Add(search); queryRow.Children.Add(clear);
         Locale.Tip(search, "Words match layer names and tags. #tag matches an exact tag. All words must match. Escape clears. Reordering is available after clearing the filter.");
@@ -77,7 +78,10 @@ public sealed partial class LayersPanel
         Grid.SetRow(searchStatus, 3); Grid.SetColumnSpan(searchStatus, 2); searchStatus.Margin = new Thickness(0, 4, 0, 0); header.Children.Add(searchStatus);
         var openSearch = Ui.IconButton(Icons.Zoom, "Find and filter layers", () => { });
         openSearch.HorizontalAlignment = HorizontalAlignment.Right;
-        openSearch.Height = 22; openSearch.MinHeight = 0; openSearch.Padding = new Thickness(3);
+        openSearch.Height = openSearch.Width = HeaderFieldHeight;
+        openSearch.MinHeight = openSearch.MinWidth = 0;
+        openSearch.Padding = default;
+        DockRow.SupportingAction(openSearch, Palette.Secondary);
         header.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
         Grid.SetColumn(openSearch, 2);
         Grid.SetRow(openSearch, 1);
@@ -97,12 +101,11 @@ public sealed partial class LayersPanel
         header.Children.Add(soloRow);
         void FitSearch()
         {
-            var compact = Bounds.Height > 0 && Bounds.Height < 305;
-            queryRow.IsVisible = !compact || expanded || IsFiltering;
+            queryRow.IsVisible = expanded || IsFiltering;
             searchKind.IsVisible = queryRow.IsVisible;
             openSearch.IsVisible = !queryRow.IsVisible;
             header.ColumnDefinitions[2].Width = openSearch.IsVisible ? GridLength.Auto : new GridLength(0);
-            clear.IsVisible = IsFiltering;
+            clear.IsVisible = queryRow.IsVisible;
             search.Padding = new Thickness(8, 0, clear.IsVisible ? 25 : 8, 0);
         }
         resetEmptyFilter = Ui.TextButton("Clear layer filters", () =>
@@ -119,7 +122,6 @@ public sealed partial class LayersPanel
         Grid.SetRow(resetEmptyFilter, 1);
         fitSearch = FitSearch;
         openSearch.Click += (_, _) => { expanded = true; FitSearch(); search.Focus(); };
-        SizeChanged += (_, _) => FitSearch();
         clear.Click += (_, _) => { expanded = false; FitSearch(); };
         FitSearch();
         void QueryChanged()

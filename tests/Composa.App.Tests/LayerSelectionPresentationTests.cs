@@ -143,6 +143,12 @@ public class LayerSelectionPresentationTests
                 window.RefreshLanguage();
                 session.SelectLayer(first.Id);
                 Pump(window);
+                if (!Field(window, "TransformRotation").IsEffectivelyVisible)
+                {
+                    var disclosure = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ObjectSizeDisclosure");
+                    disclosure.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    Pump(window);
+                }
                 var rotation = Field(window, "TransformRotation");
                 session.SelectLayer(second.Id);
                 Pump(window);

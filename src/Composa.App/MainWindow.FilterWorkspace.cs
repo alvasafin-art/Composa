@@ -10,6 +10,7 @@ using Composa.App.Controls;
 using Composa.App.Dialogs;
 using Composa.Editing;
 using Composa.Filters;
+using Composa.Model;
 using SkiaSharp;
 
 namespace Composa.App;
@@ -21,23 +22,39 @@ public sealed partial class MainWindow
     private bool editingFilterProperties;
 
     internal async Task<SKColor?> PickPropertiesColor(string title, SKColor initial, Composa.ColorManagement.RgbProfile profile,
-        Action<SKColor>? preview)
+        Action<SKColor>? preview, Control? anchor = null)
     {
-        if (session is not { } target) return null;
+        if (session is not { } target || finishColor != null || finishPropertiesSubEditor != null) return null;
         var picker = new WorkingColorPicker(initial, profile, DisplayProfile, compact: true, colorMode: target.Document.ColorMode,
-            showSampleHint: false);
+            showSampleHint: anchor != null);
+        if (anchor != null)
+        {
+            var edit = new ColorEdit(this, target, null);
+            SKColor? result = null;
+            picker.Changed += color => edit.Preview(() => preview?.Invoke(color));
+            await ShowLocalColor(anchor, title, picker,
+                color => picker.Set(target.Document.Profile.ConvertColor(color, profile)), edit, accept =>
+                {
+                    if (accept) result = picker.Color;
+                    else if (picker.Color != initial) preview?.Invoke(initial);
+                });
+            return result;
+        }
         if (preview != null) picker.Changed += preview;
         return await ShowPropertiesEditor(title, picker, keepLayerList: false, allowSubEditor: true) && session == target ? picker.Color : null;
     }
 
     private async Task<bool> ShowPropertiesEditor(string title, Control content, Control? actions = null,
         bool keepLayerList = true, BindingBase? canApply = null, Action? dismiss = null, Control? fixedHeader = null,
-        bool cancelOnly = false, bool allowSubEditor = false, CancellationToken completionToken = default, Func<Task<bool>>? prepareAccept = null)
+        bool cancelOnly = false, bool allowSubEditor = false, bool fullWorkspace = false, CancellationToken completionToken = default, Func<Task<bool>>? prepareAccept = null)
     {
         if (finishFilterWorkspace != null)
         {
             if (!allowSubEditor || finishPropertiesSubEditor != null) return false;
             var outer = finishFilterWorkspace;
+            var barEnabled = optionsHost.IsEnabled;
+            var railEnabled = toolChrome.IsEnabled;
+            optionsHost.IsEnabled = toolChrome.IsEnabled = false;
             var previous = propertiesView.Content;
             var nestedSection = dock.Section("Properties");
             var previousTitle = nestedSection.ContextTitle;
@@ -50,6 +67,8 @@ public sealed partial class MainWindow
             try { return await result.Task; }
             finally
             {
+                optionsHost.IsEnabled = barEnabled;
+                toolChrome.IsEnabled = railEnabled;
                 finishPropertiesSubEditor = null;
                 if (finishFilterWorkspace == outer)
                 {
@@ -83,18 +102,27 @@ public sealed partial class MainWindow
             preparing = true;
             var hitTest = content.IsHitTestVisible;
             content.IsHitTestVisible = false;
+            if (fixedHeader != null) fixedHeader.IsEnabled = false;
             canvas.Focus();
             try { completion.TrySetResult(await prepareAccept!()); }
             catch (Exception error) { completion.TrySetException(error); }
             finally
             {
+                if (fixedHeader != null) fixedHeader.IsEnabled = true;
                 content.IsHitTestVisible = hitTest;
                 preparing = false;
             }
         }
         finishFilterWorkspace = Finish;
         editingFilterProperties = true;
+        CloseExtraOptions();
+        var optionsVisible = optionsHost.IsVisible;
+        var previousBar = optionsHost.Child;
+        var rail = (ScrollViewer)toolSurface.Child!;
+        var previousTools = (StackPanel)rail.Content!;
+        var previousOffset = rail.Offset;
         var layout = dock.CaptureLayout();
+        var focusedPanels = dock.FocusedPanels.ToArray();
         var section = dock.Section("Properties");
         var temporary = new Dictionary<string, DockPanelState>(layout);
         var layersPanel = dock.Section("Layers");
@@ -106,13 +134,16 @@ public sealed partial class MainWindow
         var info = dock.Section("Document Info");
         foreach (var sibling in dock.Ordered(section.State.Left).Where(item => item != section && item.State.Column == section.State.Column))
         {
-            if (dock.ShareTabs(sibling, section)) temporary[sibling.Title] = sibling.State with { ActiveTab = false };
+            // Keep the minimized editor and its in-progress prompt in place. Rail controls
+            // are disabled during preview, and removing them would also move the canvas.
+            if (dock.IsMinimized(sibling) || sibling.State.Compact) continue;
+            if (dock.ShareTabs(sibling, section)) temporary[sibling.Title] = sibling.State with { ActiveTab = false, Visible = false };
             else if (sibling != info && !(keepLayers && dock.ShareTabs(sibling, layersPanel)))
                 temporary[sibling.Title] = sibling.State with { Visible = false };
         }
         temporary[section.Title] = section.State with
         {
-            Visible = true, Collapsed = false, ActiveTab = true
+            Visible = true, Collapsed = false, ActiveTab = true, IconOnly = false
         };
         var outerScroll = propertiesView.VerticalScrollBarVisibility;
         var oldOffset = propertiesView.Offset;
@@ -120,11 +151,10 @@ public sealed partial class MainWindow
         section.TemporarilyCollapsed = false;
         section.ExtraHeight = 0;
         section.IsEditing = true;
-        SetPropertiesHeading(title, actions);
+        SetPropertiesHeading(title, fullWorkspace ? null : actions);
         dock.RestoreLayout(temporary, persist: false);
-        var disabled = new[] { toolChrome, optionsHost }
-            .Concat(dock.GetVisualDescendants().Concat(dock.LeftHost.GetVisualDescendants()).OfType<DockGroup>()
-                .Where(group => group.Active != section))
+        var disabled = dock.GetVisualDescendants().Concat(dock.LeftHost.GetVisualDescendants()).OfType<DockGroup>()
+            .Where(group => group.Active != section)
             .Where(control => control.IsEnabled).ToArray();
         foreach (var control in disabled) control.IsEnabled = false;
         var inspector = PropertiesEditorContent(content, Finish, out apply, canApply, fixedHeader, cancelOnly);
@@ -132,14 +162,87 @@ public sealed partial class MainWindow
         propertiesView.Content = inspector;
         propertiesView.Offset = default;
         canvas.FilterWorkspaceActive = true;
+        var hand = new ToggleButton
+        {
+            Name = "PreviewHand", Content = Icons.Create(Icons.Hand, 17), Classes = { "layout-toggle" },
+            Width = 36, Height = 32, MinWidth = 0, MinHeight = 0, Padding = default,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        Locale.Tip(hand, "Hand");
+        Avalonia.Automation.AutomationProperties.SetName(hand, Locale.T("Hand"));
+        hand.IsCheckedChanged += (_, _) => { canvas.PreviewPan = hand.IsChecked == true; canvas.Focus(); };
+        Button ZoomButton(Icons.Icon glyph, string tip, Action action)
+        {
+            var button = Ui.IconButton(glyph, tip, action, 17);
+            button.Width = hand.Width;
+            button.Height = hand.Height;
+            button.MinWidth = button.MinHeight = 0;
+            button.Padding = default;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.VerticalContentAlignment = VerticalAlignment.Center;
+            return button;
+        }
+        rail.Content = new StackPanel
+        {
+            Orientation = previousTools.Orientation, Spacing = 2, Margin = previousTools.Margin,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children = { hand, ZoomButton(Icons.ZoomIn, "Zoom in (Ctrl++)", canvas.ZoomIn),
+                ZoomButton(Icons.ZoomOut, "Zoom out (Ctrl+-)", canvas.ZoomOut) }
+        };
+        rail.Offset = default;
+        var heading = Ui.Label(Locale.T(title), weight: FontWeight.SemiBold);
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        // Use the same command row at either height. Keeping a single instance preserves
+        // validation, keyboard access and the exact same commit/cancel path.
+        var commands = (StackPanel)apply.Parent!;
+        var rows = (Grid)commands.Parent!;
+        var footerMargin = commands.Margin;
+        var destination = new Border();
+        var tools = new Border { VerticalAlignment = VerticalAlignment.Center };
+        var bar = PaintLayout.Columns("*,Auto", 10, heading, Ui.Row(14, tools, destination));
+        bar.Name = "PreviewOptions";
+        optionsHost.Child = bar;
+        void FitPreview(object? sender, SizeChangedEventArgs? args)
+        {
+            optionsHost.IsVisible = optionsVisible && ClientSize.Height >= 380;
+            if (!fullWorkspace) return;
+            if (optionsHost.IsVisible && destination.Child == null)
+            {
+                SetPropertiesHeading(title);
+                tools.Child = actions;
+                rows.Children.Remove(commands);
+                commands.Margin = default;
+                destination.Child = commands;
+            }
+            else if (!optionsHost.IsVisible)
+            {
+                if (destination.Child != null)
+                {
+                    destination.Child = null;
+                    commands.Margin = footerMargin;
+                    rows.Children.Add(commands);
+                }
+                tools.Child = null;
+                SetPropertiesHeading(title, actions);
+            }
+        }
+        SizeChanged += FitPreview;
+        FitPreview(null, null);
         canvas.InvalidateVisual();
         canvas.Focus();
         using var completed = completionToken.Register(() => Dispatcher.UIThread.Post(() => completion.TrySetResult(false)));
         try { return await completion.Task; }
         finally
         {
+            SizeChanged -= FitPreview;
+            optionsHost.IsVisible = optionsVisible;
             finishFilterWorkspace = null;
             canvas.FilterWorkspaceActive = false;
+            canvas.PreviewPan = false;
+            tools.Child = null;
+            optionsHost.Child = previousBar;
+            rail.Content = previousTools;
+            rail.Offset = previousOffset;
             propertiesView.Content = null;
             propertiesView.VerticalScrollBarVisibility = outerScroll;
             foreach (var control in disabled) control.IsEnabled = true;
@@ -149,6 +252,7 @@ public sealed partial class MainWindow
             dock.RestoreLayout(layout, persist: false);
             editingFilterProperties = false;
             RebuildOptions();
+            dock.RestoreFocus(focusedPanels);
             propertiesView.Offset = oldOffset;
             if (wasCanvasOnly) SetCanvasOnly(true, persist: false);
             canvas.InvalidateVisual();
@@ -173,26 +277,99 @@ public sealed partial class MainWindow
         var buttons = Ui.Row(8, cancel, apply);
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         buttons.Name = "PropertiesEditorActions";
-        var rows = Ui.Column(10, content, buttons);
-        rows.Margin = new Thickness(12, 4, 12, 12);
+        buttons.Margin = new Thickness(14, 12, 14, 12);
+        var settings = Ui.Column(8, content);
+        settings.Margin = new Thickness(14, 4, 14, 0);
         var scroll = new ScrollViewer
         {
-            Name = "PropertiesEditorScroll", Content = rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Name = "PropertiesEditorScroll", Content = settings,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
-        var inspector = new Grid { Name = "FilterWorkspace", RowDefinitions = new RowDefinitions("Auto,*") };
+        // The outer grid measures the available space. The inner grid takes only the
+        // height it needs, with the settings giving way to the footer on overflow.
+        var inspector = new Grid { Name = "FilterWorkspace" };
+        var rows = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), VerticalAlignment = VerticalAlignment.Top };
+        inspector.Children.Add(rows);
         if (fixedHeader != null)
         {
-            fixedHeader.Margin = new Thickness(12, 4, 12, 4);
-            inspector.Children.Add(fixedHeader);
+            var header = new Border { Name = "PropertiesEditorHeader", Padding = new Thickness(14, 4), Child = fixedHeader };
+            rows.Children.Add(header);
+            // On very short windows scroll the scopes with the fields, leaving a usable
+            // viewport even when the header alone is taller than the entire inspector.
+            inspector.SizeChanged += (_, size) =>
+            {
+                var pin = size.NewSize.Height >= fixedHeader.DesiredSize.Height + 128;
+                if (pin == (header.Child != null)) return;
+                if (pin)
+                {
+                    settings.Children.Remove(fixedHeader);
+                    header.Child = fixedHeader;
+                }
+                else
+                {
+                    header.Child = null;
+                    settings.Children.Insert(0, fixedHeader);
+                }
+                header.IsVisible = pin;
+            };
         }
         Grid.SetRow(scroll, 1);
-        inspector.Children.Add(scroll);
+        Grid.SetRow(buttons, 2);
+        rows.Children.Add(scroll);
+        rows.Children.Add(buttons);
         return inspector;
     }
 
+    private async Task<bool> ShowFilterEditor(EditorSession target, Layer? layer, string title, Control content,
+        Func<Task<bool>>? prepare = null, Control? actions = null, Control? scopes = null, bool smart = false)
+    {
+        var name = layer?.Name;
+        if (!smart)
+        {
+            if (target.IsEditingAlphaChannel) name = target.EditingAlphaChannel;
+            else if (target.IsEditingMask) name += " · " + Locale.T(target.IsEditingSmartFilterMask ? "Smart filter mask" : "Layer mask");
+            else if (target.IsEditingComponent) name += " · " + target.EditingRgbChannels;
+        }
+        var caption = Ui.Label(name ?? Locale.T("Canvas"), Palette.Secondary, 12);
+        caption.Name = "FilterTarget";
+        caption.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(caption, caption.Text);
+        if (actions == null)
+        {
+            var compare = PanelParameter.OriginalComparison("FilterOriginal");
+            compare.IsCheckedChanged += (_, _) =>
+            {
+                if (editingFilterProperties && session == target && target.IsInteracting && TopLevel.GetTopLevel(compare) == this)
+                    target.ShowFilterOriginal(compare.IsChecked == true);
+            };
+            actions = compare;
+        }
+        var header = Ui.Column(6, caption);
+        if (!smart && activeFilter is { CanSwitch: true } application && application.Owner == target && title != "Liquify")
+        {
+            var choose = Ui.Switch("Smart filter", false, application.Switch);
+            choose.Name = "KeepFilterEditable";
+            Locale.Tip(choose, "Keep settings editable. Painting on this layer will require rasterization.");
+            header.Children.Add(choose);
+        }
+        else if (smart || target.Selection != null)
+        {
+            var mode = Ui.Label(Locale.T(smart ? "Smart filter · entire layer" : "Selected pixels"), Palette.Secondary, 12);
+            mode.TextWrapping = TextWrapping.Wrap;
+            header.Children.Add(mode);
+        }
+        if (scopes != null) header.Children.Add(scopes);
+        try
+        {
+            return await ShowPropertiesEditor(title, content, actions, keepLayerList: scopes == null, fullWorkspace: true,
+                fixedHeader: header, prepareAccept: prepare);
+        }
+        finally { target.ShowFilterOriginal(false); }
+    }
+
     private async Task<FilterSettings?> ProgressiveBlur(EditorSession target, FilterSettings settings,
-        Func<FilterSettings, Task<bool>> preview, Action invalidate)
+        Func<FilterSettings, Task<bool>> preview, Action invalidate, Func<FilterSettings, Task<bool>> prepare)
     {
         var bounds = (SKRect)target.Document.Bounds;
         var shown = target.ActiveLayer?.Bounds ?? bounds;
@@ -250,7 +427,8 @@ public sealed partial class MainWindow
         try
         {
             RenderPreview();
-            return await ShowPropertiesEditor("Progressive Blur", rows) ? settings with { ProgressiveBlur = blur } : null;
+            return await ShowFilterEditor(target, target.ActiveLayer, "Progressive Blur", rows,
+                () => prepare(settings with { ProgressiveBlur = blur })) ? settings with { ProgressiveBlur = blur } : null;
         }
         finally
         {
@@ -266,7 +444,7 @@ public sealed partial class MainWindow
     private static double DistanceBetween(Point a, Point b) => double.Hypot(a.X - b.X, a.Y - b.Y);
 
     private async Task<FilterSettings?> RgbSplit(EditorSession target, FilterSettings settings,
-        Func<FilterSettings, Task<bool>> preview, Action invalidate)
+        Func<FilterSettings, Task<bool>> preview, Action invalidate, Func<FilterSettings, Task<bool>> prepare)
     {
         var bounds = (SKRect)target.Document.Bounds;
         var shown = target.ActiveLayer?.Bounds ?? bounds;
@@ -305,7 +483,8 @@ public sealed partial class MainWindow
         try
         {
             RenderPreview();
-            accepted = await ShowPropertiesEditor("RGB Split", rows);
+            accepted = await ShowFilterEditor(target, target.ActiveLayer, "RGB Split", rows,
+                () => prepare(settings with { RgbSplit = split }));
         }
         finally
         {
@@ -324,6 +503,4 @@ public sealed partial class MainWindow
         return accepted ? settings with { RgbSplit = split } : null;
     }
 
-    private Task<bool> ShowCameraRawProperties(Control content, Control compare, Control scopes, Func<Task<bool>> prepare) =>
-        ShowPropertiesEditor("Camera Raw", content, compare, keepLayerList: false, fixedHeader: scopes, prepareAccept: prepare);
 }

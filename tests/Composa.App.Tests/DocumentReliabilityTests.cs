@@ -163,7 +163,7 @@ public class DocumentReliabilityTests
             Assert.True(dock.Section("History").State.Collapsed);
             if (width == 900)
             {
-                var wrap = window.GetVisualDescendants().OfType<WrapPanel>().First(p => p.Classes.Contains("options"));
+                var wrap = window.GetVisualDescendants().OfType<ToolOptionsPanel>().First(p => p.Classes.Contains("options"));
                 Assert.All(wrap.Children, c => Assert.InRange(c.Bounds.Right,0,wrap.Bounds.Width+1));
 
             }

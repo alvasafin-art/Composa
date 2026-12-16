@@ -533,9 +533,10 @@ public sealed partial class EditorSession
         catch { result.Dispose(); throw; }
     }
 
-    public void CommitPreview()
+    public void CommitPreview(bool smart = false)
     {
         if (previewLayer == null) return;
+        if (smart) pendingName = "Add Smart Filter";
         EndPreview();
         Commit();
         LayersChanged?.Invoke();
@@ -760,7 +761,8 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Adds a live line between two document points, <see cref="ShapeLineWidth"/> thick with round ends, in the foreground color.</summary>
-    public Layer? AddLine(SKPoint from, SKPoint to) => AddLine(from, to, Foreground, ShapeLineWidth);
+    public Layer? AddLine(SKPoint from, SKPoint to) =>
+        AddLine(from, to, CurrentShapeStyle with { Kind = ShapeKind.Line, StrokeEnabled = lineEnabled });
 
     /// <summary>Adds a live line between two document points with its own color and thickness, whatever the tool is set to.</summary>
     public Layer? AddLine(SKPoint from, SKPoint to, SKColor color, double width) =>

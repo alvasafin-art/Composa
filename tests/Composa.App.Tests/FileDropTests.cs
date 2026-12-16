@@ -45,23 +45,54 @@ public class FileDropTests
     }
 
     [AvaloniaFact]
-    public async Task Dropping_on_a_specific_inactive_tab_places_the_image_only_in_that_document()
+    public async Task Dropping_on_the_gap_between_tabs_opens_a_separate_document()
+    {
+        await WithImages(async (window, original, paths) =>
+        {
+            var second = EditorSession.NewCanvas(130, 110, SKColors.White);
+            window.AddSession(second);
+            Dispatcher.UIThread.RunJobs();
+            var bar = window.GetVisualDescendants().OfType<Grid>().Single(c => c.Name == "DocumentTabBar");
+            var tabs = bar.GetVisualDescendants().OfType<Border>().Where(b => b.Tag is EditorSession).ToArray();
+            Assert.Equal(2, tabs.Length);
+            var right = tabs[0].TranslatePoint(new Point(tabs[0].Bounds.Width, 8), bar)!.Value;
+            var left = tabs[1].TranslatePoint(new Point(0, 8), bar)!.Value;
+            Assert.True(right.X < left.X);
+            var gap = new Point((right.X + left.X) / 2, right.Y);
+            using var data = Files(window, paths.Take(1));
+            var drop = new DragEventArgs(DragDrop.DropEvent, data, bar, gap, KeyModifiers.None);
+            bar.RaiseEvent(drop);
+            Assert.True(drop.Handled);
+            await WaitFor(() => window.Sessions.Count == 3);
+            Assert.Single(original.Document.Layers);
+            Assert.Single(second.Document.Layers);
+            Assert.Same(window.Sessions[2], window.Session);
+            Assert.Equal(SKColors.Red, window.Session!.ActiveLayer!.Pixels!.GetPixel(0, 0));
+        });
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Dropping_on_a_specific_tab_places_the_image_only_in_that_document(bool inactive)
     {
         await WithImages(async (window, original, paths) =>
         {
             var active = EditorSession.NewCanvas(130, 110, SKColors.White);
             window.AddSession(active);
+            var target = inactive ? original : active;
+            var other = inactive ? active : original;
             Dispatcher.UIThread.RunJobs();
-            var tab = window.GetVisualDescendants().OfType<Border>().Single(b => ReferenceEquals(b.Tag, original));
+            var tab = window.GetVisualDescendants().OfType<Border>().Single(b => ReferenceEquals(b.Tag, target));
             using var data = Files(window, paths.Take(1));
             var drop = new DragEventArgs(DragDrop.DropEvent, data, tab, new Point(12, 8), KeyModifiers.None);
             tab.RaiseEvent(drop);
             Assert.True(drop.Handled);
-            await WaitFor(() => original.Document.Layers.Count == 2);
+            await WaitFor(() => target.Document.Layers.Count == 2);
             Assert.Equal(2, window.Sessions.Count);
-            Assert.Single(active.Document.Layers);
-            Assert.Same(original, window.Session);
-            Assert.Equal(SKColors.Red, original.ActiveLayer!.Pixels!.GetPixel(0, 0));
+            Assert.Single(other.Document.Layers);
+            Assert.Same(target, window.Session);
+            Assert.Equal(SKColors.Red, target.ActiveLayer!.Pixels!.GetPixel(0, 0));
         });
     }
 

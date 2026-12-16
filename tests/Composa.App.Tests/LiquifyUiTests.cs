@@ -150,8 +150,9 @@ public class LiquifyUiTests
     private sealed record Dock(MainWindow Window, Control Panel, LiquifyDialog State, CanvasView Canvas)
     {
         public LiquifyField Field => State.Field;
-        public IEnumerable<Visual> GetVisualDescendants() => Panel.GetVisualDescendants();
-        public Button Button(string label) => Panel.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label));
+        public IEnumerable<Visual> GetVisualDescendants() => Panel.GetVisualDescendants()
+            .Concat(Window.GetVisualDescendants().OfType<Grid>().Where(grid => grid.Name == "PreviewOptions").SelectMany(grid => grid.GetVisualDescendants()));
+        public Button Button(string label) => GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label));
         public void KeyPressQwerty(PhysicalKey key, RawInputModifiers modifiers) => Window.KeyPressQwerty(key, modifiers);
         public void MouseDown(Point at, MouseButton button, RawInputModifiers modifiers = RawInputModifiers.None) => Window.MouseDown(at, button, modifiers);
         public void MouseMove(Point at, RawInputModifiers modifiers) => Window.MouseMove(at, modifiers);

@@ -11,8 +11,9 @@ namespace Composa.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, LayoutGap, LayoutReorder, Filter, Artboard, ArtboardCopy }
+    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, Shadow, LayoutGap, LayoutReorder, Filter, Artboard, ArtboardCopy }
     private bool brushPreparationRequested;
+    public event Action<Point>? PaintShapeRequested;
     public Func<bool>? AiToolsAvailable { get; set; }
     public event Action<Composa.AI.AiTaskKind>? AiSelectionCompleted;
     public event Action<SKRectI, SelectionMode>? AiObjectSelectionRequested;
@@ -58,6 +59,12 @@ public sealed partial class CanvasView
     private bool UpdatesTransformModifiers => drag == Drag.Transform &&
         handle is not (TransformHandle.None or TransformHandle.Move or TransformHandle.Rotate);
     private bool spaceDown;
+    private bool previewPan;
+    internal bool PreviewPan
+    {
+        get => previewPan;
+        set { previewPan = value; UpdateCursor(); }
+    }
     private double scrubZoom;
     private readonly List<(SKPoint From, SKPoint To)> guides = [];
     /// <summary>Where a marquee or shape starts and where its corner is now, after snapping; the press and pointer positions otherwise.</summary>
@@ -67,12 +74,21 @@ public sealed partial class CanvasView
     private SKRect selectionBox;
     private Layer? gradientLayer;
     private SKBitmap? gradientOriginal;
+    private int gradientRevision;
     private SKPoint gradientFrom, gradientTo;
     private bool gradientPending, gradientMovesStart;
     private bool drawingGradientLayer, gradientLayerEdit, gradientLayerFailed;
 
     /// <summary>The gradient is still open only while the session's edit is; any other command will have committed it.</summary>
-    private bool HasPendingGradient => gradientPending && session is { IsInteracting: true } && gradientLayer != null && gradientOriginal != null;
+    private bool HasPendingGradient => gradientPending && session is { IsInteracting: true } && session.Revision == gradientRevision &&
+        gradientLayer != null && gradientOriginal != null;
+
+    // The adjustable mask/channel pixels are already in the document. Give them their own
+    // history id before saving, so a later undo cannot look identical to the saved state.
+    internal void CommitGradientForSave(EditorSession target)
+    {
+        if (session == target && !IsDragging && HasPendingGradient) SettleGradient(keep: true);
+    }
 
     private void SettleGradient(bool keep)
     {
@@ -170,6 +186,7 @@ public sealed partial class CanvasView
         {
             case Drag.PromptRegion: break; // Geometry follows currentDocument; commit once on release.
             case Drag.LayoutGap or Drag.LayoutReorder: EndLayoutGesture(keep: false); break;
+            case Drag.Shadow: EndShadow(keep: false); break;
             case Drag.ShapeParameter: session.Cancel(); adjustingShape = null; break;
             case Drag.WarpNode: EndWarpPoint(keep: false); break;
             case Drag.SmartMockup: EndMockupPointer(keep: false); break;
@@ -203,10 +220,10 @@ public sealed partial class CanvasView
         useEyedropperCursor = false;
         if (session != null)
         {
-            if (spaceDown || drag == Drag.Pan) type = StandardCursorType.Hand;
+            if (spaceDown || drag == Drag.Pan || FilterWorkspaceActive && previewPan && !filterPicker) type = StandardCursorType.Hand;
             else if (artboardDrawing || drag == Drag.Artboard) type = StandardCursorType.Cross;
             else if (drag == Drag.ArtboardCopy) type = StandardCursorType.SizeAll;
-            else if (FilterWorkspaceActive && filterPicker)
+            else if (filterPicker)
             { useEyedropperCursor = true; type = StandardCursorType.Cross; }
             else if (sceneModelDraft != null || geometryHarmonize != null || cameraPose != null || depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
             else if (!controlHover && HitShapeFrame(cursorScreen) is var shapeHandle &&
@@ -281,7 +298,8 @@ public sealed partial class CanvasView
         dragModifiers = e.KeyModifiers;
         e.Pointer.Capture(this);
 
-        if (point.Properties.IsMiddleButtonPressed || spaceDown || (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Hand && point.Properties.IsLeftButtonPressed))
+        if (point.Properties.IsMiddleButtonPressed || spaceDown ||
+            FilterWorkspaceActive && previewPan && !filterPicker && point.Properties.IsLeftButtonPressed || (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Hand && point.Properties.IsLeftButtonPressed))
         {
             drag = Drag.Pan;
             UpdateCursor();
@@ -302,6 +320,7 @@ public sealed partial class CanvasView
         if (depthDraft != null) { BeginDepthPointer(); e.Handled = true; return; }
         if (mockup != null) { BeginMockupPointer(e.KeyModifiers.HasFlag(KeyModifiers.Control)); e.Handled = true; return; }
         if (session.WarpEdit != null) { BeginWarpPoint(point.Position); e.Handled = true; return; }
+        if (e.KeyModifiers == KeyModifiers.None && BeginShadow(point.Position)) { e.Handled = true; return; }
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var control = e.KeyModifiers.HasFlag(KeyModifiers.Control);
@@ -444,6 +463,14 @@ public sealed partial class CanvasView
             case Tool.Brush or Tool.Eraser or Tool.SpotHealing or Tool.CloneStamp or Tool.HealingBrush or Tool.Smear:
                 if (alt && session.Tool is Tool.CloneStamp or Tool.HealingBrush) { session.SetCloneSource(pressDocument); InvalidateCanvas(); break; }
                 if (alt && session.Tool == Tool.Brush) { PickColor(background: false); drag = Drag.Eyedropper; break; }
+                if (session.Tool == Tool.Brush && session.ActiveLayer is { Shape: not null } shape &&
+                    !session.IsEditingMask && !session.IsEditingComponent && !session.PixelsLocked(shape) &&
+                    session.Document.IsEffectivelyVisible(shape) && PaintShapeRequested != null)
+                {
+                    e.Pointer.Capture(null);
+                    PaintShapeRequested(point.Position);
+                    break;
+                }
                 session.ViewZoom = UnitsPerPixel;
                 if (session.BeginStroke(pressDocument, out var problem, lineFromLast: shift && session.LastStrokeEnd != null,
                     pressure: e.Pointer.Type == PointerType.Pen ? point.Properties.Pressure : 1, backgroundFrames: true)) drag = Drag.Stroke;
@@ -467,6 +494,7 @@ public sealed partial class CanvasView
                 {
                     if (session.EditableLayer is not { } target) { Problem?.Invoke("Select a pixel layer or a mask to draw a gradient on."); break; }
                     gradientOriginal = session.BeginGradient(target);
+                    gradientRevision = session.Revision;
                     gradientLayer = target;
                 }
                 else
@@ -617,6 +645,7 @@ public sealed partial class CanvasView
                 ShowLibraryCopyCue(IsOverLibraryCopyTarget(position));
                 if (!libraryCopyOver) UpdateLayoutGesture(position);
                 break;
+            case Drag.Shadow: UpdateShadow(currentDocument); break;
             case Drag.ShapeParameter: UpdateShapeParameter(); break;
             case Drag.Pan: PanBy(delta); break;
             case Drag.Patch or Drag.MovePixels or Drag.Gradient:
@@ -810,6 +839,7 @@ public sealed partial class CanvasView
                 EndLayoutGesture(keep: !copyToLibrary);
                 if (copyToLibrary) LibraryCopyRequested?.Invoke(session);
                 break;
+            case Drag.Shadow: UpdateShadow(ToDocument(releasePosition)); EndShadow(keep: true); break;
             case Drag.ShapeParameter:
                 if (adjustingShape?.Shape != originalShape) session.Commit(); else session.Cancel();
                 adjustingShape = null; break;

@@ -57,11 +57,12 @@ public sealed partial class MainWindow
         };
         var alignGroup = Ui.Row(1, alignButtons.ToArray());
         var distributeGroup = Ui.Row(1, distributeButtons.ToArray());
-        var alignmentActions = Ui.Row(5, alignGroup, distributeGroup);
+        var alignmentActions = Ui.Row(8, alignGroup, distributeGroup);
         alignmentActions.Resources[Icons.StyleResource] = IconStyle.Filled;
-        alignmentActions.Margin = new Avalonia.Thickness(10, 0, 0, 0);
+        alignmentActions.Margin = new Avalonia.Thickness(8, 0, 0, 0);
         row.Children.Add(alignmentActions);
-        var flips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Avalonia.Thickness(10, 0, 0, 0) };
+        var flips = Ui.Row(1);
+        flips.Name = "TransformActions";
         flips.Resources[Icons.StyleResource] = IconStyle.Filled;
         foreach (var horizontal in new[] { true, false })
         {
@@ -74,7 +75,7 @@ public sealed partial class MainWindow
         }
         row.Children.Add(flips);
         var turns = Ui.Row(2);
-        turns.Margin = new Avalonia.Thickness(8, 0, 0, 0);
+        turns.Margin = new Avalonia.Thickness(2, 0, 0, 0);
         foreach (var (angle, name, tip, glyph) in new[]
         {
             (-90, "RotateLeft", "Rotate Layer 90° Counterclockwise", "rotate-left"),

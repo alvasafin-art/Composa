@@ -17,11 +17,14 @@ public sealed class CanvasShadowTests
     {
         var viewport = new Size(340, 225);
         var page = new SKRect(left, top, right, bottom);
-        using var expected = Render(clipped: false);
-        using var actual = Render(clipped: true);
-        Assert.True(expected.GetPixelSpan().SequenceEqual(actual.GetPixelSpan()));
+        foreach (byte opacity in new byte[] { 52, 90 })
+        {
+            using var expected = Render(clipped: false, opacity);
+            using var actual = Render(clipped: true, opacity);
+            Assert.True(expected.GetPixelSpan().SequenceEqual(actual.GetPixelSpan()));
+        }
 
-        SKBitmap Render(bool clipped)
+        SKBitmap Render(bool clipped, byte opacity)
         {
             var pixels = new SKBitmap((int)(viewport.Width * scale), (int)(viewport.Height * scale));
             using var canvas = new SKCanvas(pixels);
@@ -29,11 +32,11 @@ public sealed class CanvasShadowTests
             canvas.Scale(scale);
             // Match the final viewport clip and cover the shadow with an opaque page fill.
             canvas.ClipRect(SKRect.Create((float)viewport.Width, (float)viewport.Height));
-            if (clipped) CanvasView.DrawPageShadow(canvas, page, viewport);
+            if (clipped) CanvasView.DrawPageShadow(canvas, page, viewport, opacity);
             else
             {
                 using var blur = SKImageFilter.CreateBlur(8, 8);
-                using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, 90), ImageFilter = blur };
+                using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, opacity), ImageFilter = blur };
                 canvas.DrawRect(page, shadow);
             }
             using var fill = new SKPaint { Color = SKColors.White };

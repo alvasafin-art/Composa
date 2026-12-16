@@ -9,6 +9,8 @@ namespace Composa.App;
 
 public static class Palette
 {
+    internal static readonly BoxShadows PopupShadow = BoxShadows.Parse("0 4 14 0 #40000000");
+    internal static readonly CornerRadius FieldRadius = new(6);
     internal static readonly CornerRadius Capsule = new(100);
     internal static readonly Thickness CapsuleTextPadding = new(12, 0);
     internal static readonly Thickness CompactCapsulePadding = new(8, 0);
@@ -29,50 +31,61 @@ public static class Palette
         return brush;
     }
 
-    public static readonly SolidColorBrush Window = Brush("#222326", "#E9E9E9");
-    internal static readonly SolidColorBrush SettingsSidebar = Brush("#202124", "#EFEFF0");
-    internal static readonly SolidColorBrush SettingsLine = Brush("#393C41", "#C9CCD0");
-    internal static readonly SolidColorBrush SettingsFieldLine = Brush("#484D54", "#BFC3C8");
+    public static readonly SolidColorBrush Window = Brush("#202122", "#E7E8E9", "#202123");
+    internal static readonly SolidColorBrush SettingsSidebar = Brush("#202122", "#F0F1F2", "#191A1C");
+    internal static readonly SolidColorBrush SettingsLine = Brush("#3B3D3F", "#CDD0D2", "#36383A");
+    internal static readonly SolidColorBrush SettingsFieldLine = Brush("#424548", "#C9CCCE", "#404246");
     internal static readonly SolidColorBrush SettingsConnectionError = Brush("#E87575", "#AE3535");
-    internal static readonly SolidColorBrush SettingsLink = Brush("#82BCF7", "#245D92", "#B8C7D8");
-    internal static readonly SolidColorBrush SettingsSelection = Brush("#303237", "#D9DBDE", "#18191B");
+    internal static readonly SolidColorBrush SettingsLink = Brush("#E0E2E3", "#36393D", "#D2D5D7");
+    internal static readonly SolidColorBrush SettingsSelection = Brush("#414345", "#D9DBDE", "#393B3F");
     internal static readonly SolidColorBrush SettingsWarning = Brush("#452C38", "#FCE4EB");
     internal static readonly SolidColorBrush SettingsWarningText = Brush("#FFAAB8", "#A01839");
     internal static readonly SolidColorBrush SettingsSuccess = Brush("#263B32", "#D6EDE0");
     internal static readonly SolidColorBrush SettingsSuccessText = Brush("#83CFA2", "#346C48");
-    public static readonly SolidColorBrush Panel = Brush("#292B2F", "#F4F4F4");
-    public static readonly SolidColorBrush PanelRaised = Brush("#35383D", "#FAFAFA");
-    public static readonly SolidColorBrush Divider = Brush("#1A1A1A", "#C9C9C9");
-    public static readonly SolidColorBrush Foreground = Brush("#EEF0F2", "#242424");
-    public static readonly SolidColorBrush Secondary = Brush("#AFB3B9", "#575757");
-    public static readonly SolidColorBrush Accent = Brush("#3D9BFF", "#535353", "#B8B8B8");
-    public static readonly SolidColorBrush Selected = Brush("#384B63", "#CCCCCC", "#18191B");
-    internal static readonly SolidColorBrush RaisedIconWell = Brush("#373A3E", "#E6E6E6", "#303235");
-    public static readonly SolidColorBrush Hover = Brush("#464A50", "#D9D9D9");
-    public static readonly SolidColorBrush Field = Brush("#373A3E", "#E6E6E6");
-    internal static readonly SolidColorBrush FieldEditing = Brush("#1B1C1E", "#CFCFCF", "#191A1C");
-    public static readonly SolidColorBrush Edge = Brush("#585D64", "#A4A4A4");
-    internal static readonly SolidColorBrush Active = Brush("#3D9BFF", "#BEBEBE", "#121315");
-    internal static readonly SolidColorBrush ActiveHover = Brush("#65B1FF", "#B1B1B1", "#1C1D1F");
-    internal static readonly SolidColorBrush ActivePressed = Brush("#308BE7", "#A6A6A6", "#0B0C0D");
-    internal static readonly SolidColorBrush OnActive = Brush("#FFFFFF", "#202020", "#F1F1F1");
-    internal static readonly SolidColorBrush ActionText = Brush("#222326", "#202020", "#F1F1F1");
-    internal static readonly SolidColorBrush SegmentSelected = Brush("#DFE1E4", "#4A4D51", "#D9D9D9");
-    internal static readonly SolidColorBrush SegmentText = Brush("#222326", "#FFFFFF", "#202020");
-    private static readonly SolidColorBrush Primary = Brush("#066ACE", "#535353", "#121315");
-    private static readonly SolidColorBrush PrimaryHover = Brush("#0878DF", "#444444", "#292A2C");
-    private static readonly SolidColorBrush PrimaryPressed = Brush("#055EB5", "#393939", "#0B0C0D");
-    internal static readonly SolidColorBrush DropFill = Brush("#343D9BFF", "#34555555", "#34B8B8B8");
-    internal static readonly SolidColorBrush SliderFill = Brush("#394F69", "#CCCCCC", "#1B1C1E");
+    public static readonly SolidColorBrush Panel = Brush("#262728", "#F5F5F5", "#242527");
+    public static readonly SolidColorBrush PanelRaised = Brush("#303133", "#FAFAFA", "#2E3032");
+    public static readonly SolidColorBrush Divider = Brush("#18191A", "#CDCECF", "#121315");
+    public static readonly SolidColorBrush Foreground = Brush("#EDEDEE", "#242424", "#E8E9EA");
+    public static readonly SolidColorBrush Secondary = Brush("#B4B6BA", "#55585B", "#B3B5B9");
+    internal static readonly SolidColorBrush Subheading = Brush("#D3D5D8", "#414347", "#CFD1D3");
+    internal static readonly SolidColorBrush SampleEdge = Brush("#50FFFFFF", "#55000000");
+    internal static readonly SolidColorBrush IconForeground = Brush("#D0D1D3", "#404346", "#C9CBCD");
+    internal static readonly SolidColorBrush Weak = Brush("#9FA3A8", "#606367", "#A0A4A9");
+    internal static readonly SolidColorBrush ActiveIndicator = Brush("#E0E2E3", "#383A3D", "#D1D4D6");
+    internal static readonly SolidColorBrush Rule = Brush("#3B3D3F", "#D7D9DB", "#3A3C3F");
+    internal static readonly SolidColorBrush SegmentTrack = Brush("#212223", "#DFE1E3", "#1F2022");
+    internal static readonly SolidColorBrush OnPrimary = Brush("#212224", "#FFFFFF", "#202123");
+    public static readonly SolidColorBrush Accent = Brush("#E0E2E3", "#46484A", "#C3C5C8");
+    public static readonly SolidColorBrush Selected = Brush("#414345", "#D5D7DA", "#3B3D41");
+    internal static readonly SolidColorBrush RaisedIconWell = Brush("#36383A", "#E3E5E7", "#2D2F31");
+    public static readonly SolidColorBrush Hover = Brush("#393B3D", "#E0E2E4", "#393B3E");
+    public static readonly SolidColorBrush Field = Brush("#323436", "#E9EAEB", "#303235");
+    internal static readonly SolidColorBrush FieldEditing = Brush("#18191A", "#FFFFFF", "#141516");
+    public static readonly SolidColorBrush Edge = Brush("#595C60", "#A5A8AC", "#53565B");
+    internal static readonly SolidColorBrush Active = Brush("#D0D2D4", "#505357", "#111214");
+    internal static readonly SolidColorBrush ActiveHover = Brush("#E0E2E3", "#444649", "#17181A");
+    internal static readonly SolidColorBrush ActivePressed = Brush("#BDBFC1", "#303234", "#0B0C0D");
+    internal static readonly SolidColorBrush SwitchOn = Brush("#D0D2D4", "#444649", "#D0D2D4");
+    internal static readonly SolidColorBrush SwitchThumb = Brush("#212224", "#FFFFFF", "#212224");
+    internal static readonly SolidColorBrush OnActive = Brush("#212224", "#FFFFFF", "#F0F1F2");
+    internal static readonly SolidColorBrush ActionText = Brush("#222326", "#FFFFFF", "#F1F1F1");
+    internal static readonly SolidColorBrush SegmentSelected = Brush("#535559", "#FFFFFF", "#515357");
+    internal static readonly SolidColorBrush SegmentHover = Brush("#393B3D", "#C5C9CE", "#36383A");
+    internal static readonly SolidColorBrush SegmentText = Brush("#F6F7F7", "#1F2021", "#F2F3F4");
+    private static readonly SolidColorBrush Primary = Brush("#E0E2E3", "#393B3D", "#DBDEE0");
+    private static readonly SolidColorBrush PrimaryHover = Brush("#F6F7F7", "#26282A", "#EFF1F2");
+    private static readonly SolidColorBrush PrimaryPressed = Brush("#C4C7C9", "#1C1E20", "#BBBEC1");
+    internal static readonly SolidColorBrush DropFill = Brush("#34D8DADD", "#34555555", "#34B8B8B8");
+    internal static readonly SolidColorBrush SliderFill = Brush("#515457", "#C7C9CC", "#4B4D50");
     internal static readonly SolidColorBrush Pasteboard = Brush("#1E1E1E", "#D3D3D3");
     internal static readonly SolidColorBrush SwatchOutline = Brush("#FFFFFF", "#777777");
     internal static readonly SolidColorBrush DialFace = Brush("#1F1F1F", "#E5E5E5");
     internal static readonly SolidColorBrush DialRim = Brush("#454545", "#AAAAAA");
     internal static readonly SolidColorBrush DialTick = Brush("#3A3A3A", "#BCBCBC");
-    internal static readonly SolidColorBrush ActiveTab = Brush("#35383D", "#CCCCCC", "#18191B");
-    internal static readonly SolidColorBrush StopSelection = Brush("#334356", "#CCCCCC", "#18191B");
-    private static readonly SolidColorBrush Action = Brush("#30649B", "#BEBEBE", "#121315");
-    internal static readonly SolidColorBrush ActionHover = Brush("#386FA8", "#B1B1B1", "#1C1D1F");
+    internal static readonly SolidColorBrush ActiveTab = Brush("#36383B", "#D7D9DB", "#37393B");
+    internal static readonly SolidColorBrush StopSelection = Brush("#414345", "#CECECE", "#393B3D");
+    private static readonly SolidColorBrush Action = Brush("#D0D2D4", "#505357", "#121315");
+    internal static readonly SolidColorBrush ActionHover = Brush("#EBEDEF", "#414345", "#1C1D1F");
 
     internal static readonly SolidColorBrush[] AiImageColors =
     [
@@ -80,6 +93,25 @@ public static class Palette
         Brush("#D2A7FF", "#6A3C9E"), Brush("#F594AB", "#98244D"), Brush("#70DCEB", "#00636D"),
         Brush("#E1D879", "#6B5900")
     ];
+
+    internal static void StyleHorizontalSlider(Slider slider, double thumbSize)
+    {
+        slider.Resources["SliderPreContentMargin"] = GridLength.Star;
+        slider.Resources["SliderPostContentMargin"] = GridLength.Star;
+        slider.Resources["SliderHorizontalHeight"] = slider.Height;
+        slider.Resources["SliderHorizontalThumbHeight"] = slider.Resources["SliderHorizontalThumbWidth"] = thumbSize;
+        foreach (var state in new[] { "", "PointerOver", "Pressed" })
+        {
+            slider.Resources["SliderTrackFill" + state] = SliderFill;
+            slider.Resources["SliderTrackValueFill" + state] = ActiveIndicator;
+            slider.Resources["SliderThumbBackground" + state] = state switch
+            {
+                "Pressed" => Weak,
+                "PointerOver" => Foreground,
+                _ => IconForeground
+            };
+        }
+    }
 
     internal static void Use(EditorTheme theme)
     {
@@ -96,7 +128,13 @@ public static class Palette
             foreach (var key in keys) resources[key] = value;
         }
 
-        Set(new CornerRadius(5), "ControlCornerRadius");
+        Set(FieldRadius, "ControlCornerRadius");
+        Set(UiTypography.Family, "ContentControlThemeFontFamily");
+        Set(Weak, "ComboBoxDropDownGlyphForeground");
+        Set(Foreground, "ComboBoxDropDownGlyphForegroundPointerOver");
+        Set(ActiveIndicator, "TextControlBorderBrushFocused", "SystemControlHighlightAccentBrush");
+        Set(Selected, "MenuFlyoutItemBackgroundSelected", "ComboBoxItemBackgroundSelected");
+        Set(Hover, "MenuFlyoutItemBackgroundPointerOver");
         Set(Field, "TextControlBackground", "ComboBoxBackground", "ComboBoxBackgroundUnfocused", "ButtonBackground", "ToggleButtonBackground");
         Set(Hover, "TextControlBackgroundPointerOver", "ComboBoxBackgroundPointerOver", "ButtonBackgroundPointerOver",
             "ToggleButtonBackgroundPointerOver", "ComboBoxItemBackgroundPointerOver", "MenuFlyoutItemBackgroundPointerOver");
@@ -114,7 +152,7 @@ public static class Palette
         Set(Action, "AccentButtonBackground");
         Set(ActionHover, "AccentButtonBackgroundPointerOver");
         Set(Accent, "ComboBoxBackgroundBorderBrushFocused");
-        Set(Brushes.Transparent, "TextControlBorderBrushPointerOver", "TextControlBorderBrushFocused");
+        Set(Brushes.Transparent, "TextControlBorderBrushPointerOver");
         Set(new Thickness(0), "TextControlBorderThemeThickness", "TextControlBorderThemeThicknessFocused");
         Set(Secondary, "TextControlPlaceholderForeground", "ComboBoxPlaceHolderForeground");
         Set(PanelRaised, "ComboBoxDropDownBackground", "MenuFlyoutPresenterBackground", "FlyoutPresenterBackground");
@@ -135,7 +173,17 @@ public static class Palette
         {
             Setters = { new Setter(Layoutable.HeightProperty, ProgressHeight), new Setter(Layoutable.MinHeightProperty, 0d) }
         });
-        styles.Add(new Style(x => x.OfType<Window>()) { Setters = { new Setter(TemplatedControl.BackgroundProperty, Window), new Setter(TemplatedControl.FontSizeProperty, 12.5) } });
+        styles.Add(new Style(x => x.Is<Window>())
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.BackgroundProperty, Window),
+                new Setter(TemplatedControl.ForegroundProperty, Foreground),
+                new Setter(TemplatedControl.FontFamilyProperty, UiTypography.Family),
+                new Setter(TemplatedControl.FontFeaturesProperty, FontFeatureCollection.Parse("tnum")),
+                new Setter(TemplatedControl.FontSizeProperty, UiTypography.Body)
+            }
+        });
         styles.Add(new Style(x => x.OfType<TextBlock>()) { Setters = { new Setter(Layoutable.VerticalAlignmentProperty, VerticalAlignment.Center) } });
         styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("editor-context"))
         {
@@ -153,7 +201,7 @@ public static class Palette
             Setters =
             {
                 new Setter(TemplatedControl.PaddingProperty, new Thickness(9, 5)),
-                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(4))
+                new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius)
             }
         });
         styles.Add(new Style(x => x.OfType<FlyoutPresenter>().Class("editor-tool-context"))
@@ -189,7 +237,7 @@ public static class Palette
         {
             Setters =
             {
-                new Setter(TemplatedControl.CornerRadiusProperty, Capsule), new Setter(TemplatedControl.PaddingProperty, CompactCapsulePadding)
+                new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius), new Setter(TemplatedControl.PaddingProperty, CompactCapsulePadding)
             }
         });
         styles.Add(new Style(x => x.OfType<ComboBox>().Class("ai-model-inline")
@@ -197,11 +245,15 @@ public static class Palette
         {
             Setters = { new Setter(PathIcon.ForegroundProperty, Secondary) }
         });
+        styles.Add(new Style(x => x.Is<TextBox>())
+        {
+            Setters = { new Setter(TextBox.SelectionBrushProperty, Accent), new Setter(TextBox.SelectionForegroundBrushProperty, OnPrimary) }
+        });
         styles.Add(new Style(x => x.Is<TextBox>().PropertyEquals(TextBox.AcceptsReturnProperty, false))
         {
             Setters =
             {
-                new Setter(TemplatedControl.CornerRadiusProperty, Capsule),
+                new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius),
                 new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center)
             }
         });
@@ -209,7 +261,7 @@ public static class Palette
         {
             Setters =
             {
-                new Setter(TemplatedControl.CornerRadiusProperty, Capsule),
+                new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius),
                 new Setter(NumericUpDown.VerticalContentAlignmentProperty, VerticalAlignment.Center)
             }
         });
@@ -218,6 +270,10 @@ public static class Palette
             {
                 Setters = { new Setter(TemplatedControl.BackgroundProperty, brush) }
             });
+        styles.Add(new Style(x => x.Is<TemplatedControl>().Class("property-result"))
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Selected) }
+        });
         // The numeric control owns the surface, including any spinner or unit in its template.
         foreach (var state in new[] { ":pointerover", ":focus" })
             styles.Add(new Style(x => x.Is<NumericUpDown>().Template().Is<TextBox>().Name("PART_TextBox").Class(state)
@@ -233,14 +289,14 @@ public static class Palette
         styles.Add(new Style(x => x.OfType<Button>().Class("accent").PropertyEquals(UpdatedControlsProperty, true)
             .Not(s => s.Class(":disabled")).Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
         {
-            Setters = { new Setter(TemplatedControl.BackgroundProperty, Primary), new Setter(TemplatedControl.ForegroundProperty, Brushes.White) }
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Primary), new Setter(TemplatedControl.ForegroundProperty, OnPrimary) }
         });
         foreach (var (state, brush) in new[] { (":pointerover", PrimaryHover), (":pressed", PrimaryPressed) })
         {
             styles.Add(new Style(x => x.OfType<Button>().Class("accent").PropertyEquals(UpdatedControlsProperty, true)
                 .Class(state).Not(s => s.Class(":disabled")).Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
             {
-                Setters = { new Setter(TemplatedControl.BackgroundProperty, brush), new Setter(TemplatedControl.ForegroundProperty, Brushes.White) }
+                Setters = { new Setter(TemplatedControl.BackgroundProperty, brush), new Setter(TemplatedControl.ForegroundProperty, OnPrimary) }
             });
         }
         styles.Add(new Style(x => x.OfType<Expander>().PropertyEquals(UpdatedControlsProperty, true)
@@ -289,12 +345,18 @@ public static class Palette
             Setters =
             {
                 new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent), new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
-                new Setter(TemplatedControl.PaddingProperty, new Thickness(6)), new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6))
+                new Setter(TemplatedControl.ForegroundProperty, IconForeground),
+                new Setter(TemplatedControl.PaddingProperty, new Thickness(6)), new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius)
             }
         });
         styles.Add(new Style(x => x.OfType<Button>().Class("text-action").Not(s => s.Class("flat")))
         {
             Setters = { new Setter(TemplatedControl.PaddingProperty, CapsuleTextPadding) }
+        });
+        styles.Add(new Style(x => x.OfType<Button>().Class("tool-command"))
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Field),
+                new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius) }
         });
         styles.Add(new Style(x => x.OfType<Button>().Class("dialog-secondary"))
         {
@@ -316,18 +378,30 @@ public static class Palette
         styles.Add(new Style(x => x.Is<Button>().Not(s => s.Is<CheckBox>()).Not(s => s.Is<RadioButton>())
             .PropertyEquals(UpdatedControlsProperty, true))
         {
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius) }
+        });
+        styles.Add(new Style(x => x.OfType<Button>().Class("text-action").Not(s => s.Class("flat"))
+            .Not(s => s.Class("segment")).PropertyEquals(UpdatedControlsProperty, true))
+        {
             Setters = { new Setter(TemplatedControl.CornerRadiusProperty, Capsule) }
         });
         styles.Add(new Style(x => x.Is<Button>().Class("segment"))
         {
-            Setters = { new Setter(TemplatedControl.BackgroundProperty, Field), new Setter(TemplatedControl.ForegroundProperty, Foreground) }
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, SegmentTrack), new Setter(TemplatedControl.ForegroundProperty, IconForeground) }
+        });
+        styles.Add(new Style(x => x.Is<Button>().Class("segment").Class(":pointerover")
+            .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, SegmentHover),
+                new Setter(Layoutable.MarginProperty, new Thickness(1)), new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(5)) }
         });
         foreach (var selectedClass in new[] { "segment-selected", ":checked" })
         {
             styles.Add(new Style(x => x.Is<Button>().Class("segment").Class(selectedClass)
                 .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
             {
-                Setters = { new Setter(TemplatedControl.BackgroundProperty, SegmentSelected), new Setter(TemplatedControl.ForegroundProperty, SegmentText) }
+                Setters = { new Setter(TemplatedControl.BackgroundProperty, SegmentSelected), new Setter(TemplatedControl.ForegroundProperty, SegmentText),
+                    new Setter(Layoutable.MarginProperty, new Thickness(1)), new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(5)) }
             });
         }
         styles.Add(new Style(x => x.OfType<Button>().Class("dock-tab").Class(":pointerover")
@@ -354,6 +428,12 @@ public static class Palette
                 new Setter(Visual.OpacityProperty, 0.48)
             }
         });
+        // The operation name also describes the dock when switching is unavailable.
+        styles.Add(new Style(x => x.OfType<Button>().Class("operation-heading").Class(":disabled")
+            .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(Visual.OpacityProperty, 0.77) }
+        });
         styles.Add(new Style(x => x.OfType<ComboBox>().Class("ai-panel-control").Class(":disabled"))
         {
             Setters = { new Setter(Visual.OpacityProperty, 0.58) }
@@ -376,7 +456,7 @@ public static class Palette
             {
                 new Setter(TemplatedControl.BackgroundProperty, Brushes.Transparent), new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
                 new Setter(Layoutable.WidthProperty, 36.0), new Setter(Layoutable.HeightProperty, 33.0), new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
-                new Setter(TemplatedControl.CornerRadiusProperty, Capsule),
+                new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius),
                 new Setter(ContentControl.HorizontalContentAlignmentProperty, HorizontalAlignment.Center), new Setter(ContentControl.VerticalContentAlignmentProperty, VerticalAlignment.Center)
             }
         });
@@ -388,6 +468,19 @@ public static class Palette
                 new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Brushes.Transparent),
                 new Setter(Avalonia.Controls.Presenters.ContentPresenter.BorderBrushProperty, Brushes.Transparent),
                 new Setter(Avalonia.Controls.Presenters.ContentPresenter.ForegroundProperty, Secondary)
+            }
+        });
+        styles.Add(new Style(x => x.OfType<ToggleButton>().Class("tool"))
+        {
+            Setters = { new Setter(TemplatedControl.ForegroundProperty, IconForeground) }
+        });
+        styles.Add(new Style(x => x.OfType<ToggleButton>().Class("tool").Class(":checked")
+            .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters =
+            {
+                new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, SegmentSelected),
+                new Setter(Avalonia.Controls.Presenters.ContentPresenter.ForegroundProperty, SegmentText)
             }
         });
         return styles;

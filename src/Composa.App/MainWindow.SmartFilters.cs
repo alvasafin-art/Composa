@@ -1,5 +1,4 @@
 using Composa.App.Dialogs;
-using Avalonia.Controls;
 using Composa.Editing;
 using Composa.Filters;
 using Composa.Model;
@@ -9,33 +8,15 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private async Task SmartFilterBlending(Layer layer, SmartFilter filter)
-    {
-        var target = session!;
-        if (target.IsInteracting || target.PixelsLocked(layer) || !layer.SmartFilters.Any(f => f.Id == filter.Id)) return;
-        var original = layer.SmartFilters; var edited = filter;
-        target.Begin("Smart Filter Blending");
-        void Preview()
-        {
-            Busy(() => target.PreviewSmartFilters(layer, original.Select(f => f.Id == filter.Id ? edited : f).ToArray()));
-        }
-        var rows = new StackPanel { Spacing = 12 };
-        rows.Children.Add(Ui.Label(FilterSettings.DisplayName(filter.Settings.Kind), Palette.Secondary));
-        rows.Children.Add(PanelParameter.Labeled("Blend Mode", Ui.Combo(BlendModeExtensions.Groups.SelectMany(g => g).Where(b => b != BlendMode.PassThrough).ToArray(), filter.Blend, b => b.DisplayName(), b => { edited = edited with { Blend = b }; Preview(); }, double.NaN)));
-        rows.Children.Add(PanelParameter.Create("Opacity", filter.Opacity * 100, 0, 100, v => { edited = edited with { Opacity = v / 100 }; Preview(); }, unit: "%", reset: 100));
-        try
-        {
-            if (await ShowPropertiesEditor("Smart Filter Blending", rows) && edited != filter) { Preview(); target.Commit(); }
-            else target.Cancel();
-        }
-        catch { target.Cancel(); throw; }
-        target.NotifyLayersChanged();
-    }
+    private Task SmartFilter(FilterKind kind, Layer? chosen = null, SmartFilter? existing = null) =>
+        EditSmartFilter(kind, chosen, existing, false);
 
-    private async Task SmartFilter(FilterKind kind, Layer? chosen = null, SmartFilter? existing = null)
+    private async Task EditSmartFilter(FilterKind kind, Layer? chosen, SmartFilter? existing, bool converting)
     {
         var target = session!; var layer = chosen ?? target.ActiveLayer;
-        if (layer?.Pixels == null || target.PixelsLocked(layer)) return;
+        if (layer?.Pixels == null || target.Document.Find(layer.Id) != layer || target.PixelsLocked(layer) ||
+            existing != null && !layer.SmartFilters.Contains(existing)) return;
+        var active = target.ActiveLayer;
         var old = layer.SmartFilters; var id = existing?.Id ?? Guid.NewGuid();
         var initial = existing?.Settings ?? FilterSettings.Defaults(kind, (uint)Random.Shared.Next());
         var revision = target.Revision;
@@ -44,7 +25,7 @@ public sealed partial class MainWindow
             target.Revision == revision && target.Document.Find(layer.Id) == layer;
         CanvasFilterPreview BeginEdit()
         {
-            target.Begin(existing == null ? "Add Smart Filter" : "Change Smart Filter");
+            if (!converting) target.Begin(existing == null ? "Add Smart Filter" : "Change Smart Filter");
             return draft = new CanvasFilterPreview(canvas, target.CreateSmartFilterDraft(layer, old, id), Current,
                 error => { if (Current()) ShowProblem(error.Message); });
         }
@@ -74,12 +55,12 @@ public sealed partial class MainWindow
                 }
                 using var prefix = scopeInput.Pixels;
                 if (!IsVisible || !ReferenceEquals(session, target) || target.Revision != revision ||
-                    target.IsInteracting || target.Document.Find(layer.Id) != layer) return;
+                    target.IsInteracting || target.Document.Find(layer.Id) != layer || active != target.ActiveLayer) return;
                 var preview = BeginEdit();
                 var grade = await CameraRawDialog.Show(this, initial.CameraRaw, prefix ?? source,
                     (g, view) => preview.Render(initial with { CameraRaw = g }, view), preview.Invalidate,
                     g => initial with { CameraRaw = g, CameraRawScale = initial.CameraRawScale * draftScale },
-                    ShowCameraRawProperties, canvas, scopeInput.DraftToSource.PostConcat(mapping),
+                    (body, compare, scopes, prepare) => ShowFilterEditor(target, layer, "Camera Raw", body, prepare, compare, scopes, smart: true), canvas, scopeInput.DraftToSource.PostConcat(mapping),
                     g => existing == null && g.IsIdentity ? Task.FromResult(true) : preview.PrepareAsync(initial with { CameraRaw = g }));
                 result = grade == null ? null : initial with { CameraRaw = grade };
             }
@@ -88,19 +69,21 @@ public sealed partial class MainWindow
                 var preview = BeginEdit();
                 result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = preview.Render(value); },
                     changing: preview.Invalidate, allowNeutralNoise: existing != null,
-                    showProperties: (title, body, prepare) => ShowPropertiesEditor(title, body, prepareAccept: prepare),
+                    showProperties: (title, body, prepare) => ShowFilterEditor(target, layer, title, body, prepare, smart: true),
                     prepare: settings => existing == null && settings.IsIdentity ? Task.FromResult(true) : preview.PrepareAsync(settings));
             }
-            if (result == null || existing == null && result.IsIdentity || !Current()) target.Cancel();
-            else
+            if (result != null && (existing != null || !result.IsIdentity) && Current() && await draft!.ApplyAsync(result))
             {
-                if (await draft!.ApplyAsync(result)) target.Commit();
-                else target.Cancel();
+                target.Commit();
+                lastFilterSmart = true;
+                lastFilter = result;
             }
+            else draft?.CancelIfCurrent();
         }
         catch
         {
-            if (draft != null) target.Cancel();
+            draft?.CancelIfCurrent();
+            if (draft == null && converting && Current()) target.Cancel();
             throw;
         }
         finally { if (draft != null) await draft.DisposeAsync(); }

@@ -553,7 +553,7 @@ public sealed partial class MainWindow
         Control ChoiceRow(string label, Control content)
         {
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("62,*"), ColumnSpacing = 8 };
-            var caption = Ui.Label(Locale.T(label), Palette.Secondary, 11);
+            var caption = Ui.Label(Locale.T(label), Palette.Secondary, 12);
             caption.TextWrapping = TextWrapping.Wrap;
             AddAt(row, caption, 0);
             AddAt(row, content, 1);
@@ -632,7 +632,8 @@ public sealed partial class MainWindow
         message.Name = "MockupAnalysisStatus";
         message.TextWrapping = TextWrapping.Wrap;
         var choose = SceneButton("Choose artwork…", () => _ = PickMockupContent(state), "MockupReplaceArtwork");
-        var apply = SceneButton("Apply", () => FinishSmartMockup(state, true), "MockupApply", accent: true);
+        // The persistent top bar owns the primary action. Keep the local shortcut quiet.
+        var apply = SceneButton("Apply", () => FinishSmartMockup(state, true), "MockupApply");
         var footer = ScenePair(SceneButton("Cancel", () => FinishSmartMockup(state, false), "MockupCancel"), apply, "2*,3*");
         footer.Margin = new Thickness(0, 10, 0, 0);
         var progress = SceneProgress("MockupProgress");
@@ -667,7 +668,8 @@ public sealed partial class MainWindow
         var maskDistance = Parameter("Distance", "MockupMaskDistance", 0, 0, 100, "", (n, keep) => draft.SetMasking(Mask() with { Distance = n / 100 }, keep));
         var maskOrientation = Parameter("Orientation", "MockupMaskOrientation", 0, 0, 100, "", (n, keep) => draft.SetMasking(Mask() with { Orientation = n / 100 }, keep));
         var maskHeader = SceneHeading("Masking");
-        var maskRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 5, 0, 0) };
+        texture.Margin = new Thickness(0, 0, 0, 7);
+        var maskRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 9, 0, 0) };
         AddAt(maskRow, maskHeader, 0);
         AddAt(maskRow, masking, 1);
         foreach (var (label, tool) in new[] { ("Hide with brush", MockupTool.Hide), ("Restore with brush", MockupTool.Reveal) })

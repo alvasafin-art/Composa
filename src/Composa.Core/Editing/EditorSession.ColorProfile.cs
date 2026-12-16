@@ -113,6 +113,7 @@ public sealed partial class EditorSession
 
     private static LayerEffects ConvertEffects(LayerEffects e, RgbColorConverter converter)
     {
+        if (e.Stack != null) return e.MapEntries(item => ConvertEffects(item, converter));
         uint Color(uint value) => converter.Convert(value);
         return e with
         {

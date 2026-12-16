@@ -132,7 +132,7 @@ public class DialogTests
         var widthEntry = width.GetVisualDescendants().OfType<TextBox>().Single();
         var entrySurface = widthEntry.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
         Assert.Equal(default, entrySurface.BorderThickness);
-        Assert.Equal(Palette.Capsule, width.CornerRadius);
+        Assert.Equal(Palette.FieldRadius, width.CornerRadius);
         Assert.Equal(Avalonia.Layout.VerticalAlignment.Center, widthEntry.VerticalContentAlignment);
         Assert.Equal(width.TranslatePoint(default, dialog)!.Value.Y, height.TranslatePoint(default, dialog)!.Value.Y, 1);
         Assert.All(boxes, box => Assert.Equal(new Thickness(12, 0), box.Padding));
@@ -317,7 +317,8 @@ public class CameraRawDialogTests
             Assert.False(groups[3].GetVisualDescendants().OfType<Button>().Single(b => b.Name == eye.Name).IsVisible);
             eye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             set.Invoke(Field(1, "Saturation"), [-100d]);
-            panel.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Single(window.GetVisualDescendants().OfType<StackPanel>(), c => c.Name == "PropertiesEditorActions" && c.IsEffectivelyVisible);
+            PropertiesTest.Press(panel, "Apply");
             await task;
             Assert.Equal("Camera Raw Filter", session.History.UndoName);
             Assert.NotEqual(photo.GetPixel(10, 10), session.ActiveLayer!.Pixels!.GetPixel(10, 10));

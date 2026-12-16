@@ -208,7 +208,12 @@ public sealed partial class MainWindow
         {
             manualDockTask = task;
             RefreshAiUi();
-            if (!immediate) { aiFloatingPrompt.Focus(); return; }
+            if (!immediate)
+            {
+                if (dock.IsMinimized(generationSection)) dock.Activate(generationSection);
+                aiFloatingPrompt.Focus();
+                return;
+            }
         }
         if (task == AiTaskKind.ObjectSelection) { SelectSubject(); return; }
         if (task == AiTaskKind.RemoveObject && session?.Selection == null) { SelectTool(Tool.RemoveObject); return; }
@@ -470,7 +475,7 @@ public sealed partial class MainWindow
         aiFloatingMore.Flyout = BuildAiFloatingTaskMenu();
         aiInlineRun = new AiInlineRun(aiFloatingGenerate, Launch, aiTasks.Cancel, RefreshAiFloatingUi);
         var run = aiInlineRun.View;
-        aiConnectModels = Ui.TextButton("Connect models", () => _ = ShowAiSettings(0, operation: EditorTask), accent: true);
+        aiConnectModels = Ui.TextButton("Connect models", () => _ = ShowAiSettings(0, operation: EditorTask));
         aiConnectModels.Name = "ConnectAiModels";
         aiConnectModels.HorizontalAlignment = HorizontalAlignment.Stretch;
         aiConnectModels.Height = 28;

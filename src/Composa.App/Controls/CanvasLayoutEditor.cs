@@ -288,7 +288,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
         return field;
     }
 
-    internal static TextBlock Heading(string title) => Ui.Label(Locale.T(title), weight: FontWeight.SemiBold);
+    internal static TextBlock Heading(string title) => Ui.Label(Locale.T(title), Palette.Subheading, 13, FontWeight.SemiBold);
     internal static StackPanel Field(string label, Control field, string? unit = null, bool hideUnitWhileEditing = false)
     {
         if (field is ComboBox choice)
@@ -299,7 +299,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
             choice.Padding = Palette.CompactCapsulePadding;
             choice.FontSize = 12;
         }
-        var caption = Ui.Label(Locale.T(label), Palette.Secondary, 11);
+        var caption = Ui.Label(Locale.T(label), Palette.Secondary, 12);
         return Ui.Column(5, caption, unit == null ? field : UnitSurface(field, unit, hideUnitWhileEditing));
     }
 
@@ -336,7 +336,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
         }
         var row = Row("*,Auto", hideUnitWhileEditing ? 2 : 4);
         Put(row, field, 0);
-        var suffix = Ui.Label(hideUnitWhileEditing ? unit : Locale.T(unit), Palette.Secondary, 10);
+        var suffix = Ui.Label(hideUnitWhileEditing ? unit : Locale.T(unit), Palette.Weak, 11.5);
         if (hideUnitWhileEditing) Locale.Tip(suffix, unit);
         if (hideUnitWhileEditing)
         {
@@ -347,7 +347,7 @@ internal sealed class CanvasLayoutEditor : StackPanel
             };
         }
         Put(row, suffix, 1);
-        var surface = new Border { Height = 30, CornerRadius = Palette.Capsule, Background = Palette.Field,
+        var surface = new Border { Height = 30, CornerRadius = Palette.FieldRadius, Background = Palette.Field,
             Padding = hideUnitWhileEditing ? Palette.CompactCapsulePadding : Palette.CapsuleTextPadding, Child = row };
         return field is NumericUpDown ? Ui.EditableSurface(surface, field) : surface;
     }

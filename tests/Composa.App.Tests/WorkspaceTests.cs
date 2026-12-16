@@ -49,7 +49,9 @@ public class WorkspaceTests
             list.SelectedItem = "Compositing"; Click(dialog, "Apply"); Assert.True(dock.Section("Navigator").State.Visible); Assert.False(dock.Section("History").State.Collapsed);
             Click(dialog, "Delete"); Assert.Single(owner.Settings.Workspaces); Assert.Contains("Retouch", owner.Settings.Workspaces.Keys);
             name.Text = "RETouCH"; Click(dialog, "Save Current"); Assert.Single(owner.Settings.Workspaces); Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), text => text.Text?.StartsWith("Select that workspace") == true);
-            Click(dialog, "Default Layout"); Assert.False(dock.Section("Navigator").State.Visible); Assert.True(dock.Section("History").State.Visible); Assert.False(dock.Section("History").State.Collapsed); Assert.Single(owner.Settings.Workspaces);
+            Click(dialog, "Default Layout"); Assert.False(dock.Section("Navigator").State.Visible);
+            Assert.False(dock.Section("History").State.Visible); Assert.False(dock.Section("History").State.Collapsed);
+            Assert.True(dock.Section("AI Generation").State.IconOnly); Assert.Single(owner.Settings.Workspaces);
             Pump(); Assert.True(Screenshots.Save(dialog, "workspaces"));
         }
         finally { dialog.Close(); owner.Close(); }

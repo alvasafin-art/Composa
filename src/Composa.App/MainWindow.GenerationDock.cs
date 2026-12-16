@@ -25,7 +25,9 @@ public sealed partial class MainWindow
     private EditorSession? floatingTaskSession;
     private AiTaskKind? manualFloatingTask;
     private AiTaskKind EditorTask => editorInDock ? manualDockTask ?? automaticDockTask : manualFloatingTask ?? (session?.Selection == null && session?.Document.PromptRegions.Count > 0 ? AiTaskKind.ImageEdit : AiTaskKind.GenerativeFill);
-    private bool DockEditorVisible => session != null && !settings.CanvasOnly && dock.Presents(generationSection);
+    // The icon minimizes the existing editor. Keep its controls in their slots while it is closed.
+    private bool DockEditorVisible => session != null && !settings.CanvasOnly &&
+        (dock.Presents(generationSection) || dock.IsMinimized(generationSection));
     private readonly Dictionary<(EditorSession Document, AiTaskKind Task), string> documentAiPrompts = [];
     private EditorSession? presentedPromptDocument;
     private AiTaskKind? presentedTask;
@@ -69,10 +71,11 @@ public sealed partial class MainWindow
         PopulateDockOperations(menu);
         dockOperation = new Button { Flyout = menu };
         dockOperation.Name = "AiDockOperation";
-        dockOperationName.FontSize = 13;
+        dockOperationName.FontSize = 14;
+        dockOperation.Classes.Add("operation-heading");
         dockOperationName.TextTrimming = TextTrimming.CharacterEllipsis;
         dockOperationName.VerticalAlignment = VerticalAlignment.Center;
-        dockOperation.Content = PaintLayout.Columns("*,Auto", 7, dockOperationName, Ui.DropArrow(Palette.Secondary));
+        dockOperation.Content = PaintLayout.Columns("*,Auto", 7, dockOperationName, Ui.DropArrow(Palette.Weak));
         dockOperation.Classes.Add("flat");
         dockOperation.Classes.Add("ai-panel-control");
         dockOperation.MinWidth = 0;

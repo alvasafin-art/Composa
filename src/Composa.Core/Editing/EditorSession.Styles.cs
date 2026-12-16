@@ -95,6 +95,20 @@ public sealed partial class EditorSession
         return true;
     }
 
+    // A legal style and a legal set of local overrides can exceed the limit when
+    // combined. Preflight every link before touching the first layer or the style.
+    private bool FitsStyleEffects(Layer layer, LayerStyleDefinition style, StyleFields fields)
+    {
+        if ((fields & StyleFields.Effects) == 0 || fields.HasFlag(StyleFields.Effects) ||
+            style.Appearance?.Effects is not { } source || layer.Effects is not { } current ||
+            source.Count + current.Count <= LayerEffects.MaxInstances) return true;
+        bool Linked(LayerEffects effect) => fields.HasFlag(AppearanceStyleDefinition.EffectField(effect.Kinds.Single()));
+        if (source.Entries.Count(Linked) + current.Entries.Count(effect => !Linked(effect)) <= LayerEffects.MaxInstances)
+            return true;
+        Problem?.Invoke("This style would exceed the limit of 64 effects on a linked layer.");
+        return false;
+    }
+
     public bool ResetStyleFields(Layer layer, LayerStyleKind kind, StyleFields fields)
     {
         FinishInteraction();
@@ -102,7 +116,7 @@ public sealed partial class EditorSession
         layer = live;
         var overrides = StyleOverrides(layer, kind);
         fields &= overrides;
-        if (fields == StyleFields.None) return false;
+        if (fields == StyleFields.None || !FitsStyleEffects(layer, style, fields)) return false;
         Apply("Reset Style Override", () =>
         {
             layer.SetStyleBinding(kind, new(style.Id, overrides & ~fields));
@@ -133,10 +147,15 @@ public sealed partial class EditorSession
             Problem?.Invoke("Unlock the linked layers before editing their style.");
             return false;
         }
+        var changes = new Dictionary<Layer, StyleFields>();
+        foreach (var layer in links)
+        {
+            var overrides = StyleOverrides(layer, next.Kind);
+            if (!FitsStyleEffects(layer, next, ApplicableFields(layer, next) & ~overrides)) return false;
+            changes.Add(layer, overrides);
+        }
         void Replace()
         {
-            var changes = new Dictionary<Layer, StyleFields>();
-            foreach (var layer in links) changes.Add(layer, StyleOverrides(layer, next.Kind));
             document.Styles[next.Id] = next;
             if (next.Text == old.Text && next.Appearance == old.Appearance) return;
             var groups = new HashSet<Layer>();

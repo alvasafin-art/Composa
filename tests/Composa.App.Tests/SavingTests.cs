@@ -22,6 +22,49 @@ public class SavingTests
     private static SKColor SavedPixel(string path) => ProjectFile.Load(path).Layers[0].Pixels!.GetPixel(5, 5);
 
     [AvaloniaFact]
+    public async Task Save_shortcut_during_canvas_typing_writes_the_current_text_and_marks_its_history_step()
+    {
+        var window = new MainWindow { Width = 900, Height = 700 };
+        var session = EditorSession.NewCanvas(360, 240, SKColors.White);
+        var path = TempPath();
+        try
+        {
+            window.Show();
+            window.AddSession(session);
+            session.FilePath = path;
+            window.SelectTool(Tool.Text);
+            session.BeginText(new SKPoint(24, 60));
+            window.Canvas.Focus();
+            window.KeyTextInput("Слой 17");
+            var editor = session.TextEdit;
+            window.KeyPressQwerty(PhysicalKey.Digit1, RawInputModifiers.Control);
+            Assert.Same(editor, session.TextEdit);
+            window.KeyPressQwerty(PhysicalKey.S, RawInputModifiers.Control);
+            await Pump(() => !window.IsSaving(session));
+            Assert.True(session.IsEditingText);
+            Assert.Equal(editor!.Caret, session.TextEdit!.Caret);
+            Assert.False(session.IsModified);
+            Assert.Equal("Слой 17", ProjectFile.Load(path).ActiveLayer!.Text!.Text);
+            window.KeyTextInput("!");
+            Assert.Equal("Слой 17!", session.TextEdit.Text);
+            session.CancelText();
+            Assert.Equal("Слой 17", session.ActiveLayer!.Text!.Text);
+            session.Undo();
+            Assert.True(session.IsModified);
+            Assert.Single(session.Document.Layers);
+            session.Redo();
+            Assert.False(session.IsModified);
+        }
+        finally
+        {
+            await Pump(() => !window.IsSaving(session));
+            session.MarkSaved(path, session.History.CurrentId);
+            window.Close();
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Saving_writes_a_snapshot_in_the_background_and_edits_made_meanwhile_stay_unsaved()
     {
         var window = new MainWindow { Width = 1000, Height = 700 };

@@ -19,7 +19,7 @@ public sealed class App : Application
     }
 
     private FluentTheme fluent = null!;
-    internal EditorTheme CurrentTheme { get; private set; }
+    internal EditorTheme CurrentTheme { get; private set; } = (EditorTheme)(-1);
 
     internal void ApplyTheme(EditorTheme selection)
     {
@@ -29,11 +29,7 @@ public sealed class App : Application
         var variant = selection == EditorTheme.LightNeutral ? ThemeVariant.Light : ThemeVariant.Dark;
         fluent.Palettes[variant].Accent = Palette.Accent.Color;
         // Use a neutral fill for selected controls while keeping focus rings and links legible.
-        void State(string key, object value)
-        {
-            if (selection == EditorTheme.Classic) Resources.Remove(key);
-            else Resources[key] = value;
-        }
+        void State(string key, object value) => Resources[key] = value;
         foreach (var (state, fill) in new[] { ("", Palette.Active), ("PointerOver", Palette.ActiveHover), ("Pressed", Palette.ActivePressed) })
         {
             State("ToggleButtonBackgroundChecked" + state, fill);
@@ -59,13 +55,14 @@ public sealed class App : Application
         Composa.Rendering.GpuAcceleration.Configure(settings.UseRasterFilterGpu, settings.UseEditorGpu);
         Palette.Use(EditorTheme.Classic);
         RequestedThemeVariant = ThemeVariant.Dark;
-        // Native controls otherwise inherit Windows' accent, which can turn the blue interface purple.
+        // Keep native controls in the same neutral palette even with a custom OS accent.
         fluent = new FluentTheme { DensityStyle = DensityStyle.Compact };
-        fluent.Palettes[ThemeVariant.Dark] = new ColorPaletteResources { Accent = Avalonia.Media.Color.Parse("#3D9BFF") };
-        fluent.Palettes[ThemeVariant.Light] = new ColorPaletteResources { Accent = Avalonia.Media.Color.Parse("#3D9BFF") };
+        fluent.Palettes[ThemeVariant.Dark] = new ColorPaletteResources { Accent = Palette.Accent.Color };
+        fluent.Palettes[ThemeVariant.Light] = new ColorPaletteResources { Accent = Palette.Accent.Color };
         Styles.Add(fluent);
         Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://composa/")) { Source = new Uri("avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml") });
         Styles.Add(Palette.Styles());
+        ApplyTheme(EditorTheme.Classic);
     }
 
     public override void OnFrameworkInitializationCompleted()

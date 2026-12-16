@@ -84,6 +84,14 @@ public class SliderFieldTests
             Assert.Same(original, session.Selection);
             Assert.True(apply.IsEnabled);
 
+            if (!apply.IsEffectivelyVisible)
+            {
+                var more = Center(buttons.Single(c => c.Name == "MoreToolOptions"));
+                window.MouseDown(more, MouseButton.Left);
+                window.MouseUp(more, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Assert.True(apply.IsEffectivelyVisible);
             var buttonCenter = Center(apply);
             window.MouseDown(buttonCenter, MouseButton.Left);
             window.MouseUp(buttonCenter, MouseButton.Left);

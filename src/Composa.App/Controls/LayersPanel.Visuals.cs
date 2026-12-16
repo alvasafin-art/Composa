@@ -1,0 +1,98 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Composa.Model;
+
+namespace Composa.App.Controls;
+
+public sealed partial class LayersPanel
+{
+    // Keep a usable name and rename field even in deeply nested, masked artwork.
+    private static double LayerIndent(int depth) => Math.Min(6, depth) * 14;
+
+    private static void StyleCaption(TextBlock name, Appearance state)
+    {
+        name.FontWeight = state.Selected ? FontWeight.SemiBold : FontWeight.Normal;
+        name.Foreground = !state.Visible || !state.ParentVisible
+            ? state.Selected ? Palette.Secondary : Palette.Weak
+            : state.Active ? Palette.Foreground : Palette.Subheading;
+    }
+
+    private static void AddGroupGuide(Grid row, int depth)
+    {
+        if (depth <= 0) return;
+        var guide = new Border
+        {
+            Background = Palette.Rule, Width = 1, IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(LayerIndent(depth) - 8, -4, 0, -4)
+        };
+        Grid.SetColumn(guide, 1);
+        row.Children.Add(guide);
+    }
+
+    private static void SelectLayerDetail(Border row, bool selected)
+    {
+        DockRow.Select(row, selected);
+        if (row.Child is not Grid grid || grid.Children[1] is not TextBlock caption) return;
+        caption.Foreground = selected ? Palette.Foreground : caption.Tag is false ? Palette.Weak : Palette.Secondary;
+    }
+
+    private static void AddActiveMarker(Grid row, Appearance state, RowHost host, bool compact)
+    {
+        var mark = new Border
+        {
+            Name = "ActiveLayerMarker", Width = 3, Height = 20, CornerRadius = new CornerRadius(2),
+            Background = Palette.ActiveIndicator, IsHitTestVisible = false, IsVisible = state.Active,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(compact ? 0 : -8, 0, 0, 0)
+        };
+        host.ActiveMarker = mark;
+        row.Children.Add(mark);
+    }
+
+    // Leave pointer events on the original thumbnail for double-click and Ctrl-click.
+    private static Control WithLayerType(Border thumb, Appearance state)
+    {
+        if (state.Gradient || !(state.Text || state.Vector || state.SmartObject)) return thumb;
+        var icon = state.SmartObject ? state.Link == null ? EmbeddedObject : Icons.Link
+            : state.Text ? Icons.Text : Icons.Shape;
+        var badge = new Border
+        {
+            Name = state.SmartObject ? "SmartObjectBadge" : state.Text ? "TextLayerBadge" : "VectorLayerBadge",
+            Width = 14, Height = 14, Margin = new Thickness(0, 0, -2, -1),
+            Background = Palette.Panel, CornerRadius = new CornerRadius(3), IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Child = Icons.Create(icon, 12, Palette.IconForeground)
+        };
+        AutomationProperties.SetName(badge, Locale.T(state.SmartObject ? "Smart object" : state.Text ? "Text" : "Shape"));
+        return new Panel { Children = { thumb, badge } };
+    }
+
+    private static void AddLayerStatus(Grid grid, Appearance state)
+    {
+        if (state.Locks == LayerLocks.None && !state.VectorMask) return;
+        var status = Ui.Row(3);
+        status.Margin = new Thickness(5, 0, 0, 0);
+        void Symbol(string name, Icons.Icon glyph, string text)
+        {
+            var icon = new Border
+            {
+                Name = name, Width = 16, Height = 20, Background = Avalonia.Media.Brushes.Transparent,
+                Child = Icons.Create(glyph, 15, Palette.Secondary)
+            };
+            AutomationProperties.SetName(icon, text);
+            ToolTip.SetTip(icon, text);
+            status.Children.Add(icon);
+        }
+        if (state.VectorMask) Symbol("VectorMaskBadge", Icons.Mask, Locale.T("[vector mask]"));
+        if (state.Locks != LayerLocks.None)
+        {
+            var names = string.Join(", ", state.Locks.ToString().Split(", ").Select(Locale.T));
+            Symbol("LayerLockBadge", CompactLock, string.Format(Locale.T("Locked: {0}"), names));
+        }
+        Grid.SetColumn(status, 3);
+        grid.Children.Add(status);
+    }
+}

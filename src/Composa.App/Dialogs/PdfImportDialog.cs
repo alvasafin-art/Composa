@@ -31,7 +31,7 @@ internal static class PdfImportDialog
         var allPages = new ToggleButton
         {
             Name = "PdfAllPages", Content = Locale.T("All pages"), Classes = { "segment" },
-            CornerRadius = Palette.Capsule, Height = 34, MinWidth = 0, Padding = new Thickness(12, 0),
+            CornerRadius = Palette.FieldRadius, Height = 34, MinWidth = 0, Padding = new Thickness(12, 0),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0)
         };
@@ -70,7 +70,7 @@ internal static class PdfImportDialog
         });
         foreach (var field in new TemplatedControl[] { mode, dpi })
         {
-            field.CornerRadius = Palette.Capsule;
+            field.CornerRadius = Palette.FieldRadius;
             field.Padding = new Thickness(12, 0);
         }
         var settings = Scroll(Ui.Column(14, Field("Import mode", mode), Field("Resolution (PPI)", dpi)));
@@ -262,7 +262,7 @@ internal static class PdfImportDialog
         {
             Setters =
             {
-                new Setter(TemplatedControl.CornerRadiusProperty, Palette.Capsule),
+                new Setter(TemplatedControl.CornerRadiusProperty, Palette.FieldRadius),
                 new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
                 new Setter(Layoutable.MinHeightProperty, 34d),
                 new Setter(Layoutable.MarginProperty, new Thickness(0, 0, 0, 2))

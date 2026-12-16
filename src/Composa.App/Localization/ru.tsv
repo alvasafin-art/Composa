@@ -244,7 +244,7 @@ Choose the model name in Assistant Settings.	Задайте имя модели 
 Choose the server model in AI Settings → Prompt enhancer.	Выберите модель сервера в разделе Настройки ИИ → Улучшение промптов.
 Choose the vignette color	Выбрать цвет виньетки
 Choose ×2 or ×4.	Выберите апскейл ×2 или ×4.
-Classic blue	Классическая синяя
+Graphite	Графит
 Classic layout	Классическая
 Clear	Очистить
 Clear Guides	Удалить направляющие
@@ -3417,3 +3417,119 @@ Solo preview	Изоляция
 Exit solo	Выйти из изоляции
 {0} is reserved for the canvas.	Сочетание {0} зарезервировано для холста.
 {0} is assigned to both {1} and {2}.	Сочетание {0} назначено двум командам «{1}» и «{2}».
+Export…	Экспортировать…
+Export PNG	Экспорт в PNG
+Group	Группа
+Adjustment layer	Корректирующий слой
+Smart object	Смарт-объект
+Smart filter mask	Маска смарт-фильтров
+Selected layers	Выбранные слои
+Raster layer	Растровый слой
+New gradient	Новый градиент
+Previous tool options	Предыдущие параметры инструмента
+More tool options	Ещё параметры инструмента
+Drag the shadow point on the canvas	Точку тени можно двигать на холсте
+Maximize Panel	Развернуть на всю колонку
+Restore Panels	Вернуть панели
+Position and size	Положение и размер
+Paint on a shape	Рисование на фигуре
+Create layer above	Создать слой сверху
+Back to layer	Вернуться к слою
+Enabled	Включено
+Add Drop Shadow	Внешняя тень · добавление
+Edit Drop Shadow	Внешняя тень · изменение
+Remove Drop Shadow	Внешняя тень · удаление
+Hide Drop Shadow	Внешняя тень · скрытие
+Show Drop Shadow	Внешняя тень · показ
+Add Inner Shadow	Внутренняя тень · добавление
+Edit Inner Shadow	Внутренняя тень · изменение
+Remove Inner Shadow	Внутренняя тень · удаление
+Hide Inner Shadow	Внутренняя тень · скрытие
+Show Inner Shadow	Внутренняя тень · показ
+Add Outer Glow	Внешнее свечение · добавление
+Edit Outer Glow	Внешнее свечение · изменение
+Remove Outer Glow	Внешнее свечение · удаление
+Hide Outer Glow	Внешнее свечение · скрытие
+Show Outer Glow	Внешнее свечение · показ
+Add Inner Glow	Внутреннее свечение · добавление
+Edit Inner Glow	Внутреннее свечение · изменение
+Remove Inner Glow	Внутреннее свечение · удаление
+Hide Inner Glow	Внутреннее свечение · скрытие
+Show Inner Glow	Внутреннее свечение · показ
+Add Color Overlay	Наложение цвета · добавление
+Edit Color Overlay	Наложение цвета · изменение
+Remove Color Overlay	Наложение цвета · удаление
+Hide Color Overlay	Наложение цвета · скрытие
+Show Color Overlay	Наложение цвета · показ
+Add Gradient Overlay	Наложение градиента · добавление
+Edit Gradient Overlay	Наложение градиента · изменение
+Remove Gradient Overlay	Наложение градиента · удаление
+Hide Gradient Overlay	Наложение градиента · скрытие
+Show Gradient Overlay	Наложение градиента · показ
+Add Stroke	Обводка · добавление
+Edit Stroke	Обводка · изменение
+Remove Stroke	Обводка · удаление
+Hide Stroke	Обводка · скрытие
+Show Stroke	Обводка · показ
+Fill color	Цвет заливки
+Stroke color	Цвет обводки
+Line color	Цвет линии
+Fill type	Тип заливки
+Stroke type	Тип обводки
+Line type	Тип линии
+Gradient settings	Параметры градиента
+Stop color	Цвет точки
+Alpha	Альфа
+View and navigation	Вид и навигация
+Selection and crop	Выделение и кадрирование
+Shapes and type	Фигуры и текст
+Paint and retouch	Рисование и ретушь
+Select a rectangle first.	Выберите прямоугольник.
+Select a text layer first.	Выберите текстовый слой.
+Select a layer with a mask first.	Выберите слой с маской.
+Commands	Команды
+Tools	Инструменты
+Find a tool…	Найти инструмент…
+All tools	Все инструменты
+Split layout	Раздельная
+Compact layout	Компактная
+Layers on the left, tools below	Слои слева, инструменты снизу
+Layers and properties on the right	Слои и свойства справа
+Layer thumbnails and panel icons	Миниатюры слоёв и значки панелей
+Minimize to icon	Свернуть в значок
+Minimize column	Свернуть колонку в значки
+Restore column	Восстановить колонку
+Pin panel	Закрепить панель
+Compact layers	Только миниатюры
+Show full layer list	Показать полный список слоёв
+Close preview panel	Свернуть панель
+Layer hidden	Слой скрыт
+Clipping mask	Обтравочная маска
+Expand group	Развернуть группу
+Collapse group	Свернуть группу
+Reorder Layer Effects	Изменение порядка эффектов слоя
+Copy Stroke	Копирование обводки
+Copy Drop Shadow	Копирование внешней тени
+Copy Inner Shadow	Копирование внутренней тени
+Copy Color Overlay	Копирование наложения цвета
+Copy Gradient Overlay	Копирование наложения градиента
+Copy Outer Glow	Копирование внешнего свечения
+Copy Inner Glow	Копирование внутреннего свечения
+Smart filter	Смарт-фильтр
+Smart filter · entire layer	Смарт-фильтр · весь слой
+Keep settings editable. Painting on this layer will require rasterization.	Параметры можно будет изменить. Для рисования потребуется растрировать слой.
+The filter will affect the entire layer, including pixels outside the selection.	Фильтр изменит весь слой, включая пиксели за пределами выделения.
+Edit the original text or shape inside the smart object. Canceling the filter also cancels conversion.	Текст или фигура останутся редактируемыми внутри смарт-объекта. При отмене фильтра преобразование тоже отменится.
+Layer actions	Действия со слоем
+Replace…	Заменить…
+Unlock	Разблокировать
+Contents…	Содержимое…
+Filters	Фильтры
+Select a layer first.	Выберите слой.
+This style would exceed the limit of 64 effects on a linked layer.	С этим стилем на связанном слое будет больше 64 эффектов.
+Group layers	Сгруппировать
+Unlock pixels	Разблокировать пиксели
+Double-click to edit the filter	Двойной щелчок открывает настройки фильтра
+Enable Filter Mask	Включить маску фильтров
+Disable Filter Mask	Отключить маску фильтров
+Double-click the label to reset	Дважды щёлкните по подписи для сброса

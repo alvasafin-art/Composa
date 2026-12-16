@@ -34,14 +34,14 @@ internal sealed class ColorSwatch : Control
         var needsEdge = Background switch
         {
             ISolidColorBrush paint => NeedsEdge(paint.Color, surround, paint.Opacity),
-            IGradientBrush ramp => ramp.GradientStops.Count > 0 && ramp.GradientStops.All(stop => NeedsEdge(stop.Color, surround, ramp.Opacity)),
+            IGradientBrush ramp => ramp.GradientStops.Count > 0 && ramp.GradientStops.Any(stop => NeedsEdge(stop.Color, surround, ramp.Opacity)),
             _ => false
         };
         if (!needsEdge) return;
         context.DrawRectangle(null, ContrastPen, bounds.Deflate(.5), Math.Max(0, radius - .5), Math.Max(0, radius - .5));
     }
 
-    internal static IPen ContrastPen => new Pen(new SolidColorBrush(Palette.Edge.Color, .55), 1);
+    internal static IPen ContrastPen => new Pen(Palette.SampleEdge, 1);
 
     internal static void OutlineNativeSample(Border sample)
     {
@@ -58,18 +58,21 @@ internal sealed class ColorSwatch : Control
     {
         var alpha = paint.A / 255d * opacity;
         int red = paint.R - surround.R, green = paint.G - surround.G, blue = paint.B - surround.B;
-        return (red * red + green * green + blue * blue) * alpha * alpha < 23 * 23;
+        // A dark blue on graphite can match the surrounding brightness even
+        // when the blue channel differs substantially from the background.
+        var brightness = Math.Abs(.2126 * red + .7152 * green + .0722 * blue);
+        return brightness * alpha < 43;
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        Palette.Edge.PropertyChanged += ThemeChanged;
+        Palette.SampleEdge.PropertyChanged += ThemeChanged;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        Palette.Edge.PropertyChanged -= ThemeChanged;
+        Palette.SampleEdge.PropertyChanged -= ThemeChanged;
         base.OnDetachedFromVisualTree(e);
     }
 

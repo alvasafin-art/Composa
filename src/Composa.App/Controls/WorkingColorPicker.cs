@@ -32,7 +32,7 @@ public sealed class WorkingColorPicker : StackPanel
     internal event Action<bool>? PaletteExpandedChanged;
 
     public WorkingColorPicker(SKColor initial, RgbProfile profile, RgbProfile? displayProfile = null,
-        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB, bool showSampleHint = true, bool showOriginal = true)
+        bool compact = false, CanvasColorMode colorMode = CanvasColorMode.RGB, bool showSampleHint = true, bool showOriginal = true, bool vectorPaint = false)
     {
         this.profile = profile;
         display = displayProfile ?? RgbProfile.Srgb;
@@ -63,8 +63,8 @@ public sealed class WorkingColorPicker : StackPanel
         });
         var numbers = Ui.Column(RowGap, labels.Select((label, i) => Row(label, fields[i])).Append(Row("#", hex)).ToArray());
         var size = compact ? 146 : 232;
-        var height = size + (usesCmyk ? hex.Height + RowGap : 0);
-        square = new Spectrum(profile, display, false, Pick) { Name = "ColorSquare", Width = size, Height = height };
+        var height = size + (usesCmyk || vectorPaint ? hex.Height + RowGap : 0);
+        square = new Spectrum(profile, display, false, Pick) { Name = "ColorSquare", Width = vectorPaint ? PaintLayout.Width - 121 : size, Height = height };
         hueStrip = new Spectrum(profile, display, true, Pick) { Name = "ColorHue", Width = 15, Height = height };
         var info = new DockPanel { LastChildFill = true, Width = compact ? 88 : 106 };
         DockPanel.SetDock(previews, Dock.Top);

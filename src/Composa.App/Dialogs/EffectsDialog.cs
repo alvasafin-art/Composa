@@ -40,17 +40,19 @@ public static class EffectsDialog
     private const double DialogWidth = 304;
 
     internal static Control BuildSettings(Window owner, RgbProfile profile, LayerEffectKind kind, Func<LayerEffects> read,
-        Action<LayerEffects> set, bool inProperties = true)
+        Action<LayerEffects> set, bool inProperties = true,
+        Action<ColorSwatch, SkiaSharp.SKColor, Action<SkiaSharp.SKColor>>? showPicker = null)
     {
         var effects = read();
         void Update(Func<LayerEffects, LayerEffects> change) => set(change(read()));
-        var rows = new StackPanel { Spacing = 8 };
+        var rows = new StackPanel { Spacing = inProperties ? 5 : 8 };
         const double labelWidth = PanelParameter.LabelWidth;
         SliderField Slider(string label, double value, double min, double max, Action<double> changed, double? trackCeiling = null)
         {
             var field = new SliderField(label, value, min, max)
             {
-                Width = double.NaN, Height = 28, AbsoluteTrack = true, PanelLabelWidth = labelWidth,
+                Width = double.NaN, Height = PanelParameter.ControlHeight, AbsoluteTrack = true, PanelLabelWidth = labelWidth,
+                Reset = value,
                 TrackCeiling = trackCeiling, Unit = label is "Opacity" or "Scale" ? "%" : label == "Angle" ? "°" : " px"
             };
             AutomationProperties.SetName(field, Locale.T(label));
@@ -88,7 +90,7 @@ public static class EffectsDialog
         if (kind != LayerEffectKind.GradientOverlay && effects.ColorOf(kind) is { } initialColor)
         {
             var color = PaintLayout.InlineColor(owner, profile, "EffectColorHex", "Color", initialColor,
-                value => Update(current => current.WithColor(kind, value)));
+                value => Update(current => current.WithColor(kind, value)), showPicker);
             rows.Children.Add(Labeled("Color", color));
         }
 
@@ -111,7 +113,9 @@ public static class EffectsDialog
                     set(inner ? current with { InnerShadow = change(current.InnerShadow!) } : current with { Shadow = change(current.Shadow!) });
                 }
                 rows.Children.Add(Slider("Opacity", shadow.Opacity * 100, 0, 100, v => SetShadow(s => s with { Opacity = v / 100 })));
-                rows.Children.Add(Angle(shadow.Angle, v => SetShadow(s => s with { Angle = v })));
+                var direction = Angle(shadow.Angle, v => SetShadow(s => s with { Angle = v }));
+                direction.Margin = new Thickness(0, 7, 0, 0);
+                rows.Children.Add(direction);
                 rows.Children.Add(Slider("Distance", shadow.Distance, 0, ShadowEffect.MaxDistance, v => SetShadow(s => s with { Distance = v }), trackCeiling: inner ? 50 : 100));
                 rows.Children.Add(Slider("Blur", shadow.Blur, 0, ShadowEffect.MaxBlur, v => SetShadow(s => s with { Blur = v }), trackCeiling: 100));
                 break;
@@ -122,7 +126,7 @@ public static class EffectsDialog
                 var gradient = effects.GradientOverlay!;
                 rows.Children.Add(new Controls.GradientEditor(owner, gradient.Ramp ?? GradientRamp.Between(gradient.StartColor, gradient.EndColor),
                     ramp => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Ramp = ramp } }),
-                    reverse: gradient.Reverse, reverseChanged: v => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Reverse = v } }))
+                    inline: showPicker != null, reverse: gradient.Reverse, reverseChanged: v => Update(current => current with { GradientOverlay = current.GradientOverlay! with { Reverse = v } }))
                 {
                     Width = inProperties ? double.NaN : DialogWidth,
                     Margin = new Thickness(0, 0, 0, 12)

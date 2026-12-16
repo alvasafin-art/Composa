@@ -279,6 +279,7 @@ public class LayerContextMenuTests
         Assert.Contains("Add Layer Mask", headers);
         Assert.Contains("Smart Mockup…", headers);
         Assert.Contains("Convert to Smart Object", headers);
+        Assert.True(headers.IndexOf("Convert to Smart Object") < headers.IndexOf("Smart Mockup…"));
         Assert.Equal("Delete Layer", headers[^1]);
         Assert.DoesNotContain("Layer Effects", headers);
         var other = Headers(true);

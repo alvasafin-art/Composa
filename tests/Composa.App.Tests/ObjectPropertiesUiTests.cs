@@ -156,12 +156,12 @@ public class ObjectPropertiesUiTests
         window.SelectTool(Tool.Move); Dispatcher.UIThread.RunJobs();
         var pixels = layer.Pixels;
         var swatch = window.GetVisualDescendants().OfType<ColorSwatch>().Single(b => ToolTip.GetTip(b) as string == "Fill color");
-        Click(window, swatch); var dialog = window.OwnedWindows.Last();
-        Assert.Equal("Fill Color", dialog.Title);
-        var picker = dialog.GetVisualDescendants().OfType<TextBox>().Single(c=>c.Name=="PaintHex");
-        picker.Focus(); picker.Text="0000FF"; dialog.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null); Dispatcher.UIThread.RunJobs();
+        Click(window, swatch); var dialog = PropertiesTest.Color(window);
+        Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Fill color");
+        var picker = dialog.GetVisualDescendants().OfType<TextBox>().Single(c=>c.Name=="ColorHex");
+        picker.Focus(); picker.Text="0000FF"; Dispatcher.UIThread.RunJobs();
         Assert.Equal((uint)SKColors.Blue, session.ActiveLayer!.Shape!.Fill);
-        dialog.Close(false); Dispatcher.UIThread.RunJobs();
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None); Dispatcher.UIThread.RunJobs();
         Assert.Equal((uint)SKColors.Red, session.ActiveLayer!.Shape!.Fill);
         Assert.Same(pixels, session.ActiveLayer.Pixels); Assert.Equal("Rectangle", session.History.UndoName);
         Assert.False(session.IsInteracting);
@@ -175,30 +175,31 @@ public class ObjectPropertiesUiTests
         var session=EditorSession.NewCanvas(600,400,SKColors.White); window.AddSession(session);
         var layer=session.AddShape(new ShapeStyle(ShapeKind.Ellipse,0xffa04025,0) { Stroke=0xff254086,StrokeWidth=12 },new SKRect(100,50,480,300))!;
         window.SelectTool(Tool.Shape); Dispatcher.UIThread.RunJobs();
-        void Open(string name) => Click(window,window.GetVisualDescendants().OfType<ColorSwatch>().Single(b=>ToolTip.GetTip(b) as string==name+" color"));
-        void Mode(Window dialog,string mode)
+        void Open(string name) => Click(window,window.GetVisualDescendants().OfType<ToolOptionsPanel>().Single().GetVisualDescendants()
+            .OfType<ColorSwatch>().Single(b=>ToolTip.GetTip(b) as string==name+" color"));
+        void Mode(Control dialog,string mode)
         {
             dialog.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Items.Contains("Linear")).SelectedItem=mode;
             Dispatcher.UIThread.RunJobs();
         }
-        Open("Fill"); var fill=window.OwnedWindows.Last(); Mode(fill,"Linear");
+        Open("Fill"); var fill=PropertiesTest.Color(window); Mode(fill,"Linear");
         Assert.False(session.ActiveLayer!.Shape!.FillGradient!.Radial);
         var strip = fill.GetVisualDescendants().OfType<Control>().Single(c => c.GetType().Name == "RampPreview");
-        Point StripAt(double fraction) => strip.TranslatePoint(new Point(7+(strip.Bounds.Width-14)*fraction,8),fill)!.Value;
-        fill.MouseDown(StripAt(.36),MouseButton.Left);
-        fill.MouseMove(StripAt(.64),RawInputModifiers.LeftMouseButton);
-        fill.MouseUp(StripAt(.64),MouseButton.Left); Dispatcher.UIThread.RunJobs();
+        Point StripAt(double fraction) => strip.TranslatePoint(new Point(7+(strip.Bounds.Width-14)*fraction,8),window)!.Value;
+        window.MouseDown(StripAt(.36),MouseButton.Left);
+        window.MouseMove(StripAt(.64),RawInputModifiers.LeftMouseButton);
+        window.MouseUp(StripAt(.64),MouseButton.Left); Dispatcher.UIThread.RunJobs();
         var stops=session.ActiveLayer!.Shape!.FillGradient!.Ramp.Colors;
         Assert.Equal(3,stops.Length); Assert.InRange(stops[1].Position,.63,.65);
         var alpha=fill.GetVisualDescendants().OfType<TextBox>().Single(x=>x.Name=="PaintAlpha");
-        alpha.Focus(); alpha.Text="75"; fill.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null); Dispatcher.UIThread.RunJobs();
+        alpha.Focus(); alpha.Text="75"; window.GetVisualDescendants().OfType<Control>().Single(c=>c.Name=="ColorSquare").Focus(); Dispatcher.UIThread.RunJobs();
         Assert.InRange(session.ActiveLayer.Shape.FillGradient.Ramp.Opacities[1].Opacity,.747,.752);
-        Screenshots.Save(fill,"vector-paint-stops");
-        Click(fill,fill.GetVisualDescendants().OfType<Button>().Single(b=>b.IsDefault));
+        Screenshots.Save(window,"vector-paint-stops");
+        PropertiesTest.Press(fill, "Apply");
         var accepted=session.ActiveLayer!.Shape;
-        Open("Stroke"); var stroke=window.OwnedWindows.Last(); Mode(stroke,"Radial");
+        Open("Stroke"); var stroke=PropertiesTest.Color(window); Mode(stroke,"Radial");
         Assert.True(session.ActiveLayer!.Shape!.StrokeGradient!.Radial);
-        stroke.Close(false); Dispatcher.UIThread.RunJobs(); Assert.Equal(accepted,session.ActiveLayer!.Shape);
+        PropertiesTest.Press(stroke, "Cancel"); Dispatcher.UIThread.RunJobs(); Assert.Equal(accepted,session.ActiveLayer!.Shape);
         session.Undo(); Assert.Null(session.ActiveLayer!.Shape!.FillGradient); window.Close();
     }
 
@@ -210,10 +211,13 @@ public class ObjectPropertiesUiTests
         var style=new ShapeStyle(ShapeKind.Rectangle,0xff204060,0) { Stroke=0xffaa3300, StrokeWidth=14, StrokeGradient=new(GradientRamp.Presets["Sunset"]) };
         session.AddShape(style,new SKRect(30,30,250,210)); w.SelectTool(Tool.Shape); Dispatcher.UIThread.RunJobs();
         TextBox Field(Window window,string name)=>window.GetVisualDescendants().OfType<TextBox>().Single(x=>x.Name==name);
-        void Enter(Window window,string name,string value)
+        void Enter(MainWindow window,string name,string value)
         {
             var box=Field(window,name); box.Focus();box.Text=value;
-            window.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);Dispatcher.UIThread.RunJobs();
+            if (PropertiesTest.FindColor(window) is { } picker)
+                picker.GetVisualDescendants().OfType<Control>().Single(c=>c.Name=="ColorSquare").Focus();
+            else window.KeyPress(Key.Enter,RawInputModifiers.None,PhysicalKey.Enter,null);
+            Dispatcher.UIThread.RunJobs();
         }
         var eye=w.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="StrokeVisibility");
         Click(w,eye);Assert.False(session.ActiveLayer!.Shape!.StrokeEnabled);
@@ -222,8 +226,10 @@ public class ObjectPropertiesUiTests
         Assert.Contains(Field(w,"FillHex").GetVisualDescendants(),v=>v is Avalonia.Controls.Presenters.TextPresenter);
         Assert.Equal("204060",Field(w,"FillHex").Text); Enter(w,"FillHex","#f00"); Enter(w,"FillOpacity","50");
         Assert.Equal(0x80ff0000u,session.ActiveLayer.Shape.Fill);
-        Click(w,w.GetVisualDescendants().OfType<ColorSwatch>().Single(b=>ToolTip.GetTip(b) as string=="Fill color"));
-        var dialog=w.OwnedWindows.Last();Assert.Equal("255",Field(dialog,"PaintR").Text);
+        Click(w,w.GetVisualDescendants().OfType<SideDock>().Single().GetVisualDescendants()
+            .OfType<ColorSwatch>().Single(b=>ToolTip.GetTip(b) as string=="Fill color"));
+        var local = PropertiesTest.Color(w);
+        var dialog=w;Assert.Equal("255",Field(dialog,"ColorR").Text);
         Assert.Equal("50",Field(dialog,"PaintAlpha").Text);
         Enter(dialog,"PaintAlpha","25");
         Assert.Equal(0x40ff0000u,session.ActiveLayer.Shape.Fill);
@@ -235,10 +241,10 @@ public class ObjectPropertiesUiTests
         space.SelectedItem="CMYK"; Dispatcher.UIThread.RunJobs();
         Assert.Equal(modelWidth,space.Bounds.Width);
         Assert.Equal(alphaPosition,Field(dialog,"PaintAlpha").TranslatePoint(default,dialog));
-        Assert.Equal("100",Field(dialog,"PaintM").Text);Enter(dialog,"PaintM","0");
-        Assert.Equal("FFFF00",Field(dialog,"PaintHex").Text);
+        Assert.Equal("100",Field(dialog,"ColorM").Text);Enter(dialog,"ColorM","0");
+        Assert.Equal("FFFF00",Field(dialog,"ColorHex").Text);
         Screenshots.Save(dialog,"vector-paint-cmyk");
-        Click(dialog,dialog.GetVisualDescendants().OfType<Button>().Single(b=>b.IsDefault));
+        PropertiesTest.Press(local, "Apply");
         Assert.Equal(0x80ffff00u,session.ActiveLayer.Shape.Fill);
         Screenshots.Save(w,"vector-paint-toolbar"); w.Close();
     }

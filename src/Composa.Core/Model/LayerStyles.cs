@@ -130,15 +130,29 @@ public sealed record AppearanceStyleDefinition(double Opacity, ShapePaintDefinit
         if (Paint != null && other.Paint != null) result |= Paint.Differences(other.Paint);
         if (Effects != null && other.Effects != null)
             foreach (var kind in Enum.GetValues<LayerEffectKind>())
-                if (Effects.WithFrom(kind, other.Effects) != Effects) result |= EffectField(kind);
+                if (Effects.Stack == null && other.Effects.Stack == null
+                    ? Effects.WithFrom(kind, other.Effects) != Effects
+                    : !Effects.Entries.Select((item, i) => (item, i)).Where(pair => pair.item.Contains(kind)).SequenceEqual(
+                        other.Effects.Entries.Select((item, i) => (item, i)).Where(pair => pair.item.Contains(kind))))
+                    result |= EffectField(kind);
         return result;
     }
 
     internal LayerEffects ApplyEffects(LayerEffects effects, StyleFields fields)
     {
-        if (Effects != null)
-            foreach (var kind in Enum.GetValues<LayerEffectKind>())
-                if (fields.HasFlag(EffectField(kind))) effects = effects.WithFrom(kind, Effects);
+        if (Effects == null || (fields & StyleFields.Effects) == 0) return effects;
+        if (fields.HasFlag(StyleFields.Effects)) return Effects;
+        if (Effects.Stack != null || effects.Stack != null)
+        {
+            bool Linked(LayerEffects item) => fields.HasFlag(EffectField(item.Kinds.Single()));
+            var result = effects.Entries.Where(item => !Linked(item)).ToList();
+            var source = Effects.Entries;
+            for (var index = 0; index < source.Length; index++)
+                if (Linked(source[index])) result.Insert(Math.Min(index, result.Count), source[index]);
+            return LayerEffects.FromEntries(result);
+        }
+        foreach (var kind in Enum.GetValues<LayerEffectKind>())
+            if (fields.HasFlag(EffectField(kind))) effects = effects.WithFrom(kind, Effects);
         return effects;
     }
 }

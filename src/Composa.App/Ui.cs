@@ -23,8 +23,15 @@ public static class Ui
 
     internal static Border EditableSurface(Border surface, Control field)
     {
-        void Refresh() => surface.Background = field.IsKeyboardFocusWithin ? Palette.FieldEditing :
-            surface.IsPointerOver && field.IsEffectivelyEnabled ? Palette.Hover : Palette.Field;
+        var restingShadow = surface.BoxShadow;
+        void Refresh()
+        {
+            surface.Background = field.IsKeyboardFocusWithin ? Palette.FieldEditing :
+                surface.IsPointerOver && field.IsEffectivelyEnabled ? Palette.Hover : Palette.Field;
+            surface.BoxShadow = field.IsKeyboardFocusWithin
+                ? new BoxShadows(new BoxShadow { IsInset = true, Spread = 1, Color = Palette.ActiveIndicator.Color })
+                : restingShadow;
+        }
         field.PropertyChanged += (_, e) =>
         {
             if (e.Property == InputElement.IsKeyboardFocusWithinProperty || e.Property == InputElement.IsEffectivelyEnabledProperty) Refresh();
@@ -72,7 +79,7 @@ public static class Ui
     {
         var button = new Button
         {
-            Content = translate ? Locale.T(text) : text, MinWidth = 72,
+            Content = translate ? Locale.T(text) : text, MinWidth = 72, MinHeight = 28,
             Classes = { "text-action" },
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -83,7 +90,7 @@ public static class Ui
 
     internal static PathIcon DropArrow(IBrush? foreground = null) => new()
     {
-        Width = 11, Height = 7, Data = Palette.Chevron, Foreground = foreground ?? Palette.Foreground,
+        Width = 11, Height = 7, Data = Palette.Chevron, Foreground = foreground ?? Palette.Weak,
         VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
     };
 
@@ -103,7 +110,11 @@ public static class Ui
 
     internal static Grid Segments(params Button[] choices)
     {
-        var row = new Grid { ColumnSpacing = 1 };
+        var row = new Grid { ColumnSpacing = 1, Background = Palette.SegmentTrack };
+        row.SizeChanged += (_, e) => row.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(e.NewSize), RadiusX = Palette.FieldRadius.TopLeft, RadiusY = Palette.FieldRadius.TopLeft
+        };
         for (var index = 0; index < choices.Length; index++)
         {
             row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
@@ -116,12 +127,10 @@ public static class Ui
             choice.Height = double.NaN;
             choice.MinWidth = 0;
             choice.MinHeight = 28;
-            var inset = choice.Content is string ? 10 : 6;
+            var inset = choice.Content is string ? 9 : 5;
             choice.Padding = new Thickness(inset + (index == 0 ? 2 : 0), 4,
                 inset + (index == choices.Length - 1 ? 2 : 0), 4);
-            var left = index == 0 ? Palette.Capsule.TopLeft : 0;
-            var right = index == choices.Length - 1 ? Palette.Capsule.TopRight : 0;
-            choice.CornerRadius = new CornerRadius(left, right, right, left);
+            choice.CornerRadius = Palette.FieldRadius;
             if (choice.Content is string label)
             {
                 choice.ContentTemplate = SegmentLabel;
@@ -138,7 +147,7 @@ public static class Ui
 
     private static readonly FuncDataTemplate<string> SegmentLabel = new((label, _) => new TextBlock
     {
-        Text = label, FontSize = 11.5, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis,
+        Text = label, FontSize = UiTypography.Caption, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis,
         TextAlignment = TextAlignment.Center
     });
 
@@ -174,7 +183,7 @@ public static class Ui
         {
             Name = name, Classes = { "layout-toggle" }, IsChecked = linked,
             Width = 30, Height = 28, MinWidth = 0, MinHeight = 0, Padding = default,
-            CornerRadius = Palette.Capsule, VerticalAlignment = VerticalAlignment.Bottom,
+            CornerRadius = Palette.FieldRadius, VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 0, 1),
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
         };

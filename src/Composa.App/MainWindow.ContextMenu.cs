@@ -64,8 +64,39 @@ public sealed partial class MainWindow
                 highlight = target;
             flyout = CanvasCommandFlyout(CanvasCommands(current, target, transform, onCanvas));
         }
-        if (flyout == null) return;
+        if (flyout != null) ShowCanvasFlyout(current, flyout, point, highlight);
+    }
 
+    private void ChooseShapePaintTarget(Point point)
+    {
+        if (session is not { ActiveLayer: { Shape: not null } layer } target) return;
+        var revision = target.Revision;
+        var selection = target.Document.SelectedLayerIds.ToHashSet();
+        MenuItem Option(string label, bool rasterize)
+        {
+            var item = new MenuItem { Header = Locale.T(label) };
+            item.Click += (_, _) =>
+            {
+                if (session != target || target.Revision != revision || target.ActiveLayer != layer ||
+                    !selection.SetEquals(target.Document.SelectedLayerIds) || target.Tool != Tool.Brush ||
+                    target.IsEditingMask || target.IsEditingChannel || target.PixelsLocked(layer) ||
+                    !target.Document.IsEffectivelyVisible(layer) || target.IsInteracting || IsDragging) return;
+                try
+                {
+                    if (rasterize) target.RasterizeShape(layer);
+                    else target.AddBlankLayer();
+                }
+                catch (InvalidOperationException error) { ShowProblem(error.Message); }
+            };
+            return item;
+        }
+        var menu = CanvasCommandFlyout([new MenuItem { Header = Locale.T("Paint on a shape"), IsEnabled = false },
+            Option("Create layer above", false), Option("Rasterize Layer", true)]);
+        ShowCanvasFlyout(target, menu!, point, null);
+    }
+
+    private void ShowCanvasFlyout(EditorSession current, PopupFlyoutBase flyout, Point? point, Layer? highlight)
+    {
         editorContextFlyout?.Hide();
         editorContextFlyout = flyout;
         var previous = FocusManager?.GetFocusedElement();
@@ -253,7 +284,9 @@ public sealed partial class MainWindow
         if (settings.CanvasOnly) SetCanvasOnly(false);
         var section = dock.Section("Properties");
         dock.SetVisible(section, true);
+        dock.SetTemporaryCollapse(section, false);
         dock.Activate(section);
+        RebuildPropertyContent();
     }
 
     private Flyout StrokeContext(EditorSession target)

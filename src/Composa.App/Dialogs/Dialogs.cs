@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Styling;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Composa.Editing;
@@ -28,13 +29,20 @@ public class DialogWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
         ok = Ui.TextButton(okText, Accept, accent: true);
+        ok.MinHeight = 32;
         ok.IsDefault = true;
         Buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        Buttons.Styles.Add(new Style(x => x.OfType<Button>())
+        {
+            Setters = { new Setter(MinHeightProperty, 32d), new Setter(VerticalContentAlignmentProperty, VerticalAlignment.Center) }
+        });
         if (cancellable)
         {
             var cancel = Ui.TextButton("Cancel", Reject);
             cancel.Classes.Add("flat");
             cancel.Classes.Add("dialog-secondary");
+            cancel.CornerRadius = Palette.Capsule;
+            cancel.MinHeight = 32;
             cancel.IsCancel = true;
             Buttons.Children.Add(cancel);
         }
@@ -43,7 +51,12 @@ public class DialogWindow : Window
     }
 
     public void SetCancelLabel(string label) => Buttons.Children.OfType<Button>().Single(b => b.IsCancel).Content = label;
-    public void AddSecondaryAction(string label, Action action) => Buttons.Children.Insert(0, Ui.TextButton(label, action));
+    public void AddSecondaryAction(string label, Action action)
+    {
+        var button = Ui.TextButton(label, action);
+        button.MinHeight = 32;
+        Buttons.Children.Insert(0, button);
+    }
     public Func<bool>? ValidateAccept { get; set; }
 
     public bool CanAccept
@@ -121,22 +134,73 @@ public static class Prompts
     }
 
     /// <param name="preview">Called with the working color as it changes while the dialog is open, so what it colors can follow along. The caller puts the original back on Cancel.</param>
-    public static async Task<SKColor?> Color(Window owner, string title, SKColor initial, Action<SKColor>? preview = null, Composa.ColorManagement.RgbProfile? profile = null)
+    public static async Task<SKColor?> Color(Window owner, string title, SKColor initial, Action<SKColor>? preview = null, Composa.ColorManagement.RgbProfile? profile = null, Control? anchor = null)
     {
         profile ??= Ui.WorkingProfile(owner);
         if (owner is MainWindow { Session: not null } editor)
-            return await editor.PickPropertiesColor(title, initial, profile, preview);
+            return await editor.PickPropertiesColor(title, initial, profile, preview, anchor);
         var display = Ui.DisplayProfile(owner);
-        var model = CanvasColorMode.RGB;
-        for (Window? current = owner; current != null; current = current.Owner as Window)
+        var model = DialogCanvasSampler.Editor(owner)?.Session?.Document.ColorMode ?? CanvasColorMode.RGB;
+        var picker = new Controls.WorkingColorPicker(initial, profile, display, compact: anchor != null, colorMode: model, showSampleHint: false);
+        if (anchor != null)
         {
-            if (current is not MainWindow { Session: { } session }) continue;
-            model = session.Document.ColorMode;
-            break;
+            var flyout = new Flyout { Placement = PlacementMode.RightEdgeAlignedTop };
+            var completion = new TaskCompletionSource<SKColor?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool accepted = false;
+            void Close(bool apply)
+            {
+                if (apply && owner.FocusManager?.GetFocusedElement() is Controls.PaintValueField field) field.CommitValue();
+                accepted = apply;
+                flyout.Hide();
+            }
+            var footer = Ui.Row(8, Ui.TextButton("Cancel", () => Close(false)), Ui.TextButton("Apply", () => Close(true), accent: true));
+            footer.HorizontalAlignment = HorizontalAlignment.Right;
+            var scroll = new ScrollViewer
+            {
+                Content = picker, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                MaxHeight = Math.Max(160, (owner.Screens.ScreenFromWindow(owner)?.WorkingArea.Height ?? 800) / owner.RenderScaling - 160)
+            };
+            var body = Ui.Column(8, scroll, footer);
+            var stopSampling = DialogCanvasSampler.Attach(owner, body, title, profile, picker.Set);
+            // The popup can handle Escape before forwarding the keystroke to its contents.
+            // Dismiss only the current level so the picker retains the draft.
+            flyout.Closing += (_, args) =>
+            {
+                if (owner.IsVisible && stopSampling()) args.Cancel = true;
+            };
+            body.Name = "DialogColorPicker";
+            body.Width = 272;
+            body.Focusable = true;
+            body.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+            {
+                if (e.Handled || e.Key is not (Key.Enter or Key.Escape)) return;
+                e.Handled = true;
+                Close(e.Key == Key.Enter);
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            flyout.Content = body;
+            if (preview != null) picker.Changed += preview;
+            flyout.Opened += (_, _) => body.Focus();
+            flyout.Closed += (_, _) => completion.TrySetResult(accepted ? picker.Color : null);
+            void OwnerClosed(object? sender, EventArgs args) => completion.TrySetResult(null);
+            owner.Closed += OwnerClosed;
+            var prior = FlyoutBase.GetAttachedFlyout(anchor);
+            FlyoutBase.SetAttachedFlyout(anchor, flyout);
+            try
+            {
+                flyout.ShowAt(anchor);
+                return await completion.Task;
+            }
+            finally
+            {
+                owner.Closed -= OwnerClosed;
+                if (FlyoutBase.GetAttachedFlyout(anchor) == flyout) FlyoutBase.SetAttachedFlyout(anchor, prior);
+            }
         }
-        var picker = new Controls.WorkingColorPicker(initial, profile, display, colorMode: model);
         if (preview != null) picker.Changed += preview;
-        return await new DialogWindow(title, picker).Ask(owner) ? picker.Color : null;
+        var content = Ui.Column(8, picker);
+        DialogCanvasSampler.Attach(owner, content, title, profile, picker.Set);
+        return await new DialogWindow(title, content).Ask(owner) ? picker.Color : null;
     }
 
 }
@@ -183,6 +247,7 @@ public static partial class CanvasDialogs
         // Reserve the widest readout before ShowDialog measures the size-to-content window.
         var printSize = Ui.Label(PrintSize(DocumentLimits.MaxSide, DocumentLimits.MaxSide, 1), Palette.Secondary, 12.5);
         printSize.Name = "ImagePrintSize";
+        printSize.LineHeight = 18;
         printSize.Measure(Size.Infinity);
         printSize.Width = printSize.DesiredSize.Width + 4;
         void RefreshSize() => printSize.Text = PrintSize(width, height, resolution);

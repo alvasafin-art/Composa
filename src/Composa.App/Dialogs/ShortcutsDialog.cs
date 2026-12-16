@@ -12,6 +12,7 @@ public sealed class Shortcut(string id, string title, string group, KeyGesture? 
 {
     public string Id { get; } = id;
     internal string? UnavailableReason { get; init; }
+    internal Icons.Icon? SearchIcon { get; init; }
     internal string SearchTerms { get; init; } = "";
     public string Title { get; } = title;
     /// <summary>Which list the shortcut appears in: "Menus" or "Tools and Canvas".</summary>

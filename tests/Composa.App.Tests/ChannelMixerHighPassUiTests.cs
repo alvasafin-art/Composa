@@ -82,8 +82,7 @@ public class ChannelMixerHighPassUiTests
         Dispatcher.UIThread.RunJobs();
         return window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
     }
-    private static void Press(Control panel, string action) => panel.GetVisualDescendants().OfType<Button>()
-        .Single(button => Equals(button.Content, action)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static void Press(Control panel, string action) => PropertiesTest.Press(panel, action);
     private static SliderField Field(Control editor, string label) => editor.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == label);
     private static ComboBox Combo(Control dialog, string name) => dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == name);
     private static void Number(Window window, Control editor, string label, string value)

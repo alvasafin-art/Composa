@@ -104,7 +104,7 @@ internal static class CameraRawDialog
             var button = new ToggleButton
             {
                 Name = shadow ? "CameraRawShadowClipping" : "CameraRawHighlightClipping", Classes = { "flat" }, Padding = new Thickness(4),
-                Width = 22, Height = 20, MinHeight = 0, MinWidth = 0, Margin = new Thickness(2),
+                Width = 24, Height = 24, MinHeight = 0, MinWidth = 0, Margin = new Thickness(2),
                 HorizontalAlignment = shadow ? HorizontalAlignment.Left : HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top, Content = Icons.Create(triangle, 10, Palette.Secondary)
             };
@@ -171,8 +171,8 @@ internal static class CameraRawDialog
         }
 
         // Clicking a neutral pixel on the canvas updates Temperature and Tint.
-        var readout = Ui.Label("R —   G —   B —", Palette.Secondary);
-        readout.FontSize = 11;
+        var readout = Ui.Label("R —   G —   B —", Palette.Weak, 12);
+        readout.FontSize = 12;
         Action<double>? setTemperature = null, setTint = null;
         void SetWhiteBalance(SKPoint pixel)
         {
@@ -267,7 +267,7 @@ internal static class CameraRawDialog
                     context.DrawLine(pen, Screen(draftGuide.StartX, draftGuide.StartY), Screen(draftGuide.EndX, draftGuide.EndY));
             };
         }
-        var groups = new StackPanel { Spacing = 5, Margin = new Thickness(0, 0, 10, 0) };
+        var groups = new StackPanel { Spacing = 3, Margin = new Thickness(0, 0, 10, 0) };
         void BuildGroups()
         {
             var openGroups = groups.Children.OfType<Expander>().Where(section => section.IsExpanded).Select(section => section.Tag).ToHashSet();
@@ -288,7 +288,7 @@ internal static class CameraRawDialog
                     Refresh();
                 };
                 eyes[group] = eye;
-                var reset = Ui.IconButton(Icons.Packed("rotate-left"), "Reset", () =>
+                var reset = Ui.IconButton(Icons.Undo, "Reset", () =>
                 {
                     hidden.Remove(group);
                     Update(current.Without(group));
@@ -298,7 +298,7 @@ internal static class CameraRawDialog
                 Locale.Tip(reset, "Reset " + title);
                 resets[group] = reset;
                 eye.IsVisible = reset.IsVisible = initial.Adjusts(group);
-                body.Margin = new Thickness(0, 7, 0, 11);
+                body.Margin = new Thickness(0, 4, 0, 10);
                 var expander = new Expander
                 {
                     Header = Locale.T(title), Content = body, Tag = group,
@@ -307,7 +307,7 @@ internal static class CameraRawDialog
                 };
                 expander.Template = new FuncControlTemplate<Expander>((section, _) =>
                 {
-                    var name = Ui.Label((string)section.Header!, size: 13, weight: FontWeight.SemiBold);
+                    var name = Ui.Label((string)section.Header!, size: 13);
                     name.VerticalAlignment = VerticalAlignment.Center;
                     Button toggle = new()
                     {
@@ -321,7 +321,7 @@ internal static class CameraRawDialog
                     arrow.Focusable = false;
                     foreach (var button in new[] { eye, reset, arrow })
                     {
-                        button.Width = 26; button.Height = 28;
+                        button.Width = button.Height = PanelParameter.ControlHeight;
                         button.MinHeight = button.MinWidth = 0; button.Padding = default;
                     }
                     var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
@@ -331,7 +331,9 @@ internal static class CameraRawDialog
                     void Sync()
                     {
                         content.IsVisible = section.IsExpanded;
-                        arrow.Content = Icons.Create(section.IsExpanded ? Icons.ChevronUp : Icons.ChevronDown, 16, Palette.Secondary);
+                        name.FontWeight = section.IsExpanded ? FontWeight.SemiBold : FontWeight.Normal;
+                        name.Foreground = section.IsExpanded ? Palette.Foreground : Palette.Subheading;
+                        arrow.Content = Icons.Create(section.IsExpanded ? Icons.ChevronUp : Icons.ChevronDown, 15, Palette.Weak);
                         AutomationProperties.SetName(toggle, Locale.T(section.IsExpanded ? "Collapse" : "Expand") + " " + name.Text);
                     }
                     section.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) Sync(); };
@@ -348,7 +350,8 @@ internal static class CameraRawDialog
             {
                 var field = PanelParameter.Create(label, get(current), min, max, v => Update(set(current, v)),
                     step: step, format: format, track: track, reset: get(defaults), unit: label == "Rotate" ? "°" : "");
-                field.Height = 24;
+                field.Height = PanelParameter.ControlHeight;
+                field.PanelValueWidth = 45;
                 if (tip != null) Locale.Tip(field, tip);
                 if (altMode != CameraRawPreviewMode.Grade)
                 {
@@ -538,6 +541,7 @@ internal static class CameraRawDialog
                         copy[selectedPoint] = change(copy[selectedPoint], value);
                         Update(current with { Mixer = current.Mixer with { Points = copy } });
                     }, step: step, format: step < 1 ? "0.00" : "0", reset: read(baseline));
+                    field.PanelValueWidth = 45;
                     AutomationProperties.SetName(field, Locale.T(name));
                     return field;
                 }
@@ -608,7 +612,7 @@ internal static class CameraRawDialog
             defringePicker = fringeButton;
             AutomationProperties.SetName(fringeButton, Locale.T("Defringe Eyedropper"));
             Locale.Tip(fringeButton, defringeTip);
-            var fringeHint = Ui.Label(Locale.T(defringeTip), Palette.Secondary, 11);
+            var fringeHint = Ui.Label(Locale.T(defringeTip), Palette.Secondary, 12);
             fringeHint.TextWrapping = TextWrapping.Wrap;
             fringeHint.Margin = new Thickness(2, 0, 0, 2);
             fringeHint.IsVisible = pickingDefringe;
@@ -695,7 +699,7 @@ internal static class CameraRawDialog
             var c = initial.Calibration;
             var processes = Enumerable.Range(1, 6).ToArray();
             static string ProcessSummary(int process) => Locale.T(CameraRawCalibration.ProcessSummary(process));
-            var processSummary = Ui.Label(ProcessSummary(c.Process), Palette.Secondary, 11);
+            var processSummary = Ui.Label(ProcessSummary(c.Process), Palette.Secondary, 12);
             processSummary.TextWrapping = TextWrapping.Wrap;
             processSummary.Margin = new Thickness(2, 0, 6, 0);
             var process = Ui.Combo(processes, c.Process, p => string.Format(Locale.T("Version {0}"), p), p =>
@@ -726,7 +730,20 @@ internal static class CameraRawDialog
             owner.Deactivated += WindowDeactivated;
             Refresh();
             CameraRawSettings? confirmed = null;
-            return await show(groups, compare, scopes, () =>
+            var resetAll = PanelParameter.ResetButton("CameraRawReset", "Reset", () =>
+            {
+                hidden.Clear();
+                compare.IsChecked = false;
+                Update(new CameraRawSettings());
+                BuildGroups();
+            });
+            compare.Width = double.NaN;
+            compare.Padding = new Thickness(9, 0);
+            void CompareLabel() => compare.Content = Ui.Row(6, Icons.Create(Icons.LayoutColumns, 16),
+                Ui.Label(Locale.T(ShowingOriginal() ? "Show result" : "Show original")));
+            CompareLabel();
+            compare.IsCheckedChanged += (_, _) => CompareLabel();
+            return await show(groups, Ui.Row(6, compare, resetAll), scopes, () =>
             {
                 draft.Invalidate();
                 scopeRevision++;
@@ -751,9 +768,9 @@ internal static class CameraRawDialog
         }
     }
 
-    private static StackPanel Rows(params Control[] controls) => Ui.Column(4, controls);
+    private static StackPanel Rows(params Control[] controls) => Ui.Column(2, controls);
 
-    private static StackPanel Groups(params Control[] controls) => Ui.Column(14, controls);
+    private static StackPanel Groups(params Control[] controls) => Ui.Column(11, controls);
 
     private static StackPanel Section(string title, params Control[] controls) => Section(title, 12, controls);
 
@@ -766,7 +783,7 @@ internal static class CameraRawDialog
 
     private static TextBlock SectionHeading(string title, double headingSize)
     {
-        var heading = Ui.Label(Locale.T(title), size: headingSize, weight: FontWeight.SemiBold);
+        var heading = Ui.Label(Locale.T(title), Palette.Subheading, headingSize, FontWeight.SemiBold);
         heading.Margin = new Thickness(2, 0, 0, 2);
         heading.VerticalAlignment = VerticalAlignment.Center;
         return heading;

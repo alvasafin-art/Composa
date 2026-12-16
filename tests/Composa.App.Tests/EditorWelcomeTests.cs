@@ -37,6 +37,8 @@ public sealed class EditorWelcomeTests
             theme.SelectedIndex = (int)EditorTheme.LightNeutral;
             Assert.True(Screenshots.Save(dialog, "studio-settings-02-welcome-ru"));
 
+            foreach (var name in new[] { "WelcomeSkip", "WelcomeNext" })
+                Assert.True(dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name).Bounds.Height >= 32);
             Press(dialog, "WelcomeNext");
             Pump();
             var connections = Assert.Single(window.OwnedWindows.OfType<StudioSettingsWindow>());

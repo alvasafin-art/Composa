@@ -72,10 +72,10 @@ public sealed class AutoLayoutUiTests
             Assert.Equal(LayoutDirection.Column, group.AutoLayout!.Direction);
             var field = Find<NumericUpDown>("AutoLayoutGap");
             var entry = field.GetVisualDescendants().OfType<TextBox>().Single();
-            var capsule = field.GetVisualAncestors().OfType<Border>().First(b => b.CornerRadius == Palette.Capsule);
+            var fieldSurface = field.GetVisualAncestors().OfType<Border>().First(b => b.CornerRadius == Palette.FieldRadius);
             entry.Focus();
             Pump();
-            Assert.Same(Palette.FieldEditing, capsule.Background);
+            Assert.Same(Palette.FieldEditing, fieldSurface.Background);
             Assert.True(Screenshots.Save(window, "auto-layout-dark-gap-focus"));
             window.Canvas.Focus();
             field.Value = 0;

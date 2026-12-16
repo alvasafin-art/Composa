@@ -11,6 +11,8 @@
     <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
     <ProjectReference Include="../../src/Composa.App/Composa.App.csproj" />
     <Using Include="Xunit" />
+    <AvaloniaResource Include="Assets/Fonts/OpenSans/*.ttf" />
+    <None Update="Assets/Fonts/OpenSans/OFL.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="SelectionFixtures/*.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Photoshop file writer is shared with the core tests, so both suites build the same fixtures. -->
     <Compile Include="../Composa.Core.Tests/PsdWriter.cs" Link="PsdWriter.cs" />

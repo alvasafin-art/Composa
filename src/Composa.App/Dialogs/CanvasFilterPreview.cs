@@ -79,6 +79,8 @@ internal sealed class CanvasFilterPreview : IAsyncDisposable
         _ = Render(request.Value, request.Mode);
     }
 
+    public void CancelIfCurrent() => draft.CancelIfCurrent();
+
     public bool HasPrepared(FilterSettings settings) => draft.HasExact(settings);
 
     public Task<bool> PrepareAsync(FilterSettings settings)

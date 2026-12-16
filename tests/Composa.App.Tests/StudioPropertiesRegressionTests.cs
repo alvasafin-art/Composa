@@ -25,7 +25,7 @@ namespace Composa.App.Tests;
 public sealed class StudioPropertiesRegressionTests
 {
     [AvaloniaFact]
-    public async Task Every_filter_and_effect_places_its_actions_after_its_properties()
+    public async Task Every_preview_has_visible_commands_and_effects_edit_directly()
     {
         var window = new MainWindow { Width = 1150, Height = 850 };
         window.Show();
@@ -38,9 +38,20 @@ public sealed class StudioPropertiesRegressionTests
             var pending = Invoke(window, entry, args);
             var panel = PropertiesTest.Open(window);
             Assert.Empty(window.OwnedWindows);
-            var actions = panel.GetVisualDescendants().OfType<StackPanel>().Single(row => row.Name == "PropertiesEditorActions");
-            var rows = Assert.IsType<StackPanel>(actions.Parent);
-            Assert.Same(actions, rows.Children[^1]);
+            var actions = PropertiesTest.Actions(panel);
+            window.UpdateLayout();
+            var scroll = panel.GetVisualDescendants().OfType<ScrollViewer>().Single(c => c.Name == "PropertiesEditorScroll");
+            if (panel.IsVisualAncestorOf(actions))
+            {
+                Assert.InRange(actions.Bounds.Top - scroll.Bounds.Bottom, 0, 12);
+                Assert.True(actions.Bounds.Bottom <= panel.Bounds.Height + .5, entry);
+            }
+            else
+            {
+                Assert.Contains(actions.GetVisualAncestors().OfType<Grid>(), grid => grid.Name == "PreviewOptions");
+                Assert.True(actions.TranslatePoint(default,window)!.Value.Y < scroll.TranslatePoint(default,window)!.Value.Y);
+            }
+            Assert.True(actions.IsEffectivelyVisible && actions.Bounds.Height >= 26, entry);
             Assert.Contains(actions.Children.OfType<Button>(), button => Equals(button.Content, Locale.T("Apply")));
             foreach (var button in actions.Children.OfType<Button>())
             {
@@ -60,7 +71,19 @@ public sealed class StudioPropertiesRegressionTests
                 await Check("SmartFilter", kind, null, null);
             }
             foreach (var kind in Enum.GetValues<LayerEffectKind>())
-                await Check("NewEffect", kind);
+            {
+                await Invoke(window, "NewEffect", kind);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Null(PropertiesTest.Find(window));
+                Assert.False(session.HasPendingEdit);
+                Assert.True(session.ActiveLayer!.Effects!.Contains(kind));
+                var controls = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "LayerEffectProperties");
+                Assert.NotEmpty(controls.GetVisualDescendants().OfType<SliderField>());
+                Assert.DoesNotContain(controls.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, Locale.T("Apply")));
+                session.Undo();
+                Assert.Equal(history, session.History.CurrentId);
+                Assert.Null(session.ActiveLayer!.Effects);
+            }
             foreach (var kind in Enum.GetValues<AdjustmentKind>().Where(kind => kind != AdjustmentKind.Invert))
             {
                 await Check("Adjust", kind);
@@ -91,11 +114,12 @@ public sealed class StudioPropertiesRegressionTests
             var sliders = panel.GetVisualDescendants().OfType<SliderField>().Where(field => field.IsEffectivelyVisible).ToArray();
             Assert.NotEmpty(sliders);
             Assert.All(sliders, field => Assert.Equal(sliders[0].Bounds.Width, field.Bounds.Width, 1));
-            var footer = panel.GetVisualDescendants().OfType<StackPanel>().Single(row => row.Name == "PropertiesEditorActions");
-            var rows = Assert.IsType<StackPanel>(footer.Parent);
-            Assert.InRange(footer.Bounds.Top - rows.Children[0].Bounds.Bottom, 0, 12);
+            var footer = PropertiesTest.Actions(panel);
+            Assert.True(footer.IsEffectivelyVisible && footer.Bounds.Height >= 26);
+            Assert.Contains(footer.GetVisualAncestors().OfType<Grid>(), grid => grid.Name == "PreviewOptions");
+            Assert.True(footer.TranslatePoint(default, window)!.Value.Y < panel.TranslatePoint(default, window)!.Value.Y);
             var reset = window.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "AdjustmentReset");
-            Assert.Contains(reset.GetVisualAncestors().OfType<Grid>(), grid => grid.Name == "DockTabStrip");
+            Assert.Contains(reset.GetVisualAncestors().OfType<Grid>(), grid => grid.Name == "PreviewOptions");
             Assert.IsAssignableFrom<Control>(reset.Content);
             if (kind == AdjustmentKind.Curves)
                 Assert.DoesNotContain(panel.GetVisualDescendants().OfType<TextBlock>(), label =>
@@ -118,7 +142,7 @@ public sealed class StudioPropertiesRegressionTests
         try
         {
             var pending = Invoke(window, "PickColor", true);
-            var panel = PropertiesTest.Open(window);
+            var panel = PropertiesTest.Color(window);
             Assert.Empty(window.OwnedWindows);
             Assert.True(Screenshots.Save(window, "i2-foreground"));
             PropertiesTest.Press(panel, "Cancel");
@@ -154,7 +178,7 @@ public sealed class StudioPropertiesRegressionTests
             Assert.Equal(1, Sources().SelectedIndex);
 
             Click(window, "SceneLightColor");
-            panel = PropertiesTest.Open(window);
+            panel = PropertiesTest.Color(window);
             Assert.Empty(window.OwnedWindows);
             var picker = panel.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
             Click(window, "ColorPaletteToggle");
@@ -170,7 +194,7 @@ public sealed class StudioPropertiesRegressionTests
             var secondColor = new SKColor(82, 158, 250);
             picker.Set(secondColor);
             PropertiesTest.Press(panel, "Apply");
-            await Until(() => PropertiesTest.Find(window) == null);
+            await Until(() => PropertiesTest.FindColor(window) == null);
             var sources = Sources();
             Assert.Equal(secondColor.ToAvalonia(), SourceColor(sources));
             Assert.True(Screenshots.Save(window, "scene-light-source-color"));
@@ -216,7 +240,7 @@ public sealed class StudioPropertiesRegressionTests
             var model = controls.OfType<ComboBox>().Single(combo => combo.Name == "AiModelPicker");
             var run = controls.OfType<Button>().Single(button => button.Name == "AiRun");
             window.UpdateLayout();
-            Assert.Equal(Palette.Capsule, model.CornerRadius);
+            Assert.Equal(Palette.FieldRadius, model.CornerRadius);
             Assert.InRange(model.Bounds.Width, 70, section.Content.Bounds.Width);
             var right = run.TranslatePoint(new Point(run.Bounds.Width, 0), section.Content)!.Value.X;
             Assert.InRange(right, 0, section.Content.Bounds.Width);
@@ -337,7 +361,7 @@ public sealed class StudioPropertiesRegressionTests
             window.SelectTool(Tool.Text);
             var swatch = VisibleControls<ColorSwatch>(window).First(control => Equals(ToolTip.GetTip(control), Locale.T("Text color")));
             ClickAt(window, swatch.TranslatePoint(new Point(10, 10), window)!.Value);
-            var panel = PropertiesTest.Open(window);
+            var panel = PropertiesTest.Color(window);
             var hex = panel.GetVisualDescendants().OfType<PaintValueField>().Single(field => field.Name == "ColorHex");
             Assert.True(hex.Focus());
             hex.Text = "66DDBB";
@@ -345,7 +369,7 @@ public sealed class StudioPropertiesRegressionTests
             Assert.Contains(selected, session.Composite().Pixels);
             Assert.True(Screenshots.Save(window, "text-live-color"));
             PropertiesTest.Press(panel, "Cancel");
-            await Until(() => PropertiesTest.Find(window) == null);
+            await Until(() => PropertiesTest.FindColor(window) == null);
             Assert.DoesNotContain(selected, session.Composite().Pixels);
             Assert.Contains(original, session.Composite().Pixels);
         }

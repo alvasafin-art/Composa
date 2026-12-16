@@ -40,7 +40,7 @@ public sealed partial class EditorSession
         if (document.Find(id) == null) return;
         if (channelTransform != null) CommitTransform();
         var wasEffect = SelectedEffect != null;
-        SelectedEffect = null;
+        ClearLayerDetail();
         if (TextEdit != null && textLayer?.Id != id) FinishText();
         if (range && document.ActiveLayerId is { } anchor)
         {
@@ -103,7 +103,7 @@ public sealed partial class EditorSession
         FinishText();
         document.SetActive(null);
         alignmentAnchor = null;
-        SelectedEffect = null;
+        ClearLayerDetail();
         EditingMask = false;
         NotifyLayerSelection(selectionOnly: true, reveal: false);
     }

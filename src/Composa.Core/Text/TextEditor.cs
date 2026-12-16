@@ -133,6 +133,20 @@ public sealed class TextEditor
         Apply(next, Caret, Anchor);
     }
 
+    // A palette drag preserves the range and records just the accepted color.
+    public void PreviewColor(TextStyle original, uint color)
+    {
+        var next = original.WithColor(color, SelectionStart, SelectionEnd);
+        if (next != Style) Apply(next, Caret, Anchor);
+    }
+
+    public void FinishColor(TextStyle original, bool accept)
+    {
+        if (original == Style) return;
+        if (accept) Record(typing: false, original);
+        else Apply(original, Caret, Anchor);
+    }
+
     /// <summary>The color the Type bar shows: the first selected letter's, otherwise the letter before the caret's, which is what typing next takes.</summary>
     public uint ColorAtCaret => Style.ColorAt(HasSelection ? SelectionStart : Math.Max(0, Caret - 1));
 

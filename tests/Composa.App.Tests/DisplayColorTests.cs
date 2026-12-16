@@ -20,13 +20,22 @@ public class DisplayColorTests
     public async Task Untagged_reference_previews_are_assumed_sRGB_on_a_profiled_display()
     {
         var path = Path.Combine(Path.GetTempPath(), "composa-display-" + Guid.NewGuid().ToString("N") + ".icc"); File.WriteAllBytes(path, RgbProfile.DisplayP3.IccBytes());
-        var window = new MainWindow { Width = 1100, Height = 760 }; window.Show(); window.AiTasks.SetConnectedForTests();
+        var window = new MainWindow { Width = 1100, Height = 760 };
+        window.Show();
+        window.AiTasks.ApiKey = () => "test-only";
+        window.AiTasks.SetConnectedForTests(PartnerImageTests.Capabilities());
         try
         {
-            window.AddSession(EditorSession.NewCanvas(320, 200));
+            var session = EditorSession.NewCanvas(320, 200);
+            window.AddSession(session);
+            // Show the floating editor so its scroll viewer presents the reference tiles.
+            session.SelectRect(new SKRect(40, 30, 140, 100));
             window.Settings.DisplayColorMode = DisplayColorMode.Custom; window.Settings.DisplayProfilePath = path; await window.RefreshDisplayColor();
             var color = new SKColor(100, 150, 200); var reference = new SKBitmap(32, 32); reference.Erase(color); window.AddAiReferenceForTests(reference);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
             var button = window.GetVisualDescendants().OfType<Button>().Single(b => ToolTip.GetTip(b)?.ToString()?.EndsWith(" · Test reference", StringComparison.Ordinal) == true);
+            Assert.True(button.IsEffectivelyVisible);
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
             var dialog = window.OwnedWindows.Single(); Assert.True(Screenshots.Save(dialog, "display-untagged-reference"));
             var view = dialog.GetVisualDescendants().OfType<Image>().Single(); var point = view.TranslatePoint(new Rect(view.Bounds.Size).Center, dialog)!.Value;

@@ -28,8 +28,7 @@ public class MoveSelectionLayoutTests
     }
     private static NumericUpDown X(MainWindow window)
     {
-        var rotation=window.GetVisualDescendants().OfType<NumericUpDown>().Single(n=>n.Name=="TransformRotation");
-        return ((StackPanel)rotation.Parent!.Parent!).Children.OfType<StackPanel>().SelectMany(row=>row.Children.OfType<NumericUpDown>()).First();
+        return window.GetVisualDescendants().OfType<NumericUpDown>().Single(n=>n.Name=="TransformX");
     }
 
     [AvaloniaFact]
@@ -118,7 +117,9 @@ public class MoveSelectionLayoutTests
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<NumericUpDown>(),n=>n.Name=="TransformRotation");
             s.SelectLayer(child);Pump();
             var x=X(window);Assert.Equal((decimal)s.EditingControlTransform(s.Document.Find(child)!).X,x.Value);
-            x.Focus();Pump();Assert.True(x.IsKeyboardFocusWithin);
+            var disclosure = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ObjectSizeDisclosure");
+            disclosure.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump(); x.Focus();Pump();Assert.True(x.IsKeyboardFocusWithin);
             x.Value+=11;Pump();Assert.Equal(211,s.Document.Find(child)!.Transform.X);
             s.NotifyLayersChanged();Pump();Assert.True(x.IsKeyboardFocusWithin);Assert.Equal(211,x.Value);
             s.Undo();Pump();Assert.Equal(200,X(window).Value);

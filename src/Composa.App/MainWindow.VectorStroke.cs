@@ -197,6 +197,7 @@ public sealed partial class MainWindow
             {
                 var settings = style.StrokeOptions ?? new VectorStroke();
                 bool closed = ClosedShape(style);
+                width.IsEnabled = style.StrokeEnabled && (line || style.Stroke != null);
                 width.Value = (decimal)(line ? style.LineWidth : style.StrokeWidth);
                 position.IsEnabled = closed;
                 position.SelectedIndex = (int)(closed ? settings.Position : StrokePosition.Center);

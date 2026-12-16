@@ -33,11 +33,19 @@ public sealed class NavigatorPanel : UserControl
     public NavigatorPanel(CanvasView canvas)
     {
         this.canvas = canvas; preview = new(this) { Name = "NavigatorPreview", MinHeight = 36, ClipToBounds = true };
-        zoom = new SliderField("Zoom", 100, 1, 6400, .1, "0.0") { Name = "NavigatorZoom", Width = 120, Logarithmic = true };
+        zoom = new SliderField("Zoom", 100, 1, 6400, .1, "0.0") { Name = "NavigatorZoom", Width = double.NaN, Logarithmic = true };
         zoom.Changed += value => { if (!canvas.IsDragging) canvas.ZoomTo(value / 100); };
         var fit = Ui.TextButton("Fit", () => { if (!canvas.IsDragging) canvas.Fit(); }); fit.Name = "NavigatorFit";
         var actual = Ui.TextButton("100%", () => { if (!canvas.IsDragging) canvas.ZoomTo(1); }); actual.Name = "NavigatorActual";
-        var buttons = Ui.Row(6, zoom, fit, actual); buttons.Margin = new Thickness(6, 4); buttons.HorizontalAlignment = HorizontalAlignment.Center;
+        foreach (var action in new[] { fit, actual })
+        {
+            action.Classes.Add("flat");
+            action.MinWidth = 48;
+            action.Padding = new Thickness(8, 0);
+            DockRow.SupportingAction(action, Palette.Subheading);
+        }
+        var buttons = PaintLayout.Columns("*,Auto,Auto", 6, zoom, fit, actual);
+        buttons.Margin = new Thickness(14, 6, 10, 6);
         var body = new DockPanel(); DockPanel.SetDock(buttons, Dock.Bottom); body.Children.Add(buttons); body.Children.Add(preview); Content = body;
         timer.Tick += (_, _) =>
         {
@@ -150,7 +158,8 @@ public sealed class NavigatorPanel : UserControl
     private sealed class NavigatorPreview : Control
     {
         private readonly NavigatorPanel panel; private Bitmap? image; private IPointer? pointer; private SKPoint offset; private Size coverage = new(1, 1);
-        private static readonly IPen framePen = new Pen(new SolidColorBrush(Color.Parse("#FF6658")), 1.5);
+        private static readonly IPen frameOutline = new Pen(Palette.Panel, 3.5);
+        private static readonly IPen framePen = new Pen(Palette.ActiveIndicator, 1.5);
         private static readonly IBrush checker = new DrawingBrush
         {
             TileMode = TileMode.Tile,
@@ -197,7 +206,11 @@ public sealed class NavigatorPanel : UserControl
                 if (image != null) context.DrawImage(image, new Rect(0, 0, image.Size.Width * coverage.Width, image.Size.Height * coverage.Height), box);
                 var frame = ViewFrame;
                 if (frame.Width > 0 && frame.Height > 0)
-                { var visible = new Rect(frame.Center.X - Math.Max(2, frame.Width) / 2, frame.Center.Y - Math.Max(2, frame.Height) / 2, Math.Max(2, frame.Width), Math.Max(2, frame.Height)); context.DrawRectangle(null, framePen, visible); }
+                {
+                    var visible = new Rect(frame.Center.X - Math.Max(2, frame.Width) / 2, frame.Center.Y - Math.Max(2, frame.Height) / 2, Math.Max(2, frame.Width), Math.Max(2, frame.Height));
+                    context.DrawRectangle(null, frameOutline, visible);
+                    context.DrawRectangle(null, framePen, visible);
+                }
             }
         }
         private SKPoint DocumentPoint(Point point)

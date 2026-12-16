@@ -240,7 +240,7 @@ public sealed partial class MainWindow
         var status = Ui.Label("", Palette.Secondary, 11);
         var row = new Button
         {
-            Classes = { "flat" }, CornerRadius = Palette.Capsule, Padding = new Thickness(12, 5),
+            Classes = { "flat" }, CornerRadius = Palette.FieldRadius, Padding = new Thickness(12, 5),
             Content = PaintLayout.Columns("22,*,Auto", 8, new TipSample(preset.Settings, 20), label, status),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
         };

@@ -13,10 +13,11 @@ public sealed partial class EditorSession
         Invalidate(AffectedArea(layer));
     }
 
-    public void SetMaskProperties(Layer layer, double density, double feather)
+    public void SetMaskProperties(Layer layer, double density, double feather, long? previousSample = null)
     {
-        if (layer.Mask == null || PixelsLocked(layer)) return;
-        Apply("Layer Mask Properties", () => PreviewMaskProperties(layer, density, feather));
+        if (document.Find(layer.Id) != layer || layer.Mask == null || PixelsLocked(layer) ||
+            (layer.MaskDensity, layer.MaskFeather) == (density, feather)) return;
+        ApplyPropertyChange("Layer Mask Properties", () => PreviewMaskProperties(layer, density, feather), previousSample);
         LayersChanged?.Invoke();
     }
 }

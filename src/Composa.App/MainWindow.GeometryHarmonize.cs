@@ -326,7 +326,8 @@ public sealed partial class MainWindow
                 contact ? value with { Contact = look } : value with { Cast = look };
             Field("Strength · %", id + "Strength", 0, 100, v => Read(v).Strength * 100, (v, n) => Set(v, Read(v) with { Strength = n / 100 }));
             Field("Softness · px", id + "Softness", 1, 120, v => Read(v).Softness, (v, n) => Set(v, Read(v) with { Softness = n }));
-            var color = Ui.TextButton("Shadow color…", async () =>
+            Button? color = null;
+            color = Ui.TextButton("Shadow color…", async () =>
             {
                 var value = state.Draft.Settings;
                 var original = new SKColor(Read(value).Color);
@@ -337,7 +338,7 @@ public sealed partial class MainWindow
                     if (VisibleHarmonize == state && look.Color != (uint)color)
                         ChangeHarmonize(Set(current, look with { Color = (uint)color }));
                 }
-                Preview(await Prompts.Color(this, "Shadow color…", original, Preview) ?? original);
+                Preview(await Prompts.Color(this, "Shadow color…", original, Preview, anchor: color) ?? original);
             });
             color.HorizontalAlignment = HorizontalAlignment.Stretch;
             body.Children.Add(color);

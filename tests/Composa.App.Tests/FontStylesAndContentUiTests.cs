@@ -16,8 +16,8 @@ namespace Composa.App.Tests;
 
 public class FontStylesAndContentUiTests
 {
-    private static ComboBox Styles(MainWindow window) => window.GetVisualDescendants().OfType<ComboBox>().Single(c => ToolTip.GetTip(c) as string == "Font style");
-    private static ComboBox Families(MainWindow window) => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "FontFamilyPicker");
+    private static ComboBox Styles(MainWindow window) => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ToolFontStylePicker");
+    private static ComboBox Families(MainWindow window) => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ToolFontFamilyPicker");
 
     [AvaloniaFact]
     public void Face_menu_follows_family_and_active_layer_without_starting_text_editing()
@@ -89,10 +89,10 @@ public class FontStylesAndContentUiTests
     }
 
     [AvaloniaFact]
-    public void Native_control_accent_is_the_same_blue_as_the_editor_palette()
+    public void Native_control_accent_matches_the_neutral_editor_palette()
     {
         Assert.True(Application.Current!.TryFindResource("SystemAccentColor", ThemeVariant.Dark, out var accent));
-        Assert.Equal(Color.Parse("#3D9BFF"), Assert.IsType<Color>(accent));
-        Assert.Equal(Color.Parse("#3D9BFF"), ((ISolidColorBrush)Palette.Accent).Color);
+        Assert.Equal(Color.Parse("#E0E2E3"), Assert.IsType<Color>(accent));
+        Assert.Equal(Color.Parse("#E0E2E3"), ((ISolidColorBrush)Palette.Accent).Color);
     }
 }

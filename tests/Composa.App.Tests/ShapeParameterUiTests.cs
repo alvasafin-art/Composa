@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Composa.App.Controls;
@@ -30,12 +31,20 @@ public class ShapeParameterUiTests
             {
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
-                var bar = window.GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Classes.Contains("options"));
+                var bar = window.GetVisualDescendants().OfType<ToolOptionsPanel>().Single(p => p.Classes.Contains("options"));
                 Assert.Empty(bar.GetVisualDescendants().OfType<CheckBox>());
                 var fields = bar.GetVisualDescendants().OfType<SliderField>().ToArray();
                 Assert.Equal(new[] { "Size", "Hardness", "Flow", "Opacity" }, fields.Select(f => f.Label));
                 Assert.Equal("Непрозрачность", Avalonia.Automation.AutomationProperties.GetName(fields[3]));
                 var dynamics = bar.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "BrushDynamics");
+                Assert.Equal(narrow, bar.More.IsEffectivelyVisible);
+                if (!dynamics.IsEffectivelyVisible)
+                {
+                    Assert.True(narrow);
+                    bar.More.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Dispatcher.UIThread.RunJobs();
+                }
+                Assert.True(dynamics.IsEffectivelyVisible);
                 var flyout = Assert.IsType<Avalonia.Controls.Flyout>(dynamics.Flyout);
                 flyout.ShowAt(dynamics);
                 var advanced = Assert.IsType<StackPanel>(flyout.Content);
@@ -53,7 +62,8 @@ public class ShapeParameterUiTests
                 flyout.Hide();
                 var bounds = bar.Children.Where(c => c.IsVisible).Select(c => c.Bounds).ToArray();
                 Assert.All(bounds, b => Assert.InRange(b.Right, 0, bar.Bounds.Width + 1));
-                Assert.Equal(narrow, bounds.Last().Center.Y > bounds.First().Bottom);
+                Assert.All(bounds, b => Assert.InRange(b.Bottom, 0, bar.Bounds.Height + 1));
+                Assert.InRange(bar.Bounds.Height, 1, 44);
                 Assert.True(Screenshots.Save(window, narrow ? "brush-options-ru-narrow" : "brush-options-ru-wide"));
             }
             CheckLayout(false);

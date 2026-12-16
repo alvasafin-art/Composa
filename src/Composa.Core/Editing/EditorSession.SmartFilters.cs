@@ -74,16 +74,17 @@ public sealed partial class EditorSession
         });
         InvalidateAll(); LayersChanged?.Invoke();
     }
-    public void ChangeSmartFilter(Layer layer, Guid id, FilterSettings? settings = null, bool? enabled = null, bool remove = false, double? opacity = null, BlendMode? blend = null)
+    public void ChangeSmartFilter(Layer layer, Guid id, FilterSettings? settings = null, bool? enabled = null, bool remove = false, double? opacity = null, BlendMode? blend = null, long? previousSample = null)
     {
         FinishText();
-        if (PixelsLocked(layer) || !layer.SmartFilters.Any(f => f.Id == id)) return;
-        Apply(remove ? "Delete Smart Filter" : "Change Smart Filter", () =>
+        if (document.Find(layer.Id) != layer || PixelsLocked(layer) || !layer.SmartFilters.Any(f => f.Id == id)) return;
+        var blending = opacity != null || blend != null;
+        ApplyPropertyChange(remove ? "Delete Smart Filter" : blending ? "Smart Filter Blending" : "Change Smart Filter", () =>
         {
             layer.SmartFilters = layer.SmartFilters.Where(f => !remove || f.Id != id).Select(f => f.Id == id ? (f with { Settings = settings ?? f.Settings, Enabled = enabled ?? f.Enabled, Opacity = opacity ?? f.Opacity, Blend = blend ?? f.Blend }).Normalized() : f).ToArray();
             RenderSmartFilters(layer);
             if (layer.SmartFilters.Length == 0) { layer.FilterSource = null; layer.SmartFilterMask = null; }
-        });
+        }, blending ? previousSample : null);
         InvalidateAll(); LayersChanged?.Invoke();
     }
     /// <summary>Array order is evaluation order; positive direction moves up in the reversed Layers panel.</summary>

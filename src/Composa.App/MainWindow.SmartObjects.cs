@@ -68,6 +68,7 @@ public sealed partial class MainWindow
         var currentSource = tab.ParentCanvas.AllLayers().FirstOrDefault(l => l.SmartObject?.Id == tab.Source.Id)?.SmartObject;
         if (currentSource != null && !ReferenceEquals(currentSource, tab.Source) && ReferenceEquals(currentSource.Preview, tab.Source.Preview))
             embeddedTabs[contents] = tab = tab with { Source = currentSource };
+        canvas.CommitGradientForSave(contents);
         if (canvas.IsDragging || contents.IsInteracting && !contents.IsEditingText) throw new InvalidOperationException("Finish the current edit before saving contents.");
         if (contents.IsEditingText) contents.FinishText();
         if (!editableCopy && !contents.IsModified && tab.Source.Link?.HasLocalEdits != true) return true;
