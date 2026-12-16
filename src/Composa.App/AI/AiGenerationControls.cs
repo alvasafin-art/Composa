@@ -69,7 +69,7 @@ internal static class AiGenerationControls
         AutomationProperties.SetName(toggle, Locale.T("Pixel Perfect"));
         ToolTip.SetTip(toggle, new TextBlock
         {
-            Text = Locale.T("Pixel Perfect · extend edges without stretching the image and restore unchanged areas after generation. Moving or removing an object may leave a patch at its original location. Turn off for global edits."),
+            Text = Locale.T("Preserves the original pixels outside the edited area without distortion or loss of quality. It can sometimes darken pixels near the edited area, for example when moving or removing objects."),
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = 360
         });

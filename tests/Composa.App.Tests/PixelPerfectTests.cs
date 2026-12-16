@@ -18,7 +18,7 @@ public class PixelPerfectTests
     [InlineData(EditorTheme.Classic, "en")]
     [InlineData(EditorTheme.DarkNeutral, "ru")]
     [InlineData(EditorTheme.LightNeutral, "ru")]
-    public void Toggle_explains_the_new_behavior_in_the_narrow_panel(EditorTheme theme, string language)
+    public void Toggle_shows_the_full_localized_tooltip_in_the_narrow_panel(EditorTheme theme, string language)
     {
         var app = Assert.IsType<App>(Application.Current);
         var previous = (Locale.Language, app.CurrentTheme);
@@ -45,11 +45,10 @@ public class PixelPerfectTests
             Assert.True(Screenshots.Save(window, $"pixel-perfect-{theme}-{language}"));
             Assert.Contains(window.GetVisualDescendants().OfType<ToolTip>(),
                 tip => tip.IsEffectivelyVisible && ReferenceEquals(tip.Content, text));
-            var tooltip = text.Text;
-            Assert.Contains(language == "ru" ? "исходные пиксели" : "unchanged areas", tooltip);
-            Assert.Contains(language == "ru"
-                ? "При переносе или удалении объекта на его прежнем месте может остаться пятно."
-                : "Moving or removing an object may leave a patch at its original location.", tooltip);
+            var expected = language == "ru"
+                ? "Позволяет сохранить исходные пиксели вне области редактирования без искажений в оригинальном качестве. Иногда может затемнять пиксели рядом с областью редактирования, например, в некоторых случаях перемещения или удаления объектов."
+                : "Preserves the original pixels outside the edited area without distortion or loss of quality. It can sometimes darken pixels near the edited area, for example when moving or removing objects.";
+            Assert.Equal(expected, text.Text);
         }
         finally
         {
