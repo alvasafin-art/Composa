@@ -105,11 +105,15 @@ internal static partial class PixelPerfect
                     float r = dst[b] - src[a], g = dst[b + 1] - src[a + 1], blue = dst[b + 2] - src[a + 2];
                     var difference = MaxRgb(r, g, blue);
                     var residual = MaxRgb(r + field[p], g + field[p + 1], blue + field[p + 2]);
+                    // Do not deepen a soft shadow or tint identical pixels with
+                    // an offset inferred from a different part of the surface.
+                    if (difference == 0) continue;
+                    var gain = residual > difference ? SmoothWeight(difference / 14) : 1;
                     var edge = SmoothWeight(d[i] / 3);
                     mix *= 1 - edge * (1 - SmoothWeight((Math.Min(difference, residual) - 5) / 15));
                     for (var c = 0; c < 3; c++)
                     {
-                        var value = src[a + c] + mix * (dst[b + c] - src[a + c] + field[p + c]);
+                        var value = src[a + c] + mix * (dst[b + c] - src[a + c] + gain * field[p + c]);
                         dst[b + c] = (byte)Math.Clamp(MathF.Round(value), 0, 255);
                     }
                 }

@@ -453,4 +453,70 @@ public class PixelPerfectTests
         for (var x = 40; x < 190; x++)
             Assert.Equal(wall, generated.GetPixel(x, 110));
     }
+
+    [Fact]
+    public void Moving_a_thin_coloured_detail_keeps_it_only_at_the_new_position()
+    {
+        using var source = Pixels.NewColor(320, 192);
+        var wall = new SKColor(154, 154, 154);
+        var accent = new SKColor(138, 167, 143);
+        source.Erase(wall);
+        using var generated = Pixels.Clone(source);
+
+        void Draw(SKBitmap target, int x)
+        {
+            using var canvas = new SKCanvas(target);
+            using var paint = new SKPaint { Color = SKColors.Black };
+            canvas.DrawCircle(x, 90, 18, paint);
+            paint.Color = accent;
+            canvas.DrawRect(x + 14, 89, 42, 3, paint);
+        }
+        Draw(source, 58);
+        Draw(generated, 207);
+        generated.SetPixel(155, 90, SKColors.Black);
+
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+
+        for (var dx = 20; dx < 55; dx++)
+        {
+            Assert.Equal(wall, generated.GetPixel(58 + dx, 90));
+            Assert.Equal(accent, generated.GetPixel(207 + dx, 90));
+        }
+        Assert.Equal(wall, generated.GetPixel(155, 90));
+    }
+
+    [Fact]
+    public void A_soft_contact_shadow_tapers_without_a_cut_or_a_second_dark_rim()
+    {
+        using var source = Pixels.NewColor(256, 256);
+        var wall = new SKColor(160, 160, 160);
+        source.Erase(wall);
+        using var generated = Pixels.Clone(source);
+        using (var canvas = new SKCanvas(generated))
+        using (var paint = new SKPaint { Color = SKColors.OrangeRed })
+        {
+            canvas.DrawCircle(110, 120, 32, paint);
+            for (var x = 120; x < 186; x++)
+            {
+                var shade = (byte)(160 - (186 - x) / 2);
+                paint.Color = new SKColor(shade, shade, shade);
+                canvas.DrawRect(x, 138, 1, 16, paint);
+            }
+        }
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+        Assert.InRange((int)generated.GetPixel(170, 145).Red, 151, 153);
+        for (var x = 154; x < 193; x++)
+            Assert.InRange(Math.Abs(generated.GetPixel(x, 145).Red - generated.GetPixel(x + 1, 145).Red), 0, 2);
+    }
+
+    [Fact]
+    public void A_moderate_exposure_shift_alone_does_not_replace_the_whole_frame()
+    {
+        using var source = Pixels.NewColor(192, 128);
+        using var generated = Pixels.NewColor(192, 128);
+        source.Erase(new SKColor(149, 175, 191));
+        generated.Erase(new SKColor(117, 143, 159));
+        PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
+        Assert.True(source.GetPixelSpan().SequenceEqual(generated.GetPixelSpan()));
+    }
 }

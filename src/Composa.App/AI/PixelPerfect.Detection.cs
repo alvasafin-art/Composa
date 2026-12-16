@@ -4,6 +4,8 @@ namespace Composa.App.AI;
 
 internal static partial class PixelPerfect
 {
+    private const int MaxBackgroundShift = 96;
+
     // Model the redraw separately from the edit. A single exposure offset cannot
     // describe desaturation of blue skies and crushed shadows in the same photo.
     private static float[] ToneCurve(Mat source, Mat edit)
@@ -69,7 +71,7 @@ internal static partial class PixelPerfect
         }
         drift = Median((float[])score.Clone());
         // Limit how much a unique object colour can explain away its own removal.
-        var bound = Math.Min(96, 2 * drift + 6);
+        var bound = Math.Min(MaxBackgroundShift, 2 * drift + 6);
         using var detailA = new Mat();
         using var detailB = new Mat();
         Cv2.Absdiff(source, smoothA, detailA);
@@ -80,15 +82,19 @@ internal static partial class PixelPerfect
         for (var i = 0; i < score.Length; i++)
         {
             var p = 4 * i;
-            var residual = 0f;
+            float min = 255, max = -255;
             for (var c = 0; c < 3; c++)
             {
                 var shift = Math.Clamp(curve[c * 256 + a[p + c]], -bound, bound);
-                residual = Math.Max(residual, Math.Abs(b[p + c] - a[p + c] - shift));
+                var delta = b[p + c] - a[p + c] - shift;
+                min = Math.Min(min, delta);
+                max = Math.Max(max, delta);
             }
-            // Ignore texture re-synthesis where both images already contain detail.
+            // Keep thin coloured details even at equal luminance. Limit the
+            // contribution from the curve where both images already agree.
             var noise = MaxRgb(detail[p], detail[p + 1], detail[p + 2]);
-            score[i] = Math.Min(score[i], residual) / (1 + noise / 12);
+            var contrast = Math.Max(Math.Max(max, -min), max - min);
+            score[i] = Math.Min(score[i] * 1.25f, contrast) / (1 + noise / 18);
         }
         token.ThrowIfCancellationRequested();
         return score;
@@ -99,7 +105,7 @@ internal static partial class PixelPerfect
         var score = ChangeScores(source, edit, out var drift, token);
         var median = Median((float[])score.Clone());
         var high = Math.Max(16, median * 3 + 6);
-        var low = Math.Max(9, median * 1.6f + 4);
+        var low = Math.Max(4, median * 1.7f + 2);
         using var mask = new Mat(source.Size(), MatType.CV_8UC1);
         var pixels = mask.AsSpan<byte>();
         for (var i = 0; i < score.Length; i++) pixels[i] = (byte)(score[i] > high ? 1 : 0);
@@ -121,22 +127,31 @@ internal static partial class PixelPerfect
         }
         // A broad, shallow colour discrepancy can have as much total energy
         // as a small addition. Require both contrast and spatial support.
-        var minimumPeak = Math.Max(high + 1.4f * drift, peaks.Max() * .35f);
+        var minimumPeak = Math.Max(high + Math.Min(1.4f * drift, 5 * median), peaks.Max() * .35f);
         var limit = Math.Max(200, energy.Max() * .002);
         var keep = new byte[count];
         for (var i = 1; i < count; i++)
             if (peaks[i] >= minimumPeak && energy[i] > limit && stats.At<int>(i, 4) >= 16) keep[i] = 1;
-        // Preserve deliberate global transformations with no identifiable local edit.
-        if (drift > 24 && !keep.Contains((byte)1)) return null;
+        // Only pass through a whole-frame replacement when its typical colour
+        // change lies outside the range we can model as background drift.
+        if (drift > MaxBackgroundShift && !keep.Contains((byte)1)) return null;
         for (var i = 0; i < score.Length; i++) pixels[i] = keep[ids[i]];
 
-        // Weak evidence can refine a boundary, never flood a whole connected sky.
-        using var support = new Mat();
-        Cv2.Dilate(mask, support, kernel, iterations: 2);
-        var near = support.AsSpan<byte>();
+        // Grow along connected weak evidence only. Shorten the path when a
+        // stronger redraw makes the surrounding detail less reliable.
+        using var weak = new Mat(source.Size(), MatType.CV_8UC1);
+        var allowed = weak.AsSpan<byte>();
         for (var i = 0; i < score.Length; i++)
-            if (near[i] != 0 && score[i] > low) pixels[i] = 1;
-        Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
+            allowed[i] = score[i] > low ? (byte)1 : pixels[i];
+        Cv2.MorphologyEx(weak, weak, MorphTypes.Close, kernel);
+        using var support = new Mat();
+        var steps = (int)Math.Clamp(36 - 3 * median - 1.5f * drift, 2, 24);
+        for (var step = 0; step < steps; step++)
+        {
+            token.ThrowIfCancellationRequested();
+            Cv2.Dilate(mask, support, kernel);
+            Cv2.BitwiseAnd(support, weak, mask);
+        }
         ExtendRemovals(source, edit, mask, kernel, token);
         Cv2.Subtract(Scalar.All(1), mask, mask);
         var distance = new Mat();

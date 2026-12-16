@@ -36,7 +36,7 @@ internal static partial class PixelPerfect
             colors[i] = ColorAt(dst, p);
             if (stable[i] < .999f || src[p + 3] != 255 || dst[p + 3] != 255) continue;
             var shift = ColorAt(src, p) - colors[i];
-            if (MaxRgb(shift.X, shift.Y, shift.Z) <= 96) field[i] = shift;
+            if (MaxRgb(shift.X, shift.Y, shift.Z) <= MaxBackgroundShift) field[i] = shift;
         }
 
         DiffuseOffsets(field, colors, stable, w, token);
