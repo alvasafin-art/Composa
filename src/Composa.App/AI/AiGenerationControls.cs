@@ -69,7 +69,7 @@ internal static class AiGenerationControls
         AutomationProperties.SetName(toggle, Locale.T("Pixel Perfect"));
         ToolTip.SetTip(toggle, new TextBlock
         {
-            Text = Locale.T("Preserves the original pixels outside the edited area without distortion or loss of quality. It can sometimes darken pixels near the edited area, for example when moving or removing objects."),
+            Text = Locale.T("Preserves the original pixels outside the edited area without distortion or loss of quality. It may sometimes work incorrectly when removing or moving objects or when working with semi-transparent inserts."),
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = 360
         });

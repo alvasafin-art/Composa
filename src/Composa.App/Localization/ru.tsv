@@ -83,7 +83,7 @@ Align justify	По ширине
 Align left	По левому краю
 Align middle	По вертикальному центру
 Pixel Perfect	Pixel Perfect
-Preserves the original pixels outside the edited area without distortion or loss of quality. It can sometimes darken pixels near the edited area, for example when moving or removing objects.	Позволяет сохранить исходные пиксели вне области редактирования без искажений в оригинальном качестве. Иногда может затемнять пиксели рядом с областью редактирования, например, в некоторых случаях перемещения или удаления объектов.
+Preserves the original pixels outside the edited area without distortion or loss of quality. It may sometimes work incorrectly when removing or moving objects or when working with semi-transparent inserts.	Позволяет сохранить исходные пиксели вне области редактирования без искажений и в оригинальном качестве. Иногда может некорректно отработать при удалении, перемещении объектов или с полупрозрачными вставками
 Align right	По правому краю
 Align to the canvas or to the second object selected; that object stays in place. Shift-click adds objects.	Выровнять относительно холста или второго выбранного объекта. Второй объект останется на месте. Shift + щелчок добавляет объект.
 Align top	По верхнему краю

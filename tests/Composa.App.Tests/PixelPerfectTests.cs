@@ -46,8 +46,8 @@ public class PixelPerfectTests
             Assert.Contains(window.GetVisualDescendants().OfType<ToolTip>(),
                 tip => tip.IsEffectivelyVisible && ReferenceEquals(tip.Content, text));
             var expected = language == "ru"
-                ? "Позволяет сохранить исходные пиксели вне области редактирования без искажений в оригинальном качестве. Иногда может затемнять пиксели рядом с областью редактирования, например, в некоторых случаях перемещения или удаления объектов."
-                : "Preserves the original pixels outside the edited area without distortion or loss of quality. It can sometimes darken pixels near the edited area, for example when moving or removing objects.";
+                ? "Позволяет сохранить исходные пиксели вне области редактирования без искажений и в оригинальном качестве. Иногда может некорректно отработать при удалении, перемещении объектов или с полупрозрачными вставками"
+                : "Preserves the original pixels outside the edited area without distortion or loss of quality. It may sometimes work incorrectly when removing or moving objects or when working with semi-transparent inserts.";
             Assert.Equal(expected, text.Text);
         }
         finally
