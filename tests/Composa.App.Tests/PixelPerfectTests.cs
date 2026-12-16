@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using Composa.AI;
@@ -32,11 +33,14 @@ public class PixelPerfectTests
             var session = EditorSession.NewCanvas(420, 320, SKColors.White);
             window.AddSession(session);
             session.SelectRect(new SKRect(50, 50, 160, 100));
+            Screenshots.WaitForCanvas(window);
             var toggle = Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
                 button => button.Name == "AiPixelAlignment");
             Assert.True(toggle.IsEffectivelyVisible);
             Assert.Equal("Pixel Perfect", AutomationProperties.GetName(toggle));
             var text = Assert.IsType<TextBlock>(ToolTip.GetTip(toggle));
+            var pointer = toggle.TranslatePoint(new Point(toggle.Bounds.Width / 2, toggle.Bounds.Height / 2), window);
+            window.MouseMove(pointer!.Value);
             ToolTip.SetIsOpen(toggle, true);
             Assert.True(Screenshots.Save(window, $"pixel-perfect-{theme}-{language}"));
             Assert.Contains(window.GetVisualDescendants().OfType<ToolTip>(),
