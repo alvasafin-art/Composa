@@ -4,6 +4,11 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.44] - 2026-12-16
+
+- Reduce Pixel Perfect halos and seams around removed or moved objects while preserving nearby detail.
+- Explain in the Pixel Perfect tooltip that moving or removing an object may still leave a patch at its original location.
+
 ## [1.3.0-preview.4.studio.17.43] - 2026-12-15
 
 - Reuse rendered layers and artboards when editing large documents. Refresh only the affected parts of the canvas and layer panel where possible.

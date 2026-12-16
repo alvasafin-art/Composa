@@ -83,7 +83,7 @@ Align justify	По ширине
 Align left	По левому краю
 Align middle	По вертикальному центру
 Pixel Perfect	Pixel Perfect
-Pixel Perfect · extend edges without stretching the image and restore unchanged areas after generation. Turn off for global edits.	Pixel Perfect · продолжает края без растяжения изображения и возвращает исходные пиксели в неизменённых областях. Для правок всего кадра отключите этот режим.
+Pixel Perfect · extend edges without stretching the image and restore unchanged areas after generation. Moving or removing an object may leave a patch at its original location. Turn off for global edits.	Pixel Perfect · продолжает края без растяжения изображения и возвращает исходные пиксели в неизменённых областях. При переносе или удалении объекта на его прежнем месте может остаться пятно. Для правок всего кадра отключите этот режим.
 Align right	По правому краю
 Align to the canvas or to the second object selected; that object stays in place. Shift-click adds objects.	Выровнять относительно холста или второго выбранного объекта. Второй объект останется на месте. Shift + щелчок добавляет объект.
 Align top	По верхнему краю

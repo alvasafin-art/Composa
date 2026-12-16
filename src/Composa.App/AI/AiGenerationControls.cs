@@ -67,7 +67,12 @@ internal static class AiGenerationControls
             Width = 30, Height = 28, Padding = new Thickness(4), IsChecked = enabled,
             Content = Icons.Create(Icons.PixelAlignment, 18) };
         AutomationProperties.SetName(toggle, Locale.T("Pixel Perfect"));
-        Locale.Tip(toggle, "Pixel Perfect · extend edges without stretching the image and restore unchanged areas after generation. Turn off for global edits.");
+        ToolTip.SetTip(toggle, new TextBlock
+        {
+            Text = Locale.T("Pixel Perfect · extend edges without stretching the image and restore unchanged areas after generation. Moving or removing an object may leave a patch at its original location. Turn off for global edits."),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 360
+        });
         toggle.Click += (_, _) => changed(toggle.IsChecked == true);
         return toggle;
     }
