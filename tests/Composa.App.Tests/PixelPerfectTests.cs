@@ -32,13 +32,20 @@ public class PixelPerfectTests
             var session = EditorSession.NewCanvas(420, 320, SKColors.White);
             window.AddSession(session);
             session.SelectRect(new SKRect(50, 50, 160, 100));
-            Assert.True(Screenshots.Save(window, $"pixel-perfect-{theme}-{language}"));
             var toggle = Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
                 button => button.Name == "AiPixelAlignment");
             Assert.True(toggle.IsEffectivelyVisible);
             Assert.Equal("Pixel Perfect", AutomationProperties.GetName(toggle));
-            Assert.Contains(language == "ru" ? "исходные пиксели" : "unchanged areas",
-                Assert.IsType<string>(ToolTip.GetTip(toggle)));
+            var text = Assert.IsType<TextBlock>(ToolTip.GetTip(toggle));
+            ToolTip.SetIsOpen(toggle, true);
+            Assert.True(Screenshots.Save(window, $"pixel-perfect-{theme}-{language}"));
+            Assert.Contains(window.GetVisualDescendants().OfType<ToolTip>(),
+                tip => tip.IsEffectivelyVisible && ReferenceEquals(tip.Content, text));
+            var tooltip = text.Text;
+            Assert.Contains(language == "ru" ? "исходные пиксели" : "unchanged areas", tooltip);
+            Assert.Contains(language == "ru"
+                ? "При переносе или удалении объекта на его прежнем месте может остаться пятно."
+                : "Moving or removing an object may leave a patch at its original location.", tooltip);
         }
         finally
         {
