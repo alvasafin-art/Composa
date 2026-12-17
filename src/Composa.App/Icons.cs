@@ -63,7 +63,7 @@ public static partial class Icons
     public static readonly Icon Trash = Packed("trash");
     public static readonly Icon Mask = Packed("mask");
     public static readonly Icon Adjust = Packed("adjust");
-    internal static readonly Icon Angle = new("M4 19H21 M4 19L16 5 M11 19A7 7 0 0 0 8.6 13.7");
+    internal static readonly Icon Angle = new("M5 4V19H20 M5 11A8 8 0 0 1 13 19");
     public static readonly Icon ChevronRight = Packed("chevron-right");
     public static readonly Icon ChevronDown = new("M5 9 L12 16 L19 9");
     public static readonly Icon ChevronUp = new("M5 15 L12 8 L19 15");
