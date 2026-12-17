@@ -3566,3 +3566,28 @@ As vector mask	Как векторная маска
 Keep the area inside the upper shape	Оставить область внутри верхней фигуры
 Mask the bottom layer and hide the upper shapes. Edit the mask with the pen.	Наложить маску на нижний слой и скрыть верхние фигуры. Узлы маски можно править пером.
 The result is empty or too complex. Try different paths.	Получился пустой или слишком сложный контур. Выберите другие фигуры.
+Sample a color from the canvas	Взять цвет с холста
+Use the eyedropper button to sample from the canvas	Для пробы с холста нажмите пипетку
+More tools	Ещё инструменты
+Phone	Телефоны
+Tablet	Планшеты
+Presentation	Презентации
+Watch	Часы
+Paper	Бумага
+Social media	Социальные сети
+Laptop	Ноутбук
+Custom size	Свой размер
+New Artboard	Новая монтажная область
+Create Artboard	Создать монтажную область
+Create Artboard from Selection	Создать монтажную область по выделению
+Android · Large	Android · Большой экран
+40 mm	40 мм
+44 mm	44 мм
+45 mm	45 мм
+49 mm	49 мм
+Select an artboard to export.	Выберите монтажную область для экспорта.
+Computers	Компьютеры
+Desktop monitor	Монитор
+Choose a preset or drag to draw · Drag the title to move the canvas	Выберите размер или нарисуйте область · Потяните за название, чтобы переместить холст
+Workspace	Рабочее пространство
+The object exceeds the workspace limits.	Объект выходит за пределы рабочего пространства.

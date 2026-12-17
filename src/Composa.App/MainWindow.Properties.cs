@@ -118,7 +118,7 @@ public sealed partial class MainWindow
         if (!dock.Section("Properties").State.Visible) return;
         var body = new StackPanel { Name = "ObjectProperties", Margin = new Thickness(14, 5, 14, 14), Spacing = 8 };
         PopulateObjectProperties(body, s);
-        if (s.ActiveLayer is { Pixels: not null } active && !s.IsEditingText && !s.IsEditingMask &&
+        if (s.Tool != Tool.Artboard && s.ActiveLayer is { Pixels: not null } active && !s.IsEditingText && !s.IsEditingMask &&
             !s.IsEditingChannel && s.Document.SelectedLayerIds.Count == 1 && s.WarpEdit == null &&
             s.SelectedFilterBlending == null && HasStandardOptions && upscaleChoice == null &&
             optionsLayoutInspector != LayoutInspector.Preview)
@@ -137,6 +137,14 @@ public sealed partial class MainWindow
         if (VisibleDepthEdit is { } depth) { body.Spacing = 3; BuildDepthProperties(body, depth); return; }
         if (VisibleMockup is { } mockup) { body.Spacing = 3; BuildSmartMockupProperties(body, mockup); return; }
         var layer = s.ActiveLayer;
+        if (s.Tool == Tool.Artboard)
+        {
+            var selectedArtboard = layer == null && s.ActiveArtboard is { IsPasteboard: false } ? s.ActiveArtboard : null;
+            SetPropertiesHeading(selectedArtboard == null ? "New Artboard" : "Artboard");
+            if (selectedArtboard != null) BuildArtboardProperties(body, selectedArtboard.Id);
+            BuildArtboardPresets(body, s, selectedArtboard != null);
+            return;
+        }
         if (s.SelectedFilterBlending != null && optionsPresentation.DetailLayer is { } detail && layer == detail)
         {
             BuildLayerDetail(body, s, detail);
@@ -165,7 +173,7 @@ public sealed partial class MainWindow
             else BuildMaskProperties(body, s, layer);
             return;
         }
-        if (layer == null && s.ActiveArtboard is { } board)
+        if (layer == null && s.ActiveArtboard is { IsPasteboard: false } board)
         {
             SetPropertiesHeading("Artboard");
             BuildArtboardProperties(body, board.Id);

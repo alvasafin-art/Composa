@@ -224,6 +224,94 @@ public class LocalColorTests
     }
 
     [AvaloniaFact]
+    public void Enter_commits_text_color_then_a_canvas_click_edits_the_other_text_without_sampling()
+    {
+        var window = new MainWindow { Width = 1440, Height = 970 };
+        var session = EditorSession.NewCanvas(620, 430, SKColors.White);
+        try
+        {
+            window.Show();
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            window.SelectTool(Tool.Text);
+            var other = session.AddText(new SKPoint(35, 300), session.TextDefaults with
+                { Text = "Second", Size = 26, Color = (uint)SKColors.Black });
+            var first = session.AddText(new SKPoint(325, 50), session.TextDefaults with
+                { Text = "First", Size = 28, Color = (uint)SKColors.Black });
+            session.EditText(first)!.SelectAll();
+            window.Canvas.Focus();
+            Pump();
+            var swatch = Find<ColorSwatch>(window, "TextColorSwatch");
+            swatch.BringIntoView();
+            Pump();
+            var picker = Open(window, swatch);
+            var field = Find<PaintValueField>(picker, "ColorHex");
+            Assert.True(field.Focus());
+            field.Text = "29C";
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Pump();
+            Assert.NotNull(PropertiesTest.FindColor(window));
+            Assert.Equal(0xFF2299CCu, session.TextEdit!.ColorAtCaret);
+            var pt = window.Canvas.ToScreen(other.Transform.Center);
+            Click(window, window.Canvas, pt);
+            Assert.Null(PropertiesTest.FindColor(window));
+            Assert.Equal(other.Id, session.TextEditLayer?.Id);
+            Assert.Equal(0xFF2299CCu, session.Document.Find(first.Id)!.Text!.Color);
+            Assert.Equal((uint)SKColors.Black, session.TextEdit!.ColorAtCaret);
+            session.FinishText();
+            session.Undo();
+            Assert.Equal((uint)SKColors.Black, session.Document.Find(first.Id)!.Text!.Color);
+        }
+        finally { session.FinishText(); session.MarkSaved("text-palette.cmps"); window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void Shape_color_eyedropper_is_one_shot_and_Enter_accepts_only_after_the_active_entry()
+    {
+        var window = new MainWindow { Width = 1440, Height = 950 };
+        var session = EditorSession.NewCanvas(500, 400, SKColors.Coral);
+        try
+        {
+            window.Show();
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            var layer = session.AddShape(new ShapeStyle(ShapeKind.Ellipse, 0xFF123456, 0), new SKRect(80, 50, 190, 160))!;
+            window.SelectTool(Tool.Move);
+            Pump();
+            var swatch = Find<PaintValueField>(window, "FillHex").GetVisualParent()!
+                .GetVisualDescendants().OfType<ColorSwatch>().Single();
+            swatch.BringIntoView();
+            Pump();
+            var picker = Open(window, swatch);
+            var pipette = Find<Button>(window, "LocalColorEyedropper");
+            Click(window, pipette);
+            Assert.False(picker.IsEffectivelyVisible);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Pump();
+            Assert.True(picker.IsEffectivelyVisible);
+            Assert.Equal(0xFF123456u, layer.Shape!.Fill);
+            Click(window, pipette);
+            Click(window, window.Canvas, window.Canvas.ToScreen(new SKPoint(40, 15)));
+            Assert.Equal(SKColors.Coral, picker.Color);
+            Assert.True(picker.IsEffectivelyVisible);
+            var red = Find<PaintValueField>(picker, "ColorR");
+            Assert.True(red.Focus());
+            red.Text = "25";
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Pump();
+            Assert.NotNull(PropertiesTest.FindColor(window));
+            Assert.Equal(25, new SKColor(layer.Shape!.Fill).Red);
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Pump();
+            Assert.Null(PropertiesTest.FindColor(window));
+            Assert.Equal(25, new SKColor(layer.Shape!.Fill).Red);
+            session.Undo();
+            Assert.Equal(0xFF123456u, session.ActiveLayer!.Shape!.Fill);
+        }
+        finally { session.MarkSaved("shape-palette.cmps"); window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Small_window_palette_scroll_layer_switch_and_stale_previews()
     {
         var old = Locale.Language;
@@ -363,7 +451,13 @@ public class LocalColorTests
             var flyout = Assert.IsType<Flyout>(FlyoutBase.GetAttachedFlyout(anchor));
             var body = Assert.IsType<StackPanel>(flyout.Content);
             Assert.DoesNotContain(body.GetVisualDescendants(), child => child is Button { Name: "DialogColorEyedropper" });
-            body.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(SKColors.Lime);
+            var hex = Find<PaintValueField>(body, "ColorHex");
+            Assert.True(hex.Focus());
+            hex.Text = "0F0";
+            hex.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            Pump();
+            Assert.True(flyout.IsOpen);
+            Assert.Equal(SKColors.Lime, body.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Color);
             body.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key });
             Pump();
             var result = await pending.WaitAsync(TimeSpan.FromSeconds(4));

@@ -502,7 +502,7 @@ public sealed partial class LayersPanel : UserControl
         if (layer.Clipped) content.Children.Add(Icons.Create(Icons.ClipArrow, 13, Palette.Secondary));
         if (layer.IsGroup)
         {
-            var chevron = new Button { Classes = { "flat" }, Width = 24, Height = 28, MinWidth = 0, MinHeight = 0,
+            var chevron = new Button { Name = "GroupExpansion", Classes = { "flat" }, Width = 24, Height = 28, Margin = new Thickness(-7, 0, -4, 0), MinWidth = 0, MinHeight = 0,
                 Padding = default, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
                 IsEnabled = !IsFiltering, Content = Icons.Create(layer.Collapsed && !IsFiltering ? Icons.ChevronRight : Icons.ChevronDown, 13, Palette.Secondary) };
             Locale.Tip(chevron, layer.Collapsed ? "Expand group" : "Collapse group");
@@ -618,14 +618,12 @@ public sealed partial class LayersPanel : UserControl
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(entry.BoardId != null ? "14,Auto,*,Auto,Auto" : "0,Auto,*,Auto,Auto") };
         Grid.SetColumn(content, 1);
         grid.Children.Add(content);
-        AddGroupGuide(grid, entry.Depth);
         Grid.SetColumn(caption, 2);
         caption.Margin = new Thickness(9, 0, 0, 0);
         grid.Children.Add(caption);
         AddLayerStatus(grid, state);
         AddActiveMarker(grid, state, host, compact: false);
         if (state.ColorLabel != LayerColorLabel.None) grid.Children.Add(LayerColorMarker(state.ColorLabel, entry.BoardId == null ? 0 : 14));
-        if (entry.BoardId != null) AddArtboardIndent(grid);
         var row = new Border
         {
             Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(8, 4, 10, 4), MinHeight = 36,

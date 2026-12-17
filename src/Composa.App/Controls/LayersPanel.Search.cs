@@ -161,7 +161,7 @@ public sealed partial class LayersPanel
         if (session.ActiveArtboard == null)
             foreach (var root in session.Document.Layers) IncludeMatches(root, null);
         else
-            foreach (var board in session.Artboards)
+            foreach (var board in session.Artboards.Concat(session.Pasteboards))
                 foreach (var root in board.Contents.Layers) IncludeMatches(root, board.Id);
         resetEmptyFilter.IsVisible = filterMatchCount == 0;
         RefreshFilterStatus();

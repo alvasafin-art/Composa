@@ -159,8 +159,10 @@ public sealed partial class LayersPanel
         listVersion++;
         if (session?.ActiveArtboard is { } active)
         {
-            ArtboardExpansion.TryAdd(active.Id, true);
-            foreach (var board in session.Artboards)
+            foreach (var surface in session.Pasteboards.Reverse())
+                Collect(surface.Contents.Layers, surface.Id, 0, true);
+            if (!active.IsPasteboard) ArtboardExpansion.TryAdd(active.Id, true);
+            foreach (var board in session.Pasteboards.Where(b => b.Contents.Layers.Count == 0).Concat(session.Artboards))
             {
                 if (!artboardEntries.TryGetValue(board.Id, out var header))
                     artboardEntries.Add(board.Id, header = new(board));

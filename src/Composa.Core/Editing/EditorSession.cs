@@ -25,7 +25,7 @@ public sealed partial class EditorSession
     private Document document;
     private Document? pendingBefore;
     private Document? PendingCanvas => pendingBefore?.ActiveArtboardId is { } id
-        ? pendingBefore.Artboards.FirstOrDefault(board => board.Id == id)?.Contents : pendingBefore;
+        ? pendingBefore.Surfaces.FirstOrDefault(board => board.Id == id)?.Contents : pendingBefore;
     private string pendingName = "";
     private SKBitmap? composite;
     private SKRectI dirty;
@@ -285,10 +285,17 @@ public sealed partial class EditorSession
     {
         if (transactionDepth > 0) return;
         if (pendingBefore == null) return;
+        var source = ActiveArtboard;
+        if (source != null)
+        {
+            try { RouteCanvasObjects(); }
+            catch (InvalidOperationException error) { Cancel(); Problem?.Invoke(error.Message); return; }
+        }
         History.Push(pendingName, pendingBefore);
         pendingBefore = null;
         canvasPropertyEdit = false;
         Revision++;
+        if (source != ActiveArtboard) FinishArtboardChange(source);
         HistoryChanged?.Invoke();
     }
 

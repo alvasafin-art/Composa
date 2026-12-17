@@ -89,7 +89,7 @@ public sealed class WorkingColorPicker : StackPanel
         });
         if (compact && showSampleHint)
         {
-            var hint = PaintLayout.Caption(Locale.T("Click the canvas to sample"));
+            var hint = PaintLayout.Caption(Locale.T("Use the eyedropper button to sample from the canvas"));
             hint.Margin = new Thickness(0, 8, 0, 0);
             hint.TextWrapping = TextWrapping.Wrap;
             Children.Add(hint);

@@ -326,11 +326,7 @@ public sealed partial class MainWindow : Window
                 e.Key is Key.Enter or Key.Tab or Key.Space or Key.Left or Key.Right or Key.Up or Key.Down)
                 return;
             if (finishColor == null) { OnWindowKeyDown(sender, e); return; }
-            if (e.Key is Key.Escape or Key.Enter && FocusManager?.GetFocusedElement() is not ComboBox { IsDropDownOpen: true })
-            {
-                finishColor(e.Key == Key.Enter);
-                e.Handled = true;
-            }
+            LocalColorKey(e);
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnEditorContextKeyUp, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, e) =>
@@ -1317,6 +1313,14 @@ public sealed partial class MainWindow : Window
             rail.Children.Add(button);
         }
 
+        moreTools = Ui.IconButton(Icons.MoreActions, "More tools", OpenToolOverflow, 17);
+        moreTools.Name = "MoreTools";
+        moreTools.MinWidth = moreTools.MinHeight = 0;
+        moreTools.Height = 32;
+        moreTools.Padding = default;
+        moreTools.IsVisible = false;
+        rail.Children.Add(moreTools);
+
         foregroundSwatch.Cursor = backgroundSwatch.Cursor = new Cursor(StandardCursorType.Hand);
         Locale.Tip(foregroundSwatch, Locale.T("Foreground color"));
         Locale.Tip(backgroundSwatch, Locale.T("Background color"));
@@ -1338,9 +1342,9 @@ public sealed partial class MainWindow : Window
             Content = rail, Width = 56, Background = Palette.Panel, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        // Keep all tools and the swatches together on ordinary-height windows.
-        // Very small windows can still scroll the complete rail.
         canvas.SizeChanged += (_, _) => FitBottomTools(rail);
+        ScalingChanged += (_, _) => FitBottomTools(rail);
+        // Side rails keep their original vertical scrolling in very short windows.
         tools.SizeChanged += (_, e) =>
         {
             if (rail.Orientation == Orientation.Horizontal) return;
@@ -1433,8 +1437,12 @@ public sealed partial class MainWindow : Window
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();
-        if (tool == Tool.Artboard && session.ActiveArtboard is { } board)
-            session.FocusArtboard(board.Id);
+        if (tool == Tool.Artboard)
+        {
+            if (session.ActiveArtboard is { IsPasteboard: false } board && !session.CanMakeArtboardFromSelection)
+                session.FocusArtboard(board.Id);
+            propertiesView.Offset = default;
+        }
         RebuildOptions(updateLayout: false);
         UpdateStatus();
         // Settle the viewport before the next pointer event maps its coordinates.
@@ -1455,6 +1463,7 @@ public sealed partial class MainWindow : Window
             button.IsChecked = key == RailTool(tool);
             button.Refresh();
         }
+        if (moreTools.IsVisible && moreTools.Parent is StackPanel rail) FitBottomTools(rail);
         RememberToolPalette();
         settings.SaveInBackground();
     }
@@ -1519,6 +1528,7 @@ public sealed partial class MainWindow : Window
         Tool.SelectionBrush => "Paint the selection mask · Shift adds · Alt subtracts · [ ] changes size · Ctrl+D deselects",
         Tool.RemoveObject => "Paint over the object · release to remove with AI · [ ] changes size",
         Tool.Bucket => "Click to fill connected pixels with the foreground color",
+        Tool.Artboard when s.ActiveArtboard == null => "Choose a preset or drag to draw · Drag the title to move the canvas",
         Tool.Artboard => "Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate",
         Tool.Crop => "Drag to crop · Shift keeps proportions · Alt symmetric · Enter applies · Escape cancels",
         Tool.Brush or Tool.Eraser => (s.EraserMode ? "Drag to erase" : "Drag to paint · Alt-click picks a color") + " · Shift-click draws a line · [ ] size · { } hardness · 1–0 opacity",

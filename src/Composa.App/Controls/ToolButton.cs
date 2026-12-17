@@ -102,6 +102,20 @@ public sealed class ToolButton : ToggleButton
         SetPassiveTip(this, $"{Locale.T(current.Name)}{key} · {Locale.T("Click and hold")}: {list}");
     }
 
+    internal IEnumerable<MenuItem> CreateGroupItems()
+    {
+        foreach (var choice in group)
+        {
+            var item = new MenuItem
+            {
+                Header = Locale.T(choice.Name), Icon = Icons.Create(choice.Icon, 16), InputGesture = choice.Key(), Tag = choice,
+                ToggleType = MenuItemToggleType.Radio, IsChecked = choice.IsCurrent(), IsEnabled = choice.Enabled?.Invoke() ?? true
+            };
+            item.Click += (_, _) => choice.Choose();
+            yield return item;
+        }
+    }
+
     /// <summary>
     /// Opens the group beside the button. It is built afresh each time, so it shows the keys as they are bound now. Opened by the
     /// pointer, no tool is highlighted until the pointer is over one, as in Photoshop; opened from the keyboard, the arrow keys
@@ -113,16 +127,7 @@ public sealed class ToolButton : ToggleButton
         flyout?.Hide();
         ToolTip.SetIsOpen(this, false);
         flyout = new MenuFlyout { Placement = GroupPlacement, HorizontalOffset = GroupPlacement == PlacementMode.RightEdgeAlignedTop ? 4 : GroupPlacement == PlacementMode.LeftEdgeAlignedTop ? -4 : 0 };
-        foreach (var choice in group)
-        {
-            var item = new MenuItem
-            {
-                Header = Locale.T(choice.Name), Icon = Icons.Create(choice.Icon, 16), InputGesture = choice.Key(), Tag = choice,
-                ToggleType = MenuItemToggleType.Radio, IsChecked = choice.IsCurrent(), IsEnabled = choice.Enabled?.Invoke() ?? true
-            };
-            item.Click += (_, _) => choice.Choose();
-            flyout.Items.Add(item);
-        }
+        foreach (var item in CreateGroupItems()) flyout.Items.Add(item);
         flyout.ShowAt(this);
         // Showing the flyout focuses its first item, which also highlights it.
         var items = flyout.Items.OfType<MenuItem>().ToList();

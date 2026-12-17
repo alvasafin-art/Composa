@@ -26,6 +26,15 @@ internal static class DialogCanvasSampler
 
     internal static Func<bool> Attach(Window owner, StackPanel body, string title, RgbProfile profile, Action<SKColor> choose)
     {
+        // Enter in a field commits that value first. A subsequent Enter on the
+        // palette accepts the whole edit in both flyouts and modal windows.
+        body.Focusable = true;
+        body.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Enter || e.Source is not TextBox) return;
+            e.Handled = true;
+            body.Focus();
+        }, RoutingStrategies.Tunnel);
         var heading = Ui.Label(Locale.T(title), weight: FontWeight.SemiBold);
         heading.TextTrimming = TextTrimming.CharacterEllipsis;
         if (Editor(owner) is not { Session: { } target } editor)

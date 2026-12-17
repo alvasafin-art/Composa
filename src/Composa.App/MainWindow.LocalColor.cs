@@ -143,8 +143,11 @@ public sealed partial class MainWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content
         };
         var panel = new Grid { Name = "LocalColorPicker", RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 8 };
-        var pipette = Ui.IconButton(Icons.Eyedropper, "Click the canvas to sample", () =>
+        var pipette = Ui.IconButton(Icons.Eyedropper, "Sample a color from the canvas", () =>
         {
+            if (!edit.Current) return;
+            sampleColor = sample;
+            canvas.SetFilterPicker(true);
             colorOverlay.IsVisible = false;
             canvas.Focus();
         }, 16);
@@ -223,13 +226,13 @@ public sealed partial class MainWindow
             if (finishColor != Close) return;
             if (finishPropertiesSubEditor == Close) finishPropertiesSubEditor = null;
             finishColor = null;
+            if (sampleColor != null) canvas.SetFilterPicker(false);
             sampleColor = null;
             colorAnchor = null;
             LayoutUpdated -= Position;
             target.LayersChanged -= Validate;
             target.HistoryChanged -= Validate;
             target.ChannelsChanged -= Validate;
-            canvas.SetFilterPicker(false);
             if (accept && FocusManager?.GetFocusedElement() is PaintValueField field) field.CommitValue();
             edit.Finish(accept, completed);
             colorOverlay.Children.Clear();
@@ -245,35 +248,55 @@ public sealed partial class MainWindow
         if (finishFilterWorkspace != null) finishPropertiesSubEditor = Close;
         finishColor = Close;
         colorAnchor = anchor;
-        sampleColor = sample;
         colorOverlay.Children.Add(card);
         colorOverlay.IsVisible = true;
         LayoutUpdated += Position;
         target.LayersChanged += Validate;
         target.HistoryChanged += Validate;
         target.ChannelsChanged += Validate;
-        canvas.SetFilterPicker(true);
         card.Focus();
         return done.Task;
+    }
+
+    private void ReturnFromColorSample()
+    {
+        if (sampleColor == null) return;
+        sampleColor = null;
+        canvas.SetFilterPicker(false);
+        colorOverlay.IsVisible = true;
+        colorOverlay.Children[0].Focus();
+    }
+
+    private void LocalColorKey(KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Escape or Key.Enter) ||
+            colorOverlay.GetVisualDescendants().OfType<ComboBox>().Any(combo => combo.IsDropDownOpen)) return;
+        e.Handled = true;
+        if (sampleColor != null) { ReturnFromColorSample(); return; }
+        // Commit the focused entry on focus loss, leaving the palette itself as the
+        // next Enter target. This also handles the in-place editor of a gradient slider.
+        if (e.Key == Key.Enter && e.Source is TextBox)
+        {
+            colorOverlay.Children[0].Focus();
+            return;
+        }
+        finishColor?.Invoke(e.Key == Key.Enter);
     }
 
     private void LocalColorPointer(object? sender, PointerPressedEventArgs e)
     {
         if (finishColor == null || e.Source is not Visual source || TopLevel.GetTopLevel(source) != this ||
             colorOverlay.IsVisualAncestorOf(source) || source is ComboBoxItem || source.FindAncestorOfType<ComboBoxItem>() != null ||
-                colorOverlay.GetVisualDescendants().OfType<ComboBox>().Any(combo => combo.IsDropDownOpen)) return;
-        if (source == canvas && e.GetCurrentPoint(canvas).Properties.IsLeftButtonPressed && session is { } target)
+            colorOverlay.GetVisualDescendants().OfType<ComboBox>().Any(combo => combo.IsDropDownOpen)) return;
+        if (sampleColor is { } sampleOnce && source == canvas &&
+            e.GetCurrentPoint(canvas).Properties.IsLeftButtonPressed && session is { } target)
         {
             e.Handled = true;
             var p = canvas.ToDocument(e.GetPosition(canvas));
             int x = (int)Math.Floor(p.X), y = (int)Math.Floor(p.Y);
             if (target.Document.Bounds.Contains(x, y) && target.SampleColor(x, y) is { Alpha: > 0 } sample)
-                sampleColor?.Invoke(sample);
-            if (finishColor != null && !colorOverlay.IsVisible)
-            {
-                colorOverlay.IsVisible = true;
-                colorOverlay.Children[0].Focus();
-            }
+                sampleOnce(sample);
+            ReturnFromColorSample();
             return;
         }
         if (source == colorAnchor) e.Handled = true;

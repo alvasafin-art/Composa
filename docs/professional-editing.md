@@ -49,7 +49,7 @@ The Fill and Stroke rows show editable HEX and opacity. The eye hides or restore
 
 ## Sampling colors
 
-In a color picker, click the canvas to sample a pixel. When a dialog blocks the canvas, choose the eyedropper beside the picker title. It opens a read-only view of the active document inside the picker. Use the mouse wheel to zoom around the pointer, drag to pan, or choose **Fit**. Clicking the image samples its original document coordinate and returns to the current color draft. The eyedropper is available when a document is open.
+Choose the eyedropper beside the picker title before sampling a pixel. Until then, the canvas remains available for ordinary selection. Press Enter to commit a focused value, then Enter again to accept the picker. When a dialog blocks the canvas, the eyedropper opens a read-only view of the active document inside the picker. Use the mouse wheel to zoom around the pointer, drag to pan, or choose **Fit**. Clicking the image samples its original document coordinate and returns to the current color draft. The eyedropper is available when a document is open.
 
 Escape leaves the sampling view first. Escape in the picker restores the original color, while Enter accepts the preview. A parent editor keeps its other draft values until you apply or cancel that editor. The picker converts the sample from the document profile to the target color space. Changing a vector color preserves its opacity.
 
@@ -74,13 +74,17 @@ Position and size stays open while you scroll a tall inspector. In a short stack
 
 Choose a text or appearance style from the library button in its section. Click the pencil to edit the definition. **Update from selection** copies the current layer settings into the draft. Review the affected layer count and save to update the linked layers. Local overrides on other layers are preserved. The document color picker copies just the color. Typography, effects and opacity stay independent.
 
-Use the swatch fan beside **Fill** or **Stroke** to create, apply and edit document paint styles. A paint style stores the color or gradient independently of the stroke width. Select several compatible shapes to apply the same paint in one undo step. Select characters while editing text to change just their paint.
+Use the four rounded squares beside **Fill** or **Stroke** to create, apply and edit document paint styles. A paint style stores the color or gradient independently of the stroke width. Select several compatible shapes to apply the same paint in one undo step. Select characters while editing text to change just their paint.
 
 Click the swatch to choose a solid, linear, radial or angular fill. Click the gradient strip to add or select a stop. Drag a stop or type its position. **Alpha** affects the selected stop. **Opacity** affects the entire gradient. The same controls appear for shape fills, strokes and text gradients. To place a closed stroke inside, outside or across a path, use the button beside the width.
 
 With several closed shapes selected in one group, open **Path operations** beside **Position and size**. Subtraction removes the upper shapes from the bottom one. **As vector mask** hides the upper shapes and puts a separate editable mask on the bottom layer. Use the pen to edit its points. Moving a hidden source shape does not update the mask.
 
-Use **Artboard** to draw or move a page. Select its title to edit its name, coordinates, dimensions and background in Properties. **Crop** still trims the active canvas.
+When the bottom toolbar runs out of room, choose **More tools** (…) to access the remaining tools.
+
+Select **Artboard** on a regular canvas to choose a preset, enter a custom size or draw a page. Drag the canvas title to move it. The first completed change converts the original canvas to an artboard. Select a page title to edit its name, coordinates, dimensions and background in Properties. **Crop** still trims the active canvas.
+
+In a project with artboards, an object crossing the edge is clipped to its page. Move it entirely outside to keep it on the workspace. It appears above the page headers in Layers. Drop it on a page or choose **Create Artboard from Selection**. Exporting artboards omits loose objects. Saving a project with workspace objects requires CMPS 29. Older readers cannot open these files.
 
 ## Layer effects
 

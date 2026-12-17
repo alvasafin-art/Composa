@@ -630,7 +630,8 @@ public sealed partial class CanvasView : Decorator
         var displayOrigin = SnapOrigin(ActivePageOrigin);
         var view = PageView(displayOrigin);
         var documentRect = new SKRect(0, 0, session.Document.Width, session.Document.Height);
-        var artboardOverlay = session.ActiveArtboard == null && drag != Drag.Artboard ? null : CaptureArtboards(view, size);
+        var onPasteboard = session.ActiveArtboard?.IsPasteboard == true;
+        var artboardOverlay = session.ActiveArtboard == null && !HasCanvasTitle && drag != Drag.Artboard ? null : CaptureArtboards(view, size);
         SKRect previewSource = default, previewTarget = default;
         var gestureImage = cameraGestureImage ?? lightGestureImage ?? mockupGestureImage ?? modelGestureImage;
         var gestureSource = cameraGestureImage != null ? cameraGestureSource : lightGestureImage != null
@@ -700,7 +701,7 @@ public sealed partial class CanvasView : Decorator
                 canvas.Clear(backdrop);
                 artboardOverlay?.Backdrop(canvas);
                 if (artboardOverlay == null) DrawPageShadow(canvas, screenRect, size, backdrop.Red > 128 ? (byte)52 : (byte)90);
-                DrawCheckerboard(canvas, screenRect);
+                if (!onPasteboard) DrawCheckerboard(canvas, screenRect);
             }
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("canvas backdrop", backdropStarted);

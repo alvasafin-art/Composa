@@ -315,6 +315,7 @@ public sealed class ModalColorSamplingTests
             Pump();
             Assert.Equal(before, draft.Settings);
             Click(swatches[1]);
+            Click(Find<Button>(PropertiesTest.Color(window), "LocalColorEyedropper"));
             var at = window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(16, 16)), window)!.Value;
             window.MouseMove(at);
             window.MouseDown(at, MouseButton.Left);
@@ -344,6 +345,13 @@ public sealed class ModalColorSamplingTests
             var pending = VectorPaintDialog.Edit(window, "Fill", value, null, (next, _) => value = next);
             Pump();
             var owner = Assert.Single(window.OwnedWindows);
+            var hex = Find<PaintValueField>(owner, "ColorHex");
+            Assert.True(hex.Focus());
+            hex.Text = "04F";
+            owner.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Pump();
+            Assert.False(pending.IsCompleted);
+            Assert.Equal(0x800044FFu, value);
             var view = OpenSampler(owner);
             Assert.True(Screenshots.Save(owner, "modal-canvas-sampler"));
             var at = view.TranslatePoint(new Point(view.Bounds.Width / 2, view.Bounds.Height / 2), owner)!.Value;

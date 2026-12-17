@@ -118,7 +118,7 @@ public sealed partial class CanvasView
         {
             var image = RetainTile(dense);
             var target = SKRect.Create(dense.Region.Width / key.Scaling, dense.Region.Height / key.Scaling);
-            var screens = plan.Areas.Select(area => area.Screen).ToArray();
+            var screens = plan.Areas.Where(area => !area.Board.IsPasteboard).Select(area => area.Screen).ToArray();
             return new(plan.Names, canvas =>
             {
                 foreach (var screen in screens) DrawCheckerboard(canvas, screen);
@@ -152,7 +152,8 @@ public sealed partial class CanvasView
 
         return new(plan.Names, canvas =>
         {
-            foreach (var (screen, _, _, _) in pictures) DrawCheckerboard(canvas, screen);
+            for (var i = 0; i < pictures.Count; i++)
+                if (!plan.Areas[i].Board.IsPasteboard) DrawCheckerboard(canvas, pictures[i].Screen);
             // The nearest board owns its entire rounded pixel rectangle, including transparent pixels.
             canvas.Save();
             for (var i = pictures.Count - 1; i >= 0; i--)
@@ -173,7 +174,7 @@ public sealed partial class CanvasView
                 }
                 foreach (var tile in exact) tile.Draw(canvas);
                 canvas.Restore();
-                canvas.ClipRect(coverage, SKClipOperation.Difference);
+                if (!plan.Areas[i].Board.IsPasteboard) canvas.ClipRect(coverage, SKClipOperation.Difference);
             }
             canvas.Restore();
         }, () =>
@@ -233,10 +234,10 @@ public sealed partial class CanvasView
         world.Inflate(1, 1);
         var areas = new List<ArtboardArea>();
         var names = new List<(Guid, string, SKRect)>();
-        foreach (var board in session!.ArtboardsIn(world))
+        foreach (var board in session!.Pasteboards.Concat(session.ArtboardsIn(world)))
         {
             var screen = key.View.MapRect(SKRect.Create(board.X - active.X, board.Y - active.Y, board.Contents.Width, board.Contents.Height));
-            if (screen.Top >= 0 && screen.Top <= viewport.Bottom + 20 && screen.Left <= viewport.Right && screen.Left >= -320)
+            if (!board.IsPasteboard && screen.Top >= 0 && screen.Top <= viewport.Bottom + 20 && screen.Left <= viewport.Right && screen.Left >= -320)
                 names.Add((board.Id, board.Name, screen));
             var visible = SKRect.Intersect(screen, viewport);
             if (board.Id == active.Id || visible.IsEmpty) continue;

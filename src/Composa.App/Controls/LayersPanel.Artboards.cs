@@ -49,6 +49,7 @@ public sealed partial class LayersPanel
     private void RefreshArtboardHeader(ArtboardEntry entry, RowHost host)
     {
         var board = entry.Board;
+        if (board.IsPasteboard) board = board with { Name = Locale.T("Workspace") };
         var active = IsActiveBoard(board.Id);
         var selected = active && session?.ActiveLayer == null;
         var expanded = ArtboardIsExpanded(board.Id);
@@ -66,7 +67,7 @@ public sealed partial class LayersPanel
             existing.Toggle.IsEnabled = !IsFiltering;
             if (old.Active != active) existing.Grid.Children[1] = ArtboardIcon(active);
             if (old.Active != active || old.Selected != selected)
-                existing.Row.Background = selected ? Palette.Selected : active ? Palette.PanelRaised : Brushes.Transparent;
+                existing.Row.Background = selected ? Palette.Selected : Palette.ArtboardHeader;
             host.ArtboardState = state;
             return;
         }
@@ -96,7 +97,7 @@ public sealed partial class LayersPanel
         {
             Name = "ArtboardLayerRow", Tag = board, Focusable = true, MinHeight = 35,
             Margin = new Thickness(6, 1), Padding = new Thickness(3, 0, 8, 0),
-            Background = selected ? Palette.Selected : active ? Palette.PanelRaised : Brushes.Transparent, Child = grid
+            Background = selected ? Palette.Selected : Palette.ArtboardHeader, Child = grid
         };
         DockRow.EnableHover(header);
         AutomationProperties.SetName(header, board.Name);
@@ -147,13 +148,6 @@ public sealed partial class LayersPanel
         return icon;
     }
 
-    private static void AddArtboardIndent(Grid grid) => grid.Children.Add(new Border
-    {
-        Width = 1, Margin = new Thickness(5, -3, 0, -3),
-        HorizontalAlignment = HorizontalAlignment.Left, Background = Palette.Secondary, Opacity = 0.24,
-        IsHitTestVisible = false
-    });
-
     private Border BuildInactiveArtboardLayer(Entry entry, Appearance state, RowHost host)
     {
         var dim = !state.Visible || !state.ParentVisible;
@@ -173,7 +167,7 @@ public sealed partial class LayersPanel
         {
             var expand = new Button
             {
-                Classes = { "flat" }, Width = 24, Height = 28, MinWidth = 0, MinHeight = 0,
+                Name = "GroupExpansion", Classes = { "flat" }, Width = 24, Height = 28, Margin = new Thickness(-7, 0, -4, 0), MinWidth = 0, MinHeight = 0,
                 Padding = default, IsEnabled = !IsFiltering,
                 HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
                 Content = Icons.Create(state.Collapsed && !IsFiltering ? Icons.ChevronRight : Icons.ChevronDown, 13, Palette.Secondary)
@@ -190,7 +184,6 @@ public sealed partial class LayersPanel
 
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(entry.BoardId != null ? "14,Auto,*,Auto,Auto" : "0,Auto,*,Auto,Auto") };
         Grid.SetColumn(contents, 1); grid.Children.Add(contents);
-        AddGroupGuide(grid, entry.Depth);
         var caption = Ui.Label(state.Name, size: 13);
         caption.Name = "LayerName";
         caption.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -200,7 +193,6 @@ public sealed partial class LayersPanel
         ToolTip.SetTip(caption, state.Name);
         Grid.SetColumn(caption, 2); grid.Children.Add(caption);
         AddLayerStatus(grid, state);
-        AddArtboardIndent(grid);
         if (state.ColorLabel != LayerColorLabel.None) grid.Children.Add(LayerColorMarker(state.ColorLabel, 14));
         // The caption is separate so it can trim against the width of the dock.
         host.Contents = null;

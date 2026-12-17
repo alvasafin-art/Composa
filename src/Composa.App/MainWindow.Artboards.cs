@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 {
     private void EditArtboard()
     {
-        if (session?.ActiveArtboard is not { } board) return;
+        if (session?.ActiveArtboard is not { IsPasteboard: false } board) return;
         session.FocusArtboard(board.Id);
         FocusProperty("ArtboardName");
     }
@@ -28,12 +28,13 @@ public sealed partial class MainWindow
         // An inactive board may still be held by a history snapshot. Resolve the
         // current model at every edit, including after a resize or an undo.
         var binding = optionsTarget;
-        Artboard? Current() => binding == optionsTarget && session?.ActiveArtboard is { } live &&
+        Artboard? Current() => binding == optionsTarget && session?.ActiveArtboard is { IsPasteboard: false } live &&
             live.Id == id && session.ActiveLayer == null ? live : null;
         bool syncing = false;
         Action? refresh = null;
         var values = new List<NumericUpDown>();
-        var sizes = new (int Width, int Height)[] { (1080, 1080), (1080, 1920), (1920, 1080), (1200, 628) };
+        var sizes = new (int Width, int Height)[] { (1080, 1080), (1080, 1920), (1920, 1080), (1200, 628) }
+            .Concat(ArtboardGroups.SelectMany(group => group.Sizes).Select(size => (size.Width, size.Height))).Distinct().ToArray();
         var preset = new ComboBox
         {
             Name = "ArtboardPreset", HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -155,7 +156,7 @@ public sealed partial class MainWindow
 
     private void DuplicateArtboard()
     {
-        if (session is not { ActiveArtboard: { } board } target) return;
+        if (session is not { ActiveArtboard: { IsPasteboard: false } board } target) return;
         var right = target.Artboards.Max(item => item.Bounds.Right) + 64;
         var x = right <= Artboard.MaxPosition ? right : target.Artboards.Min(item => item.X) - board.Contents.Width - 64;
         target.DuplicateArtboard(Locale.Message($"Copy of {board.Name}"), x, board.Y);
@@ -164,7 +165,7 @@ public sealed partial class MainWindow
 
     private async Task DeleteArtboard()
     {
-        if (session is not { ActiveArtboard: { } board } target) return;
+        if (session is not { ActiveArtboard: { IsPasteboard: false } board } target) return;
         if (await Prompts.Confirm(this, "Delete Artboard", $"Delete “{board.Name}” and all its layers?", "Delete")
             && target.ActiveArtboard?.Id == board.Id)
             target.DeleteArtboard();
@@ -183,19 +184,21 @@ public sealed partial class MainWindow
 
     private async Task ExportArtboards()
     {
-        if (session is not { ActiveArtboard: { } active } target) return;
+        if (session is not { ActiveArtboard: { } active, Artboards.Count: > 0 } target) return;
         var boards = target.CaptureProject().Artboards;
         var formats = new[] { ExportFormat.Png, ExportFormat.Jpeg, ExportFormat.Webp, ExportFormat.Tiff };
         var formatPicker = new ComboBox { ItemsSource = new[] { "PNG", "JPEG", "WebP", "TIFF" }, SelectedIndex = 0 };
-        var checks = boards.Select(board => new CheckBox { Content = board.Name, IsChecked = board.Id == active.Id }).ToArray();
+        var checks = boards.Select(board => new CheckBox { Content = board.Name, IsChecked = active.IsPasteboard || board.Id == active.Id }).ToArray();
         var names = new StackPanel { Spacing = 2 };
         foreach (var check in checks) names.Children.Add(check);
+        var selectActive = Ui.TextButton("Active Artboard", () =>
+        {
+            for (var i = 0; i < boards.Count; i++) checks[i].IsChecked = boards[i].Id == active.Id;
+        });
+        selectActive.IsEnabled = !active.IsPasteboard;
         var body = Ui.Column(8, formatPicker, Ui.Row(8,
             Ui.TextButton("Select All", () => { foreach (var check in checks) check.IsChecked = true; }),
-            Ui.TextButton("Active Artboard", () =>
-            {
-                for (var i = 0; i < boards.Count; i++) checks[i].IsChecked = boards[i].Id == active.Id;
-            })), new ScrollViewer { Content = names, MaxHeight = 300, MinWidth = 260 });
+            selectActive), new ScrollViewer { Content = names, MaxHeight = 300, MinWidth = 260 });
         if (!await new DialogWindow("Export Artboards", body, "Export").Ask(this)) return;
         var selected = boards.Where((_, index) => checks[index].IsChecked == true).ToArray();
         if (selected.Length == 0 || formatPicker.SelectedIndex < 0) return;

@@ -44,6 +44,96 @@ public class WorkspaceRailTests
         finally { session.MarkSaved("rail-test.cmps"); window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1.25)]
+    [InlineData("ru", EditorTheme.DarkNeutral, 1.0)]
+    [InlineData("en", EditorTheme.LightNeutral, 1.5)]
+    public void Bottom_tools_overflow_without_scrolling_or_losing_the_active_variant(string language, EditorTheme theme, double scale)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var old = (Locale.Language, app.CurrentTheme);
+        try
+        {
+            Locale.Language = language;
+            app.ApplyTheme(theme);
+            WithEditor((window, session, _) =>
+            {
+                window.SetRenderScaling(scale);
+                window.ApplyWorkspace(MainWindow.BuiltinLayout(EditorLayoutPreset.Modern));
+                window.SelectTool(Tool.Move);
+                Pump();
+                var scroll = window.RailButton(Tool.Move).FindAncestorOfType<ScrollViewer>()!;
+                var rail = Assert.IsType<StackPanel>(scroll.Content);
+                var colors = Assert.IsType<StackPanel>(rail.Children[^1]);
+                var more = rail.Children.OfType<Button>().Single(b => b.Name == "MoreTools");
+                var tools = rail.Children.OfType<ToolButton>().ToArray();
+                void Fit(int width)
+                {
+                    window.Width = width;
+                    Pump();
+                    Assert.Equal(Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, scroll.HorizontalScrollBarVisibility);
+                    Assert.True(scroll.Extent.Width <= scroll.Viewport.Width + 1);
+                    Assert.Equal(0, scroll.Offset.X);
+                    Assert.True(colors.IsEffectivelyVisible);
+                    Assert.True(colors.TranslatePoint(new Point(colors.Bounds.Width, 0), scroll)!.Value.X <= scroll.Bounds.Width + 1);
+                    Assert.True(window.RailButton(session.Tool).IsEffectivelyVisible);
+                    Assert.Equal(tools.Any(t => !t.IsVisible), more.IsVisible);
+                }
+                void Press(Control target)
+                {
+                    var popup = TopLevel.GetTopLevel(target)!;
+                    var point = target.TranslatePoint(new Rect(target.Bounds.Size).Center, popup)!.Value;
+                    popup.MouseMove(point);
+                    popup.MouseDown(point, MouseButton.Left);
+                    popup.MouseUp(point, MouseButton.Left);
+                    Pump();
+                }
+                MenuItem Hidden(Tool tool) => window.ToolOverflow.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, tool));
+
+                Fit(1280);
+                Assert.True(Screenshots.Save(window, $"bottom-tools-{language}-{theme}"));
+                Fit(980);
+                Assert.True(more.IsVisible);
+                Press(more);
+                Assert.True(window.ToolOverflow.IsOpen);
+                Assert.Equal(tools.Count(b => !b.IsVisible), window.ToolOverflow.Items.Count);
+                Assert.Equal(window.RailButton(Tool.RemoveObject).IsEnabled, Hidden(Tool.RemoveObject).IsEnabled);
+                var zoom = Hidden(Tool.Zoom);
+                Assert.Equal(new KeyGesture(Key.Z), zoom.InputGesture);
+                Press(zoom);
+                Assert.Equal(Tool.Zoom, session.Tool);
+                Assert.True(window.RailButton(Tool.Zoom).IsEffectivelyVisible);
+                Assert.False(window.ToolOverflow.IsOpen);
+
+                Press(more);
+                var type = Hidden(Tool.Text);
+                type.IsSubMenuOpen = true;
+                Pump();
+                var vertical = type.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Locale.T("Vertical Type")));
+                Press(vertical);
+                Assert.Equal(Tool.VerticalText, session.Tool);
+                Assert.True(window.RailButton(Tool.Text).IsChecked);
+                Assert.False(window.ToolOverflow.IsOpen);
+                Fit(560);
+                Assert.True(more.IsVisible);
+                Fit(1680);
+                Assert.False(more.IsVisible);
+                Assert.All(tools, b => Assert.True(b.IsEffectivelyVisible));
+                Fit(980);
+                window.ApplyWorkspace(MainWindow.BuiltinLayout(EditorLayoutPreset.Classic));
+                Pump();
+                Assert.False(more.IsVisible);
+                Assert.All(tools, b => Assert.True(b.IsVisible));
+                Assert.Equal(Tool.VerticalText, session.Tool);
+            });
+        }
+        finally
+        {
+            Locale.Language = old.Language;
+            app.ApplyTheme(old.CurrentTheme);
+        }
+    }
+
     [AvaloniaFact]
     public async Task Skipping_first_setup_uses_the_default_preset_and_never_resets_a_saved_workspace()
     {

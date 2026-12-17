@@ -20,18 +20,6 @@ public sealed partial class LayersPanel
             : state.Active ? Palette.Foreground : Palette.Subheading;
     }
 
-    private static void AddGroupGuide(Grid row, int depth)
-    {
-        if (depth <= 0) return;
-        var guide = new Border
-        {
-            Background = Palette.Rule, Width = 1, IsHitTestVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(LayerIndent(depth) - 8, -4, 0, -4)
-        };
-        Grid.SetColumn(guide, 1);
-        row.Children.Add(guide);
-    }
-
     private static void SelectLayerDetail(Border row, bool selected)
     {
         DockRow.Select(row, selected);

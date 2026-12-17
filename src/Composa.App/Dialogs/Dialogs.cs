@@ -171,12 +171,13 @@ public static class Prompts
             };
             body.Name = "DialogColorPicker";
             body.Width = 272;
-            body.Focusable = true;
             body.AddHandler(InputElement.KeyDownEvent, (_, e) =>
             {
                 if (e.Handled || e.Key is not (Key.Enter or Key.Escape)) return;
+                // The sampler handles field confirmation separately from accepting the flyout.
+                if (e.Key == Key.Enter && e.Source is TextBox) return;
                 e.Handled = true;
-                Close(e.Key == Key.Enter);
+                if (!stopSampling()) Close(e.Key == Key.Enter);
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             flyout.Content = body;
             if (preview != null) picker.Changed += preview;

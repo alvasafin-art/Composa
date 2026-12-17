@@ -4,6 +4,8 @@ namespace Composa.Model;
 
 public sealed record Artboard(Guid Id, string Name, int X, int Y, Document Contents, Guid? BackgroundLayerId = null)
 {
+    /// <summary>An internal transparent surface for unframed layers. Never a page or an export target.</summary>
+    public bool IsPasteboard { get; init; }
     public const int MaxCount = 256;
     public const int MaxNameLength = 200;
     public const int MaxPosition = 1_000_000;

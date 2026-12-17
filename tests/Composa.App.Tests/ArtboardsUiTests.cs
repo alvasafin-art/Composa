@@ -71,6 +71,138 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
         return session;
     }
 
+    private static void ClickArtboardButton(MainWindow window, string name)
+    {
+        var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
+        Assert.True(button.IsEffectivelyEnabled, name);
+        var point = button.TranslatePoint(new(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+        window.MouseMove(point);
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        Pump();
+    }
+
+    [AvaloniaFact]
+    public async Task Artboard_presets_and_custom_size_create_next_to_the_original_canvas_in_one_step()
+    {
+        Settings.Persist = false;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1440, Height = 900 };
+        var session = Setup(-1, spread: false);
+        var original = session.ActiveLayer!.Id;
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            window.SelectTool(Tool.Artboard);
+            window.Canvas.Fit();
+            await Settle(window.Canvas);
+            Assert.Null(session.ActiveArtboard);
+            ClickArtboardButton(window, "ArtboardGroupTablet");
+            Assert.True(Screenshots.Save(window, "artboard-presets-ru"));
+            ClickArtboardButton(window, "ArtboardSize744x1133");
+            await Settle(window.Canvas);
+            Assert.Equal(2, session.Artboards.Count);
+            Assert.NotNull(session.Artboards[0].Contents.Find(original));
+            Assert.Equal(SKRectI.Create(424, 0, 744, 1133), session.ActiveArtboard!.Bounds);
+            Assert.Equal("iPad mini", session.ActiveArtboard.Name);
+            session.Undo();
+            await Settle(window.Canvas);
+            Assert.Null(session.ActiveArtboard);
+            Assert.NotNull(session.Document.Find(original));
+            NumericUpDown Field(string name) => window.GetVisualDescendants().OfType<NumericUpDown>()
+                .Single(c => c.Name == "NewArtboard" + name && c.IsEffectivelyVisible);
+            Field("Width").Value = 521;
+            Field("Height").Value = 289;
+            ClickArtboardButton(window, "CreateCustomArtboard");
+            await Settle(window.Canvas);
+            Assert.Equal(SKRectI.Create(424, 0, 521, 289), session.ActiveArtboard!.Bounds);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); Locale.Language = "en"; }
+    }
+
+    [AvaloniaFact]
+    public async Task Dragging_the_ordinary_canvas_title_converts_only_on_release_and_undo_restores_the_canvas()
+    {
+        Settings.Persist = false;
+        Locale.Language = "en";
+        var window = new MainWindow { Width = 1440, Height = 900 };
+        var session = Setup(-1, spread: false);
+        var original = session.ActiveLayer!.Id;
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.SelectTool(Tool.Artboard);
+            window.Canvas.Fit();
+            await Settle(window.Canvas);
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, y)), window)!.Value;
+            var start = At(0, 0) + new Vector(8, -9);
+            var end = At(32, 26) + new Vector(8, -9);
+            var history = session.History.CurrentId;
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            Pump();
+            Assert.Null(session.ActiveArtboard);
+            Assert.NotEqual(default(Vector), window.Canvas.ArtboardPreviewOffset);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.MouseUp(end, MouseButton.Left);
+            Pump();
+            Assert.Equal(history, session.History.CurrentId);
+            Assert.Null(session.ActiveArtboard);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            await Settle(window.Canvas);
+            Assert.Equal(SKRectI.Create(32, 26, 360, 260), Assert.Single(session.Artboards).Bounds);
+            Assert.NotNull(session.Document.Find(original));
+            session.Undo();
+            Assert.Null(session.ActiveArtboard);
+            Assert.Equal(history, session.History.CurrentId);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Artboard_tool_keeps_the_layer_selection_for_creation_from_content(bool onPasteboard)
+    {
+        Settings.Persist = false;
+        Locale.Language = "en";
+        var window = new MainWindow { Width = 1440, Height = 900 };
+        var session = EditorSession.NewCanvas(360, 260, SKColors.White);
+        var pixels = Pixels.NewColor(48, 32);
+        pixels.Erase(SKColors.Red);
+        var layer = Layer.Raster("Badge", pixels, 10, 20);
+        session.Document.Layers.Add(layer);
+        session.SelectLayer(layer.Id);
+        if (onPasteboard)
+        {
+            session.ConvertToArtboards("Page");
+            session.Nudge(400, 0);
+            Assert.True(session.ActiveArtboard!.IsPasteboard);
+        }
+        var previous = session.ActiveArtboard?.Id;
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.SelectTool(Tool.Artboard);
+            await Settle(window.Canvas);
+            Assert.Equal(layer.Id, session.ActiveLayer!.Id);
+            ClickArtboardButton(window, "ArtboardFromSelection");
+            await Settle(window.Canvas);
+            Assert.Equal(SKRectI.Create(onPasteboard ? 410 : 10, 20, 48, 32), session.ActiveArtboard!.Bounds);
+            Assert.NotNull(session.Document.Find(layer.Id));
+            session.Undo();
+            Assert.Equal(previous, session.ActiveArtboard?.Id);
+            Assert.NotNull(session.Document.Find(layer.Id));
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task Artboard_tool_draws_moves_previews_and_cancels_without_cropping_the_image()
     {

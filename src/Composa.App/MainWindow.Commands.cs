@@ -95,9 +95,9 @@ public sealed partial class MainWindow
             Item("Save As…", () => _ = Save(session!, true), Key.S, ctrl | shift),
             Item("Save as PSD…", () => _ = Save(session!, true, photoshop: true), enabled: () => session?.ActiveArtboard == null),
             Line(),
-            Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.ActiveArtboard != null),
-            Item("Export PNG…", () => _ = ExportImage(true, PickExportPath), Key.E, ctrl | shift),
-            Item("Export…", () => _ = ExportImage(false, PickExportPath), Key.S, ctrl | shift | alt,
+            Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.Artboards.Count > 0),
+            Item("Export PNG…", () => _ = ExportImage(true, PickExportPath), Key.E, ctrl | shift, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true),
+            Item("Export…", () => _ = ExportImage(false, PickExportPath), Key.S, ctrl | shift | alt, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true,
                 searchTerms: "PNG JPEG JPG WebP TIFF TIF"),
             Line(),
             Item("Close Project", () => _ = CloseSession(session!), Key.W, ctrl),
@@ -175,12 +175,15 @@ public sealed partial class MainWindow
             Sub("Artboards",
                 Item("Convert to Artboard", () => session!.ConvertToArtboards(session.Title[..Math.Min(session.Title.Length, 200)]),
                     enabled: () => session != null && session.ActiveArtboard == null && !embeddedTabs.ContainsKey(session)),
+                Item("Create Artboard from Selection", MakeArtboardFromSelection,
+                    enabled: () => session?.CanMakeArtboardFromSelection == true && !embeddedTabs.ContainsKey(session)),
                 Item("Draw Artboard", () => { SelectTool(Tool.Artboard); canvas.ArmArtboardDrawing(); ShowNote("Drag on the canvas to create an artboard."); },
                     enabled: () => session != null && !embeddedTabs.ContainsKey(session)),
-                Item("Artboard Properties…", EditArtboard, enabled: () => session?.ActiveArtboard != null),
-                Item("Duplicate Artboard", DuplicateArtboard, enabled: () => session?.ActiveArtboard != null),
-                Item("Delete Artboard…", () => _ = DeleteArtboard(), enabled: () => session?.Artboards.Count > 1),
-                Item("Move Layers to Artboard…", () => _ = MoveLayersToArtboard(), enabled: () => session?.Artboards.Count > 1 && session?.ActiveLayer != null)),
+                Item("Artboard Properties…", EditArtboard, enabled: () => session?.ActiveArtboard is { IsPasteboard: false }),
+                Item("Duplicate Artboard", DuplicateArtboard, enabled: () => session?.ActiveArtboard is { IsPasteboard: false }),
+                Item("Delete Artboard…", () => _ = DeleteArtboard(), enabled: () => session?.ActiveArtboard is { IsPasteboard: false } && session.Artboards.Count > 1),
+                Item("Move Layers to Artboard…", () => _ = MoveLayersToArtboard(), enabled: () =>
+                    session?.ActiveLayer != null && session.Artboards.Any(board => board.Id != session.ActiveArtboard?.Id))),
             Item("Canvas Size…", () => _ = CanvasSize(), Key.C, ctrl | alt),
             Item("Upscale image…", () => _ = UpscaleLocal(null)),
             Item("Image Size…", () => _ = ImageSize(), Key.I, ctrl | alt),
@@ -329,8 +332,8 @@ public sealed partial class MainWindow
             canvasOnlyItem,
             Line(),
             Item("Fit Canvas", canvas.Fit, Key.D0, ctrl, viewOnly: true),
-            Item("Fit Active Artboard", canvas.Fit, enabled: () => session?.ActiveArtboard != null, viewOnly: true),
-            Item("Fit All Artboards", canvas.FitAllArtboards, enabled: () => session?.ActiveArtboard != null, viewOnly: true),
+            Item("Fit Active Artboard", canvas.Fit, enabled: () => session?.ActiveArtboard is { IsPasteboard: false }, viewOnly: true),
+            Item("Fit All Artboards", canvas.FitAllArtboards, enabled: () => session?.Artboards.Count > 0, viewOnly: true),
             Item("Actual Pixels", () => canvas.ZoomTo(1), Key.D1, ctrl, viewOnly: true),
             Item("Zoom In", canvas.ZoomIn, Key.OemPlus, ctrl, viewOnly: true),
             Item("Zoom Out", canvas.ZoomOut, Key.OemMinus, ctrl, viewOnly: true),
@@ -489,20 +492,25 @@ public sealed partial class MainWindow
         RefreshToolTips();
     }
 
+    private Shortcut? RailShortcut(Tool tool)
+    {
+        var id = tool switch
+        {
+            Tool.Move => "Move tool", Tool.Crop => "Crop tool", Tool.Brush => BrushKey,
+            Tool.Eraser => EraserKey, Tool.Eyedropper => "Eyedropper tool", Tool.Pen => "Pen tool",
+            Tool.Hand => "Hand tool", Tool.Zoom => "Zoom tool", _ => null
+        };
+        return toolKeys.FirstOrDefault(k => k.Id == id);
+    }
+
     private void RefreshToolTips()
     {
         foreach (var (tool, _, tip) in ToolList)
         {
             if (!toolButtons.TryGetValue(tool, out var button)) continue;
             if (button.HasGroup) { button.Refresh(); continue; }
-            var id = tool switch
-            {
-                Tool.Move => "Move tool", Tool.Crop => "Crop tool", Tool.Brush => BrushKey,
-                Tool.Eraser => EraserKey, Tool.Eyedropper => "Eyedropper tool", Tool.Pen => "Pen tool",
-                Tool.Hand => "Hand tool", Tool.Zoom => "Zoom tool", _ => null
-            };
             var caption = Locale.T(tip);
-            if (toolKeys.FirstOrDefault(k => k.Id == id) is { } shortcut)
+            if (RailShortcut(tool) is { } shortcut)
             {
                 var key = shortcut.Gesture == null ? "" : $" ({Shortcut.Label(shortcut.Gesture)})";
                 caption = caption.Replace($" ({Shortcut.Label(shortcut.Default)})", key, StringComparison.Ordinal);
@@ -1417,6 +1425,11 @@ public sealed partial class MainWindow
     internal async Task ExportImage(bool quickPng, Func<FilePickerSaveOptions, Task<string?>> choosePath)
     {
         if (session is not { } target || IsDragging) return;
+        if (target.ActiveArtboard?.IsPasteboard == true)
+        {
+            ShowProblem(Locale.T("Select an artboard to export."));
+            return;
+        }
         // A pending text or gradient edit can replace and dispose its last bitmap. In that
         // case keep the editor occupied during encoding, without committing the edit.
         bool background = quickPng && !target.IsInteracting;

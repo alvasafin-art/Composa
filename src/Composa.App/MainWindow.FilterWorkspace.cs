@@ -41,6 +41,12 @@ public sealed partial class MainWindow
             return result;
         }
         if (preview != null) picker.Changed += preview;
+        picker.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Enter || e.Source is not TextBox) return;
+            e.Handled = true;
+            canvas.Focus();
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         return await ShowPropertiesEditor(title, picker, keepLayerList: false, allowSubEditor: true) && session == target ? picker.Color : null;
     }
 

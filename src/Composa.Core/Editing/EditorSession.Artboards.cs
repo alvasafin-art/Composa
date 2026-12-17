@@ -47,7 +47,7 @@ public sealed partial class EditorSession
             inactiveRasters = null;
         }
         artboardContents.Remove(document);
-        if (artboardIndex != null && !artboardIndex.Matches(ActiveArtboard!)) ArtboardLayoutChanged();
+        if (artboardIndex != null && !ActiveArtboard!.IsPasteboard && !artboardIndex.Matches(ActiveArtboard)) ArtboardLayoutChanged();
     }
 
     // These commands need a fresh active canvas, even when the underlying artwork is already cached.
@@ -91,10 +91,10 @@ public sealed partial class EditorSession
 
     private (bool Includes, long Units) ProjectRasterUsage(SKBitmap? shared = null, string? replacingChannel = null)
     {
-        if (inactiveRasters == null && Artboards.Count > 1)
+        if (inactiveRasters == null && project?.Surfaces.Count > 1)
         {
             var others = new RasterInventory();
-            foreach (var board in Artboards)
+            foreach (var board in project.Surfaces)
                 if (board.Id != ActiveArtboard?.Id)
                     board.Contents.CollectBitmaps(others.Bitmaps, others.Sources, includeSelection: false);
             others.Measure();
@@ -116,7 +116,7 @@ public sealed partial class EditorSession
         }
 
         project = new Document(1, 1);
-        project.ArtboardItems.AddRange(state.Artboards);
+        project.ArtboardItems.AddRange(state.Surfaces);
         var index = project.ArtboardItems.FindIndex(item => item.Id == state.ActiveArtboardId);
         index = Math.Max(0, index);
         var selected = project.ArtboardItems[index];
@@ -125,17 +125,18 @@ public sealed partial class EditorSession
         return ActiveArtboard.Contents;
     }
 
-    public void ConvertToArtboards(string name)
+    public void ConvertToArtboards(string name, int x = 0, int y = 0)
     {
         if (project != null) return;
-        Apply("Convert to Artboard", () => StartArtboards(name));
+        ValidateArtboardBounds(SKRectI.Create(x, y, document.Width, document.Height), document.WorkingDepth);
+        Apply("Convert to Artboard", () => StartArtboards(name, x, y));
         NotifyArtboardChange(null);
         LayersChanged?.Invoke();
     }
 
-    private void StartArtboards(string name)
+    private void StartArtboards(string name, int x = 0, int y = 0)
     {
-        ActiveArtboard = new Artboard(Guid.NewGuid(), ValidateArtboardName(name), 0, 0, document);
+        ActiveArtboard = new Artboard(Guid.NewGuid(), ValidateArtboardName(name), x, y, document);
         project = new Document(1, 1);
         project.ArtboardItems.Add(ActiveArtboard);
     }
@@ -211,7 +212,7 @@ public sealed partial class EditorSession
 
     public void SetArtboard(string name, SKRectI bounds, SKColor? background = null)
     {
-        if (ActiveArtboard is not { } before) return;
+        if (ActiveArtboard is not { IsPasteboard: false } before) return;
         name = ValidateArtboardName(name);
         ValidateArtboardBounds(bounds, document.WorkingDepth);
         var backgroundChanged = before.Background != background;
@@ -297,7 +298,17 @@ public sealed partial class EditorSession
         var destinationContents = project.ArtboardItems[index].Contents;
         if (!destinationContents.Profile.Equals(document.Profile) || destinationContents.Depth != document.Depth || destinationContents.ColorMode != document.ColorMode)
             throw new InvalidOperationException("Set both artboards to the same color profile, mode and precision before moving layers.");
-        var next = project.ArtboardItems[index];
+        var frame = ObjectFrame(roots, false);
+        var center = !frame.IsEmpty && !destinationContents.Bounds.IntersectsWith(frame);
+        var dx = center ? (destinationContents.Width - frame.Width) / 2 - frame.Left : 0;
+        var dy = center ? (destinationContents.Height - frame.Height) / 2 - frame.Top : 0;
+        Apply("Move Layers to Artboard", () => TransferRoots(roots, index, dx, dy));
+        FinishArtboardChange(before);
+    }
+
+    private void TransferRoots(List<Layer> roots, int index, int dx, int dy)
+    {
+        var next = project!.ArtboardItems[index];
         var target = next.Contents.Clone();
         var styleIds = new Dictionary<Guid, Guid>();
         foreach (var layer in Document.Flatten(roots))
@@ -337,47 +348,49 @@ public sealed partial class EditorSession
             return siblings.Skip(siblings.IndexOf(layer) + 1).TakeWhile(child => child.Clipped);
         }).Where(layer => !roots.Contains(layer)).ToArray();
 
-        Apply("Move Layers to Artboard", () =>
+        foreach (var layer in Document.Flatten(roots))
+            foreach (var kind in Enum.GetValues<LayerStyleKind>())
+                if (layer.StyleBinding(kind) is { } binding && styleIds.TryGetValue(binding.Id, out var id))
+                    layer.SetStyleBinding(kind, binding with { Id = id });
+        foreach (var layer in released) layer.Clipped = false;
+        var parents = roots.Select(layer => document.ParentOf(layer.Id)).OfType<Layer>().Distinct().ToArray();
+        foreach (var layer in roots)
         {
-            foreach (var layer in Document.Flatten(roots))
-                foreach (var kind in Enum.GetValues<LayerStyleKind>())
-                    if (layer.StyleBinding(kind) is { } binding && styleIds.TryGetValue(binding.Id, out var id))
-                        layer.SetStyleBinding(kind, binding with { Id = id });
-            foreach (var layer in released) layer.Clipped = false;
-            var parents = roots.Select(layer => document.ParentOf(layer.Id)).OfType<Layer>().Distinct().ToArray();
-            foreach (var layer in roots)
-            {
-                layer.Clipped = clipping[layer];
-                if (document.ParentOf(layer.Id)?.AutoLayout != null) layer.AutoLayoutItem = null;
-                target.Layers.Add(layer);
-            }
-            foreach (var layer in roots)
-            {
-                var siblings = document.SiblingsOf(layer.Id)!;
-                siblings.Remove(layer);
-                if (siblings.Count > 0 && siblings[0].Clipped) siblings[0].Clipped = false;
-            }
-            foreach (var parent in parents) ReflowLayoutParents(parent);
-            document.SetActive(null);
-            ArtboardPixelsChanged();
-            target.SetActive(roots[^1].Id);
-            ActiveArtboard = next with { Contents = target };
-            project.ArtboardItems[index] = ActiveArtboard;
-            document = target;
-            ResetArtboardTargets();
-        });
-        FinishArtboardChange(before);
+            layer.Clipped = clipping[layer];
+            if (document.ParentOf(layer.Id)?.AutoLayout != null) layer.AutoLayoutItem = null;
+            target.Layers.Add(layer);
+        }
+        foreach (var layer in roots)
+        {
+            var siblings = document.SiblingsOf(layer.Id)!;
+            siblings.Remove(layer);
+            if (siblings.Count > 0 && siblings[0].Clipped) siblings[0].Clipped = false;
+        }
+        foreach (var parent in parents) ReflowLayoutParents(parent);
+        document.SetActive(null);
+        ArtboardPixelsChanged();
+        if (dx != 0 || dy != 0) TranslateRoots(roots, dx, dy, target);
+        target.SetActive(roots[^1].Id);
+        foreach (var root in roots)
+            if (target.SelectedLayerIds.Add(root.Id)) target.SelectionOrder.Add(root.Id);
+        var emptySource = EmptyWorkspace ? ActiveArtboard : null;
+        ActiveArtboard = next with { Contents = target };
+        project.ArtboardItems[index] = ActiveArtboard;
+        document = target;
+        if (emptySource != null) project.ArtboardItems.Remove(emptySource);
+        ResetArtboardTargets();
     }
 
     public void DeleteArtboard()
     {
-        if (ActiveArtboard is not { } before || Artboards.Count <= 1) return;
+        if (ActiveArtboard is not { IsPasteboard: false } before || Artboards.Count <= 1) return;
         Apply("Delete Artboard", () =>
         {
             var items = project!.ArtboardItems;
             var index = items.FindIndex(item => item.Id == before.Id);
             items.RemoveAt(index);
             index = Math.Min(index, items.Count - 1);
+            if (items[index].IsPasteboard) index = items.FindLastIndex(b => !b.IsPasteboard);
             var next = items[index];
             ActiveArtboard = CloneArtboardContents(next);
             items[index] = ActiveArtboard;

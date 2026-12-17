@@ -101,6 +101,7 @@ public sealed class ColorAdjustmentUiTests
             panel = PropertiesTest.Color(window);
             var picker = Assert.Single(panel.GetVisualDescendants().OfType<WorkingColorPicker>());
             Assert.Equal(session.Foreground, picker.Color);
+            Click(Find<Button>(panel, "LocalColorEyedropper"));
             Sample(new SKPoint(410, 336));
             Assert.NotEqual(session.Foreground, picker.Color);
             Assert.Equal(new[] { "ColorR", "ColorG", "ColorB", "ColorHex" },

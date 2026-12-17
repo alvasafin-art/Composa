@@ -56,7 +56,13 @@ public sealed class SharedStylesUiTests
             Find<TextBox>(panel, "SharedStyleName").Text = "Gradient";
             panel.GetVisualDescendants().OfType<ComboBox>().Single(c => c.ItemCount == 4).SelectedIndex = 1;
             Pump();
-            Click(Find<Button>(panel, "SaveStyleChanges"));
+            var field = panel.GetVisualDescendants().OfType<PaintValueField>().First(c => c.IsEffectivelyVisible);
+            Assert.True(field.Focus());
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Pump();
+            Assert.True(panel.IsEffectivelyVisible);
+            Assert.Equal("Ocean", s.Document.Styles[style.Id].Name);
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Pump();
             Assert.Equal("Gradient", s.Document.Styles[style.Id].Name);
             Assert.NotNull(stroke ? shape.Shape!.StrokeGradient : shape.Shape!.FillGradient);

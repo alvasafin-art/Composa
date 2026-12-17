@@ -344,7 +344,7 @@ public sealed partial class CanvasView
         if (session.Tool == Tool.Artboard && !artboardDrawing &&
             PickArtboard(point.Position, true, out _, includeActive: true) is { } picked)
         {
-            if (alt) BeginArtboardCopy(picked, e.Pointer);
+            if (alt && session.ActiveArtboard != null) BeginArtboardCopy(picked, e.Pointer);
             else BeginArtboardMove(picked, e.Pointer);
             e.Handled = true;
             return;
@@ -364,11 +364,13 @@ public sealed partial class CanvasView
             InvalidateCanvas();
             return;
         }
+        var placesObject = session.Tool is Tool.Shape or Tool.Text or Tool.VerticalText or Tool.Pen;
         if (session.ActiveArtboard is { } activeBoard &&
-            PickArtboard(point.Position, session.Tool == Tool.Move, out var title, includeActive: EmptyArtboard(activeBoard)) is { } board)
+            PickArtboard(point.Position, session.Tool == Tool.Move || placesObject, out var title,
+                includeActive: !activeBoard.IsPasteboard && EmptyArtboard(activeBoard)) is { } board)
         {
             // An empty board has no layers to pick with Move. Let its surface act like the title.
-            var movePage = title || EmptyArtboard(board);
+            var movePage = title || !placesObject && EmptyArtboard(board);
             if (movePage && alt)
             {
                 BeginArtboardCopy(board, e.Pointer);
@@ -384,6 +386,24 @@ public sealed partial class CanvasView
             session.SelectArtboard(board.Id);
             pressDocument = currentDocument = ToDocument(point.Position);
             snapFrom = snapTo = pressDocument;
+        }
+
+        else if (session.ActiveArtboard is { } surface && session.Tool is Tool.Move or Tool.Text or Tool.VerticalText &&
+            (surface.IsPasteboard || !session.Document.Bounds.Contains((int)Math.Floor(pressDocument.X), (int)Math.Floor(pressDocument.Y))))
+        {
+            foreach (var outside in session.Pasteboards.Reverse())
+            {
+                var local = new SKPoint(pressDocument.X + surface.X - outside.X, pressDocument.Y + surface.Y - outside.Y);
+                var hit = PickLayer(outside.Contents.Layers, local, (float)zoom, control, [], null, 0);
+                if (hit == null) continue;
+                if (surface.Id != outside.Id && session.SelectArtboard(outside.Id))
+                {
+                    session.SelectLayer(hit.Id);
+                    pressDocument = currentDocument = ToDocument(point.Position);
+                    snapFrom = snapTo = pressDocument;
+                }
+                break;
+            }
         }
 
         // Ctrl-drag moves the current layers whatever tool is chosen, as Photoshop's temporary Move tool does. Two

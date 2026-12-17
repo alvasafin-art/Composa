@@ -598,22 +598,7 @@ public sealed partial class MainWindow
                 break;
             case Tool.Artboard:
                 Add(Title("Artboard"));
-                var convertBoard = Flat("Convert to Artboard", () =>
-                {
-                    s.ConvertToArtboards(s.Title[..Math.Min(s.Title.Length, Artboard.MaxNameLength)]);
-                    if (s.ActiveArtboard is { } active) s.FocusArtboard(active.Id);
-                });
-                var drawBoard = Flat("Draw Artboard", canvas.ArmArtboardDrawing);
-                var fitBoards = Flat("Fit All Artboards", canvas.FitAllArtboards);
-                void UpdateBoardActions()
-                {
-                    convertBoard.IsVisible = s.ActiveArtboard == null;
-                    drawBoard.IsVisible = fitBoards.IsVisible = !convertBoard.IsVisible;
-                    convertBoard.IsEnabled = drawBoard.IsEnabled = canvas.CanCreateArtboard?.Invoke() != false;
-                }
-                UpdateBoardActions();
-                refreshOptions += UpdateBoardActions;
-                Add(convertBoard, drawBoard, fitBoards);
+                AddArtboardOptions(row, s);
                 break;
             case Tool.Crop:
                 Add(Title("Crop"));
