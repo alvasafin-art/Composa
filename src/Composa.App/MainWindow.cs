@@ -22,7 +22,7 @@ using SkiaSharp;
 
 namespace Composa.App;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : StudioWindow
 {
     private readonly List<EditorSession> sessions = [];
     private EditorSession? session;
@@ -760,7 +760,7 @@ public sealed partial class MainWindow : Window
         if (tabTitles.TryGetValue(item, out var controls))
         {
             var (title, mode, folder) = controls;
-            title.Text = (item.FilePath == null && item.SuggestedName == null ? Locale.T("Untitled") : item.Title) + (item.IsModified ? " •" : "");
+            title.Text = DocumentCaption(item);
             mode.Text = $"(RGB/{(int)item.Document.WorkingDepth})";
             var profile = item.Document.Profile.Name;
             if (!Equals(ToolTip.GetTip(mode), profile)) ToolTip.SetTip(mode, profile);
@@ -779,8 +779,11 @@ public sealed partial class MainWindow : Window
     {
         UpdateDocumentInfo();
         var appTitle = "Composa";
-        Title = session == null ? appTitle : $"{session.Title}{(session.IsModified ? " •" : "")} - {appTitle}";
+        Title = session == null ? appTitle : $"{DocumentCaption(session)} - {appTitle}";
     }
+
+    private static string DocumentCaption(EditorSession item) =>
+        (item.FilePath == null && item.SuggestedName == null ? Locale.T("Untitled") : item.Title) + (item.IsModified ? " •" : "");
 
     private void RebuildTabs()
     {

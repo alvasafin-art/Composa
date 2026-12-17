@@ -296,6 +296,7 @@ public sealed partial class MainWindow
         var s = session;
         StackPanel? inspector = null;
         var disabledFields = new HashSet<Control>();
+        var wrap = new Controls.ToolOptionsPanel(ToggleOptions) { Classes = { "options" } };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
         if (VisibleSceneModel is { } model)
@@ -609,7 +610,17 @@ public sealed partial class MainWindow
                 AddArtboardOptions(row, s);
                 break;
             case Tool.Crop:
-                Add(Title("Crop"));
+                var cropTitle = Title("Crop");
+                var cropIcon = Icons.Create(Icons.Crop, 18);
+                cropIcon.IsVisible = false;
+                Locale.Tip(cropIcon, Locale.T("Crop"));
+                // Keep the ratio in the row when the title and confirmation actions compete for space.
+                wrap.SizeChanged += (_, e) =>
+                {
+                    cropIcon.IsVisible = e.NewSize.Width < 310;
+                    cropTitle.IsVisible = !cropIcon.IsVisible;
+                };
+                Add(new Grid { Classes = { "tool-title" }, Children = { cropTitle, cropIcon } });
                 var ratio = Ui.Combo(EditorSession.CropRatios, s.CropRatio, r => r, r => { s.CropRatio = r; canvas.ChangeCropRatio(); }, 100);
                 Locale.Tip(ratio, "The shape the crop box keeps while you drag it");
                 ratio.Name = "CropRatio";
@@ -651,7 +662,6 @@ public sealed partial class MainWindow
         showProperties.Name = "ShowObjectProperties";
         toolActions.Children.Add(showProperties);
         RefreshPropertiesAccess();
-        var wrap = new Controls.ToolOptionsPanel(ToggleOptions) { Classes = { "options" } };
         foreach (var group in new[] { row, inspector })
         {
             if (group == null) continue;

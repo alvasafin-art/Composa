@@ -941,9 +941,13 @@ public sealed partial class MainWindow
         var close = Ui.IconButton(Icons.Close, "Close preview", dialog.Close, 16);
         close.Width = close.Height = 26; close.MinWidth = close.MinHeight = 0; close.Padding = new Thickness(4);
         close.HorizontalAlignment = HorizontalAlignment.Right; close.VerticalAlignment = VerticalAlignment.Top;
-        close.Margin = new Thickness(4); close.CornerRadius = new CornerRadius(5);
+        close.Margin = new Thickness(6); close.CornerRadius = Palette.FieldRadius;
         close.Background = Palette.Panel; close.Foreground = Palette.Foreground;
-        dialog.Content = new Grid { Children = { new Image { Source = preview, Stretch = Stretch.Uniform }, close } };
+        dialog.Content = new Border
+        {
+            CornerRadius = StudioWindow.FrameRadius, ClipToBounds = true,
+            Child = new Grid { Children = { new Image { Source = preview, Stretch = Stretch.Uniform }, close } }
+        };
         dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; dialog.Close(); } };
         await dialog.ShowDialog(target);
     }

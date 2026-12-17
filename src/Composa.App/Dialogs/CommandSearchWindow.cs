@@ -13,7 +13,7 @@ namespace Composa.App.Dialogs;
 
 /// <summary>Searches the actual command registry, including scripts and rebound shortcuts. Commands are
 /// returned to the window for its normal guard/execute path; looking for one is never an edit.</summary>
-public sealed class CommandSearchWindow : Window
+public sealed class CommandSearchWindow : StudioWindow
 {
     private readonly TextBox query = new() { Name = "CommandQuery", PlaceholderText = Locale.T("Type a command, tool or menu name…"), MaxLength = 256 };
     private readonly ListBox results = new() { Name = "CommandResults", Height = 350, Background = Brushes.Transparent };

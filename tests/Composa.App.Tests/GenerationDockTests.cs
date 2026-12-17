@@ -1339,7 +1339,23 @@ public class GenerationDockTests
             void Click(string name) { Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
             window.Canvas.Fit();
             var origin = window.Canvas.ToScreen(default);
+            var bridge = window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "ToolGroupBridge");
+            var surface = bridge.FindAncestorOfType<ScrollViewer>()!.FindAncestorOfType<Border>()!;
+            void CheckBridge()
+            {
+                var clip = Assert.IsType<Avalonia.Media.StreamGeometry>(surface.Clip);
+                var center = bridge.TranslatePoint(new Point(bridge.Bounds.Width / 2, bridge.Bounds.Height / 2), surface)!.Value;
+                Assert.True(clip.FillContains(center));
+                Assert.False(clip.FillContains(new Point(center.X, 3)));
+                Assert.True(clip.FillContains(new Point(center.X, 6)));
+                Assert.True(clip.FillContains(new Point(center.X, surface.Bounds.Height - 6)));
+                Assert.True(clip.FillContains(new Point(center.X - 20, 3)));
+                Assert.True(clip.FillContains(new Point(center.X + 20, 3)));
+            }
+            CheckBridge();
+            if (width == 1280) Assert.True(Screenshots.Save(window, "studio-tools-collapsed"));
             Click("AiToolsToggle");
+            CheckBridge();
             Assert.True(Find("AiPrimary").TranslatePoint(default, window)!.Value.X < Find("AiRegions").TranslatePoint(default, window)!.Value.X);
             Assert.False(window.RailButton(Tool.PromptRegion).IsEffectivelyVisible);
             Assert.False(window.RailButton(Tool.RemoveObject).IsEffectivelyVisible);

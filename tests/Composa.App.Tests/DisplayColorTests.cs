@@ -28,13 +28,13 @@ public class DisplayColorTests
         {
             var session = EditorSession.NewCanvas(320, 200);
             window.AddSession(session);
-            // Show the floating editor so its scroll viewer presents the reference tiles.
             session.SelectRect(new SKRect(40, 30, 140, 100));
+            var prompt = GenerationDockTests.OpenEditPrompt(window);
             window.Settings.DisplayColorMode = DisplayColorMode.Custom; window.Settings.DisplayProfilePath = path; await window.RefreshDisplayColor();
             var color = new SKColor(100, 150, 200); var reference = new SKBitmap(32, 32); reference.Erase(color); window.AddAiReferenceForTests(reference);
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
-            var button = window.GetVisualDescendants().OfType<Button>().Single(b => ToolTip.GetTip(b)?.ToString()?.EndsWith(" · Test reference", StringComparison.Ordinal) == true);
+            var button = prompt.GetVisualDescendants().OfType<Button>().Single(b => ToolTip.GetTip(b)?.ToString()?.EndsWith(" · Test reference", StringComparison.Ordinal) == true);
             Assert.True(button.IsEffectivelyVisible);
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
             var dialog = window.OwnedWindows.Single(); Assert.True(Screenshots.Save(dialog, "display-untagged-reference"));

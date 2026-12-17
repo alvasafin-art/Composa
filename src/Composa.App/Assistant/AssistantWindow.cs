@@ -14,7 +14,7 @@ using Composa.IO;
 
 namespace Composa.App.Assistant;
 
-public sealed class AssistantWindow : Window
+public sealed class AssistantWindow : StudioWindow
 {
     private readonly MainWindow owner;
     private readonly Func<EditorSession?> session;

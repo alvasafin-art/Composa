@@ -6,7 +6,7 @@ using Avalonia.Layout;
 namespace Composa.App.Dialogs;
 
 /// <summary>Named, explicitly saved panel layouts; applying one never changes document or tool state.</summary>
-public sealed class WorkspacesWindow : Window
+public sealed class WorkspacesWindow : StudioWindow
 {
     private readonly ListBox layouts = new() { Name = "WorkspaceList", Height = 190 };
     private readonly TextBox name = new() { Name = "WorkspaceName", PlaceholderText = Locale.T("Workspace name"), MaxLength = 64 };

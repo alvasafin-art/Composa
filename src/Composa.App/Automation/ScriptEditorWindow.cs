@@ -6,7 +6,7 @@ using Avalonia.Platform.Storage;
 
 namespace Composa.App.Automation;
 
-public sealed class ScriptEditorWindow : Window
+public sealed class ScriptEditorWindow : StudioWindow
 {
     private readonly TextBox code;
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };

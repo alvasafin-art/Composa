@@ -10,7 +10,7 @@ namespace Composa.App.Dialogs;
 /// moving bar and Cancel. It opens only when the work is still running after a short while, so a quick result never
 /// flashes a window, and it closes itself when the work ends. The subject models and, later, the upscaler use it.
 /// </summary>
-public sealed class ProgressWindow : Window
+public sealed class ProgressWindow : StudioWindow
 {
     /// <summary>How long the work may take before the window shows.</summary>
     public static TimeSpan Delay { get; set; } = TimeSpan.FromMilliseconds(300);

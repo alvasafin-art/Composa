@@ -45,7 +45,9 @@ public sealed partial class MainWindow
     private readonly Dictionary<Control, Border> toolbarSlots = [];
     private readonly StackPanel aiTools = Ui.Row(0);
     private readonly StackPanel aiQuick = Ui.Row(2);
-    private readonly Border aiDivider = new() { Background = Palette.Edge, CornerRadius = new(1) };
+    private const double BridgeSpan = 18;
+    private readonly Control toolBridge = new() { Name = "ToolGroupBridge", IsHitTestVisible = false };
+    private (Size Size, double Center, bool Horizontal)? bridgeLayout;
     private readonly StackPanel aiWideActions = Ui.Row(2);
     private readonly StackPanel aiToolbarOverlay = new()
     {
@@ -103,7 +105,8 @@ public sealed partial class MainWindow
                 RefreshAiUi();
             }
         });
-        aiTools.Children.AddRange([aiDivider, aiQuick, aiToggle]);
+        aiTools.Children.AddRange([toolBridge, aiQuick, aiToggle]);
+        toolSurface.LayoutUpdated += (_, _) => UpdateToolBridge();
         aiTools.IsVisible = false;
         return aiTools;
     }
@@ -409,7 +412,7 @@ public sealed partial class MainWindow
             bool open = editorInToolbar && session != null && ToolbarState.Open && !settings.CanvasOnly && previewContext == null;
             bool compact = bottom && !settings.AiToolbarLabels && canvas.Bounds.Width >= 380;
             aiQuick.IsVisible = open && compact;
-            aiDivider.IsVisible = !bottom || canvas.Bounds.Width >= 180;
+            toolBridge.IsVisible = !bottom || canvas.Bounds.Width >= 180;
             aiActionBar.IsVisible = open && !compact && !aiComposer.IsVisible && !aiResultBar.IsVisible;
             aiToolbarOverlay.IsVisible = open && (aiActionBar.IsVisible || aiComposer.IsVisible || aiResultBar.IsVisible);
             aiToolbarOverlay.Margin = new Thickness(6, 6, 6, ToolInset + 8);
@@ -462,11 +465,8 @@ public sealed partial class MainWindow
             {
                 toolbarToggleLayout = (open, showText, bottom);
                 aiTools.Orientation = bottom ? Orientation.Horizontal : Orientation.Vertical;
-                aiDivider.Width = bottom ? 1 : 19;
-                aiDivider.Height = bottom ? 18 : 1;
-                aiDivider.Margin = bottom ? new Thickness(4, 0, 7, 0) : new Thickness(0, 5, 0, 5);
-                aiDivider.HorizontalAlignment = HorizontalAlignment.Center;
-                aiDivider.VerticalAlignment = VerticalAlignment.Center;
+                toolBridge.Width = bottom ? BridgeSpan : 32;
+                toolBridge.Height = bottom ? 32 : BridgeSpan;
                 aiToggle.Width = showText ? 54 : 32;
                 aiToggle.Height = 32;
                 aiToggle.Padding = new Thickness(4, 0);
@@ -477,7 +477,7 @@ public sealed partial class MainWindow
                     : showText ? Ui.Row(5, Icons.Create(Icons.AiMark, 19), Ui.Label(Locale.T("AI"), weight: FontWeight.SemiBold))
                     : Icons.Create(Icons.AiMark, 19);
             }
-            aiTools.Width = aiToggle.Width + (bottom && aiDivider.IsVisible ? 12 : 0) + (aiQuick.IsVisible ? 34 * aiQuick.Children.Count : 0);
+            aiTools.Width = aiToggle.Width + (bottom && toolBridge.IsVisible ? BridgeSpan : 0) + (aiQuick.IsVisible ? 34 * aiQuick.Children.Count : 0);
             if (aiActionBar.IsVisible && small)
             {
                 var available = canvas.Bounds.Width - aiActionBar.Padding.Left - aiActionBar.Padding.Right - 12;
@@ -492,6 +492,43 @@ public sealed partial class MainWindow
             UpdateFitInset();
         }
         finally { arrangingAi = false; }
+    }
+
+    // Clip the rail as one continuous surface so the joint stays transparent over any canvas.
+    private void UpdateToolBridge()
+    {
+        var size = toolSurface.Bounds.Size;
+        bool horizontal = settings.ToolsPosition == "Bottom";
+        if (!toolBridge.IsEffectivelyVisible || toolBridge.TranslatePoint(new Point(toolBridge.Bounds.Width / 2, toolBridge.Bounds.Height / 2), toolSurface) is not { } point)
+        {
+            if (bridgeLayout != null) toolSurface.Clip = null;
+            bridgeLayout = null;
+            return;
+        }
+        var center = horizontal ? point.X : point.Y;
+        if (bridgeLayout == (size, center, horizontal)) return;
+        bridgeLayout = (size, center, horizontal);
+        double length = horizontal ? size.Width : size.Height, breadth = horizontal ? size.Height : size.Width;
+        Point P(double x, double y) => horizontal ? new(x, y) : new(y, x);
+        var geometry = new StreamGeometry();
+        using (var path = geometry.Open())
+        {
+            void Edge(double end, double y, double direction)
+            {
+                var inset = y + 5 * direction;
+                path.LineTo(P(center - 11 * direction, y));
+                path.CubicBezierTo(P(center - 5 * direction, y), P(center - 6 * direction, inset), P(center - 3 * direction, inset));
+                path.LineTo(P(center + 3 * direction, inset));
+                path.CubicBezierTo(P(center + 6 * direction, inset), P(center + 5 * direction, y), P(center + 11 * direction, y));
+                path.LineTo(P(end, y));
+            }
+            path.BeginFigure(P(0, 0), true);
+            Edge(length, 0, 1);
+            path.LineTo(P(length, breadth));
+            Edge(0, breadth, -1);
+            path.EndFigure(true);
+        }
+        toolSurface.Clip = geometry;
     }
 
     private void RefreshToolbarResults(bool inspector)

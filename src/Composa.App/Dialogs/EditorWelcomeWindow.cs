@@ -7,7 +7,7 @@ using static Composa.App.Dialogs.StudioSettingsLayout;
 
 namespace Composa.App.Dialogs;
 
-internal sealed class EditorWelcomeWindow : Window
+internal sealed class EditorWelcomeWindow : StudioWindow
 {
     internal enum ToolPlacement { Bottom, Side }
     internal sealed record Choice(EditorTheme Theme, string Language, ToolPlacement Tools);
@@ -21,7 +21,7 @@ internal sealed class EditorWelcomeWindow : Window
         selection = initial;
         Title = Locale.T("Initial setup");
         Icon = owner.Icon;
-        Background = Palette.Window;
+        FrameBackground = Palette.Window;
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
