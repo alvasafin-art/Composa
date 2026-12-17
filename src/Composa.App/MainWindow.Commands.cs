@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     /// <summary>Keys that pick tools or act on the canvas without a menu entry; letters also work with Shift held.</summary>
     private readonly List<Shortcut> toolKeys = [];
     private readonly List<(MenuItem Item, Shortcut Command)> menuItems = [];
+    private MenuItem? aiObjectSelectionEntry, aiRelightEntry;
     private MenuItem? undoItem, redoItem, mergeItem, clipItem, clearItem;
     private readonly List<(MenuItem Item, Func<ViewOptions, bool> Checked)> viewToggles = [];
     /// <summary>The Window menu's checkboxes, by the title of the dock section each shows or hides.</summary>
@@ -232,6 +233,8 @@ public sealed partial class MainWindow
 
         var assistantItem = Item("Assistant…", ShowAssistant, enabled: () => false, needsDocument: false);
         assistantItem.IsEnabled = false;
+        aiObjectSelectionEntry = Item("Object Selection", () => ChooseAiOperation(AiTaskKind.ObjectSelection), enabled: () => CanRunAi(AiTaskKind.ObjectSelection));
+        aiRelightEntry = Item("Relight…", () => ChooseAiOperation(AiTaskKind.Relight), enabled: () => CanRunAi(AiTaskKind.Relight));
         Top("_AI",
             Item("Generate Image…", () => ChooseAiOperation(AiTaskKind.GenerateImage), enabled: () => CanRunAi(AiTaskKind.GenerateImage), needsDocument: false),
             Item("Generative Fill…", () => ChooseAiOperation(AiTaskKind.GenerativeFill), enabled: () => CanRunAi(AiTaskKind.GenerativeFill)),
@@ -240,9 +243,9 @@ public sealed partial class MainWindow
             Item("Generative Expand", () => ChooseAiOperation(AiTaskKind.GenerativeExpand), enabled: () => CanRunAi(AiTaskKind.GenerativeExpand)),
             Item("Change Background…", () => ChooseAiOperation(AiTaskKind.ChangeBackground), enabled: () => CanRunAi(AiTaskKind.ChangeBackground), viewOnly: true),
             Item("Harmonize…", () => ChooseAiOperation(AiTaskKind.Harmonize), enabled: () => CanRunAi(AiTaskKind.Harmonize), viewOnly: true),
-            Item("Relight…", () => ChooseAiOperation(AiTaskKind.Relight), enabled: () => CanRunAi(AiTaskKind.Relight)),
+            aiRelightEntry,
             Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => CanRunAi(AiTaskKind.Upscale)),
-            Item("Object Selection", () => ChooseAiOperation(AiTaskKind.ObjectSelection), enabled: () => CanRunAi(AiTaskKind.ObjectSelection)),
+            aiObjectSelectionEntry,
             Line(),
             new MenuItem { Header = Locale.T("Presets"), IsEnabled = false },
             Item("ComfyUI Settings…", () => _ = ShowAiSettings(), needsDocument: false),
@@ -400,7 +403,7 @@ public sealed partial class MainWindow
         tabbedPanelItem.ToggleType = MenuItemToggleType.CheckBox;
         Top("_Window", PanelToggle("Layers"), PanelToggle("Document Info"), PanelToggle("Resources"), PanelToggle("Properties"), PanelToggle("Navigator"), PanelToggle("Channels"), PanelToggle("AI Generation"), PanelToggle("History"), Line(), tabbedPanelItem,
             Sub("Workspace layout", Enum.GetValues<EditorLayoutPreset>().Select(layout =>
-                (object)Item(EditorSetup.LayoutLabel(layout), () => ApplyEditorArrangement(layout, AiPanelPlacement.Sidebar, firstArrangement: true),
+                (object)Item(EditorSetup.LayoutLabel(layout), () => ApplyEditorArrangement(layout, ReadEditorSetup().AiPanel, firstArrangement: true),
                     needsDocument: false, enabled: () => !editingFilterProperties, viewOnly: true)).ToArray()),
             Item("Workspaces…", () => _ = new WorkspacesWindow(settings, CaptureWorkspace, ApplyWorkspace).ShowDialog(this), needsDocument: false, viewOnly: true));
 
@@ -580,6 +583,8 @@ public sealed partial class MainWindow
     private void RefreshMenuState(MenuItem? opened = null)
     {
         bool Includes(MenuItem? item) => item != null && (opened == null || opened.Items.Contains(item));
+        if (aiObjectSelectionEntry != null) aiObjectSelectionEntry.IsVisible = !ToolbarAiMode;
+        if (aiRelightEntry != null) aiRelightEntry.IsVisible = !ToolbarAiMode;
         foreach (var (item, command) in menuItems)
             if (Includes(item)) item.IsEnabled = command.Enabled?.Invoke() ?? true;
         foreach (var (item, isChecked) in viewToggles)
@@ -688,7 +693,7 @@ public sealed partial class MainWindow
         Stage("library and layout");
 #endif
         if (!contentOnly || change == LayerChangeKind.Stroke &&
-            (DockEditorVisible || ShowSelectionPanel || session?.AiVariantGroup != null)) RefreshAiUi();
+            (editorInToolbar || DockEditorVisible || ShowSelectionPanel || session?.AiVariantGroup != null)) RefreshAiUi();
 #if CANVAS_PERFORMANCE
         Stage("AI state");
 #endif

@@ -154,7 +154,8 @@ public class WorkspaceRailTests
             Assert.True(window.Settings.Dock["Layers"].Left);
             Assert.False(window.Settings.Dock["Properties"].Left);
             Assert.False(window.Settings.Dock["History"].Visible);
-            Assert.True(window.Settings.Dock["AI Generation"].IconOnly);
+            Assert.False(window.Settings.Dock["AI Generation"].Visible);
+            Assert.Equal(AiPanelPlacement.Toolbar, window.ReadEditorSetup().AiPanel);
             var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
             dock.SetVisible(dock.Section("History"), true);
             dock.Move("History", true, null);

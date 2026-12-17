@@ -595,6 +595,14 @@ public sealed partial class MainWindow
                 break;
             case Tool.PromptRegion:
                 Add(Title("AI region"), Flat(canvas.ShowPromptRegions ? "Hide regions" : "Show regions", TogglePromptRegions));
+                if (ToolbarAiMode)
+                {
+                    var done = Ui.TextButton("Done", FinishAiRegions, accent: true);
+                    done.Name = "AiRegionsDone";
+                    done.Height = Controls.SliderField.DefaultHeight;
+                    done.Padding = Palette.CompactCapsulePadding;
+                    toolActions.Children.Add(done);
+                }
                 break;
             case Tool.Artboard:
                 Add(Title("Artboard"));
@@ -606,10 +614,12 @@ public sealed partial class MainWindow
                 Locale.Tip(ratio, "The shape the crop box keeps while you drag it");
                 ratio.Name = "CropRatio";
                 Avalonia.Automation.AutomationProperties.SetName(ratio, Locale.T("Ratio"));
-                var expand = Ui.TextButton("Generative expand", () => _ = RunAi(AiTaskKind.GenerativeExpand));
+                var expand = Ui.TextButton(ToolbarAiMode ? "AI expand" : "Generative expand", () => _ = RunAi(AiTaskKind.GenerativeExpand));
+                expand.Name = "AiExpandConfirm";
                 generativeExpandButton = expand;
                 Locale.Tip(expand, "Generate image content inside the extended crop frame");
-                Add(ratio, expand);
+                Add(ratio);
+                if (!ToolbarAiMode) Add(expand);
                 var readout = Ui.Label(Locale.T("Drag on the canvas to choose the area to keep"), Palette.Secondary);
                 var apply = Ui.TextButton("Apply", canvas.ApplyCrop, accent: true);
                 var cancel = Ui.TextButton("Cancel", canvas.CancelCrop);
@@ -619,6 +629,7 @@ public sealed partial class MainWindow
                     action.MinWidth = 0;
                     action.Padding = Palette.CompactCapsulePadding;
                 }
+                if (ToolbarAiMode) toolActions.Children.Add(expand);
                 toolActions.Children.AddRange([cancel, apply]);
                 Add(readout, Ui.Separator(), Flat("Trim transparent edges", () => { if (!s.Trim()) ShowProblem("Nothing to trim: no edge is transparent."); else canvas.Fit(); }));
                 refreshOptions = () =>

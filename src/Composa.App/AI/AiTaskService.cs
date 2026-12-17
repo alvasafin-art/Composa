@@ -512,7 +512,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var hasExpansionFrame = request.Task == AiTaskKind.GenerativeExpand && inputs.ExpansionBounds != null;
                 layerOnly |= hasExpansionFrame && expansionFrameUnchanged?.Invoke() == false;
                 Insert(editor, request.Task, binding.OutputMode, images, inputs.TargetBounds, inputs, binding.OutputIsComposited,
-                    variants: variants > 1, localOutputMask: localOutputMask, preserveBiRefNetMatte: preserveBiRefNetMatte,
+                    variants: variants > 1 || request.CollectVariants, appendTo: request.AppendToVariants,
+                    localOutputMask: localOutputMask, preserveBiRefNetMatte: preserveBiRefNetMatte,
                     layerOnly: layerOnly);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI apply document", applyStart);
@@ -582,6 +583,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
         // Document.Clone shares immutable committed pixels. Hold independent Skia handles to UI
         // references so removing a thumbnail during preparation cannot dispose a worker's source.
         var snapshot = new EditorSession(session.Document.Clone());
+        if (request.AppendToVariants is { } id && snapshot.Document.Find(id) is { } group && group.Tags.Contains("ai-variants"))
+        {
+            group.Visible = false;
+            snapshot.Document.SetActive(request.VariantSourceLayer);
+        }
         var handles = new List<SKBitmap>();
         SKBitmap Retain(SKBitmap source)
         {
@@ -840,7 +846,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { listening = false; }
     }
 
-    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false, bool preserveUpscalePixels = false)
+    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false, bool preserveUpscalePixels = false, Guid? appendTo = null)
     {
         var session = editor.Session;
         if (task == AiTaskKind.GenerativeExpand && inputs?.PreprocessedImage is { } expanded)
@@ -986,7 +992,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             SKRect? placement = documentSized ? null : new SKRect(targetBounds.Left, targetBounds.Top, targetBounds.Right, targetBounds.Bottom);
             return new AiOutput(images.Count == 1 ? "AI " + task.DisplayName() : $"AI {task.DisplayName()} {index + 1}", image, mask, Bounds: placement);
         }).ToList();
-        session.InsertAiOutput(task, outputs, group: mode == AiOutputMode.LayerGroup, variants: variants, atTop: layerOnly);
+        session.InsertAiOutput(task, outputs, group: mode == AiOutputMode.LayerGroup, variants: variants, atTop: layerOnly, appendTo: layerOnly ? null : appendTo);
     }
 
     private static SKBitmap MaskForBounds(SKBitmap documentMask, SKRectI bounds, int width, int height)

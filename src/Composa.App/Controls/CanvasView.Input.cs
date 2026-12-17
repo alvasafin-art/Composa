@@ -117,6 +117,15 @@ public sealed partial class CanvasView
     public bool HasCrop => cropRect != null;
     public SKRect? CropRect => cropRect;
 
+    internal void PreviewExpansion(SKRectI frame)
+    {
+        if (session?.Tool != Tool.Crop || frame.IsEmpty) return;
+        cropRect = new SKRect(frame.Left, frame.Top, frame.Right, frame.Bottom);
+        cropFramePristine = false;
+        InvalidateCanvas();
+        ToolStateChanged?.Invoke();
+    }
+
     public void ResetCropToCanvas()
     {
         if (session?.Tool != Tool.Crop) return;

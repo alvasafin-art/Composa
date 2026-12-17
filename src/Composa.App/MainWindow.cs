@@ -126,7 +126,7 @@ public sealed partial class MainWindow : Window
 
         welcome = BuildWelcome();
         aiFloatingHost.Child = BuildAiFloatingMenu();
-        layers.CanDragReference = layer => !settings.CanvasOnly && (DockEditorVisible || aiFloatingHost.IsVisible)
+        layers.CanDragReference = layer => !settings.CanvasOnly && (DockEditorVisible || aiFloatingHost.IsVisible || aiComposer.IsVisible)
             && aiReferences.Count < AiReferenceEditor.Capacity && Document.Flatten([layer]).Any(item => item.Pixels != null);
         EnableAiReferenceDrop(aiFloatingHost);
         aiFloatingHost.SizeChanged += (_, _) => RefreshAiFloatingPosition();
@@ -140,7 +140,7 @@ public sealed partial class MainWindow : Window
         canvasWarning.MaxWidth = 560;
         canvasWarning.IsHitTestVisible = false;
         canvasWarning.IsVisible = false;
-        var canvasHost = new Panel { Children = { canvas, welcome, aiFloatingLayer, regionCardLayer, commandNotice, canvasWarning } };
+        var canvasHost = new Panel { Children = { canvas, welcome, aiFloatingLayer, aiToolbarOverlay, regionCardLayer, commandNotice, canvasWarning } };
         elementLibrary = new ElementLibrary(libraryFolder ?? AppPaths.Library);
         libraryPanel = BuildResourceLibrary();
         workspaceGrid.ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto,Auto,Auto");
@@ -316,6 +316,7 @@ public sealed partial class MainWindow : Window
         AddHandler(PointerPressedEvent, LocalColorPointer, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, (sender, e) =>
         {
+            if (finishColor == null && ToolbarAiKey(e)) return;
             if (finishColor == null && InspectorPopupOpen && !IsDragging && e.Key == Key.Escape)
             {
                 e.Handled = true;
@@ -931,6 +932,7 @@ public sealed partial class MainWindow : Window
         var index = sessions.IndexOf(item);
         sessions.Remove(item);
         if (documentAiReferences.Remove(item, out var references)) DisposeAiReferences(references);
+        aiToolbarStates.Remove(item);
         foreach (var key in documentAiPrompts.Keys.Where(key => ReferenceEquals(key.Document, item)).ToArray())
             documentAiPrompts.Remove(key);
         fileVersions.Remove(item);
@@ -1224,6 +1226,8 @@ public sealed partial class MainWindow : Window
         (Tool.Pen, Icons.Pen, "Pen (P) · drag points on the selected vector layer · double-click a segment to add a point · click away from the contour to draw · Enter finishes"),
         (Tool.Hand, Icons.Hand, "Hand (H) · hold Space with any tool"), (Tool.Zoom, Icons.Zoom, "Zoom (Z)")
     ];
+    private static readonly (Tool Tool, Icons.Icon Icon, string Tip)[] StandardTools =
+        ToolList.Where(t => t.Tool is not (Tool.RemoveObject or Tool.PromptRegion)).ToArray();
 
     /// <summary>
     /// The tools a rail button holds, which it offers beside itself when held down, as Photoshop groups its tools. Empty for a
@@ -1336,13 +1340,14 @@ public sealed partial class MainWindow : Window
         swap.HorizontalAlignment = HorizontalAlignment.Center;
         colors.Children.Add(swap);
 
+        colors.Children.Add(BuildAiTools());
         rail.Children.Add(colors);
         var tools = new ScrollViewer
         {
             Content = rail, Width = 56, Background = Palette.Panel, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        canvas.SizeChanged += (_, _) => FitBottomTools(rail);
+        canvas.SizeChanged += (_, _) => { FitBottomTools(rail); ArrangeAiTools(); };
         ScalingChanged += (_, _) => FitBottomTools(rail);
         // Side rails keep their original vertical scrolling in very short windows.
         tools.SizeChanged += (_, e) =>

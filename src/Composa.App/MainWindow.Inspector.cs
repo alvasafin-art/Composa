@@ -15,7 +15,7 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private readonly Grid inspectorHost = new() { RowDefinitions = new RowDefinitions("Auto,*") };
+    private readonly Grid inspectorHost = new() { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
     private readonly Border geometryHost = new();
     private readonly Canvas inspectorOverlay = new() { IsVisible = false };
     private Action? dismissInspector;
@@ -25,8 +25,9 @@ public sealed partial class MainWindow
 
     private Control BuildInspectorHost()
     {
-        inspectorHost.Children.Add(geometryHost);
-        AddRow(inspectorHost, propertiesView, 1);
+        inspectorHost.Children.Add(aiPropertiesHost);
+        AddRow(inspectorHost, geometryHost, 1);
+        AddRow(inspectorHost, propertiesView, 2);
         inspectorHost.SizeChanged += (_, _) => ArrangeInspectorGeometry();
         propertiesView.PropertyChanged += (_, e) =>
         {

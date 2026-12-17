@@ -20,7 +20,8 @@ public sealed partial class MainWindow
         {
             if (firstArrangement)
             {
-                ApplyWorkspace(BuiltinLayout(DefaultPreset) with
+                settings.AiToolbar = true;
+                ApplyWorkspace(BuiltinLayout(DefaultPreset, sideAi: false) with
                 {
                     ToolsPosition = placement == ToolPlacement.Bottom ? "Bottom" : "Left",
                     CanvasOnly = settings.CanvasOnly, TabbedPanels = settings.TabbedPanels

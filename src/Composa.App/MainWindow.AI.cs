@@ -101,7 +101,7 @@ public sealed partial class MainWindow
         if (!settings.CanvasOnly && source != null)
         {
             var docked = DockEditorVisible;
-            var visible = docked ? dockAiEditor : aiFloatingHost.IsVisible ? aiFloatingHost : null;
+            var visible = docked ? dockAiEditor : aiComposer.IsVisible ? aiComposer : aiFloatingHost.IsVisible ? aiFloatingHost : null;
             if (visible != null && source.GetSelfAndVisualAncestors().Any(control => control == visible || docked && control == dockOperation))
                 return visible;
         }
@@ -133,6 +133,7 @@ public sealed partial class MainWindow
 
     private sealed class AiReferenceItem(SKBitmap pixels, Bitmap preview, string name) : IDisposable
     {
+        public Guid Key { get; } = Guid.NewGuid();
         public SKBitmap Pixels { get; } = pixels;
         public Bitmap Preview { get; private set; } = preview;
         public string Name { get; } = name;
@@ -186,6 +187,11 @@ public sealed partial class MainWindow
 
     private void ChooseAiOperation(AiTaskKind task, bool fromModelPanel = false)
     {
+        if (ToolbarAiMode && session != null && task is not (AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject))
+        {
+            ChooseToolbarOperation(task);
+            return;
+        }
         if (!(DockEditorVisible || ShowSelectionPanel ? CanChooseAiOperation(task) : CanRunAi(task)) ||
             fromModelPanel && !HasPanelModels(task)) return;
         bool immediate = task is AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand;
@@ -252,11 +258,12 @@ public sealed partial class MainWindow
         RefreshAiContextBounds();
         if (toolButtons.TryGetValue(Tool.RemoveObject, out var removeTool)) removeTool.IsEnabled = canvas.AiToolsAvailable?.Invoke() == true;
         if (aiContextHost.Child == null) return;
-        aiTaskMenuButton.IsVisible = session != null;
+        RefreshToolbarAi();
+        aiTaskMenuButton.IsVisible = session != null && !ToolbarAiMode;
         shownConnection = aiTasks.ConnectionState;
         var variants = session?.AiVariantGroup;
         if (aiVariantStrip.Children.Count != 0) aiVariantStrip.Children.Clear();
-        aiVariantStrip.IsVisible = variants != null;
+        aiVariantStrip.IsVisible = variants != null && !editorInToolbar;
         aiFloatingVariants.IsVisible = variants != null && (DockEditorVisible || ShowSelectionPanel && !settings.AiFloatingCollapsed);
         if (aiFloatingVariants.IsVisible && aiFloatingVariants.Content == null)
         {
@@ -268,7 +275,7 @@ public sealed partial class MainWindow
             aiFloatingVariants.Content = null;
             aiActionHost.Children.Add(aiVariantStrip);
         }
-        if (variants != null && session != null)
+        if (variants != null && session != null && !editorInToolbar)
         {
             if (!Equals(variantDisplay, DisplayProfile)) { variantPreviews.Clear(); variantDisplay = DisplayProfile; }
             for (var i = 0; i < variants.Children.Count; i++)
@@ -310,7 +317,7 @@ public sealed partial class MainWindow
         var operation = aiTasks.Operation;
         aiInlineRun?.Update(operation, operation?.DirectCharge);
         var active = operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
-        var panelOwnsProgress = DockEditorVisible || aiFloatingHost.IsVisible;
+        var panelOwnsProgress = AiProgressInEditor;
         aiProgressHost.IsVisible = !panelOwnsProgress;
         if (shownProgress != operation)
         {
@@ -369,6 +376,11 @@ public sealed partial class MainWindow
     private void RefreshAiContextBounds()
     {
         if (previewContext is { } preview) { canvas.AiContextBounds = preview; return; }
+        if (editorInToolbar && session != null && !ToolbarState.Open && session.Tool != Tool.RemoveObject)
+        {
+            canvas.AiContextBounds = null;
+            return;
+        }
         SKRectI? context = null;
         if ((EditorTask is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject || EditorTask == AiTaskKind.GenerativeExpand && session?.Tool != Tool.Crop) && settings.AiShowContextBounds
             && (DirectImageFor(EditorTask) != null || aiTasks.ConnectionState == ComfyConnectionState.Connected)
@@ -467,7 +479,8 @@ public sealed partial class MainWindow
         void Launch(int count)
         {
             if (aiInlineRun?.Holding != false || !HasPanelModels(EditorTask)) return;
-            _ = RunAi(EditorTask, aiFloatingPrompt.Text ?? "", useInlinePrompt: true, runCount: count);
+            if (editorInToolbar) _ = LaunchToolbarAi(count);
+            else _ = RunAi(EditorTask, aiFloatingPrompt.Text ?? "", useInlinePrompt: true, runCount: count);
         }
         aiFloatingGenerate = Ui.TextButton(AiInlineRun.RunLabel, () => Launch(1), accent: true);
         ToolTip.SetShowOnDisabled(aiFloatingGenerate, true);
@@ -625,7 +638,10 @@ public sealed partial class MainWindow
         RefreshAiUi();
     }
 
-    private bool ShowSelectionPanel => !settings.CanvasOnly && !DockEditorVisible && previewContext == null && session != null && (session.Selection != null || session.Document.PromptRegions.Count > 0) && !session.IsPaintingSelection
+    private bool AiProgressInEditor => aiComposer.IsVisible || aiFloatingHost.IsVisible && !settings.AiFloatingCollapsed ||
+        DockEditorVisible && dock.Presents(generationSection);
+
+    private bool ShowSelectionPanel => !ToolbarAiMode && !settings.CanvasOnly && !DockEditorVisible && previewContext == null && session != null && (session.Selection != null || session.Document.PromptRegions.Count > 0) && !session.IsPaintingSelection
         && session.Tool != Tool.RemoveObject && !(session.Tool == Tool.Wand && session.WandMode == WandMode.Object && canvas.IsDragging)
         && (DirectImageFor(EditorTask) != null || DirectImageFor(AiTaskKind.GenerativeFill) != null || aiTasks.ConnectionState == ComfyConnectionState.Connected);
 
@@ -634,9 +650,9 @@ public sealed partial class MainWindow
         RefreshPromptRegions();
         var visible = ShowSelectionPanel;
         aiFloatingHost.IsVisible = visible;
-        aiProgressHost.IsVisible = !visible && !DockEditorVisible;
+        aiProgressHost.IsVisible = !AiProgressInEditor;
         if (lastAiEditor != null && AiEditorContaining(lastAiEditor) == null) TrackAiEditorInput(null);
-        var expanded = DockEditorVisible || !settings.AiFloatingCollapsed;
+        var expanded = editorInToolbar || DockEditorVisible || !settings.AiFloatingCollapsed;
         var task = EditorTask;
         var hasModels = aiEngineCombo?.SelectedItem is ImageModelChoice;
         var fillEngine = PanelEngine(task);
@@ -648,10 +664,11 @@ public sealed partial class MainWindow
         }
         aiReferenceHost.IsVisible = expanded && acceptsReferences && aiReferences.Count > 0;
         aiFloatingPrompt.SetImages(acceptsReferences ? AiImageMentions(task, aiReferences.Count) : []);
-        aiFloatingPrompt.IsVisible = expanded && EditorTask is not (AiTaskKind.GenerativeExpand or AiTaskKind.Upscale);
+        aiFloatingPrompt.IsVisible = expanded && EditorTask is not (AiTaskKind.GenerativeExpand or AiTaskKind.Upscale)
+            && !(editorInToolbar && EditorTask is AiTaskKind.Harmonize or AiTaskKind.RemoveObject or AiTaskKind.DecomposeImage);
         aiPixelAlignment.IsChecked = settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
-        if (aiEnhance != null) aiEnhance.IsVisible = settings.PromptEnhancementEnabled && settings.ExternalModelsEnabled && EditorTask != AiTaskKind.GenerativeExpand;
+        if (aiEnhance != null) aiEnhance.IsVisible = settings.PromptEnhancementEnabled && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
         if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded && (hasModels || aiInlineRun?.Holding == true);
         if (aiConnectModels != null)
             aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
@@ -660,7 +677,7 @@ public sealed partial class MainWindow
         if (aiFloatingHeader != null) aiFloatingHeader.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingMore != null) aiFloatingMore.IsVisible = !settings.AiFloatingCollapsed;
         if (aiFloatingCollapse != null) aiFloatingCollapse.IsVisible = settings.AiFloatingCollapsed && !DockEditorVisible;
-        if (!visible && !DockEditorVisible) return;
+        if (!visible && !DockEditorVisible && !editorInToolbar) return;
         var busy = aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running;
         aiPixelAlignment.IsEnabled = hasModels && !busy;
         aiFloatingPrompt.IsEnabled = hasModels && !busy;
@@ -682,8 +699,12 @@ public sealed partial class MainWindow
         {
             aiEngineCombo.IsEnabled = !busy && aiEngineCombo.ItemCount > 0;
         }
-        var canStart = hasModels && !busy && AiAvailability(task).Available && (!DockEditorVisible || task != AiTaskKind.GenerateImage ||
-            !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && r.Prompt.Length > 0));
+        var incomplete = editorInToolbar && RegionPrompt.Supports(task) &&
+            listedRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt));
+        var canStart = hasModels && !busy && !incomplete && AiAvailability(task).Available &&
+            (!(DockEditorVisible || editorInToolbar) || task != AiTaskKind.GenerateImage ||
+            !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
+        if (editorInToolbar) UpdateToolbarAvailability(incomplete, busy);
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task));
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
         var workflowId = settings.Workflows.ActiveId(task, fillEngine?.Id, PanelUsesAssignedWorkflow(task));
@@ -701,7 +722,7 @@ public sealed partial class MainWindow
             _ => ""
         });
         if (aiFloatingGenerate != null && aiInlineRun?.Holding != true)
-            Locale.Tip(aiFloatingGenerate, string.IsNullOrEmpty(status) ? "Run one variant" : status);
+            Locale.Tip(aiFloatingGenerate, incomplete ? "Describe every enabled region" : string.IsNullOrEmpty(status) ? "Run one variant" : status);
         var directApi = direct is { Route: ImageGenerationRoute.DirectApi };
         aiPriceBadge.IsVisible = expanded && hasModels && !busy && aiInlineRun?.Holding != true && (directApi || direct == null &&
             (activeWorkflow == null ? fillEngine?.PaidApi == true : ComfyClient.UsesApiCredits(activeWorkflow.Graph)));
@@ -730,6 +751,15 @@ public sealed partial class MainWindow
             Locale.Tip(aiPriceBadge, tip);
             Avalonia.Automation.AutomationProperties.SetName(aiPriceBadge, tip);
         }
+        if (editorInToolbar)
+        {
+            // Keep the footer measured while Run is displaying progress or the actual charge.
+            if (busy || aiInlineRun?.Holding == true)
+                aiPriceBadge.IsVisible = toolbarPriceReserved;
+            else toolbarPriceReserved = aiPriceBadge.IsVisible;
+            aiPriceBadge.Opacity = busy || aiInlineRun?.Holding == true ? 0 : 1;
+        }
+        else aiPriceBadge.Opacity = 1;
         aiInlineRun?.SetVariantEstimates(estimate);
         if (DockEditorVisible)
         {
@@ -1096,7 +1126,7 @@ public sealed partial class MainWindow
     private async Task ShowAiAdvanced()
     {
         var previous = aiTasks.SelectedEngine;
-        var task = DockEditorVisible || session?.Selection != null ? EditorTask : AiTaskKind.ImageEdit;
+        var task = editorInToolbar || DockEditorVisible || session?.Selection != null ? EditorTask : AiTaskKind.ImageEdit;
         if (DirectImageFor(task) is { } direct)
         {
             await AiDialogs.Advanced(this, settings, task: task, initialProfile: AiOptions(task) with { AlignPixels = settings.AiAlignMaskedEdits },
@@ -1120,7 +1150,7 @@ public sealed partial class MainWindow
         if (await AiDialogs.LayerTags(this, layer, settings) is { } tags) session.SetLayerTags(layer, tags);
     }
 
-    private async Task RunAi(AiTaskKind task, string initialPrompt = "", bool useInlinePrompt = false, SKRectI? selectionRegion = null, SelectionMode selectionOperation = SelectionMode.Replace, int runCount = 1, SKPointI? selectionPoint = null)
+    private async Task RunAi(AiTaskKind task, string initialPrompt = "", bool useInlinePrompt = false, SKRectI? selectionRegion = null, SelectionMode selectionOperation = SelectionMode.Replace, int runCount = 1, SKPointI? selectionPoint = null, bool collectVariants = false, Guid? appendTo = null, Guid? sourceLayer = null)
     {
         if (task == AiTaskKind.GenerativeExpand) initialPrompt = "";
         aiLastError = null;
@@ -1232,9 +1262,9 @@ public sealed partial class MainWindow
                 ? references.Select(item => item.Pixels).ToArray() : [];
             var request = new AiTaskRequest
             {
-                Task = task,
+                Task = task, CollectVariants = collectVariants, AppendToVariants = appendTo, VariantSourceLayer = sourceLayer,
                 Regions = RegionPrompt.Supports(task) ? targetSession.Document.PromptRegions.Where(r => r.Enabled).ToArray() : [],
-                RegionDelivery = settings.RegionMode(direct == null ? engine?.Id ?? "" : ImageOperationModels.DirectChoice(direct).SelectionKey),
+                RegionDelivery = collectVariants && task == AiTaskKind.GenerateImage ? RegionDelivery.Coordinates : settings.RegionMode(direct == null ? engine?.Id ?? "" : ImageOperationModels.DirectChoice(direct).SelectionKey),
                 Scene=profile.Scene.Normalized(),
                 AlignMaskedEdits = !AiGenerationControls.SupportsAlignment(task) || settings.AiAlignMaskedEdits,
                 EngineId = engine?.Id,

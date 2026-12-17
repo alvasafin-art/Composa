@@ -71,6 +71,7 @@ public sealed partial class MainWindow
                 button.IsVisible = true;
             }
         }
+        ArrangeAiTools();
         if (bottom) FitBottomTools(rail);
         else rail.Spacing = 2;
         ToolButton.SetPassiveTip(toolSurface, "Drag the top edge to dock tools on the left, right or bottom");
@@ -78,8 +79,18 @@ public sealed partial class MainWindow
         Grid.SetColumn(toolChrome, bottom ? 3 : right ? (inner ? 4 : 6) : (inner ? 2 : 0));
     }
 
-    private void UpdateFitInset() => canvas.FitBottomInset = !settings.CanvasOnly && settings.ToolsPosition == "Bottom"
+    private double ToolInset => !settings.CanvasOnly && settings.ToolsPosition == "Bottom"
         ? toolChrome.Margin.Bottom + toolSurface.Padding.Top + 32 + toolSurface.Padding.Bottom : 0;
+
+    private void UpdateFitInset()
+    {
+        double inset = ToolInset;
+        if (settings.AiShiftCanvas && aiToolbarOverlay.IsVisible)
+            inset += aiToolbarOverlay.Bounds.Height + 10;
+        if (Math.Abs(inset - canvas.FitBottomInset) < .5) return;
+        canvas.PreserveFitForWorkspaceChange();
+        canvas.FitBottomInset = inset;
+    }
 
     private void FitBottomTools(StackPanel rail)
     {
@@ -96,8 +107,14 @@ public sealed partial class MainWindow
         double colorWidth = 32 + colors.Spacing + colors.Children[1].Width + colors.Margin.Left;
         double room = Math.Floor((canvas.Bounds.Width - toolChrome.Margin.Left - toolChrome.Margin.Right
             - toolSurface.Padding.Left - toolSurface.Padding.Right - colorWidth) * scale) - 6;
-        int slots = Math.Clamp((int)(room / (Math.Ceiling(28 * scale) + gap)), 1, ToolList.Length);
-        bool overflow = slots < ToolList.Length;
+        var tools = ToolbarAiMode ? StandardTools : ToolList;
+        if (ToolbarAiMode)
+        {
+            room -= Math.Ceiling(aiTools.Width * scale) + gap + 4;
+            toolButtons[Tool.RemoveObject].IsVisible = toolButtons[Tool.PromptRegion].IsVisible = false;
+        }
+        int slots = Math.Clamp((int)(room / (Math.Ceiling(28 * scale) + gap)), 1, tools.Length);
+        bool overflow = slots < tools.Length;
         int count = overflow ? slots - 1 : slots;
         double width = Math.Clamp(Math.Floor((Math.Floor(room / slots) - gap) / scale), 28, 36);
         rail.Spacing = gap / scale;
@@ -105,11 +122,11 @@ public sealed partial class MainWindow
         moreTools.IsVisible = overflow;
 
         // Reserve the last visible slot for the chosen tool when it comes from More.
-        int current = Array.FindIndex(ToolList, entry => toolButtons[entry.Tool].IsChecked == true);
+        int current = Array.FindIndex(tools, entry => toolButtons[entry.Tool].IsChecked == true);
         int regular = current >= count ? count - 1 : count;
-        for (int i = 0; i < ToolList.Length; i++)
+        for (int i = 0; i < tools.Length; i++)
         {
-            var button = toolButtons[ToolList[i].Tool];
+            var button = toolButtons[tools[i].Tool];
             bool visible = i < regular || (count > 0 && i == current);
             if (button.IsVisible != visible && ToolOverflow.IsOpen) ToolOverflow.Hide();
             button.IsVisible = visible;
@@ -124,7 +141,7 @@ public sealed partial class MainWindow
         foreach (var (tool, icon, _) in ToolList)
         {
             var button = toolButtons[tool];
-            if (button.IsVisible) continue;
+            if (button.IsVisible || ToolbarAiMode && tool is Tool.PromptRegion or Tool.RemoveObject) continue;
             var title = tool switch
             {
                 Tool.PromptRegion => "AI region", Tool.RemoveObject => "Remove Object",

@@ -59,18 +59,19 @@ public sealed class EditorWelcomeTests
             Assert.Single(window.OwnedWindows.OfType<StudioSettingsWindow>()).Close(false);
             await show.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.Equal(new EditorSetup(EditorTheme.LightNeutral, EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar), window.ReadEditorSetup());
+            Assert.Equal(new EditorSetup(EditorTheme.LightNeutral, EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar), window.ReadEditorSetup());
             var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
             var layers = dock.Section("Layers").State;
             Assert.True(layers.Left);
             Assert.NotNull(layers.TabGroup);
             Assert.Equal(layers.TabGroup, dock.Section("Resources").State.TabGroup);
             Assert.False(dock.Section("Properties").State.Left);
-            Assert.True(dock.Section("AI Generation").State.Visible);
-            Assert.True(dock.Section("AI Generation").State.IconOnly);
+            Assert.False(dock.Section("AI Generation").State.Visible);
+            Assert.True(window.Settings.AiToolbar);
             Assert.Equal("Left", window.Settings.ToolsPosition);
             var saved = Settings.FromJson(JsonSerializer.Serialize(window.Settings));
             Assert.True(saved.EditorWelcomeSeen);
+            Assert.True(saved.AiToolbar);
             Assert.Equal(EditorTheme.LightNeutral, saved.Theme);
             Assert.Equal("Left", saved.ToolsPosition);
             Assert.Equal(layers, saved.Dock["Layers"]);

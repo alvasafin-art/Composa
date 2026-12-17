@@ -2032,6 +2032,30 @@ Workspace layout	Раскладка панелей
 Modern layout	Новая
 AI panel placement	Положение ИИ-панели
 Side panel	Боковая панель
+Tools bar	Панель инструментов
+Show AI action labels	Показывать подписи инструментов ИИ
+Show variants instead of the prompt	Показывать варианты вместо запроса
+Keep prompt open after generation	Оставлять запрос после генерации
+Make room for the prompt on the canvas	Сдвигать холст при открытии запроса
+AI tools	Инструменты ИИ
+Operation settings	Параметры операций
+AI edit	Изменить
+AI create	Создать
+AI fill	Заполнить
+AI remove	Удалить
+AI expand	Расширить
+To canvas edges	До границ холста
+To artboard edges	До границ монтажной области
+Set bounds manually	Указать границы вручную
+Describe every enabled region	Добавьте описание каждой включённой области
+Previous variant	Предыдущий вариант
+Next variant	Следующий вариант
+Back to prompt	Вернуться к запросу
+Repeat	Повторить
+Variants	Варианты
+Inputs changed. Review the prompt before running again.	Исходные данные изменились. Проверьте запрос перед повторным запуском.
+Change Background	Заменить фон
+Harmonize	Гармонизация
 Under selection	Под выделением
 Workflows	Рабочие процессы
 Workflow bindings	Привязки рабочего процесса

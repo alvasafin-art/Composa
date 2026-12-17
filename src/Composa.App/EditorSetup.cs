@@ -1,7 +1,7 @@
 namespace Composa.App;
 
 internal enum EditorLayoutPreset { Classic, Modern, Compact }
-internal enum AiPanelPlacement { Sidebar, UnderSelection }
+internal enum AiPanelPlacement { Sidebar, UnderSelection, Toolbar }
 
 internal readonly record struct EditorSetup(EditorTheme Theme, EditorLayoutPreset Layout, AiPanelPlacement AiPanel)
 {
@@ -19,6 +19,10 @@ internal readonly record struct EditorSetup(EditorTheme Theme, EditorLayoutPrese
         _ => "Classic layout"
     };
 
-    internal static string AiPanelLabel(AiPanelPlacement placement) => placement == AiPanelPlacement.Sidebar
-        ? "Side panel" : "Under selection";
+    internal static string AiPanelLabel(AiPanelPlacement placement) => placement switch
+    {
+        AiPanelPlacement.Toolbar => "Tools bar",
+        AiPanelPlacement.Sidebar => "Side panel",
+        _ => "Under selection"
+    };
 }

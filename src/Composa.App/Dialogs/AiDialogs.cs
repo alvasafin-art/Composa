@@ -860,6 +860,21 @@ public static partial class AiDialogs
         aiPanelPicker.Name = "EditorAiPanelPicker";
         Avalonia.Automation.AutomationProperties.SetName(aiPanelPicker, Locale.T("AI panel placement"));
         const string rememberPromptsLabel = "Remember prompts per operation in each open document";
+        Controls.EditorSwitch ToolbarOption(string name, string caption, bool value) =>
+            new() { Name = name, Content = Locale.T(caption), IsChecked = value };
+        var labels = ToolbarOption("AiToolbarLabels", "Show AI action labels", settings.AiToolbarLabels);
+        var resultsBelow = ToolbarOption("AiResultsBelow", "Show variants instead of the prompt", settings.AiResultsBelow);
+        var keepPrompt = ToolbarOption("AiKeepPrompt", "Keep prompt open after generation", settings.AiKeepPrompt);
+        var shiftCanvas = ToolbarOption("AiShiftCanvas", "Make room for the prompt on the canvas", settings.AiShiftCanvas);
+        var toolbarOptions = Ui.Column(5, labels, resultsBelow, keepPrompt, shiftCanvas);
+        void SyncToolbarOptions()
+        {
+            toolbarOptions.IsVisible = chosenAiPanel == AiPanelPlacement.Toolbar;
+            keepPrompt.IsEnabled = resultsBelow.IsChecked != true;
+        }
+        aiPanelPicker.SelectionChanged += (_, _) => SyncToolbarOptions();
+        resultsBelow.IsCheckedChanged += (_, _) => SyncToolbarOptions();
+        SyncToolbarOptions();
         var rememberPrompts = new Controls.EditorSwitch { Name = "RememberAiPrompts", Content = Locale.T(rememberPromptsLabel), IsChecked = settings.RememberAiPrompts };
         Locale.Tip(rememberPrompts, "Prompts stay in memory until the editor closes. Turning this off clears the drafts.");
         const string gpuLabel = "Use GPU for local AI models";
@@ -1014,7 +1029,7 @@ public static partial class AiDialogs
         var serverConnectionPage = firstRun ? new ContentControl() : ConnectionPage(0, Ui.Column(0, inactive, serverPanel));
         var editorPage = firstRun ? new ContentControl() : Page("Editor",
             Card(EditorFields(Field("Language", languagePicker), Field("Interface theme", themePicker), Field("Icon style", iconPicker))),
-            Card(EditorFields(Field("Workspace layout", layoutPicker), Field("AI panel placement", aiPanelPicker))),
+            Card(Ui.Column(8, EditorFields(Field("Workspace layout", layoutPicker), Field("AI panel placement", aiPanelPicker)), toolbarOptions)),
             Card(Ui.Column(5, rememberPrompts, showContext, groupedPanels, linkedSources, updates)));
         var generationsPage = Page("Generations",
             Card(Ui.Column(10, Columns("*,Auto", Heading("Selection context", 15), resetContext),
@@ -2159,6 +2174,10 @@ public static partial class AiDialogs
         settings.RememberAiPrompts = rememberPrompts.IsChecked == true;
         SavePromptDraft();
         settings.ExternalModelsEnabled = enableExternal.IsChecked == true || changedAssignments.Count > 0;
+        settings.AiToolbarLabels = labels.IsChecked == true;
+        settings.AiResultsBelow = resultsBelow.IsChecked == true;
+        settings.AiKeepPrompt = keepPrompt.IsChecked == true;
+        settings.AiShiftCanvas = shiftCanvas.IsChecked == true;
         settings.PromptEnhancementEnabled = promptEnabled.IsChecked == true;
         ReadEnhancer(settings);
         settings.EnhancerApiCatalogs = textCatalog.Save();

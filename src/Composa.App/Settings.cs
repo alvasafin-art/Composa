@@ -90,6 +90,11 @@ public sealed class Settings
     public bool AiShowContextBounds { get; set; } = true;
     public int AiSelectionContextPercent { get; set; } = Composa.AI.AutomaticAiMask.DefaultContextPercent;
     public bool AiFloatingCollapsed { get; set; }
+    public bool AiToolbar { get; set; }
+    public bool AiToolbarLabels { get; set; }
+    public bool AiResultsBelow { get; set; }
+    public bool AiKeepPrompt { get; set; } = true;
+    public bool AiShiftCanvas { get; set; } = true;
     public int AiDefaultsRevision { get; set; } = 1;
     /// <summary>Server-side loader identifiers per normalized endpoint; never filesystem paths on the client.</summary>
     public HashSet<string> HiddenImageModels { get; set; } = [];

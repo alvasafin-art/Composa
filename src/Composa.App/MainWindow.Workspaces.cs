@@ -7,10 +7,11 @@ public sealed partial class MainWindow
     internal EditorSetup ReadEditorSetup() => new(settings.Theme,
         dock.Section("Layers").State.Compact ? EditorLayoutPreset.Compact :
         dock.Section("Layers").State.Left ? EditorLayoutPreset.Modern : EditorLayoutPreset.Classic,
-        generationSection.State.Visible ? AiPanelPlacement.Sidebar : AiPanelPlacement.UnderSelection);
+        generationSection.State.Visible ? AiPanelPlacement.Sidebar : settings.AiToolbar ? AiPanelPlacement.Toolbar : AiPanelPlacement.UnderSelection);
 
     internal void ApplyEditorArrangement(EditorLayoutPreset? layout, AiPanelPlacement? aiPanel, bool firstArrangement = false)
     {
+        if (aiPanel.HasValue) settings.AiToolbar = aiPanel == AiPanelPlacement.Toolbar;
         if (layout is null)
         {
             if (aiPanel is { } placement)
@@ -18,6 +19,9 @@ public sealed partial class MainWindow
                 dock.SetVisible(generationSection, placement == AiPanelPlacement.Sidebar);
                 if (placement == AiPanelPlacement.Sidebar) dock.Activate(generationSection);
             }
+            RefreshAiUi();
+            PlaceTools(settings.ToolsPosition);
+            RebuildOptions();
             return;
         }
 
@@ -68,6 +72,7 @@ public sealed partial class MainWindow
         dock.RestoreLayout(panels, persist: false);
         settings.Dock = dock.CaptureLayout();
         PlaceTools(layout.ToolsPosition);
+        RefreshAiUi();
         settings.Save();
         SetCanvasOnly(layout.CanvasOnly);
         RebuildOptions();
