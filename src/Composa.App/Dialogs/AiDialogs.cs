@@ -839,7 +839,7 @@ public static partial class AiDialogs
         var languagePicker = Ui.Combo(new[] { "en", "ru" }, language, code => code == "ru" ? "Русский" : "English", value => { language = value; Locale.Apply(value,owner,settingsDialog); }, 190);
         languagePicker.Width = double.NaN;
         languagePicker.Name = "EditorLanguagePicker";
-        var themePicker = Ui.Combo(Enum.GetValues<EditorTheme>(), chosenTheme, EditorSetup.ThemeLabel,
+        var themePicker = Ui.Combo(EditorSetup.Themes, chosenTheme, EditorSetup.ThemeLabel,
             theme => { chosenTheme = theme; app?.ApplyTheme(theme); }, 190);
         themePicker.Width = double.NaN;
         themePicker.Name = "EditorThemePicker";
@@ -848,17 +848,12 @@ public static partial class AiDialogs
         iconPicker.Name = "EditorIconStylePicker";
         Avalonia.Automation.AutomationProperties.SetName(themePicker, Locale.T("Interface theme"));
         var editor = owner as MainWindow;
-        var initialSetup = editor?.ReadEditorSetup() ?? new(settings.Theme, EditorLayoutPreset.Classic, AiPanelPlacement.UnderSelection);
+        var initialSetup = editor?.ReadEditorSetup() ?? new(settings.Theme, EditorLayoutPreset.Classic, AiPanelPlacement.Toolbar);
         var chosenLayout = initialSetup.Layout;
-        var chosenAiPanel = initialSetup.AiPanel;
         var layoutPicker = Ui.Combo(Enum.GetValues<EditorLayoutPreset>(), chosenLayout, EditorSetup.LayoutLabel, value => chosenLayout = value, 190);
         layoutPicker.Width = double.NaN;
         layoutPicker.Name = "EditorLayoutPicker";
         Avalonia.Automation.AutomationProperties.SetName(layoutPicker, Locale.T("Workspace layout"));
-        var aiPanelPicker = Ui.Combo(Enum.GetValues<AiPanelPlacement>(), chosenAiPanel, EditorSetup.AiPanelLabel, value => chosenAiPanel = value, 190);
-        aiPanelPicker.Width = double.NaN;
-        aiPanelPicker.Name = "EditorAiPanelPicker";
-        Avalonia.Automation.AutomationProperties.SetName(aiPanelPicker, Locale.T("AI panel placement"));
         const string rememberPromptsLabel = "Remember prompts per operation in each open document";
         Controls.EditorSwitch ToolbarOption(string name, string caption, bool value) =>
             new() { Name = name, Content = Locale.T(caption), IsChecked = value };
@@ -867,12 +862,7 @@ public static partial class AiDialogs
         var keepPrompt = ToolbarOption("AiKeepPrompt", "Keep prompt open after generation", settings.AiKeepPrompt);
         var shiftCanvas = ToolbarOption("AiShiftCanvas", "Make room for the prompt on the canvas", settings.AiShiftCanvas);
         var toolbarOptions = Ui.Column(5, labels, resultsBelow, keepPrompt, shiftCanvas);
-        void SyncToolbarOptions()
-        {
-            toolbarOptions.IsVisible = chosenAiPanel == AiPanelPlacement.Toolbar;
-            keepPrompt.IsEnabled = resultsBelow.IsChecked != true;
-        }
-        aiPanelPicker.SelectionChanged += (_, _) => SyncToolbarOptions();
+        void SyncToolbarOptions() => keepPrompt.IsEnabled = resultsBelow.IsChecked != true;
         resultsBelow.IsCheckedChanged += (_, _) => SyncToolbarOptions();
         SyncToolbarOptions();
         var rememberPrompts = new Controls.EditorSwitch { Name = "RememberAiPrompts", Content = Locale.T(rememberPromptsLabel), IsChecked = settings.RememberAiPrompts };
@@ -1029,7 +1019,7 @@ public static partial class AiDialogs
         var serverConnectionPage = firstRun ? new ContentControl() : ConnectionPage(0, Ui.Column(0, inactive, serverPanel));
         var editorPage = firstRun ? new ContentControl() : Page("Editor",
             Card(EditorFields(Field("Language", languagePicker), Field("Interface theme", themePicker), Field("Icon style", iconPicker))),
-            Card(Ui.Column(8, EditorFields(Field("Workspace layout", layoutPicker), Field("AI panel placement", aiPanelPicker)), toolbarOptions)),
+            Card(Ui.Column(8, EditorFields(Field("Workspace layout", layoutPicker)), toolbarOptions)),
             Card(Ui.Column(5, rememberPrompts, showContext, groupedPanels, linkedSources, updates)));
         var generationsPage = Page("Generations",
             Card(Ui.Column(10, Columns("*,Auto", Heading("Selection context", 15), resetContext),
@@ -1336,7 +1326,7 @@ public static partial class AiDialogs
             ("Interface theme", "appearance light dark neutral classic graphite оформление тема светлая тёмная графит", 3, themePicker, null, null),
             ("Icon style", "appearance outline filled иконки линейные заливка", 3, iconPicker, null, null),
             ("Workspace layout", "classic modern tools panels классическая новая панели раскладка", 3, layoutPicker, null, null),
-            ("AI panel placement", "sidebar selection положение ии выделение", 3, aiPanelPicker, null, null),
+            ("AI tools", "toolbar prompts variants ии запрос варианты инструменты холст", 3, labels, null, null),
             (rememberPromptsLabel, "remember save drafts prompt промпт промт черновики сохранение", 3, rememberPrompts, null, null),
             (gpuLabel, "GPU CPU SAM ViTMatte DirectML видеокарта выделение", 7, selectionGpu, null, null),
             (rasterGpuLabel, "GPU CPU OpenCL Gaussian RGB16 видеокарта ускорение фильтры", 7, rasterGpu, null, null),
@@ -2189,7 +2179,7 @@ public static partial class AiDialogs
         saveAiStorage();
         if (editor != null && ReferenceEquals(editor.Settings, settings))
             editor.ApplyEditorArrangement(chosenLayout != initialSetup.Layout ? chosenLayout : null,
-                chosenAiPanel != initialSetup.AiPanel ? chosenAiPanel : null);
+                AiPanelPlacement.Toolbar);
         settings.SaveWithWorkflows(workflowDraft);
         if (launchSetup && owner is MainWindow main)
             await main.ShowAiSettings(firstRun: true);

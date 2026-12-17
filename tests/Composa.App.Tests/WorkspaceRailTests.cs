@@ -66,7 +66,8 @@ public class WorkspaceRailTests
                 var rail = Assert.IsType<StackPanel>(scroll.Content);
                 var colors = Assert.IsType<StackPanel>(rail.Children[^1]);
                 var more = rail.Children.OfType<Button>().Single(b => b.Name == "MoreTools");
-                var tools = rail.Children.OfType<ToolButton>().ToArray();
+                var tools = rail.Children.OfType<ToolButton>().Where(b => b != window.RailButton(Tool.RemoveObject)
+                    && b != window.RailButton(Tool.PromptRegion)).ToArray();
                 void Fit(int width)
                 {
                     window.Width = width;
@@ -97,7 +98,7 @@ public class WorkspaceRailTests
                 Press(more);
                 Assert.True(window.ToolOverflow.IsOpen);
                 Assert.Equal(tools.Count(b => !b.IsVisible), window.ToolOverflow.Items.Count);
-                Assert.Equal(window.RailButton(Tool.RemoveObject).IsEnabled, Hidden(Tool.RemoveObject).IsEnabled);
+                Assert.DoesNotContain(window.ToolOverflow.Items.OfType<MenuItem>(), item => item.Tag is Tool.RemoveObject or Tool.PromptRegion);
                 var zoom = Hidden(Tool.Zoom);
                 Assert.Equal(new KeyGesture(Key.Z), zoom.InputGesture);
                 Press(zoom);
@@ -116,6 +117,12 @@ public class WorkspaceRailTests
                 Assert.False(window.ToolOverflow.IsOpen);
                 Fit(560);
                 Assert.True(more.IsVisible);
+                if (!colors.Children[0].IsVisible)
+                {
+                    Press(more);
+                    Assert.Contains(window.ToolOverflow.Items.OfType<MenuItem>(), i => Equals(i.Header, Locale.T("Foreground color")));
+                    window.ToolOverflow.Hide();
+                }
                 Fit(1680);
                 Assert.False(more.IsVisible);
                 Assert.All(tools, b => Assert.True(b.IsEffectivelyVisible));

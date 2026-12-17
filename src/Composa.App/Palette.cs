@@ -206,6 +206,46 @@ public static class Palette
                 new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius)
             }
         });
+        // Compact operation menus share the prompt surface and keep native keyboard navigation.
+        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("ai-commands"))
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.BackgroundProperty, Panel),
+                new Setter(TemplatedControl.BorderThicknessProperty, default(Thickness)),
+                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(12)),
+                new Setter(Layoutable.MinWidthProperty, 240d)
+            }
+        });
+        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("ai-commands").Template().OfType<Border>().Name("LayoutRoot"))
+        {
+            Setters =
+            {
+                new Setter(Decorator.PaddingProperty, new Thickness(6)),
+                new Setter(Border.CornerRadiusProperty, new CornerRadius(12)),
+                new Setter(Border.BorderThicknessProperty, default(Thickness)),
+                new Setter(Border.BoxShadowProperty, PopupShadow)
+            }
+        });
+        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("ai-commands").Descendant().OfType<MenuItem>())
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.FontSizeProperty, 12.5d),
+                new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius),
+                new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)),
+                new Setter(Layoutable.MinHeightProperty, 32d)
+            }
+        });
+        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("ai-commands").Descendant().OfType<Separator>())
+        {
+            Setters =
+            {
+                new Setter(TemplatedControl.BackgroundProperty, Rule),
+                new Setter(Layoutable.HeightProperty, 1d),
+                new Setter(Layoutable.MarginProperty, new Thickness(4, 4))
+            }
+        });
         styles.Add(new Style(x => x.OfType<FlyoutPresenter>().Class("editor-tool-context"))
         {
             Setters =

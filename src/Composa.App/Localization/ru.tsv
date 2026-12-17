@@ -2038,6 +2038,10 @@ Show variants instead of the prompt	Показывать варианты вме
 Keep prompt open after generation	Оставлять запрос после генерации
 Make room for the prompt on the canvas	Сдвигать холст при открытии запроса
 AI tools	Инструменты ИИ
+Swap colors	Поменять цвета местами
+Collapse AI tools	Свернуть инструменты ИИ
+Increase resolution	Увеличить разрешение
+Create SVG	Создать SVG
 Operation settings	Параметры операций
 AI edit	Изменить
 AI create	Создать

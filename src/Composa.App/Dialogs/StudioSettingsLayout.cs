@@ -168,7 +168,7 @@ internal static class StudioSettingsLayout
         grid.SizeChanged += (_, args) =>
         {
             bool stack = args.NewSize.Width < 3 * 190 + 2 * grid.ColumnSpacing;
-            if (stack == (Grid.GetRow(fields[1]) == 1)) return;
+            if (stack == (Grid.GetColumnSpan(fields[0]) == 3)) return;
             grid.RowSpacing = stack ? 10 : 0;
             for (var i = 0; i < fields.Length; i++)
             {

@@ -48,6 +48,7 @@ public sealed partial class MainWindow
         rail.Margin = bottom ? default : new Thickness(0, 8);
         if (rail.Children.LastOrDefault() is StackPanel colors)
         {
+            colors.Children[0].IsVisible = colors.Children[1].IsVisible = true;
             colors.Orientation = rail.Orientation;
             colors.VerticalAlignment = VerticalAlignment.Center;
             colors.Spacing = bottom ? 4 : 2;
@@ -104,7 +105,11 @@ public sealed partial class MainWindow
         colors.Margin = compact ? default : new Thickness(6, 0, 0, 0);
         double scale = RenderScaling;
         double gap = Math.Ceiling(2 * scale);
-        double colorWidth = 32 + colors.Spacing + colors.Children[1].Width + colors.Margin.Left;
+        // Always keep a slot for the active tool and one for More, even with both docks at 560 DIP.
+        bool overflowColors = ToolbarAiMode && compact;
+        if (colors.Children[0].IsVisible == overflowColors && ToolOverflow.IsOpen) ToolOverflow.Hide();
+        colors.Children[0].IsVisible = colors.Children[1].IsVisible = !overflowColors;
+        double colorWidth = overflowColors ? 0 : 32 + colors.Spacing + colors.Children[1].Width + colors.Margin.Left;
         double room = Math.Floor((canvas.Bounds.Width - toolChrome.Margin.Left - toolChrome.Margin.Right
             - toolSurface.Padding.Left - toolSurface.Padding.Right - colorWidth) * scale) - 6;
         var tools = ToolbarAiMode ? StandardTools : ToolList;
@@ -163,6 +168,20 @@ public sealed partial class MainWindow
                 item.Click += (_, _) => { SelectTool(tool); canvas.Focus(); };
             }
             ToolOverflow.Items.Add(item);
+        }
+        if (moreTools.Parent is StackPanel { Orientation: Orientation.Horizontal } parent &&
+            parent.Children[^1] is StackPanel colors && !colors.Children[0].IsVisible)
+        {
+            void ColorCommand(string title, Action action)
+            {
+                var item = new MenuItem { Header = Locale.T(title), IsEnabled = session != null };
+                item.Click += (_, _) => action();
+                ToolOverflow.Items.Add(item);
+            }
+            ToolOverflow.Items.Add(new Separator());
+            ColorCommand("Foreground color", () => _ = PickColor(true));
+            ColorCommand("Background color", () => _ = PickColor(false));
+            ColorCommand("Swap colors", () => { session?.SwapColors(); UpdateColors(); });
         }
         if (ToolOverflow.Items.Count > 0) ToolOverflow.ShowAt(moreTools);
     }

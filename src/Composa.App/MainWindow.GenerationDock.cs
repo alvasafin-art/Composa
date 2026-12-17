@@ -132,7 +132,8 @@ public sealed partial class MainWindow
             }
             editorInToolbar = useToolbar;
             editorInDock = useDock;
-            aiEngineCombo!.Width = useDock ? double.NaN : AiGenerationControls.ModelPickerWidth;
+            aiEngineCombo!.MaxWidth = double.PositiveInfinity;
+            aiEngineCombo.Width = useDock || useToolbar ? double.NaN : AiGenerationControls.ModelPickerWidth;
             aiEngineCombo.HorizontalAlignment = useDock ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         }
         if ((useDock || useToolbar) && !session!.IsStroking && !session.IsPaintingSelection)

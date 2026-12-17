@@ -383,13 +383,15 @@ public sealed partial class MainWindow
             return;
         }
         SKRectI? context = null;
-        if ((EditorTask is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject || EditorTask == AiTaskKind.GenerativeExpand && session?.Tool != Tool.Crop) && settings.AiShowContextBounds
-            && (DirectImageFor(EditorTask) != null || aiTasks.ConnectionState == ComfyConnectionState.Connected)
+        // The toolbar changes to Fill on release. Preview its mask while the brush is still down.
+        var contextTask = editorInToolbar && session?.IsPaintingSelection == true ? AiTaskKind.GenerativeFill : EditorTask;
+        if ((contextTask is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject || contextTask == AiTaskKind.GenerativeExpand && session?.Tool != Tool.Crop) && settings.AiShowContextBounds
+            && (DirectImageFor(contextTask) != null || aiTasks.ConnectionState == ComfyConnectionState.Connected)
             && session is { Selection: { } selection } && (!canvas.IsDragging || session.IsPaintingSelection))
         {
             var bounds = AutomaticAiMask.ContourBounds(selection);
             if (!bounds.IsEmpty)
-                context = UsesFullNanoBananaFrame(EditorTask) ? session.Document.Bounds
+                context = UsesFullNanoBananaFrame(contextTask) ? session.Document.Bounds
                     : AutomaticAiMask.Geometry(bounds, session.Document.Bounds, settings.AiSelectionContextPercent).Bounds;
         }
         canvas.AiContextBounds = context;

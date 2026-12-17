@@ -37,7 +37,7 @@ internal sealed class EditorWelcomeWindow : Window
             Locale.Apply(code, owner, this);
             RefreshPreview();
         }, double.NaN);
-        var themes = Ui.Combo(Enum.GetValues<EditorTheme>(), selection.Theme, theme => Locale.T(EditorSetup.ThemeLabel(theme)), theme =>
+        var themes = Ui.Combo(EditorSetup.Themes, selection.Theme, theme => Locale.T(EditorSetup.ThemeLabel(theme)), theme =>
         {
             selection = selection with { Theme = theme };
             (Application.Current as App)?.ApplyTheme(theme);

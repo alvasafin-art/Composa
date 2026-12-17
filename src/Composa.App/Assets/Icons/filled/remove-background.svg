@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Удалить фон</title>
+  <path fill="currentColor" d="M7 15A6 6 0 0 1 15 7ZM9 17A6 6 0 0 0 17 9Z"/>
+  <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 8V4q0-1 1-1h4m4 0h3m6 6v3m0 4v4q0 1-1 1h-4m-4 0H9m-6-6v-3M3 21 21 3"/>
+</svg>

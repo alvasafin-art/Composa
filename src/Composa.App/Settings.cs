@@ -90,7 +90,8 @@ public sealed class Settings
     public bool AiShowContextBounds { get; set; } = true;
     public int AiSelectionContextPercent { get; set; } = Composa.AI.AutomaticAiMask.DefaultContextPercent;
     public bool AiFloatingCollapsed { get; set; }
-    public bool AiToolbar { get; set; }
+    // Placement isn't a user preference anymore. Never restore a stale false value from a profile.
+    internal bool AiToolbar { get; set; } = true;
     public bool AiToolbarLabels { get; set; }
     public bool AiResultsBelow { get; set; }
     public bool AiKeepPrompt { get; set; } = true;
@@ -361,7 +362,10 @@ public sealed class Settings
         value.UserCanvasPresets ??= [];
         value.DisabledScriptPlugins ??= [];
         value.HiddenImageModels ??= [];
-        if (!Enum.IsDefined(value.Theme)) value.Theme = EditorTheme.Classic;
+        if (!EditorSetup.Themes.Contains(value.Theme)) value.Theme = EditorTheme.Classic;
+        value.Dock ??= [];
+        if (value.Dock.TryGetValue("AI Generation", out var retired) && retired != null)
+            value.Dock["AI Generation"] = retired with { Visible = false };
 
         // Preserve explicit native SeedVR2 choices when adopting the official template defaults.
         foreach (var choices in value.ComfyModelSelections.Values)
@@ -386,6 +390,13 @@ public sealed class Settings
             && seenVersions.ValueKind == JsonValueKind.Array
             && seenVersions.EnumerateArray().Any(version => version.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(version.GetString())))
             value.EditorWelcomeSeen = true;
+        // A migrated profile can have already seen Welcome but never saved a panel layout.
+        if (value.EditorWelcomeSeen && value.Dock.Count == 0)
+        {
+            var layout = MainWindow.BuiltinLayout(MainWindow.DefaultPreset);
+            value.Dock = layout.Panels;
+            if (!document.RootElement.TryGetProperty(nameof(ToolsPosition), out _)) value.ToolsPosition = layout.ToolsPosition;
+        }
         if (!document.RootElement.TryGetProperty(nameof(PromptSelectionRevision), out _))
         {
             if (value.ObjectSelectionModel is ObjectSelectionSource.MobileSam or ObjectSelectionSource.EfficientSamTi)

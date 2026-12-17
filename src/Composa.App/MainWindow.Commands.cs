@@ -235,6 +235,9 @@ public sealed partial class MainWindow
         assistantItem.IsEnabled = false;
         aiObjectSelectionEntry = Item("Object Selection", () => ChooseAiOperation(AiTaskKind.ObjectSelection), enabled: () => CanRunAi(AiTaskKind.ObjectSelection));
         aiRelightEntry = Item("Relight…", () => ChooseAiOperation(AiTaskKind.Relight), enabled: () => CanRunAi(AiTaskKind.Relight));
+        MenuItem Parameters(AiTaskKind task) =>
+            Item(task.DisplayName(), () => OpenToolbarPrompt(task, false), id: "AiOptions." + task,
+                enabled: () => ToolbarAiMode, viewOnly: true);
         Top("_AI",
             Item("Generate Image…", () => ChooseAiOperation(AiTaskKind.GenerateImage), enabled: () => CanRunAi(AiTaskKind.GenerateImage), needsDocument: false),
             Item("Generative Fill…", () => ChooseAiOperation(AiTaskKind.GenerativeFill), enabled: () => CanRunAi(AiTaskKind.GenerativeFill)),
@@ -247,6 +250,8 @@ public sealed partial class MainWindow
             Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => CanRunAi(AiTaskKind.Upscale)),
             aiObjectSelectionEntry,
             Line(),
+            Sub("Operation settings", Parameters(AiTaskKind.Harmonize), Parameters(AiTaskKind.RemoveObject),
+                Parameters(AiTaskKind.GenerativeExpand), Parameters(AiTaskKind.DecomposeImage)),
             new MenuItem { Header = Locale.T("Presets"), IsEnabled = false },
             Item("ComfyUI Settings…", () => _ = ShowAiSettings(), needsDocument: false),
             assistantItem);
@@ -401,7 +406,7 @@ public sealed partial class MainWindow
             settings.TabbedPanels = dock.Tabbed; settings.Save();
         }, needsDocument: false, enabled: () => !editingFilterProperties, viewOnly: true);
         tabbedPanelItem.ToggleType = MenuItemToggleType.CheckBox;
-        Top("_Window", PanelToggle("Layers"), PanelToggle("Document Info"), PanelToggle("Resources"), PanelToggle("Properties"), PanelToggle("Navigator"), PanelToggle("Channels"), PanelToggle("AI Generation"), PanelToggle("History"), Line(), tabbedPanelItem,
+        Top("_Window", PanelToggle("Layers"), PanelToggle("Document Info"), PanelToggle("Resources"), PanelToggle("Properties"), PanelToggle("Navigator"), PanelToggle("Channels"), PanelToggle("History"), Line(), tabbedPanelItem,
             Sub("Workspace layout", Enum.GetValues<EditorLayoutPreset>().Select(layout =>
                 (object)Item(EditorSetup.LayoutLabel(layout), () => ApplyEditorArrangement(layout, ReadEditorSetup().AiPanel, firstArrangement: true),
                     needsDocument: false, enabled: () => !editingFilterProperties, viewOnly: true)).ToArray()),

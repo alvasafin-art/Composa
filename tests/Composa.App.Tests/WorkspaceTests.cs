@@ -51,7 +51,7 @@ public class WorkspaceTests
             name.Text = "RETouCH"; Click(dialog, "Save Current"); Assert.Single(owner.Settings.Workspaces); Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), text => text.Text?.StartsWith("Select that workspace") == true);
             Click(dialog, "Default Layout"); Assert.False(dock.Section("Navigator").State.Visible);
             Assert.False(dock.Section("History").State.Visible); Assert.False(dock.Section("History").State.Collapsed);
-            Assert.True(dock.Section("AI Generation").State.IconOnly); Assert.Single(owner.Settings.Workspaces);
+            Assert.False(dock.Section("AI Generation").State.Visible); Assert.Single(owner.Settings.Workspaces);
             Assert.True(dock.Section("Layers").State.Left);
             Assert.False(dock.Section("Properties").State.Left);
             Assert.Equal("Bottom", owner.Settings.ToolsPosition);

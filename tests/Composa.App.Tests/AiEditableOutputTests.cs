@@ -184,6 +184,8 @@ public class AiEditableOutputTests
             var s = EditorSession.NewCanvas(641, 423, SKColors.White);
             w.AddSession(s);
             await w.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
+            w.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiToolsToggle")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             s.SelectRect(new SKRect(250,160,330,240));
             Assert.Equal(AutomaticAiMask.Geometry(new(250,160,330,240),s.Document.Bounds).Bounds,w.Canvas.AiContextBounds);
             Assert.True(Screenshots.Save(w,"ai-context-bounds"));
