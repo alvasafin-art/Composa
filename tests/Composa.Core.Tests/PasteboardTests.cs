@@ -146,4 +146,41 @@ public class PasteboardTests
         s.MoveSelectedLayersToArtboard(page);
         Assert.True(Assert.Single(s.Pasteboards).Contents.AlphaChannels.ContainsKey("Saved"));
     }
+
+    [Fact]
+    public void Wide_manual_transfer_keeps_both_roots_visible_without_rescaling()
+    {
+        var s = Pages();
+        var page = s.ActiveArtboard!.Id;
+        var a = s.AddShape(new SKRect(230, 10, 250, 30))!;
+        var b = s.AddShape(new SKRect(560, 10, 580, 30))!;
+        s.SelectLayer(a.Id, extend: true);
+        s.MoveSelectedLayersToArtboard(page);
+        foreach (var id in new[] { a.Id, b.Id })
+        {
+            var bounds = s.Document.Find(id)!.Bounds;
+            Assert.True(bounds.IntersectsWith(s.Document.Bounds));
+            Assert.Equal(20, bounds.Width);
+        }
+        s.Undo();
+        Assert.Equal(2, Assert.Single(s.Pasteboards).Contents.Layers.Count);
+    }
+
+    [Fact]
+    public void Legacy_outside_layer_can_be_found_without_migrating_the_document()
+    {
+        var s = Pages();
+        var shape = s.AddShape(new SKRect(160, 10, 210, 30))!;
+        s.BeginTransform()!.MoveBy(10, 0);
+        Assert.Null(s.DetachedPreview(out _));
+        s.CancelTransform();
+        var project = s.CaptureProject();
+        var existing = project.Artboards[0].Contents.Find(shape.Id)!;
+        existing.Transform = existing.Transform.Translated(60, 0);
+        var opened = new EditorSession(project);
+        Assert.NotNull(opened.DetachedPreview(out var frame));
+        Assert.Equal(220, frame.Left);
+        Assert.False(opened.IsModified);
+        Assert.Empty(opened.Pasteboards);
+    }
 }

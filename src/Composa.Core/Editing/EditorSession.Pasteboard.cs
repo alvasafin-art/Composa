@@ -139,6 +139,7 @@ public sealed partial class EditorSession
 
     private void RouteGroup(Artboard source, List<Layer> roots, Artboard? destination)
     {
+        var items = project!.ArtboardItems;
         if (destination == null)
         {
             var visible = Geometry.Union(WorldFrame(roots, false), WorldFrame(roots, true));
@@ -156,7 +157,7 @@ public sealed partial class EditorSession
                     contents.Height = union.Height;
                     TranslateRoots(contents.Layers, surface.X - union.Left, surface.Y - union.Top, contents);
                     var expanded = surface with { Contents = contents, X = union.Left, Y = union.Top };
-                    project!.ArtboardItems[project!.ArtboardItems.IndexOf(surface)] = expanded;
+                    items[items.IndexOf(surface)] = expanded;
                     if (surface.Id == source.Id)
                     {
                         ActiveArtboard = expanded;
@@ -174,18 +175,24 @@ public sealed partial class EditorSession
                 if (!FitsFrame(visible) || Pasteboards.Count() >= Artboard.MaxCount)
                     throw new InvalidOperationException("The object exceeds the workspace limits.");
                 destination = NewSurface("Workspace", visible, true);
-                project!.ArtboardItems.Add(destination);
+                items.Add(destination);
             }
         }
-        TransferRoots(roots, project!.ArtboardItems.IndexOf(destination), source.X - destination.X, source.Y - destination.Y);
+        TransferRoots(roots, items.IndexOf(destination), source.X - destination.X, source.Y - destination.Y);
     }
 
-    // Keep the active document clipped. Only the moving objects need a second, transparent preview.
+    // Keep partial overlaps clipped on a real page. Existing documents can also have a
+    // fully excluded layer. Selecting it reveals its location without modifying the file.
     public Document? DetachedPreview(out SKRectI frame)
     {
         frame = default;
-        if (ActiveArtboard == null || (Transform == null && !IsEditingText) || IsEditingMask || IsEditingChannel) return null;
-        var roots = SelectedRoots();
+        if (ActiveArtboard == null || IsEditingMask || IsEditingChannel || ActiveLayer is not { } active) return null;
+        var interacting = Transform != null || IsEditingText;
+        if (!interacting && (ActiveArtboard.IsPasteboard || !active.IsGroup && active.ControlBounds.IntersectsWith(document.Bounds)))
+            return null;
+        var roots = interacting ? SelectedRoots() : new List<Layer> { active };
+        roots.RemoveAll(layer => !document.IsEffectivelyVisible(layer) ||
+            !ActiveArtboard.IsPasteboard && document.Bounds.IntersectsWith(ObjectFrame([layer], false)));
         frame = ObjectFrame(roots, true);
         if (frame.IsEmpty || document.Bounds.Contains(frame) || !FitsFrame(frame)) return null;
         var copy = new Document(frame.Width, frame.Height)

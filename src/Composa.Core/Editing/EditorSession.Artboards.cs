@@ -299,10 +299,25 @@ public sealed partial class EditorSession
         if (!destinationContents.Profile.Equals(document.Profile) || destinationContents.Depth != document.Depth || destinationContents.ColorMode != document.ColorMode)
             throw new InvalidOperationException("Set both artboards to the same color profile, mode and precision before moving layers.");
         var frame = ObjectFrame(roots, false);
-        var center = !frame.IsEmpty && !destinationContents.Bounds.IntersectsWith(frame);
-        var dx = center ? (destinationContents.Width - frame.Width) / 2 - frame.Left : 0;
-        var dy = center ? (destinationContents.Height - frame.Height) / 2 - frame.Top : 0;
-        Apply("Move Layers to Artboard", () => TransferRoots(roots, index, dx, dy));
+        var bounds = destinationContents.Bounds;
+        var center = roots.Any(root => ObjectFrame([root], false) is { IsEmpty: false } box && !bounds.IntersectsWith(box));
+        var dx = center ? (bounds.Width - frame.Width) / 2 - frame.Left : 0;
+        var dy = center ? (bounds.Height - frame.Height) / 2 - frame.Top : 0;
+        Apply("Move Layers to Artboard", () =>
+        {
+            TransferRoots(roots, index, dx, dy);
+            if (!center || frame.Width <= bounds.Width && frame.Height <= bounds.Height) return;
+            // Keep the relative layout whenever possible. An oversized selection may straddle
+            // the whole page. Bring each fully excluded root to its nearest edge without scaling.
+            foreach (var root in roots)
+            {
+                var box = ObjectFrame([root], false);
+                if (box.IsEmpty || bounds.IntersectsWith(box)) continue;
+                int x = Math.Clamp(box.Left, Math.Min(0, bounds.Width - box.Width), Math.Max(0, bounds.Width - box.Width));
+                int y = Math.Clamp(box.Top, Math.Min(0, bounds.Height - box.Height), Math.Max(0, bounds.Height - box.Height));
+                TranslateRoots([root], x - box.Left, y - box.Top, document);
+            }
+        });
         FinishArtboardChange(before);
     }
 

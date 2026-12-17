@@ -84,7 +84,7 @@ When the bottom toolbar runs out of room, choose **More tools** (…) to access 
 
 Select **Artboard** on a regular canvas to choose a preset, enter a custom size or draw a page. Drag the canvas title to move it. The first completed change converts the original canvas to an artboard. Select a page title to edit its name, coordinates, dimensions and background in Properties. **Crop** still trims the active canvas.
 
-In a project with artboards, an object crossing the edge is clipped to its page. Move it entirely outside to keep it on the workspace. It appears above the page headers in Layers. Drop it on a page or choose **Create Artboard from Selection**. Exporting artboards omits loose objects. Saving a project with workspace objects requires CMPS 29. Older readers cannot open these files.
+In a project with artboards, an object crossing the edge is clipped to its page. Move it entirely outside to keep it on the workspace. It appears above the page headers in Layers. Drop it on a page or choose **Create Artboard from Selection**. Exporting artboards omits loose objects. Saving a project with workspace objects requires CMPS 29. Older readers cannot open these files. For older projects with an object completely outside its original page, select the layer to reveal its position. Opening a file preserves its original layer tree.
 
 ## Layer effects
 

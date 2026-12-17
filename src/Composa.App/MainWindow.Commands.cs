@@ -1412,7 +1412,8 @@ public sealed partial class MainWindow
             fileVersions[target] = (path, written!);
         }
         if (Settings.Persist) _ = RecentPreviews.Remember(path,
-            snapshot.Artboards.FirstOrDefault(board => board.Id == snapshot.ActiveArtboardId)?.Contents ?? snapshot);
+            snapshot.Artboards.FirstOrDefault(board => board.Id == snapshot.ActiveArtboardId)?.Contents ??
+            snapshot.Artboards.FirstOrDefault()?.Contents ?? snapshot);
         if (!target.IsModified) recovery?.Forget(target);
         settings.AddRecent(Path.GetFullPath(path));
         _ = RefreshRecentPaths();
