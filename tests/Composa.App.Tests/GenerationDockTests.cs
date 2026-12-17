@@ -196,7 +196,9 @@ public class GenerationDockTests
             Assert.Equal(2, server.Graphs.Count);
             Assert.Null(server.Graphs[1]["gpt"]!["inputs"]!["model.mask"]);
             Assert.Equal("AI Image Edit", session.History.UndoName);
-            Assert.Null(session.ActiveLayer!.Mask);
+            Assert.NotNull(session.ActiveLayer!.Mask);
+            Assert.True(session.ActiveLayer.MaskEnabled);
+            Assert.Equal(session.ActiveLayer.Pixels!.Info.Size, session.ActiveLayer.Mask.Info.Size);
 
             session.Deselect(); Pump();
             Assert.False(window.AiFloatingVisible);

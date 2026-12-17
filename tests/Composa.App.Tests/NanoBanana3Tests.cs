@@ -155,15 +155,17 @@ public class NanoBanana3Tests
     }
 
     [Theory]
-    [InlineData(AiTaskKind.GenerateImage, 0)]
-    [InlineData(AiTaskKind.ImageEdit, 1)]
-    public async Task Generation_and_unmasked_edit_use_the_official_node_without_a_mask(AiTaskKind task, int sourceCount)
+    [InlineData(AiTaskKind.GenerateImage, 0, true)]
+    [InlineData(AiTaskKind.ImageEdit, 1, false)]
+    [InlineData(AiTaskKind.ImageEdit, 1, true)]
+    public async Task Generation_and_unmasked_edit_use_the_official_node_without_a_mask(AiTaskKind task, int sourceCount, bool pixelPerfect)
     {
         var session = EditorSession.NewCanvas(160, 120, SKColors.White);
         var connection = new PartnerImageTests.Connection { Server = Capabilities() };
         await Service(connection).RunAsync(new EditorCommandService(session), new()
         {
-            Task = task, Prompt = "Green glass", Settings = new() { Values = new() { ["apiQuality"] = "8K", [NanoBanana.ThinkingSetting] = "HIGH" } },
+            Task = task, Prompt = "Green glass", AlignMaskedEdits = pixelPerfect,
+            Settings = new() { Values = new() { ["apiQuality"] = "8K", [NanoBanana.ThinkingSetting] = "HIGH" } },
         }, TestContext.Current.CancellationToken);
 
         var node = Assert.Single(connection.Graphs)["gpt"]!;
@@ -172,7 +174,44 @@ public class NanoBanana3Tests
         Assert.Equal("8K", node["inputs"]!["resolution"]!.GetValue<string>());
         Assert.Equal("HIGH", node["inputs"]!["thinking_level"]!.GetValue<string>());
         Assert.Equal(sourceCount, connection.Uploads.Count);
-        Assert.Null(session.Document.ActiveLayer!.Mask);
+        var result = session.Document.ActiveLayer!;
+        if (task == AiTaskKind.ImageEdit && pixelPerfect)
+        {
+            Assert.NotNull(result.Mask);
+            Assert.True(result.MaskEnabled);
+            Assert.Equal(result.Pixels!.Info.Size, result.Mask.Info.Size);
+        }
+        else Assert.Null(result.Mask);
+    }
+
+    [Fact]
+    public async Task Repeating_a_pixel_perfect_edit_appends_a_masked_variant()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var session = EditorSession.NewCanvas(160, 120, SKColors.White);
+        var sourceLayer = session.ActiveLayer!.Id;
+        var connection = new PartnerImageTests.Connection { Server = Capabilities() };
+        var service = Service(connection);
+        var editor = new EditorCommandService(session);
+        var request = new AiTaskRequest
+        {
+            Task = AiTaskKind.ImageEdit, Prompt = "Green glass", AlignMaskedEdits = true,
+            CollectVariants = true, VariantSourceLayer = sourceLayer,
+        };
+
+        await service.RunAsync(editor, request, token);
+        var group = session.AiVariantGroup;
+        Assert.NotNull(group);
+        Assert.NotNull(Assert.Single(group.Children).Mask);
+
+        await service.RunAsync(editor, request with { AppendToVariants = group.Id }, token);
+        group = session.AiVariantGroup;
+        Assert.NotNull(group);
+        Assert.Equal(2, group.Children.Count);
+        Assert.False(group.Children[0].Visible);
+        Assert.True(group.Children[1].Visible);
+        Assert.NotNull(group.Children[1].Mask);
+        Assert.Equal(2, session.Document.Layers.Count);
     }
 
     [Fact]

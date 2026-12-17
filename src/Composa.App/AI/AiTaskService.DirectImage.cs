@@ -250,7 +250,8 @@ public sealed partial class AiTaskService
             else if (pixelPerfect)
             {
                 await ApplyPixelPerfectLayersAsync(target, request.Task, mode, remaining, prepared!, outputIsComposited: false,
-                    variants: variants > 1, localOutputMask: outputMask, targetAvailable, artboard, linked.Token);
+                    variants: variants > 1 || request.CollectVariants, appendTo: layerOnly ? null : request.AppendToVariants,
+                    localOutputMask: outputMask, targetAvailable, artboard, linked.Token);
                 remaining.Clear();
             }
             else

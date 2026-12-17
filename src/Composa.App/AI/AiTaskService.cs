@@ -1003,12 +1003,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
     }
 
     private static async Task ApplyPixelPerfectLayersAsync(EditorSession session, AiTaskKind task, AiOutputMode mode,
-        IReadOnlyList<SKBitmap> images, AiTaskInputs inputs, bool outputIsComposited, bool variants,
+        IReadOnlyList<SKBitmap> images, AiTaskInputs inputs, bool outputIsComposited, bool variants, Guid? appendTo,
         SKBitmap? localOutputMask, Func<bool>? targetAvailable, Guid? artboard, CancellationToken token)
     {
         var outputs = new List<AiOutput>();
         var adopted = false;
-        var hasEdits = false;
         try
         {
             await Task.Run(() =>
@@ -1026,7 +1025,6 @@ public sealed partial class AiTaskService : IAiTaskRunner
                         selection == null ? null : localOutputMask ?? stitchedMask ?? selection, token) is { } output)
                     {
                         outputs.Add(output);
-                        hasEdits = true;
                     }
                     else if (variants)
                     {
@@ -1038,10 +1036,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
             await WaitForResultTargetAsync(session, targetAvailable, token, artboard);
             // The model saw the visible canvas. Place the patch above that
             // composite so layers above the original selection aren't drawn twice.
-            if (hasEdits)
+            if (outputs.Count > 0)
             {
+                var append = appendTo is { } groupId && session.AiVariantGroup?.Id == groupId;
                 session.InsertAiOutput(task, outputs, group: mode == AiOutputMode.LayerGroup,
-                    variants: variants && outputs.Count > 1, atTop: true);
+                    variants: variants, atTop: !append, appendTo: appendTo);
                 adopted = true;
             }
             foreach (var image in images) image.Dispose();

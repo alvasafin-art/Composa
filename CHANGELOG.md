@@ -4,6 +4,15 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.45] - 2026-12-17
+
+- Edit position, size, fill, stroke, text and stacked layer effects in the unified Properties inspector. Customize the layout and edit artboards directly, including objects in the surrounding workspace.
+- Use contextual AI controls to edit prompt regions, see progress, and compare or repeat variants. The AI context outline follows the mask brush, and the crop rounds up to multiples of 32 pixels where the canvas allows it.
+- Pixel Perfect preserves surrounding detail and inserts edits as cropped layers with editable masks. The tooltip explains the limits around moved and removed objects.
+- Use faster depth-aware Gaussian defocus with smoother falloff and fewer repeated contours.
+- Show non-commercial weight terms for MoGe and ViTMatte. Retire MoGe-3 Wide INT8 and migrate that preference to MoGe-3 ViT-L FP16. Existing depth maps remain readable.
+- Compatibility: newer workspace features may save projects as CMPS 29. Studio 17.45 can open earlier CMPS projects.
+
 ## [1.3.0-preview.4.studio.17.44] - 2026-12-16
 
 - Reduce Pixel Perfect halos and seams around removed or moved objects while preserving nearby detail.
