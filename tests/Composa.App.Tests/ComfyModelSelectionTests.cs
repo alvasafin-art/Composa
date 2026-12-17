@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Automation;
 using Avalonia.VisualTree;
@@ -82,8 +83,10 @@ public class ComfyModelSelectionTests
         const string upscale = "4x_NMKD-Siax_200k.pth";
         const string mask = "alternate/portrait-mask.safetensors";
         using var handler = new Server();
+        handler.Objects["UpscaleModelLoader"]!["input"]!["required"]!["model_name"] =
+            new JsonArray(new JsonArray(upscale, "4x-UltraSharpV2.safetensors"), new JsonObject());
         handler.Objects["LoadBackgroundRemovalModel"]!["input"]!["required"]!["bg_removal_name"] =
-            new JsonArray("COMBO", new JsonObject { ["options"] = new JsonArray("birefnet.safetensors", mask) });
+            new JsonArray("COMBO", new JsonObject { ["options"] = new JsonArray("birefnet_v2_lite_dis5k_bf16.safetensors", mask) });
         using var http = new HttpClient(handler);
         var service = Service(http);
         var settings = new Settings { ComfyServerUrl = Lan };
@@ -112,6 +115,10 @@ public class ComfyModelSelectionTests
             Dispatcher.UIThread.RunJobs();
             var reset = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.Name == "ResetEditingModels");
             Assert.True(reset.IsEffectivelyEnabled);
+            Assert.Equal(advanced.TranslatePoint(new Point(0, advanced.Bounds.Height / 2), dialog)!.Value.Y,
+                reset.TranslatePoint(new Point(0, reset.Bounds.Height / 2), dialog)!.Value.Y, precision: 1);
+            Assert.Equal(Picker(AiTaskKind.ImageEdit).TranslatePoint(default, dialog)!.Value.X,
+                reset.TranslatePoint(default, dialog)!.Value.X, precision: 1);
             reset.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(dialog, "studio-settings-edit-defaults-ru"));

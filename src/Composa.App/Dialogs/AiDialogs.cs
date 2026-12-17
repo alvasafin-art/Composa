@@ -1434,7 +1434,7 @@ public static partial class AiDialogs
             resetEdits.HorizontalAlignment = HorizontalAlignment.Left;
             resetEdits.IsEnabled = commonEdit != null &&
                 OperationChoices(AiTaskKind.ImageEdit, commonEdit).Any(option => option.SelectionKey == commonEdit.SelectionKey);
-            var advanced = Ui.Column(12, resetEdits);
+            var advanced = Ui.Column(12);
             foreach (var task in AiSetupWizard.EditTasks)
                 advanced.Children.Add(Row(task, Locale.T(task.DisplayName())));
             foreach (var task in new[] { AiTaskKind.DecomposeImage, AiTaskKind.GenerateSvg })
@@ -1459,7 +1459,7 @@ public static partial class AiDialogs
             };
             advanced.Children.Add(Columns("2*,3*", Ui.Label(Locale.T("Restore Viewpoint with AI")), SetupInput(repairPicker)));
             operationTable.Child = AiSetupWizard.OperationLayout(Row, advanced, () => openPrompt?.Invoke(null, null),
-                advancedOpen, value => advancedOpen = value);
+                advancedOpen, value => advancedOpen = value, resetEdits);
         }
 
         void RenderModels()

@@ -14,7 +14,7 @@ internal sealed partial class AiSetupWizard
         AiTaskKind.GenerativeExpand, AiTaskKind.ChangeBackground, AiTaskKind.Harmonize];
 
     internal static Control OperationLayout(Func<AiTaskKind, string, Control> row, StackPanel advanced,
-        Action promptSettings, bool expanded = false, Action<bool>? remember = null)
+        Action promptSettings, bool expanded = false, Action<bool>? remember = null, Button? resetEdits = null)
     {
         advanced.IsVisible = expanded;
         var expand = SetupLink(T("Выбрать модели для отдельных операций", "Choose models per operation"), () =>
@@ -24,10 +24,12 @@ internal sealed partial class AiSetupWizard
         }, 13);
         expand.Name = "Advanced";
         expand.HorizontalAlignment = HorizontalAlignment.Left;
+        expand.VerticalAlignment = VerticalAlignment.Center;
+        Control editActions = resetEdits == null ? expand : Columns("2*,3*", expand, resetEdits);
         return Ui.Column(16, Heading(T("Модели по умолчанию", "Default models"), 16),
             Card(Ui.Column(13, row(AiTaskKind.GenerateImage, T("Создание изображений", "Image generation")),
                 row(AiTaskKind.ImageEdit, T("Редактирование изображений", "Image editing")),
-                expand, advanced), 18),
+                editActions, advanced), 18),
             Heading(T("Другие инструменты", "Other tools"), 16),
             Card(Ui.Column(13, row(AiTaskKind.ObjectSelection, T("Выделение и отделение от фона", "Selection and background removal")),
                 row(AiTaskKind.Upscale, T("Апскейл", "Upscale"))), 18),
