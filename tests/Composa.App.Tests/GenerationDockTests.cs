@@ -1283,6 +1283,268 @@ public class GenerationDockTests
         finally { session.MarkSaved("handoff.cmps", session.History.CurrentId); window.Close(); }
     }
 
+    private static void DrawCoffee(SKBitmap target, int variant = 0)
+    {
+        var file = variant == 2 ? "coffee-portrait.jpg" : "coffee.jpg";
+        using var photo = SKBitmap.Decode(Path.Combine(Screenshots.Root, "docs", "design", "auto-layout-library", "assets", file));
+        using var canvas = new SKCanvas(target);
+        var zoom = Math.Max((float)target.Width / photo.Width, (float)target.Height / photo.Height) * (variant == 3 ? 1.55f : 1);
+        canvas.Translate(target.Width / 2f, target.Height / 2f);
+        canvas.Scale(zoom);
+        using var paint = new SKPaint();
+        if (variant == 1) paint.ColorFilter = SKColorFilter.CreateColorMatrix(new float[] {
+            .3f,.6f,.1f,0,0, .3f,.6f,.1f,0,0, .3f,.6f,.1f,0,0, 0,0,0,1,0 });
+        canvas.DrawBitmap(photo, -photo.Width / 2f, -photo.Height / 2f, paint);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(1280, "ru", 1, false)]
+    [InlineData(980, "en", 2, true)]
+    [InlineData(900, "ru", 0, true)]
+    public void Toolbar_uses_the_shared_editor_and_the_right_completion_area(int width, string language, int theme, bool labels)
+    {
+        var app = (App)Application.Current!;
+        var original = app.CurrentTheme;
+        var before = Locale.Language;
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = width == 1280 ? 920 : 740 };
+        app.ApplyTheme((EditorTheme)theme);
+        window.Settings.AiShiftCanvas = false;
+        window.Settings.AiToolbarLabels = labels;
+        window.Show();
+        var session = EditorSession.NewCanvas(480, 320, SKColors.White);
+        DrawCoffee(session.ActiveLayer!.Pixels!);
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            ConnectFixture(window);
+            Pump();
+            Button Find(string name) => window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
+            void Click(string name) { Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
+            window.Canvas.Fit();
+            var origin = window.Canvas.ToScreen(default);
+            Click("AiToolsToggle");
+            Assert.True(Find("AiPrimary").TranslatePoint(default, window)!.Value.X < Find("AiRegions").TranslatePoint(default, window)!.Value.X);
+            Assert.False(window.RailButton(Tool.PromptRegion).IsEffectivelyVisible);
+            Assert.False(window.RailButton(Tool.RemoveObject).IsEffectivelyVisible);
+            Screenshots.Save(window, $"ai-toolbar-{width}");
+            Click("AiPrimary");
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(t => t.IsEffectivelyVisible);
+            prompt.Text = "Mori";
+            Pump();
+            Assert.Equal(origin, window.Canvas.ToScreen(default));
+            Click("AiPromptBoxes");
+            Assert.Equal(Tool.PromptRegion, session.Tool);
+            var region = session.AddPromptRegion(new(106, 6, 350, 172))!;
+            Pump();
+            Assert.False(Find("AiRun").IsEnabled);
+            session.ChangePromptRegion(region with { Prompt = "Бумажный фильтр" });
+            var other = session.AddPromptRegion(new(330, 138, 413, 233))!;
+            session.ChangePromptRegion(other with { Prompt = "Ручка чашки" });
+            Pump();
+            Assert.True(Find("AiRegionsDone").TranslatePoint(default, window)!.Value.X > window.Bounds.Width / 2);
+            Assert.True(Find("AiRun").IsEnabled);
+            Click("RegionPrompt1");
+            var x = Find("ToggleAllPromptRegions").TranslatePoint(default, window)!.Value.X;
+            Assert.Equal(x, Find("RegionEye1").TranslatePoint(default, window)!.Value.X, 1);
+            Assert.Equal(x, Find("RegionEye2").TranslatePoint(default, window)!.Value.X, 1);
+            Screenshots.Save(window, $"ai-regions-{width}");
+            Click("AiRegionsDone");
+            Assert.Equal(Tool.Move, session.Tool);
+            window.ApplyEditorArrangement(null, AiPanelPlacement.Sidebar);
+            Pump();
+            Assert.Equal("Mori", prompt.Text);
+            window.ApplyEditorArrangement(null, AiPanelPlacement.Toolbar);
+            Pump();
+            Assert.True(prompt.IsEffectivelyVisible);
+            Assert.Equal("Mori", prompt.Text);
+            window.SelectTool(Tool.Crop);
+            Pump();
+            Assert.True(Find("AiExpandConfirm").TranslatePoint(default, window)!.Value.X > window.Bounds.Width / 2);
+        }
+        finally
+        {
+            session.MarkSaved("toolbar.cmps");
+            window.Close();
+            app.ApplyTheme(original);
+            Locale.Language = before;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Toolbar_repeats_the_original_source_and_keeps_the_draft_when_switching_variants()
+    {
+        var colors = new List<SKColor>();
+        var original = Locale.Language;
+        Locale.Language = "ru";
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int variant = 0;
+        var server = new PartnerImageTests.Connection
+        {
+            Server = PartnerImageTests.Capabilities("gpt-image-2.5-sunburst"),
+            InspectUpload = image => colors.Add(image.GetPixel(0, 0)),
+            DrawResult = image => DrawCoffee(image, ++variant),
+            OnExecute = progress => progress?.Report(new AiOperationState { Status = AiOperationStatus.Running, Value = 63, Maximum = 100 }),
+            BeforeResult = token => pending.Task.WaitAsync(token)
+        };
+        var window = new MainWindow(null, _ => server) { Width = 1440, Height = 940 };
+        window.Settings.AiToolbarLabels = false;
+        window.Settings.AiShiftCanvas = true;
+        window.Settings.ComfyServerUrl = server.Address.ToString();
+        window.Settings.ComfyAdditionalPromptEnabled = false;
+        window.Settings.AiTaskEngineIds[AiTaskKind.ImageEdit.ToString()] = "chatgpt-image-2.5";
+        window.AiTasks.ApiKey = () => "test-only";
+        var session = EditorSession.NewCanvas(600, 400, SKColors.White);
+        DrawCoffee(session.ActiveLayer!.Pixels!);
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            window.AiTasks.SetConnectedForTests(server.Server);
+            Pump();
+            void Click(string name)
+            {
+                var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
+                Assert.True(button.IsEffectivelyEnabled);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+            }
+            async Task Run(string name)
+            {
+                int before = server.Graphs.Count;
+                var composer = window.GetVisualDescendants().OfType<Border>().Single(v => v.Name == "AiComposer");
+                var position = composer.TranslatePoint(default, window);
+                var origin = window.Canvas.ToScreen(default);
+                Click(name);
+                var cutoff = DateTime.UtcNow.AddSeconds(15);
+                if (before == 0)
+                {
+                    while (window.AiTasks.Operation?.Value != 63 && DateTime.UtcNow < cutoff)
+                    { await Task.Delay(10, TestContext.Current.CancellationToken); Pump(); }
+                    await Task.Delay(280, TestContext.Current.CancellationToken);
+                    Pump();
+                    Assert.Equal(position, composer.TranslatePoint(default, window));
+                    Assert.Equal(origin, window.Canvas.ToScreen(default));
+                    var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRun" && b.IsEffectivelyVisible);
+                    Assert.Equal("63 %", Assert.Single(button.GetVisualDescendants().OfType<TextBlock>()).Text);
+                    var fill = button.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AiProgressFill");
+                    Assert.Equal(.63, Assert.IsType<Avalonia.Media.ScaleTransform>(fill.RenderTransform).ScaleX, 2);
+                    Screenshots.Save(window, "ai-toolbar-progress");
+                    pending.TrySetResult();
+                }
+                while (window.AiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running && DateTime.UtcNow < cutoff)
+                { await Task.Delay(10, TestContext.Current.CancellationToken); Pump(); }
+                Pump();
+                Assert.True(window.AiTasks.Operation?.Status == AiOperationStatus.Completed, window.AiTasks.Operation?.Error);
+                Assert.Equal(before + 1, server.Graphs.Count);
+            }
+            Click("AiToolsToggle");
+            Click("AiPrimary");
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(t => t.IsEffectivelyVisible);
+            prompt.Text = "Сделай чёрно-белое фото для кофейного журнала";
+            Pump();
+            window.Canvas.Fit();
+            Pump();
+            Button VisibleButton(string name) => window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
+            var launch = VisibleButton("AiRun");
+            var more = VisibleButton("AiRunVariants");
+            Assert.Equal(launch.Bounds.Height, more.Bounds.Height);
+            Assert.Equal(launch.BorderThickness, more.BorderThickness);
+            Assert.Equal(launch.TranslatePoint(default, window)!.Value.Y, more.TranslatePoint(default, window)!.Value.Y);
+            Assert.Equal(launch.CornerRadius.TopLeft, more.CornerRadius.TopRight);
+            Assert.True(VisibleButton("AiPixelAlignment").TranslatePoint(default, window)!.Value.Y < prompt.TranslatePoint(default, window)!.Value.Y);
+            Screenshots.Save(window, "ai-toolbar-ready");
+            await Run("AiRun");
+            Screenshots.Save(window, "ai-toolbar-done");
+            Assert.Single(session.AiVariantGroup!.Children);
+            prompt.Text = "Сохрани фактуру керамики и тёплые оттенки";
+            await Run("AiRepeat");
+            Assert.Equal(2, session.AiVariantGroup!.Children.Count);
+            Assert.Equal(2, colors.Count);
+            Assert.Equal(colors[0], colors[1]);
+            Click("AiVariant0");
+            Assert.Equal("Сохрани фактуру керамики и тёплые оттенки", prompt.Text);
+            await Run("AiRepeat");
+            await WaitUntilReady();
+            Screenshots.Save(window, "ai-toolbar-variants");
+            window.Settings.AiResultsBelow = true;
+            await Run("AiRepeat");
+            Assert.Equal(4, session.AiVariantGroup!.Children.Count);
+            Assert.False(prompt.IsEffectivelyVisible);
+            Click("PreviousAiVariant");
+            Assert.Equal(3, window.GetVisualDescendants().OfType<Button>()
+                .Count(b => b.IsEffectivelyVisible && b.Name?.StartsWith("AiVariant") == true));
+            Screenshots.Save(window, "ai-toolbar-strip");
+            Click("AiReturn");
+            Assert.True(prompt.IsEffectivelyVisible);
+            Assert.Equal("Сохрани фактуру керамики и тёплые оттенки", prompt.Text);
+
+            async Task WaitUntilReady()
+            {
+                var idle = DateTime.UtcNow.AddSeconds(6);
+                while (!window.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "AiRunVariants" && b.IsEffectivelyVisible)
+                    && DateTime.UtcNow < idle)
+                { await Task.Delay(20, TestContext.Current.CancellationToken); Pump(); }
+            }
+            await WaitUntilReady();
+            // The progress button itself must cancel without submitting a second request.
+            pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Click("AiRun");
+            Assert.True(window.AiTasks.Operation?.Status is AiOperationStatus.Running or AiOperationStatus.Queued);
+            Click("AiRun");
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (window.AiTasks.Operation?.Status is AiOperationStatus.Running or AiOperationStatus.Queued && DateTime.UtcNow < deadline)
+            { await Task.Delay(10, TestContext.Current.CancellationToken); Pump(); }
+            Assert.Equal(AiOperationStatus.Cancelled, window.AiTasks.Operation?.Status);
+            Assert.Equal(4, session.AiVariantGroup!.Children.Count);
+        }
+        finally { pending.TrySetResult(); session.MarkSaved("repeat.cmps"); window.Close(); Locale.Language = original; }
+    }
+
+    [AvaloniaFact]
+    public void Toolbar_blank_canvas_with_a_selection_offers_fill_and_uses_the_same_draft_when_collapsed()
+    {
+        var window = new MainWindow { Width = 1152, Height = 720 };
+        window.Show();
+        var owner = EditorSession.NewCanvas(600, 900);
+        try
+        {
+            window.AddSession(owner);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Classic, AiPanelPlacement.Toolbar);
+            ConnectFixture(window);
+            window.Settings.AiToolbarLabels = true;
+            window.Canvas.Fit();
+            Pump();
+            void Click(string name)
+            {
+                var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+            }
+            var before = window.Canvas.ToScreen(new SKPoint(300, 450));
+            Click("AiToolsToggle");
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(t => t.IsEffectivelyVisible);
+            prompt.Text = "a winter lake";
+            Pump();
+            Assert.True(window.Canvas.ToScreen(new SKPoint(300, 450)).Y < before.Y);
+            Click("CollapseAiPrompt");
+            Click("AiPrimary");
+            Assert.Equal("a winter lake", prompt.Text);
+            Click("CloseAiPrompt");
+            owner.SelectRect(new SKRect(10, 10, 100, 100));
+            Pump();
+            var primary = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiPrimary" && b.IsEffectivelyVisible);
+            Assert.Equal(Locale.T("AI fill"), AutomationProperties.GetName(primary));
+            Screenshots.Save(window, "ai-toolbar-side");
+            window.SetCanvasOnly(true);
+            Pump();
+            Assert.False(primary.IsEffectivelyVisible);
+        }
+        finally { owner.MarkSaved("blank.cmps"); window.Close(); }
+    }
+
     private static void ConnectFixture(MainWindow window)
     {
         window.AiTasks.ApiKey = () => "test-only";

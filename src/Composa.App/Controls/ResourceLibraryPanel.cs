@@ -71,6 +71,7 @@ internal sealed partial class ResourceLibraryPanel : UserControl
         clear.Width = 24;
         clear.Height = 28;
         clear.Padding = new Thickness(0);
+        DockRow.SupportingAction(clear, Palette.Weak);
         clear.HorizontalAlignment = HorizontalAlignment.Right;
         clear.HorizontalContentAlignment = HorizontalAlignment.Center;
         query.Children.Add(clear);
@@ -86,7 +87,7 @@ internal sealed partial class ResourceLibraryPanel : UserControl
         {
             if (row == null) return null;
             var button = row.Entry is { } entry ? Tile(entry) : GroupRow(row.Group!);
-            button.Margin = new Thickness(row.Nested ? 26 : 10, 0, 10, 2);
+            button.Margin = new Thickness(row.Nested ? 22 : 6, 0, 6, 2);
             return button;
         });
         var scroll = new ScrollViewer
@@ -94,11 +95,11 @@ internal sealed partial class ResourceLibraryPanel : UserControl
             Content = cards, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
-        empty.Margin = new Thickness(10, 2, 10, 0);
+        empty.Margin = new Thickness(14, 4, 14, 0);
         empty.VerticalAlignment = VerticalAlignment.Top;
         empty.TextWrapping = TextWrapping.Wrap;
         warningBadge = Ui.Warning(warningText);
-        warningBadge.Margin = new Thickness(10, 2, 10, 0);
+        warningBadge.Margin = new Thickness(14, 4, 14, 0);
         warningBadge.VerticalAlignment = VerticalAlignment.Top;
         warningBadge.HorizontalAlignment = HorizontalAlignment.Left;
         warningBadge.IsVisible = false;
@@ -106,13 +107,13 @@ internal sealed partial class ResourceLibraryPanel : UserControl
 
         var folder = Ui.IconButton(Icons.Folder, "Open Library Folder", () => FolderRequested?.Invoke(), 15);
         folder.Name = "OpenLibraryFolder";
-        folder.Classes.Remove("flat");
+        DockRow.SupportingAction(folder);
         folder.Width = folder.MinWidth = 30;
         folder.Height = 28;
         folder.Padding = default;
         folder.HorizontalContentAlignment = HorizontalAlignment.Center;
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6,
-            Margin = new Thickness(10, 4, 10, 7), Children = { query, folder } };
+            Margin = new Thickness(14, 3, 10, 8), Children = { query, folder } };
         Grid.SetColumn(folder, 1);
         var layout = new Grid { Background = Brushes.Transparent, RowDefinitions = new RowDefinitions("Auto,*"), Children = { header } };
         Grid.SetRow(contents, 1); layout.Children.Add(contents);
@@ -206,13 +207,15 @@ internal sealed partial class ResourceLibraryPanel : UserControl
             Width = 38, Height = 29, Background = ThumbnailMatte, CornerRadius = new CornerRadius(3), ClipToBounds = true,
             Child = new Panel { Children = { fallback, image } }
         };
-        var title = Ui.Label(entry.Name, size: 12);
+        var title = Ui.Label(entry.Name, size: 13);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var line = PaintLayout.Columns("Auto,*", 8, preview, title);
         var tile = new Button
         {
-            Name = "LibraryResource", Tag = entry, Content = Ui.Row(8, preview, title),
-            MinWidth = 0, Padding = new Thickness(5), CornerRadius = new CornerRadius(5),
-            BorderBrush = Palette.Edge, BorderThickness = new Thickness(1),
+            Name = "LibraryResource", Tag = entry, Content = line,
+            MinWidth = 0, Padding = new Thickness(7, 4), CornerRadius = Palette.FieldRadius,
+            BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
         AutomationProperties.SetName(tile, entry.Name);
@@ -220,13 +223,13 @@ internal sealed partial class ResourceLibraryPanel : UserControl
         var message = missing.Length > 0 ? Locale.Message($"Missing fonts: {string.Join(", ", missing)}") : "";
         if (missing.Length > 0)
         {
-            var badge = new Border
-            {
-                Background = Palette.PanelRaised, CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 2),
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(4), Child = Ui.Label(Locale.T("Fonts missing"), Palette.Secondary, 10)
-            };
-            ((Panel)preview.Child!).Children.Add(badge);
+            line.RowDefinitions = new RowDefinitions("Auto,Auto");
+            Grid.SetRowSpan(preview, 2);
+            var note = Ui.Label(Locale.T("Fonts missing"), Palette.Secondary, 12);
+            note.TextTrimming = TextTrimming.CharacterEllipsis;
+            Grid.SetColumn(note, 1);
+            Grid.SetRow(note, 1);
+            line.Children.Add(note);
             AutomationProperties.SetHelpText(tile, message);
         }
         var details = new List<string> { entry.Name };
@@ -309,8 +312,14 @@ internal sealed partial class ResourceLibraryPanel : UserControl
     {
         foreach (var (id, tile) in realized)
         {
-            tile.Background = selectedIds.Contains(id) ? Palette.Selected : Brushes.Transparent;
-            tile.BorderBrush = selectedIds.Contains(id) ? Palette.Accent : Brushes.Transparent;
+            bool active = selectedIds.Contains(id);
+            tile.Background = active ? Palette.Selected : Brushes.Transparent;
+            tile.BorderBrush = Brushes.Transparent;
+            if (tile.Tag is LibraryEntry && tile.Content is Grid grid && grid.Children[1] is TextBlock caption)
+            {
+                caption.FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal;
+                caption.Foreground = active ? Palette.Foreground : Palette.Subheading;
+            }
         }
     }
 

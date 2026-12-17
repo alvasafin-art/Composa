@@ -6,7 +6,16 @@ namespace Composa.Editing;
 
 public sealed partial class EditorSession
 {
-    public Layer ConvertToSmartObject()
+    public Layer ConvertToSmartObject() => ConvertToSmartObjectCore(false);
+
+    public Layer BeginFilteredSmartObject()
+    {
+        if (IsInteracting || document.SelectedLayerIds.Count != 1 || ActiveLayer is not { } layer ||
+            (layer.Shape == null && layer.Text == null)) throw new InvalidOperationException("Select one text or shape layer.");
+        return ConvertToSmartObjectCore(true);
+    }
+
+    private Layer ConvertToSmartObjectCore(bool preview)
     {
         FinishText();
         var roots = SelectedRoots();
@@ -26,7 +35,7 @@ public sealed partial class EditorSession
             inner.Transform = LayerTransform.Identity(pixels.Width, pixels.Height);
             inner.Mask = null; inner.VectorMask = null; inner.Effects = null; inner.Visible = true; inner.Opacity = 1; inner.FillOpacity = 1; inner.Blend = BlendMode.Normal; inner.Clipped = false;
             inner.BlendIf = new();
-            inner.SharedTextStyle = inner.SharedAppearanceStyle = null;
+            inner.SharedFillStyle = inner.SharedStrokeStyle = inner.SharedTextStyle = inner.SharedAppearanceStyle = null;
             content.Layers.Add(inner); content.SetActive(inner.Id);
             instance = original.Clone(); instance.Text = null; instance.Shape = null;
             instance.SharedTextStyle = null;
@@ -39,7 +48,7 @@ public sealed partial class EditorSession
             content = new Document(document.Width, document.Height) { Resolution = document.Resolution, Depth = document.WorkingDepth, Profile = document.Profile };
             content.Layers.AddRange(roots.Select(layer => layer.Clone(newIds: true)));
             foreach (var layer in content.AllLayers())
-                foreach (var binding in new[] { layer.SharedTextStyle, layer.SharedAppearanceStyle })
+                foreach (var binding in new[] { layer.SharedTextStyle, layer.SharedAppearanceStyle, layer.SharedFillStyle, layer.SharedStrokeStyle })
                     if (binding != null && document.Styles.TryGetValue(binding.Id, out var style))
                         content.Styles.TryAdd(binding.Id, style);
             content.SetActive(content.Layers[^1].Id);
@@ -54,13 +63,15 @@ public sealed partial class EditorSession
         candidateSiblings.Add(instance);
         try { EnsureSmartBudget(candidate); }
         catch { source.Preview.Dispose(); throw; }
-        Apply("Convert to Smart Object", () =>
+        void Replace()
         {
             var index = siblings.IndexOf(roots[^1]);
             siblings.Insert(index + 1, instance);
             foreach (var root in roots) siblings.Remove(root);
             document.SetActive(instance.Id);
-        });
+        }
+        if (preview) { Begin("Add Smart Filter"); Replace(); }
+        else Apply("Convert to Smart Object", Replace);
         EditingMask = false; InvalidateAll(); LayersChanged?.Invoke(); return instance;
     }
 

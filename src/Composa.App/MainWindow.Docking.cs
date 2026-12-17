@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.VisualTree;
 using Composa.App.Controls;
+using Composa.Editing;
 
 namespace Composa.App;
 
@@ -16,6 +17,9 @@ public sealed partial class MainWindow
     private Control toolChrome = null!;
     private readonly ScrollViewer propertiesView = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private Action? cancelDockDrag;
+    private Button moreTools = null!;
+    internal MenuFlyout ToolOverflow { get; } = new() { Placement = PlacementMode.Top };
+
     private void PlaceTools(string position)
     {
         settings.ToolsPosition = position is "Bottom" or "Right" or "RightInner" or "LeftInner" ? position : "Left";
@@ -32,15 +36,15 @@ public sealed partial class MainWindow
         toolSurface.BorderThickness = bottom ? default : right != inner ? new Thickness(1, 0, 0, 0) : new Thickness(0, 0, 1, 0);
         scroll.Background = null;
         scroll.VerticalScrollBarVisibility = bottom ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
-        scroll.HorizontalScrollBarVisibility = bottom ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        // Fluent auto-hide overlays the scroll bar over the buttons when the rail is narrow.
-        scroll.AllowAutoHide = !bottom;
+        ToolOverflow.Hide();
+        moreTools.IsVisible = false;
         toolSurface.CornerRadius = new CornerRadius(bottom ? 14 : 0);
         toolSurface.ClipToBounds = true;
         toolSurface.Padding = bottom ? new Thickness(12, 8) : new Thickness(0, 6, 0, 0);
         toolChrome.HorizontalAlignment = bottom ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         toolChrome.VerticalAlignment = bottom ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         toolChrome.Margin = bottom ? new Thickness(10, 0, 10, 12) : default;
+        UpdateFitInset();
         rail.Margin = bottom ? default : new Thickness(0, 8);
         if (rail.Children.LastOrDefault() is StackPanel colors)
         {
@@ -61,10 +65,106 @@ public sealed partial class MainWindow
         {
             button.GroupPlacement = bottom ? PlacementMode.Top : right ? PlacementMode.LeftEdgeAlignedTop : PlacementMode.RightEdgeAlignedTop;
             if (bottom) button.Height = 32;
+            else
+            {
+                button.ClearValue(WidthProperty);
+                button.IsVisible = true;
+            }
         }
+        ArrangeAiTools();
+        if (bottom) FitBottomTools(rail);
+        else rail.Spacing = 2;
         ToolButton.SetPassiveTip(toolSurface, "Drag the top edge to dock tools on the left, right or bottom");
         toolChrome.ZIndex = 3;
         Grid.SetColumn(toolChrome, bottom ? 3 : right ? (inner ? 4 : 6) : (inner ? 2 : 0));
+    }
+
+    private double ToolInset => !settings.CanvasOnly && settings.ToolsPosition == "Bottom"
+        ? toolChrome.Margin.Bottom + toolSurface.Padding.Top + 32 + toolSurface.Padding.Bottom : 0;
+
+    private void UpdateFitInset()
+    {
+        double inset = ToolInset;
+        if (settings.AiShiftCanvas && aiToolbarOverlay.IsVisible)
+            inset += aiToolbarOverlay.Bounds.Height + 10;
+        if (Math.Abs(inset - canvas.FitBottomInset) < .5) return;
+        canvas.PreserveFitForWorkspaceChange();
+        canvas.FitBottomInset = inset;
+    }
+
+    private void FitBottomTools(StackPanel rail)
+    {
+        if (rail.Orientation != Orientation.Horizontal || canvas.Bounds.Width <= 0) return;
+        // Budget complete slots in physical pixels. At fractional scaling even a small
+        // rounding difference on each button used to push the swatches off the end.
+        bool compact = canvas.Bounds.Width < 180;
+        toolChrome.Margin = compact ? new Thickness(0, 0, 0, 12) : new Thickness(10, 0, 10, 12);
+        toolSurface.Padding = new Thickness(compact ? 4 : 12, 8);
+        var colors = (StackPanel)rail.Children[^1];
+        colors.Margin = compact ? default : new Thickness(6, 0, 0, 0);
+        double scale = RenderScaling;
+        double gap = Math.Ceiling(2 * scale);
+        double colorWidth = 32 + colors.Spacing + colors.Children[1].Width + colors.Margin.Left;
+        double room = Math.Floor((canvas.Bounds.Width - toolChrome.Margin.Left - toolChrome.Margin.Right
+            - toolSurface.Padding.Left - toolSurface.Padding.Right - colorWidth) * scale) - 6;
+        var tools = ToolbarAiMode ? StandardTools : ToolList;
+        if (ToolbarAiMode)
+        {
+            room -= Math.Ceiling(aiTools.Width * scale) + gap + 4;
+            toolButtons[Tool.RemoveObject].IsVisible = toolButtons[Tool.PromptRegion].IsVisible = false;
+        }
+        int slots = Math.Clamp((int)(room / (Math.Ceiling(28 * scale) + gap)), 1, tools.Length);
+        bool overflow = slots < tools.Length;
+        int count = overflow ? slots - 1 : slots;
+        double width = Math.Clamp(Math.Floor((Math.Floor(room / slots) - gap) / scale), 28, 36);
+        rail.Spacing = gap / scale;
+        moreTools.Width = width;
+        moreTools.IsVisible = overflow;
+
+        // Reserve the last visible slot for the chosen tool when it comes from More.
+        int current = Array.FindIndex(tools, entry => toolButtons[entry.Tool].IsChecked == true);
+        int regular = current >= count ? count - 1 : count;
+        for (int i = 0; i < tools.Length; i++)
+        {
+            var button = toolButtons[tools[i].Tool];
+            bool visible = i < regular || (count > 0 && i == current);
+            if (button.IsVisible != visible && ToolOverflow.IsOpen) ToolOverflow.Hide();
+            button.IsVisible = visible;
+            button.Width = width;
+        }
+    }
+
+    private void OpenToolOverflow()
+    {
+        if (ToolOverflow.IsOpen) { ToolOverflow.Hide(); return; }
+        ToolOverflow.Items.Clear();
+        foreach (var (tool, icon, _) in ToolList)
+        {
+            var button = toolButtons[tool];
+            if (button.IsVisible || ToolbarAiMode && tool is Tool.PromptRegion or Tool.RemoveObject) continue;
+            var title = tool switch
+            {
+                Tool.PromptRegion => "AI region", Tool.RemoveObject => "Remove Object",
+                Tool.Text => "Type", Tool.Shape => "Shape", Tool.CloneStamp => "Clone Stamp",
+                _ => button.Current?.Name ?? tool.ToString()
+            };
+            var item = new MenuItem
+            {
+                Header = Locale.T(title), Icon = Icons.Create(button.Current?.Icon ?? icon, 16),
+                Tag = tool, IsEnabled = button.IsEnabled && session != null
+            };
+            if (button.HasGroup)
+            {
+                foreach (var variant in button.CreateGroupItems()) item.Items.Add(variant);
+            }
+            else
+            {
+                item.InputGesture = RailShortcut(tool)?.Gesture;
+                item.Click += (_, _) => { SelectTool(tool); canvas.Focus(); };
+            }
+            ToolOverflow.Items.Add(item);
+        }
+        if (ToolOverflow.Items.Count > 0) ToolOverflow.ShowAt(moreTools);
     }
 
     private void AttachPanelDrag(Control header, string title, bool topOnly = false)

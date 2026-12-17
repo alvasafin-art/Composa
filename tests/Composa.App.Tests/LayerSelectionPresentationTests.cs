@@ -39,7 +39,12 @@ public class LayerSelectionPresentationTests
             var secondRow = Row(window, second);
             var rotation = Field(window, "TransformRotation");
             var alignment = Control<ComboBox>(window, "AlignmentReference");
-            var size = Control<TextBlock>(window, "MoveLayerSize");
+            var geometry = Control<StackPanel>(window, "InspectorGeometry");
+            var width = Field(window, "TransformW");
+            var height = Field(window, "TransformH");
+            Assert.True(width.IsEffectivelyVisible && height.IsEffectivelyVisible);
+            Assert.Equal(48m, width.Value);
+            Assert.Equal(48m, height.Value);
             var selected = firstRow.Background;
             var unselected = secondRow.Background;
             Assert.NotSame(selected, unselected);
@@ -55,8 +60,11 @@ public class LayerSelectionPresentationTests
             Assert.Same(selected, secondRow.Background);
             Assert.Same(rotation, Field(window, "TransformRotation"));
             Assert.Same(alignment, Control<ComboBox>(window, "AlignmentReference"));
-            Assert.Same(size, Control<TextBlock>(window, "MoveLayerSize"));
-            Assert.Contains("96 × 72", size.Text);
+            Assert.Same(geometry, Control<StackPanel>(window, "InspectorGeometry"));
+            Assert.Same(width, Field(window, "TransformW"));
+            Assert.Same(height, Field(window, "TransformH"));
+            Assert.Equal(96m, width.Value);
+            Assert.Equal(72m, height.Value);
             Assert.Equal(20m, rotation.Value);
 
             rotation.Value = 32;
@@ -93,12 +101,12 @@ public class LayerSelectionPresentationTests
 
             session.SelectLayer(shape.Id);
             Pump(window);
-            Field(window, "CornerTopLeft").Value = 18;
+            Field(window, "CommonCornerRadius").Value = 18;
             Assert.Equal(18, shape.Shape!.CornerRadius);
             session.RasterizeShape(shape);
             Pump(window);
             Assert.Equal(shape.Id, session.Document.ActiveLayerId);
-            Assert.DoesNotContain(window.GetVisualDescendants().OfType<NumericUpDown>(), control => control.Name == "CornerTopLeft");
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<NumericUpDown>(), control => control.Name is "CornerTopLeft" or "CommonCornerRadius");
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<NumericUpDown>(), control => control.Name == "TextSize");
 
             session.SelectLayer(raster.Id);
@@ -144,6 +152,7 @@ public class LayerSelectionPresentationTests
                 session.SelectLayer(first.Id);
                 Pump(window);
                 var rotation = Field(window, "TransformRotation");
+                Assert.True(rotation.IsEffectivelyVisible);
                 session.SelectLayer(second.Id);
                 Pump(window);
                 Assert.Same(rotation, Field(window, "TransformRotation"));

@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -14,6 +16,63 @@ namespace Composa.App.Tests;
 
 public sealed class SharedStylesUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Paint_style_palette_saves_edits_and_reopens_an_independent_gradient(bool stroke)
+    {
+        var window = new MainWindow { Width = 1440, Height = 960 };
+        var s = EditorSession.NewCanvas(640, 420, SKColors.White);
+        try
+        {
+            window.Show();
+            window.AddSession(s);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            var shape = s.AddShape(new ShapeStyle(ShapeKind.Rectangle, 0xff224466, 0) { Stroke = 0xff553344 },
+                new SKRect(60, 45, 210, 150))!;
+            window.SelectTool(Tool.Move);
+            Pump();
+            void Library()
+            {
+                var picker = window.GetVisualDescendants().OfType<Button>().Where(c => c.Name == "DocumentColorPicker").ElementAt(stroke ? 1 : 0);
+                picker.BringIntoView();
+                Pump();
+                Click(picker);
+                Pump();
+            }
+            Library();
+            Click(Find<Button>(window, "NewPaintStyle"));
+            Pump();
+            var dialog = Assert.Single(window.OwnedWindows);
+            Find<TextBox>(dialog, "NewLayerStyleName").Text = "Ocean";
+            Accept(dialog);
+            var style = Assert.Single(s.Document.Styles.Values);
+            Assert.Equal(stroke ? LayerStyleKind.Stroke : LayerStyleKind.Fill, style.Kind);
+            Library();
+            Assert.True(Screenshots.Save(window, stroke ? "stroke-style-library" : "fill-style-library"));
+            Click(Find<Button>(window, "EditDocumentStyle"));
+            Pump();
+            var panel = Find<StackPanel>(window, "PaintStyleEditor");
+            Find<TextBox>(panel, "SharedStyleName").Text = "Gradient";
+            panel.GetVisualDescendants().OfType<ComboBox>().Single(c => c.ItemCount == 4).SelectedIndex = 1;
+            Pump();
+            var field = panel.GetVisualDescendants().OfType<PaintValueField>().First(c => c.IsEffectivelyVisible);
+            Assert.True(field.Focus());
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Pump();
+            Assert.True(panel.IsEffectivelyVisible);
+            Assert.Equal("Ocean", s.Document.Styles[style.Id].Name);
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Pump();
+            Assert.Equal("Gradient", s.Document.Styles[style.Id].Name);
+            Assert.NotNull(stroke ? shape.Shape!.StrokeGradient : shape.Shape!.FillGradient);
+            Assert.Null(stroke ? shape.Shape!.FillGradient : shape.Shape!.StrokeGradient);
+            Library();
+            Assert.Single(window.GetVisualDescendants().OfType<Button>(), c => c.Name == "EditDocumentStyle");
+        }
+        finally { s.MarkSaved("palette.cmps"); window.Close(); }
+    }
+
     [AvaloniaFact]
     public void Shared_text_style_menu_discloses_scope_saves_edits_and_reverts_one_field()
     {
@@ -32,7 +91,7 @@ public sealed class SharedStylesUiTests
             s.SelectLayer(first.Id);
             Pump();
 
-            var actions = Find<Button>(window, "SharedTextStyleActions");
+            var actions = ActionsFor(window, "Text");
             Menu(actions, "Save as Style…");
             var save = Assert.Single(window.OwnedWindows);
             Find<TextBox>(save, "NewLayerStyleName").Text = "Цена";
@@ -42,30 +101,40 @@ public sealed class SharedStylesUiTests
 
             s.SelectLayer(second.Id);
             Pump();
-            var picker = Find<ComboBox>(window, "SharedTextStylePicker");
-            Assert.Equal(2, picker.Items.Count);
-            picker.SelectedIndex = 1;
+            var picker = Library(window, "Text");
+            Assert.Single(picker.Items);
+            var search = Find<TextBox>(window, "StyleSearch");
+            search.Text = "missing";
+            Pump();
+            Assert.Empty(picker.Items);
+            search.Text = "це";
+            Pump();
+            Assert.Single(picker.Items);
+            Assert.True(Screenshots.Save(window, "shared-style-library"));
+            Click(Find<Button>(picker, "ApplyDocumentStyle"));
+            Pump();
             Assert.Equal(style.Id, second.SharedTextStyle!.Id);
             s.SetTextColor(0xff184e99);
             Assert.True(Find<TextBlock>(window, "TextStyleOverrides").IsVisible);
             Assert.True(Screenshots.Save(window, "shared-text-style-1280"));
 
-            actions = Find<Button>(window, "SharedTextStyleActions");
+            actions = ActionsFor(window, "Text");
             Menu(actions, "Edit Style…");
-            var editor = Assert.Single(window.OwnedWindows);
+            var editor = Find<StackPanel>(window, "SharedTextStyleEditor");
             Assert.Contains("2", Find<TextBlock>(editor, "SharedStyleLinkedCount").Text);
             var size = Find<NumericUpDown>(editor, "SharedStyleFontSize");
             size.Value = 42;
             Assert.Equal(31, first.Text!.Size);
-            Assert.True(Screenshots.Save(editor, "shared-style-edit-scope"));
-            Accept(editor);
+            Assert.True(Screenshots.Save(window, "shared-style-edit-scope"));
+            Click(Find<Button>(editor, "SaveStyleChanges"));
+            Pump();
             Assert.Equal(42, first.Text.Size);
             Assert.Equal(42, second.Text!.Size);
             Assert.Equal(0xff184e99u, second.Text.Color);
             Assert.Equal(0xff523824u, first.Text.Color);
             Assert.True(Screenshots.Save(window, "shared-text-style-applied-1280"));
 
-            actions = Find<Button>(window, "SharedTextStyleActions");
+            actions = ActionsFor(window, "Text");
             var menu = Open(actions);
             var reset = FindMenuItem(menu.Items, "Revert to Style Value");
             Click(FindMenuItem(reset.Items, "Text Color"));
@@ -109,7 +178,7 @@ public sealed class SharedStylesUiTests
             s.ChangeShapeStyle(second, second.Shape! with { Stroke = 0xff205d46 });
             Assert.True(Find<TextBlock>(window, "AppearanceStyleOverrides").IsVisible);
             Assert.True(Screenshots.Save(window, "shared-appearance-style-1280"));
-            var actions = Find<Button>(window, "SharedAppearanceStyleActions");
+            var actions = ActionsFor(window, "Appearance");
             Menu(actions, "Edit Style…");
             Assert.Empty(window.OwnedWindows);
             var editor = Find<Grid>(window, "FilterWorkspace");
@@ -161,7 +230,7 @@ public sealed class SharedStylesUiTests
             window.SelectTool(Tool.Move);
             Pump();
             var steps = session.History.Count;
-            Menu(Find<Button>(window, "SharedAppearanceStyleActions"), "Edit Style…");
+            Menu(ActionsFor(window, "Appearance"), "Edit Style…");
             var editor = Find<Grid>(window, "FilterWorkspace");
             Assert.Contains("3", Find<TextBlock>(editor, "SharedStyleLinkedCount").Text);
             Assert.True(Screenshots.Save(window, "shared-appearance-style-properties"));
@@ -174,6 +243,27 @@ public sealed class SharedStylesUiTests
             Click(Find<Button>(editor, "SharedStyleExpandDropShadow"));
             Pump();
             Assert.Empty(window.OwnedWindows);
+            var color = Find<PaintValueField>(editor, "EffectColorHex");
+            var swatch = Assert.IsType<StackPanel>(color.Parent).Children.OfType<ColorSwatch>().Single();
+            swatch.BringIntoView();
+            Pump();
+            var original = first.Effects!.Shadow!.Color;
+            var at = swatch.TranslatePoint(new Point(8, 8), window)!.Value;
+            window.MouseMove(at);
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            Pump();
+            var local = Assert.IsType<Grid>(PropertiesTest.FindColor(window));
+            local.GetVisualDescendants().OfType<WorkingColorPicker>().Single().Set(SKColors.Lime);
+            Assert.Equal((uint)SKColors.Lime, first.Effects!.Shadow!.Color);
+            Assert.Equal((uint)SKColors.Lime, second.Effects!.Shadow!.Color);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Pump();
+            Assert.Null(PropertiesTest.FindColor(window));
+            Assert.Same(editor, PropertiesTest.Open(window));
+            Assert.Equal(original, first.Effects!.Shadow!.Color);
+            Assert.Equal(original, second.Effects!.Shadow!.Color);
+            Assert.Equal(steps, session.History.Count);
             var distance = Assert.Single(editor.GetVisualDescendants().OfType<SliderField>(), field => field.Label == "Distance");
             distance.Nudge(-10);
             Assert.Equal(2, first.Effects!.Shadow!.Distance);
@@ -203,7 +293,7 @@ public sealed class SharedStylesUiTests
             Assert.Equal(2, session.Document.Find(third.Id)!.Effects!.Shadow!.Distance);
 
             Pump();
-            Menu(Find<Button>(window, "SharedAppearanceStyleActions"), "Edit Style…");
+            Menu(ActionsFor(window, "Appearance"), "Edit Style…");
             editor = Find<Grid>(window, "FilterWorkspace");
             Click(Find<Button>(editor, "SharedStyleExpandDropShadow"));
             Pump();
@@ -243,7 +333,7 @@ public sealed class SharedStylesUiTests
             session.SetTextColor(0xff275389);
             var color = second.Text!.Color;
             Pump();
-            Button Actions() => Find<Button>(window, "SharedTextStyleActions");
+            Button Actions() => ActionsFor(window, "Text");
 
             Menu(Actions(), "Delete Style…");
             var dialog = Assert.Single(window.OwnedWindows);
@@ -256,7 +346,7 @@ public sealed class SharedStylesUiTests
             Assert.Null(first.SharedTextStyle);
             Assert.Null(second.SharedTextStyle);
             Assert.Equal(color, second.Text.Color);
-            Assert.Equal(2, Find<ComboBox>(window, "SharedTextStylePicker").Items.Count);
+            Assert.Single(Library(window, "Text").Items);
 
             var menu = Open(Actions());
             var saved = FindMenuItem(menu.Items, "Delete Saved Style");
@@ -265,7 +355,7 @@ public sealed class SharedStylesUiTests
             Pump();
             Accept(Assert.Single(window.OwnedWindows));
             Assert.Empty(session.Document.Styles);
-            Assert.Single(Find<ComboBox>(window, "SharedTextStylePicker").Items);
+            Assert.Empty(Library(window, "Text").Items);
         }
         finally
         {
@@ -273,6 +363,64 @@ public sealed class SharedStylesUiTests
             session.MarkSaved("delete-text-style.cmps");
             window.Close();
         }
+    }
+
+    private static ListBox Library(MainWindow window, string kind)
+    {
+        if (!window.GetVisualDescendants().OfType<ListBox>().Any(p => p.Name == "DocumentStyles"))
+        {
+            Click(Find<Button>(window, "Shared" + kind + "StylePicker"));
+            Pump();
+            window.UpdateLayout();
+        }
+        return Find<ListBox>(window, "DocumentStyles");
+    }
+
+    private static Button ActionsFor(MainWindow window, string kind)
+    {
+        Library(window, kind);
+        return Find<Button>(window, "Shared" + kind + "StyleActions");
+    }
+
+    [AvaloniaFact]
+    public void Pencil_copies_selected_type_into_a_draft_and_one_save_is_undoable()
+    {
+        var window = new MainWindow { Width = 1280, Height = 720 };
+        var s = EditorSession.NewCanvas(600, 360);
+        try
+        {
+            window.Show();
+            window.AddSession(s);
+            var first = s.AddText(new(20, 40), new TextStyle { Text = "Title", Size = 22 });
+            var style = s.CreateLayerStyle(first, LayerStyleKind.Text, "Title")!;
+            var second = s.AddText(new(20, 120), new TextStyle { Text = "Sample", Size = 44 });
+            window.SelectTool(Tool.Move);
+            Pump();
+            var steps = s.History.Count;
+            void Copy()
+            {
+                Click(Find<Button>(Library(window, "Text"), "EditDocumentStyle"));
+                Pump();
+                Click(Find<Button>(window, "UpdateStyleFromSelection"));
+                Pump();
+                Assert.Equal(44, Find<NumericUpDown>(window, "SharedStyleFontSize").Value);
+                Assert.Equal(22, first.Text!.Size);
+                Assert.Equal(steps, s.History.Count);
+            }
+            Copy();
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Pump();
+            Assert.Equal(22, s.Document.Styles[style.Id].Text!.Size);
+            Copy();
+            Click(Find<Button>(window, "SaveStyleChanges"));
+            Pump();
+            Assert.Equal(steps + 1, s.History.Count);
+            Assert.Equal(44, first.Text!.Size);
+            Assert.Null(second.SharedTextStyle);
+            s.Undo();
+            Assert.Equal(22, s.Document.Styles[style.Id].Text!.Size);
+        }
+        finally { s.MarkSaved("styles.cmps"); window.Close(); }
     }
 
     private static ContextMenu Open(Button actions)
@@ -296,7 +444,7 @@ public sealed class SharedStylesUiTests
         Pump();
     }
 
-    private static MenuItem FindMenuItem(IEnumerable<object> items, string label) =>
+    private static MenuItem FindMenuItem(IEnumerable<object?> items, string label) =>
         Assert.Single(items.OfType<MenuItem>(), item => Equals(item.Header, Locale.T(label)));
 
     private static T Find<T>(Control window, string name) where T : Control =>

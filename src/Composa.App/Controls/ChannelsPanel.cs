@@ -18,7 +18,7 @@ public sealed class ChannelsPanel : UserControl
     private EditorSession? session;
     private readonly StackPanel rows = new();
     private readonly DispatcherTimer refreshTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
-    private readonly TextBlock target = Ui.Label(Locale.T("No document"), Palette.Secondary);
+    private readonly TextBlock target = Ui.Label(Locale.T("No document"), Palette.Secondary, 12);
     private readonly Button add, saveSelection, loadSelection, delete;
     private bool rebuilding;
     private bool showedMaskTarget;
@@ -33,8 +33,17 @@ public sealed class ChannelsPanel : UserControl
         saveSelection = Ui.IconButton(Icons.Mask, "Save selection as an alpha channel", () => NewRequested?.Invoke(true));
         loadSelection = Ui.TextButton("Load selection", () => { if (session?.EditingAlphaChannel is { } alpha) session.LoadSelection(alpha); });
         delete = Ui.IconButton(Icons.Trash, "Delete selected alpha channel", () => { if (session?.EditingAlphaChannel is { } alpha) session.DeleteSelectionChannel(alpha); });
-        var buttons = Ui.Row(8, add, saveSelection, loadSelection, delete);
-        buttons.Margin = new Thickness(8, 4); target.Margin = new Thickness(8, 4); target.TextTrimming = TextTrimming.CharacterEllipsis;
+        foreach (var action in new[] { add, saveSelection, delete })
+        {
+            action.Width = action.Height = 30;
+            action.Padding = default;
+            DockRow.SupportingAction(action);
+        }
+        var buttons = Ui.Row(5, add, saveSelection, loadSelection, delete);
+        buttons.HorizontalAlignment = HorizontalAlignment.Center;
+        buttons.Margin = new Thickness(6, 6);
+        target.Margin = new Thickness(14, 2, 14, 8);
+        target.TextTrimming = TextTrimming.CharacterEllipsis;
         var panel = new DockPanel(); DockPanel.SetDock(target, Dock.Top); DockPanel.SetDock(buttons, Dock.Bottom);
         panel.Children.Add(target); panel.Children.Add(buttons); panel.Children.Add(new ScrollViewer { Content = rows, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
         Content = panel;
@@ -132,15 +141,24 @@ public sealed class ChannelsPanel : UserControl
     private void AddRow(string name, SKBitmap pixels, bool visible, bool selected, Action select, Action toggle, RgbChannels? channel = null, string? alpha = null)
     {
         var current = session!;
-        var eye = Ui.IconButton(visible ? Icons.Eye : Icons.EyeOff, "Toggle channel visibility", () => Run(toggle)); eye.Width = 28;
+        var eye = Ui.IconButton(visible ? Icons.Eye : Icons.EyeOff, "Toggle channel visibility", () => Run(toggle));
+        eye.Width = eye.Height = 28;
+        eye.Padding = default;
+        eye.Content = Icons.Create(visible ? Icons.Eye : Icons.EyeOff, 15, visible ? Palette.Secondary : Palette.Weak);
+        eye.HorizontalContentAlignment = HorizontalAlignment.Center;
+        eye.VerticalContentAlignment = VerticalAlignment.Center;
         var displayName = alpha == null ? Locale.T(name) : name;
-        var label = Ui.Label(displayName); label.TextTrimming = TextTrimming.CharacterEllipsis; ToolTip.SetTip(label, displayName);
+        var label = Ui.Label(displayName, selected ? Palette.Foreground : Palette.Subheading, 13, selected ? FontWeight.SemiBold : FontWeight.Normal);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(label, displayName);
         var grid = new Grid { ColumnDefinitions = new("Auto,44,*"), ColumnSpacing = 6 };
         grid.Children.Add(eye);
         var image = new Image { Source = Ui.ToAvaloniaBitmap(pixels, 56, displayProfile), Width = 38, Height = 28, Stretch = Stretch.Uniform };
         Grid.SetColumn(image, 1); grid.Children.Add(image); Grid.SetColumn(label, 2); grid.Children.Add(label);
         var row = new Border { Name = alpha == null ? "Channel" + name : "AlphaChannelRow", Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent,
-            Margin = new Thickness(4, 0), CornerRadius = Palette.Capsule, Padding = new Thickness(Palette.CompactCapsulePadding.Left, 2), MinHeight = 34 };
+            Margin = new Thickness(6, 0), Padding = new Thickness(Palette.CompactCapsulePadding.Left, 4), MinHeight = 36 };
+        DockRow.EnableHover(row);
         row.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed || eye.IsPointerOver) return;

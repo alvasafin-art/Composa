@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     /// <summary>Keys that pick tools or act on the canvas without a menu entry; letters also work with Shift held.</summary>
     private readonly List<Shortcut> toolKeys = [];
     private readonly List<(MenuItem Item, Shortcut Command)> menuItems = [];
+    private MenuItem? aiObjectSelectionEntry, aiRelightEntry;
     private MenuItem? undoItem, redoItem, mergeItem, clipItem, clearItem;
     private readonly List<(MenuItem Item, Func<ViewOptions, bool> Checked)> viewToggles = [];
     /// <summary>The Window menu's checkboxes, by the title of the dock section each shows or hides.</summary>
@@ -46,13 +47,13 @@ public sealed partial class MainWindow
         {
             Background = Palette.Window,
             Height = double.NaN, MinHeight = 30,
-            ItemsPanel = new FuncTemplate<Panel?>(() => new WrapPanel())
+            ItemsPanel = new FuncTemplate<Panel?>(() => new WrapPanel { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center })
         };
         const KeyModifiers ctrl = KeyModifiers.Control, shift = KeyModifiers.Shift, alt = KeyModifiers.Alt;
 
         MenuItem Top(string header, params object[] items)
         {
-            var top = new MenuItem { Header = Locale.T(header) };
+            var top = new MenuItem { Header = Locale.T(header), Padding = new Avalonia.Thickness(5, 0), Height = 20, MinHeight = 0 };
             foreach (var item in items) top.Items.Add(item);
             top.SubmenuOpened += (_, e) =>
             {
@@ -61,11 +62,12 @@ public sealed partial class MainWindow
             menu.Items.Add(top);
             return top;
         }
-        MenuItem Item(string name, Action run, Key key = Key.None, KeyModifiers modifiers = KeyModifiers.None, Func<bool>? enabled = null, bool needsDocument = true, string? id = null, bool viewOnly = false, string? unavailableReason = null)
+        MenuItem Item(string name, Action run, Key key = Key.None, KeyModifiers modifiers = KeyModifiers.None, Func<bool>? enabled = null, bool needsDocument = true, string? id = null, bool viewOnly = false, string? unavailableReason = null, string searchTerms = "")
         {
             var gesture = key == Key.None ? null : new KeyGesture(key, modifiers);
             var guard = needsDocument ? () => HasDocument && (enabled?.Invoke() ?? true) : enabled;
-            var command = new Shortcut(id ?? name.TrimEnd('…'), name.TrimEnd('…'), "Menus", gesture, run, guard, viewOnly: viewOnly) { UnavailableReason = unavailableReason };
+            var command = new Shortcut(id ?? name.TrimEnd('…'), name.TrimEnd('…'), "Menus", gesture, run, guard, viewOnly: viewOnly)
+                { UnavailableReason = unavailableReason, SearchTerms = searchTerms };
             commands.Add(command);
             var item = new MenuItem { Header = Locale.T(name), InputGesture = gesture };
             item.Click += (_, _) => Execute(command);
@@ -90,15 +92,14 @@ public sealed partial class MainWindow
             Item("Place Linked Smart Object…", () => _ = ChooseSmartObjectFile(true)),
             Item("Place Embedded Smart Object…", () => _ = ChooseSmartObjectFile(false)),
             Line(),
-            Item("Save", () => _ = Save(session!, false), Key.S, ctrl),
+            Item("Save", () => _ = Save(session!, false, resumeTyping: true), Key.S, ctrl),
             Item("Save As…", () => _ = Save(session!, true), Key.S, ctrl | shift),
             Item("Save as PSD…", () => _ = Save(session!, true, photoshop: true), enabled: () => session?.ActiveArtboard == null),
             Line(),
-            Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.ActiveArtboard != null),
-            Item("Export PNG…", () => _ = Export(ExportFormat.Png), Key.E, ctrl | shift),
-            Item("Export JPEG…", () => _ = Export(ExportFormat.Jpeg), Key.S, ctrl | shift | alt),
-            Item("Export WebP…", () => _ = Export(ExportFormat.Webp)),
-            Item("Export TIFF…", () => _ = Export(ExportFormat.Tiff)),
+            Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.Artboards.Count > 0),
+            Item("Export PNG…", () => _ = ExportImage(true, PickExportPath), Key.E, ctrl | shift, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true),
+            Item("Export…", () => _ = ExportImage(false, PickExportPath), Key.S, ctrl | shift | alt, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true,
+                searchTerms: "PNG JPEG JPG WebP TIFF TIF"),
             Line(),
             Item("Close Project", () => _ = CloseSession(session!), Key.W, ctrl),
             Item("Quit", Close, Key.Q, ctrl, needsDocument: false));
@@ -175,12 +176,15 @@ public sealed partial class MainWindow
             Sub("Artboards",
                 Item("Convert to Artboard", () => session!.ConvertToArtboards(session.Title[..Math.Min(session.Title.Length, 200)]),
                     enabled: () => session != null && session.ActiveArtboard == null && !embeddedTabs.ContainsKey(session)),
-                Item("Draw Artboard", () => { canvas.ArmArtboardDrawing(); ShowNote("Drag on the canvas to create an artboard."); },
+                Item("Create Artboard from Selection", MakeArtboardFromSelection,
+                    enabled: () => session?.CanMakeArtboardFromSelection == true && !embeddedTabs.ContainsKey(session)),
+                Item("Draw Artboard", () => { SelectTool(Tool.Artboard); canvas.ArmArtboardDrawing(); ShowNote("Drag on the canvas to create an artboard."); },
                     enabled: () => session != null && !embeddedTabs.ContainsKey(session)),
-                Item("Artboard Properties…", () => _ = EditArtboard(), enabled: () => session?.ActiveArtboard != null),
-                Item("Duplicate Artboard", DuplicateArtboard, enabled: () => session?.ActiveArtboard != null),
-                Item("Delete Artboard…", () => _ = DeleteArtboard(), enabled: () => session?.Artboards.Count > 1),
-                Item("Move Layers to Artboard…", () => _ = MoveLayersToArtboard(), enabled: () => session?.Artboards.Count > 1 && session?.ActiveLayer != null)),
+                Item("Artboard Properties…", EditArtboard, enabled: () => session?.ActiveArtboard is { IsPasteboard: false }),
+                Item("Duplicate Artboard", DuplicateArtboard, enabled: () => session?.ActiveArtboard is { IsPasteboard: false }),
+                Item("Delete Artboard…", () => _ = DeleteArtboard(), enabled: () => session?.ActiveArtboard is { IsPasteboard: false } && session.Artboards.Count > 1),
+                Item("Move Layers to Artboard…", () => _ = MoveLayersToArtboard(), enabled: () =>
+                    session?.ActiveLayer != null && session.Artboards.Any(board => board.Id != session.ActiveArtboard?.Id))),
             Item("Canvas Size…", () => _ = CanvasSize(), Key.C, ctrl | alt),
             Item("Upscale image…", () => _ = UpscaleLocal(null)),
             Item("Image Size…", () => _ = ImageSize(), Key.I, ctrl | alt),
@@ -203,15 +207,16 @@ public sealed partial class MainWindow
             FilterKind.AddNoise, FilterKind.Vignette, FilterKind.BloomGlow, FilterKind.TonalContrast];
         FilterKind[] otherSharedFilters = [FilterKind.LensCorrection, FilterKind.CameraRaw, FilterKind.RemoveBackground];
         var composaFilters = Enum.GetValues<FilterKind>().Except(layeredFilters).Except(otherSharedFilters);
-        object[] FilterItems(bool smart)
+        object[] FilterItems()
         {
             object Entry(FilterKind kind)
             {
                 var label = FilterSettings.DisplayName(kind) + "…";
-                return smart
-                    ? Item(label, () => _ = SmartFilter(kind), enabled: () => session!.CanSmartFilter, id: "Smart Filter: " + kind)
-                    : Item(label, () => _ = Filter(kind), enabled: () => session!.CanEditPixels,
-                        unavailableReason: "Select an unlocked pixel layer or mask.");
+                // Keep existing shortcut IDs, including custom bindings from older workspaces.
+                commands.Add(new Shortcut("Smart Filter: " + kind, "Smart Filter: " + FilterSettings.DisplayName(kind),
+                    "Menus", null, () => _ = StartFilter(kind, forceSmart: true), () => session?.CanSmartFilter == true));
+                return Item(label, () => _ = StartFilter(kind), enabled: CanStartFilter,
+                    unavailableReason: "Select an unlocked pixel layer or mask.");
             }
 
             return [.. layeredFilters.Select(Entry), Line(), .. otherSharedFilters.Select(Entry),
@@ -219,16 +224,17 @@ public sealed partial class MainWindow
         }
 
         Top("F_ilter",
-            [Item("Last Filter", () => { if (lastFilter is { } settings) _ = RunFilter(settings.Kind, settings); },
-                Key.F, ctrl, () => lastFilter != null && session!.CanEditPixels), Line(), .. FilterItems(smart: false),
+            [Item("Last Filter", () => _ = RepeatFilter(),
+                Key.F, ctrl, () => lastFilter != null && (lastFilterSmart ? session!.CanSmartFilter : session!.CanEditPixels)), Line(), .. FilterItems(),
                 Item("Focus Blur by Depth…", () => StartSceneDepth(SceneDepthKind.FocusBlur), enabled: () => CanStartDepth(SceneDepthKind.FocusBlur), viewOnly: true),
                 Item("Distance Fog…", () => StartSceneDepth(SceneDepthKind.Fog), enabled: () => CanStartDepth(SceneDepthKind.Fog), viewOnly: true),
                 Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight, newLight: true), enabled: () => CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),
-                Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify),
-                Line(), Sub("Add Smart Filter", FilterItems(smart: true))]);
+                Item("Liquify…", () => _ = Liquify(), enabled: () => session!.CanLiquify)]);
 
         var assistantItem = Item("Assistant…", ShowAssistant, enabled: () => false, needsDocument: false);
         assistantItem.IsEnabled = false;
+        aiObjectSelectionEntry = Item("Object Selection", () => ChooseAiOperation(AiTaskKind.ObjectSelection), enabled: () => CanRunAi(AiTaskKind.ObjectSelection));
+        aiRelightEntry = Item("Relight…", () => ChooseAiOperation(AiTaskKind.Relight), enabled: () => CanRunAi(AiTaskKind.Relight));
         Top("_AI",
             Item("Generate Image…", () => ChooseAiOperation(AiTaskKind.GenerateImage), enabled: () => CanRunAi(AiTaskKind.GenerateImage), needsDocument: false),
             Item("Generative Fill…", () => ChooseAiOperation(AiTaskKind.GenerativeFill), enabled: () => CanRunAi(AiTaskKind.GenerativeFill)),
@@ -237,9 +243,9 @@ public sealed partial class MainWindow
             Item("Generative Expand", () => ChooseAiOperation(AiTaskKind.GenerativeExpand), enabled: () => CanRunAi(AiTaskKind.GenerativeExpand)),
             Item("Change Background…", () => ChooseAiOperation(AiTaskKind.ChangeBackground), enabled: () => CanRunAi(AiTaskKind.ChangeBackground), viewOnly: true),
             Item("Harmonize…", () => ChooseAiOperation(AiTaskKind.Harmonize), enabled: () => CanRunAi(AiTaskKind.Harmonize), viewOnly: true),
-            Item("Relight…", () => ChooseAiOperation(AiTaskKind.Relight), enabled: () => CanRunAi(AiTaskKind.Relight)),
+            aiRelightEntry,
             Item("Upscale…", () => ChooseAiOperation(AiTaskKind.Upscale), enabled: () => CanRunAi(AiTaskKind.Upscale)),
-            Item("Object Selection", () => ChooseAiOperation(AiTaskKind.ObjectSelection), enabled: () => CanRunAi(AiTaskKind.ObjectSelection)),
+            aiObjectSelectionEntry,
             Line(),
             new MenuItem { Header = Locale.T("Presets"), IsEnabled = false },
             Item("ComfyUI Settings…", () => _ = ShowAiSettings(), needsDocument: false),
@@ -284,7 +290,7 @@ public sealed partial class MainWindow
             Item("Stamp Visible", () => session!.StampVisible(), Key.E, ctrl | alt | shift),
             Item("Flatten Image", () => session!.FlattenImage()),
             Line(),
-            Sub("Layer Effects", Enum.GetValues<LayerEffectKind>().Select(kind => (object)Item(LayerEffects.DisplayName(kind) + "…", () => _ = NewEffect(kind), enabled: () => session!.ActiveLayer?.Pixels != null, id: "Add " + LayerEffects.DisplayName(kind)))
+            Sub("Layer Effects", Enum.GetValues<LayerEffectKind>().Select(kind => (object)Item(LayerEffects.DisplayName(kind) + "…", () => _ = NewEffect(kind), enabled: () => session!.CanAddEffect, id: "Add " + LayerEffects.DisplayName(kind)))
                 .Append(Line()).Append(Item("Delete Effect", () => session!.RemoveSelectedEffect(), enabled: () => session!.SelectedEffect != null)).ToArray()),
             Item("Edit Text…", () => BeginTextEdit(session!.ActiveLayer!), enabled: () => session!.ActiveLayer?.Text != null),
             Item("Rasterize Layer", () => session!.RasterizeShape(session.ActiveLayer!), enabled: () => session!.ActiveLayer?.IsLive == true),
@@ -329,8 +335,8 @@ public sealed partial class MainWindow
             canvasOnlyItem,
             Line(),
             Item("Fit Canvas", canvas.Fit, Key.D0, ctrl, viewOnly: true),
-            Item("Fit Active Artboard", canvas.Fit, enabled: () => session?.ActiveArtboard != null, viewOnly: true),
-            Item("Fit All Artboards", canvas.FitAllArtboards, enabled: () => session?.ActiveArtboard != null, viewOnly: true),
+            Item("Fit Active Artboard", canvas.Fit, enabled: () => session?.ActiveArtboard is { IsPasteboard: false }, viewOnly: true),
+            Item("Fit All Artboards", canvas.FitAllArtboards, enabled: () => session?.Artboards.Count > 0, viewOnly: true),
             Item("Actual Pixels", () => canvas.ZoomTo(1), Key.D1, ctrl, viewOnly: true),
             Item("Zoom In", canvas.ZoomIn, Key.OemPlus, ctrl, viewOnly: true),
             Item("Zoom Out", canvas.ZoomOut, Key.OemMinus, ctrl, viewOnly: true),
@@ -396,6 +402,9 @@ public sealed partial class MainWindow
         }, needsDocument: false, enabled: () => !editingFilterProperties, viewOnly: true);
         tabbedPanelItem.ToggleType = MenuItemToggleType.CheckBox;
         Top("_Window", PanelToggle("Layers"), PanelToggle("Document Info"), PanelToggle("Resources"), PanelToggle("Properties"), PanelToggle("Navigator"), PanelToggle("Channels"), PanelToggle("AI Generation"), PanelToggle("History"), Line(), tabbedPanelItem,
+            Sub("Workspace layout", Enum.GetValues<EditorLayoutPreset>().Select(layout =>
+                (object)Item(EditorSetup.LayoutLabel(layout), () => ApplyEditorArrangement(layout, ReadEditorSetup().AiPanel, firstArrangement: true),
+                    needsDocument: false, enabled: () => !editingFilterProperties, viewOnly: true)).ToArray()),
             Item("Workspaces…", () => _ = new WorkspacesWindow(settings, CaptureWorkspace, ApplyWorkspace).ShowDialog(this), needsDocument: false, viewOnly: true));
 
         Top("_Help", Item("Keyboard Shortcuts…", () => _ = ShowShortcuts(), Key.F1, needsDocument: false),
@@ -462,6 +471,8 @@ public sealed partial class MainWindow
     /// <summary>Puts the keys saved in the settings on their commands.</summary>
     private void ApplyShortcutOverrides()
     {
+        // The configurable export dialog still opens on JPEG. Keep its user-defined shortcut.
+        if (settings.Shortcuts.Remove("Export JPEG", out var previous)) settings.Shortcuts.TryAdd("Export", previous);
         var all = AllShortcuts;
         var alternates = all.Where(s => s.Hidden && s.Gesture != null).Select(s => s.Gesture!).ToHashSet();
         foreach (var shortcut in all)
@@ -484,20 +495,25 @@ public sealed partial class MainWindow
         RefreshToolTips();
     }
 
+    private Shortcut? RailShortcut(Tool tool)
+    {
+        var id = tool switch
+        {
+            Tool.Move => "Move tool", Tool.Crop => "Crop tool", Tool.Brush => BrushKey,
+            Tool.Eraser => EraserKey, Tool.Eyedropper => "Eyedropper tool", Tool.Pen => "Pen tool",
+            Tool.Hand => "Hand tool", Tool.Zoom => "Zoom tool", _ => null
+        };
+        return toolKeys.FirstOrDefault(k => k.Id == id);
+    }
+
     private void RefreshToolTips()
     {
         foreach (var (tool, _, tip) in ToolList)
         {
             if (!toolButtons.TryGetValue(tool, out var button)) continue;
             if (button.HasGroup) { button.Refresh(); continue; }
-            var id = tool switch
-            {
-                Tool.Move => "Move tool", Tool.Crop => "Crop tool", Tool.Brush => BrushKey,
-                Tool.Eraser => EraserKey, Tool.Eyedropper => "Eyedropper tool", Tool.Pen => "Pen tool",
-                Tool.Hand => "Hand tool", Tool.Zoom => "Zoom tool", _ => null
-            };
             var caption = Locale.T(tip);
-            if (toolKeys.FirstOrDefault(k => k.Id == id) is { } shortcut)
+            if (RailShortcut(tool) is { } shortcut)
             {
                 var key = shortcut.Gesture == null ? "" : $" ({Shortcut.Label(shortcut.Gesture)})";
                 caption = caption.Replace($" ({Shortcut.Label(shortcut.Default)})", key, StringComparison.Ordinal);
@@ -567,6 +583,8 @@ public sealed partial class MainWindow
     private void RefreshMenuState(MenuItem? opened = null)
     {
         bool Includes(MenuItem? item) => item != null && (opened == null || opened.Items.Contains(item));
+        if (aiObjectSelectionEntry != null) aiObjectSelectionEntry.IsVisible = !ToolbarAiMode;
+        if (aiRelightEntry != null) aiRelightEntry.IsVisible = !ToolbarAiMode;
         foreach (var (item, command) in menuItems)
             if (Includes(item)) item.IsEnabled = command.Enabled?.Invoke() ?? true;
         foreach (var (item, isChecked) in viewToggles)
@@ -675,7 +693,7 @@ public sealed partial class MainWindow
         Stage("library and layout");
 #endif
         if (!contentOnly || change == LayerChangeKind.Stroke &&
-            (DockEditorVisible || ShowSelectionPanel || session?.AiVariantGroup != null)) RefreshAiUi();
+            (editorInToolbar || DockEditorVisible || ShowSelectionPanel || session?.AiVariantGroup != null)) RefreshAiUi();
 #if CANVAS_PERFORMANCE
         Stage("AI state");
 #endif
@@ -708,10 +726,20 @@ public sealed partial class MainWindow
         if (e.Key == Key.Escape && cancelDockDrag is { } cancel)
         { cancel(); e.Handled = true; return; }
         var focused = FocusManager?.GetFocusedElement();
+        if (expandedOptions != null && finishColor == null && e.Key == Key.Escape &&
+            focused is not TextBox and not ComboBox { IsDropDownOpen: true })
+        { CloseExtraOptions(); canvas.Focus(); e.Handled = true; return; }
         if (finishFilterWorkspace != null)
         {
             if (focused is TextBox or ComboBox) return;
             if (ActiveLiquify?.HandleStrokeHistory(e) == true) return;
+            if (commands.FirstOrDefault(c => c.ViewOnly && c.Title is "Fit Canvas" or "Actual Pixels" or "Zoom In" or "Zoom Out" &&
+                    c.Matches(e)) is { } zoom)
+            {
+                Execute(zoom);
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.Escape && focused is Controls.HueBandEditor band && band.CancelDrag())
             { e.Handled = true; return; }
             var finish = finishPropertiesSubEditor ?? finishFilterWorkspace;
@@ -742,6 +770,12 @@ public sealed partial class MainWindow
             if (e.Key is Key.Enter or Key.Escape && session != null) Avalonia.Threading.Dispatcher.UIThread.Post(() => canvas.Focus());
             return;
         }
+        if (e.Key == Key.Escape && focused == canvas && !canvas.IsDragging && optionsPresentation.DetailLayer != null && session is { IsInteracting: false } owner)
+        {
+            ReturnToLayer(owner);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && layoutProposal != null)
         {
             FinishLayoutProposal(false);
@@ -759,6 +793,16 @@ public sealed partial class MainWindow
         // Searching does not finish a canvas text edit or a retained transform.
         var viewCommand = commands.FirstOrDefault(c => c.ViewOnly && c.Matches(e));
         if (viewCommand != null) { Execute(viewCommand); e.Handled = true; return; }
+
+        // Canvas text owns printable keys, including letters bound to tools. Only the
+        // registered save gesture may pass through its Ctrl/Alt shortcut guard.
+        if (session?.IsEditingText == true && e.KeyModifiers.HasFlag(KeyModifiers.Control) &&
+            commands.FirstOrDefault(c => c.Id == "Save" && c.Matches(e)) is { } save)
+        {
+            Execute(save);
+            e.Handled = true;
+            return;
+        }
 
         if (canvas.HandleKeyDown(e)) { e.Handled = true; return; }
         // While text is being typed, letters are text, not tool keys or shortcuts; the key stays unhandled so the
@@ -1184,7 +1228,7 @@ public sealed partial class MainWindow
             _ = PlacePaths(paths, inside ? canvas.ToDocument(position) : null);
     }
 
-    private async Task<bool> Save(EditorSession target, bool saveAs, bool photoshop = false)
+    private async Task<bool> Save(EditorSession target, bool saveAs, bool photoshop = false, bool resumeTyping = false)
     {
         if (IsDragging) return false;
         target.CommitChannelControlEdit();
@@ -1217,11 +1261,11 @@ public sealed partial class MainWindow
             var conversions = PsdExport.Conversions(target.Document);
             if (conversions.Count > 0 && !await PsdConversionDialog.Confirm(this, Path.GetFileName(path), conversions, exporting: true, saveCopy: () => copy = true)) return false;
         }
-        if (await SaveTo(target, path, copy) is not { } error) return true;
+        if (await SaveTo(target, path, copy, resumeTyping) is not { } error) return true;
         if (!saveAs && error is ExternalFileChange)
         {
             if (!await Prompts.Confirm(this, "File changed on disk", "Save your edits under a different name to keep both versions.", "Save a copy…")) return false;
-            return await Save(target, saveAs: true, photoshop);
+            return await Save(target, saveAs: true, photoshop, resumeTyping);
         }
         await Prompts.Alert(this, "Couldn't save", error.Message);
         return false;
@@ -1284,7 +1328,7 @@ public sealed partial class MainWindow
         var error = await SaveTo(target, path, copy: false);
         return error is ExternalFileChange ? new IOException(error.Message, error) : error;
     }
-    private async Task<Exception?> SaveTo(EditorSession target, string path, bool copy)
+    private async Task<Exception?> SaveTo(EditorSession target, string path, bool copy, bool resumeTyping = false)
     {
         path = Path.GetFullPath(path);
         await WaitForSave(target);
@@ -1294,7 +1338,7 @@ public sealed partial class MainWindow
         if (copy && target.FilePath != null && FileNames.Equals(Path.GetFullPath(target.FilePath), path))
             return new IOException("Choose a different filename for the PSD copy.");
         fileOperations.Add(path);
-        try { return await TrackSave(target, path, () => Write(target, path, copy)); }
+        try { return await TrackSave(target, path, () => Write(target, path, copy, resumeTyping)); }
         finally { fileOperations.Remove(path); }
     }
 
@@ -1323,20 +1367,31 @@ public sealed partial class MainWindow
     /// Committed bitmaps are immutable, so the snapshot can be read while editing goes on; only that snapshot counts as
     /// saved, and an edit made meanwhile leaves the document modified. The task never faults: close and quit await it.
     /// </summary>
-    private async Task<Exception?> Write(EditorSession target, string path, bool copy)
+    private async Task<Exception?> Write(EditorSession target, string path, bool copy, bool resumeTyping)
     {
         var extension = Path.GetExtension(path);
         if (!extension.Equals(ProjectFile.Extension, StringComparison.OrdinalIgnoreCase) && !extension.Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase))
             return new IOException("Save a .cmps project or a .psd Photoshop document.");
         if (IsDragging) return new IOException("Finish dragging the canvas or controls before saving.");
+        canvas.CommitGradientForSave(target);
         target.CommitChannelControlEdit();
         if (!CommitWarp(target)) return new InvalidOperationException("Couldn't apply Warp before saving.");
+        var typing = resumeTyping && target == session ? target.TextEdit : null;
+        var textId = target.TextEditLayer?.Id;
         target.FinishText();
         var photoshop = extension.Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase);
         if (photoshop && target.ActiveArtboard != null)
             return new IOException("Export artboards to images or save the project as .cmps.");
         var snapshot = target.CaptureProject();
         var state = target.History.CurrentId;
+        // Resume only the same live text. Escape now restores the saved checkpoint.
+        if (typing != null && target.ActiveLayer is { Text: not null } text && text.Id == textId &&
+            target.EditText(text) is { } resumed)
+        {
+            resumed.MoveTo(typing.Anchor, select: false);
+            resumed.MoveTo(typing.Caret, select: true);
+            canvas.Focus();
+        }
         // Also protect Save As targets that another program changes during the encode.
         var known = fileVersions.TryGetValue(target, out var previous) && FileNames.Equals(previous.Path, path) ? previous.Hash : null;
         var trackRevision = !copy && !embeddedTabs.ContainsKey(target);
@@ -1362,25 +1417,45 @@ public sealed partial class MainWindow
             fileVersions[target] = (path, written!);
         }
         if (Settings.Persist) _ = RecentPreviews.Remember(path,
-            snapshot.Artboards.FirstOrDefault(board => board.Id == snapshot.ActiveArtboardId)?.Contents ?? snapshot);
+            snapshot.Artboards.FirstOrDefault(board => board.Id == snapshot.ActiveArtboardId)?.Contents ??
+            snapshot.Artboards.FirstOrDefault()?.Contents ?? snapshot);
         if (!target.IsModified) recovery?.Forget(target);
         settings.AddRecent(Path.GetFullPath(path));
         _ = RefreshRecentPaths();
         return null;
     }
 
-    private async Task Export(ExportFormat format)
+    private async Task<string?> PickExportPath(FilePickerSaveOptions picker) =>
+        (await StorageProvider.SaveFilePickerAsync(picker))?.TryGetLocalPath();
+
+    internal async Task ExportImage(bool quickPng, Func<FilePickerSaveOptions, Task<string?>> choosePath)
     {
-        if (session is not { } target) return;
+        if (session is not { } target || IsDragging) return;
+        if (target.ActiveArtboard?.IsPasteboard == true)
+        {
+            ShowProblem(Locale.T("Select an artboard to export."));
+            return;
+        }
+        // A pending text or gradient edit can replace and dispose its last bitmap. In that
+        // case keep the editor occupied during encoding, without committing the edit.
+        bool background = quickPng && !target.IsInteracting;
         var snapshot = target.Document.Clone();
         var name = target.Title;
         SKBitmap? flattened = null;
         try
         {
-            if (!await ExportStep("Rendering export preview…", _ => { flattened = DocumentRenderer.Flatten(snapshot); })) return;
-            if (await RasterExportDialog.Show(this, flattened!, snapshot, name, format, jpegQuality) is not { } options) return;
+            RasterExportOptions options;
+            if (quickPng)
+                options = new(ExportFormat.Png, snapshot.Width, snapshot.Height, jpegQuality,
+                    ExportBackground.Transparent, snapshot.ColorMode != CanvasColorMode.CMYK, KeepMetadata: false);
+            else
+            {
+                if (!await ExportStep("Rendering export preview…", _ => { flattened = DocumentRenderer.Flatten(snapshot); })) return;
+                if (await RasterExportDialog.Show(this, flattened!, snapshot, name, ExportFormat.Jpeg, jpegQuality) is not { } chosen) return;
+                options = chosen;
+            }
             var extension = options.Extension;
-            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            var destination = await choosePath(new FilePickerSaveOptions
             {
                 Title = Locale.T("Export Image"),
                 SuggestedFileName = name + "." + extension,
@@ -1388,8 +1463,8 @@ public sealed partial class MainWindow
                 FileTypeChoices = [new FilePickerFileType(extension.ToUpperInvariant() + " image")
                     { Patterns = options.Format switch { ExportFormat.Jpeg => ["*.jpg", "*.jpeg"], ExportFormat.Tiff => ["*.tif", "*.tiff"], _ => ["*." + extension] } }]
             });
-            if (file?.TryGetLocalPath() is not { } path) return;
-            path = Path.GetFullPath(path);
+            if (destination == null) return;
+            var path = Path.GetFullPath(destination);
             ValidateRasterExportPath(path, options.Format, extension);
             if (IsPathBusy(path)) throw new IOException("The export destination is open or in use. Choose a different filename.");
             if (UsesLinkedSource(target.CaptureProject(), path))
@@ -1398,18 +1473,55 @@ public sealed partial class MainWindow
             try
             {
                 if (options.Format is ExportFormat.Jpeg or ExportFormat.Webp) jpegQuality = options.Quality;
-                if (await ExportStep($"Exporting {Path.GetFileName(path)}…", token =>
+                void WriteImage(CancellationToken token)
                 {
                     token.ThrowIfCancellationRequested();
-                    using var prepared = options.Prepare(flattened!);
-                    ImageFiles.Save(prepared ?? flattened!, path, options.Format, options.Quality,
+                    flattened ??= DocumentRenderer.Flatten(snapshot);
+                    token.ThrowIfCancellationRequested();
+                    using var prepared = options.Prepare(flattened);
+                    ImageFiles.Save(prepared ?? flattened, path, options.Format, options.Quality,
                         options.KeepMetadata ? snapshot.Resolution : null, token, options.OutputMode(snapshot.ColorMode));
-                })) ShowNote($"Exported {Path.GetFileName(path)}");
+                }
+                var done = background
+                    ? await WriteQuickPng(target, path, WriteImage)
+                    : await ExportStep($"Exporting {Path.GetFileName(path)}…", WriteImage);
+                if (done) ShowNote($"Exported {Path.GetFileName(path)}");
             }
             finally { fileOperations.Remove(path); }
         }
         catch (Exception error) { await Prompts.Alert(this, "Couldn't export", error.Message); }
         finally { flattened?.Dispose(); }
+    }
+
+    // Reuse the save queue for close/quit safety. Exporting a copy never marks the project saved.
+    private async Task<bool> WriteQuickPng(EditorSession target, string path, Action<CancellationToken> write)
+    {
+        await WaitForSave(target);
+        using var stop = new CancellationTokenSource();
+        var cancel = Ui.TextButton("Cancel", stop.Cancel);
+        Locale.Tip(cancel, Path.GetFileName(path));
+        var pending = TrackSave(target, path, async () =>
+        {
+            await Task.Run(() => write(stop.Token), stop.Token);
+            return null;
+        });
+        try
+        {
+            if (await Task.WhenAny(pending, Task.Delay(350)) != pending)
+            {
+                exportActions.Children.Add(cancel);
+                commandNotice.IsHitTestVisible = true;
+            }
+            var error = await pending;
+            if (error is OperationCanceledException && stop.IsCancellationRequested) return false;
+            if (error != null) throw error;
+            return true;
+        }
+        finally
+        {
+            exportActions.Children.Remove(cancel);
+            commandNotice.IsHitTestVisible = exportActions.Children.Count > 0;
+        }
     }
 
     internal static void ValidateRasterExportPath(string path, ExportFormat format, string extension)
@@ -1662,8 +1774,9 @@ public sealed partial class MainWindow
         var target = session;
         if (!target.BeginFilter(kind)) { ShowProblem("Select a pixel layer or a mask first."); return; }
         bool Current() => IsVisible && ReferenceEquals(session, target) && target.IsPreviewing;
-        await using var draft = new CanvasFilterPreview(canvas, target.CreateFilterDraft(), Current,
+        await using var draft = new FilterApplication(canvas, target, Current,
             error => { if (Current()) ShowProblem(error.Message); });
+        activeFilter = draft;
         try
         {
             FilterSettings? result;
@@ -1674,11 +1787,11 @@ public sealed partial class MainWindow
             }
             else if (kind == FilterKind.ProgressiveBlur)
             {
-                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => draft.Render(value), draft.Invalidate);
+                result = await ProgressiveBlur(target, FilterSettings.Defaults(kind, seed), value => draft.Render(value), draft.Invalidate, draft.PrepareAsync);
             }
             else if (kind == FilterKind.RgbSplit)
             {
-                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => draft.Render(value), draft.Invalidate);
+                result = await RgbSplit(target, FilterSettings.Defaults(kind, seed), value => draft.Render(value), draft.Invalidate, draft.PrepareAsync);
             }
             else if (kind == FilterKind.CameraRaw)
             {
@@ -1686,7 +1799,7 @@ public sealed partial class MainWindow
                 var grade = await CameraRawDialog.Show(this, lastCameraRaw, target.PreviewOriginal!,
                     (value, view) => draft.Render(Grade(value), view),
                     draft.Invalidate, value => target.FilterForPreview(Grade(value)),
-                    ShowCameraRawProperties, canvas,
+                    (body, compare, scopes, prepare) => ShowFilterEditor(target, target.ActiveLayer, "Camera Raw", body, prepare, compare, scopes), canvas,
                     target.ActiveLayer is { } layer ? target.TargetMatrix(layer) : SKMatrix.Identity,
                     value => value.IsIdentity ? Task.FromResult(true) : draft.PrepareAsync(Grade(value)), target.PreviewSelectionInPixels);
                 result = grade == null || grade.IsIdentity ? null : Grade(grade);
@@ -1695,25 +1808,27 @@ public sealed partial class MainWindow
             {
                 var initial = FilterSettings.Defaults(kind, seed);
                 result = await AdjustmentDialogs.EditFilter(this, initial, value => { _ = draft.Render(value); },
-                    changing: draft.Invalidate, showProperties: (title, body, prepare) => ShowPropertiesEditor(title, body, prepareAccept: prepare),
+                    changing: draft.Invalidate, showProperties: (title, body, prepare) => ShowFilterEditor(target, target.ActiveLayer, title, body, prepare),
                     prepare: value => value.IsIdentity ? Task.FromResult(true) : draft.PrepareAsync(value));
             }
-            if (result == null || result.IsIdentity || !Current()) { target.CancelPreview(); return; }
+            if (result == null || result.IsIdentity || !Current()) { draft.CancelIfCurrent(); return; }
             var temporarilyDisable = IsEnabled && !draft.HasPrepared(result);
             if (temporarilyDisable) IsEnabled = false;
             try
             {
                 if (await draft.ApplyAsync(result))
                 {
-                    target.CommitPreview();
+                    target.CommitPreview(draft.Smart);
                     lastFilter = result;
+                    lastFilterSmart = draft.Smart;
                     if (result.Kind == FilterKind.CameraRaw) lastCameraRaw = result.CameraRaw;
                 }
-                else target.CancelPreview();
+                else draft.CancelIfCurrent();
             }
             finally { if (temporarilyDisable) IsEnabled = true; }
         }
-        catch (Exception error) { target.CancelPreview(); ShowProblem(error.Message); }
+        catch (Exception error) { draft.CancelIfCurrent(); ShowProblem(error.Message); }
+        finally { if (activeFilter == draft) activeFilter = null; }
     }
 
     private async Task NewAdjustmentLayer(AdjustmentKind kind)
@@ -1778,33 +1893,7 @@ public sealed partial class MainWindow
         }
         return AdjustmentDialogs.Edit(this, adjustment, changed, histogram, target.Foreground, target.Background,
             (title, body, compare) => ShowPropertiesEditor(title, body, compare,
-                keepLayerList: adjustment.Kind is not (AdjustmentKind.Levels or AdjustmentKind.Curves)), sample);
-    }
-
-    /// <summary>Adds an effect to the active layer and opens its settings; cancelling the dialog takes the effect away again.</summary>
-    private async Task NewEffect(LayerEffectKind kind)
-    {
-        if (session == null) return;
-        var target = session;
-        if (target.ActiveLayer is not { Pixels: not null } layer) { ShowProblem("Select a layer with pixels to add an effect to."); return; }
-        if (layer.Effects?.Contains(kind) == true) { await EditEffect(layer, kind); return; }
-        if (!target.AddEffect(layer, kind, commit: false)) return;
-        if (await EffectsDialog.Edit(this, target, layer, kind, (title, body) => ShowPropertiesEditor(title, body))) target.Commit();
-        else { target.Cancel(); target.SelectedEffect = null; }
-        target.NotifyLayersChanged();
-    }
-
-    /// <summary>Edits one effect with a live preview; the dialog undoes as one step.</summary>
-    private async Task EditEffect(Layer layer, LayerEffectKind kind)
-    {
-        if (session == null || layer.Effects?.Contains(kind) != true) return;
-        var target = session;
-        var original = layer.Effects;
-        target.SelectedEffect = (layer.Id, kind);
-        target.BeginCanvasPropertyEdit("Edit " + LayerEffects.DisplayName(kind));
-        if (await EffectsDialog.Edit(this, target, layer, kind, (title, body) => ShowPropertiesEditor(title, body)) && layer.Effects != original) target.Commit();
-        else target.Cancel();
-        target.NotifyLayersChanged();
+                fullWorkspace: true, keepLayerList: adjustment.Kind is not (AdjustmentKind.Levels or AdjustmentKind.Curves)), sample);
     }
 
     private async Task CanvasSize()

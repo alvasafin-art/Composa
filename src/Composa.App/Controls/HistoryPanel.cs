@@ -24,7 +24,7 @@ public sealed class HistoryPanel : UserControl
     private EditorSession? session;
     private readonly StackPanel rows = new() { Background = Brushes.Transparent };
     private readonly ScrollViewer scroll;
-    private readonly TextBlock dropped = new() { Text = Locale.T("Older steps are no longer kept"), Foreground = Palette.Secondary, FontSize = 11, Margin = new Thickness(10, 0, 10, 4), IsVisible = false };
+    private readonly TextBlock dropped = new() { Text = Locale.T("Older steps are no longer kept"), Foreground = Palette.Secondary, FontSize = 12, Margin = new Thickness(14, 0, 14, 6), IsVisible = false };
     private readonly record struct RowState(History.Step Step, bool First, bool Current, bool Ahead, bool Saved);
     private Control? scrollTarget;
     private bool scrollPosted;
@@ -154,7 +154,8 @@ public sealed class HistoryPanel : UserControl
         private static readonly Cursor Hand = new(StandardCursorType.Hand);
         private readonly TextBlock name = new()
         {
-            TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(8, 0, 0, 0)
+            TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center, FontSize = 13
         };
         private readonly Grid grid = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         private Border? savedMark;
@@ -163,8 +164,8 @@ public sealed class HistoryPanel : UserControl
         public HistoryRow(RowState state)
         {
             Height = RowHeight;
-            Margin = new Thickness(4, 0);
-            CornerRadius = Palette.Capsule;
+            Margin = new Thickness(6, 0);
+            CornerRadius = Palette.FieldRadius;
             Padding = Palette.CompactCapsulePadding;
             Cursor = Hand;
             Child = grid;
@@ -183,15 +184,18 @@ public sealed class HistoryPanel : UserControl
             {
                 Tag = next.Step;
                 name.Text = Locale.T(next.Step.Name);
+                ToolTip.SetTip(name, name.Text);
             }
-            if (firstUpdate || State.Ahead != next.Ahead)
+            if (firstUpdate || State.Current != next.Current)
+                name.FontWeight = next.Current ? FontWeight.SemiBold : FontWeight.Normal;
+            if (firstUpdate || State.Ahead != next.Ahead || State.Current != next.Current)
             {
-                name.Foreground = next.Ahead ? Palette.Secondary : Palette.Foreground;
+                name.Foreground = next.Ahead ? Palette.Weak : next.Current ? Palette.Foreground : Palette.Subheading;
                 name.FontStyle = next.Ahead ? FontStyle.Italic : FontStyle.Normal;
             }
             if (firstUpdate || State.First != next.First || State.Ahead != next.Ahead || State.Step.Name != next.Step.Name)
             {
-                var icon = Icons.Create(next.First ? Icons.Document : IconFor(next.Step.Name), 14, next.Ahead ? Palette.Secondary : null);
+                var icon = Icons.Create(next.First ? Icons.Document : IconFor(next.Step.Name), 14, next.Ahead ? Palette.Weak : Palette.Secondary);
                 if (firstUpdate) grid.Children.Insert(0, icon);
                 else grid.Children[0] = icon;
             }
@@ -236,8 +240,8 @@ public sealed class HistoryPanel : UserControl
         "Healing Brush" => Icons.HealingBrush,
         "Patch" => Icons.Patch,
         "Spot Healing Brush" or "Content-Aware Fill" or "New Retouch Layer" => Icons.Heal,
-        "New Path" or "Edit Path" or "Edit Text Curve" => Icons.Line,
-        "Add Smart Filter" or "Change Smart Filter" or "Delete Smart Filter" or "Smart Filter Blending" or "Reorder Smart Filters" => Icons.Effects,
+        "Combine Shapes" or "Vector Mask" or "Delete Vector Mask" or "New Path" or "Edit Path" or "Edit Text Curve" => Icons.Line,
+        "Add Smart Filter" or "Change Smart Filter" or "Delete Smart Filter" or "Smart Filter Blending" or "Reorder Smart Filters" or "Reorder Layer Effects" => Icons.Effects,
         "Liquify" or "Change Viewpoint" => Icons.Liquify,
         "Blur" or "Fill" => Icons.Drop,
         "Smudge" => Icons.Smudge,

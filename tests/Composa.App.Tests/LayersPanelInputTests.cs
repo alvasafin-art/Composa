@@ -108,22 +108,47 @@ public class LayersPanelInputTests
     }
 
     [AvaloniaFact]
+    public void Hover_reveals_lock_and_visibility_on_the_right_without_selecting_the_layer()
+    {
+        var row = Rows()[1];
+        var id = ((Layer)row.Tag!).Id;
+        var active = session.Document.ActiveLayerId;
+        window.MouseMove(Center(row, 86));
+        PumpLayout();
+        Button Action(string name) => row.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name);
+        var toggle = Action("LayerLockAction");
+        var hide = Action("LayerVisibilityAction");
+        Assert.True(toggle.IsEffectivelyVisible && hide.IsEffectivelyVisible);
+        var lockX = toggle.TranslatePoint(new Point(14, 14), row)!.Value.X;
+        Assert.InRange(lockX, row.Bounds.Width - 60, row.Bounds.Width - 32);
+        Click(row, lockX);
+        PumpLayout();
+        Assert.Equal(LayerLocks.All, session.Document.Find(id)!.Locks);
+        Assert.Equal(active, session.Document.ActiveLayerId);
+        session.Undo();
+        Assert.Equal(LayerLocks.None, session.Document.Find(id)!.Locks);
+    }
+
+    [AvaloniaFact]
     public void Swiping_down_the_eye_column_hides_each_layer_passed()
     {
         var rows = Rows();
-        window.MouseDown(Center(rows[0], 16), MouseButton.Left);
+        var x = rows[0].Bounds.Width - 22;
+        window.MouseMove(Center(rows[0], x));
+        Dispatcher.UIThread.RunJobs();
+        window.MouseDown(Center(rows[0], x), MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
         for (var i = 1; i < 3; i++)
         {
-            window.MouseMove(Center(Rows()[i], 16), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(Center(Rows()[i], x), RawInputModifiers.LeftMouseButton);
             Dispatcher.UIThread.RunJobs();
         }
-        window.MouseUp(Center(Rows()[2], 16), MouseButton.Left);
+        window.MouseUp(Center(Rows()[2], x), MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
         var layers = Rows().Select(r => (Layer)r.Tag!).ToList();
         Assert.Equal([false, false, false, true], layers.Select(l => l.Visible));
         // After the swipe ended, merely hovering changes nothing.
-        window.MouseMove(Center(Rows()[3], 16));
+        window.MouseMove(Center(Rows()[3], x));
         Assert.True(((Layer)Rows()[3].Tag!).Visible);
     }
 
@@ -163,7 +188,8 @@ public class LayersPanelInputTests
         var restored = session.Document.Find(top.Id)!;
         Assert.NotSame(top, restored);
         Assert.Same(same, Rows().Single(row => row.Tag == restored));
-        Click(same, 16);
+        window.MouseMove(Center(same, same.Bounds.Width - 22)); PumpLayout();
+        Click(same, same.Bounds.Width - 22);
         PumpLayout();
         Assert.Same(same, Rows().Single(row => row.Tag == restored));
         Assert.False(restored.Visible);
@@ -199,7 +225,8 @@ public class LayersPanelInputTests
         query.Text = ""; PumpLayout();
         var updated = Rows().Single(item => item.Tag == layer);
         Assert.Contains(updated.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "Retouched");
-        Click(updated, 16);
+        window.MouseMove(Center(updated, updated.Bounds.Width - 22)); PumpLayout();
+        Click(updated, updated.Bounds.Width - 22);
         Assert.False(layer.Visible);
     }
 
@@ -279,6 +306,7 @@ public class LayerContextMenuTests
         Assert.Contains("Add Layer Mask", headers);
         Assert.Contains("Smart Mockup…", headers);
         Assert.Contains("Convert to Smart Object", headers);
+        Assert.True(headers.IndexOf("Convert to Smart Object") < headers.IndexOf("Smart Mockup…"));
         Assert.Equal("Delete Layer", headers[^1]);
         Assert.DoesNotContain("Layer Effects", headers);
         var other = Headers(true);

@@ -18,8 +18,8 @@ public sealed partial record TextStyle
     internal TextStyle PasteCharacters(int start, int end, TextStyle source) => this with
     {
         Text = string.Concat(Text.AsSpan(0, start), source.Text, Text.AsSpan(end)),
-        ColorRuns = Splice(ColorRuns, source.ColorRuns, new TextColorRun(0, source.Text.Length, source.Color),
-            start, end, source.Text.Length, run => run.Start, run => run.End, run => run.Color == Color,
+        ColorRuns = Splice(ColorRuns, source.ColorRuns, new TextColorRun(0, source.Text.Length, source.Color) { FillGradient = source.FillGradient },
+            start, end, source.Text.Length, run => run.Start, run => run.End, run => run.Color == Color && run.FillGradient == FillGradient,
             (run, offset, size) => run with { Start = offset, Length = size }),
         FontRuns = Splice(FontRuns, source.FontRuns,
             new TextFontRun(0, source.Text.Length, source.FontFamily, source.Bold, source.Italic) { FontStyle = source.FontStyle },

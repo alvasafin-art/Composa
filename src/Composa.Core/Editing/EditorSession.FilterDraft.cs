@@ -10,7 +10,17 @@ public sealed partial class EditorSession
 {
     private FilterDraftFrame? filterDraftFrame, capturedFilterDraft;
     private Document? capturedFilterEdit;
-    private FilterDraftFrame? ViewFilterDraft =>
+    private bool showFilterOriginal;
+
+    // Comparison is view-only. Workers may finish while the original is on screen.
+    public void ShowFilterOriginal(bool original)
+    {
+        if (showFilterOriginal == original) return;
+        showFilterOriginal = original;
+        ViewportInvalidated?.Invoke(null, null);
+    }
+
+    private FilterDraftFrame? ViewFilterDraft => showFilterOriginal ? null :
         (capturedFilterDraft ?? (IsInteracting ? filterDraftFrame : null)) is { IsCurrent: true } frame ? frame : null;
 
     private void CaptureFilterDraft(EditorSession snapshot)
@@ -139,6 +149,14 @@ public sealed partial class EditorSession
 
         private bool IsCurrent => !disposed && owner.pendingBefore == edit && owner.document == canvas &&
             (stack != null ? canvas.Find(layer.Id) == layer : owner.previewLayer == layer && owner.previewOriginal == source);
+
+        // A canceled editor can unwind after a tab switch has already started another edit.
+        public void CancelIfCurrent()
+        {
+            if (!IsCurrent) return;
+            if (stack == null) owner.CancelPreview();
+            else owner.Cancel();
+        }
 
         public async Task<bool> RenderAsync(FilterSettings settings, CameraRawPreview preview, SKRect visible, double zoom,
             Func<bool> current, CancellationToken cancellation, RgbProfile? displayProfile = null)

@@ -6,7 +6,7 @@ using SkiaSharp;
 
 namespace Composa.Editing;
 
-public enum Tool { Move, Marquee, Lasso, Wand, SelectionBrush, Crop, Brush, SpotHealing, CloneStamp, Smear, Gradient, Shape, Text, Eyedropper, Hand, Zoom, ObjectSelectionAi, RemoveObject, Bucket, HealingBrush, Patch, Pen, Eraser, TextOnPath, VerticalText, PromptRegion }
+public enum Tool { Move, Marquee, Lasso, Wand, SelectionBrush, Crop, Brush, SpotHealing, CloneStamp, Smear, Gradient, Shape, Text, Eyedropper, Hand, Zoom, ObjectSelectionAi, RemoveObject, Bucket, HealingBrush, Patch, Pen, Eraser, TextOnPath, VerticalText, PromptRegion, Artboard }
 
 public enum MarqueeKind { Rectangle, Ellipse }
 public enum LassoKind { Freehand, Polygonal }
@@ -25,7 +25,7 @@ public sealed partial class EditorSession
     private Document document;
     private Document? pendingBefore;
     private Document? PendingCanvas => pendingBefore?.ActiveArtboardId is { } id
-        ? pendingBefore.Artboards.FirstOrDefault(board => board.Id == id)?.Contents : pendingBefore;
+        ? pendingBefore.Surfaces.FirstOrDefault(board => board.Id == id)?.Contents : pendingBefore;
     private string pendingName = "";
     private SKBitmap? composite;
     private SKRectI dirty;
@@ -176,8 +176,45 @@ public sealed partial class EditorSession
     public double ShapeCornerRadius { get; set; }
     public int ShapePoints { get; set; } = 5;
     public double StarInnerRatio { get; set; } = .5;
-    public ShapeStyle CurrentShapeStyle => new ShapeStyle(ShapeKind, (uint)Foreground, ShapeCornerRadius)
-        { Points = ShapePoints, InnerRatio = StarInnerRatio, LineWidth = ShapeLineWidth }.WithRadius(ShapeCornerRadius);
+    // Tool defaults contain no document geometry. A line uses the foreground as its ink,
+    // independently of whether the outline of a closed shape is enabled.
+    private ShapeStyle shapeDefaults = new(ShapeKind.Rectangle, 0, 0);
+    private bool lineEnabled = true;
+
+    public void CopyShapeDefaultsFrom(EditorSession source)
+    {
+        shapeDefaults = source.shapeDefaults;
+        lineEnabled = source.lineEnabled;
+        ShapeKind = source.ShapeKind;
+        ShapeCornerRadius = source.ShapeCornerRadius;
+        ShapePoints = source.ShapePoints;
+        StarInnerRatio = source.StarInnerRatio;
+        ShapeLineWidth = source.ShapeLineWidth;
+    }
+
+    public ShapeStyle CurrentShapeStyle
+    {
+        get => (shapeDefaults with
+        {
+            Kind = ShapeKind, Fill = (uint)Foreground, Points = ShapePoints, InnerRatio = StarInnerRatio,
+            LineWidth = ShapeLineWidth, StrokeEnabled = ShapeKind == ShapeKind.Line ? lineEnabled : shapeDefaults.StrokeEnabled
+        }).WithRadius(ShapeCornerRadius);
+        set
+        {
+            Foreground = new SKColor(value.Fill);
+            ShapeCornerRadius = value.CornerRadius;
+            ShapePoints = value.Points;
+            StarInnerRatio = value.InnerRatio;
+            ShapeLineWidth = value.LineWidth;
+            if (value.Kind == ShapeKind.Line) lineEnabled = value.StrokeEnabled;
+            shapeDefaults = shapeDefaults with
+            {
+                FillGradient = value.FillGradient, FillEnabled = value.FillEnabled, Stroke = value.Stroke,
+                StrokeGradient = value.StrokeGradient, StrokeWidth = value.StrokeWidth,
+                StrokeEnabled = value.Kind == ShapeKind.Line ? shapeDefaults.StrokeEnabled : value.StrokeEnabled
+            };
+        }
+    }
     public GradientRamp? GradientRamp { get; set; }
     /// <summary>A Line shape's thickness in document pixels.</summary>
     public double ShapeLineWidth { get; set; } = 4;
@@ -248,10 +285,17 @@ public sealed partial class EditorSession
     {
         if (transactionDepth > 0) return;
         if (pendingBefore == null) return;
+        var source = ActiveArtboard;
+        if (source != null)
+        {
+            try { RouteCanvasObjects(); }
+            catch (InvalidOperationException error) { Cancel(); Problem?.Invoke(error.Message); return; }
+        }
         History.Push(pendingName, pendingBefore);
         pendingBefore = null;
         canvasPropertyEdit = false;
         Revision++;
+        if (source != ActiveArtboard) FinishArtboardChange(source);
         HistoryChanged?.Invoke();
     }
 

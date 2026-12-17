@@ -183,7 +183,7 @@ public sealed class History
         else
         {
             artboardUses ??= new(ReferenceEqualityComparer.Instance);
-            foreach (var board in snapshot.Artboards)
+            foreach (var board in snapshot.Surfaces)
             {
                 var canvas = board.Contents;
                 var used = artboardUses.GetValueOrDefault(canvas);

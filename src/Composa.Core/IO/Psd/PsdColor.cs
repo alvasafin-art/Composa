@@ -73,7 +73,7 @@ internal static class PsdColor
             {
                 Color = Color(text.Color), ColorRuns = text.ColorRuns?.Select(r => r with { Color = Color(r.Color) }).ToArray()
             };
-            if (layer.Effects is { } effects)
+            if (layer.Effects is { } style) layer.Effects = style.MapEntries(effects =>
             {
                 foreach (var kind in effects.Kinds) if (effects.ColorOf(kind) is { } color) effects = effects.WithColor(kind, Color(color));
                 if (effects.GradientOverlay is { } gradient) effects = effects with
@@ -86,8 +86,8 @@ internal static class PsdColor
                             : null
                     }
                 };
-                layer.Effects = effects;
-            }
+                return effects;
+            });
         }
         conversions.Add(new PsdConversion("Document", "The embedded RGB color profile was converted to the editor's sRGB working space. Adjustment results may differ from Photoshop."));
     }

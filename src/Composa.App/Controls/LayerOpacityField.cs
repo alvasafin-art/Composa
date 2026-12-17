@@ -18,8 +18,8 @@ internal sealed class LayerOpacityField : Grid
     };
     private readonly NumericUpDown number = new()
     {
-        Width = 36, Minimum = 0, Maximum = 100, Increment = 1, ShowButtonSpinner = false, ClipValueToMinMax = true,
-        FormatString = "0", Padding = new Thickness(3, 0), VerticalContentAlignment = VerticalAlignment.Center
+        Width = 31, MinWidth = 0, FontSize = 13, FontWeight = FontWeight.Medium, Minimum = 0, Maximum = 100, Increment = 1, ShowButtonSpinner = false, ClipValueToMinMax = true,
+        FormatString = "0", Padding = new Thickness(1, 0), TextAlignment = TextAlignment.Right, VerticalContentAlignment = VerticalAlignment.Center
     };
     private readonly TextBlock mixed = new()
     {
@@ -28,23 +28,20 @@ internal sealed class LayerOpacityField : Grid
     };
     private bool updating;
 
-    internal LayerOpacityField(string name)
+    private readonly bool precise;
+    internal LayerOpacityField(string name, bool precise = false)
     {
+        this.precise = precise;
+        if (precise)
+        {
+            number.Width = 53;
+            number.FormatString = "0.##";
+        }
         Height = FieldHeight;
         ColumnDefinitions = new("*,Auto,Auto");
-        ColumnSpacing = 3;
+        ColumnSpacing = 1;
         number.Name = name;
-        slider.Resources["SliderPreContentMargin"] = GridLength.Star;
-        slider.Resources["SliderPostContentMargin"] = GridLength.Star;
-        slider.Resources["SliderHorizontalHeight"] = FieldHeight;
-        slider.Resources["SliderHorizontalThumbHeight"] = 9d;
-        slider.Resources["SliderHorizontalThumbWidth"] = 9d;
-        foreach (var state in new[] { "", "PointerOver", "Pressed" })
-        {
-            slider.Resources["SliderTrackFill" + state] = Palette.Edge;
-            slider.Resources["SliderTrackValueFill" + state] = Palette.Foreground;
-            slider.Resources["SliderThumbBackground" + state] = Palette.Foreground;
-        }
+        Palette.StyleHorizontalSlider(slider, 10);
         number.Resources["TextControlBackground"] = Brushes.Transparent;
         foreach (var control in new Control[] { slider, number })
         {
@@ -59,7 +56,9 @@ internal sealed class LayerOpacityField : Grid
         Children.Add(mixed);
         number.GotFocus += (_, _) => mixed.IsVisible = false;
         number.LostFocus += (_, _) => mixed.IsVisible = number.Value == null;
-        var percent = Ui.Label("%", Palette.Secondary, 11);
+        var percent = Ui.Label("%", Palette.Secondary, 12);
+        percent.Name = precise ? "InspectorOpacityPercent" : "LayerOpacityPercent";
+        percent.VerticalAlignment = VerticalAlignment.Center;
         SetColumn(percent, 2);
         Children.Add(percent);
         number.Value = 100;
@@ -92,7 +91,7 @@ internal sealed class LayerOpacityField : Grid
         {
             mixed.IsVisible = isMixed && !number.IsKeyboardFocusWithin;
             slider.Value = value;
-            number.SetCurrentValue(NumericUpDown.ValueProperty, isMixed ? null : (decimal)Math.Round(slider.Value));
+            number.SetCurrentValue(NumericUpDown.ValueProperty, isMixed ? null : (decimal)Math.Round(slider.Value, precise ? 2 : 0));
         }
         finally { updating = false; }
     }
@@ -100,7 +99,7 @@ internal sealed class LayerOpacityField : Grid
     private void Publish(double value)
     {
         if (updating) return;
-        Value = Math.Round(value);
+        Value = Math.Round(value, precise ? 2 : 0);
         Changed?.Invoke(Value);
     }
 

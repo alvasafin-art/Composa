@@ -100,6 +100,11 @@ public sealed class ContextMenuUiTests
             var point = At(window, photo.ControlBounds.MidX, photo.ControlBounds.MidY);
             RightClick(window, point);
             var flyout = Assert.Single(window.GetVisualDescendants().OfType<FlyoutPresenter>());
+            var toolbar = Assert.Single(window.GetVisualDescendants().OfType<ToolOptionsPanel>());
+            Assert.Equal(new[] { "Size", "Hardness", "Flow", "Opacity" },
+                toolbar.GetVisualDescendants().OfType<SliderField>().Select(f => f.Label));
+            Assert.Equal(new[] { "Size", "Hardness", "Opacity", "Flow" },
+                flyout.GetVisualDescendants().OfType<SliderField>().Select(f => f.Label));
             var soft = flyout.GetVisualDescendants().OfType<Button>().Single(button =>
                 button.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Мягкая"));
             Assert.True(Screenshots.Save(window, "context-brush-ru"));
@@ -371,7 +376,7 @@ public sealed class ContextMenuUiTests
             window.Show();
             window.AddSession(session);
             session.SetLayerLocks(session.ActiveLayer!, LayerLocks.All);
-            var path = Path.Combine(AppContext.BaseDirectory, "../../../../../docs/design/auto-layout-library/assets/coffee.jpg");
+            var path = Path.Combine(Screenshots.Root, "docs/design/auto-layout-library/assets/coffee.jpg");
             using var source = SKBitmap.Decode(path);
             var photo = session.AddImageLayer(language == "ru" ? "Фотография" : "Photo", source, new SKPoint(310, 160), scale: .7);
             var caption = session.AddText(new SKPoint(125, 334), new TextStyle { Text = "Drip coffee", Size = 36, Color = 0xff302218 });

@@ -136,7 +136,7 @@ internal static class RasterExportDialog
         settings.Width = 336;
         settings.VerticalAlignment = VerticalAlignment.Top;
         var previewHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var previewLabel = Ui.Label(Locale.T("Preview"), weight: FontWeight.SemiBold);
+        var previewLabel = Ui.Label(Locale.T("Preview"), Palette.Subheading, 13, FontWeight.SemiBold);
         previewLabel.VerticalAlignment = VerticalAlignment.Center;
         previewHeader.Children.Add(previewLabel);
         Grid.SetColumn(zoomRow, 1);
@@ -353,16 +353,7 @@ internal static class RasterExportDialog
             Minimum = 1, Maximum = 100, Width = 150, Height = 30, MinHeight = 0, MinWidth = 0,
             VerticalAlignment = VerticalAlignment.Center, Value = value, IsSnapToTickEnabled = true, TickFrequency = 1
         };
-        slider.Resources["SliderPreContentMargin"] = GridLength.Star;
-        slider.Resources["SliderPostContentMargin"] = GridLength.Star;
-        slider.Resources["SliderHorizontalHeight"] = 30d;
-        slider.Resources["SliderHorizontalThumbHeight"] = slider.Resources["SliderHorizontalThumbWidth"] = 9d;
-        foreach (var state in new[] { "", "PointerOver", "Pressed" })
-        {
-            slider.Resources["SliderTrackFill" + state] = Palette.Edge;
-            slider.Resources["SliderTrackValueFill" + state] = Palette.Foreground;
-            slider.Resources["SliderThumbBackground" + state] = Palette.Foreground;
-        }
+        Palette.StyleHorizontalSlider(slider, 9);
         AutomationProperties.SetName(slider, Locale.T("Quality"));
         return slider;
     }

@@ -30,14 +30,14 @@ public sealed class DockTabsTests
             var properties = dock.Section("Properties");
             var layers = dock.Section("Layers");
             window.SelectTool(Tool.Move);
-            Assert.Equal(Locale.T("Move"), Caption());
+            Assert.Equal(Locale.T("Shape"), Caption());
             window.SelectTool(Tool.Brush);
-            Assert.Equal(Locale.T("Brush"), Caption());
+            Assert.Equal(Locale.T("Shape"), Caption());
 
             dock.JoinTabs("Properties", Assert.IsType<DockGroup>(layers.Frame), null);
             window.UpdateLayout();
             Assert.Equal(Locale.T("Properties"), Caption());
-            Assert.Equal(Locale.T("Brush"), Heading().Text);
+            Assert.Equal(Locale.T("Shape"), Heading().Text);
             Assert.True(Heading().IsEffectivelyVisible);
             dock.Activate(layers);
             Assert.Equal(Locale.T("Properties"), Caption());
@@ -45,7 +45,7 @@ public sealed class DockTabsTests
             dock.Activate(properties);
             Assert.True(Heading().IsEffectivelyVisible);
             dock.SetVisible(layers, false);
-            Assert.Equal(Locale.T("Brush"), Caption());
+            Assert.Equal(Locale.T("Shape"), Caption());
 
             string? Caption() => Assert.IsType<TextBlock>(Assert.IsType<DockGroup>(properties.Frame).Tabs
                 .Single(tab => tab.Section == properties).Tab.Content).Text;
@@ -203,7 +203,7 @@ public sealed class DockTabsTests
             Assert.All(tabs, button =>
             {
                 Assert.Equal(default, button.BorderThickness);
-                Assert.Equal(Palette.Capsule, button.CornerRadius);
+                Assert.Equal(Palette.FieldRadius, button.CornerRadius);
             });
             var current = Assert.Single(tabs, button => button.Classes.Contains("dock-selected"));
             Assert.Equal("Resources", Assert.IsType<DockSection>(current.Tag).Title);

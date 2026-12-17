@@ -15,7 +15,7 @@ namespace Composa.App.Tests;
 public class BlendingUiTests
 {
     [AvaloniaFact]
-    public void Mask_properties_from_the_layer_menu_preview_and_cancel_without_replacing_the_source()
+    public void Mask_properties_from_the_layer_menu_edit_directly_and_undo_without_replacing_the_source()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
@@ -23,6 +23,9 @@ public class BlendingUiTests
         window.AddSession(session);
         session.AddMask(session.ActiveLayer!, hideAll: true);
         var source = session.ActiveLayer!.Mask;
+        var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
+        dock.SetVisible(dock.Section("Properties"), false);
+        session.EditRgbChannels();
         Dispatcher.UIThread.RunJobs();
         var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
         var row = panel.GetVisualDescendants().OfType<Border>().Single(b => b.Tag is Layer);
@@ -31,18 +34,24 @@ public class BlendingUiTests
         menu.Items.OfType<MenuItem>().Single(m => m.Header as string == "Mask Properties…")
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Dispatcher.UIThread.RunJobs();
-        var dialog = window.OwnedWindows.Single();
-        var density = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Density");
+        menu.Hide();
+        Assert.Empty(window.OwnedWindows);
+        Assert.True(dock.Presents(dock.Section("Properties")));
+        Assert.True(session.IsEditingMask);
+        var density = window.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Density");
         density.Focus();
-        dialog.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
-        var feather = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Feather");
+        window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+        var feather = window.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Feather");
         feather.Focus();
-        dialog.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
         Assert.Equal(.99, session.ActiveLayer.MaskDensity, 4);
         Assert.Equal(.1, session.ActiveLayer.MaskFeather, 4);
         Assert.Same(source, session.ActiveLayer.Mask);
-        Screenshots.Save(dialog, "layer-mask-properties");
-        dialog.Close(false);
+        Assert.True(Screenshots.Save(window, "layer-mask-properties"));
+        session.Undo();
+        Assert.Equal(.99, session.ActiveLayer!.MaskDensity, 4);
+        Assert.Equal(0, session.ActiveLayer.MaskFeather);
+        session.Undo();
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(1, session.ActiveLayer!.MaskDensity);
         Assert.Equal(0, session.ActiveLayer.MaskFeather);
@@ -72,12 +81,12 @@ public class BlendingUiTests
         Assert.Equal("Blending Options", dialog.Title);
         var fill = dialog.GetVisualDescendants().OfType<SliderField>().Single(f => f.Label == "Fill");
         fill.Focus();
-        dialog.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
-        dialog.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+        window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+        window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
         Assert.Equal(.98, session.ActiveLayer!.FillOpacity, 4);
         var black = dialog.GetVisualDescendants().OfType<SliderField>().First(f => f.Label == "Black");
         black.Focus();
-        dialog.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
         Assert.Equal(1, session.ActiveLayer.BlendIf.Gray.ThisLayer.Black);
         Assert.Equal(1, session.ActiveLayer.BlendIf.Gray.ThisLayer.BlackEnd);
         Screenshots.Save(dialog, "blending-options-gray");

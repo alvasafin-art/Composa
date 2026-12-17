@@ -192,10 +192,16 @@ public sealed partial class EditorSession
     public bool CanReplaceLayoutImage(Layer layer) => layer.SupportsLayoutImageFrame && layer.SmartObject == null
         && layer.FilterSource == null && AutoLayoutParent(layer) != null && !PixelsLocked(layer) && !PositionLocked(layer);
 
+    public bool CanReplacePhoto(Layer layer) => layer.SupportsLayoutImageFrame && layer.SmartObject == null &&
+        layer.FilterSource == null && layer.PlacedGradient == null && !layer.IsAdjustment && document.Find(layer.Id) == layer &&
+        AutoLayoutParent(layer) == null && !PixelsLocked(layer) && !PositionLocked(layer);
+
     /// <summary>Replaces the image source, adopting the supplied bitmap on success.</summary>
-    public bool ReplaceLayoutImage(Layer layer, SKBitmap image)
+    public bool ReplaceLayoutImage(Layer layer, SKBitmap image) => ReplacePhoto(layer, image, true);
+
+    public bool ReplacePhoto(Layer layer, SKBitmap image, bool layout = false)
     {
-        if (!CanReplaceLayoutImage(layer) || !DocumentLimits.FitsSurface(image.Width, image.Height, image.BytesPerPixel)) return false;
+        if (!(layout ? CanReplaceLayoutImage(layer) : CanReplacePhoto(layer)) || !DocumentLimits.FitsSurface(image.Width, image.Height, image.BytesPerPixel)) return false;
         var converted = (image.ColorType != SKColorType.Rgba8888 && image.ColorType != SKColorType.RgbaF32)
             || !Pixels.ProfileOf(image).Equals(document.Profile);
         var pixels = converted ? Pixels.ConvertWorking(image, Pixels.DepthOf(image), document.Profile) : image;
@@ -206,7 +212,7 @@ public sealed partial class EditorSession
             if (converted) pixels.Dispose();
             throw new InvalidOperationException("The imported layer exceeds the document raster memory budget.");
         }
-        Apply("Replace Layout Image", () =>
+        Apply(layout ? "Replace Layout Image" : "Replace Image", () =>
         {
             var mask = layer.MaskMatrix;
             var frame = layer.LayoutFrame;

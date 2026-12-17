@@ -261,7 +261,7 @@ public static partial class LayerEffectsRenderer
 
     // The raster blur's three box passes fit within three sigmas. Allow extra
     // pixels for rounding the windows and for a fractional shadow offset.
-    internal static int PatchHalo(LayerEffects effects) => (int)Math.Ceiling(Math.Max(
+    internal static int PatchHalo(LayerEffects effects) => effects.Stack?.Items.Max(PatchHalo) ?? (int)Math.Ceiling(Math.Max(
         Math.Max(effects.Stroke?.Size ?? 0, (effects.OuterGlow?.Size ?? 0) * 1.5),
         Math.Max((effects.Shadow?.Distance ?? 0) + (effects.Shadow?.Blur ?? 0) * 1.5,
             Math.Max((effects.InnerShadow?.Distance ?? 0) + (effects.InnerShadow?.Blur ?? 0) * 1.5,
@@ -271,6 +271,12 @@ public static partial class LayerEffectsRenderer
     // for a patch and when propagating source damage to its output.
     private static SKRectI StyleBounds(SKRectI area, LayerEffects effects, bool output)
     {
+        if (effects.Stack != null)
+        {
+            var bounds = area;
+            foreach (var item in effects.Stack.Items) bounds = Geometry.Union(bounds, StyleBounds(area, item, output));
+            return bounds;
+        }
         var uniform = Math.Max(effects.Stroke?.Size ?? 0,
             1.5 * Math.Max(effects.OuterGlow?.Size ?? 0, effects.InnerGlow?.Size ?? 0)) + 4;
         double left = uniform, top = uniform, right = uniform, bottom = uniform;
@@ -410,11 +416,11 @@ public static partial class LayerEffectsRenderer
     internal static Patch? RenderVisible(Layer layer, SKBitmap pixels, SKBitmap? mask, LayerEffects effects, SKRect documentBounds)
     {
         if (!layer.Matrix.TryInvert(out var inverse)) return null;
-        var halo = PatchHalo(effects with
+        var halo = PatchHalo(effects.MapEntries(item => item with
         {
-            Shadow = effects.Shadow is { } shadow ? shadow with { Distance = 0 } : null,
-            InnerShadow = effects.InnerShadow is { } inner ? inner with { Distance = 0 } : null
-        });
+            Shadow = item.Shadow is { } shadow ? shadow with { Distance = 0 } : null,
+            InnerShadow = item.InnerShadow is { } inner ? inner with { Distance = 0 } : null
+        }));
         var region = Geometry.RoundOut(inverse.MapRect(documentBounds));
         region.Inflate(halo, halo);
         var inset = effects.Margin();
@@ -432,7 +438,7 @@ public static partial class LayerEffectsRenderer
     {
         // Outside effects are entirely behind opaque paint. Once the whole padded patch
         // is opaque, copying its color pixels produces the same image as rendering the styles.
-        if (mask == null && fillOpacity == 1 && effects.Stroke?.Inside != true && effects.ColorOverlay == null && effects.GradientOverlay == null && effects.InnerGlow == null && effects.InnerShadow == null && IsOpaquePatch(pixels, output))
+        if (effects.Stack == null && mask == null && fillOpacity == 1 && effects.Stroke?.Inside != true && effects.ColorOverlay == null && effects.GradientOverlay == null && effects.InnerGlow == null && effects.InnerShadow == null && IsOpaquePatch(pixels, output))
         {
             var opaque = Pixels.NewLike(pixels, output.Width, output.Height);
             DocumentRenderer.CopyRows(pixels, new SKPointI(output.Left, output.Top), opaque, opaque.Info.Rect);
@@ -527,99 +533,112 @@ public static partial class LayerEffectsRenderer
         if (shown == null) CopyCoverage(pixels, coverage, area);
         else using (var coverageCanvas = new SKCanvas(coverage)) DrawBorrowed(coverageCanvas, shown);
 
-        if (visible.Shadow is { Opacity: > 0 } shadow)
+        // All instances sample the same original coverage. Traverse each compositing
+        // stage from back to front. Only draw the masked source once.
+        ReadOnlySpan<LayerEffects> passes = visible.Stack == null ? [visible] : visible.Stack.Items.AsSpan();
+        bool filled = false;
+        for (int index = passes.Length - 1; index >= 0; index--)
         {
-            var (dx, dy) = shadow.Offset;
-            using var movedLease = ScratchBitmaps.Mask(width, height);
-            var moved = movedLease.Bitmap;
-            RenderShift(moved, (float)dx, (float)dy, (float)(shadow.Blur / 2));
-            Tint(canvas, moved, shadow.Color, shadow.Opacity, pixels.ColorSpace);
+            var item = passes[index];
+            if (item.Shadow is { Opacity: > 0 } shadow)
+            {
+                var (dx, dy) = shadow.Offset;
+                using var movedLease = ScratchBitmaps.Mask(width, height);
+                var moved = movedLease.Bitmap;
+                RenderShift(moved, (float)dx, (float)dy, (float)(shadow.Blur / 2));
+                Tint(canvas, moved, shadow.Color, shadow.Opacity, pixels.ColorSpace);
+            }
+            if (item.OuterGlow is { Opacity: > 0, Size: > 0 } glow)
+            {
+                // The shape softened on every side, with the shape itself cut out so a translucent layer is not lit from
+                // behind by its own glow. Half the size as sigma puts the visible edge of the glow about a size away.
+                using var softLease = ScratchBitmaps.Mask(width, height);
+                var soft = softLease.Bitmap;
+                Shifted(coverage, soft, 0, 0, (float)(glow.Size / 2), blurClip);
+                using (var cutCanvas = new SKCanvas(soft))
+                using (var cut = new SKPaint { BlendMode = SKBlendMode.DstOut })
+                    cutCanvas.DrawBitmap(coverage, 0, 0, cut);
+                Tint(canvas, soft, glow.Color, glow.Opacity, pixels.ColorSpace);
+            }
+            // An outside stroke sits behind the layer's own pixels; an inside one is drawn over them, or the pixels would
+            // simply cover it.
+            var stroke = item.Stroke is { Size: > 0, Opacity: > 0 } s ? s : null;
+            if (stroke is { Inside: false })
+            {
+                using var ringLease = ScratchBitmaps.Mask(width, height);
+                var ring = ringLease.Bitmap;
+                FillRing(coverage, stroke, ring, clip);
+                Tint(canvas, ring, stroke.Color, stroke.Opacity, pixels.ColorSpace);
+            }
+            if (item.GradientOverlay is { Opacity: > 0 } gradient)
+            {
+                var radians = gradient.Angle * Math.PI / 180;
+                var dx = (float)Math.Cos(radians); var dy = (float)-Math.Sin(radians);
+                var center = new SKPoint(x + pixels.Width / 2f, y + pixels.Height / 2f);
+                var reach = (Math.Abs(dx) * pixels.Width + Math.Abs(dy) * pixels.Height) / 2f * (float)(gradient.Scale / 100);
+                var colors = (gradient.Ramp ?? GradientRamp.Between(gradient.StartColor, gradient.EndColor)).ShaderColors(gradient.Reverse);
+                using var shader = gradient.Radial
+                    ? Pixels.WorkingGradient(shown!, center, center, colors, true, Math.Max(pixels.Width, pixels.Height) / 2f * (float)(gradient.Scale / 100))
+                    : Pixels.WorkingGradient(shown!, new SKPoint(center.X - dx * reach, center.Y - dy * reach), new SKPoint(center.X + dx * reach, center.Y + dy * reach), colors, false);
+                using var shownCanvas = new SKCanvas(shown);
+                using var paint = new SKPaint { Shader = shader, BlendMode = SKBlendMode.SrcATop, Color = SKColors.White.WithAlpha((byte)Math.Round(gradient.Opacity * 255)) };
+                shownCanvas.DrawRect(SKRect.Create(0, 0, width, height), paint);
+            }
+            if (item.ColorOverlay is { Opacity: > 0 } overlay)
+            {
+                MixColorOverlay(shown!, overlay, filled ? 1 : fillOpacity);
+                filled = true;
+            }
         }
-        if (visible.OuterGlow is { Opacity: > 0, Size: > 0 } glow)
-        {
-            // The shape softened on every side, with the shape itself cut out so a translucent layer is not lit from
-            // behind by its own glow. Half the size as sigma puts the visible edge of the glow about a size away.
-            using var softLease = ScratchBitmaps.Mask(width, height);
-            var soft = softLease.Bitmap;
-            Shifted(coverage, soft, 0, 0, (float)(glow.Size / 2), blurClip);
-            using (var cutCanvas = new SKCanvas(soft))
-            using (var cut = new SKPaint { BlendMode = SKBlendMode.DstOut })
-                cutCanvas.DrawBitmap(coverage, 0, 0, cut);
-            Tint(canvas, soft, glow.Color, glow.Opacity, pixels.ColorSpace);
-        }
-        // An outside stroke sits behind the layer's own pixels; an inside one is drawn over them, or the pixels would
-        // simply cover it.
-        var stroke = visible.Stroke is { Size: > 0, Opacity: > 0 } s ? s : null;
-        if (stroke is { Inside: false })
-        {
-            using var ringLease = ScratchBitmaps.Mask(width, height);
-            var ring = ringLease.Bitmap;
-            FillRing(coverage, stroke, ring, clip);
-            Tint(canvas, ring, stroke.Color, stroke.Opacity, pixels.ColorSpace);
-        }
-        if (visible.GradientOverlay is { Opacity: > 0 } gradient)
-        {
-            var radians = gradient.Angle * Math.PI / 180;
-            var dx = (float)Math.Cos(radians); var dy = (float)-Math.Sin(radians);
-            var center = new SKPoint(x + pixels.Width / 2f, y + pixels.Height / 2f);
-            var reach = (Math.Abs(dx) * pixels.Width + Math.Abs(dy) * pixels.Height) / 2f * (float)(gradient.Scale / 100);
-            var colors = (gradient.Ramp ?? GradientRamp.Between(gradient.StartColor, gradient.EndColor)).ShaderColors(gradient.Reverse);
-            using var shader = gradient.Radial
-                ? Pixels.WorkingGradient(shown!, center, center, colors, true, Math.Max(pixels.Width, pixels.Height) / 2f * (float)(gradient.Scale / 100))
-                : Pixels.WorkingGradient(shown!, new SKPoint(center.X - dx * reach, center.Y - dy * reach), new SKPoint(center.X + dx * reach, center.Y + dy * reach), colors, false);
-            using var shownCanvas = new SKCanvas(shown);
-            using var paint = new SKPaint { Shader = shader, BlendMode = SKBlendMode.SrcATop, Color = SKColors.White.WithAlpha((byte)Math.Round(gradient.Opacity * 255)) };
-            shownCanvas.DrawRect(SKRect.Create(0, 0, width, height), paint);
-        }
-        if (visible.ColorOverlay is { Opacity: > 0 } overlay)
-        {
-            MixColorOverlay(shown!, overlay, fillOpacity);
-            DrawBorrowed(canvas, shown!);
-        }
+        if (filled) DrawBorrowed(canvas, shown!);
         else using (var fill = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(Math.Clamp(fillOpacity, 0, 1) * 255)) })
         {
             if (shown == null) canvas.DrawImage(Pixels.ImageOf(pixels), x, y, fill);
             else DrawBorrowed(canvas, shown, fill);
         }
-        if (visible.InnerGlow is { Opacity: > 0, Size: > 0 } innerGlow)
+        for (int index = passes.Length - 1; index >= 0; index--)
         {
-            // The shape softened inward: what is inside it but not inside its blurred self, kept to the layer's own shape.
-            using var softLease = ScratchBitmaps.Mask(width, height);
-            var soft = softLease.Bitmap;
-            Shifted(coverage, soft, 0, 0, (float)(innerGlow.Size / 2), blurClip);
-            using var insideLease = ScratchBitmaps.Mask(width, height);
-            var inside = insideLease.Bitmap;
-            using (var insideCanvas = new SKCanvas(inside))
+            var item = passes[index];
+            if (item.InnerGlow is { Opacity: > 0, Size: > 0 } innerGlow)
             {
-                insideCanvas.DrawBitmap(coverage, 0, 0);
-                using var cut = new SKPaint { BlendMode = SKBlendMode.DstOut };
-                insideCanvas.DrawBitmap(soft, 0, 0, cut);
+                // The shape softened inward: what is inside it but not inside its blurred self, kept to the layer's own shape.
+                using var softLease = ScratchBitmaps.Mask(width, height);
+                var soft = softLease.Bitmap;
+                Shifted(coverage, soft, 0, 0, (float)(innerGlow.Size / 2), blurClip);
+                using var insideLease = ScratchBitmaps.Mask(width, height);
+                var inside = insideLease.Bitmap;
+                using (var insideCanvas = new SKCanvas(inside))
+                {
+                    insideCanvas.DrawBitmap(coverage, 0, 0);
+                    using var cut = new SKPaint { BlendMode = SKBlendMode.DstOut };
+                    insideCanvas.DrawBitmap(soft, 0, 0, cut);
+                }
+                Tint(canvas, inside, innerGlow.Color, innerGlow.Opacity, pixels.ColorSpace);
             }
-            Tint(canvas, inside, innerGlow.Color, innerGlow.Opacity, pixels.ColorSpace);
-        }
-        if (visible.InnerShadow is { Opacity: > 0 } inner)
-        {
-            // What lies outside the layer, moved and softened, kept to the layer's own shape.
-            var (dx, dy) = inner.Offset;
-            using var movedLease = ScratchBitmaps.Mask(width, height);
-            var moved = movedLease.Bitmap;
-            RenderShift(moved, (float)dx, (float)dy, (float)(inner.Blur / 2));
-            using var insideLease = ScratchBitmaps.Mask(width, height);
-            var inside = insideLease.Bitmap;
-            using (var insideCanvas = new SKCanvas(inside))
+            if (item.InnerShadow is { Opacity: > 0 } inner)
             {
-                insideCanvas.DrawBitmap(coverage, 0, 0);
-                using var cut = new SKPaint { BlendMode = SKBlendMode.DstOut };
-                insideCanvas.DrawBitmap(moved, 0, 0, cut);
+                // What lies outside the layer, moved and softened, kept to the layer's own shape.
+                var (dx, dy) = inner.Offset;
+                using var movedLease = ScratchBitmaps.Mask(width, height);
+                var moved = movedLease.Bitmap;
+                RenderShift(moved, (float)dx, (float)dy, (float)(inner.Blur / 2));
+                using var insideLease = ScratchBitmaps.Mask(width, height);
+                var inside = insideLease.Bitmap;
+                using (var insideCanvas = new SKCanvas(inside))
+                {
+                    insideCanvas.DrawBitmap(coverage, 0, 0);
+                    using var cut = new SKPaint { BlendMode = SKBlendMode.DstOut };
+                    insideCanvas.DrawBitmap(moved, 0, 0, cut);
+                }
+                Tint(canvas, inside, inner.Color, inner.Opacity, pixels.ColorSpace);
             }
-            Tint(canvas, inside, inner.Color, inner.Opacity, pixels.ColorSpace);
-        }
-        if (stroke is { Inside: true })
-        {
-            using var ringLease = ScratchBitmaps.Mask(width, height);
-            var ring = ringLease.Bitmap;
-            FillRing(coverage, stroke, ring, clip);
-            Tint(canvas, ring, stroke.Color, stroke.Opacity, pixels.ColorSpace);
+            if (item.Stroke is { Inside: true, Size: > 0, Opacity: > 0 } stroke)
+            {
+                using var ringLease = ScratchBitmaps.Mask(width, height);
+                var ring = ringLease.Bitmap;
+                FillRing(coverage, stroke, ring, clip);
+                Tint(canvas, ring, stroke.Color, stroke.Opacity, pixels.ColorSpace);
+            }
         }
         canvas.Flush();
         return result;

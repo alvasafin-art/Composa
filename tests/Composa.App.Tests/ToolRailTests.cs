@@ -64,7 +64,7 @@ public class ToolRailTests
         while (DateTime.UtcNow < until) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
     }
 
-    private List<string> BarTexts() => window.GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Classes.Contains("options"))
+    private List<string> BarTexts() => window.GetVisualDescendants().OfType<ToolOptionsPanel>().Single(p => p.Classes.Contains("options"))
         .GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToList();
 
     [AvaloniaTheory]
@@ -141,7 +141,7 @@ public class ToolRailTests
         Assert.StartsWith("Polygonal Lasso (L)", (ToolTip.GetTip(lasso) as ToolTip)?.Content as string);
         // The bar names the lasso in use and has no box to switch it.
         Assert.Contains("Polygonal Lasso", BarTexts());
-        Assert.Empty(window.GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Classes.Contains("options")).GetVisualDescendants().OfType<ComboBox>());
+        Assert.Empty(window.GetVisualDescendants().OfType<ToolOptionsPanel>().Single(p => p.Classes.Contains("options")).GetVisualDescendants().OfType<ComboBox>());
     }
 
     [AvaloniaFact]

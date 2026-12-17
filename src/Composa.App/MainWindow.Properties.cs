@@ -66,7 +66,7 @@ public sealed partial class MainWindow
             button.Click += (_, _) => switchUnit();
             unit.Children.Add(button);
         }
-        label = Ui.Label(Locale.T("px"), Palette.Secondary, 11);
+        label = Ui.Label(Locale.T("px"), Palette.Secondary, 12);
         label.HorizontalAlignment = HorizontalAlignment.Center;
         label.VerticalAlignment = VerticalAlignment.Center;
         label.IsHitTestVisible = false;
@@ -76,11 +76,14 @@ public sealed partial class MainWindow
 
     private static Border PropertyNumber(NumericUpDown number, Icons.Icon icon, string name, Control unit)
     {
-        var field = new Grid { ColumnDefinitions = new ColumnDefinitions("16,*,20"), ColumnSpacing = 5 };
-        var symbol = new Border { Background = Avalonia.Media.Brushes.Transparent, Child = Icons.Create(icon, 16, Palette.Secondary) };
+        var field = new Grid { ColumnDefinitions = new ColumnDefinitions("16,*,Auto"), ColumnSpacing = 4 };
+        unit.MinWidth = 22;
+        var symbol = new Border { Background = Avalonia.Media.Brushes.Transparent, Child = Icons.Create(icon, 16, Palette.Weak) };
         field.Children.Add(symbol);
         number.Width = double.NaN;
         number.MinWidth = 0;
+        number.FontSize = 13;
+        number.FontWeight = Avalonia.Media.FontWeight.Normal;
         number.Padding = default;
         number.Background = Avalonia.Media.Brushes.Transparent;
         number.BorderThickness = default;
@@ -91,7 +94,7 @@ public sealed partial class MainWindow
         AddAt(field, unit, 2);
         return Ui.EditableSurface(new Border
         {
-            Height = 30, Padding = Palette.CompactCapsulePadding, CornerRadius = Palette.Capsule,
+            Height = 30, Padding = Palette.CompactCapsulePadding, CornerRadius = Palette.FieldRadius,
             Child = field, ClipToBounds = true
         }, number);
     }
@@ -99,15 +102,30 @@ public sealed partial class MainWindow
     private Action? syncBrushColor;
     private Action? syncGradientColors;
 
+    // A rule belongs between independent property families. The surrounding
+    // StackPanel supplies the spacing, including when rows are disclosed.
+    private static Border InspectorRule() => new()
+    {
+        Height = 1, Background = Palette.Rule, IsHitTestVisible = false
+    };
+
     private void BuildObjectProperties()
     {
         if (editingFilterProperties) return;
+        geometryHost.Child = null;
         syncBrushColor = syncGradientColors = null;
         if (session is not { } s) { SetPropertiesHeading("Canvas"); return; }
         if (!dock.Section("Properties").State.Visible) return;
-        var body = new StackPanel { Name = "ObjectProperties", Margin = new Thickness(12, 6, 12, 12), Spacing = 8 };
+        var body = new StackPanel { Name = "ObjectProperties", Margin = new Thickness(14, 5, 14, 14), Spacing = 8 };
         PopulateObjectProperties(body, s);
+        if (s.Tool != Tool.Artboard && s.ActiveLayer is { Pixels: not null } active && !s.IsEditingText && !s.IsEditingMask &&
+            !s.IsEditingChannel && s.Document.SelectedLayerIds.Count == 1 && s.WarpEdit == null &&
+            s.SelectedFilterBlending == null && HasStandardOptions && upscaleChoice == null &&
+            optionsLayoutInspector != LayoutInspector.Preview)
+            AddEffectList(body, InspectorLayerTarget(s, active.Id, optionsTarget));
         propertiesView.Content = body;
+        ArrangeInspectorGeometry();
+        SyncEffectPopup(s, body);
     }
 
     private void PopulateObjectProperties(StackPanel body, EditorSession s)
@@ -119,33 +137,70 @@ public sealed partial class MainWindow
         if (VisibleDepthEdit is { } depth) { body.Spacing = 3; BuildDepthProperties(body, depth); return; }
         if (VisibleMockup is { } mockup) { body.Spacing = 3; BuildSmartMockupProperties(body, mockup); return; }
         var layer = s.ActiveLayer;
-        if (layer == null && s.ActiveArtboard is { } board && !s.IsEditingAlphaChannel)
+        if (s.Tool == Tool.Artboard)
         {
-            SetPropertiesHeading("Artboard");
-            var sizeLabel = Ui.Label(Locale.T("Size"), Palette.Secondary);
-            sizeLabel.FontSize = 11.5;
-            body.Children.Add(Ui.Column(2, sizeLabel, Ui.Label($"{board.Contents.Width} × {board.Contents.Height}{Locale.Unit(" px")}")));
-            var edit = Ui.TextButton("Artboard Properties…", () => _ = EditArtboard());
-            edit.HorizontalAlignment = HorizontalAlignment.Stretch;
-            edit.HorizontalContentAlignment = HorizontalAlignment.Center;
-            edit.VerticalContentAlignment = VerticalAlignment.Center;
-            edit.MinHeight = 30;
-            body.Children.Add(edit);
+            var selectedArtboard = layer == null && s.ActiveArtboard is { IsPasteboard: false } ? s.ActiveArtboard : null;
+            SetPropertiesHeading(selectedArtboard == null ? "New Artboard" : "Artboard");
+            if (selectedArtboard != null) BuildArtboardProperties(body, selectedArtboard.Id);
+            BuildArtboardPresets(body, s, selectedArtboard != null);
             return;
         }
-        var placedGradient = !s.IsEditingMask && !s.IsEditingComponent && layer?.PlacedGradient != null ? layer : null;
-        if (s.Tool == Tool.Gradient || placedGradient != null && s.Tool is Tool.Move or Tool.Shape)
+        if (s.SelectedFilterBlending != null && optionsPresentation.DetailLayer is { } detail && layer == detail)
         {
-            BuildGradientProperties(body, s, placedGradient);
-            if (placedGradient != null && CanShowMoveDimensions(s))
-                AddMoveDimensions(body, InspectorLayerTarget(s, placedGradient.Id));
+            BuildLayerDetail(body, s, detail);
             return;
+        }
+        if (s.Tool == Tool.Gradient && (s.IsEditingChannel || s.IsEditingMask || layer?.PlacedGradient == null || optionsPresentation.SelectionCount > 1))
+        {
+            var defaults = Ui.Column(6, Ui.Label(Locale.T("New gradient"), Palette.Secondary));
+            BuildGradientProperties(defaults, s, null);
+            body.Children.Add(defaults);
+        }
+
+        if (s.IsEditingChannel)
+        {
+            var channels = s.EditingRgbChannels;
+            var components = (channels.HasFlag(RgbChannels.Red) ? "R" : "") +
+                (channels.HasFlag(RgbChannels.Green) ? "G" : "") + (channels.HasFlag(RgbChannels.Blue) ? "B" : "");
+            SetPropertiesHeading(s.IsEditingAlphaChannel ? "Alpha channel" : "Channel");
+            body.Children.Add(Ui.Label(s.EditingAlphaChannel ?? components));
+            return;
+        }
+        if (s.IsEditingMask && layer != null)
+        {
+            SetPropertiesHeading(s.IsEditingSmartFilterMask ? "Smart filter mask" : "Layer mask", ObjectActions());
+            if (s.IsEditingSmartFilterMask) body.Children.Add(Ui.Label(layer.Name, Palette.Subheading));
+            else BuildMaskProperties(body, s, layer);
+            return;
+        }
+        if (layer == null && s.ActiveArtboard is { IsPasteboard: false } board)
+        {
+            SetPropertiesHeading("Artboard");
+            BuildArtboardProperties(body, board.Id);
+            return;
+        }
+        if (optionsLayoutInspector != LayoutInspector.Preview && SupportsMixedGeometry(s))
+        {
+            var coordinates = moveCoordinates;
+            if (coordinates == null)
+            {
+                var fields = new StackPanel();
+                BuildTransformFields(fields, properties: true);
+                coordinates = CoordinateGrid(fields);
+            }
+            if (coordinates.Body.Parent is Panel previous) previous.Children.Remove(coordinates.Body);
+            coordinates.Scale.Text = "—";
+            var mixed = Ui.Column(8, InspectorHeading("Position and size", PathOperationsButton(s)), coordinates.Body, InspectorRule());
+            mixed.Name = "InspectorGeometry";
+            mixed.IsEnabled = !s.SelectedRoots().Any(s.PositionLocked);
+            body.Children.Add(mixed);
+            refreshOptions?.Invoke();
         }
         if (optionsLayoutInspector != LayoutInspector.Preview && !s.IsEditingMask && !s.IsEditingComponent &&
             s.TextEdit == null && s.Document.SelectedLayerIds.Count > 1 && s.SelectedRoots() is { Count: > 1 } selected &&
             (layer?.Shape != null && selected.All(l => l.Shape != null) || layer?.Text != null && selected.All(l => l.Text != null)))
         {
-            SetPropertiesHeading(layer.Shape != null ? "Shape" : "Text");
+            SetPropertiesHeading($"{Locale.T(layer.Shape != null ? "Shape" : "Text")} · {selected.Count}", ObjectActions());
             var fields = Ui.Column(8);
             fields.Name = "SharedLayerProperties";
             fields.IsEnabled = !selected.Any(s.PixelsLocked);
@@ -158,24 +213,29 @@ public sealed partial class MainWindow
             else
             {
                 BuildTextFields(fields, properties: true);
-                BuildTypography(fields, s);
+
             }
             if (optionsLayoutInspector == LayoutInspector.Offer) AddLayoutOffer(body, s);
             return;
         }
-        if (optionsLayoutInspector is LayoutInspector.Offer or LayoutInspector.Preview)
+        if (optionsLayoutInspector != LayoutInspector.Preview && !s.IsEditingText &&
+            optionsPresentation.SelectionCount > 1 && s.SelectedRoots() is { Count: > 1 } objects)
         {
-            SetPropertiesHeading(optionsLayoutInspector == LayoutInspector.Preview ? "Auto Layout Preview" : "Auto Layout");
+            SetPropertiesHeading($"{Locale.T("Selected layers")} · {objects.Count}", ObjectActions());
+            if (!SupportsMixedGeometry(s)) body.Children.Add(Ui.Label(Locale.T("Mixed"), Palette.Secondary));
+            body.Children.Add(InspectorHeading("Appearance", SupportsMixedGeometry(s) ? null : PathOperationsButton(s)));
+            body.Children.Add(InspectorRail(OpacityField(s)));
+            if (optionsLayoutInspector == LayoutInspector.Offer) AddLayoutOffer(body, s);
+            return;
+        }
+        if (optionsLayoutInspector == LayoutInspector.Preview)
+        {
+            SetPropertiesHeading("Auto Layout Preview");
             AddLayoutOffer(body, s);
             return;
         }
         if (layer == null)
         {
-            if (s.IsEditingAlphaChannel)
-            {
-                SetPropertiesHeading("Channel");
-                return;
-            }
             SetPropertiesHeading("Canvas");
             body.Margin = new Thickness(15, 10, Ui.OverlayScrollBarGutter, 14);
             body.Spacing = 13;
@@ -248,7 +308,15 @@ public sealed partial class MainWindow
             };
             return;
         }
-        SetPropertiesHeading(s.WarpEdit != null ? "Warp" : RailButton(s.Tool).Current?.Name ?? s.Tool.ToString());
+        if (layer.PlacedGradient != null && s.WarpEdit == null)
+        {
+            BuildGradientProperties(body, s, layer);
+            if (CanShowMoveDimensions(s)) AddMoveDimensions(body, InspectorLayerTarget(s, layer.Id));
+            return;
+        }
+        SetPropertiesHeading(s.WarpEdit != null ? "Warp" : layer.IsGroup ? "Group" :
+            layer.IsAdjustment ? "Adjustment layer" : layer.Text != null ? "Text" :
+            layer.Shape != null ? "Shape" : layer.IsSmartObject ? "Smart object" : "Raster layer", s.WarpEdit != null || s.IsEditingText ? null : ObjectActions());
 
         if (layer.IsAdjustment)
         {
@@ -268,38 +336,227 @@ public sealed partial class MainWindow
         {
             BuildBrushColorProperties(body, s, CurrentLayer);
         }
-        if (s.IsEditingMask)
+        void Dimensions()
         {
-            if (s.EditingMask && layer.Mask != null)
-                body.Children.Add(Flat("Mask properties…", () => { if (CurrentLayer() is { } live) _ = EditMaskProperties(live); }));
-            else body.Children.Add(Ui.Label(Locale.T("Channel"), Palette.Secondary));
-            return;
+            if (!CanShowMoveDimensions(s)) return;
+            if (layer.Pixels == null || layer.IsAdjustment || layer.PlacedGradient != null || s.IsEditingText || s.WarpEdit != null)
+            {
+                AddMoveDimensions(body, CurrentLayer);
+                return;
+            }
+            var coordinates = moveCoordinates;
+            if (coordinates == null)
+            {
+                var fields = new StackPanel();
+                BuildTransformFields(fields, properties: true);
+                if (fields.Children.Count != 5) { AddMoveDimensions(body, CurrentLayer); return; }
+                coordinates = CoordinateGrid(fields);
+            }
+            else if (coordinates.Body.Parent is Panel previous) previous.Children.Remove(coordinates.Body);
+            AddGeometry(body, coordinates, CurrentLayer);
         }
-        if (CanShowMoveDimensions(s))
-            AddMoveDimensions(body, CurrentLayer);
+        Dimensions();
+        AddVectorMaskActions(body, CurrentLayer);
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
 
+        if (s.PixelsLocked(layer) && (layer.Shape != null || layer.Text != null)) body.IsEnabled = false;
         if (layer.Text != null)
         {
-            AddStylePicker(body, s, CurrentLayer, LayerStyleKind.Text);
             BuildTextFields(body, properties: true);
             if (optionsLayoutInspector == LayoutInspector.Child) AddChildLayoutProperties(body, s, CurrentLayer);
-            BuildTypography(body, s);
+
             return;
         }
-        if (s.Tool is Tool.Move or Tool.Shape && EditorSession.SupportsStyle(layer, LayerStyleKind.Appearance))
-            AddStylePicker(body, s, CurrentLayer, LayerStyleKind.Appearance);
-        if (layer.Shape != null)
+        if (EditorSession.SupportsStyle(layer, LayerStyleKind.Appearance))
         {
-            BuildShapeFields(body, includeStrokeControls: true);
+            body.Children.Add(InspectorHeading("Appearance", StylePicker(s, CurrentLayer, LayerStyleKind.Appearance)));
+            if (layer.Shape?.IsRectangle() != true) body.Children.Add(InspectorRail(OpacityField(s)));
         }
+        if (layer.Shape != null) BuildShapeFields(body, includeStrokeControls: true);
         if (optionsLayoutInspector == LayoutInspector.Child) AddChildLayoutProperties(body, s, CurrentLayer);
         refreshOptions?.Invoke();
     }
 
+    private sealed record ObjectGeometry(StackPanel Body, TextBlock Scale);
+
+    private void AddGeometry(StackPanel body, ObjectGeometry coordinates, Func<Layer?> currentLayer)
+    {
+        var heading = InspectorHeading("Position and size");
+        var scale = coordinates.Scale;
+        void UpdateSummary()
+        {
+            if (currentLayer() is not { Pixels: { } pixels } item) return;
+            var x = $"{100 * item.Transform.Width / pixels.Width:0.##}%";
+            var y = $"{100 * item.Transform.Height / pixels.Height:0.##}%";
+            scale.Text = x == y ? x : $"{x} × {y}";
+        }
+        refreshOptions += UpdateSummary;
+        UpdateSummary();
+        var geometry = Ui.Column(8, heading, coordinates.Body, InspectorRule());
+        geometry.Name = "InspectorGeometry";
+        body.Children.Insert(0, geometry);
+    }
+
+    private static Grid InspectorHeading(string key, Control? action = null)
+    {
+        var label = Ui.Label(Locale.T(key), weight: Avalonia.Media.FontWeight.SemiBold);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+        var heading = PaintLayout.Columns("*,Auto", 4, label, action ?? new Border());
+        heading.MinHeight = 24;
+        return heading;
+    }
+
+    private static Grid InspectorRail(Control fields, Control? action = null) =>
+        PaintLayout.Columns("*,28", 8, fields, action ?? new Border());
+
+    private Control InspectorOpacitySlider(EditorSession editor)
+    {
+        var field = new LayerOpacityField("InspectorLayerOpacity", precise: true);
+        var owner = new WeakReference<EditorSession>(editor);
+        (Layer[] Layers, double[] Values)? drag = null;
+        field.Changed += n =>
+        {
+            if (!owner.TryGetTarget(out var live) || live != session) return;
+            if (drag == null)
+            {
+                if (live.IsInteracting) return;
+                if (!field.IsPointerEditing) { live.ChangeSelectedOpacity(n / 100); return; }
+                var layers = live.SelectedRoots().ToArray();
+                if (layers.Any(live.IsLocked) || layers.All(l => l.Opacity == n / 100)) return;
+                drag = (layers, layers.Select(l => l.Opacity).ToArray());
+                live.BeginCanvasPropertyEdit("Opacity");
+            }
+            live.SetOpacity(drag.Value.Layers, n / 100);
+        };
+        field.EditEnded += () =>
+        {
+            var before = drag;
+            drag = null;
+            if (before is not { } start || !owner.TryGetTarget(out var live) || !live.IsInteracting) return;
+            if (start.Layers.Select(l => l.Opacity).SequenceEqual(start.Values)) live.Cancel();
+            else live.CommitOpacityDrag();
+        };
+        void Sync()
+        {
+            if (!owner.TryGetTarget(out var live) || field.IsPointerEditing) return;
+            var opacity = live.ActiveLayer?.Opacity ?? 1;
+            var layers = live.SelectedRoots();
+            field.IsEnabled = !layers.Any(live.IsLocked);
+            field.ShowValue(opacity * 100, layers.Any(l => l.Opacity != opacity));
+        }
+        refreshOptions += Sync;
+        Sync();
+        return Ui.Column(4, PaintLayout.Caption(Locale.T("Opacity")), field);
+    }
+
+    private Control OpacityField(EditorSession editor, bool compact = false)
+    {
+        if (!compact) return InspectorOpacitySlider(editor);
+        var updating = false;
+        var owner = new WeakReference<EditorSession>(editor);
+        var value = Ui.Number(100, 0, 100, n =>
+        {
+            if (!updating && owner.TryGetTarget(out var live) && live == session && !live.IsInteracting) live.ChangeSelectedOpacity(n / 100);
+        }, format: "0.##");
+        value.Name = "InspectorLayerOpacity";
+        void Sync()
+        {
+            updating = true;
+            if (owner.TryGetTarget(out var live))
+            {
+                var opacity = live.ActiveLayer?.Opacity ?? 1;
+                value.PlaceholderText = Locale.T("Mixed");
+                value.Value = live.Document.SelectedLayerIds.Count > 1 && live.SelectedRoots().Any(l => l.Opacity != opacity)
+                    ? null : (decimal)(opacity * 100);
+            }
+            updating = false;
+        }
+        refreshOptions += Sync;
+        Sync();
+        var percent = Ui.Label("%", Palette.Secondary, 12);
+        percent.VerticalAlignment = VerticalAlignment.Center;
+        var input = PropertyNumber(value, new Icons.Icon("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 3v18 M16 5v14"), "Opacity", percent);
+        percent.MinWidth = 0;
+        value.TextAlignment = Avalonia.Media.TextAlignment.Right;
+        if (input.Child is Grid row) row.ColumnSpacing = 2;
+        return Ui.Column(4, PaintLayout.Caption(Locale.T("Opacity")), input);
+    }
+
+    private static Border GeometryCell(Control caption, NumericUpDown value)
+    {
+        caption.Width = 18;
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        if (caption is TextBlock label)
+        {
+            label.TextAlignment = Avalonia.Media.TextAlignment.Center;
+            label.FontSize = 12;
+            label.Foreground = Palette.Weak;
+        }
+        value.FontWeight = Avalonia.Media.FontWeight.Normal;
+        value.FontSize = 13;
+        value.MinWidth = 0;
+        value.Width = double.NaN;
+        value.HorizontalAlignment = HorizontalAlignment.Stretch;
+        value.Padding = default;
+        value.Background = Avalonia.Media.Brushes.Transparent;
+        value.BorderThickness = default;
+        var rotation = value.Name?.EndsWith("Rotation", StringComparison.Ordinal) == true;
+        if (!rotation) AutomationProperties.SetName(value, ((TextBlock)caption).Text);
+        var unit = Ui.Label(rotation ? "°" : "", Palette.Secondary, 12);
+        unit.VerticalAlignment = VerticalAlignment.Center;
+        unit.IsVisible = rotation;
+        return Ui.EditableSurface(new Border
+        {
+            Height = 30, CornerRadius = Palette.FieldRadius, ClipToBounds = true,
+            Padding = new Thickness(5, 0, 7, 0),
+            Child = PaintLayout.Columns("Auto,*,Auto", 4, caption, value, unit)
+        }, value);
+    }
+
+    private ObjectGeometry CoordinateGrid(StackPanel fields)
+    {
+        // The toolbar also uses the original transform controls for channel edits.
+        // Only the object inspector needs inset labels and a shared centre column.
+        var cells = new List<Border>();
+        foreach (var row in fields.Children.Cast<StackPanel>())
+        {
+            var caption = row.Children[0];
+            var value = (NumericUpDown)row.Children[1];
+            row.Children.Clear();
+            cells.Add(GeometryCell(caption, value));
+        }
+        fields.Children.Clear();
+        var link = Ui.ProportionsLink("LinkObjectSize", constrainObjectSize);
+        link.Width = 28;
+        link.VerticalAlignment = VerticalAlignment.Center;
+        link.Margin = default;
+        link.Click += (_, _) => constrainObjectSize = link.IsChecked == true;
+        var scale = Ui.Label("", Palette.Secondary, 12);
+        scale.Name = "MoveLayerScale";
+        scale.VerticalAlignment = VerticalAlignment.Center;
+        var title = Ui.Label(Locale.T("Scale"), Palette.Secondary, 12);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var readout = PaintLayout.Columns("*,Auto", 4, title, scale);
+        readout.ClipToBounds = true;
+        readout.Margin = new Thickness(5, 0, 3, 0);
+        Locale.Tip(readout, "Scale");
+        void FitScaleLabel() => title.IsVisible = readout.Bounds.Width >= scale.DesiredSize.Width + 62;
+        readout.SizeChanged += (_, _) => FitScaleLabel();
+        scale.SizeChanged += (_, _) => FitScaleLabel();
+        static Grid Pair(Control first, Control second, Control? middle = null) =>
+            InspectorRail(PaintLayout.Columns("*,*", 8, first, second), middle);
+        return new(Ui.Column(8, Pair(cells[0], cells[1]), Pair(cells[2], cells[3], link), Pair(cells[4], readout)), scale);
+    }
+
+    private static bool SupportsMixedGeometry(EditorSession editor) =>
+        editor.Document.SelectedLayerIds.Count > 1 && !editor.IsEditingText && !editor.IsEditingChannel && !editor.IsEditingMask &&
+        editor.WarpEdit == null && editor.SelectedRoots() is { Count: > 1 } selection &&
+        selection.All(l => l.Pixels != null && !l.IsGroup && !l.IsAdjustment && l.PlacedGradient == null);
+
     private static bool CanShowMoveDimensions(EditorSession editor) =>
-        editor is { Tool: Tool.Move, IsEditingMask: false, IsEditingComponent: false } &&
+        editor is { IsEditingMask: false, IsEditingComponent: false } &&
         editor.Document.SelectedLayerIds.Count == 1 && editor.ActiveLayer is { HasPixels: true } or { IsGroup: true };
 
     private void AddMoveDimensions(StackPanel body, Func<Layer?> current)
@@ -340,18 +597,13 @@ public sealed partial class MainWindow
         var owner = new WeakReference<EditorSession>(source);
         var color = new WorkingColorPicker(source.Foreground, source.Document.Profile, DisplayProfile, compact: true,
             colorMode: source.Document.ColorMode, showSampleHint: false, showOriginal: false);
-        var foreground = Ui.Column(8, Ui.Label(Locale.T("Foreground Color"), weight: Avalonia.Media.FontWeight.SemiBold), color);
-        var section = dock.Section("Properties");
-        var paletteExpanded = false;
+        var foreground = Ui.Column(8, Ui.Label(Locale.T("Foreground Color"), Palette.Subheading, 13, Avalonia.Media.FontWeight.SemiBold), color);
         void Sync()
         {
             if (!owner.TryGetTarget(out var s)) return;
             foreground.IsVisible = CurrentLayer() != null && s.CanEditPixels && !s.IsEditingMask && !s.IsEditingComponent;
             if (foreground.IsVisible) color.ShowColor(s.Foreground);
-            var height = foreground.IsVisible ? (paletteExpanded ? 460 : 252) + (s.Document.ColorMode == CanvasColorMode.CMYK ? 29 : 0) : 0;
-            dock.SetExtraHeight(section, Math.Max(0, height - section.State.Height));
         }
-        color.PaletteExpandedChanged += expanded => { paletteExpanded = expanded; Sync(); };
         color.Changed += value =>
         {
             if (!owner.TryGetTarget(out var s) || CurrentLayer() == null || !foreground.IsVisible) return;
@@ -362,32 +614,6 @@ public sealed partial class MainWindow
         syncBrushColor = Sync;
         refreshOptions += Sync;
         Sync();
-    }
-
-    private readonly HashSet<string> expandedTypeGroups = new();
-
-    private StackPanel TypeGroup(string name, Control content)
-    {
-        var arrow = Ui.DropArrow();
-        var title = Ui.Label(Locale.T(name), weight: Avalonia.Media.FontWeight.SemiBold);
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        header.Children.Add(title);
-        AddAt(header, arrow, 1);
-        var button = new Button
-        {
-            Classes = { "flat" }, Padding = new Thickness(0, 5, 8, 5), Content = header,
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
-        };
-        AutomationProperties.SetName(button, name);
-        void Refresh()
-        {
-            content.IsVisible = expandedTypeGroups.Contains(name);
-            arrow.RenderTransform = new Avalonia.Media.RotateTransform(content.IsVisible ? 180 : 0);
-        }
-        button.Click += (_, _) => { if (!expandedTypeGroups.Remove(name)) expandedTypeGroups.Add(name); Refresh(); };
-        Refresh();
-        var rule = new Border { Height = 1, Background = Palette.Field, IsHitTestVisible = false };
-        return Ui.Column(6, rule, button, content);
     }
 
     private static CheckBox PropertySwitch(string label, bool showState = false) =>
@@ -401,7 +627,7 @@ public sealed partial class MainWindow
         return style.UsesCompactFrame && style.IsBox && TextLayout.OverflowsFrame(style) ? "Text exceeds the frame" : null;
     }
 
-    private void BuildTypography(StackPanel body, EditorSession s)
+    private void BuildTypography(StackPanel body, EditorSession s, Control alignment, Control decoration)
     {
         var refresh = new List<Action<Typography>>();
         var optional = new List<(Control Control, string Tag)>();
@@ -461,14 +687,19 @@ public sealed partial class MainWindow
                     for (int i = 0; i < row.Children.Count; i++)
                     {
                         if (compact) row.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-                        buttons[i].CornerRadius = compact ? Palette.Capsule : radii[i];
+                        buttons[i].CornerRadius = compact ? Palette.FieldRadius : radii[i];
                         Grid.SetRow(row.Children[i], compact ? i : 0);
                         Grid.SetColumn(row.Children[i], compact ? 0 : i);
                         Grid.SetColumnSpan(row.Children[i], compact ? row.Children.Count : 1);
                     }
                 };
             }
-            return Ui.Column(5, Ui.Label(Locale.T(name), Palette.Secondary, 11), row);
+            if (name == "Vertical alignment")
+            {
+                foreach (var button in buttons) button.CornerRadius = Palette.FieldRadius;
+                return row;
+            }
+            return Ui.Column(5, Ui.Label(Locale.T(name), Palette.Secondary, 12), row);
         }
 
         Control Flag(string label, string tip, Func<Typography, bool> get, Func<Typography, bool, Typography> set)
@@ -489,7 +720,7 @@ public sealed partial class MainWindow
             field.HorizontalAlignment = HorizontalAlignment.Stretch;
             AutomationProperties.SetName(field, label);
             refresh.Add(t => field.Value = (decimal)get(t));
-            return Ui.Column(4, Ui.Label(Locale.T(label), Palette.Secondary, 11), field);
+            return Ui.Column(4, Ui.Label(Locale.T(label), Palette.Secondary, 12), field);
         }
         var vertical = Choices("Vertical alignment", t => t.Vertical, (t, v) => t with { Vertical = v },
             (TextVertical.Top, "↥", "Top"), (TextVertical.Center, "↕", "Center vertically"), (TextVertical.Bottom, "↧", "Bottom"));
@@ -507,11 +738,10 @@ public sealed partial class MainWindow
         {
             if (!updating) s.ChangeTextStyle(style => style with { CompactFrame = compactFrame.IsChecked == true });
         };
-        body.Children.Add(compactFrame);
-        var paragraph = Ui.Column(12, PropertyPair(vertical, list), Ui.Column(4, wrap, flowFlags),
+        var paragraph = Ui.Column(12, compactFrame, list, Ui.Column(4, wrap, flowFlags),
             PropertyPair(Number("Paragraph gap", t => t.ParagraphSpacing, (t, v) => t with { ParagraphSpacing = v }),
                 Number("First-line indent", t => t.Indent, (t, v) => t with { Indent = v })),
-            Ui.Column(3, Ui.Label(Locale.T("Hanging indent"), Palette.Secondary, 11), indentFlags));
+            Ui.Column(3, Ui.Label(Locale.T("Hanging indent"), Palette.Secondary, 12), indentFlags));
         var casing = Choices("Letter case", t => t.Case, (t, v) => t with { Case = v },
             (TextLetterCase.Original, "—", "Original case"), (TextLetterCase.Upper, "AG", "Uppercase"), (TextLetterCase.Lower, "ag", "Lowercase"),
             (TextLetterCase.Title, "Ag", "Title case"), (TextLetterCase.SmallCaps, "Aɢ", "Small capitals"));
@@ -522,14 +752,47 @@ public sealed partial class MainWindow
             (FigurePosition.Baseline, "A2", "Baseline"), (FigurePosition.Subscript, "A₂", "Subscript"), (FigurePosition.Superscript, "A²", "Superscript"));
         var numeralRow = PropertyPair(figures, position);
         numeralRow.ColumnDefinitions = new ColumnDefinitions("5*,3*");
-        var detail = Ui.Column(12, Ui.Column(4, casing,
-            PropertyPair(Flag("Case forms", "Case-sensitive forms", t => t.CaseForms, (t, v) => t with { CaseForms = v }),
-                Flag("Capital spacing", "Capital spacing", t => t.CapitalSpacing, (t, v) => t with { CapitalSpacing = v }))), numeralRow);
-        body.Children.Add(TypeGroup("Type details", detail));
-        body.Children.Add(TypeGroup("Paragraph", paragraph));
+        var caseRow = PaintLayout.Columns("5*,3*", 10, casing, Ui.Column(5, PaintLayout.Caption(Locale.T("Decoration")), decoration));
+        var detail = Ui.Column(12, caseRow,
+            Flag("Case forms", "Case-sensitive forms", t => t.CaseForms, (t, v) => t with { CaseForms = v }),
+            Flag("Capital spacing", "Capital spacing", t => t.CapitalSpacing, (t, v) => t with { CapitalSpacing = v }), numeralRow);
         var axes = Ui.Column(6);
-        var axesGroup = TypeGroup("Variable font", axes);
-        body.Children.Add(axesGroup);
+        var axesGroup = Ui.Column(6, PaintLayout.Caption(Locale.T("Variable font")), axes);
+        detail.Children.Add(axesGroup);
+        var advanced = Ui.Column(14);
+        advanced.Name = "TextAdvancedGroup";
+        var pages = new[] { detail, paragraph };
+        var buttons = new List<RadioButton>();
+        void SelectPage(int page)
+        {
+            for (int i = 0; i < pages.Length; ++i)
+            {
+                pages[i].IsVisible = i == page;
+                buttons[i].IsChecked = i == page;
+                Ui.SelectSegment(buttons[i], i == page);
+            }
+        }
+        foreach (var key in new[] { "Type details", "Paragraph" })
+        {
+            int index = buttons.Count;
+            var button = new RadioButton { Content = Locale.T(key), GroupName = "TextSettingsTabs" };
+            button.IsCheckedChanged += (_, _) => { if (button.IsChecked == true) SelectPage(index); };
+            AutomationProperties.SetName(button, key);
+            buttons.Add(button);
+        }
+        var tabs = Ui.Segments(buttons.ToArray());
+        tabs.ColumnDefinitions = new ColumnDefinitions("1.6*,*");
+        advanced.Children.AddRange([PaintLayout.Columns("*,Auto", 6, tabs, Ui.IconButton(Icons.Close, "Close", CloseInspectorPopup)), detail, paragraph]);
+        SelectPage(0);
+        var more = Ui.IconButton(Icons.Sliders, "Text settings", () => { });
+        more.Width = more.Height = 28;
+        more.Padding = default;
+        more.Name = "TextSettings";
+        more.Click += (_, _) => ShowInspectorPopup(more, advanced, 358);
+        var formatting = Ui.Column(5, PaintLayout.Caption(Locale.T("Alignment")),
+            InspectorRail(PropertyPair(alignment, vertical, 189), more));
+        formatting.Name = "TextFormattingGroup";
+        body.Children.Add(formatting);
         TextFace? displayed = null;
         refreshOptions += () =>
         {

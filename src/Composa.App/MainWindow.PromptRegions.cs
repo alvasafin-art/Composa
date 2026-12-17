@@ -61,7 +61,7 @@ public sealed partial class MainWindow
         var deleteAll = RegionAction(Icons.Trash, "Delete all regions", owner.DeleteAllPromptRegions);
         deleteAll.Name = "DeleteAllPromptRegions";
         var header = new Grid { ColumnDefinitions = new("*,Auto") };
-        var title = Ui.Label(Locale.T("Regions"), Palette.Secondary, 12);
+        var title = Ui.Label(Locale.T("Regions"), weight: FontWeight.SemiBold);
         title.Margin = new Thickness(5, 0, 0, 0);
         title.VerticalAlignment = VerticalAlignment.Center;
         header.Children.Add(title);
@@ -69,27 +69,39 @@ public sealed partial class MainWindow
         promptRegionList.Children.Add(header);
         foreach (var region in listedRegions)
         {
-            var row = new Grid { ColumnDefinitions = new("24,Auto,*,24"), ColumnSpacing = 5 };
+            var row = new Grid { ColumnDefinitions = new("*,Auto") };
+            var group = Ui.Column(5, row);
+            var card = new Border { Child = group, CornerRadius = new(8), Padding = new Thickness(5, 3, 0, 3) };
             PromptRegion? Current() => owner.Document.PromptRegions.Find(r => r.Number == region.Number);
             var eye = RegionAction(region.Enabled ? Icons.Eye : Icons.EyeOff, region.Enabled ? "Disable region" : "Enable region",
-                () => { if (Current() is { } current) owner.ChangePromptRegion(current with { Enabled = !current.Enabled }); }, compact: true);
-            row.Children.Add(eye);
+                () => { if (Current() is { } current) owner.ChangePromptRegion(current with { Enabled = !current.Enabled }); });
+            eye.Name = "RegionEye" + region.Number;
             var badge = RegionNumber(region);
-            badge.VerticalAlignment = VerticalAlignment.Top;
-            AddAt(row, badge, 1);
             var label = Ui.Label(RegionPromptLabel(region), size: 12);
             regionPromptLabels.Add(region.Number, label);
-            label.TextWrapping = TextWrapping.Wrap;
-            label.VerticalAlignment = VerticalAlignment.Top;
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            label.VerticalAlignment = VerticalAlignment.Center;
             label.LineHeight = 18;
-            var cell = new Border { Child = label, Background = Brushes.Transparent };
-            cell.DoubleTapped += (_, e) =>
+            var line = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 7 };
+            line.Children.Add(badge);
+            AddAt(line, label, 1);
+            var cell = new Button
             {
-                if (cell.Child != label || Current() is not { } current) return;
-                e.Handled = true;
+                Name = "RegionPrompt" + region.Number, Content = line, Classes = { "flat" }, Padding = new Thickness(0, 0, 4, 0),
+                MinHeight = 22, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            AutomationProperties.SetName(cell, Locale.T("Edit AI region") + " " + region.Number);
+            cell.Click += (_, _) =>
+            {
+                if (group.Children.Count > 1 || Current() is not { } current) return;
                 finishDockRegionEdit?.Invoke(true);
                 var input = RegionTextBox(current);
-                cell.Child = input;
+                input.Margin = new Thickness(0, 0, 5, 3);
+                input.MinHeight = 48;
+                input.MaxHeight = 88;
+                input.Background = Palette.FieldEditing;
+                card.Background = Palette.Field;
+                group.Children.Add(input);
                 dockRegionInput = input;
                 bool settled = false;
                 void Finish(bool save)
@@ -98,7 +110,8 @@ public sealed partial class MainWindow
                     settled = true;
                     dockRegionInput = null;
                     finishDockRegionEdit = null;
-                    cell.Child = label;
+                    group.Children.Remove(input);
+                    card.Background = Brushes.Transparent;
                     if (save) SaveRegionPrompt(owner, current, input.Text);
                 }
                 finishDockRegionEdit = Finish;
@@ -112,10 +125,11 @@ public sealed partial class MainWindow
                 input.LostFocus += (_, _) => Finish(true);
                 input.Focus();
                 input.SelectAll();
+                input.BringIntoView();
             };
-            AddAt(row, cell, 2);
-            AddAt(row, RegionAction(Icons.Trash, "Delete region", () => owner.DeletePromptRegion(region.Number), compact: true), 3);
-            promptRegionList.Children.Add(row);
+            row.Children.Add(cell);
+            AddAt(row, Ui.Row(2, eye, RegionAction(Icons.Trash, "Delete region", () => owner.DeletePromptRegion(region.Number))), 1);
+            promptRegionList.Children.Add(card);
         }
     }
 
@@ -141,12 +155,12 @@ public sealed partial class MainWindow
         if (session?.Tool == Tool.PromptRegion) RebuildOptions();
     }
 
-    private static Button RegionAction(Icons.Icon icon, string tip, Action click, bool compact = false)
+    private static Button RegionAction(Icons.Icon icon, string tip, Action click)
     {
         var button = Ui.IconButton(icon, tip, click, 14);
         button.Classes.Add("ai-panel-control");
         button.Width = 24;
-        button.Height = compact ? 18 : 22;
+        button.Height = 22;
         button.MinHeight = 0;
         button.VerticalAlignment = VerticalAlignment.Top;
         button.VerticalContentAlignment = VerticalAlignment.Center;

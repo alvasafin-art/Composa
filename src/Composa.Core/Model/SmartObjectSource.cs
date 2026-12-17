@@ -75,7 +75,7 @@ public sealed class SmartObjectSource
     }
 
     private static IEnumerable<Layer> ProjectLayers(Document document) =>
-        document.AllLayers().Concat(document.Artboards.SelectMany(board => board.Contents.AllLayers()));
+        document.AllLayers().Concat(document.Surfaces.SelectMany(board => board.Contents.AllLayers()));
 
     /// <summary>Inspect linked files across all boards without cloning embedded documents.</summary>
     public static bool HasLinkedSource(Document project, Predicate<string> matches)

@@ -79,9 +79,10 @@ public sealed record Typography
     public static Typography Default { get; } = new();
 }
 
-/// <summary>Letters painted in a color other than their style's own: a character range into the text (end exclusive) and its opaque color.</summary>
+/// <summary>A text fill override. The color is opaque for solid paint, and carries the overall opacity of a gradient.</summary>
 public sealed record TextColorRun(int Start, int Length, uint Color)
 {
+    public VectorGradient? FillGradient { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public int End => Start + Length;
 }
 
@@ -151,6 +152,9 @@ public sealed partial record TextStyle
     /// overlapping. Null when the whole text is one color, which is what every style starts as.
     /// </summary>
     public IReadOnlyList<TextColorRun>? ColorRuns { get; init; }
+    public VectorGradient? FillGradient { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasGradients => FillGradient != null || ColorRuns?.Any(run => run.FillGradient != null) == true;
     /// <summary>
     /// Letters in a face other than the style's own (<see cref="FontFamily"/>, <see cref="Bold"/>, <see cref="Italic"/>),
     /// as character indices into <see cref="Text"/>, sorted and not overlapping. Null when the whole text is one face.
@@ -214,7 +218,8 @@ public sealed partial record TextStyle
             BoxHeight = box ? Math.Clamp(Math.Round(BoxHeight!.Value), MinBox, MaxBox) : null,
             Path = path,
             AutoBoxHeight = box && !IsVertical && AutoBoxHeight,
-            Color = Color | 0xFF000000,
+            Color = FillGradient == null ? Color | 0xFF000000 : Color,
+            FillGradient = FillGradient?.Normalized(),
             FontStyle = FontStyle is { IsValid: true } ? FontStyle : null,
             ColorRuns = ValidRuns(ColorRuns, text.Length),
             FontRuns = ValidFontRuns(FontRuns, text.Length),
@@ -329,32 +334,47 @@ public sealed partial record TextStyle
             if (run.Start < end || run.Length <= 0 || run.Start > length - run.Length) return null;
             end = run.End;
         }
-        return runs.All(r => (r.Color & 0xFF000000) == 0xFF000000) ? runs : runs.Select(r => r with { Color = r.Color | 0xFF000000 }).ToList();
+        if (runs.All(r => r.FillGradient == null && (r.Color >> 24) == 255)) return runs;
+        return runs.Select(r => r.FillGradient is { } gradient
+            ? r with { FillGradient = gradient.Normalized() }
+            : r with { Color = r.Color | 0xFF000000 }).ToArray();
     }
 
-    /// <summary>The color of the character at an index: its run's, or the style's own.</summary>
-    public uint ColorAt(int index)
+    internal TextColorRun? PaintRunAt(int index)
     {
-        if (ColorRuns != null)
-            foreach (var run in ColorRuns)
-                if (run.Start <= index && index < run.End) return run.Color;
-        return Color;
+        if (ColorRuns == null) return null;
+        int lo = 0, hi = ColorRuns.Count;
+        while (lo < hi)
+        {
+            var mid = lo + (hi - lo) / 2;
+            var run = ColorRuns[mid];
+            if (index < run.Start) hi = mid;
+            else if (index >= run.End) lo = mid + 1;
+            else return run;
+        }
+        return null;
     }
 
-    /// <summary>
-    /// Paints the characters from <paramref name="start"/> to <paramref name="end"/> (exclusive) in a color. An empty
-    /// range, or one covering the whole text, recolors all of it and drops the runs.
-    /// </summary>
-    public TextStyle WithColor(uint color, int start, int end)
+    public uint ColorAt(int index) => PaintRunAt(index)?.Color ?? Color;
+
+    // A solid override on a gradient base must explicitly clear the inherited shader.
+    public VectorGradient? GradientAt(int index) => PaintRunAt(index) is { } run ? run.FillGradient : FillGradient;
+
+    public TextStyle WithColor(uint color, int start, int end) => WithPaint(color, null, start, end);
+
+    /// <summary>An empty range or the full range replaces the base fill and clears local overrides.</summary>
+    public TextStyle WithPaint(uint color, VectorGradient? gradient, int start, int end)
     {
-        color |= 0xFF000000;
+        if (gradient == null) color |= 0xFF000000;
+        else gradient = gradient.Normalized();
         var count = Text.Length;
         start = Math.Clamp(start, 0, count);
         end = Math.Clamp(end, start, count);
-        if (start == end || (start == 0 && end == count)) return this with { Color = color, ColorRuns = null };
+        if (start == end || (start == 0 && end == count))
+            return this with { Color = color, FillGradient = gradient, ColorRuns = null };
         var colors = UnitColors();
-        for (var i = start; i < end; i++) colors[i] = color;
-        return this with { ColorRuns = Runs(colors, Color) };
+        for (var i = start; i < end; i++) colors[i] = (color, gradient);
+        return this with { ColorRuns = Runs(colors) };
     }
 
     /// <summary>
@@ -380,10 +400,10 @@ public sealed partial record TextStyle
         if (ColorRuns != null)
         {
             var colors = UnitColors();
-            var inherited = start > 0 ? colors[start - 1] : end > start ? colors[start] : colors.Count > 0 ? colors[0] : Color;
+            var inherited = start > 0 ? colors[start - 1] : end > start ? colors[start] : colors.Count > 0 ? colors[0] : (Color, FillGradient);
             colors.RemoveRange(start, end - start);
             colors.InsertRange(start, Enumerable.Repeat(inherited, Math.Max(0, length)));
-            result = result with { ColorRuns = Runs(colors, Color) };
+            result = result with { ColorRuns = Runs(colors) };
         }
         if (FontRuns != null)
         {
@@ -419,22 +439,22 @@ public sealed partial record TextStyle
         return runs.Count == 0 ? null : runs;
     }
 
-    private List<uint> UnitColors()
+    private List<(uint Color, VectorGradient? Gradient)> UnitColors()
     {
-        var colors = Enumerable.Repeat(Color, Text.Length).ToList();
+        var colors = Enumerable.Repeat((Color, FillGradient), Text.Length).ToList();
         foreach (var run in ColorRuns ?? [])
-            for (var i = Math.Max(0, run.Start); i < Math.Min(colors.Count, run.End); i++) colors[i] = run.Color;
+            for (var i = Math.Max(0, run.Start); i < Math.Min(colors.Count, run.End); i++) colors[i] = (run.Color, run.FillGradient);
         return colors;
     }
 
-    private static IReadOnlyList<TextColorRun>? Runs(List<uint> colors, uint baseColor)
+    private IReadOnlyList<TextColorRun>? Runs(List<(uint Color, VectorGradient? Gradient)> colors)
     {
         var runs = new List<TextColorRun>();
         for (var i = 0; i < colors.Count; i++)
         {
-            if (colors[i] == baseColor) continue;
-            if (runs.Count > 0 && runs[^1].End == i && runs[^1].Color == colors[i]) runs[^1] = runs[^1] with { Length = runs[^1].Length + 1 };
-            else runs.Add(new TextColorRun(i, 1, colors[i]));
+            if (colors[i] == (Color, FillGradient)) continue;
+            if (runs.Count > 0 && runs[^1].End == i && (runs[^1].Color, runs[^1].FillGradient) == colors[i]) runs[^1] = runs[^1] with { Length = runs[^1].Length + 1 };
+            else runs.Add(new TextColorRun(i, 1, colors[i].Color) { FillGradient = colors[i].Gradient });
         }
         return runs.Count == 0 ? null : runs;
     }
@@ -442,7 +462,7 @@ public sealed partial record TextStyle
     // The runs are a list, which a record compares by reference; styles are compared everywhere to tell a real change
     // from none, so equality is spelled out. A new property belongs in both members.
     public bool Equals(TextStyle? other) =>
-        other is not null && Text == other.Text && FontFamily == other.FontFamily && Size == other.Size && Color == other.Color
+        other is not null && Text == other.Text && FontFamily == other.FontFamily && Size == other.Size && Color == other.Color && FillGradient == other.FillGradient
         && Bold == other.Bold && Italic == other.Italic && FontStyle == other.FontStyle && Alignment == other.Alignment && Tracking == other.Tracking && Leading == other.Leading
         && Type == other.Type && BoxWidth == other.BoxWidth && BoxHeight == other.BoxHeight && Path == other.Path && IsVertical == other.IsVertical && AutoBoxHeight == other.AutoBoxHeight && CompactFrame == other.CompactFrame
         && (ColorRuns == null ? other.ColorRuns == null : other.ColorRuns != null && ColorRuns.SequenceEqual(other.ColorRuns))
@@ -451,7 +471,7 @@ public sealed partial record TextStyle
         && (SizeRuns == null ? other.SizeRuns == null : other.SizeRuns != null && SizeRuns.SequenceEqual(other.SizeRuns));
 
     public override int GetHashCode() =>
-        HashCode.Combine(HashCode.Combine(Text, Type, AutoBoxHeight, Path, IsVertical, CompactFrame), FontFamily, Size, Color, Bold, Italic, Alignment, HashCode.Combine(Tracking, Leading, BoxWidth, BoxHeight, ColorRuns?.Count ?? 0, FontRuns?.Count ?? 0, FontStyle, SizeRuns?.Count ?? 0));
+        HashCode.Combine(HashCode.Combine(Text, Type, AutoBoxHeight, Path, IsVertical, CompactFrame, FillGradient), FontFamily, Size, Color, Bold, Italic, Alignment, HashCode.Combine(Tracking, Leading, BoxWidth, BoxHeight, ColorRuns?.Count ?? 0, FontRuns?.Count ?? 0, FontStyle, SizeRuns?.Count ?? 0));
 
     /// <summary>The same text drawn <paramref name="factor"/> times as large: size, spacing and box together.</summary>
     public TextStyle Scaled(double factor) => Scaled(factor, factor);
@@ -534,7 +554,7 @@ public sealed partial class Layer
     public LayerEffects? Effects { get; set; }
     /// <summary>Live layers (shapes and text) are regenerated from their settings; they take pixel edits only once rasterized.</summary>
     public bool IsLive => Shape != null || Text != null || SmartObject != null || FilterSource != null || HasWarp;
-    public VectorGradient? PlacedGradient => Shape?.FillGradient is { Endpoints: not null } gradient ? gradient : null;
+    public VectorGradient? PlacedGradient => Shape?.FillGradient is { Endpoints.IsShapePaint: false } gradient ? gradient : null;
     /// <summary>Bottom-to-top children of a group.</summary>
     public List<Layer> Children { get; init; } = [];
     public bool Collapsed { get; set; }
@@ -664,6 +684,7 @@ public sealed partial class Layer
             Adjustment = Adjustment, Shape = Shape, Text = Text, SmartObject = SmartObject, Effects = Effects, Collapsed = Collapsed, Locks = Locks,
             AutoLayout = AutoLayout, AutoLayoutItem = AutoLayoutItem, LayoutFrame = LayoutFrame,
             SharedTextStyle = SharedTextStyle, SharedAppearanceStyle = SharedAppearanceStyle,
+            SharedFillStyle = SharedFillStyle, SharedStrokeStyle = SharedStrokeStyle,
             SmartMockup = SmartMockup, SceneDepth = SceneDepth, GeometryHarmonize = GeometryHarmonize, ShadowOwner = ShadowOwner, SceneModel = SceneModel,
             IsCameraRestoration = IsCameraRestoration, FilterSource = FilterSource, SmartFilters = SmartFilters, FilterPaddingX = FilterPaddingX, FilterPaddingY = FilterPaddingY,
             filterMaskCache = filterMaskCache, SmartFilterMaskPlacement = SmartFilterMaskPlacement,

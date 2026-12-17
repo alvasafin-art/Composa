@@ -32,7 +32,10 @@ public static class ProjectFile
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// Version 25 stores artboards. Version 26 allows artboards inside smart objects and larger or deeper manifests.
     /// </summary>
-    public const int Version = 26;
+    public const int Version = 29; // Pasteboard layers outside exportable artboards.
+    private const int VersionWithExtendedPaint = 28; // Independent paint styles, gradient text and primitive stroke alignment.
+    private const int VersionWithEffectStack = 27; // Ordered layer effects and repeated effects.
+    private const int VersionWithEmbeddedArtboards = 26;
     private const int VersionWithArtboards = 25;
     private const int LegacyManifestBytes = 4 * 1024 * 1024;
     private const int MaxManifestBytes = 16 * 1024 * 1024;
@@ -84,7 +87,7 @@ public static class ProjectFile
         public List<ArtboardRecord>? Artboards { get; set; }
     }
 
-    private sealed record ArtboardRecord(Guid Id, string Name, int X, int Y, Manifest Contents, Guid? BackgroundLayerId);
+    private sealed record ArtboardRecord(Guid Id, string Name, int X, int Y, Manifest Contents, Guid? BackgroundLayerId, bool IsPasteboard = false);
 
     private sealed class SmartRecord
     {
@@ -157,6 +160,8 @@ public static class ProjectFile
         public AutoLayoutItem? AutoLayoutItem { get; set; }
         public LayoutImageFrame? LayoutFrame { get; set; }
         public LayerStyleBinding? SharedTextStyle { get; set; }
+        public LayerStyleBinding? SharedFillStyle { get; set; }
+        public LayerStyleBinding? SharedStrokeStyle { get; set; }
         public LayerStyleBinding? SharedAppearanceStyle { get; set; }
         public List<LayerRecord>? Children { get; set; }
         public string? SmartObject { get; set; }
@@ -221,8 +226,8 @@ public static class ProjectFile
         long mapBytes = 0;
         var rasters = new RasterBudget(rasterBudget ?? DocumentLimits.DocumentPixelBudget);
         int layerCount = 0;
-        bool hasEmbeddedArtboards = false;
-        bool hasDeepGroups = false;
+        bool hasEmbeddedArtboards = false, hasPasteboard = false;
+        bool hasDeepGroups = false, hasEffectStack = false, hasExtendedPaint = false;
 
         ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
         {
@@ -355,6 +360,9 @@ public static class ProjectFile
         LayerRecord Record(Layer layer, int groupDepth)
         {
             // Older readers use a 64-level JSON parser, including collection and embedded-object wrappers.
+            hasExtendedPaint |= layer.Text?.HasGradients == true ||
+                layer.Shape is { Kind: not (ShapeKind.Path or ShapeKind.Line), StrokeOptions.Position: not StrokePosition.Center };
+            hasEffectStack |= layer.Effects?.Stack != null;
             hasDeepGroups |= groupDepth >= 27;
             if (++layerCount > MaxLayers || groupDepth > MaxLayerDepth)
                 throw new InvalidDataException("The project has too many layers or nested groups.");
@@ -397,6 +405,7 @@ public static class ProjectFile
                 Shape = layer.Shape, Text = layer.Text, Effects = layer.Effects,
                 AutoLayout = layer.AutoLayout, AutoLayoutItem = layer.AutoLayoutItem, LayoutFrame = layer.LayoutFrame,
                 SharedTextStyle = layer.SharedTextStyle, SharedAppearanceStyle = layer.SharedAppearanceStyle,
+            SharedFillStyle = layer.SharedFillStyle, SharedStrokeStyle = layer.SharedStrokeStyle,
                 Children = layer.IsGroup ? layer.Children.Select(child => Record(child, groupDepth + 1)).ToList() : null,
                 SmartObject = layer.SmartObject is { } source ? StoreSource(source) : null
             };
@@ -418,6 +427,9 @@ public static class ProjectFile
 
         Manifest RecordDocument(Document value)
         {
+            hasPasteboard |= value.Surfaces.Any(b => b.IsPasteboard);
+            hasExtendedPaint |= value.Styles.Values.Any(style => style.Paint != null || style.Text?.FillGradient != null);
+            hasEffectStack |= value.Styles.Values.Any(style => style.Appearance?.Effects?.Stack != null);
             foreach (var layer in value.AllLayers())
             {
                 hasGeometricHarmonize |= layer.GeometryHarmonize != null;
@@ -434,8 +446,8 @@ public static class ProjectFile
                 ActiveLayerId = value.ActiveLayerId, Layers = value.Layers.Select(layer => Record(layer, 0)).ToList(),
                 Version = value.Artboards.Count > 0 ? VersionWithArtboards : VersionWithoutEmbeddedDepth,
                 ActiveArtboardId = value.ActiveArtboardId,
-                Artboards = value.Artboards.Count == 0 ? null : value.Artboards.Select(board =>
-                    new ArtboardRecord(board.Id, board.Name, board.X, board.Y, RecordDocument(board.Contents), board.BackgroundLayerId)).ToList(),
+                Artboards = value.Artboards.Count == 0 ? null : value.Surfaces.Select(board =>
+                    new ArtboardRecord(board.Id, board.Name, board.X, board.Y, RecordDocument(board.Contents), board.BackgroundLayerId, board.IsPasteboard)).ToList(),
                 SceneCamera = RecordCamera(value.SceneCamera),
                 Styles = value.Styles.Count > 0 ? value.Styles.Values.ToList() : null,
                 PromptRegions = value.PromptRegions.Count > 0 ? value.PromptRegions.ToList() : null,
@@ -445,7 +457,10 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasEmbeddedArtboards || hasDeepGroups) manifest.Version = Version;
+        if (hasPasteboard) manifest.Version = Version;
+        else if (hasExtendedPaint) manifest.Version = VersionWithExtendedPaint;
+        else if (hasEffectStack) manifest.Version = VersionWithEffectStack;
+        else if (hasEmbeddedArtboards || hasDeepGroups) manifest.Version = VersionWithEmbeddedArtboards;
         else if (manifest.Artboards != null) manifest.Version = VersionWithArtboards;
         else if (savedModels.Count > 0) manifest.Version = VersionWithModels;
         else if (hasMockupSurface) manifest.Version = VersionWithSurfaces;
@@ -459,9 +474,9 @@ public static class ProjectFile
             using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = Json.MaxDepth });
             JsonSerializer.Serialize(writer, manifest, Json);
             writer.Flush();
-            if (buffer.WrittenCount > LegacyManifestBytes && manifest.Version < Version)
+            if (buffer.WrittenCount > LegacyManifestBytes && manifest.Version < VersionWithEmbeddedArtboards)
             {
-                manifest.Version = Version;
+                manifest.Version = VersionWithEmbeddedArtboards;
                 buffer.Clear();
                 writer.Reset(buffer);
                 JsonSerializer.Serialize(writer, manifest, Json);
@@ -681,6 +696,7 @@ public static class ProjectFile
                 AutoLayoutItem = record.Kind == LayerKind.Raster ? record.AutoLayoutItem?.Normalized() : null,
                 LayoutFrame = record.Kind == LayerKind.Raster && record.LayoutFrame is { IsValid: true } frame ? frame : null,
                 SharedTextStyle = record.SharedTextStyle, SharedAppearanceStyle = record.SharedAppearanceStyle,
+            SharedFillStyle = record.SharedFillStyle, SharedStrokeStyle = record.SharedStrokeStyle,
                 VectorMask = record.VectorMask?.Normalized(), VectorMaskEnabled = record.VectorMaskEnabled ?? true, VectorMaskFollowsWarp = record.VectorMaskFollowsWarp
             };
             if (record.Tags != null)
@@ -848,14 +864,16 @@ public static class ProjectFile
         {
             if (value.Artboards is not { } boards) return BuildDocument(value);
             if (value.Version < VersionWithArtboards || value.Version > Version ||
-                value.Format != Format || boards.Count is < 1 or > Artboard.MaxCount || value.Layers.Count != 0 ||
-                (!ReferenceEquals(value, manifest) && manifest.Version < Version))
+                value.Format != Format || boards.Count is < 1 or > (2 * Artboard.MaxCount) || value.Layers.Count != 0 ||
+                boards.Count(b => b is { IsPasteboard: false }) is < 1 or > Artboard.MaxCount ||
+                boards.Count(b => b is { IsPasteboard: true }) > Artboard.MaxCount ||
+                (!ReferenceEquals(value, manifest) && manifest.Version < VersionWithEmbeddedArtboards))
                 throw new InvalidDataException("Invalid artboard project.");
             var result = new Document(1, 1);
             var ids = new HashSet<Guid>();
             foreach (var board in boards)
             {
-                if (board?.Contents == null || board.Contents.Artboards != null || board.Id == Guid.Empty || !ids.Add(board.Id) ||
+                if (board?.Contents == null || board.IsPasteboard && (manifest.Version < 29 || board.BackgroundLayerId != null) || board.Contents.Artboards != null || board.Id == Guid.Empty || !ids.Add(board.Id) ||
                     board.Name is not { Length: > 0 and <= 200 } || string.IsNullOrWhiteSpace(board.Name) ||
                     board.X is < -Artboard.MaxPosition or > Artboard.MaxPosition || board.Y is < -Artboard.MaxPosition or > Artboard.MaxPosition)
                     throw new InvalidDataException("Invalid artboard in project.");
@@ -863,7 +881,7 @@ public static class ProjectFile
                 var bytesPerPixel = contents.WorkingDepth == ColorDepth.Sixteen ? 16 : 4;
                 if (!DocumentLimits.FitsSurface(contents.Width, contents.Height, bytesPerPixel))
                     throw new InvalidDataException("The artboard dimensions exceed the supported memory limit.");
-                result.ArtboardItems.Add(new Artboard(board.Id, board.Name, board.X, board.Y, contents, board.BackgroundLayerId));
+                result.ArtboardItems.Add(new Artboard(board.Id, board.Name, board.X, board.Y, contents, board.BackgroundLayerId) { IsPasteboard = board.IsPasteboard });
             }
             result.ActiveArtboardId = value.ActiveArtboardId is { } id && ids.Contains(id) ? id : boards[0].Id;
             return result;

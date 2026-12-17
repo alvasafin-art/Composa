@@ -12,8 +12,23 @@ internal static class VectorPaintDialog
     internal static async Task<bool> Edit(Window owner, string label, uint color, VectorGradient? current,
         Action<uint, VectorGradient?> preview)
     {
+        var content = Build(owner, label, color, current, preview, false, out var sample);
+        var scroll = new ScrollViewer
+        {
+            Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            MaxHeight = Math.Max(140, (owner.Screens.ScreenFromWindow(owner)?.WorkingArea.Height ?? 800) / owner.RenderScaling - 212)
+        };
+        var body = Ui.Column(8, scroll);
+        body.Width = PaintLayout.Width + 16;
+        DialogCanvasSampler.Attach(owner, body, label + " Color", Ui.WorkingProfile(owner), sample);
+        return await new DialogWindow(label + " Color", body).Ask(owner);
+    }
+
+    internal static Control Build(Window owner, string label, uint color, VectorGradient? current,
+        Action<uint, VectorGradient?> preview, bool local, out Action<SKColor> sample)
+    {
         var body = new StackPanel { Spacing = 12, Width = PaintLayout.Width };
-        var dialog = new DialogWindow(label + " Color", body);
         var initial = new SKColor(color);
         uint other = Math.Min(initial.Red, Math.Min(initial.Green, initial.Blue)) > 215 ? 0xff222222 : 0xffffffff;
         var gradient = current ?? new VectorGradient(GradientRamp.Between(color | 0xff000000, other));
@@ -27,48 +42,114 @@ internal static class VectorPaintDialog
             gradient = gradient with { Ramp = value };
             Update();
         });
-        var fields = new VectorColorFields(profile, display, value =>
+        void ChangeColor(SKColor value)
         {
             if (mode == "Solid") { rgb = value; Update(); }
             else stops.SetColor(value);
-        }, value =>
+        }
+        void ChangeAlpha(byte value)
         {
             if (mode == "Solid") { opacity = value; Update(); }
             else stops.SetOpacity(value);
+        }
+        var pickerHost = new Border();
+        WorkingColorPicker? picker = null;
+        PaintValueField? alpha = null;
+        alpha = new PaintValueField("PaintAlpha", 42, text =>
+        {
+            if (PaintValueField.TryNumber(text, 100, out var percent))
+            {
+                ChangeAlpha((byte)Math.Round(percent * 255 / 100));
+                alpha!.Show(Math.Round(percent).ToString("0"));
+            }
         });
-        stops.SelectedColorChanged += fields.Show;
+        void Show(SKColor value)
+        {
+            picker?.ShowColor(value);
+            alpha.Show(Math.Round(value.Alpha * 100d / 255).ToString("0"));
+        }
+        stops.SelectedColorChanged += Show;
+        sample = value => picker?.Set(value);
+        alpha.TextAlignment = Avalonia.Media.TextAlignment.Right;
+        var opacityHost = new Border();
+        PaintValueField? overall = null;
+        void SetOverall(string text)
+        {
+            if (!PaintValueField.TryNumber(text, 100, out var percent)) return;
+            opacity = (byte)Math.Round(percent * 255 / 100);
+            overall!.Show(Math.Round(percent).ToString("0"));
+            Update();
+        }
+        overall = new PaintValueField("GradientOpacity", 42, SetOverall) { TextAlignment = Avalonia.Media.TextAlignment.Right };
         var angle = Ui.SliderField("Angle °", gradient.Angle, -180, 180, value =>
-        { gradient = gradient with { Angle = value }; Update(); }, width: double.NaN);
+        { gradient = gradient with { Angle = value, Endpoints = null }; Update(); }, width: double.NaN);
         var scale = Ui.SliderField("Scale %", gradient.Scale * 100, 1, 400, value =>
-        { gradient = gradient with { Scale = value / 100 }; Update(); }, width: double.NaN);
-        var paintOpacity = Ui.SliderField("Overall %", opacity * 100d / 255, 0, 100, value =>
-        { opacity = (byte)Math.Round(value * 255 / 100); Update(); }, width: double.NaN);
-        var geometryRow = PaintLayout.Columns("*,*,*", 4, angle, scale, paintOpacity);
-        var geometry = Ui.Column(5, PaintLayout.Caption("Gradient settings"), geometryRow);
-        var hexCaption = PaintLayout.Caption("HEX");
+        { gradient = gradient with { Scale = value / 100, Endpoints = null }; Update(); }, width: double.NaN);
+        var geometry = PaintLayout.Columns("*,*", 18, angle, scale);
+        var rule = new Border { Height = 1, Background = Palette.Rule, Margin = new Avalonia.Thickness(0, 1) };
+        var controls = Ui.Column(8, geometry, stops, rule);
+        Grid? paintHeader = null;
         void ShowMode()
         {
-            stops.IsVisible = geometry.IsVisible = mode != "Solid";
+            var solid = mode == "Solid";
+            if (label == "Text" && paintHeader != null)
+            {
+                paintHeader.Children[2].IsVisible = !solid;
+                paintHeader.ColumnDefinitions = new ColumnDefinitions(solid ? "*,86,0" : "*,86,105");
+            }
+            controls.IsVisible = !solid;
             angle.IsVisible = mode is "Linear" or "Angular";
             scale.IsVisible = mode != "Angular";
-            geometryRow.ColumnDefinitions = new ColumnDefinitions(mode == "Linear" ? "*,*,*" : "*,*");
+            geometry.ColumnDefinitions = new ColumnDefinitions(mode == "Linear" ? "*,*" : "*");
             Grid.SetColumn(scale, mode == "Linear" ? 1 : 0);
-            Grid.SetColumn(paintOpacity, mode == "Linear" ? 2 : 1);
-            paintOpacity.Value = Math.Round(opacity * 100d / 255);
-            hexCaption.Text = mode == "Solid" ? "HEX" : Locale.Message("Selected stop · HEX");
-            fields.Show(mode == "Solid" ? rgb.WithAlpha(opacity) : stops.SelectedColor);
+            stops.AlphaHost.Child = null;
+            opacityHost.Child = solid ? alpha : overall;
+            if (!solid) stops.AlphaHost.Child = alpha;
+            overall.Show(Math.Round(opacity * 100d / 255).ToString("0"));
+            Show(solid ? rgb.WithAlpha(opacity) : stops.SelectedColor);
         }
         var type = Ui.Combo(new[] { "Solid", "Linear", "Radial", "Angular" }, mode, Locale.T, value =>
         {
-            mode = value; gradient = gradient with { Radial = value == "Radial", Angular = value == "Angular" }; ShowMode(); Update();
+            mode = value;
+            gradient = gradient with
+            {
+                Radial = value == "Radial", Angular = value == "Angular",
+                Endpoints = value == "Angular" ? null : gradient.Endpoints
+            };
+            ShowMode();
+            Update();
         }, double.NaN);
-        type.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
-        body.Children.Add(PaintLayout.Columns("*,*", 10,
-            Ui.Column(5, PaintLayout.Caption(label + " type"), type), Ui.Column(5, hexCaption, fields.HexEntry)));
-        body.Children.Add(stops);
-        body.Children.Add(geometry);
-        body.Children.Add(fields);
-        if (owner is MainWindow { Session: { } editor })
+        type.Name = "PaintType";
+        PaintLayout.FormatInput(type);
+        var editorSession = DialogCanvasSampler.Editor(owner)?.Session;
+        {
+            var model = editorSession?.Document.ColorMode ?? CanvasColorMode.RGB;
+            void SetModel(string name)
+            {
+                var value = mode == "Solid" ? rgb.WithAlpha(opacity) : stops.SelectedColor;
+                var next = new WorkingColorPicker(value, profile, display, compact: true,
+                    colorMode: name == "CMYK" ? CanvasColorMode.CMYK : CanvasColorMode.RGB, showSampleHint: false, vectorPaint: true);
+                next.Changed += value => { if (picker == next) ChangeColor(value); };
+                picker = next;
+                pickerHost.Child = next;
+            }
+            var name = model == CanvasColorMode.CMYK ? "CMYK" : "RGB";
+            var channels = Ui.Combo(new[] { "RGB", "CMYK" }, name, Locale.T, SetModel, double.NaN);
+            channels.Name = "PaintChannels";
+            PaintLayout.FormatInput(channels);
+            Locale.Tip(channels, "RGB uses the document profile. CMYK values use a mathematical RGB conversion without a printing profile.");
+            SetModel(name);
+            var alphaField = PaintLayout.Input(PaintLayout.Columns("*,42,14", 1, new Border(), opacityHost, PaintLayout.Caption("%")));
+            alphaField.Name = "PaintOpacityField";
+            Locale.Tip(alphaField, "Opacity");
+            paintHeader = PaintLayout.Columns("*,86,105", 8,
+                Ui.Column(4, PaintLayout.Caption(Locale.T(label == "Text" ? "Fill type" : label + " type")), type),
+                Ui.Column(4, PaintLayout.Caption(Locale.T("Model")), channels), Ui.Column(4, PaintLayout.Caption(Locale.T("Opacity")), alphaField));
+            body.Children.Add(paintHeader);
+        }
+        body.Children.Add(controls);
+        body.Children.Add(pickerHost);
+        if (editorSession is { } editor)
         {
             static IEnumerable<uint> PaintColors(ShapeStyle shape)
             {
@@ -97,14 +178,15 @@ internal static class VectorPaintDialog
                 Locale.Tip(chip, $"#{swatch & 0xffffff:X6}");
                 chip.Click += (_, _) =>
                 {
-                    if (mode == "Solid") { rgb = colorValue; fields.Show(rgb.WithAlpha(opacity)); Update(); }
-                    else { stops.SetColor(colorValue); fields.Show(stops.SelectedColor); }
+                    if (mode == "Solid") { rgb = colorValue; Show(rgb.WithAlpha(opacity)); Update(); }
+                    else { stops.SetColor(colorValue); Show(stops.SelectedColor); }
                 };
                 palette.Children.Add(chip);
             }
-            if (palette.Children.Count > 0) body.Children.Add(Ui.Column(4, Ui.Label(Locale.T("Document colors"), Palette.Secondary, 11), palette));
+            if (palette.Children.Count > 0)
+                body.Children.Add(Ui.Column(6, PaintLayout.Caption(Locale.T("Document colors")), palette));
         }
         ShowMode();
-        return await dialog.Ask(owner);
+        return body;
     }
 }

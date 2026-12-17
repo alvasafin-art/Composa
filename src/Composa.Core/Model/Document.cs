@@ -21,7 +21,9 @@ public sealed class Document
     public List<Layer> Layers { get; init; } = [];
     private List<Artboard>? artboardItems;
     internal List<Artboard> ArtboardItems => artboardItems ??= [];
-    public IReadOnlyList<Artboard> Artboards => artboardItems ?? (IReadOnlyList<Artboard>)Array.Empty<Artboard>();
+    internal IReadOnlyList<Artboard> Surfaces => artboardItems ?? (IReadOnlyList<Artboard>)Array.Empty<Artboard>();
+    public IReadOnlyList<Artboard> Artboards => artboardItems == null || !artboardItems.Exists(b => b.IsPasteboard)
+        ? Surfaces : artboardItems.FindAll(b => !b.IsPasteboard);
     public Guid? ActiveArtboardId { get; internal set; }
     public Guid? ActiveLayerId { get; set; }
     public HashSet<Guid> SelectedLayerIds { get; init; } = [];

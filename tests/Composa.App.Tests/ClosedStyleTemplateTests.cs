@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Interactivity;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -26,9 +27,13 @@ public class ClosedStyleTemplateTests
         var session = EditorSession.NewCanvas(96, 64, SKColors.Coral);
         window.AddSession(session); window.SelectTool(Tool.Move); Pump();
         var layer = session.ActiveLayer!;
-        var picker = window.GetVisualDescendants().OfType<ComboBox>()
+        var picker = window.GetVisualDescendants().OfType<Button>()
             .Single(p => p.Name == "SharedAppearanceStylePicker");
-        var template = picker.ItemTemplate!;
+        picker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+        var template = window.GetVisualDescendants().OfType<ListBox>().Single(p => p.Name == "DocumentStyles").ItemTemplate!;
+        window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Escape, Avalonia.Input.RawInputModifiers.None);
+        Pump();
         window.SelectTool(Tool.Brush);
         Assert.True(session.BeginStroke(new SKPoint(20, 20), out _));
         session.ContinueStroke(new SKPoint(35, 27)); session.EndStroke(); session.Undo(); session.Redo(); Pump();

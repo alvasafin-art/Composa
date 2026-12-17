@@ -661,7 +661,7 @@ public sealed partial class MainWindow
                     write((uint)color);
                     RepaintDepth(workspace);
                 }
-                Preview(await Prompts.Color(this, label, original, Preview, Composa.ColorManagement.RgbProfile.Srgb) ?? original);
+                Preview(await Prompts.Color(this, label, original, Preview, Composa.ColorManagement.RgbProfile.Srgb, chip) ?? original);
             }, id);
             button.Content = Ui.Row(6, chip, hex);
             Locale.Tip(button, label);

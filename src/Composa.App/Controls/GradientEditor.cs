@@ -32,6 +32,8 @@ public sealed class GradientEditor : StackPanel
     private int colorRowsVersion, opacityRowsVersion;
     private bool moveOpacity, syncingOpacity, stopChangedDuringDrag;
     internal bool MergeChange { get; private set; }
+    internal bool PreviewingStop { get; private set; }
+    internal Action<ColorSwatch, SKColor, Action<SKColor>>? PickStop { get; set; }
     public GradientEditor(Window owner, GradientRamp ramp, Action<GradientRamp> changed, Window? profileOwner = null,
         bool reverse = false, Action<bool>? reverseChanged = null, bool inline = false, Func<bool, GradientRamp>? foregroundRamp = null)
     {
@@ -213,33 +215,20 @@ public sealed class GradientEditor : StackPanel
         var columnTitles = PaintLayout.Columns(columns, 6, Caption("Position"), Caption("Color"), Caption("Opacity"));
         Grid.SetColumnSpan(columnTitles.Children[2], 2);
         Children.Add(columnTitles);
-        ContentControl? openPicker = null;
         for (var index = 0; index < ramp.Colors.Length; index++)
         {
             var at = index; var stop = ramp.Colors[at];
-            var pickerSlot = inline ? new ContentControl { IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Stretch } : null;
-            var pickingColor = false;
-            var colorChanged = false;
             bool IsCurrent() => version == colorRowsVersion && at < ramp.Colors.Length;
-            void PickColor(SKColor initial, Action<SKColor> change)
+            void PickColor(ColorSwatch anchor, SKColor initial, Action<SKColor> change)
             {
-                if (!IsCurrent() || pickerSlot == null) return;
-                bool close = openPicker == pickerSlot;
-                if (openPicker != null) { openPicker.IsVisible = false; openPicker.Content = null; }
-                openPicker = close ? null : pickerSlot;
-                if (close) return;
-                var picker = new WorkingColorPicker(initial, Ui.WorkingProfile(profileOwner), Ui.DisplayProfile(profileOwner),
-                    compact: true, colorMode: (profileOwner as MainWindow)?.Session?.Document.ColorMode ?? CanvasColorMode.RGB,
-                    showSampleHint: false, showOriginal: false);
-                colorChanged = false;
-                picker.Changed += value =>
+                if (!IsCurrent()) return;
+                PickStop?.Invoke(anchor, initial, value =>
                 {
-                    pickingColor = true;
+                    if (!IsCurrent()) return;
+                    PreviewingStop = true;
                     try { change(value); }
-                    finally { pickingColor = false; }
-                };
-                pickerSlot.Content = picker;
-                pickerSlot.IsVisible = true;
+                    finally { PreviewingStop = false; }
+                });
             }
             var color = PaintLayout.InlineColor(profileOwner, Ui.WorkingProfile(profileOwner), "GradientStopHex", "Gradient stop", stop.Color,
                 value =>
@@ -247,8 +236,8 @@ public sealed class GradientEditor : StackPanel
                     if (!IsCurrent()) return;
                     var stops = ramp.Colors.ToArray();
                     stops[at] = stops[at] with { Color = value };
-                    if (Set(ramp with { Colors = stops }, pickingColor && colorChanged)) colorChanged = pickingColor;
-                }, pickerSlot != null ? PickColor : null);
+                    Set(ramp with { Colors = stops });
+                }, inline ? PickColor : null);
             var position = Percent("Position", preview.DisplayPosition(stop.Position), v =>
             {
                 if (!IsCurrent()) return;
@@ -266,7 +255,6 @@ public sealed class GradientEditor : StackPanel
                     Set(ramp with { Colors = ramp.Colors.Where((_, i) => i != at).ToArray() });
                     Build();
                 })));
-            if (pickerSlot != null) Children.Add(pickerSlot);
         }
         BuildOpacityStops();
         Children.Add(opacityStops);
@@ -328,7 +316,7 @@ public sealed class GradientEditor : StackPanel
     }
 
     private static Control Heading(string title, string addLabel, bool enabled, Action add) =>
-        PaintLayout.Columns("*,26", 8, Ui.Label(Locale.T(title), weight: FontWeight.SemiBold), StopAction(Icons.Plus, addLabel, enabled, add));
+        PaintLayout.Columns("*,26", 8, Ui.Label(Locale.T(title), Palette.Subheading, 13, FontWeight.SemiBold), StopAction(Icons.Plus, addLabel, enabled, add));
 
     private static Button RemoveStop(bool enabled, Action remove) => StopAction(Icons.Trash, "Remove gradient stop", enabled, remove);
 
@@ -378,23 +366,29 @@ public sealed class GradientEditor : StackPanel
             context.DrawRectangle(Brushes.Transparent,null,new Rect(Bounds.Size));
             var dark = new SolidColorBrush(Color.Parse("#555555")); var light = new SolidColorBrush(Color.Parse("#888888"));
             var bar=new Rect(7,10,Math.Max(1,Bounds.Width-14),24);
-            for (double y=bar.Y; y<bar.Bottom; y+=8)
-                for (double x=bar.X; x<bar.Right; x+=8)
-                    context.DrawRectangle((((int)(x-bar.X)/8+(int)(y-bar.Y)/8)%2==0) ? dark : light,null,
-                        new Rect(x,y,Math.Min(8,bar.Right-x),Math.Min(8,bar.Bottom-y)));
-            if (bitmap != null) context.DrawImage(bitmap,bar);
+            using (context.PushClip(new RoundedRect(bar, PairedStops ? 5 : 0)))
+            {
+                for (double y=bar.Y; y<bar.Bottom; y+=8)
+                    for (double x=bar.X; x<bar.Right; x+=8)
+                        context.DrawRectangle((((int)(x-bar.X)/8+(int)(y-bar.Y)/8)%2==0) ? dark : light,null,
+                            new Rect(x,y,Math.Min(8,bar.Right-x),Math.Min(8,bar.Bottom-y)));
+                if (bitmap != null) context.DrawImage(bitmap,bar);
+            }
             foreach (var stop in stops.Colors)
             {
                 var color = new SKColor(stop.Color).ToDisplay(profile, displayProfile);
-                context.DrawEllipse(new SolidColorBrush(color), ColorSwatch.NeedsEdge(color, Palette.Window.Color) ? ColorSwatch.ContrastPen : null,
-                    new Point(bar.X+DisplayPosition(stop.Position)*bar.Width,8),5,5);
+                var center = new Point(bar.X + DisplayPosition(stop.Position) * bar.Width, PairedStops ? bar.Center.Y : 8);
+                if (PairedStops)
+                {
+                    var selected = SelectedPosition == stop.Position;
+                    double radius = selected ? 6 : 4.5;
+                    context.DrawEllipse(Brushes.Black, null, center, radius + 1.5, radius + 1.5);
+                    context.DrawEllipse(new SolidColorBrush(color), new Pen(Brushes.White, selected ? 2 : 1), center, radius, radius);
+                }
+                else context.DrawEllipse(new SolidColorBrush(color),
+                    ColorSwatch.NeedsEdge(color, Palette.Window.Color) ? ColorSwatch.ContrastPen : null, center, 5, 5);
             }
-            if (PairedStops)
-            {
-                if (SelectedPosition is {} selected)
-                    context.DrawEllipse(null,new Pen(Palette.Accent,2),new Point(bar.X+DisplayPosition(selected)*bar.Width,8),6,6);
-                return;
-            }
+            if (PairedStops) return;
             foreach (var stop in stops.Opacities)
             {
                 byte level=(byte)Math.Round(stop.Opacity*255);

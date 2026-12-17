@@ -151,7 +151,7 @@ internal static class AiGenerationControls
     internal static void StyleModelField(ComboBox picker, string label)
     {
         picker.Classes.Add("model-field");
-        picker.Height = 30; picker.MinHeight = 0; picker.CornerRadius = Palette.Capsule;
+        picker.Height = 30; picker.MinHeight = 0; picker.CornerRadius = Palette.FieldRadius;
         picker.Padding = Palette.CapsuleTextPadding;
         picker.VerticalContentAlignment = VerticalAlignment.Center;
         picker.Background = Palette.Field;

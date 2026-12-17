@@ -23,6 +23,10 @@ public sealed partial class CanvasView : Decorator
     private double zoom = 1;
     private Point origin; // Where the document's top-left sits, in control coordinates.
     private bool fitPending = true;
+    private (double Zoom, Vector Offset)? fittedView;
+    private Vector ViewOffset => new(origin.X - Bounds.Width / 2, origin.Y - Bounds.Height / 2);
+    internal double FitBottomInset { get; set; }
+    private double FitViewportHeight => Math.Max(1, Bounds.Height - FitBottomInset);
     private SKPath? selectionOutline;
     private SKBitmap? outlinedSelection;
     private bool outlineStale = true;
@@ -177,6 +181,7 @@ public sealed partial class CanvasView : Decorator
             }
             ClearArtboardPreview();
             artboardDrawing = false;
+            ClearArtboardMove();
             transformSelection = null;
             moveGroupScope = moveHover = pendingAlignmentAnchor = null;
             libraryDropPoint = null;
@@ -206,6 +211,7 @@ public sealed partial class CanvasView : Decorator
             antsBatches = null;
             outlineStale = true;
             fitPending = true;
+            fittedView = null;
             viewStale = true;
             reducedCacheOffset = null;
             paintedReducedSource = false;
@@ -312,14 +318,22 @@ public sealed partial class CanvasView : Decorator
 
     // Retain fractional pan input, but sample a reduced document on a stable
     // device-pixel phase even when a dock leaves the canvas an odd width.
-    private Point DisplayOrigin
+    private Point DisplayOrigin => SnapOrigin(origin);
+
+    private Point SnapOrigin(Point at)
     {
-        get
-        {
-            if (zoom >= 1) return origin;
-            var scale = Scaling;
-            return new Point(Math.Round(origin.X * scale) / scale, Math.Round(origin.Y * scale) / scale);
-        }
+        if (zoom >= 1) return at;
+        var scale = Scaling;
+        return new Point(Math.Round(at.X * scale) / scale, Math.Round(at.Y * scale) / scale);
+    }
+
+    // Only the moving page pans. Pointer mapping, adjacent pages and rulers stay in
+    // workspace coordinates. Feed the pan to the renderer before clipping the cache.
+    private Point ActivePageOrigin => drag == Drag.ArtboardMove ? origin + ArtboardPreviewOffset : origin;
+    private SKMatrix PageView(Point at)
+    {
+        var units = (float)UnitsPerPixel;
+        return SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)at.X, (float)at.Y));
     }
 
     public Point ToScreen(SKPoint p) => DisplayOrigin + new Vector(p.X * UnitsPerPixel, p.Y * UnitsPerPixel);
@@ -372,18 +386,34 @@ public sealed partial class CanvasView : Decorator
         ViewChanged?.Invoke();
     }
 
+    // Only follow a workspace switch when the user was still looking at the fitted document.
+    // Compare relative to the viewport centre, as ordinary dock resizing already preserves it.
+    internal void PreserveFitForWorkspaceChange()
+    {
+        if (fittedView is not { } fit || fit.Zoom != zoom || (ViewOffset - fit.Offset).Length > .01) return;
+        fitPending = true;
+        InvalidateCanvas();
+    }
+
     /// <summary>Computes the fitted zoom and origin without touching the visual tree, so it is safe during a render pass.</summary>
     private bool FitCore()
     {
         if (session == null || Bounds.Width < 10 || Bounds.Height < 10) { fitPending = true; return false; }
         fitPending = false;
-        if (session.ActiveArtboard != null) return FitArtboardBounds(session.Document.Bounds);
-        var document = session.Document;
-        var inset = RulerInset;
-        var available = new Size(Math.Max(50, Bounds.Width - inset - 48), Math.Max(50, Bounds.Height - inset - 48));
-        zoom = Math.Min(available.Width * Scaling / document.Width, available.Height * Scaling / document.Height);
-        zoom = Math.Clamp(Math.Min(zoom, 1.0 * Math.Max(1, Scaling)), 0.01, 64);
-        origin = new Point(inset + (Bounds.Width - inset - document.Width * UnitsPerPixel) / 2, inset + (Bounds.Height - inset - document.Height * UnitsPerPixel) / 2);
+        if (session.ActiveArtboard != null)
+        {
+            if (!FitArtboardBounds(session.Document.Bounds)) return false;
+        }
+        else
+        {
+            var document = session.Document;
+            var inset = RulerInset;
+            var available = new Size(Math.Max(50, Bounds.Width - inset - 48), Math.Max(50, FitViewportHeight - inset - 48));
+            zoom = Math.Min(available.Width * Scaling / document.Width, available.Height * Scaling / document.Height);
+            zoom = Math.Clamp(Math.Min(zoom, 1.0 * Math.Max(1, Scaling)), 0.01, 64);
+            origin = new Point(inset + (Bounds.Width - inset - document.Width * UnitsPerPixel) / 2, inset + (FitViewportHeight - inset - document.Height * UnitsPerPixel) / 2);
+        }
+        fittedView = (zoom, ViewOffset);
         return true;
     }
 
@@ -392,6 +422,7 @@ public sealed partial class CanvasView : Decorator
     private void ZoomTo(double value, Point? anchor, bool rescale)
     {
         if (session == null) return;
+        fittedView = null;
         var around = anchor ?? new Point(Bounds.Width / 2, Bounds.Height / 2);
         var fixedPoint = ToDocument(around);
         zoom = Math.Clamp(value, 0.01, 64);
@@ -596,11 +627,11 @@ public sealed partial class CanvasView : Decorator
             outlineStale = false;
         }
         // Everything the render thread needs is captured here, on the UI thread.
-        var units = (float)UnitsPerPixel;
-        var displayOrigin = DisplayOrigin;
-        var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)displayOrigin.X, (float)displayOrigin.Y));
+        var displayOrigin = SnapOrigin(ActivePageOrigin);
+        var view = PageView(displayOrigin);
         var documentRect = new SKRect(0, 0, session.Document.Width, session.Document.Height);
-        var artboardOverlay = session.ActiveArtboard == null && drag != Drag.Artboard ? null : CaptureArtboards(view, size);
+        var onPasteboard = session.ActiveArtboard?.IsPasteboard == true;
+        var artboardOverlay = session.ActiveArtboard == null && !HasCanvasTitle && drag != Drag.Artboard ? null : CaptureArtboards(view, size);
         SKRect previewSource = default, previewTarget = default;
         var gestureImage = cameraGestureImage ?? lightGestureImage ?? mockupGestureImage ?? modelGestureImage;
         var gestureSource = cameraGestureImage != null ? cameraGestureSource : lightGestureImage != null
@@ -669,8 +700,8 @@ public sealed partial class CanvasView : Decorator
             {
                 canvas.Clear(backdrop);
                 artboardOverlay?.Backdrop(canvas);
-                if (artboardOverlay == null) DrawPageShadow(canvas, screenRect, size);
-                DrawCheckerboard(canvas, screenRect);
+                if (artboardOverlay == null) DrawPageShadow(canvas, screenRect, size, backdrop.Red > 128 ? (byte)52 : (byte)90);
+                if (!onPasteboard) DrawCheckerboard(canvas, screenRect);
             }
 #if CANVAS_PERFORMANCE
             CanvasPerformanceTrace.StageCompleted("canvas backdrop", backdropStarted);
@@ -783,7 +814,7 @@ public sealed partial class CanvasView : Decorator
         {
             scale = (float)zoom;
             var scaling = Scaling;
-            var displayOrigin = DisplayOrigin;
+            var displayOrigin = SnapOrigin(ActivePageOrigin);
             double deviceX = Math.Round(displayOrigin.X * scaling), deviceY = Math.Round(displayOrigin.Y * scaling);
             double left = Math.Floor(deviceX + shown.Left * zoom), top = Math.Floor(deviceY + shown.Top * zoom);
             double right = Math.Ceiling(deviceX + shown.Right * zoom), bottom = Math.Ceiling(deviceY + shown.Bottom * zoom);
@@ -950,7 +981,7 @@ public sealed partial class CanvasView : Decorator
         return tile;
     }
 
-    internal static void DrawPageShadow(SKCanvas canvas, SKRect page, Size size)
+    internal static void DrawPageShadow(SKCanvas canvas, SKRect page, Size size, byte opacity)
     {
         var viewport = SKRect.Create((float)size.Width, (float)size.Height);
         // The checkerboard covers the page interior. Rasterize only the four
@@ -960,7 +991,7 @@ public sealed partial class CanvasView : Decorator
         if (interior.Contains(viewport)) return;
         const int sigma = 8;
         using var blur = SKImageFilter.CreateBlur(sigma, sigma);
-        using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, 90), ImageFilter = blur };
+        using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, opacity), ImageFilter = blur };
         if (interior.IsEmpty)
         {
             canvas.DrawRect(page, shadow);

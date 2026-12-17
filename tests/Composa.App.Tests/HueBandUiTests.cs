@@ -66,7 +66,7 @@ public class HueBandUiTests
             Assert.Equal(initial.BandFor(HueRange.Reds), Band(dialog).Band);
             var colorize = dialog.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Content as string == "Colorize"); colorize.IsChecked = true; Dispatcher.UIThread.RunJobs(); await Tick();
             Assert.Equal("Master", Range(dialog).SelectedItem); Assert.False(Range(dialog).IsEnabled); Assert.Empty(dialog.GetVisualDescendants().OfType<HueBandEditor>()); Assert.True(((HueSaturationAdjustment)layer.Adjustment!).Colorize);
-            dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Cancel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PropertiesTest.Press(dialog, "Cancel");
             await Finish(task); Assert.Equal(state, session.History.CurrentId); Assert.True(initial.ContentEquals(session.Document.Find(layer.Id)!.Adjustment!));
         }
         finally { session.MarkSaved("hsl-ui.cmps", session.History.CurrentId); window.Close(); }
@@ -79,7 +79,7 @@ public class HueBandUiTests
     private static void Drag(Window window, HueBandEditor editor, double from, double to)
     { window.MouseDown(At(window, editor, from), MouseButton.Left); window.MouseMove(At(window, editor, to), RawInputModifiers.LeftMouseButton); window.MouseUp(At(window, editor, to), MouseButton.Left); Dispatcher.UIThread.RunJobs(); }
     private static Task Edit(MainWindow window, Layer layer) => (Task)typeof(MainWindow).GetMethod("EditAdjustmentLayer", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, [layer, false])!;
-    private static void Accept(Control dialog) => dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static void Accept(Control dialog) => PropertiesTest.Press(dialog, "Apply");
     private static async Task Tick() { await Task.Delay(40); Dispatcher.UIThread.RunJobs(); }
     private static async Task Finish(Task task)
     { for (var i = 0; i < 300 && !task.IsCompleted; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); } Assert.True(task.IsCompleted); await task; }

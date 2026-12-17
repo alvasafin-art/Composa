@@ -19,12 +19,12 @@ internal static class StudioSettingsLayout
 
     internal static TextBlock Caption(string text) => new()
     {
-        Text = Locale.T(text), FontSize = 11, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap
+        Text = Locale.T(text), FontSize = 12, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap
     };
 
     internal static TextBlock Heading(string text, double size = 14) => new()
     {
-        Text = Locale.T(text), FontSize = size, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
+        Text = Locale.T(text), FontSize = size, Foreground = size < 14 ? Palette.Subheading : Palette.Foreground, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
     };
 
     internal static Control Field(string label, Control field)
@@ -36,7 +36,7 @@ internal static class StudioSettingsLayout
 
     internal static TextBlock SetupLabel(string text, bool translate = true) => new()
     {
-        Text = translate ? Locale.T(text) : text, FontSize = 10, Foreground = Palette.Secondary,
+        Text = translate ? Locale.T(text) : text, FontSize = 12, Foreground = Palette.Secondary,
         VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
     };
 
@@ -49,8 +49,8 @@ internal static class StudioSettingsLayout
         input.Background = Palette.Field;
         input.BorderBrush = Palette.SettingsFieldLine;
         input.BorderThickness = new Thickness(1);
-        input.CornerRadius = Palette.Capsule;
-        input.FontSize = 11;
+        input.CornerRadius = Palette.FieldRadius;
+        input.FontSize = 12;
         input.Padding = Palette.CapsuleTextPadding;
         if (input is TextBox text) text.VerticalContentAlignment = VerticalAlignment.Center;
         if (input is ComboBox combo)
@@ -62,12 +62,13 @@ internal static class StudioSettingsLayout
         return input;
     }
 
-    internal static Button SetupLink(string text, Action action, double fontSize = 11)
+    internal static Button SetupLink(string text, Action action, double fontSize = 12)
     {
         var link = Ui.TextButton(text, action);
         link.Classes.Add("flat");
         link.FontSize = fontSize;
-        link.MinWidth = link.MinHeight = 0;
+        link.MinWidth = 0;
+        link.MinHeight = 28;
         link.Padding = new Thickness(0);
         link.Foreground = Palette.SettingsLink;
         link.VerticalAlignment = VerticalAlignment.Center;
@@ -98,7 +99,7 @@ internal static class StudioSettingsLayout
     {
         var card = Card(content);
         card.Padding = new Thickness(16, 11);
-        return Ui.Column(7, Columns("*,19", Heading(name, 14), indicator), card);
+        return Ui.Column(9, Columns("*,19", Heading(name, 14), indicator), card);
     }
 
     internal static Control Disclosure(string label, Control details, out ToggleButton toggle)
@@ -210,7 +211,7 @@ internal static class StudioSettingsLayout
         row.Name = name;
         row.IsEnabled = enabled;
         if (!enabled) row.Resources["ButtonBackgroundDisabled"] = Avalonia.Media.Brushes.Transparent;
-        row.CornerRadius = Palette.Capsule;
+        row.CornerRadius = Palette.FieldRadius;
         return new Border { Child = row, Background = expanded ? Palette.PanelRaised : null,
             BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0) };
     }
@@ -292,12 +293,11 @@ internal sealed class StudioSettingsWindow : DialogWindow
         Icon = owner?.Icon;
         Title = Locale.T(AppInfo.Name + (firstRun ? " — Initial setup" : " — Settings"));
         Background = Palette.Window;
-        if (OperatingSystem.IsWindows()) FontFamily = new FontFamily("Segoe UI Variable, Segoe UI");
         Styles.Add(new Style(selector => selector.OfType<TextBox>().Not(s => s.PropertyEquals(TextBox.AcceptsReturnProperty, true)))
         {
             Setters =
             {
-                new Setter(TemplatedControl.CornerRadiusProperty, Palette.Capsule),
+                new Setter(TemplatedControl.CornerRadiusProperty, Palette.FieldRadius),
                 new Setter(TemplatedControl.PaddingProperty, Palette.CapsuleTextPadding)
             }
         });
@@ -312,7 +312,7 @@ internal sealed class StudioSettingsWindow : DialogWindow
         {
             Setters =
             {
-                new Setter(MinHeightProperty, 32d), new Setter(TemplatedControl.PaddingProperty, Palette.CapsuleTextPadding),
+                new Setter(TemplatedControl.PaddingProperty, Palette.CapsuleTextPadding),
                 new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Center),
                 new Setter(VerticalContentAlignmentProperty, VerticalAlignment.Center)
             }

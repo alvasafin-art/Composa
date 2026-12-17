@@ -5,10 +5,10 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private async Task FindCommand()
+    private async Task FindCommand(bool toolsOnly = false)
     {
         RefreshMenuState();
-        var choices = AllShortcuts.Where(c => c.Id != FindCommandId).Concat(new[]
+        var choices = CatalogTools().Concat(InspectorCommands()).Concat(AllShortcuts.Where(c => c.Id != FindCommandId && !c.Id.StartsWith("Smart Filter: ", StringComparison.Ordinal))).Concat(new[]
         {
             Setting("Editor preferences", "Editor", 3, terms: "panels tabs updates linked files interface theme light dark appearance language русский язык оформление тема"),
             Setting("ComfyUI server", "Connection", 0, "server", "сервер подключение адрес"),
@@ -40,7 +40,7 @@ public sealed partial class MainWindow
                 _ => "Unavailable for the current editing target."
             };
         }
-        var selected = await new CommandSearchWindow(choices, CanRun, Reason).ShowDialog<Shortcut?>(this);
+        var selected = await new CommandSearchWindow(choices, CanRun, Reason, toolsOnly).ShowDialog<Shortcut?>(this);
         if (selected == null || !CanRun(selected)) return;
         canvas.Focus(); Execute(selected);
     }

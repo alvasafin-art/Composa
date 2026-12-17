@@ -90,6 +90,11 @@ public sealed class Settings
     public bool AiShowContextBounds { get; set; } = true;
     public int AiSelectionContextPercent { get; set; } = Composa.AI.AutomaticAiMask.DefaultContextPercent;
     public bool AiFloatingCollapsed { get; set; }
+    public bool AiToolbar { get; set; }
+    public bool AiToolbarLabels { get; set; }
+    public bool AiResultsBelow { get; set; }
+    public bool AiKeepPrompt { get; set; } = true;
+    public bool AiShiftCanvas { get; set; } = true;
     public int AiDefaultsRevision { get; set; } = 1;
     /// <summary>Server-side loader identifiers per normalized endpoint; never filesystem paths on the client.</summary>
     public HashSet<string> HiddenImageModels { get; set; } = [];
@@ -490,7 +495,8 @@ public sealed class Settings
 
 /// <summary>How one panel of the side dock was left: shown or not, collapsed to its header or not, and its height when open.</summary>
 public sealed record DockPanelState(bool Visible = true, bool Collapsed = false, double Height = 220, bool Left = false,
-    int Order = 0, int Column = 0, double ColumnWeight = 1, Guid? TabGroup = null, bool ActiveTab = false, bool Standalone = false);
+    int Order = 0, int Column = 0, double ColumnWeight = 1, Guid? TabGroup = null, bool ActiveTab = false, bool Standalone = false,
+    bool IconOnly = false, bool Compact = false, bool AutoHeight = false);
 
 /// <summary>View chrome only. Documents, pixels, tool options and shortcuts never belong to a workspace.</summary>
 public sealed record WorkspaceLayout(Dictionary<string, DockPanelState> Panels, bool CanvasOnly, bool TabbedPanels = false, string ToolsPosition = "Left");

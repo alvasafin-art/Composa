@@ -19,13 +19,18 @@ public sealed partial class MainWindow
     private readonly TextBlock dockOperationName = Ui.Label("", weight: FontWeight.SemiBold);
     private Button dockOperation = null!;
     private Control? dockAiEditor;
-    private bool editorInDock;
+    private bool editorInDock, editorInToolbar;
     private AiTaskKind automaticDockTask = AiTaskKind.GenerateImage;
     private AiTaskKind? manualDockTask;
     private EditorSession? floatingTaskSession;
     private AiTaskKind? manualFloatingTask;
-    private AiTaskKind EditorTask => editorInDock ? manualDockTask ?? automaticDockTask : manualFloatingTask ?? (session?.Selection == null && session?.Document.PromptRegions.Count > 0 ? AiTaskKind.ImageEdit : AiTaskKind.GenerativeFill);
-    private bool DockEditorVisible => session != null && !settings.CanvasOnly && dock.Presents(generationSection);
+    private AiTaskKind EditorTask => editorInToolbar && session != null ? ToolbarState.Task ?? automaticDockTask
+        : editorInDock ? manualDockTask ?? automaticDockTask
+        : manualFloatingTask ?? (session?.Selection == null && session?.Document.PromptRegions.Count > 0
+            ? AiTaskKind.ImageEdit : AiTaskKind.GenerativeFill);
+    // The icon minimizes the existing editor. Keep its controls in their slots while it is closed.
+    private bool DockEditorVisible => session != null && !settings.CanvasOnly &&
+        (dock.Presents(generationSection) || dock.IsMinimized(generationSection));
     private readonly Dictionary<(EditorSession Document, AiTaskKind Task), string> documentAiPrompts = [];
     private EditorSession? presentedPromptDocument;
     private AiTaskKind? presentedTask;
@@ -48,7 +53,7 @@ public sealed partial class MainWindow
         _ => task.DisplayName()
     };
 
-    // Both presentations host the very same editor. This preserves the text selection,
+    // All three presentations host the very same editor. This preserves the text selection,
     // undo buffer, ordered reference thumbnails and per-operation controls on a handoff.
     private Border DockSlot(Control editor)
     {
@@ -69,10 +74,11 @@ public sealed partial class MainWindow
         PopulateDockOperations(menu);
         dockOperation = new Button { Flyout = menu };
         dockOperation.Name = "AiDockOperation";
-        dockOperationName.FontSize = 13;
+        dockOperationName.FontSize = 14;
+        dockOperation.Classes.Add("operation-heading");
         dockOperationName.TextTrimming = TextTrimming.CharacterEllipsis;
         dockOperationName.VerticalAlignment = VerticalAlignment.Center;
-        dockOperation.Content = PaintLayout.Columns("*,Auto", 7, dockOperationName, Ui.DropArrow(Palette.Secondary));
+        dockOperation.Content = PaintLayout.Columns("*,Auto", 7, dockOperationName, Ui.DropArrow(Palette.Weak));
         dockOperation.Classes.Add("flat");
         dockOperation.Classes.Add("ai-panel-control");
         dockOperation.MinWidth = 0;
@@ -96,6 +102,7 @@ public sealed partial class MainWindow
         var view = new ScrollViewer { Name = "AiGenerationDock", Content = body, Background = Palette.Panel,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         dockAiEditor = view;
+        BuildAiComposer();
         EnableAiReferenceDrop(view);
         aiFloatingPrompt.TextChanging += (_, _) =>
         {
@@ -103,7 +110,7 @@ public sealed partial class MainWindow
         };
         aiFloatingPrompt.TextChanged += (_, _) =>
         {
-            if (editorInDock && EditorTask == AiTaskKind.GenerateImage) RefreshAiFloatingUi();
+            if (editorInToolbar || editorInDock && EditorTask == AiTaskKind.GenerateImage) RefreshAiFloatingUi();
         };
         return view;
     }
@@ -112,25 +119,32 @@ public sealed partial class MainWindow
     {
         if (!settings.RememberAiPrompts) documentAiPrompts.Clear();
         var useDock = DockEditorVisible;
-        var placementChanged = useDock != editorInDock;
+        var useToolbar = ToolbarAiMode && session != null;
+        var placementChanged = useDock != editorInDock || useToolbar != editorInToolbar;
         if (placementChanged)
         {
-            editorInDock = useDock;
             foreach (var (editor, floating, docked) in generationSlots)
             {
-                var source = useDock ? floating : docked;
-                var destination = useDock ? docked : floating;
+                var source = editorInToolbar ? toolbarSlots[editor] : editorInDock ? docked : floating;
+                var destination = useToolbar ? toolbarSlots[editor] : useDock ? docked : floating;
                 source.Child = null;
                 destination.Child = editor;
             }
+            editorInToolbar = useToolbar;
+            editorInDock = useDock;
             aiEngineCombo!.Width = useDock ? double.NaN : AiGenerationControls.ModelPickerWidth;
             aiEngineCombo.HorizontalAlignment = useDock ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         }
-        if (useDock && !session!.IsStroking && !session.IsPaintingSelection)
+        if ((useDock || useToolbar) && !session!.IsStroking && !session.IsPaintingSelection)
         {
             var automatic = session.Selection != null ? AiTaskKind.GenerativeFill :
                 session.Document.AllLayers().Any(layer => layer.IsLive || layer.Pixels is { } pixels && Pixels.HasVisiblePixel(pixels))
                     ? AiTaskKind.ImageEdit : AiTaskKind.GenerateImage;
+            if (useToolbar && ToolbarState.HasSelection != (session.Selection != null))
+            {
+                ToolbarState.HasSelection = session.Selection != null;
+                if (ToolbarState.Task is AiTaskKind.GenerativeFill or AiTaskKind.ImageEdit) ToolbarState.Task = null;
+            }
             if (automatic != automaticDockTask)
             {
                 automaticDockTask = automatic;

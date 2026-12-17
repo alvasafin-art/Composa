@@ -209,7 +209,7 @@ internal sealed class NewCanvasView : Grid
             if (TopLevel.GetTopLevel(this) is not Window owner) return;
             var before = Options.Fill;
             var color = await Prompts.Color(owner, "Background color", Options.Background ?? backgroundColor,
-                next => Edit(Options with { Fill = (uint)next }), Composa.ColorManagement.RgbProfile.Srgb);
+                next => Edit(Options with { Fill = (uint)next }), Composa.ColorManagement.RgbProfile.Srgb, editBackground);
             var fill = color is { } chosen ? (uint)chosen : before;
             Edit(Options with { Fill = fill });
         });
@@ -282,7 +282,7 @@ internal sealed class NewCanvasView : Grid
 
         void AddGroup(string title, IEnumerable<CanvasPreset> items, bool translate)
         {
-            var label = Ui.Label(Locale.T(title), Palette.Secondary, 11);
+            var label = Ui.Label(Locale.T(title), Palette.Subheading, 12, FontWeight.SemiBold);
             label.Margin = new Thickness(2, 7, 0, 0);
             presets.Children.Add(label);
             var entries = items.ToArray();
@@ -299,7 +299,7 @@ internal sealed class NewCanvasView : Grid
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(1), BorderBrush = Palette.Secondary,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var icon = new Border { Width = 27, Height = 27, Child = shape };
-        var title = Ui.Label(label, size: 12);
+        var title = Ui.Label(label, size: 13);
         title.TextWrapping = TextWrapping.Wrap;
         var meta = Ui.Label(preset.Options.Resolution == 300
             ? Locale.Message($"{w * 25.4 / 300:0} × {h * 25.4 / 300:0} mm") : Locale.Message($"{w} × {h} px"), Palette.Secondary, 11);

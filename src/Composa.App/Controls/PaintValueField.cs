@@ -11,11 +11,12 @@ internal sealed class PaintValueField : TextBox
 {
     protected override Type StyleKeyOverride => typeof(TextBox);
     private string model = "";
+    internal Action CommitValue { get; }
     public PaintValueField(string name, double width, Action<string> apply, Action<string>? preview = null)
     {
-        Name = name; Width = width; MinWidth = 0; MinHeight = 22; Height = 24; FontSize = 12;
+        Name = name; Width = width; MinWidth = 0; MinHeight = 22; Height = 24; FontSize = 12; FontWeight = FontWeight.Normal;
         Padding = new Thickness(3, 0); VerticalContentAlignment = VerticalAlignment.Center;
-        Foreground = Palette.Foreground; Background = Brushes.Transparent; BorderThickness = new Thickness(0);
+        Foreground = Palette.Subheading; Background = Brushes.Transparent; BorderThickness = new Thickness(0);
         Avalonia.Automation.AutomationProperties.SetName(this, name);
         void Commit()
         {
@@ -23,6 +24,7 @@ internal sealed class PaintValueField : TextBox
             if (value != model) apply(value);
             Text = model;
         }
+        CommitValue = Commit;
         LostFocus += (_, _) => Commit();
         if (preview != null) TextChanged += (_, _) =>
         {

@@ -459,6 +459,7 @@ public sealed partial class TextLayout
         using var paint = new SKPaint { IsAntialias = true };
         using var curve = Style.Path?.Build();
         using var measure = curve == null ? null : new SKPathMeasure(curve, false, 2);
+        var frames = Style.HasGradients ? GradientFrames(measure) : null;
         canvas.Save();
         if (Style.IsBox) canvas.ClipRect(new SKRect(0, 0, Width, Height));
         if (Style.IsVertical)
@@ -474,7 +475,7 @@ public sealed partial class TextLayout
             {
                 if (lineIndex >= compact.Count) break;
                 var entry = compact[lineIndex];
-                if (entry.Visible) PaintLine(line, entry.Length, entry.Ellipsis, fonts, canvas, paint, workingSpace);
+                if (entry.Visible) PaintLine(line, entry.Length, entry.Ellipsis, fonts, canvas, paint, workingSpace, frames: frames);
                 continue;
             }
             if (Style.Type.Ellipsis && Style.IsBox && lineIndex > 0 && line.Baseline + line.Descent > BlockSize - Padding) break;
@@ -489,19 +490,72 @@ public sealed partial class TextLayout
                 if (drawLength > 0 && char.IsHighSurrogate(Text[line.Start + drawLength - 1])) drawLength--;
             }
             if (Style.Type.Ellipsis && Style.IsBox && line.Top >= BlockSize - Padding) break;
-            PaintLine(line, drawLength, ellipsis, fonts, canvas, paint, workingSpace, measure);
+            PaintLine(line, drawLength, ellipsis, fonts, canvas, paint, workingSpace, measure, frames);
         }
         canvas.Restore();
     }
 
+    // Each local fill spans the selected text, even across different font sizes, faces or lines.
+    // The base gradient remains anchored to the entire text when a few characters are recolored.
+    private Dictionary<int, SKRect> GradientFrames(SKPathMeasure? path)
+    {
+        var frames = new Dictionary<int, SKRect>();
+        int runIndex = 0;
+        foreach (var line in Lines)
+        {
+            void Add(int key, int start, int end)
+            {
+                int a = start - line.Start, b = end - line.Start;
+                if (a >= b) return;
+                var left = line.X + line.Positions[a];
+                var right = line.X + line.Positions[b];
+                var box = new SKRect(Math.Min(left, right), line.Baseline - line.Ascent, Math.Max(left, right), line.Baseline + line.Descent);
+                if (path != null)
+                {
+                    box = SKRect.Empty;
+                    for (int i = a; i <= b; i++)
+                    {
+                        if (!SamplePath(path, line.X + line.Positions[i], out var point, out var tangent)) continue;
+                        var top = Offset(point, tangent, PathBaselineOffset - line.Ascent);
+                        var bottom = Offset(point, tangent, PathBaselineOffset + line.Descent);
+                        box = UnionInk(box, new(Math.Min(top.X, bottom.X), Math.Min(top.Y, bottom.Y),
+                            Math.Max(top.X, bottom.X) + .01f, Math.Max(top.Y, bottom.Y) + .01f));
+                    }
+                }
+                if (!box.IsEmpty) frames[key] = frames.TryGetValue(key, out var current) ? UnionInk(current, box) : box;
+            }
+            if (Style.FillGradient != null) Add(-1, line.Start, line.End);
+            if (Style.ColorRuns is not { } runs) continue;
+            while (runIndex < runs.Count && runs[runIndex].End <= line.Start) runIndex++;
+            for (int i = runIndex; i < runs.Count && runs[i].Start < line.End; i++)
+            {
+                var run = runs[i];
+                if (run.FillGradient != null) Add(run.Start, Math.Max(run.Start, line.Start), Math.Min(run.End, line.End));
+            }
+        }
+        return frames;
+    }
+
     // Measure the same positioned glyphs and rules that the renderer will paint.
     private SKRect PaintLine(Line line, int drawLength, bool ellipsis, Fonts fonts, SKCanvas? canvas = null,
-        SKPaint? paint = null, SKColorSpace? workingSpace = null, SKPathMeasure? measure = null)
+        SKPaint? paint = null, SKColorSpace? workingSpace = null, SKPathMeasure? measure = null,
+        Dictionary<int, SKRect>? frames = null)
     {
         var bounds = SKRect.Empty;
         var formatAtStart = Style.FormatAt(line.Start);
         var baseFont = fonts.For(Style.FaceAt(line.Start), Style.SizeAt(line.Start), Style.UsesCompactFrame ? formatAtStart.Type.Axes : null);
-        paint?.SetColor((SKColorF)new SKColor(Style.ColorAt(line.Start)), workingSpace);
+        void SetInk(TextColorRun? run)
+        {
+            if (paint == null) return;
+            if (frames != null)
+            {
+                var gradient = run == null ? Style.FillGradient : run.FillGradient;
+                using var shader = gradient?.Shader(frames.GetValueOrDefault(run?.Start ?? -1, SKRect.Create(InlineSize, BlockSize)), workingSpace);
+                paint.Shader = shader;
+            }
+            paint.SetColor((SKColorF)new SKColor(run?.Color ?? Style.Color), workingSpace);
+        }
+        if (line.Marker.Length > 0 || ellipsis) SetInk(Style.PaintRunAt(line.Start));
         void PaintSimple(string text, float x, SKTextAlign align)
         {
             if (canvas != null) canvas.DrawText(text, x, line.Baseline, align, baseFont, paint!);
@@ -520,9 +574,9 @@ public sealed partial class TextLayout
             var format = Style.FormatAt(line.Start + k);
             var face = Style.FaceAt(line.Start + k);
             var size = Style.SizeAt(line.Start + k);
-            var color = Style.ColorAt(line.Start + k);
+            var colorRun = Style.PaintRunAt(line.Start + k);
             var end = k + 1;
-            while (end < drawLength && Style.FaceAt(line.Start + end) == face && Style.SizeAt(line.Start + end) == size && Style.ColorAt(line.Start + end) == color && Style.FormatAt(line.Start + end) == format) end++;
+            while (end < drawLength && Style.FaceAt(line.Start + end) == face && Style.SizeAt(line.Start + end) == size && ReferenceEquals(Style.PaintRunAt(line.Start + end), colorRun) && Style.FormatAt(line.Start + end) == format) end++;
             var font = fonts.For(face, size, format.Type.Axes);
             var segment = Text.Substring(line.Start + k, end - k);
             ushort[] glyphs;
@@ -579,7 +633,7 @@ public sealed partial class TextLayout
                 }
                 else AddPathRun(builder, measure, font, line, glyphs, positions);
                 using var blob = builder.Build();
-                paint!.SetColor((SKColorF)new SKColor(color), workingSpace);
+                SetInk(colorRun);
                 if (blob != null) canvas!.DrawText(blob, 0, 0, paint);
             }
             if (format.Type.Underline || format.Type.Strike)

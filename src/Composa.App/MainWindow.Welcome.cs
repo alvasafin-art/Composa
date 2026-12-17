@@ -1,4 +1,5 @@
 using Composa.App.Dialogs;
+using ToolPlacement = Composa.App.Dialogs.EditorWelcomeWindow.ToolPlacement;
 
 namespace Composa.App;
 
@@ -8,30 +9,48 @@ public sealed partial class MainWindow
     {
         if (settings.EditorWelcomeSeen) return;
 
-        var current = ReadEditorSetup();
+        var originalTheme = settings.Theme;
         var originalLanguage = Locale.Language;
         bool firstArrangement = settings.Dock.Count == 0;
-        var initial = firstArrangement ? current with { AiPanel = AiPanelPlacement.Sidebar } : current;
-        var choice = new EditorWelcomeWindow.Choice(initial, originalLanguage);
+        var originalTools = firstArrangement || settings.ToolsPosition == "Bottom"
+            ? ToolPlacement.Bottom : ToolPlacement.Side;
+        var choice = new EditorWelcomeWindow.Choice(originalTheme, originalLanguage, originalTools);
+
+        void ApplyTools(ToolPlacement placement)
+        {
+            if (firstArrangement)
+            {
+                settings.AiToolbar = true;
+                ApplyWorkspace(BuiltinLayout(DefaultPreset, sideAi: false) with
+                {
+                    ToolsPosition = placement == ToolPlacement.Bottom ? "Bottom" : "Left",
+                    CanvasOnly = settings.CanvasOnly, TabbedPanels = settings.TabbedPanels
+                });
+            }
+            // A returning user may have a custom inner or right-hand rail and an open AI draft.
+            else if (placement != originalTools)
+                PlaceTools(placement == ToolPlacement.Bottom ? "Bottom" : "Left");
+        }
+
         while (true)
         {
             var chosen = await new EditorWelcomeWindow(this, choice).ShowDialog<EditorWelcomeWindow.Choice?>(this);
             if (chosen == null)
             {
                 settings.Language = originalLanguage;
-                settings.Theme = current.Theme;
+                settings.Theme = originalTheme;
                 Locale.Apply(originalLanguage, this, null);
-                (Avalonia.Application.Current as App)?.ApplyTheme(current.Theme);
+                (Avalonia.Application.Current as App)?.ApplyTheme(originalTheme);
+                ApplyTools(originalTools);
                 break;
             }
             choice = chosen;
             settings.Language = choice.Language;
-            settings.Theme = choice.Setup.Theme;
+            settings.Theme = choice.Theme;
             var back = false;
             await ShowAiSettings(firstRun: true, firstRunBack: () => back = true);
             if (back) continue;
-            ApplyEditorArrangement(firstArrangement || choice.Setup.Layout != current.Layout ? choice.Setup.Layout : null,
-                choice.Setup.AiPanel, firstArrangement);
+            ApplyTools(choice.Tools);
             break;
         }
         settings.EditorWelcomeSeen = true;

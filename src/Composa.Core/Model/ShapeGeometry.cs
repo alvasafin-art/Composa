@@ -20,6 +20,23 @@ public sealed record CornerRadii(double TopLeft, double TopRight, double BottomR
 
 public sealed partial record ShapeStyle
 {
+    // Parametric shapes keep their contour when outside ink grows the backing grid.
+    // Older shapes have no margin and use the original half-width inset.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? ContourMargin { get; init; }
+
+    internal double OutlineInset(double width, double height)
+    {
+        double limit = Math.Min(width, height);
+        double inset = StrokeOptions != null && ContourMargin is { } margin && double.IsFinite(margin)
+            ? margin
+            : StrokeEnabled && Stroke != null
+                ? StrokeWidth * (StrokeOptions?.Position switch
+                    { StrokePosition.Inside => 0, StrokePosition.Outside => 1, _ => .5 })
+                : 0;
+        return Math.Clamp(inset, 0, Math.Max(0, (limit - (StrokeOptions == null ? 0 : 1)) / 2));
+    }
+
     public int Points { get; init; } = 5;
     public double InnerRatio { get; init; } = .5;
     public CornerRadii? Corners { get; init; }
@@ -66,7 +83,7 @@ public sealed partial record ShapeStyle
             var a=vertices[(i+count-1)%count]-v;
             var b=vertices[(i+1)%count]-v;
             var lenA=a.Length; var lenB=b.Length;
-            var radius=Math.Max(0, RadiusAt(i)-inset);
+            var radius=Math.Max(0, RadiusAt(i) - (StrokeOptions == null ? inset : 0));
             if (radius==0 || lenA<.001 || lenB<.001) { nodes.Add(BezierNode.Corner(v.X/width,v.Y/height)); continue; }
             var u=new SKPoint(a.X/lenA,a.Y/lenA); var t=new SKPoint(b.X/lenB,b.Y/lenB);
             double half=Math.Acos(Math.Clamp(u.X*t.X+u.Y*t.Y,-1,1))/2;

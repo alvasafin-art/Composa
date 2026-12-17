@@ -27,16 +27,35 @@ internal static class PaintLayout
 
     internal static Border Surface(Control contents) => new()
     {
-        Background = Palette.Field, CornerRadius = new CornerRadius(4), Child = contents
+        Background = Palette.Field, CornerRadius = Palette.FieldRadius, Child = contents
     };
+
+    internal const int InputHeight = 28;
+
+    internal static Border Input(Control contents) => new()
+    {
+        Background = Palette.PaintInput, CornerRadius = Palette.FieldRadius, Height = InputHeight,
+        Padding = new Thickness(8, 2, 4, 2), Child = contents
+    };
+
+    internal static void FormatInput(ComboBox combo)
+    {
+        combo.MinHeight = 0;
+        combo.Height = InputHeight;
+        combo.HorizontalAlignment = HorizontalAlignment.Stretch;
+        combo.VerticalContentAlignment = VerticalAlignment.Center;
+        combo.Background = Palette.PaintInput;
+        combo.CornerRadius = Palette.FieldRadius;
+        combo.Padding = new Thickness(8, 0, 4, 0);
+    }
 
     internal static TextBlock Caption(string text) => new()
     {
-        Text = text, FontSize = 11, Foreground = Palette.Secondary, VerticalAlignment = VerticalAlignment.Center
+        Text = text, FontSize = 12, Foreground = Palette.Secondary, VerticalAlignment = VerticalAlignment.Center
     };
 
     internal static Control InlineColor(Window owner, RgbProfile profile, string fieldName, string pickerTitle,
-        uint initial, Action<uint> changed, Action<SKColor, Action<SKColor>>? showPicker = null)
+        uint initial, Action<uint> changed, Action<ColorSwatch, SKColor, Action<SKColor>>? showPicker = null)
     {
         var swatch = new ColorSwatch
         {
@@ -72,8 +91,8 @@ internal static class PaintLayout
             if (!e.GetCurrentPoint(swatch).Properties.IsLeftButtonPressed || TopLevel.GetTopLevel(swatch) is not Window window) return;
             e.Handled = true;
             var original = new SKColor(color);
-            if (showPicker != null) { showPicker(original, Apply); return; }
-            Apply(await Prompts.Color(window, pickerTitle, original, Apply, profile) ?? original);
+            if (showPicker != null) { showPicker(swatch, original, Apply); return; }
+            Apply(await Prompts.Color(window, pickerTitle, original, Apply, profile, swatch) ?? original);
         };
         Paint();
         var prefix = Caption("#");

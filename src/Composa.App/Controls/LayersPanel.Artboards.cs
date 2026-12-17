@@ -49,6 +49,7 @@ public sealed partial class LayersPanel
     private void RefreshArtboardHeader(ArtboardEntry entry, RowHost host)
     {
         var board = entry.Board;
+        if (board.IsPasteboard) board = board with { Name = Locale.T("Workspace") };
         var active = IsActiveBoard(board.Id);
         var selected = active && session?.ActiveLayer == null;
         var expanded = ArtboardIsExpanded(board.Id);
@@ -66,7 +67,7 @@ public sealed partial class LayersPanel
             existing.Toggle.IsEnabled = !IsFiltering;
             if (old.Active != active) existing.Grid.Children[1] = ArtboardIcon(active);
             if (old.Active != active || old.Selected != selected)
-                existing.Row.Background = selected ? Palette.Selected : active ? Palette.PanelRaised : Brushes.Transparent;
+                existing.Row.Background = selected ? Palette.Selected : Palette.ArtboardHeader;
             host.ArtboardState = state;
             return;
         }
@@ -74,7 +75,7 @@ public sealed partial class LayersPanel
 
         var toggle = new Button
         {
-            Name = "ArtboardExpansion", Classes = { "flat" }, Width = 24, Height = 26,
+            Name = "ArtboardExpansion", Classes = { "flat" }, Width = 24, Height = 28,
             MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), IsEnabled = !IsFiltering,
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -82,7 +83,7 @@ public sealed partial class LayersPanel
         toggle.Click += (_, _) => { var id = entry.Board.Id; ArtboardExpansion[id] = !ArtboardIsExpanded(id); Rebuild(); };
 
         var icon = ArtboardIcon(active);
-        var name = Ui.Label(board.Name);
+        var name = Ui.Label(board.Name, size: 13);
         name.FontWeight = FontWeight.SemiBold;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         name.VerticalAlignment = VerticalAlignment.Center;
@@ -95,10 +96,17 @@ public sealed partial class LayersPanel
         var header = new Border
         {
             Name = "ArtboardLayerRow", Tag = board, Focusable = true, MinHeight = 35,
-            Margin = new Thickness(4, 1), Padding = new Thickness(3, 0, 8, 0), CornerRadius = Palette.Capsule,
-            Background = selected ? Palette.Selected : active ? Palette.PanelRaised : Brushes.Transparent, Child = grid
+            Margin = new Thickness(6, 1), Padding = new Thickness(3, 0, 8, 0),
+            Background = selected ? Palette.Selected : Palette.ArtboardHeader, Child = grid
         };
+        DockRow.EnableHover(header);
         AutomationProperties.SetName(header, board.Name);
+        if (compactList)
+        {
+            name.IsVisible = false;
+            header.Padding = default;
+            ToolTip.SetTip(header, board.Name);
+        }
         header.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(header).Properties.IsLeftButtonPressed ||
@@ -140,18 +148,10 @@ public sealed partial class LayersPanel
         return icon;
     }
 
-    private static void AddArtboardIndent(Grid grid) => grid.Children.Add(new Border
-    {
-        Width = 1, Margin = new Thickness(5, -3, 0, -3),
-        HorizontalAlignment = HorizontalAlignment.Left, Background = Palette.Secondary, Opacity = 0.24,
-        IsHitTestVisible = false
-    });
-
     private Border BuildInactiveArtboardLayer(Entry entry, Appearance state, RowHost host)
     {
         var dim = !state.Visible || !state.ParentVisible;
         var eye = VisibilityButton(!dim);
-        eye.Margin = new Thickness(14, 0, 0, 0);
         eye.Click += (_, _) =>
         {
             if (ActivateLayer(entry) is { } layer) session?.SetVisible(layer, !layer.Visible);
@@ -160,46 +160,49 @@ public sealed partial class LayersPanel
         var contents = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6, Opacity = dim ? 0.45 : 1,
-            Margin = new Thickness(entry.Depth * 14, 0, 0, 0)
+            Margin = new Thickness(LayerIndent(entry.Depth), 0, 0, 0)
         };
         if (state.Clipped) contents.Children.Add(Icons.Create(Icons.ClipArrow, 13, Palette.Secondary));
         if (entry.Layer.IsGroup)
         {
             var expand = new Button
             {
-                Classes = { "flat" }, Padding = new Thickness(2), IsEnabled = !IsFiltering,
-                Content = Icons.Create(state.Collapsed && !IsFiltering ? Icons.ChevronRight : Icons.ChevronDown, 12)
+                Name = "GroupExpansion", Classes = { "flat" }, Width = 24, Height = 28, Margin = new Thickness(-7, 0, -4, 0), MinWidth = 0, MinHeight = 0,
+                Padding = default, IsEnabled = !IsFiltering,
+                HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+                Content = Icons.Create(state.Collapsed && !IsFiltering ? Icons.ChevronRight : Icons.ChevronDown, 13, Palette.Secondary)
             };
             expand.Click += (_, _) => { entry.Layer.Collapsed = !entry.Layer.Collapsed; Rebuild(); };
             contents.Children.Add(expand);
             contents.Children.Add(Icons.Create(Icons.Folder, 18));
         }
-        else if (entry.Layer.Text != null) contents.Children.Add(Thumb(Icons.Create(Icons.Text, 16), false));
         else if (entry.Layer.IsAdjustment) contents.Children.Add(Thumb(Icons.Create(Icons.Adjust, 18), false));
         else if (entry.Layer.Pixels != null)
-            contents.Children.Add(Thumb(new Image { Source = state.Pixels, Stretch = Stretch.Uniform }, false));
+            contents.Children.Add(WithLayerType(Thumb(new Image { Source = state.Pixels, Stretch = Stretch.Uniform }, false), state));
         if (state.Mask != null)
             contents.Children.Add(Thumb(new Image { Source = state.Mask, Stretch = Stretch.Uniform, Opacity = state.MaskEnabled ? 1 : 0.35 }, false, mask: true));
 
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*") };
-        grid.Children.Add(eye);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(entry.BoardId != null ? "14,Auto,*,Auto,Auto" : "0,Auto,*,Auto,Auto") };
         Grid.SetColumn(contents, 1); grid.Children.Add(contents);
-        var caption = Ui.Label(state.Name);
+        var caption = Ui.Label(state.Name, size: 13);
+        caption.Name = "LayerName";
         caption.TextTrimming = TextTrimming.CharacterEllipsis;
-        caption.Margin = new Thickness(6, 0, 0, 0);
+        caption.Margin = new Thickness(9, 0, 0, 0);
         caption.VerticalAlignment = VerticalAlignment.Center;
-        caption.Opacity = contents.Opacity;
+        StyleCaption(caption, state);
         ToolTip.SetTip(caption, state.Name);
         Grid.SetColumn(caption, 2); grid.Children.Add(caption);
-        AddArtboardIndent(grid);
+        AddLayerStatus(grid, state);
         if (state.ColorLabel != LayerColorLabel.None) grid.Children.Add(LayerColorMarker(state.ColorLabel, 14));
         // The caption is separate so it can trim against the width of the dock.
         host.Contents = null;
         var row = new Border
         {
-            Tag = entry.Layer, Child = grid, Background = Brushes.Transparent, Focusable = true, MinHeight = 40,
-            CornerRadius = Palette.Capsule, Margin = new Thickness(4, 0), Padding = new Thickness(Palette.CompactCapsulePadding.Left, 3)
+            Tag = entry.Layer, Child = grid, Background = Brushes.Transparent, Focusable = true, MinHeight = 36,
+            Margin = new Thickness(6, 0), Padding = new Thickness(8, 4, 10, 4)
         };
+        AddLayerActions(row, grid, entry, state, eye);
+        DockRow.EnableHover(row);
         row.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed ||

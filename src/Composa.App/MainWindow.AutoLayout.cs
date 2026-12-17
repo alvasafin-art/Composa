@@ -117,8 +117,8 @@ public sealed partial class MainWindow
         }
         else
         {
-            body.Children.Add(Ui.Label($"{Locale.T("Selected Layers")} · {target.Document.SelectedLayerIds.Count}", weight: FontWeight.SemiBold));
-            body.Children.Add(CreateAutoLayoutButton());
+            body.Children.Add(InspectorRule());
+            body.Children.Add(InspectorRail(CreateAutoLayoutButton()));
         }
     }
 
@@ -133,7 +133,7 @@ public sealed partial class MainWindow
     private void AddGroupLayoutProperties(StackPanel body, EditorSession target, Func<Layer?> current)
     {
         if (current()?.AutoLayout is not { } layout) return;
-        var controls = new StackPanel { Spacing = 8 };
+        var controls = new StackPanel { Spacing = 11 };
         body.Children.Add(controls);
         var syncing = false;
         void Change(Func<AutoLayout, AutoLayout> edit)
@@ -200,7 +200,7 @@ public sealed partial class MainWindow
         toggle.Name = "AutoLayoutSeparatePadding";
         toggle.Width = toggle.Height = 26;
         toggle.MinWidth = toggle.MinHeight = 0;
-        toggle.CornerRadius = Palette.Capsule;
+        toggle.CornerRadius = Palette.FieldRadius;
         toggle.Padding = default;
         toggle.Margin = new Thickness(0, 0, 0, 2);
         toggle.VerticalAlignment = VerticalAlignment.Bottom;
@@ -262,6 +262,7 @@ public sealed partial class MainWindow
         if (current() is not { } layer || target.AutoLayoutParent(layer)?.AutoLayout is not { } parentLayout) return;
         var controls = new StackPanel { Spacing = 8 };
         controls.Children.Add(CanvasLayoutEditor.Heading("Layout Size"));
+        if (body.Children.Count > 0) body.Children.Add(InspectorRule());
         body.Children.Add(controls);
         var syncing = false;
         var settings = target.LayoutItemSettings(layer);
@@ -340,7 +341,7 @@ public sealed partial class MainWindow
         {
             image = await Task.Run(() => ImageFiles.Load(path, preserveProfile: true));
             if (session == target && target.Revision == revision && target.ActiveLayer == layer && !IsDragging
-                && target.ReplaceLayoutImage(layer, image)) image = null;
+                && target.ReplacePhoto(layer, image, target.CanReplaceLayoutImage(layer))) image = null;
         }
         catch (Exception error) { ShowProblem(error.Message); }
         finally { image?.Dispose(); }

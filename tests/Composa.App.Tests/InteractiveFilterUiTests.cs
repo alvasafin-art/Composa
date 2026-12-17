@@ -58,45 +58,51 @@ public sealed class InteractiveFilterUiTests
             await blur;
             Assert.Same(source, session.ActiveLayer!.Pixels);
 
-            var (effect, effectEditor) = await OpenProperties(window, "NewEffect", [LayerEffectKind.DropShadow]);
+            await OpenEffect(window, LayerEffectKind.DropShadow);
             Assert.True(Screenshots.Save(window, "filter-panels-effects"));
-            Cancel(effectEditor);
-            await effect;
+            Assert.False(session.IsInteracting);
+            session.Undo();
+            Assert.Null(session.ActiveLayer!.Effects);
         }
         finally { Close(window, session); }
     }
 
     [AvaloniaFact]
-    public async Task Effect_color_tracks_the_picker_and_commits_only_one_step()
+    public async Task Effect_color_tracks_the_picker_and_commits_only_one_step_per_choice()
     {
         var session = EditorSession.NewCanvas(180, 120, SKColors.SlateGray);
         var window = Open(session);
         try
         {
             int steps = session.History.Count;
-            var (operation, editor) = await OpenProperties(window, "NewEffect", [LayerEffectKind.ColorOverlay]);
+            var editor = await OpenEffect(window, LayerEffectKind.ColorOverlay);
+            Assert.Equal(steps + 1, session.History.Count);
             var hex = editor.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "EffectColorHex");
             hex.Focus();
             hex.Text = "#abc";
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Assert.Equal("AABBCC", hex.Text);
             Assert.Equal(new SKColor(0xAA, 0xBB, 0xCC), session.Composite().GetPixel(20, 20));
-            Assert.Equal(steps, session.History.Count);
+            Assert.Equal(steps + 2, session.History.Count);
             var start = session.Composite().GetPixel(20, 20);
-            var swatch = editor.GetVisualDescendants().OfType<ColorSwatch>().Single();
+
             async Task<Grid> OpenColor()
             {
+                Pump();
+                var swatch = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "LayerEffectProperties")
+                    .GetVisualDescendants().OfType<ColorSwatch>().Single();
                 var at = swatch.TranslatePoint(new Point(swatch.Bounds.Width / 2, swatch.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(at, MouseButton.Left);
                 window.MouseUp(at, MouseButton.Left);
-                await Await(() => PropertiesTest.Find(window) is { } panel && panel != editor);
-                return PropertiesTest.Open(window);
+                await Await(() => PropertiesTest.FindColor(window) != null);
+                return PropertiesTest.Color(window);
             }
             var canceled = await OpenColor();
             var picker = canceled.GetVisualDescendants().OfType<WorkingColorPicker>().Single();
             picker.Set(SKColors.Red);
+            Assert.True(Screenshots.Save(window, "local-effect"));
             Assert.Equal(SKColors.Red, session.Composite().GetPixel(20, 20));
-            Assert.Equal(steps, session.History.Count);
+            Assert.Equal(steps + 2, session.History.Count);
             Cancel(canceled);
             await Await(() => session.Composite().GetPixel(20, 20) == start);
             var accepted = await OpenColor();
@@ -105,15 +111,135 @@ public sealed class InteractiveFilterUiTests
             picker.Set(SKColors.Cyan);
             Assert.Equal(SKColors.Cyan, session.Composite().GetPixel(20, 20));
             Accept(accepted);
-            Pump();
-            Assert.Equal(steps, session.History.Count);
-            Accept(editor);
-            await operation;
-            Assert.Equal(steps + 1, session.History.Count);
+            await Await(() => !session.IsInteracting);
+            Assert.Equal(steps + 3, session.History.Count);
+            session.Undo();
+            Assert.Equal(start, session.Composite().GetPixel(20, 20));
+            session.Undo();
             session.Undo();
             Assert.Equal(SKColors.SlateGray, session.Composite().GetPixel(20, 20));
         }
         finally { Close(window, session); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dismissed_filter_cannot_cancel_the_next_edit_on_the_same_document(bool smart)
+    {
+        var session = GridDocument();
+        var window = Open(session);
+        try
+        {
+            var step = session.History.CurrentId;
+            var (task, panel) = await OpenFilter(window, FilterKind.GaussianBlur, smart);
+            Cancel(panel);
+            if (smart) session.Cancel();
+            else session.CancelPreview();
+            Assert.True(session.BeginFilter(FilterKind.MotionBlur));
+            await task;
+            Assert.True(session.IsPreviewing && session.HasPendingEdit);
+            session.CancelPreview();
+            Assert.Equal(step, session.History.CurrentId);
+        }
+        finally { Close(window, session); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Original_and_zoom_change_only_the_view_and_enter_applies_the_result(bool smart)
+    {
+        var session = GridDocument();
+        var window = Open(session);
+        try
+        {
+            var source = session.ActiveLayer!.Pixels!;
+            var before = session.History.Count;
+            var (task, panel) = await OpenFilter(window, FilterKind.GaussianBlur, smart);
+            var compare = window.GetVisualDescendants().OfType<ToggleButton>().Single(c => c.Name == "FilterOriginal");
+            Assert.Equal(session.ActiveLayer.Name, panel.GetVisualDescendants().OfType<TextBlock>().Single(c => c.Name == "FilterTarget").Text);
+            await Await(() => !source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
+            compare.IsChecked = true;
+            Assert.Equal(source.Bytes, RenderCanvasBytes(session));
+            SetField(panel, "Radius", 9);
+            window.Canvas.Focus();
+            var zoom = window.Canvas.Zoom;
+            window.KeyPressQwerty(PhysicalKey.Minus, RawInputModifiers.Control);
+            Assert.True(window.Canvas.Zoom < zoom);
+            Assert.Equal(source.Bytes, RenderCanvasBytes(session));
+            compare.IsChecked = false;
+            await Await(() => !source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
+            compare.IsChecked = true;
+            Assert.Equal(before, session.History.Count);
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            await task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            Assert.Equal(before + 1, session.History.Count);
+            Assert.NotEqual(source.Bytes, session.ActiveLayer.Pixels!.Bytes);
+            Assert.Equal(smart, session.ActiveLayer.SmartFilters.Length == 1);
+            if (smart) Assert.Equal(9, session.ActiveLayer.SmartFilters[0].Settings.Radius);
+            session.Undo();
+            Assert.Same(source, session.ActiveLayer!.Pixels);
+        }
+        finally { Close(window, session); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.LightNeutral, 560, 280)]
+    [InlineData("ru", EditorTheme.DarkNeutral, 940, 530)]
+    [InlineData("en", EditorTheme.Classic, 1080, 760)]
+    public async Task Camera_header_scroll_footer_and_effects_fit_the_editor(string language, EditorTheme theme, int width, int height)
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var old = (Locale.Language, app.CurrentTheme);
+        Locale.Language = language;
+        var session = GridDocument();
+        var window = new MainWindow { Width = width, Height = height };
+        try
+        {
+            app.ApplyTheme(theme);
+            window.Show();
+            window.AddSession(session);
+            Assert.Equal(theme, app.CurrentTheme);
+            Pump();
+            var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
+            if (width == 560) dock.JoinTabs("Properties", Assert.IsType<DockGroup>(dock.Section("Layers").Frame), null);
+            var original = dock.CaptureLayout();
+            var step = session.History.CurrentId;
+            var (task, panel) = await OpenFilter(window, FilterKind.CameraRaw, false);
+            Pump();
+            var footer = PropertiesTest.Actions(panel);
+            var scroll = panel.GetVisualDescendants().OfType<ScrollViewer>().Single(c => c.Name == "PropertiesEditorScroll");
+            var scope = panel.GetVisualDescendants().OfType<Grid>().Single(c => c.Name == "CameraRawScope");
+            var start = footer.TranslatePoint(default, window);
+            Assert.True(scroll.Viewport.Height >= 64 && scroll.Extent.Height > scroll.Viewport.Height);
+            Assert.InRange(start!.Value.Y, 0, window.ClientSize.Height - footer.Bounds.Height);
+            Assert.Equal(2, footer.Children.Count);
+            Assert.All(footer.Children, button => Assert.Equal(28, button.Bounds.Height));
+            if (height > 500) Assert.False(scroll.IsVisualAncestorOf(scope));
+            else Assert.True(scroll.IsVisualAncestorOf(scope));
+            await Await(() => panel.GetVisualDescendants().OfType<HistogramView>().Single().Histogram != null);
+            Assert.True(Screenshots.Save(window, $"preview-camera-{language}-{width}"));
+            scroll.ScrollToEnd();
+            Pump();
+            Assert.Equal(start, footer.TranslatePoint(default, window));
+            Assert.True(scroll.Offset.Y > 0);
+            window.Canvas.Focus();
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            await task;
+            Assert.Equal(step, session.History.CurrentId);
+            Assert.Equal(original, dock.CaptureLayout());
+            if (height < 700) window.Height = 720;
+            Pump();
+            await OpenEffect(window, LayerEffectKind.DropShadow);
+            Assert.True(Screenshots.Save(window, $"direct-effect-{language}-{width}"));
+        }
+        finally
+        {
+            Close(window, session);
+            Locale.Language = old.Language;
+            app.ApplyTheme(old.CurrentTheme);
+        }
     }
 
     [AvaloniaFact]
@@ -190,8 +316,7 @@ public sealed class InteractiveFilterUiTests
                 expander.IsExpanded = false;
             Pump();
             Assert.True(Screenshots.Save(window, "filter-parity-camera-raw-grid"));
-            var compare = panel.GetVisualAncestors().OfType<DockGroup>().First().GetVisualDescendants()
-                .OfType<ToggleButton>().Single(c => c.Name == "CameraRawBefore");
+            var compare = window.GetVisualDescendants().OfType<ToggleButton>().Single(c => c.Name == "CameraRawBefore");
             compare.IsChecked = true;
             await Await(() => source.Bytes.AsSpan().SequenceEqual(RenderCanvasBytes(session)));
             var steps = session.History.Count;
@@ -875,6 +1000,14 @@ public sealed class InteractiveFilterUiTests
         return window;
     }
 
+    private static async Task<StackPanel> OpenEffect(MainWindow window, LayerEffectKind kind)
+    {
+        await (Task)typeof(MainWindow).GetMethod("NewEffect", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [kind])!;
+        Pump();
+        Assert.Null(PropertiesTest.Find(window));
+        return window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "LayerEffectProperties");
+    }
+
     private static async Task<(Task Task, Control Editor)> OpenProperties(MainWindow window, string method, object?[] args)
     {
         var task = (Task)typeof(MainWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args)!;
@@ -886,7 +1019,7 @@ public sealed class InteractiveFilterUiTests
         Layer? layer = null, SmartFilter? existing = null) =>
         await OpenProperties(window, smart ? "SmartFilter" : "Filter", smart ? [kind, layer, existing] : [kind]);
 
-    private static void Cancel(Control panel) => panel.GetVisualDescendants().OfType<Button>()
+    private static void Cancel(Control panel) => (panel.Name == "FilterWorkspace" ? PropertiesTest.Actions(panel) : panel).GetVisualDescendants().OfType<Button>()
         .Single(button => Equals(button.Content, "Cancel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static NumericUpDown LevelField(Control panel, string name) => panel.GetVisualDescendants().OfType<NumericUpDown>()
@@ -898,7 +1031,7 @@ public sealed class InteractiveFilterUiTests
         typeof(SliderField).GetMethod("SetFromUser", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(field, [value]);
     }
 
-    private static void Accept(Control dialog) => dialog.GetVisualDescendants().OfType<Button>()
+    private static void Accept(Control dialog) => (dialog.Name == "FilterWorkspace" ? PropertiesTest.Actions(dialog) : dialog).GetVisualDescendants().OfType<Button>()
         .Single(b => dialog is DialogWindow ? b.IsDefault : Equals(b.Content, "Apply") || Equals(b.Content, "OK")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static void Close(MainWindow window, EditorSession session)

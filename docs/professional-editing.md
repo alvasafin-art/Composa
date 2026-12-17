@@ -47,14 +47,61 @@ Drag an existing anchor, handle or segment to reshape it. Alt-drag a handle to a
 
 The Fill and Stroke rows show editable HEX and opacity. The eye hides or restores that paint with its settings intact. A gradient row shows the HEX of its first stop. Open a swatch to choose solid, linear or radial paint. HEX stays visible beside the RGB or CMYK channel selector. CMYK percentages are a numerical conversion of document RGB without a press ICC profile. Each paint has its own opacity. In a gradient, click the strip to insert a stop or drag a marker. Select a stop to edit its channels, position and opacity. The angle and scale follow the shape. Changes preview on the canvas and Cancel restores the previous paint. CMPS retains the editable paints. PSD export preserves gradient shapes as rendered layers. **Path to selection** loads the outline. Right-click a closed path and choose **Use path as vector mask**, then the target layer. On the target, enable **Edit vector mask** in the Pen bar to edit its nodes. Vector and raster masks multiply if both exist. Right-click the target to load or delete its vector mask.
 
-## Smart filters
+## Sampling colors
 
-Choose **Filter > Add Smart Filter** on a raster layer or smart object. Source pixels are retained. Rows under the layer offer enable, edit and delete controls. Changing a filter rebuilds the stack from its source; deleting the final filter restores an ordinary raster layer. Undo and project saving retain settings and source pixels.
+Choose the eyedropper beside the picker title before sampling a pixel. Until then, the canvas remains available for ordinary selection. Press Enter to commit a focused value, then Enter again to accept the picker. When a dialog blocks the canvas, the eyedropper opens a read-only view of the active document inside the picker. Use the mouse wheel to zoom around the pointer, drag to pan, or choose **Fit**. Clicking the image samples its original document coordinate and returns to the current color draft. The eyedropper is available when a document is open.
 
-Painting requires Rasterize Layer. Canceling a filter dialog restores the previous stack. Filters apply to the entire source rather than the selection; layer masks can limit the appearance. Filters that expand the source must be configured before a perspective transform. Live text/shapes require conversion to a smart object or rasterization.
+Escape leaves the sampling view first. Escape in the picker restores the original color, while Enter accepts the preview. A parent editor keeps its other draft values until you apply or cancel that editor. The picker converts the sample from the document profile to the target color space. Changing a vector color preserves its opacity.
+
+| Color controls | Where the sample goes | What to check |
+| --- | --- | --- |
+| Foreground, background, brush and text | Tool color or selected text range | Text selection and focus survive cancellation. The background stays independent of the foreground. |
+| Vector fill, stroke and gradient stops | Selected paint or stop | RGB and CMYK entry, HEX and opacity stay in sync. |
+| Gradient layer and Gradient Overlay | Selected color stop | A completed change creates one undo step and survives CMPS save and reopen. |
+| Layer effects and shared appearance styles | Selected effect instance | The eye and color controls act on that instance. Canceling a nested color change keeps the style editor open. |
+| Shared text style | Style preview inside the dialog | Sampling leaves other fields untouched. Applying the style creates a single undo step for all linked layers. |
+| New canvas background and grid settings | Background draft or custom grid color | Sampling uses the document already open. Canceling restores the prior setting. |
+| Gradient Map, Vignette, Dither and Scanlines | Shadows or highlights, vignette color, dark or light ink | Each swatch updates independently. Both the Properties editor and dialog can preview the color. |
+| Scene light and Geometric Harmonize | Light, contact shadow or cast shadow | Independent colors remain in the scene draft until applied. |
+
+Camera Raw white balance, point color and defringe, Levels, Hue/Saturation and Color Range use their own sampling tools. These tools measure an image to adjust a parameter or selection. They keep the sampling behavior of their individual editors.
+
+## Properties and styles
+
+New workspaces start with Layers on the left and Properties on the right. Choose the bottom toolbar or the docked side rail during setup. Existing workspaces keep their saved layout. Use Window to change the arrangement later.
+
+Position and size stays open while you scroll a tall inspector. In a short stack the entire panel scrolls. Editing a mixed coordinate sets the same value on each eligible selected layer. Undo reverses the edit for the whole selection.
+
+Choose a text or appearance style from the library button in its section. Click the pencil to edit the definition. **Update from selection** copies the current layer settings into the draft. Review the affected layer count and save to update the linked layers. Local overrides on other layers are preserved. The document color picker copies just the color. Typography, effects and opacity stay independent.
+
+Use the four rounded squares beside **Fill** or **Stroke** to create, apply and edit document paint styles. A paint style stores the color or gradient independently of the stroke width. Select several compatible shapes to apply the same paint in one undo step. Select characters while editing text to change just their paint.
+
+Click the swatch to choose a solid, linear, radial or angular fill. Click the gradient strip to add or select a stop. Drag a stop or type its position. **Alpha** affects the selected stop. **Opacity** affects the entire gradient. The same controls appear for shape fills, strokes and text gradients. To place a closed stroke inside, outside or across a path, use the button beside the width.
+
+With several closed shapes selected in one group, open **Path operations** beside **Position and size**. Subtraction removes the upper shapes from the bottom one. **As vector mask** hides the upper shapes and puts a separate editable mask on the bottom layer. Use the pen to edit its points. Moving a hidden source shape does not update the mask.
+
+When the bottom toolbar runs out of room, choose **More tools** (…) to access the remaining tools.
+
+Select **Artboard** on a regular canvas to choose a preset, enter a custom size or draw a page. Drag the canvas title to move it. The first completed change converts the original canvas to an artboard. Select a page title to edit its name, coordinates, dimensions and background in Properties. **Crop** still trims the active canvas.
+
+In a project with artboards, an object crossing the edge is clipped to its page. Move it entirely outside to keep it on the workspace. It appears above the page headers in Layers. Drop it on a page or choose **Create Artboard from Selection**. Exporting artboards omits loose objects. Saving a project with workspace objects requires CMPS 29. Older readers cannot open these files. For older projects with an object completely outside its original page, select the layer to reveal its position. Opening a file preserves its original layer tree.
+
+## Layer effects
+
+In **Properties**, click **+** beside **Effects** to add a stroke, shadow, glow or overlay. Adding the same effect twice gives you two independent rows. For example, put a narrow white outside stroke above a wider dark one. Click a row to adjust its settings beside the inspector and use the eye to compare the result. The **…** menu offers **Duplicate**, **Move Up** and **Move Down**. Reset and delete affect just the selected row. A layer can hold up to 64 effects.
+
+Composa first draws outside strokes, outer glows and drop shadows behind the source. It then blends overlays into the source and draws inside strokes, inner shadows and inner glows over it. Within each of these three groups, higher rows appear on top. Moving an effect past a row from another group leaves their relative appearance unchanged.
+
+## Filters
+
+Choose a command from **Filter**. On an editable raster layer the default operation changes pixels. If there is no selection and the layer supports editable filters, turn on **Smart filter** to keep the source pixels and edit the settings later. A pixel selection limits a direct edit to the selected area.
+
+A smart object or an existing smart filter stack uses editable filters automatically. On a text or shape layer, Composa offers to convert the layer to a smart object. Canceling the filter restores the original layer. Editable filters affect the entire source. If you have a selection, Composa asks before applying the filter beyond it. Use a smart filter mask to limit the visible result.
+
+Expand the layer in **Layers** to disable, edit or remove an individual filter. Deleting the final filter on an ordinary raster restores the original pixels. To paint directly on a filtered result, use **Rasterize Layer**.
 
 ## Gradients and files
 
-**Gradient > Edit stops** edits color stops and opacity stops independently. Presets include black-to-white, transparent fade, sunset and spectrum. The checkerboard preview shows transparency. **Use foreground / background** restores a two-color gradient. Gradient Overlay uses the same editor with angle, scale, opacity and reverse controls.
+Select a gradient layer or **Gradient Overlay** to edit stops in **Properties**. Click a color swatch to preview a different color on the canvas. Enter accepts it and Escape restores the previous color. Color and opacity stops can be edited separately. The checkerboard shows transparency. **Use foreground / background** restores a two-color gradient.
 
-Save **.cmps** to retain every new editable feature. Format 10 reads older projects; older builds cannot open new-format files. PSD keeps rendered appearances for new Bezier paths, vector masks and smart filters, with an explicit conversion report. Saved alpha channels stay in .cmps. Warp, advanced Liquify, 16-bit editing and full color management are outside this update.
+Save **.cmps** to retain editable effects, filters, masks and shared styles. Composa reads projects with the earlier single-effect format. Ordered stacks, including repeated effects in shared styles, require CMPS 27. Independent paint styles, gradient text and aligned primitive strokes require CMPS 28. Older builds cannot open files that use newer formats. Keep the original file if you need to use an older editor. Check the conversion report when exporting PSD. Features that cannot be represented as editable PSD data can be preserved as rendered pixels.

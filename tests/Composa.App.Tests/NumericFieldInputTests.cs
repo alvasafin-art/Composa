@@ -39,7 +39,7 @@ public class NumericFieldInputTests
     }
 
     [AvaloniaFact]
-    public void Dragging_a_transform_label_or_number_preserves_the_layer_and_history()
+    public void Dragging_a_transform_label_is_one_edit_while_dragging_the_number_preserves_it()
     {
         var layer = session.AddImageLayer("box", Rendering.Pixels.NewColor(80, 60), new SKPoint(300, 200));
         var x = layer.Transform.X;
@@ -49,8 +49,14 @@ public class NumericFieldInputTests
         var number = ((Panel)label.Parent!).Children.OfType<NumericUpDown>().Single();
         var history = session.History.CurrentId;
         Drag(window, label, 40);
+        Assert.Equal(x + 40, session.Document.Find(layer.Id)!.Transform.X);
+        var moved = session.History.CurrentId;
+        Assert.NotEqual(history, moved);
         Drag(window, number, -40);
         Drag(window, number, 40, RawInputModifiers.Alt);
+        Assert.Equal(x + 40, session.Document.Find(layer.Id)!.Transform.X);
+        Assert.Equal(moved, session.History.CurrentId);
+        session.Undo();
         Assert.Equal(x, session.Document.Find(layer.Id)!.Transform.X);
         Assert.Equal(history, session.History.CurrentId);
     }
@@ -63,6 +69,8 @@ public class NumericFieldInputTests
         Dispatcher.UIThread.RunJobs();
         var field = window.GetVisualDescendants().OfType<NumericUpDown>().Single(c => c.Name == "TextSize");
         var label = Label((Grid)field.Parent!, "px");
+        label.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
         Drag(window, label, 10);
         Assert.Equal(73, session.Document.Find(layer.Id)!.Text!.Size);
         Assert.False(session.IsEditingText);

@@ -111,7 +111,7 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Inserts every part of an AI result as one non-destructive, undoable editor transaction.</summary>
-    public IReadOnlyList<Layer> InsertAiOutput(AiTaskKind task, IReadOnlyList<AiOutput> outputs, bool group = false, bool variants = false, bool atTop = false)
+    public IReadOnlyList<Layer> InsertAiOutput(AiTaskKind task, IReadOnlyList<AiOutput> outputs, bool group = false, bool variants = false, bool atTop = false, Guid? appendTo = null)
     {
         if (outputs.Count == 0) return [];
         var layers = outputs.Select(output =>
@@ -134,6 +134,21 @@ public sealed partial class EditorSession
         Apply("AI " + task.DisplayName(), () =>
         {
             if (atTop) document.SetActive(null);
+            if (!atTop && variants && appendTo is { } id && AiVariantGroup is { } previous && previous.Id == id)
+            {
+                foreach (var sibling in previous.Children) sibling.Visible = false;
+                for (int i = 0; i < layers.Count; i++) layers[i].Visible = i == 0;
+                previous.Children.AddRange(layers);
+                previous.Visible = true;
+                document.SetActive(previous.Id);
+                return;
+            }
+            // Follow-up edits belong beside the variant set, even when the group is expanded.
+            if (variants && AiVariantGroup is { } source)
+            {
+                source.Collapsed = true;
+                document.SetActive(source.Id);
+            }
             if (group || variants)
             {
                 var folder = Layer.Group("AI " + task.DisplayName());

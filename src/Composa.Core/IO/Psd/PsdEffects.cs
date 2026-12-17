@@ -32,10 +32,12 @@ internal static class PsdEffects
                                 Note($"Photoshop effect {effectKey} is not supported and was skipped.");
                             continue;
                         }
-                        var count = 0;
+
                         foreach (var value in list.OfType<Dictionary<string, object?>>())
                         {
-                            if (++count > 1) { Note($"Multiple {effectKey} effects are not supported; the first was kept."); break; }
+                            if (effects.Count >= LayerEffects.MaxInstances) { Note("The layer exceeds the effect limit. Extra effects were skipped."); break; }
+                            var previous = effects;
+                            effects = LayerEffects.Empty;
                             var enabled = master && (PsdDescriptor.Flag(value, "enab") ?? true);
                             var opacity = (PsdDescriptor.Number(value, "Opct") ?? 100) / 100;
                             if (effectKey is "GrFl" or "gradientFillMulti")
@@ -46,6 +48,7 @@ internal static class PsdEffects
                                     if (enabled && approximated) Note("Photoshop gradient midpoints are approximated with additional stops.");
                                 }
                                 else if (enabled) Note("This Photoshop gradient overlay's paint or placement is unsupported and was skipped.");
+                                effects = effects.IsEmpty ? previous : previous.InsertInstance(effects, previous.Count);
                                 continue;
                             }
                             var color = PsdDescriptor.Color(PsdDescriptor.Child(value, "Clr ")) ?? 0xFF000000;
@@ -71,6 +74,7 @@ internal static class PsdEffects
                                 if (enabled && PsdDescriptor.Enumeration(value, "PntT") is not (null or "SClr")) Note("The Photoshop stroke's gradient/pattern fill is approximated with a solid color.");
                                 effects = effects with { Stroke = new StrokeEffect { Enabled = enabled, Color = color, Opacity = opacity, Size = N("Sz  ", 3), Inside = position == "InsF" }.Clamped() };
                             }
+                            effects = previous.InsertInstance(effects, previous.Count);
                         }
                     }
                     if (!effects.IsEmpty) return effects;

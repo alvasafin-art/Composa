@@ -98,9 +98,10 @@ public sealed class ColorAdjustmentUiTests
 
             pending = Invoke(window, "PickColor", true);
             Pump();
-            panel = Find<Grid>(window, "FilterWorkspace");
+            panel = PropertiesTest.Color(window);
             var picker = Assert.Single(panel.GetVisualDescendants().OfType<WorkingColorPicker>());
             Assert.Equal(session.Foreground, picker.Color);
+            Click(Find<Button>(panel, "LocalColorEyedropper"));
             Sample(new SKPoint(410, 336));
             Assert.NotEqual(session.Foreground, picker.Color);
             Assert.Equal(new[] { "ColorR", "ColorG", "ColorB", "ColorHex" },
@@ -116,7 +117,7 @@ public sealed class ColorAdjustmentUiTests
             session.SetCanvasColorMode(CanvasColorMode.CMYK);
             pending = Invoke(window, "PickColor", true);
             Pump();
-            panel = Find<Grid>(window, "FilterWorkspace");
+            panel = PropertiesTest.Color(window);
             picker = Assert.Single(panel.GetVisualDescendants().OfType<WorkingColorPicker>());
             Assert.Empty(picker.GetVisualDescendants().OfType<RadioButton>());
             Assert.Equal(new[] { "ColorC", "ColorM", "ColorY", "ColorK", "ColorHex" },
@@ -153,7 +154,7 @@ public sealed class ColorAdjustmentUiTests
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static void Cancel(Control panel) =>
-        Click(panel.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Locale.T("Cancel"))));
+        PropertiesTest.Press(panel, "Cancel");
 
     private static void Pump() => Dispatcher.UIThread.RunJobs();
     private static async Task Preview()

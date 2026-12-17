@@ -31,7 +31,7 @@ public sealed partial class LayersPanel : UserControl
     private readonly Border dropLine = new() { Height = 2, Background = Palette.Accent, IsVisible = false, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
     private readonly Dictionary<Guid, Border> rowFor = [];
     private bool updating;
-    private readonly Button addMask;
+    private readonly Button addMask, effectsButton;
     private (Layer[] Layers, double[] Values)? opacityStart;
     private long? eyeSwipeStep;
     private Guid? renaming;
@@ -90,8 +90,8 @@ public sealed partial class LayersPanel : UserControl
     public event Action<Layer, SmartFilter>? EditSmartFilterRequested;
     public event Action<Layer, SmartFilter>? EditSmartFilterBlendingRequested;
     public event Action<AdjustmentKind>? NewAdjustmentRequested;
-    /// <summary>Double-click on an effect row: open its settings.</summary>
-    public event Action<Layer, LayerEffectKind>? EditEffectRequested;
+    /// <summary>Click on an effect row: open its settings.</summary>
+    public event Action<Layer, LayerEffectKind, int>? EditEffectRequested;
     /// <summary>The footer's effects menu: add an effect to the active layer.</summary>
     public event Action<LayerEffectKind>? NewEffectRequested;
     public event Action<Layer>? EditTagsRequested;
@@ -106,7 +106,7 @@ public sealed partial class LayersPanel : UserControl
     private readonly List<BlendMode?> blendAt = [];
 
     // An effect row being Alt-dragged onto another layer.
-    private (Layer Layer, LayerEffectKind Kind)? effectDrag;
+    private (Layer Layer, LayerEffectKind Kind, int Index)? effectDrag;
     private Point effectDragStart;
     private Border? effectDropRow;
 
@@ -124,7 +124,10 @@ public sealed partial class LayersPanel : UserControl
         }
         blend = new ComboBox { ItemsSource = items, HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-            MinWidth = 0, Height = HeaderFieldHeight, Padding = Palette.CompactCapsulePadding };
+            MinWidth = 0, Height = HeaderFieldHeight, Padding = new Thickness(7, 0, 0, 0), FontSize = 13,
+            FontWeight = FontWeight.Normal,
+            SelectionBoxItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((caption, _) =>
+                new TextBlock { Text = caption, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }) };
         blend.SelectionChanged += (_, _) =>
         {
             if (updating || session?.ActiveLayer == null || blend.SelectedIndex < 0 || blendAt[blend.SelectedIndex] is not { } mode) return;
@@ -145,8 +148,8 @@ public sealed partial class LayersPanel : UserControl
         };
         opacity.EditEnded += EndOpacityDrag;
 
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1.06*"), ColumnSpacing = 8,
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"), Margin = new Thickness(10, 4, 10, 6) };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("1.15*,*"), ColumnSpacing = 6,
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"), Margin = new Thickness(14, 3, 10, 8) };
         Grid.SetRow(blend, 1);
         header.Children.Add(blend);
 
@@ -163,14 +166,24 @@ public sealed partial class LayersPanel : UserControl
         var adjustButton = Ui.IconButton(Icons.Adjust, "New adjustment layer", () => { });
         adjustButton.Click += (_, _) => adjustmentMenu.Open(adjustButton);
         var effectsMenu = new ContextMenu();
+        Guid? effectTarget = null;
         foreach (var kind in Enum.GetValues<LayerEffectKind>())
         {
             var item = new MenuItem { Header = Locale.T(LayerEffects.DisplayName(kind) + "…") };
-            item.Click += (_, _) => NewEffectRequested?.Invoke(kind);
+            item.Click += (_, _) =>
+            {
+                if (session?.CanAddEffect == true && session.ActiveLayer?.Id == effectTarget)
+                    NewEffectRequested?.Invoke(kind);
+            };
             effectsMenu.Items.Add(item);
         }
-        var effectsButton = Ui.IconButton(Icons.Effects, "Layer effects: stroke, drop shadow, color overlay, inner shadow, outer glow, inner glow", () => { });
-        effectsButton.Click += (_, _) => { if (session?.ActiveLayer is { Pixels: not null }) effectsMenu.Open(effectsButton); };
+        effectsButton = Ui.IconButton(Icons.Effects, "Layer effects: stroke, drop shadow, color overlay, inner shadow, outer glow, inner glow", () => { });
+        effectsButton.Click += (_, _) =>
+        {
+            if (session?.CanAddEffect != true) return;
+            effectTarget = session.ActiveLayer!.Id;
+            effectsMenu.Open(effectsButton);
+        };
 
         bool blackMask = false;
         addMask = Ui.IconButton(Icons.Mask, "Add layer mask (Alt: hide all)", () =>
@@ -182,15 +195,23 @@ public sealed partial class LayersPanel : UserControl
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
         addMask.KeyDown += (_, _) => blackMask = false;
 
-        var footer = Ui.Row(2,
+        var footer = Ui.Row(1,
             Ui.IconButton(Icons.Plus, "New layer (Ctrl+Shift+N)", () => session?.AddBlankLayer()),
             Ui.IconButton(Icons.Folder, "Group selected layers (Ctrl+G)", () => session?.GroupSelectedLayers()),
             addMask,
             effectsButton,
             adjustButton,
             Ui.IconButton(Icons.Trash, "Delete layer, mask or effect", () => DeleteLayerOrMask()));
+        footer.Name = "LayerPanelActions";
+        foreach (var action in footer.Children.OfType<Button>())
+        {
+            action.Width = 31;
+            action.Height = 30;
+            action.Padding = default;
+            DockRow.SupportingAction(action);
+        }
         footer.HorizontalAlignment = HorizontalAlignment.Center;
-        footer.Margin = new Thickness(0, 4);
+        footer.Margin = new Thickness(0, 6);
 
         InitializeRows();
         var list = new Panel();
@@ -199,7 +220,7 @@ public sealed partial class LayersPanel : UserControl
             if (eyeSwipe is not { } show || session == null) return;
             if (!e.GetCurrentPoint(rows).Properties.IsLeftButtonPressed) { eyeSwipe = null; return; }
             var position = e.GetPosition(rows);
-            if (position.X > (session.ActiveArtboard == null ? 40 : 54)) return;
+            if (position.X < rows.Bounds.Width - 46 || position.X > rows.Bounds.Width) return;
             var row = LayerRowAt(position.Y);
             if (row?.Tag is Layer under && under.Visible != show) eyeSwipeStep = session.SwipeVisibility(under, show, eyeSwipeStep);
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel | Avalonia.Interactivity.RoutingStrategies.Bubble, true);
@@ -221,6 +242,19 @@ public sealed partial class LayersPanel : UserControl
         Grid.SetRow(scroll, 1); layerBody.Children.Add(scroll);
         layerBody.Children.Add(resetEmptyFilter);
         Grid.SetRow(footer, 2); layerBody.Children.Add(footer);
+        panelHeader = header;
+        panelFooter = footer;
+        compactFilter = Ui.IconButton(Icons.Zoom, "Edit active layer filter", () =>
+        {
+            RequestFullList?.Invoke();
+            expanded = true;
+            fitSearch?.Invoke();
+            search.Focus();
+        });
+        compactFilter.Name = "EditCompactLayerFilter";
+        compactFilter.IsVisible = false;
+        compactFilter.HorizontalAlignment = HorizontalAlignment.Center;
+        layerBody.Children.Add(compactFilter);
         Content = layerBody;
     }
 
@@ -272,6 +306,7 @@ public sealed partial class LayersPanel : UserControl
 
     public void BeginRename()
     {
+        if (compactList) RequestFullList?.Invoke();
         renaming = session?.ActiveLayer?.Id;
         if (renaming is {} id && entriesById.TryGetValue((session?.ActiveArtboard?.Id, id), out var entry)) rows.ScrollIntoView(entry);
         Rebuild();
@@ -398,11 +433,13 @@ public sealed partial class LayersPanel : UserControl
         var targets = HeaderLayers();
         var first = targets.FirstOrDefault();
         blend.IsEnabled = opacity.IsEnabled = first != null && !targets.Any(session!.IsLocked);
+        effectsButton.IsEnabled = session?.CanAddEffect == true;
         addMask.IsEnabled = active != null && session!.CanAddMask(active);
         Locale.Tip(addMask, active != null && session!.PixelsLocked(active)
             ? "Unlock pixels to add a mask." : "Add layer mask (Alt: hide all)");
         blend.PlaceholderText = Locale.T("Mixed");
         blend.SelectedIndex = targets.Any(t => t.Blend != first!.Blend) ? -1 : blendAt.IndexOf(first?.Blend ?? BlendMode.Normal);
+        ToolTip.SetTip(blend, blend.SelectedItem is ComboBoxItem item ? item.Content : blend.PlaceholderText);
         if (blend.Items[blendAt.IndexOf(BlendMode.PassThrough)] is ComboBoxItem passThrough)
             passThrough.IsEnabled = targets.All(t => t.IsGroup);
         RefreshOpacity(targets);
@@ -421,12 +458,12 @@ public sealed partial class LayersPanel : UserControl
     }
 
     private static Control EyeIcon(bool visible) =>
-        Icons.Create(visible ? Icons.Eye : Icons.EyeOff, 15, visible ? null : Palette.Secondary);
+        Icons.Create(visible ? Icons.Eye : Icons.EyeOff, 15, visible ? Palette.Secondary : Palette.Weak);
 
     private static Button VisibilityButton(bool visible) => new()
     {
         Classes = { "flat" }, Width = VisibilityButtonSize, Height = VisibilityButtonSize,
-        MinWidth = 0, MinHeight = 0, Padding = default, Content = EyeIcon(visible),
+        MinWidth = 0, MinHeight = 0, Padding = default, Content = EyeIcon(visible), CornerRadius = Palette.FieldRadius,
         HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
     };
 
@@ -439,7 +476,6 @@ public sealed partial class LayersPanel : UserControl
 
         if (!state.ActiveBoard) return BuildInactiveArtboardLayer(entry, state, host);
         var eye = VisibilityButton(!dim);
-        if (entry.BoardId != null) eye.Margin = new Thickness(14, 0, 0, 0);
         host.Eye = eye;
         Locale.Tip(eye, "Show or hide (drag down the column to swipe, Alt-click to show only this layer)");
         eye.AddHandler(PointerPressedEvent, (_, e) =>
@@ -461,15 +497,18 @@ public sealed partial class LayersPanel : UserControl
             e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(entry.Depth * 14, 0, 0, 0), Opacity = dim ? 0.45 : 1 };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(LayerIndent(entry.Depth), 0, 0, 0), Opacity = dim ? 0.45 : 1 };
         host.Contents = content;
         if (layer.Clipped) content.Children.Add(Icons.Create(Icons.ClipArrow, 13, Palette.Secondary));
         if (layer.IsGroup)
         {
-            var chevron = new Button { Classes = { "flat" }, Padding = new Thickness(2), IsEnabled = !IsFiltering, Content = Icons.Create(layer.Collapsed && !IsFiltering ? Icons.ChevronRight : Icons.ChevronDown, 12) };
+            var chevron = new Button { Name = "GroupExpansion", Classes = { "flat" }, Width = 24, Height = 28, Margin = new Thickness(-7, 0, -4, 0), MinWidth = 0, MinHeight = 0,
+                Padding = default, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+                IsEnabled = !IsFiltering, Content = Icons.Create(layer.Collapsed && !IsFiltering ? Icons.ChevronRight : Icons.ChevronDown, 13, Palette.Secondary) };
+            Locale.Tip(chevron, layer.Collapsed ? "Expand group" : "Collapse group");
             chevron.Click += (_, _) => { entry.Layer.Collapsed = !entry.Layer.Collapsed; Rebuild(); };
             content.Children.Add(chevron);
-            content.Children.Add(Icons.Create(Icons.Folder, 18));
+            content.Children.Add(Icons.Create(Icons.Folder, 18, Palette.IconForeground));
         }
         else if (layer.IsAdjustment)
         {
@@ -489,8 +528,9 @@ public sealed partial class LayersPanel : UserControl
                 current.SelectLayerPixels(entry.Layer);
                 e.Handled = true;
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-            Locale.Tip(pixelThumb, "Ctrl-click to load layer pixels as a selection");
-            content.Children.Add(pixelThumb);
+            var pixelTip = Locale.T("Ctrl-click to load layer pixels as a selection");
+            ToolTip.SetTip(pixelThumb, pixelTip);
+            content.Children.Add(WithLayerType(pixelThumb, state));
             if (layer.PlacedGradient != null)
             {
                 var badge = new Border
@@ -505,15 +545,18 @@ public sealed partial class LayersPanel : UserControl
             else if (layer.IsSmartObject)
             {
                 var status = state.LinkStatus;
-                var badge = Ui.Label(layer.SmartObject!.Link != null ? status is { State: not Composa.IO.LinkedSourceState.Current } ? "↗!" : "↗" : "◇", Palette.Accent);
-                Locale.Tip(badge, layer.SmartObject.Link is { } link ? $"Linked smart object · {link.Path}" + (link.HasLocalEdits ? " · local cached edits" : "")
-                    + (status?.Detail is { } detail ? "\n" + detail : status is { State: not Composa.IO.LinkedSourceState.Current } ? "\n" + status.State : "") : "Smart object · double-click the thumbnail to edit contents");
-                content.Children.Add(badge);
+                var objectTip = layer.SmartObject!.Link is { } link ? $"Linked smart object · {link.Path}" + (link.HasLocalEdits ? " · local cached edits" : "")
+                    + (status?.Detail is { } detail ? "\n" + detail : status is { State: not Composa.IO.LinkedSourceState.Current } ? "\n" + status.State : "") : "Smart object · double-click the thumbnail to edit contents";
+                ToolTip.SetTip(pixelThumb, Locale.Message(objectTip) + "\n" + pixelTip);
+                if (status is { State: not Composa.IO.LinkedSourceState.Current })
+                    content.Children.Add(Ui.Label("!", Palette.ActiveIndicator, 13, FontWeight.SemiBold));
             }
         }
         if (layer.Mask != null)
         {
-            var link = new Button { Classes = { "flat" }, Width = 18, Height = 28, Padding = new Thickness(0), Content = Icons.Create(layer.MaskLinked ? Icons.Link : Icons.Unlink, 16, Palette.Secondary) };
+            var link = new Button { Classes = { "flat" }, Width = 24, Height = 28, Padding = default, Margin = new Thickness(-3, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+                Content = Icons.Create(layer.MaskLinked ? Icons.Link : Icons.Unlink, 15, Palette.Secondary) };
             Locale.Tip(link, layer.MaskLinked ? "Unlink mask: move and transform it independently" : "Link mask: move it together with the layer");
             link.Click += (_, _) => current.SetMaskLinked(entry.Layer, !entry.Layer.MaskLinked);
             content.Children.Add(link);
@@ -533,9 +576,11 @@ public sealed partial class LayersPanel : UserControl
             content.Children.Add(maskThumb);
         }
 
+        Control caption;
         if (renaming == layer.Id)
         {
-            var box = new TextBox { Text = layer.Name, MinWidth = 110, Padding = new Thickness(4, 2) };
+            var box = new TextBox { Name = "RenameLayer", Text = layer.Name, MinWidth = 0, Height = 28,
+                MinHeight = 0, Padding = new Thickness(4, 0), VerticalContentAlignment = VerticalAlignment.Center };
             var done = false;
             void Finish(bool keep)
             {
@@ -550,15 +595,15 @@ public sealed partial class LayersPanel : UserControl
             box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Finish(true); e.Handled = true; } else if (e.Key == Key.Escape) { Finish(false); e.Handled = true; } };
             box.LostFocus += (_, _) => Finish(true);
             box.AttachedToVisualTree += (_, _) => { box.Focus(); box.SelectAll(); };
-            content.Children.Add(box);
+            caption = box;
         }
         else
         {
-            var name = Ui.Label(layer.Name);
-            if (layer.Locks != LayerLocks.None) name.Text += "  " + Locale.T("[locked]");
-            if (layer.VectorMask != null) name.Text += "  " + Locale.T("[vector mask]");
+            var name = Ui.Label(layer.Name, size: 13);
+            name.Name = "LayerName";
             name.TextTrimming = TextTrimming.CharacterEllipsis;
-            name.MaxWidth = 150;
+            name.VerticalAlignment = VerticalAlignment.Center;
+            StyleCaption(name, state);
             var layerTip = state.Tags == null ? layer.Name : layer.Name + "\n" + Locale.T("Tags") + ": " + state.Tags;
             if (layer.Locks != LayerLocks.None)
             {
@@ -566,21 +611,26 @@ public sealed partial class LayersPanel : UserControl
                 layerTip += "\n" + string.Format(Locale.T("Locked: {0}"), locks);
             }
             ToolTip.SetTip(name, layerTip);
-            if (layer.IsLive) name.FontStyle = FontStyle.Italic;
-            content.Children.Add(name);
+            host.LayerCaption = name;
+            caption = name;
         }
 
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-        grid.Children.Add(eye);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(entry.BoardId != null ? "14,Auto,*,Auto,Auto" : "0,Auto,*,Auto,Auto") };
         Grid.SetColumn(content, 1);
         grid.Children.Add(content);
+        Grid.SetColumn(caption, 2);
+        caption.Margin = new Thickness(9, 0, 0, 0);
+        grid.Children.Add(caption);
+        AddLayerStatus(grid, state);
+        AddActiveMarker(grid, state, host, compact: false);
         if (state.ColorLabel != LayerColorLabel.None) grid.Children.Add(LayerColorMarker(state.ColorLabel, entry.BoardId == null ? 0 : 14));
-        if (entry.BoardId != null) AddArtboardIndent(grid);
         var row = new Border
         {
-            Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(Palette.CompactCapsulePadding.Left, 3), MinHeight = 40,
-            CornerRadius = Palette.Capsule, Margin = new Thickness(4, 0), Tag = layer, Focusable = true
+            Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(8, 4, 10, 4), MinHeight = 36,
+            Margin = new Thickness(6, 0), Tag = layer, Focusable = true
         };
+        AddLayerActions(row, grid, entry, state, eye);
+        DockRow.EnableHover(row);
         row.PointerPressed += (_, e) => RowPressed(entry.Layer, row, e);
         row.PointerMoved += (_, e) => RowMoved(e);
         row.PointerReleased += (_, e) => RowReleased(e);
@@ -589,39 +639,53 @@ public sealed partial class LayersPanel : UserControl
         return row;
     }
 
+    // Indent the highlight along with the content. Parent and child may both be selected.
+    private static Thickness DetailMargin(int depth) => new(Math.Min(104, depth * 14 + 50), 1, 4, 1);
+
     /// <summary>An effect belongs visually to its layer but has its own selection and visibility control.</summary>
-    private Control BuildEffectRow(Layer layer, LayerEffectKind kind, int depth, bool parentVisible)
+    private Control BuildEffectRow(Layer layer, LayerEffectKind kind, int index, int depth, bool parentVisible)
     {
         var current = session!;
-        var enabled = layer.Effects!.IsEnabled(kind);
-        var selected = current.SelectedEffect is { } s && s.LayerId == layer.Id && s.Kind == kind;
+        var effects = layer.Effects!;
+        var enabled = effects.Instance(kind, index)!.IsEnabled(kind);
+        var selected = current.SelectedEffect is { } s && s.LayerId == layer.Id && s.Kind == kind && index == effects.IndexOf(kind, current.SelectedEffectIndex);
         var eye = VisibilityButton(enabled);
-        var effectName = Locale.T(LayerEffects.DisplayName(kind));
+        var effectName = Locale.T(LayerEffects.DisplayName(kind)) + effects.NumberSuffix(kind, index);
         Locale.Tip(eye, string.Format(Locale.T(enabled ? "Hide {0}" : "Show {0}"), effectName));
-        eye.Click += (_, _) => current.ToggleEffect(layer, kind);
-        var name = Ui.Label(effectName, enabled ? Palette.Foreground : Palette.Secondary, 11.5);
+        eye.Click += (_, _) => current.ToggleEffect(layer, kind, index);
+        var name = Ui.Label(effectName, selected ? Palette.Foreground : enabled ? Palette.Secondary : Palette.Weak, 12);
+        name.VerticalAlignment = VerticalAlignment.Center;
+        name.Tag = enabled;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         var content = PaintLayout.Columns("Auto,*", 6, eye, name);
-        content.Margin = new Thickness(depth * 14 + 46, 0, 0, 0);
         content.Opacity = parentVisible ? 1 : 0.45;
         var row = new Border
         {
-            Child = content, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(Palette.CompactCapsulePadding.Left, 1), MinHeight = VisibilityButtonSize + 2,
-            CornerRadius = Palette.Capsule, Margin = new Thickness(4, 0), Tag = (layer, kind)
+            Child = content, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = Palette.CompactCapsulePadding, MinHeight = VisibilityButtonSize,
+            Margin = DetailMargin(depth), Tag = (layer, kind), DataContext = index
         };
+        DockRow.EnableHover(row);
         Locale.Tip(row, "Click to select, double-click to edit, Alt-drag to copy the effect to another layer");
         row.PointerPressed += (_, e) =>
         {
             if (e.Source == eye || (e.Source as Control)?.FindAncestorOfType<Button>() == eye) return;
             var properties = e.GetCurrentPoint(row).Properties;
             if (!properties.IsLeftButtonPressed && !properties.IsRightButtonPressed) return;
+            if (current.Document.Find(layer.Id) != layer) return;
+            if (properties.IsLeftButtonPressed && !e.KeyModifiers.HasFlag(KeyModifiers.Alt) && EditEffectRequested != null)
+            {
+                EditEffectRequested(layer, kind, index);
+                e.Handled = true;
+                return;
+            }
             if (current.Document.ActiveLayerId != layer.Id) current.SelectLayer(layer.Id);
-            current.SelectedEffect = (layer.Id, kind);
-            if (e.ClickCount == 2 && properties.IsLeftButtonPressed) { EditEffectRequested?.Invoke(layer, kind); e.Handled = true; return; }
-            Rebuild();
+            current.ClearLayerDetail();
+            current.SelectEffect(layer, kind, index);
+            if (properties.IsRightButtonPressed) current.NotifyLayersChanged();
+            else Rebuild();
             if (properties.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Alt))
             {
-                effectDrag = (layer, kind);
+                effectDrag = (layer, kind, index);
                 effectDragStart = e.GetPosition(rows);
                 e.Pointer.Capture(rows);
             }
@@ -631,83 +695,152 @@ public sealed partial class LayersPanel : UserControl
         void Add(string header, Action action)
         {
             var item = new MenuItem { Header = Locale.Message(header) };
-            item.Click += (_, _) => action();
+            item.Click += (_, _) => { if (layer.Effects == effects && current.Document.Find(layer.Id) == layer) action(); };
             menu.Items.Add(item);
         }
-        Add(string.Format(Locale.T("Edit: {0}…"), effectName), () => EditEffectRequested?.Invoke(layer, kind));
-        Add(enabled ? "Hide" : "Show", () => current.ToggleEffect(layer, kind));
-        Add("Delete", () => current.RemoveEffect(layer, kind));
+        Add(string.Format(Locale.T("Edit: {0}…"), effectName), () => EditEffectRequested?.Invoke(layer, kind, index));
+        if (effects.Count < LayerEffects.MaxInstances) Add("Duplicate", () => current.DuplicateEffect(layer, kind, index));
+        if (index > 0) Add("Move Up", () => current.MoveEffect(layer, kind, index, -1));
+        if (index + 1 < effects.Count) Add("Move Down", () => current.MoveEffect(layer, kind, index, 1));
+        Add(enabled ? "Hide" : "Show", () => current.ToggleEffect(layer, kind, index));
+        Add("Delete", () => current.RemoveEffect(layer, kind, index));
         row.ContextFlyout = menu;
         return row;
     }
 
-    private Control BuildSmartFilterRow(Layer layer, SmartFilter filter, int depth)
+    private Control BuildSmartFilterRow(Layer layer, int index, Entry entry, RowHost host)
     {
         var current = session!;
-        var toggle = Ui.Switch("", filter.Enabled, enabled => current.ChangeSmartFilter(layer, filter.Id, enabled: enabled));
-        Locale.Tip(toggle, "Smart Filters");
-        var title = FilterSettings.DisplayName(filter.Settings.Kind) + "…";
-        var edit = Ui.TextButton(title, () => EditSmartFilterRequested?.Invoke(layer, filter));
-        edit.MinWidth = 0;
-        edit.Padding = Palette.CompactCapsulePadding;
-        var caption = Ui.Label(Locale.T(title));
-        caption.TextTrimming = TextTrimming.CharacterEllipsis;
-        edit.Content = caption;
-        Locale.Tip(edit, FilterSettings.DisplayName(filter.Settings.Kind));
-        var blending = Ui.TextButton($"{filter.Opacity:P0}", () => EditSmartFilterBlendingRequested?.Invoke(layer, filter));
-        blending.MinWidth = 0;
-        blending.Padding = Palette.CompactCapsulePadding;
-        Locale.Tip(blending, $"Smart filter blending: {filter.Blend.DisplayName()}, {filter.Opacity:P0}");
-        var delete = Ui.IconButton(Icons.Trash, "Delete smart filter", () => current.ChangeSmartFilter(layer, filter.Id, remove: true));
-        var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = PaintLayout.Columns("Auto,*,Auto,Auto", 5, toggle, edit, blending, delete) };
-        var menu = RowMenu();
-        void Add(string name, Action action, bool enabled = true)
+        var filter = layer.SmartFilters[index];
+        var id = filter.Id;
+        var title = Locale.T(FilterSettings.DisplayName(filter.Settings.Kind));
+        bool Current() => current == session && current.Document.Find(layer.Id) == layer &&
+            layer.SmartFilters.Any(f => f.Id == id);
+        void Edit()
         {
-            var item = new MenuItem { Header = Locale.T(name), IsEnabled = enabled }; item.Click += (_, _) => action(); menu.Items.Add(item);
+            if (Current()) EditSmartFilterRequested?.Invoke(layer, layer.SmartFilters.First(f => f.Id == id));
         }
-        var index = Array.FindIndex(layer.SmartFilters, f => f.Id == filter.Id);
-        Add("Blending Options…", () => EditSmartFilterBlendingRequested?.Invoke(layer, filter));
-        Add("Move Filter Up", () => current.MoveSmartFilter(layer, filter.Id, 1), index < layer.SmartFilters.Length - 1);
-        Add("Move Filter Down", () => current.MoveSmartFilter(layer, filter.Id, -1), index > 0);
-        row.ContextFlyout = menu; return row;
-    }
-
-    private Control BuildSmartFilterMaskRow(Layer layer, int depth, RowHost host)
-    {
-        var current = session!;
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (layer.SmartFilterMask is { } mask)
+        void Blending()
+        {
+            if (Current()) EditSmartFilterBlendingRequested?.Invoke(layer, layer.SmartFilters.First(f => f.Id == id));
+        }
+        void AddMask(bool hide = false)
+        {
+            if (!Current()) return;
+            current.SelectLayer(layer.Id);
+            current.AddSmartFilterMask(layer, hide);
+        }
+        static Button ActionIcon(string name, Icons.Icon icon, string tip, Action run)
+        {
+            var button = Ui.IconButton(icon, tip, run, 15);
+            button.Name = name;
+            button.Width = button.Height = VisibilityButtonSize;
+            button.MinWidth = button.MinHeight = 0;
+            button.CornerRadius = Palette.FieldRadius;
+            button.Padding = default;
+            DockRow.SupportingAction(button, Palette.Weak);
+            return button;
+        }
+        var editable = !current.PixelsLocked(layer);
+        var eye = VisibilityButton(filter.Enabled);
+        eye.Name = "SmartFilterVisibility";
+        eye.IsEnabled = editable;
+        Locale.Tip(eye, string.Format(Locale.T(filter.Enabled ? "Hide {0}" : "Show {0}"), title));
+        eye.Click += (_, _) => { if (Current()) current.ChangeSmartFilter(layer, id, enabled: !filter.Enabled); };
+        var blendTip = string.Format(Locale.T("Smart filter blending: {0}, {1}"), Locale.T(filter.Blend.DisplayName()), $"{filter.Opacity * 100:0}%");
+        var blending = ActionIcon("SmartFilterBlending", Icons.Sliders, blendTip, Blending);
+        blending.IsEnabled = editable;
+        var selected = current.SelectedFilterBlending == (layer.Id, id);
+        var caption = Ui.Label(title, selected ? Palette.Foreground : filter.Enabled ? Palette.Secondary : Palette.Weak, 12);
+        caption.Tag = filter.Enabled;
+        caption.Name = "SmartFilterName";
+        caption.TextTrimming = TextTrimming.CharacterEllipsis;
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        var percent = Ui.Label($"{filter.Opacity * 100:0}%", Palette.Secondary, 11.5);
+        percent.IsVisible = filter.Opacity < 1;
+        percent.Margin = new Thickness(3, 0);
+        var actions = Ui.Row(2);
+        // A single stack mask applies to every filter. Keep it on the first visible row,
+        // and expose its commands in every filter's context menu.
+        bool first = index == layer.SmartFilters.Length - 1;
+        if (first && layer.SmartFilterMask is { } mask)
         {
             var thumbnail = Thumb(new Image { Source = Thumbnail(mask), Stretch = Stretch.Uniform, Opacity = layer.SmartFilterMaskEnabled ? 1 : .35 },
                 current.ActiveLayer?.Id == layer.Id && current.IsEditingSmartFilterMask, mask: true);
+            thumbnail.Name = "SmartFilterMaskThumbnail";
+            thumbnail.Width = thumbnail.Height = 26;
             host.FilterMaskThumb = thumbnail;
             Locale.Tip(thumbnail, "Smart filter mask: paint black to hide filtering, white to reveal it; Shift-click to disable");
             thumbnail.PointerPressed += (_, e) =>
             {
+                if (!e.GetCurrentPoint(thumbnail).Properties.IsLeftButtonPressed || !Current()) return;
                 if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) current.SetSmartFilterMaskEnabled(layer, !layer.SmartFilterMaskEnabled);
                 else { current.SelectLayer(layer.Id); current.EditingSmartFilterMask = true; current.NotifyLayersChanged(); }
                 e.Handled = true;
             };
-            content.Children.Add(thumbnail);
+            actions.Children.Add(thumbnail);
+        }
+        else if (first)
+        {
+            var add = ActionIcon("AddSmartFilterMask", Icons.Mask, "Mask the smart filter stack without hiding the object", () => AddMask());
+            add.IsEnabled = editable;
+            actions.Children.Add(add);
+        }
+        var content = PaintLayout.Columns("Auto,*,Auto,Auto,Auto", 2, eye, caption, percent, actions, blending);
+        content.Opacity = entry.ParentVisible && layer.Visible ? 1 : .45;
+        var row = new Border
+        {
+            Name = "SmartFilterRow", Tag = (layer, filter), Focusable = true,
+            Margin = DetailMargin(entry.Depth), Padding = Palette.CompactCapsulePadding, MinHeight = VisibilityButtonSize,
+            Child = content, Background = selected ? Palette.Selected : Brushes.Transparent
+        };
+        DockRow.EnableHover(row);
+        Avalonia.Automation.AutomationProperties.SetName(row, title);
+        Locale.Tip(caption, title + " · " + Locale.T("Double-click to edit the filter"));
+        row.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed || !Current() ||
+                (e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) != null) return;
+            if (e.ClickCount == 2) Edit();
+            else
+            {
+                current.SelectLayer(layer.Id);
+                row.Focus();
+            }
+            e.Handled = true;
+        };
+        row.KeyDown += (_, e) =>
+        {
+            if (e.Source != row || e.Key != Key.Enter || !Current()) return;
+            Edit();
+            e.Handled = true;
+        };
+        var menu = RowMenu();
+        void Add(string name, Action action, bool enabled = true)
+        {
+            var item = new MenuItem { Header = Locale.T(name), IsEnabled = enabled && editable };
+            item.Click += (_, _) => { if (Current()) action(); };
+            menu.Items.Add(item);
+        }
+        Add(string.Format(Locale.T("Edit: {0}…"), title), Edit);
+        Add("Blending Options…", Blending);
+        Add("Move Filter Up", () => current.MoveSmartFilter(layer, id, 1), !first);
+        Add("Move Filter Down", () => current.MoveSmartFilter(layer, id, -1), index > 0);
+        menu.Items.Add(new Separator());
+        if (layer.SmartFilterMask == null)
+        {
+            Add("Add filter mask", () => AddMask());
+            Add("Hide All Filters", () => AddMask(true));
         }
         else
         {
-            var add = Ui.TextButton("Add filter mask", () => { current.SelectLayer(layer.Id); current.AddSmartFilterMask(layer); });
-            Locale.Tip(add, "Mask the smart filter stack without hiding the object"); content.Children.Add(add);
+            Add(layer.SmartFilterMaskEnabled ? "Disable Filter Mask" : "Enable Filter Mask", () => current.SetSmartFilterMaskEnabled(layer, !layer.SmartFilterMaskEnabled));
+            Add("Delete Filter Mask", () => current.DeleteSmartFilterMask(layer));
         }
-        content.Children.Add(Ui.Label(Locale.T("Smart Filters"), Palette.Secondary));
-        var row = new Border { Padding = new Thickness(38 + depth * 16, 2, 4, 2), Child = content };
-        row.SetValue(Palette.UpdatedControlsProperty, false);
-        var menu = RowMenu();
-        void Add(string title, Action action, bool enabled = true)
-        {
-            var item = new MenuItem { Header = Locale.T(title), IsEnabled = enabled }; item.Click += (_, _) => action(); menu.Items.Add(item);
-        }
-        Add("Add Filter Mask", () => { current.SelectLayer(layer.Id); current.AddSmartFilterMask(layer); }, layer.SmartFilterMask == null);
-        Add("Hide All Filters", () => { current.SelectLayer(layer.Id); current.AddSmartFilterMask(layer, true); }, layer.SmartFilterMask == null);
-        Add(layer.SmartFilterMaskEnabled ? "Disable Filter Mask" : "Enable Filter Mask", () => current.SetSmartFilterMaskEnabled(layer, !layer.SmartFilterMaskEnabled), layer.SmartFilterMask != null);
-        Add("Delete Filter Mask", () => current.DeleteSmartFilterMask(layer), layer.SmartFilterMask != null);
-        row.ContextFlyout = menu; return row;
+        menu.Items.Add(new Separator());
+        Add("Delete smart filter", () => current.ChangeSmartFilter(layer, id, remove: true));
+        row.ContextFlyout = menu;
+        return row;
     }
 
     private void EffectDragMoved(PointerEventArgs e)
@@ -721,8 +854,7 @@ public sealed partial class LayersPanel : UserControl
         if (target?.Tag is Layer layer && session.CanCopyEffect(effectDrag.Value.Kind, effectDrag.Value.Layer, layer))
         {
             effectDropRow = target;
-            target.BorderBrush = Palette.Accent;
-            target.BorderThickness = new Thickness(1);
+            target.BoxShadow = DropOutline();
         }
     }
 
@@ -734,25 +866,24 @@ public sealed partial class LayersPanel : UserControl
         ClearEffectDrop();
         e.Pointer.Capture(null);
         if (drag == null || session == null || drop?.Tag is not Layer target) return;
-        session.CopyEffect(drag.Value.Kind, drag.Value.Layer, target);
+        session.CopyEffect(drag.Value.Kind, drag.Value.Layer, target, drag.Value.Index);
     }
 
     private void ClearEffectDrop()
     {
         if (effectDropRow == null) return;
-        effectDropRow.BorderBrush = null;
-        effectDropRow.BorderThickness = new Thickness(0);
+        effectDropRow.BoxShadow = default;
         effectDropRow = null;
     }
 
     private static readonly IBrush ThumbnailBackground = new SolidColorBrush(Color.Parse("#4A4A4A"));
-    private static readonly IBrush ThumbnailBorder = new SolidColorBrush(Color.Parse("#161616"));
+    private static readonly IBrush ThumbnailBorder = new SolidColorBrush(Color.Parse("#44000000"));
 
     private static Border Thumb(Control child, bool highlighted, bool mask = false)
     {
         var border = new Border
         {
-            Width = 34, Height = 34, ClipToBounds = true, Background = ThumbnailBackground,
+            Width = 28, Height = 28, CornerRadius = new CornerRadius(3), ClipToBounds = true, Background = ThumbnailBackground,
             Child = mask ? new Border { Child = child, BorderBrush = Brushes.White, ClipToBounds = true } : child
         };
         SetThumbnailHighlight(border, highlighted, mask);
@@ -761,8 +892,8 @@ public sealed partial class LayersPanel : UserControl
 
     private static void SetThumbnailHighlight(Border border, bool highlighted, bool mask = false)
     {
-        border.BorderBrush = !highlighted ? ThumbnailBorder : mask ? Palette.Accent : Brushes.White;
-        border.BorderThickness = new Thickness(highlighted ? 2 : 1);
+        border.BorderBrush = mask ? (highlighted ? Palette.ActiveIndicator : ThumbnailBorder) : Brushes.Transparent;
+        border.BorderThickness = new Thickness(highlighted && mask ? 2 : 1);
         if (mask && border.Child is Border inner)
         {
             Avalonia.Automation.AutomationProperties.SetAutomationId(border, highlighted ? "ActiveMaskThumbnail" : "");
@@ -1023,7 +1154,12 @@ public sealed partial class LayersPanel : UserControl
             gesture: current.Selection == null ? "Duplicate Layer / Layer via Copy" : null);
         if (!several)
         {
-            Add("Rename Layer…", () => { renaming = layer.Id; Rebuild(); }, gesture: "Rename Layer");
+            Add("Rename Layer…", () =>
+            {
+                if (compactList) RequestFullList?.Invoke();
+                renaming = layer.Id;
+                Rebuild();
+            }, gesture: "Rename Layer");
             menu.Items.Add(new Separator());
             if (layer.Mask == null) Add("Add Layer Mask", () => current.AddMask(layer), current.CanAddMask(layer));
             else Add("Mask Properties…", () => EditMaskPropertiesRequested?.Invoke(layer));
@@ -1038,12 +1174,6 @@ public sealed partial class LayersPanel : UserControl
             Add(current.MergeTitle, current.MergeLayers, current.CanMerge, gesture: "Merge Down");
         }
         menu.Items.Add(new Separator());
-        Add("Smart Mockup…", () => SmartMockupRequested?.Invoke(layer, false),
-            !several && (CanMockupLayer?.Invoke(layer, false) ?? (layer.SmartMockup != null || SmartMockupDraft.CanUseArtwork(layer))));
-        if (!several && SmartMockupDraft.CanReceive(layer))
-            Add("Smart Mockup from Photo…", () => SmartMockupRequested?.Invoke(layer, true),
-                CanMockupLayer?.Invoke(layer, true) ?? true);
-        menu.Items.Add(new Separator());
         if (several || !layer.IsSmartObject) Add("Convert to Smart Object", () => current.ConvertToSmartObject(), CanConvert());
         else Add("Edit Smart Object Contents…", () => EditSmartObjectRequested?.Invoke(layer));
         if (!several && layer.Text != null) Add("Edit Text…", () => EditTextRequested?.Invoke(layer), editable);
@@ -1054,6 +1184,12 @@ public sealed partial class LayersPanel : UserControl
             if (current.BeginTextOnPath(layer) is { } created) EditTextRequested?.Invoke(created);
         });
         if (!several && layer.IsLive) Add("Rasterize Layer", () => current.RasterizeShape(layer), editable);
+        menu.Items.Add(new Separator());
+        Add("Smart Mockup…", () => SmartMockupRequested?.Invoke(layer, false),
+            !several && (CanMockupLayer?.Invoke(layer, false) ?? (layer.SmartMockup != null || SmartMockupDraft.CanUseArtwork(layer))));
+        if (!several && SmartMockupDraft.CanReceive(layer))
+            Add("Smart Mockup from Photo…", () => SmartMockupRequested?.Invoke(layer, true),
+                CanMockupLayer?.Invoke(layer, true) ?? true);
         menu.Items.Add(new Separator());
         menu.Items.Add(locks);
         menu.Items.Add(LayerColorMenu(current, layer, openSubmenusLeft, Current));
@@ -1079,7 +1215,7 @@ public sealed partial class LayersPanel : UserControl
         }
         if (layer.SceneModel != null)
             Add("Edit 3D Model…", () => SceneModelRequested?.Invoke(layer), !several);
-        if (layer.Shape?.Path is { Closed: true })
+        if (EditorSession.HasClosedOutline(layer))
         {
             var targets = new MenuItem { Header = Locale.T("Use path as vector mask") };
             foreach (var target in current.Document.AllLayers().Where(l => l.Id != layer.Id && l.Pixels != null))
@@ -1163,7 +1299,7 @@ public sealed partial class LayersPanel : UserControl
         pressPoint = e.GetPosition(rows);
         dragPress = e;
         dragging = false;
-        if (session.SelectedEffect != null) { session.SelectedEffect = null; session.NotifyLayersChanged(); }
+        if (session.SelectedEffect != null || session.SelectedFilterBlending != null) { session.ClearLayerDetail(); session.NotifyLayersChanged(); }
         var target = thumbnailTarget;
         thumbnailTarget = null;
         if (extend || range || !session.Document.SelectedLayerIds.Contains(layer.Id)) session.SelectLayer(layer.Id, extend, range,
@@ -1217,17 +1353,18 @@ public sealed partial class LayersPanel : UserControl
         if (drop == LayerDrop.Into)
         {
             dropHighlight = row;
-            row.BorderBrush = Palette.Accent;
-            row.BorderThickness = new Thickness(1);
+            row.BoxShadow = DropOutline();
         }
     }
+
+    // An inset outline doesn't move thumbnails or change drop coordinates while dragging.
+    private static BoxShadows DropOutline() => new(new BoxShadow { IsInset = true, Spread = 1, Color = Palette.ActiveIndicator.Color });
 
     private Border? dropHighlight;
     private void ClearDropHighlight()
     {
         if (dropHighlight == null) return;
-        dropHighlight.BorderBrush = null;
-        dropHighlight.BorderThickness = new Thickness(0);
+        dropHighlight.BoxShadow = default;
         dropHighlight = null;
     }
 

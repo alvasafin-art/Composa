@@ -59,11 +59,13 @@ public static partial class Icons
     public static readonly Icon Folder = Packed("folder");
     public static readonly Icon Plus = Packed("plus");
     public static readonly Icon Image = Packed("image");
+    internal static readonly Icon AiEdit = Packed("image-edit");
+    internal static readonly Icon MinimizePrompt = new("M5 12H19");
     public static readonly Icon Close = Packed("close");
     public static readonly Icon Trash = Packed("trash");
     public static readonly Icon Mask = Packed("mask");
     public static readonly Icon Adjust = Packed("adjust");
-    internal static readonly Icon Angle = new("M4 19H21 M4 19L16 5 M11 19A7 7 0 0 0 8.6 13.7");
+    internal static readonly Icon Angle = new("M5 4V19H20 M5 11A8 8 0 0 1 13 19");
     public static readonly Icon ChevronRight = Packed("chevron-right");
     public static readonly Icon ChevronDown = new("M5 9 L12 16 L19 9");
     public static readonly Icon ChevronUp = new("M5 15 L12 8 L19 15");
@@ -106,8 +108,8 @@ public static partial class Icons
     public static readonly Icon Document = Packed("document");
     public static readonly Icon Disk = Packed("disk");
     public static readonly Icon Swap = Packed("swap");
-    public static readonly Icon Undo = new("M9 8H4v-5 M4 8a8 8 0 1 1-1 8");
-    public static readonly Icon Redo = new("M15 8h5v-5 M20 8a8 8 0 1 0 1 8");
+    public static readonly Icon Undo = new("M8 3L3 8l5 5 M3 8h12a5 5 0 0 1 5 5v2a4 4 0 0 1-4 4h-6");
+    public static readonly Icon Redo = new("M16 3l5 5-5 5 M21 8H9a5 5 0 0 0-5 5v2a4 4 0 0 0 4 4h6");
 
     public static readonly Icon Patch = Packed("patch");
 

@@ -17,6 +17,63 @@ namespace Composa.App.Tests;
 public class SmartFilterUiTests
 {
     [AvaloniaFact]
+    public void Compact_filter_actions_target_the_right_instance_and_share_one_stack_mask()
+    {
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        window.Show();
+        var session = EditorSession.NewCanvas(220, 140, SKColors.Teal);
+        try
+        {
+            window.AddSession(session);
+            var layer = session.ActiveLayer!;
+            session.AddSmartFilter(layer, new() { Kind = FilterKind.GaussianBlur, Radius = 1 });
+            session.AddSmartFilter(layer, new() { Kind = FilterKind.GaussianBlur, Radius = 2 });
+            var (bottom, top) = (layer.SmartFilters[0].Id, layer.SmartFilters[1].Id);
+            void Pump() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+            Pump();
+            var panel = window.GetVisualDescendants().OfType<LayersPanel>().Single();
+            Border Row(Guid id) => panel.GetVisualDescendants().OfType<Border>().Single(row =>
+                row.Name == "SmartFilterRow" && row.Tag is ValueTuple<Layer, SmartFilter> pair && pair.Item2.Id == id);
+            void Press(Guid id, string name)
+            {
+                Row(id).GetVisualDescendants().OfType<Button>().Single(button => button.Name == name)
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+            }
+            void Command(Guid id, string name)
+            {
+                var menu = Assert.IsType<MenuFlyout>(Row(id).ContextFlyout);
+                var item = menu.Items.OfType<MenuItem>().Single(option => Equals(option.Header, Locale.T(name)));
+                Assert.True(item.IsEnabled);
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Pump();
+            }
+            Assert.Single(panel.GetVisualDescendants().OfType<Button>(), button => button.Name == "AddSmartFilterMask");
+            Assert.Equal(Palette.FieldRadius, Row(top).CornerRadius);
+            Assert.InRange(Row(top).Bounds.Height, 26, 32);
+            Press(bottom, "SmartFilterVisibility");
+            Assert.False(layer.SmartFilters[0].Enabled);
+            Assert.True(layer.SmartFilters[1].Enabled);
+            Press(top, "AddSmartFilterMask");
+            Assert.NotNull(layer.SmartFilterMask);
+            Assert.Single(panel.GetVisualDescendants().OfType<Border>(), row => row.Name == "SmartFilterMaskThumbnail");
+            Command(bottom, "Disable Filter Mask");
+            Assert.False(layer.SmartFilterMaskEnabled);
+            Command(top, "Enable Filter Mask");
+            Assert.True(layer.SmartFilterMaskEnabled);
+            Command(top, "Move Filter Down");
+            Assert.Equal(bottom, layer.SmartFilters[^1].Id);
+            Command(top, "Delete Filter Mask");
+            Assert.Null(layer.SmartFilterMask);
+            Command(bottom, "Delete smart filter");
+            Assert.Equal(top, Assert.Single(layer.SmartFilters).Id);
+            session.Undo();
+            Assert.Equal(bottom, session.ActiveLayer!.SmartFilters[^1].Id);
+        }
+        finally { session.MarkSaved("stack-test.cmps"); window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Stack_mask_button_and_brush_hide_filtering_without_hiding_or_repainting_the_object()
     {
         var window = new MainWindow { Width = 1280, Height = 800 }; window.Show();
@@ -25,7 +82,7 @@ public class SmartFilterUiTests
             var color = new SKColor(130, 100, 190); var session = EditorSession.NewCanvas(240, 160, color); window.AddSession(session); var layer = session.ActiveLayer!;
             session.AddSmartFilter(layer, new() { Kind = FilterKind.AddNoise, Amount = 50, Seed = 12 }); var filtered = layer.Pixels!; var filteredBytes = filtered.Bytes;
             Dispatcher.UIThread.RunJobs();
-            window.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Add filter mask").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AddSmartFilterMask").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs(); Assert.True(session.IsEditingSmartFilterMask); Assert.Null(layer.Mask);
             window.SelectTool(Tool.Brush); session.Brush = session.Brush with { Size = 28, Hardness = 1 }; session.Foreground = SKColors.Black;
             Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(x, y)), window)!.Value;
@@ -41,7 +98,7 @@ public class SmartFilterUiTests
     }
 
     [AvaloniaFact]
-    public async Task Blending_previews_cancel_accept_and_filter_reordering_are_undoable()
+    public void Direct_blending_changes_and_filter_reordering_are_undoable()
     {
         var window = new MainWindow { Width = 1280, Height = 800 }; window.Show();
         try
@@ -50,35 +107,26 @@ public class SmartFilterUiTests
             session.AddSmartFilter(layer, new() { Kind = FilterKind.AddNoise, Amount = 30, Seed = 1 });
             var noise = layer.SmartFilters.Single(); session.AddSmartFilter(layer, new() { Kind = FilterKind.GaussianBlur, Radius = 2, ClampEdges = true });
             Dispatcher.UIThread.RunJobs();
-            Button BlendingButton() => window.GetVisualDescendants().OfType<Button>().First(b => ToolTip.GetTip(b)?.ToString()?.StartsWith("Smart filter blending:") == true);
-            Grid Open()
+            Button BlendingButton() => window.GetVisualDescendants().OfType<Button>().First(b => b.Name == "SmartFilterBlending");
+            StackPanel Open()
             {
                 BlendingButton().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
-                return window.GetVisualDescendants().OfType<Grid>().Single(grid => grid.Name == "FilterWorkspace");
-            }
-            async Task Finish(Grid panel, string action)
-            {
-                panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, action))
-                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                for (var i = 0; i < 300 && session.HasPendingEdit; i++)
-                {
-                    Dispatcher.UIThread.RunJobs();
-                    await Task.Delay(10, TestContext.Current.CancellationToken);
-                }
+                Assert.Null(PropertiesTest.Find(window));
                 Assert.False(session.HasPendingEdit);
+                return window.GetVisualDescendants().OfType<StackPanel>().Single(grid => grid.Name == "SmartFilterBlendingProperties");
             }
             var panel = Open(); var combo = panel.GetVisualDescendants().OfType<ComboBox>().Single();
             combo.SelectedIndex = BlendModeExtensions.Groups.SelectMany(g => g).Where(b => b != BlendMode.PassThrough).ToList().IndexOf(BlendMode.Luminosity);
             Dispatcher.UIThread.RunJobs(); Assert.Equal(BlendMode.Luminosity, layer.SmartFilters[^1].Blend);
-            await Finish(panel, "Cancel"); layer = session.ActiveLayer!; Assert.Equal(BlendMode.Normal, layer.SmartFilters[^1].Blend);
+            session.Undo(); layer = session.ActiveLayer!; Assert.Equal(BlendMode.Normal, layer.SmartFilters[^1].Blend);
             panel = Open(); var field = panel.GetVisualDescendants().OfType<SliderField>().Single();
             field.BeginEdit();
             Dispatcher.UIThread.RunJobs();
             field.GetVisualDescendants().OfType<TextBox>().Single().Text = "35";
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs(); Assert.Equal(.35, layer.SmartFilters[^1].Opacity);
-            Assert.True(Screenshots.Save(window, "smart-filter-blending")); await Finish(panel, "Apply");
+            Assert.True(Screenshots.Save(window, "smart-filter-blending"));
             Assert.False(session.HasPendingEdit); Assert.Equal("Smart Filter Blending", session.History.UndoName);
             var row = BlendingButton().GetVisualAncestors().OfType<Border>().First(b => b.ContextFlyout is MenuFlyout);
             var menu = Assert.IsType<MenuFlyout>(row.ContextFlyout);

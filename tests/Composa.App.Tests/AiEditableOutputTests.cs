@@ -206,9 +206,9 @@ public class AiEditableOutputTests
                 var previousExecution = w.Settings.AiVariantMode;
                 var reference = settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(field => field.Name == "AiReferenceResolution");
                 var execution = settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(field => field.Name == "AiExecutionMode");
-                Assert.Equal(Palette.Capsule, context.CornerRadius);
-                Assert.Equal(Palette.Capsule, reference.CornerRadius);
-                Assert.Equal(Palette.Capsule, execution.CornerRadius);
+                Assert.Equal(Palette.FieldRadius, context.CornerRadius);
+                Assert.Equal(Palette.FieldRadius, reference.CornerRadius);
+                Assert.Equal(Palette.FieldRadius, execution.CornerRadius);
                 Assert.Equal(new Avalonia.Thickness(12, 0), context.Padding);
                 Assert.Equal(new Avalonia.Thickness(12, 0), reference.Padding);
                 Assert.Equal(new Avalonia.Thickness(12, 0), execution.Padding);

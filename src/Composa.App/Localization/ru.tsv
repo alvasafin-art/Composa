@@ -244,7 +244,7 @@ Choose the model name in Assistant Settings.	Задайте имя модели 
 Choose the server model in AI Settings → Prompt enhancer.	Выберите модель сервера в разделе Настройки ИИ → Улучшение промптов.
 Choose the vignette color	Выбрать цвет виньетки
 Choose ×2 or ×4.	Выберите апскейл ×2 или ×4.
-Classic blue	Классическая синяя
+Graphite	Графит
 Classic layout	Классическая
 Clear	Очистить
 Clear Guides	Удалить направляющие
@@ -2032,6 +2032,32 @@ Workspace layout	Раскладка панелей
 Modern layout	Новая
 AI panel placement	Положение ИИ-панели
 Side panel	Боковая панель
+Tools bar	Панель инструментов
+Show AI action labels	Показывать подписи инструментов ИИ
+Show variants instead of the prompt	Показывать варианты вместо запроса
+Keep prompt open after generation	Оставлять запрос после генерации
+Make room for the prompt on the canvas	Сдвигать холст при открытии запроса
+AI tools	Инструменты ИИ
+Operation settings	Параметры операций
+AI edit	Изменить
+AI create	Создать
+AI fill	Заполнить
+AI remove	Удалить
+AI expand	Расширить
+To canvas edges	До границ холста
+To artboard edges	До границ монтажной области
+Set bounds manually	Указать границы вручную
+Describe every enabled region	Добавьте описание каждой включённой области
+Previous variant	Предыдущий вариант
+Next variant	Следующий вариант
+Back to prompt	Вернуться к запросу
+To prompt	К запросу
+Compare	Сравнить
+Repeat	Повторить
+Variants	Варианты
+Inputs changed. Review the prompt before running again.	Исходные данные изменились. Проверьте запрос перед повторным запуском.
+Change Background	Заменить фон
+Harmonize	Гармонизация
 Under selection	Под выделением
 Workflows	Рабочие процессы
 Workflow bindings	Привязки рабочего процесса
@@ -2386,7 +2412,7 @@ Click a vector segment to split the contour	Щёлкните по сегмент
 Erase vector points or segments	Стереть узлы или сегменты контура
 Cut Path	Разрезать контур
 Erase Path	Стереть часть контура
-Stroke position	Положение
+Stroke position	Положение обводки
 Stroke pattern	Тип линии
 Solid	Сплошная
 Dashed	Пунктир
@@ -3417,3 +3443,177 @@ Solo preview	Изоляция
 Exit solo	Выйти из изоляции
 {0} is reserved for the canvas.	Сочетание {0} зарезервировано для холста.
 {0} is assigned to both {1} and {2}.	Сочетание {0} назначено двум командам «{1}» и «{2}».
+Export…	Экспортировать…
+Export PNG	Экспорт в PNG
+Group	Группа
+Adjustment layer	Корректирующий слой
+Smart object	Смарт-объект
+Smart filter mask	Маска смарт-фильтров
+Selected layers	Выбранные слои
+Raster layer	Растровый слой
+New gradient	Новый градиент
+Previous tool options	Предыдущие параметры инструмента
+More tool options	Ещё параметры инструмента
+Drag the shadow point on the canvas	Точку тени можно двигать на холсте
+Maximize Panel	Развернуть на всю колонку
+Restore Panels	Вернуть панели
+Position and size	Положение и размер
+Paint on a shape	Рисование на фигуре
+Create layer above	Создать слой сверху
+Back to layer	Вернуться к слою
+Enabled	Включено
+Add Drop Shadow	Внешняя тень · добавление
+Edit Drop Shadow	Внешняя тень · изменение
+Remove Drop Shadow	Внешняя тень · удаление
+Hide Drop Shadow	Внешняя тень · скрытие
+Show Drop Shadow	Внешняя тень · показ
+Add Inner Shadow	Внутренняя тень · добавление
+Edit Inner Shadow	Внутренняя тень · изменение
+Remove Inner Shadow	Внутренняя тень · удаление
+Hide Inner Shadow	Внутренняя тень · скрытие
+Show Inner Shadow	Внутренняя тень · показ
+Add Outer Glow	Внешнее свечение · добавление
+Edit Outer Glow	Внешнее свечение · изменение
+Remove Outer Glow	Внешнее свечение · удаление
+Hide Outer Glow	Внешнее свечение · скрытие
+Show Outer Glow	Внешнее свечение · показ
+Add Inner Glow	Внутреннее свечение · добавление
+Edit Inner Glow	Внутреннее свечение · изменение
+Remove Inner Glow	Внутреннее свечение · удаление
+Hide Inner Glow	Внутреннее свечение · скрытие
+Show Inner Glow	Внутреннее свечение · показ
+Add Color Overlay	Наложение цвета · добавление
+Edit Color Overlay	Наложение цвета · изменение
+Remove Color Overlay	Наложение цвета · удаление
+Hide Color Overlay	Наложение цвета · скрытие
+Show Color Overlay	Наложение цвета · показ
+Add Gradient Overlay	Наложение градиента · добавление
+Edit Gradient Overlay	Наложение градиента · изменение
+Remove Gradient Overlay	Наложение градиента · удаление
+Hide Gradient Overlay	Наложение градиента · скрытие
+Show Gradient Overlay	Наложение градиента · показ
+Add Stroke	Обводка · добавление
+Edit Stroke	Обводка · изменение
+Remove Stroke	Обводка · удаление
+Hide Stroke	Обводка · скрытие
+Show Stroke	Обводка · показ
+Fill color	Цвет заливки
+Stroke color	Цвет обводки
+Line color	Цвет линии
+Fill type	Тип заливки
+Stroke type	Тип обводки
+Line type	Тип линии
+Gradient settings	Параметры градиента
+Stop color	Цвет точки
+Alpha	Альфа
+View and navigation	Вид и навигация
+Selection and crop	Выделение и кадрирование
+Shapes and type	Фигуры и текст
+Paint and retouch	Рисование и ретушь
+Select a rectangle first.	Выберите прямоугольник.
+Select a text layer first.	Выберите текстовый слой.
+Select a layer with a mask first.	Выберите слой с маской.
+Commands	Команды
+Tools	Инструменты
+Find a tool…	Найти инструмент…
+All tools	Все инструменты
+Split layout	Раздельная
+Compact layout	Компактная
+Layers on the left, tools below	Слои слева, инструменты снизу
+Layers and properties on the right	Слои и свойства справа
+Layer thumbnails and panel icons	Миниатюры слоёв и значки панелей
+Minimize to icon	Свернуть в значок
+Minimize column	Свернуть колонку в значки
+Restore column	Восстановить колонку
+Pin panel	Закрепить панель
+Compact layers	Только миниатюры
+Show full layer list	Показать полный список слоёв
+Close preview panel	Свернуть панель
+Layer hidden	Слой скрыт
+Clipping mask	Обтравочная маска
+Expand group	Развернуть группу
+Collapse group	Свернуть группу
+Reorder Layer Effects	Изменение порядка эффектов слоя
+Copy Stroke	Копирование обводки
+Copy Drop Shadow	Копирование внешней тени
+Copy Inner Shadow	Копирование внутренней тени
+Copy Color Overlay	Копирование наложения цвета
+Copy Gradient Overlay	Копирование наложения градиента
+Copy Outer Glow	Копирование внешнего свечения
+Copy Inner Glow	Копирование внутреннего свечения
+Smart filter	Смарт-фильтр
+Smart filter · entire layer	Смарт-фильтр · весь слой
+Keep settings editable. Painting on this layer will require rasterization.	Параметры можно будет изменить. Для рисования потребуется растрировать слой.
+The filter will affect the entire layer, including pixels outside the selection.	Фильтр изменит весь слой, включая пиксели за пределами выделения.
+Edit the original text or shape inside the smart object. Canceling the filter also cancels conversion.	Текст или фигура останутся редактируемыми внутри смарт-объекта. При отмене фильтра преобразование тоже отменится.
+Layer actions	Действия со слоем
+Replace…	Заменить…
+Unlock	Разблокировать
+Contents…	Содержимое…
+Filters	Фильтры
+Select a layer first.	Выберите слой.
+This style would exceed the limit of 64 effects on a linked layer.	С этим стилем на связанном слое будет больше 64 эффектов.
+Group layers	Сгруппировать
+Unlock pixels	Разблокировать пиксели
+Double-click to edit the filter	Двойной щелчок открывает настройки фильтра
+Enable Filter Mask	Включить маску фильтров
+Disable Filter Mask	Отключить маску фильтров
+Double-click the label to reset	Дважды щёлкните по подписи для сброса
+Tool placement	Положение инструментов
+Side	Сбоку
+Below the canvas	Под холстом
+At the left edge	У левого края окна
+Text styles	Стили текста
+Appearance styles	Стили оформления
+Search styles	Найти стиль
+Update from selection	Обновить из выделения
+In this document	В этом документе
+No styles found	Стили не найдены
+Appearance	Оформление
+Text settings	Настройки текста
+Decoration	Оформление
+Search colors	Найти цвет
+No colors found	Цвета не найдены
+Fill styles	Стили заливки
+Stroke styles	Стили обводки
+Remove artboard background	Убрать фон монтажной области
+Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · С Alt для копирования
+Create artboards in the parent document.	Создавайте монтажные области в родительском документе.
+Combine Shapes	Объединение контуров
+Vector Mask	Векторная маска
+Delete Vector Mask	Удаление векторной маски
+Vector mask	Векторная маска
+Path operations	Операции с контурами
+Unite shapes	Объединить фигуры
+Subtract upper shapes	Вычесть верхние фигуры
+Intersect shapes	Оставить пересечение
+Exclude overlaps	Исключить пересечения
+As vector mask	Как векторная маска
+Keep the area inside the upper shape	Оставить область внутри верхней фигуры
+Mask the bottom layer and hide the upper shapes. Edit the mask with the pen.	Наложить маску на нижний слой и скрыть верхние фигуры. Узлы маски можно править пером.
+The result is empty or too complex. Try different paths.	Получился пустой или слишком сложный контур. Выберите другие фигуры.
+Sample a color from the canvas	Взять цвет с холста
+Use the eyedropper button to sample from the canvas	Для пробы с холста нажмите пипетку
+More tools	Ещё инструменты
+Phone	Телефоны
+Tablet	Планшеты
+Presentation	Презентации
+Watch	Часы
+Paper	Бумага
+Social media	Социальные сети
+Laptop	Ноутбук
+Custom size	Свой размер
+New Artboard	Новая монтажная область
+Create Artboard	Создать монтажную область
+Create Artboard from Selection	Создать монтажную область по выделению
+Android · Large	Android · Большой экран
+40 mm	40 мм
+44 mm	44 мм
+45 mm	45 мм
+49 mm	49 мм
+Select an artboard to export.	Выберите монтажную область для экспорта.
+Computers	Компьютеры
+Desktop monitor	Монитор
+Choose a preset or drag to draw · Drag the title to move the canvas	Выберите размер или нарисуйте область · Потяните за название, чтобы переместить холст
+Workspace	Рабочее пространство
+The object exceeds the workspace limits.	Объект выходит за пределы рабочего пространства.

@@ -40,7 +40,9 @@ public class ClosedWarpMemoryTests
                 await Task.Delay(500); Pump();
                 for (var pass = 0; pass < 3; pass++)
                 { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); Pump(); await Task.Delay(30); Pump(); }
-                Assert.False(probe.Session.TryGetTarget(out _)); Assert.False(probe.Layer.TryGetTarget(out _)); Assert.False(probe.Source.TryGetTarget(out _));
+                Assert.False(probe.Session.TryGetTarget(out _), "Closed editor retained");
+                Assert.False(probe.Layer.TryGetTarget(out _), "Closed layer retained");
+                Assert.False(probe.Source.TryGetTarget(out _), "Closed source bitmap retained");
             }
         }
         finally { window.Close(); Pump(); }

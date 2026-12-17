@@ -9,6 +9,8 @@ namespace Composa.Model;
 /// <summary>Gradient endpoints in fractions of the layer's width and height.</summary>
 public sealed record GradientEndpoints(double FromX, double FromY, double ToX, double ToY)
 {
+    // Imported paint can have explicit endpoints without owning the entire layer.
+    public bool IsShapePaint { get; init; }
     internal bool IsFinite => double.IsFinite(FromX) && double.IsFinite(FromY) && double.IsFinite(ToX) && double.IsFinite(ToY);
     public (SKPoint From, SKPoint To) InPixels(int width, int height) =>
         (new((float)(FromX * width), (float)(FromY * height)), new((float)(ToX * width), (float)(ToY * height)));
@@ -32,18 +34,21 @@ public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, doub
         Endpoints = Endpoints is { IsFinite: true } ? Endpoints : null
     };
 
-    internal SKShader Shader(SKBitmap target, SKRect? geometry = null)
+    internal SKShader Shader(SKBitmap target, SKRect? geometry = null) =>
+        Shader(SKRect.Create(target.Width, target.Height), target.ColorSpace, geometry, Perceptual ? Pixels.ProfileOf(target) : null);
+
+    internal SKShader Shader(SKRect frame, SKColorSpace? workingSpace, SKRect? geometry = null, RgbProfile? workingProfile = null)
     {
-        var center = new SKPoint(target.Width / 2f, target.Height / 2f);
+        var center = new SKPoint(frame.MidX, frame.MidY);
         var radians = Angle * Math.PI / 180;
         var direction = new SKPoint((float)Math.Cos(radians), -(float)Math.Sin(radians));
-        var radius = (float)(Scale * (Radial ? Math.Min(center.X, center.Y)
-            : Math.Abs(direction.X) * center.X + Math.Abs(direction.Y) * center.Y));
+        var radius = (float)(Scale * (Radial ? Math.Min(frame.Width, frame.Height)
+            : Math.Abs(direction.X) * frame.Width + Math.Abs(direction.Y) * frame.Height) / 2);
         var offset = new SKPoint(radius * direction.X, radius * direction.Y);
         var colors = new List<SKColorF>();
         var offsets = new List<float>();
         var positions = Ramp.Colors.Select(s => s.Position).Concat(Ramp.Opacities.Select(s => s.Position)).Append(0).Append(1);
-        var profile = Perceptual ? Pixels.ProfileOf(target) : RgbProfile.Srgb;
+        var profile = Perceptual ? workingProfile ?? RgbProfile.ForSpace(workingSpace) : RgbProfile.Srgb;
         using var converter = Perceptual && !profile.Equals(RgbProfile.Srgb) ? new RgbColorConverter(profile, RgbProfile.Srgb) : null;
         var perceptual = Perceptual ? Ramp.Colors.Select(stop => ToOklab(new SKColor(converter?.Convert(stop.Color) ?? stop.Color))).ToArray() : null;
         if (perceptual != null) positions = positions.Concat(Enumerable.Range(1, 255).Select(i => i / 256d));
@@ -68,17 +73,19 @@ public sealed record VectorGradient(GradientRamp Ramp, bool Radial = false, doub
             }
             colors.Add(sample); offsets.Add((float)position);
         }
-        var space = Perceptual ? RgbProfile.Srgb.Space : target.ColorSpace;
+        var space = Perceptual ? RgbProfile.Srgb.Space : workingSpace;
         if (Endpoints is { } endpoints)
         {
-            var (from, to) = endpoints.InPixels(target.Width, target.Height);
+            SKPoint At(double x, double y) => new(frame.Left + (float)(frame.Width * x), frame.Top + (float)(frame.Height * y));
+            var from = At(endpoints.FromX, endpoints.FromY);
+            var to = At(endpoints.ToX, endpoints.ToY);
             if (Radial)
                 return SKShader.CreateRadialGradient(from, Math.Max(.01f, (to - from).Length), colors.ToArray(), space, offsets.ToArray(), SKShaderTileMode.Clamp);
             return SKShader.CreateLinearGradient(from, to, colors.ToArray(), space, offsets.ToArray(), SKShaderTileMode.Clamp);
         }
         if (Angular)
         {
-            var box = geometry ?? SKRect.Create(target.Width, target.Height);
+            var box = geometry ?? frame;
             center = new SKPoint(box.MidX + (float)(CenterOffsetX * box.Width), box.MidY + (float)(CenterOffsetY * box.Height));
             var rotate = SKMatrix.CreateRotationDegrees(-(float)Angle, center.X, center.Y);
             return SKShader.CreateSweepGradient(center, colors.ToArray(), space, offsets.ToArray(), rotate);

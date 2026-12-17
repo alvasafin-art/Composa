@@ -152,7 +152,7 @@ public sealed class SmartMockupDraft
         inner.FillOpacity = 1;
         inner.Blend = BlendMode.Normal;
         inner.BlendIf = new();
-        inner.SharedTextStyle = inner.SharedAppearanceStyle = null;
+        inner.SharedFillStyle = inner.SharedStrokeStyle = inner.SharedTextStyle = inner.SharedAppearanceStyle = null;
         inner.Locks = LayerLocks.None;
         if (inner.Mask != null && artwork.Matrix.TryInvert(out var inverse))
         {

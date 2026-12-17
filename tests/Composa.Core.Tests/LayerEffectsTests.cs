@@ -1,5 +1,6 @@
 using Composa.Editing;
 using Composa.IO;
+using Composa.IO.Psd;
 using Composa.Model;
 using Composa.Rendering;
 using SkiaSharp;
@@ -7,6 +8,7 @@ using static Composa.Core.Tests.TestImages;
 
 namespace Composa.Core.Tests;
 
+[Collection(ClipboardCollection.Name)]
 public class LayerEffectsTests
 {
     private static (EditorSession Session, Layer Layer) RedBoxOnWhite()
@@ -191,6 +193,139 @@ public class LayerEffectsTests
         using var expected = DocumentRenderer.Flatten(session.Document);
         using var actual = DocumentRenderer.Flatten(loaded);
         Assert.Equal(expected.Bytes, actual.Bytes);
+    }
+
+    [Fact]
+    public void Independent_outlines_reorder_toggle_copy_and_restore_across_native_and_PSD_round_trips()
+    {
+        var (session, layer) = RedBoxOnWhite();
+        const LayerEffectKind kind = LayerEffectKind.Stroke;
+        var wide = new LayerEffects { Stroke = new StrokeEffect { Size = 10, Color = 0xFF0000FF } };
+        var narrow = new LayerEffects { Stroke = new StrokeEffect { Size = 3, Color = 0xFF00FF00 } };
+        session.SetEffects(layer, wide);
+        Assert.True(session.AddEffect(layer, kind));
+        session.ChangeEffect(layer, kind, narrow, index: 0);
+        Assert.Equal(2, layer.Effects!.Count);
+        Assert.Equal(12, layer.Effects.Margin());
+        AssertColor(SKColors.Blue, session.Composite().GetPixel(32, 60));
+        AssertColor(SKColors.Lime, session.Composite().GetPixel(38, 60));
+        session.MoveEffect(layer, kind, 0, 1);
+        Assert.Equal(1, session.SelectedEffectIndex);
+        AssertColor(SKColors.Blue, session.Composite().GetPixel(38, 60));
+        session.ToggleEffect(layer, kind, 0);
+        AssertColor(SKColors.Lime, session.Composite().GetPixel(38, 60));
+        AssertColor(SKColors.White, session.Composite().GetPixel(32, 60));
+        session.Undo();
+        layer = session.ActiveLayer!;
+        session.MoveEffect(layer, kind, 0, 1);
+        Assert.Equal(narrow, layer.Effects!.Entries[0]);
+        Assert.Equal(wide, layer.Effects.Entries[1]);
+        var style = session.CreateLayerStyle(layer, LayerStyleKind.Appearance, "Double")!;
+        using var stream = new MemoryStream();
+        ProjectFile.Write(session.Document, stream);
+        stream.Position = 0;
+        var loaded = ProjectFile.Read(stream);
+        Assert.Equal(layer.Effects, loaded.Find(layer.Id)!.Effects);
+        Assert.Equal(layer.Effects, loaded.Styles[style.Id].Appearance!.Effects);
+        Assert.NotEmpty(PsdExport.Conversions(loaded));
+        using var psd = new MemoryStream();
+        PsdExport.Write(loaded, psd);
+        using var actual = DocumentRenderer.Flatten(PsdImport.Load(psd.ToArray()).ToDocument());
+        AssertColor(SKColors.Lime, actual.GetPixel(38, 60));
+        AssertColor(SKColors.Blue, actual.GetPixel(32, 60));
+        var other = session.AddImageLayer("other", Solid(10, 10, SKColors.Red), new SKPoint(20, 20));
+        Assert.True(session.ApplyLayerStyle(other, style.Id));
+        Assert.Equal(layer.Effects, other.Effects);
+        session.CopyEffect(kind, layer, other, 1);
+        Assert.Equal(3, other.Effects!.Count);
+        Assert.Equal(wide, other.Effects.Entries[0]);
+        session.SelectEffect(other, kind, 1);
+        Assert.True(session.RemoveSelectedEffect());
+        Assert.All(other.Effects!.Entries, item => Assert.Equal(wide, item));
+        session.Undo();
+        Assert.Equal(narrow, session.Document.Find(other.Id)!.Effects!.Entries[1]);
+    }
+
+    [Fact]
+    public void Every_effect_can_be_duplicated_and_its_visibility_or_color_edited_in_isolation()
+    {
+        var (session, layer) = RedBoxOnWhite();
+        foreach (var kind in Enum.GetValues<LayerEffectKind>())
+        {
+            session.AddEffect(layer, kind);
+            int first = layer.Effects!.IndexOf(kind);
+            session.DuplicateEffect(layer, kind, first);
+            var original = layer.Effects!.Entries[first];
+            session.ChangeEffect(layer, kind, original.WithColor(kind, 0xFF123456), index: first + 1);
+            session.ToggleEffect(layer, kind, first);
+            Assert.False(layer.Effects!.Entries[first].IsEnabled(kind));
+            Assert.True(layer.Effects.Entries[first + 1].IsEnabled(kind));
+            Assert.Equal(original.ColorOf(kind), layer.Effects.Entries[first].ColorOf(kind));
+            Assert.Equal(0xFF123456u, layer.Effects.Entries[first + 1].ColorOf(kind));
+            session.ToggleEffect(layer, kind, first);
+        }
+        using var stream = new MemoryStream();
+        ProjectFile.Write(session.Document, stream);
+        stream.Position = 0;
+        var loaded = ProjectFile.Read(stream);
+        Assert.Equal(layer.Effects, loaded.Find(layer.Id)!.Effects);
+        using var expected = DocumentRenderer.Flatten(session.Document);
+        using var actual = DocumentRenderer.Flatten(loaded);
+        Assert.Equal(expected.Bytes, actual.Bytes);
+        var before = LayerEffectsRenderer.Cached(layer.Pixels!, null, layer.Effects);
+        var after = LayerEffectsRenderer.Cached(layer.Pixels!, null, loaded.Find(layer.Id)!.Effects);
+        Assert.Same(before!.Value.Image, after!.Value.Image);
+    }
+
+    [Fact]
+    public void Layer_copy_duplicate_and_legacy_helpers_preserve_sibling_effects_and_respect_capacity()
+    {
+        var (session, layer) = RedBoxOnWhite();
+        const LayerEffectKind kind = LayerEffectKind.Stroke;
+        var original = new LayerEffects { Stroke = new StrokeEffect { Size = 8 } };
+        var pair = EditorSession.AddDefaultStyleEffect(original, kind, 0xFF000000, 0xFFFFFFFF);
+        Assert.Equal(2, pair.Count);
+        var changed = pair.WithColor(kind, 0xFF112233).WithEnabled(kind, false);
+        Assert.Equal(original, changed.Visible());
+        Assert.Equal(original, changed.Without(kind));
+        Assert.Equal(pair, changed.WithFrom(kind, pair));
+        Assert.Equal(0xFF112233u, changed.Entries[0].Stroke!.Color);
+        session.SetEffects(layer, pair);
+        session.DuplicateSelectedLayers();
+        var copy = session.ActiveLayer!;
+        Assert.NotEqual(layer.Id, copy.Id);
+        Assert.Equal(pair, copy.Effects);
+        session.ToggleEffect(copy, kind, 0);
+        Assert.Equal(pair, layer.Effects);
+        Assert.True(session.Copy());
+        var pasted = session.Paste()!;
+        Assert.Equal(copy.Effects, pasted.Effects);
+        Assert.NotEqual(copy.Id, pasted.Id);
+        session.SetEffects(pasted, LayerEffects.FromEntries(Enumerable.Repeat(original, LayerEffects.MaxInstances)));
+        Assert.True(session.CanEditEffects);
+        Assert.False(session.CanAddEffect);
+        Assert.False(session.AddEffect(pasted, kind));
+        var stack = pasted.Effects!;
+        Assert.Same(stack.Visible(), stack.Visible());
+        session.RemoveEffect(pasted, kind, 12);
+        Assert.True(session.CanAddEffect);
+    }
+
+    [Fact]
+    public void Local_effects_cannot_overflow_when_a_linked_style_changes()
+    {
+        var (session, layer) = RedBoxOnWhite();
+        var style = session.CreateLayerStyle(layer, LayerStyleKind.Appearance, "Empty")!;
+        var stroke = new LayerEffects { Stroke = new StrokeEffect() };
+        var local = LayerEffects.FromEntries(Enumerable.Repeat(stroke, LayerEffects.MaxInstances));
+        session.SetEffects(layer, local);
+        var updated = style with
+        {
+            Appearance = style.Appearance! with { Effects = new LayerEffects { Shadow = new ShadowEffect() } }
+        };
+        Assert.False(session.UpdateLayerStyle(updated));
+        Assert.Equal(style, session.LinkedStyle(layer, LayerStyleKind.Appearance));
+        Assert.Equal(local, layer.Effects);
     }
 
     [Fact]

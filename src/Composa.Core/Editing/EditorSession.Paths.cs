@@ -36,7 +36,7 @@ public sealed partial class EditorSession
     private static VectorPath ShapeOutline(ShapeStyle style, SKBitmap pixels)
     {
         double w=pixels.Width, h=pixels.Height;
-        if (style.IsRadial() || style.Corners != null) return style.ParametricOutline(w, h, style.Stroke == null ? 0 : Math.Min(style.StrokeWidth, Math.Min(w,h))/2);
+        if (style.IsRadial() || style.Corners != null) return style.ParametricOutline(w, h, style.OutlineInset(w, h));
         var nodes=new List<BezierNode>();
         void Corner(double x,double y)
         {
@@ -58,9 +58,9 @@ public sealed partial class EditorSession
         }
         else
         {
-            double inset=style.Stroke==null ? 0 : Math.Min(style.StrokeWidth,Math.Min(w,h))/2;
+            double inset=style.OutlineInset(w,h);
             double l=inset,t=inset,r=w-inset,b=h-inset;
-            double radius=style.Kind==ShapeKind.RoundedRectangle ? Math.Clamp(style.CornerRadius-inset,0,Math.Min(r-l,b-t)/2) : 0;
+            double radius=style.Kind==ShapeKind.RoundedRectangle ? Math.Clamp(style.CornerRadius-(style.StrokeOptions == null ? inset : 0),0,Math.Min(r-l,b-t)/2) : 0;
             double rx=style.Kind==ShapeKind.Ellipse ? (r-l)/2 : radius;
             double ry=style.Kind==ShapeKind.Ellipse ? (b-t)/2 : radius;
             if(rx==0 || ry==0) { Corner(l,t); Corner(r,t); Corner(r,b); Corner(l,b); }
@@ -83,7 +83,7 @@ public sealed partial class EditorSession
 
     private static ShapeStyle WithEditedPath(ShapeStyle style, VectorPath path)
     {
-        var converted=style with { Kind=ShapeKind.Path,Path=path };
+        var converted=style with { Kind=ShapeKind.Path,Path=path,ContourMargin=null };
         if (!path.Closed && style.Kind != ShapeKind.Line && (style.Kind != ShapeKind.Path || style.Path?.Closed == true))
             converted = converted with { FillEnabled = false };
         if(style.Kind==ShapeKind.Line) converted=converted with { FillEnabled=false, Stroke=style.Fill, StrokeGradient=style.FillGradient,
@@ -190,7 +190,7 @@ public sealed partial class EditorSession
     }
     public void ApplyPathAsVectorMask(Layer source, Layer target)
     {
-        var geometry = source.Shape?.Path;
+        var geometry = EditableShapePath(source);
         if (geometry == null || !geometry.IsFullyClosed || source.Pixels == null || target.Pixels == null || PixelsLocked(target) || !target.Matrix.TryInvert(out var inverse)) return;
         var matrix = SKMatrix.Concat(inverse, source.Matrix);
         BezierNode Convert(BezierNode n)
@@ -200,7 +200,7 @@ public sealed partial class EditorSession
             var outgoing = matrix.MapPoint((float)n.OutX * source.Pixels.Width, (float)n.OutY * source.Pixels.Height);
             return new(anchor.X / target.Pixels.Width, anchor.Y / target.Pixels.Height, incoming.X / target.Pixels.Width, incoming.Y / target.Pixels.Height, outgoing.X / target.Pixels.Width, outgoing.Y / target.Pixels.Height) { StartsContour = n.StartsContour, StartsUnion = n.StartsUnion };
         }
-        Apply("Vector Mask", () => { target.VectorMask = geometry with { Nodes = geometry.Nodes.Select(Convert).ToArray() }; target.VectorMaskFollowsWarp = !target.HasWarp; }); InvalidateAll(); LayersChanged?.Invoke();
+        Apply("Vector Mask", () => { target.VectorMask = geometry with { Nodes = geometry.Nodes.Select(Convert).ToArray() }; target.VectorMaskEnabled = true; target.VectorMaskFollowsWarp = !target.HasWarp; }); InvalidateAll(); LayersChanged?.Invoke();
     }
     public void RemoveVectorMask(Layer layer)
     {

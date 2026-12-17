@@ -116,6 +116,8 @@ public sealed class FormatInterchangeTests
         var document = Assert.IsType<Document>(SvgImporter.ReadVectors(stream));
         var layer = Assert.Single(document.Layers);
         Assert.NotNull(layer.Shape?.FillGradient);
+        Assert.Null(layer.PlacedGradient);
+        Assert.True(layer.Shape.FillGradient.Endpoints?.IsShapePaint);
         using var bitmap = DocumentRenderer.Flatten(document);
         Assert.True(bitmap.GetPixel(10, 12).Red > 180);
         Assert.True(bitmap.GetPixel(70, 12).Blue > 180);

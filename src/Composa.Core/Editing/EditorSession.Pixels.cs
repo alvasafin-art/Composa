@@ -533,9 +533,10 @@ public sealed partial class EditorSession
         catch { result.Dispose(); throw; }
     }
 
-    public void CommitPreview()
+    public void CommitPreview(bool smart = false)
     {
         if (previewLayer == null) return;
+        if (smart) pendingName = "Add Smart Filter";
         EndPreview();
         Commit();
         LayersChanged?.Invoke();
@@ -668,6 +669,9 @@ public sealed partial class EditorSession
         var pixels = Pixels.NewWorkingColor(width, height, depth, profile ?? Composa.ColorManagement.RgbProfile.Srgb);
         using var canvas = new SKCanvas(pixels);
         using var paint = new SKPaint { IsAntialias = true };
+        // Draw aligned strokes from exactly the same curve the node editor presents.
+        if (style.StrokeOptions != null && style.Kind is not (ShapeKind.Line or ShapeKind.Path))
+            style = style with { Kind = ShapeKind.Path, Path = ShapeOutline(style, pixels), Corners = null };
         using var gradientPath = style.FillGradient?.Angular == true || style.StrokeGradient?.Angular == true
             ? style.Path?.Build(width, height) : null;
         var gradientBounds = gradientPath?.TightBounds;
@@ -760,7 +764,8 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Adds a live line between two document points, <see cref="ShapeLineWidth"/> thick with round ends, in the foreground color.</summary>
-    public Layer? AddLine(SKPoint from, SKPoint to) => AddLine(from, to, Foreground, ShapeLineWidth);
+    public Layer? AddLine(SKPoint from, SKPoint to) =>
+        AddLine(from, to, CurrentShapeStyle with { Kind = ShapeKind.Line, StrokeEnabled = lineEnabled });
 
     /// <summary>Adds a live line between two document points with its own color and thickness, whatever the tool is set to.</summary>
     public Layer? AddLine(SKPoint from, SKPoint to, SKColor color, double width) =>
@@ -854,8 +859,12 @@ public sealed partial class EditorSession
         }
         if (style.StrokeOptions != null)
         {
-            var ink = VectorStrokeGeometry.InkBounds(style, width, height);
+            bool primitive = style.Kind is not (ShapeKind.Line or ShapeKind.Path);
+            if (primitive) style = style with { ContourMargin = layer.Shape!.OutlineInset(width, height) };
+            var outline = primitive ? style with { Kind = ShapeKind.Path, Path = ShapeOutline(style, pixels) } : style;
+            var ink = VectorStrokeGeometry.InkBounds(outline, width, height);
             pad = Math.Max(pad, (int)Math.Ceiling(Math.Max(Math.Max(-ink.Left, ink.Right - width), Math.Max(-ink.Top, ink.Bottom - height))));
+            if (primitive && pad > 0) style = style with { ContourMargin = style.ContourMargin + pad };
         }
         if (pad > 0)
         {
@@ -1077,7 +1086,7 @@ public sealed partial class EditorSession
             {
                 // Bindings are document-local. The clipboard already carries the effective appearance.
                 layer.SharedTextStyle = null;
-                layer.SharedAppearanceStyle = null;
+                layer.SharedStrokeStyle = layer.SharedFillStyle = layer.SharedAppearanceStyle = null;
             }
         if (!copied.Profile.Equals(document.Profile))
         {

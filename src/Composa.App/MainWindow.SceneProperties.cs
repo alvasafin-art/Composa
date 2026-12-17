@@ -42,12 +42,10 @@ public sealed partial class MainWindow
         return pair;
     }
 
-    private static string SceneLabel(string title) => Locale.T(title).ToUpper(System.Globalization.CultureInfo.CurrentCulture);
-
     private static TextBlock SceneSection(string title) => new()
     {
-        Text = SceneLabel(title),
-        Foreground = Palette.Secondary, FontSize = 10.5, FontWeight = FontWeight.Medium,
+        Text = Locale.T(title),
+        Foreground = Palette.Subheading, FontSize = 12, FontWeight = FontWeight.SemiBold,
         Margin = new Thickness(0, 8, 0, 1)
     };
 
@@ -56,7 +54,7 @@ public sealed partial class MainWindow
         var button = Ui.IconButton(icon, title, action, 13);
         button.Name = name;
         button.MinWidth = button.MinHeight = 0;
-        button.Width = button.Height = 25;
+        button.Width = button.Height = 28;
         button.Padding = default;
         return button;
     }

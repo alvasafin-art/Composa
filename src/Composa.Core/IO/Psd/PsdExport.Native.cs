@@ -32,7 +32,7 @@ public static partial class PsdExport
             || (boxed.AutoBoxHeight ? layer.Pixels.Height : boxed.BoxHeight) <= TextLayout.Padding * 2))
             return "The paragraph frame is too small for a portable Photoshop text box.";
         if (layer.Text is { } text && Segments(text).Count > MaxNativeStyleRuns) return "The text has too many separate style runs for a portable Photoshop text block.";
-        if (layer.Text is { } styled && (styled.UsesCompactFrame && styled.IsBox || NeedsTypeAppearance(styled.Type) || styled.FormatRuns?.Any(r => NeedsTypeAppearance(r.Format.Type)) == true))
+        if (layer.Text is { } styled && (styled.HasGradients || styled.UsesCompactFrame && styled.IsBox || NeedsTypeAppearance(styled.Type) || styled.FormatRuns?.Any(r => NeedsTypeAppearance(r.Format.Type)) == true))
             return TypeAppearanceNote;
         if (layer.Shape is { } shape)
         {
@@ -71,6 +71,12 @@ public static partial class PsdExport
             Axes = "", Wrap = TextWrap.Word, Vertical = TextVertical.Top, Trim = false, Ellipsis = false,
             List = TextList.None, HangingList = false, CaseForms = false, CapitalSpacing = false, Figures = FigureStyle.Default
         } });
+        if (portable.HasGradients)
+            portable = portable with
+            {
+                FillGradient = null, Color = portable.Color | 0xFF000000,
+                ColorRuns = portable.ColorRuns?.Select(run => run with { FillGradient = null, Color = run.Color | 0xFF000000 }).ToArray()
+            };
         return new Layer { Name = original.Name, Pixels = original.Pixels, Transform = original.Transform, Text = portable };
     }
 
