@@ -86,6 +86,238 @@ public sealed class SceneDepthTests
     }
 
     [Fact]
+    public void Relative_focus_blur_spreads_a_line_continuously_and_preserves_the_focused_plane()
+    {
+        const int width = 161, height = 200, center = width / 2, radius = 64;
+        using var photo = Pixels.NewColor(width, height);
+        using (var canvas = new SKCanvas(photo)) canvas.Clear(SKColors.Black);
+        var depth = new float[width * height];
+        for (var y = 0; y < height; y++)
+        {
+            photo.SetPixel(center, y, SKColors.White);
+            Array.Fill(depth, y < height / 2 ? 1f : 2f, y * width, width);
+        }
+
+        var map = new MoGeMap(width, height, 1, depth, new float[depth.Length * 3])
+        {
+            ModelSha256 = RelativeSceneDepth.Hash
+        };
+        var controls = new SceneDepthControls { Focus = 0, FocusRange = 0, Radius = radius, BlurHighlights = 0 };
+        var effect = SceneDepthEffect.Capture(SceneDepthKind.FocusBlur, controls, map, null,
+            width, height, width, height, 0, SKMatrix.Identity);
+        var document = new Document(width, height);
+        document.Layers.Add(Layer.Raster("Reference line", photo));
+        document.Layers.Add(new Layer { Kind = LayerKind.Adjustment, SceneDepth = effect });
+
+        using var output = DocumentRenderer.Flatten(document);
+        Assert.Equal(SKColors.White, output.GetPixel(center, 25));
+        Assert.Equal(SKColors.Black, output.GetPixel(center + 1, 25));
+        Assert.Equal(SKColors.Black, output.GetPixel(center + radius, 175));
+        for (var offset = 1; offset <= radius / 2; offset++)
+        {
+            var right = output.GetPixel(center + offset, 175).Red;
+            Assert.True(right > 0, $"The blurred line has a gap at offset {offset}.");
+            Assert.InRange(Math.Abs(right - output.GetPixel(center - offset, 175).Red), 0, 1);
+            Assert.True(right <= output.GetPixel(center + offset - 1, 175).Red + 1);
+        }
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(.35f)]
+    [InlineData(1f)]
+    public void Gaussian_aperture_keeps_the_source_radius_highlight_and_depth_visibility_weights(float behind)
+    {
+        const int width = 39, height = 31;
+        const float radius = 24, cell = radius / 8;
+        using var photo = Pixels.NewColor(width, height);
+        var samples = new RelativeDepthAperture.Sample[width * height];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            photo.SetPixel(x, y, new SKColor((byte)(x * 6), (byte)(y * 8), (byte)(x + y)));
+            var depth = x < 16 ? .1f : x < 27 ? .5f : .95f;
+            samples[y * width + x] = new(depth, radius * MathF.Abs(depth - .3f), (x + y) % 11 == 0 ? 0 : 1 + y / 32f);
+        }
+
+        var input = new PixelBuffer(photo);
+        var aperture = new RelativeDepthAperture(input, samples, radius);
+        foreach (var (x, y) in new[] { (7, 12), (15, 16), (20, 12), (26, 16), (29, 11), (38, 30) })
+        {
+            var center = samples[y * width + x];
+            var centerShare = cell / MathF.Max(cell, center.Radius);
+            var anchor = 1 - .9f * SceneDepthSampler.Smooth(.28f, .62f, center.Radius / radius)
+                * SceneDepthSampler.Smooth(3, 12, center.Radius);
+            var total = centerShare * centerShare * center.Highlight * anchor;
+            var colors = input.Read(x, y) * total;
+            var density = 64 / (MathF.PI * radius * radius);
+            for (var sy = 0; sy < height; sy++)
+            for (var sx = 0; sx < width; sx++)
+            {
+                var other = samples[sy * width + sx];
+                var distance = MathF.Sqrt((sx - x) * (sx - x) + (sy - y) * (sy - y));
+                if (other.Highlight <= 0 || other.Radius < distance) continue;
+                var share = cell / MathF.Max(cell, MathF.Max(center.Radius, other.Radius));
+                var weight = density * share * share * other.Highlight * (other.Depth > center.Depth + 1e-4f ? behind : 1)
+                    * other.AreaScale * other.Coverage(distance * distance);
+                colors += input.Read(sx, sy) * weight;
+                total += weight;
+            }
+            var result = aperture.Gather(x, y, center, behind);
+            for (var channel = 0; channel < 4; channel++)
+                Assert.InRange(MathF.Abs(result[channel] - colors[channel] / total), 0, 1f / 255);
+        }
+    }
+
+    [Fact]
+    public void The_circle_of_confusion_scales_the_gaussian_width()
+    {
+        var narrow = new RelativeDepthAperture.Sample(.8f, 20, 1);
+        var wide = new RelativeDepthAperture.Sample(.9f, 40, 1);
+
+        Assert.Equal(1, narrow.Coverage(0));
+        Assert.InRange(MathF.Abs(narrow.Coverage(100) - MathF.Exp(-.78125f)), 0, .0001f);
+        Assert.Equal(narrow.Coverage(100), wide.Coverage(400));
+        Assert.True(wide.Coverage(100) > narrow.Coverage(100));
+    }
+
+    [Fact]
+    public void Gaussian_defocus_respects_which_plane_is_in_front()
+    {
+        const int size = 129, edge = size / 2;
+        using var photo = Pixels.NewColor(size, size);
+        var depth = new float[size * size];
+        for (var y = 0; y < size; y++)
+        for (var x = 0; x < size; x++)
+        {
+            var near = x < edge;
+            photo.SetPixel(x, y, near ? SKColors.Red : SKColors.Blue);
+            depth[y * size + x] = near ? 1 : 2;
+        }
+        var map = new MoGeMap(size, size, 1, depth, new float[depth.Length * 3]) { ModelSha256 = RelativeSceneDepth.Hash };
+        var controls = new SceneDepthControls { Focus = 0, Radius = 32, FocusRange = 0, BlurHighlights = 0, EdgeSmoothing = 0 };
+        var effect = SceneDepthEffect.Capture(SceneDepthKind.FocusBlur, controls, map, null,
+            size, size, size, size, 0, SKMatrix.Identity);
+        var document = new Document(size, size);
+        document.Layers.Add(Layer.Raster("Two planes", photo));
+        var layer = new Layer { Kind = LayerKind.Adjustment, SceneDepth = effect };
+        document.Layers.Add(layer);
+
+        using var nearFocused = DocumentRenderer.Flatten(document);
+        Assert.Equal(SKColors.Red, nearFocused.GetPixel(edge - 1, edge));
+        Assert.Equal(SKColors.Blue, nearFocused.GetPixel(edge, edge));
+
+        layer.SceneDepth = effect with { Controls = controls with { Focus = 1 } };
+        using var farFocused = DocumentRenderer.Flatten(document);
+        var overlap = farFocused.GetPixel(edge + 4, edge);
+        Assert.InRange(overlap.Red, 20, 200);
+        Assert.InRange(overlap.Blue, 55, 235);
+        Assert.Equal(SKColors.Blue, farFocused.GetPixel(edge + 33, edge));
+    }
+
+    [Fact]
+    public void Shared_depth_blur_frame_matches_a_partial_band_refresh()
+    {
+        const int width = 512, height = 640, mapWidth = 24, mapHeight = 30;
+        using var photo = Pixels.NewColor(width, height);
+        using (var canvas = new SKCanvas(photo))
+        using (var paint = new SKPaint())
+        {
+            canvas.Clear(new(38, 66, 51));
+            paint.Color = new(195, 135, 72);
+            for (var x = 0; x < width; x += 18)
+                canvas.DrawRect(SKRect.Create(x, 0, 7, height), paint);
+            paint.Color = new(200, 214, 230);
+            for (var y = 0; y < height; y += 23)
+                canvas.DrawRect(SKRect.Create(0, y, width, 3), paint);
+        }
+        var depth = new float[mapWidth * mapHeight];
+        for (var y = 0; y < mapHeight; y++)
+        for (var x = 0; x < mapWidth; x++)
+            depth[y * mapWidth + x] = x < 9 ? 1.23f : 1.8f + y / 200f;
+        var map = new MoGeMap(mapWidth, mapHeight, 1, depth, new float[depth.Length * 3])
+        {
+            ModelSha256 = RelativeSceneDepth.Hash
+        };
+        var controls = new SceneDepthControls { Focus = .23, Radius = 32, FocusRange = .08, EdgeSmoothing = 0 };
+        var effect = SceneDepthEffect.Capture(SceneDepthKind.FocusBlur, controls, map, null,
+            width, height, width, height, 0, SKMatrix.Identity);
+        var document = new Document(width, height);
+        document.Layers.Add(Layer.Raster("Depth blur source", photo));
+        document.Layers.Add(new Layer { Kind = LayerKind.Adjustment, SceneDepth = effect });
+
+        using var full = DocumentRenderer.Flatten(document);
+        using var partial = Pixels.NewColor(width, height);
+        var damage = new SKRectI(130, 178, 430, 462);
+        DocumentRenderer.RenderViewport(document, partial, damage, RenderView.Identity, null,
+            viewport: document.Bounds, exactDamage: true);
+        for (var y = damage.Top; y < damage.Bottom; y++)
+        for (var x = damage.Left; x < damage.Right; x++)
+            Assert.Equal(full.GetPixel(x, y), partial.GetPixel(x, y));
+    }
+
+    [Fact]
+    public void Defocused_point_fades_at_the_aperture_rim_without_a_visible_sharp_copy()
+    {
+        const int size = 81, center = size / 2, radius = 32;
+        using var photo = Pixels.NewColor(size, size);
+        using (var canvas = new SKCanvas(photo)) canvas.Clear(SKColors.Black);
+        photo.SetPixel(center, center, SKColors.White);
+        var sample = new RelativeDepthAperture.Sample(.9f, radius, 1);
+        var samples = Enumerable.Repeat(sample, size * size).ToArray();
+        var aperture = new RelativeDepthAperture(new PixelBuffer(photo), samples, radius);
+
+        float At(int offset) => aperture.Gather(center + offset, center, sample, behind: 1).R;
+        Assert.InRange(At(0), 0, 1f / 255);
+        Assert.True(At(radius - 3) > At(radius - 1));
+        Assert.True(At(radius - 1) > At(radius));
+        Assert.Equal(0, At(radius));
+    }
+
+    [Fact]
+    public void Interpolated_aperture_stays_close_to_dense_blur_and_keeps_the_focused_plane()
+    {
+        const int size = 88, radius = 28;
+        using var photo = Pixels.NewColor(size, size);
+        var samples = new RelativeDepthAperture.Sample[size * size];
+        for (var y = 0; y < size; y++)
+        for (var x = 0; x < size; x++)
+        {
+            var level = (byte)(40 + 30 * ((x * 7 + y * 11) % 5));
+            photo.SetPixel(x, y, new SKColor(level, (byte)(x * 2), (byte)(y * 2)));
+            samples[y * size + x] = x < 24 ? new(.25f, 0, 1) : new(.85f, 22, 1);
+        }
+
+        var aperture = new RelativeDepthAperture(new PixelBuffer(photo), samples, radius);
+        var points = new[] { (21, 35), (26, 41), (31, 53), (47, 37), (58, 46) };
+        PixelValue At(int x, int y) => aperture.Gather(x, y, samples[y * size + x], x < 24 ? 0 : 1);
+        var exact = points.Select(p => At(p.Item1, p.Item2)).ToArray();
+
+        aperture.PrepareGrid(0, 0, 1, 22, parallel: true);
+        Assert.Equal(exact[0], At(21, 35));
+        for (var i = 1; i < points.Length; i++)
+        {
+            var value = At(points[i].Item1, points[i].Item2);
+            for (var channel = 0; channel < 4; channel++)
+                Assert.InRange(MathF.Abs(value[channel] - exact[i][channel]), 0, 3f / 255);
+        }
+
+        // A band can start between grid points. Its overlapping results must use the same grid phase.
+        const int left = 5, top = 7, bandWidth = size - left, bandHeight = size - top;
+        using var band = Pixels.NewColor(bandWidth, bandHeight);
+        using (var canvas = new SKCanvas(band)) canvas.DrawBitmap(photo, -left, -top);
+        var bandSamples = new RelativeDepthAperture.Sample[bandWidth * bandHeight];
+        for (var row = 0; row < bandHeight; row++)
+            Array.Copy(samples, (row + top) * size + left, bandSamples, row * bandWidth, bandWidth);
+        var bandAperture = new RelativeDepthAperture(new PixelBuffer(band), bandSamples, radius, left, top);
+        bandAperture.PrepareGrid(left, top, 1, 22, parallel: false);
+        var bandValue = bandAperture.Gather(47 - left, 37 - top, samples[37 * size + 47], behind: 1);
+        var wholeValue = At(47, 37);
+        for (var channel = 0; channel < 4; channel++)
+            Assert.InRange(MathF.Abs(bandValue[channel] - wholeValue[channel]), 0, .00001f);
+    }
+
+    [Fact]
     public void Planning_covers_all_measured_ramps_even_when_several_are_disjoint()
     {
         var ramps = Enumerable.Range(0, 9)

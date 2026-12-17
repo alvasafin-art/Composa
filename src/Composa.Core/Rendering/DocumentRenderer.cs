@@ -1,5 +1,6 @@
 using Composa.Model;
 using Composa.ColorManagement;
+using Composa.Vision;
 using SkiaSharp;
 
 namespace Composa.Rendering;
@@ -83,16 +84,18 @@ internal sealed class Tile : IDisposable
     public ColorDepth Depth { get; }
     public SKRect DocumentBounds { get; }
     internal LayerEffectsRenderer.Frame? EffectFrame { get; }
+    internal bool ParallelDepthBlur { get; }
     private readonly RgbProfile profile;
     private readonly SKRectI? sampled;
 
     public Tile(SKRectI area, RenderView view, bool mask = false, ColorDepth depth = ColorDepth.Eight, RgbProfile? profile = null,
-        SKRectI? sampled = null, LayerEffectsRenderer.Frame? effectFrame = null)
+        SKRectI? sampled = null, LayerEffectsRenderer.Frame? effectFrame = null, bool parallelDepthBlur = false)
     {
         Area = area;
         View = view;
         Depth = depth;
         EffectFrame = effectFrame;
+        ParallelDepthBlur = parallelDepthBlur;
         // Keep a sampling fringe and account for float rounding at band edges.
         this.sampled = sampled;
         DocumentBounds = SamplingBounds(sampled ?? area, view);
@@ -122,7 +125,7 @@ internal sealed class Tile : IDisposable
         view.Origin.X + (area.Right + SamplingFringe) / view.Scale, view.Origin.Y + (area.Bottom + SamplingFringe) / view.Scale);
 
     /// <summary>A sibling buffer over the same area.</summary>
-    public Tile Sibling(bool mask = false) => new(Area, View, mask, Depth, profile, sampled, EffectFrame);
+    public Tile Sibling(bool mask = false) => new(Area, View, mask, Depth, profile, sampled, EffectFrame, ParallelDepthBlur);
 
     /// <summary>Draws a bitmap covering the same area straight onto this tile, pixel for pixel.</summary>
     public void DrawRaw(SKBitmap bitmap, SKPaint? paint = null)
@@ -424,10 +427,26 @@ public static partial class DocumentRenderer
         // adjustments: their bands are rendered with a halo of the picture around them that is then left out.
         // A tall exposed strip can be cheap in pixels but still composite many layers.
         var work = (long)area.Width * area.Height * (parallelizeLayerStrips ? Math.Clamp(layers.Count, 1, 4) : 1);
-        var bands = gpuBandHeight is { } height ? (area.Height + height - 1) / height
-            : work < 300_000 ? 1 : Math.Clamp(area.Height / 48, 1, Environment.ProcessorCount);
-        var bandHeight = gpuBandHeight ?? (area.Height + bands - 1) / bands;
         var margin = (int)Math.Ceiling(samplingMargin * view.Scale);
+        var workers = Environment.ProcessorCount;
+        var usualBands = gpuBandHeight is { } height ? (area.Height + height - 1) / height
+            : work < 300_000 ? 1 : Math.Clamp(area.Height / 48, 1, workers);
+        // Wide depth blur spends more time in the adjustment than in compositing. Larger
+        // bands reuse the sampling pyramid, with a bound on the padded size of each band.
+        const int depthBandPixelLimit = 1_500_000;
+        var depthBandHeight = depthBandPixelLimit / (area.Width + 2L * margin) - 2L * margin;
+        var depthBands = depthBandHeight > 0 ? (int)((area.Height + depthBandHeight - 1) / depthBandHeight) : int.MaxValue;
+        var useDepthBands = gpuBandHeight == null && margin >= 8 && area == changed && work >= 65_536 && depthBands <= usualBands &&
+            document.AllLayers().Any(layer =>
+            {
+                var shown = Resolve(layer, options);
+                return shown.Visible && shown.Opacity > 0 && document.IsEffectivelyVisible(shown) &&
+                    shown.SceneDepth is { Kind: SceneDepthKind.FocusBlur } effect &&
+                    RelativeSceneDepth.DetailOf(effect.Map).HasValue;
+            });
+        var bands = useDepthBands ? depthBands : usualBands;
+        var parallelDepthBlur = useDepthBands && bands <= Math.Max(1, workers / 2);
+        var bandHeight = gpuBandHeight ?? (area.Height + bands - 1) / bands;
         // Preserve the original band boundaries. A fully covering normal layer makes the
         // entire prefix irrelevant, including its effect preparation and tile checkpoints.
         if (backdrop == null && captureGpuBackdrop == null && margin == 0 && document.WorkingDepth == ColorDepth.Eight &&
@@ -525,7 +544,8 @@ public static partial class DocumentRenderer
             var sampled = changed;
             if (margin > 0) sampled.Inflate(margin, margin);
             using var tile = new Tile(padded, view, depth: depth, profile: document.Profile,
-                sampled: exactDamage && !stableColumns ? Geometry.Intersect(sampled, padded) : null, effectFrame: effectFrame);
+                sampled: exactDamage && !stableColumns ? Geometry.Intersect(sampled, padded) : null,
+                effectFrame: effectFrame, parallelDepthBlur: parallelDepthBlur);
             var coverage = padded;
             if (!stableColumns && (exactDamage || clipBandWidth && !cropBandWidth && (copyLeft != left || copyRight != right)))
             {
@@ -1104,10 +1124,12 @@ public static partial class DocumentRenderer
         CanvasPerformanceTrace.StageCompleted("Adjustment raster copy", copyStart);
         var adjustmentStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        // Bands already run side by side, so the adjustment itself stays on this thread.
+        // Bands already run side by side unless depth blur is processing a shared frame.
         var parallel = tile.Area.Height * (long)tile.Area.Width > 2_000_000;
         adjustment?.Apply(adjusted, adjusted.Info.Rect, originX, originY, step, parallel);
-        if (depth != null) SceneDepthRenderer.Apply(depth, tile.Bitmap, adjusted, originX, originY, step, parallel);
+        if (depth != null)
+            SceneDepthRenderer.Apply(depth, tile.Bitmap, adjusted, originX, originY, step,
+                parallel || tile.ParallelDepthBlur && depth.Kind == SceneDepthKind.FocusBlur);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Adjustment kernel", adjustmentStart);
         var mixStart = System.Diagnostics.Stopwatch.GetTimestamp();
