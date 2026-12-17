@@ -74,7 +74,7 @@ Position and size stays open while you scroll a tall inspector. In a short stack
 
 Choose a text or appearance style from the library button in its section. Click the pencil to edit the definition. **Update from selection** copies the current layer settings into the draft. Review the affected layer count and save to update the linked layers. Local overrides on other layers are preserved. The document color picker copies just the color. Typography, effects and opacity stay independent.
 
-Use the four rounded squares beside **Fill** or **Stroke** to create, apply and edit document paint styles. A paint style stores the color or gradient independently of the stroke width. Select several compatible shapes to apply the same paint in one undo step. Select characters while editing text to change just their paint.
+Use the swatch fan beside **Fill** or **Stroke** to create, apply and edit document paint styles. A paint style stores the color or gradient independently of the stroke width. Select several compatible shapes to apply the same paint in one undo step. Select characters while editing text to change just their paint.
 
 Click the swatch to choose a solid, linear, radial or angular fill. Click the gradient strip to add or select a stop. Drag a stop or type its position. **Alpha** affects the selected stop. **Opacity** affects the entire gradient. The same controls appear for shape fills, strokes and text gradients. To place a closed stroke inside, outside or across a path, use the button beside the width.
 

@@ -140,10 +140,8 @@ public sealed partial class MainWindow
     private Button DocumentColors(EditorSession owner, Action<uint> apply, LayerStyleKind kind = LayerStyleKind.Fill)
     {
         var title = kind == LayerStyleKind.Stroke ? "Stroke styles" : "Fill styles";
-        var button = Ui.IconButton(StyleSwatches, title, () => { });
+        var button = StyleLibraryButton(title);
         button.Name = "DocumentColorPicker";
-        button.Width = button.Height = 28;
-        button.Padding = default;
         button.Click += (_, _) =>
         {
             if (owner != session || !button.IsEffectivelyVisible) return;

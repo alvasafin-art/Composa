@@ -29,17 +29,20 @@ public sealed partial class MainWindow
         .. Enum.GetValues<LayerEffectKind>().Select(kind => (AppearanceStyleDefinition.EffectField(kind), LayerEffects.DisplayName(kind)))
     ];
 
-    // A fan of colour samples, distinct from path operations and the layout grid.
+    // Three swatches share one pivot. Draw only the visible edges at 18 DIP.
     private static readonly Icons.Icon StyleSwatches = new(
-        "M5 3H8Q10 3 10 5V8Q10 10 8 10H5Q3 10 3 8V5Q3 3 5 3Z " +
-        "M16 3H19Q21 3 21 5V8Q21 10 19 10H16Q14 10 14 8V5Q14 3 16 3Z " +
-        "M5 14H8Q10 14 10 16V19Q10 21 8 21H5Q3 21 3 19V16Q3 14 5 14Z " +
-        "M16 14H19Q21 14 21 16V19Q21 21 19 21H16Q14 21 14 19V16Q14 14 16 14Z");
+        "M3.33 4.67Q3.33 3.33 4.67 3.33H8.67Q10 3.33 10 4.67V17.33A3.335 3.335 0 0 1 3.33 17.33Z " +
+        "M10 9.33L14 5.33Q14.67 4.66 15.34 5.33L18.67 8.66Q19.34 9.33 18.67 10L9 19.67 " +
+        "M14.67 14H19.33Q20.67 14 20.67 15.33V19.33Q20.67 20.67 19.33 20.67H6.67");
+
+    private static Button StyleLibraryButton(string title) =>
+        StyleIcon(StyleSwatches, title, () => { }, 18);
+
     private static readonly Icons.Icon EditStyleIcon = new("M4 16L16 4Q17 3 18 4L20 6Q21 7 20 8L8 20L3 21ZM14 6L18 10");
 
-    private static Button StyleIcon(Icons.Icon icon, string title, Action click)
+    private static Button StyleIcon(Icons.Icon icon, string title, Action click, double size = 16)
     {
-        var button = Ui.IconButton(icon, title, click);
+        var button = Ui.IconButton(icon, title, click, size);
         button.Width = button.Height = 28;
         button.MinWidth = button.MinHeight = 0;
         button.Padding = default;
@@ -54,7 +57,7 @@ public sealed partial class MainWindow
         var owner = new WeakReference<EditorSession>(source);
         bool text = kind == LayerStyleKind.Text;
         var title = text ? "Text styles" : "Appearance styles";
-        var picker = StyleIcon(StyleSwatches, title, () => { });
+        var picker = StyleLibraryButton(title);
         picker.Name = text ? "SharedTextStylePicker" : "SharedAppearanceStylePicker";
         picker.Click += (_, _) =>
         {
