@@ -1,5 +1,9 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Composa.App.Controls;
 using Avalonia.Platform.Storage;
 using Composa.App.Dialogs;
 using Composa.Editing;
@@ -12,47 +16,141 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
-    private async Task EditArtboard()
+    private void EditArtboard()
     {
-        if (session is not { ActiveArtboard: { } board } target) return;
-        var name = new TextBox { Text = board.Name, MaxLength = 200 };
-        var x = Ui.Number(board.X, -Artboard.MaxPosition, Artboard.MaxPosition, _ => { }, width: 110);
-        var y = Ui.Number(board.Y, -Artboard.MaxPosition, Artboard.MaxPosition, _ => { }, width: 110);
-        var width = Ui.Number(board.Contents.Width, 1, DocumentLimits.MaxSide, _ => { }, width: 110);
-        var height = Ui.Number(board.Contents.Height, 1, DocumentLimits.MaxSide, _ => { }, width: 110);
-        var presets = new ComboBox { ItemsSource = new[] { Locale.T("Custom"), "1080 × 1080", "1080 × 1920", "1920 × 1080", "1200 × 628" }, SelectedIndex = 0 };
+        if (session?.ActiveArtboard is not { } board) return;
+        session.FocusArtboard(board.Id);
+        FocusProperty("ArtboardName");
+    }
+
+    private void BuildArtboardProperties(StackPanel body, Guid id)
+    {
+        // An inactive board may still be held by a history snapshot. Resolve the
+        // current model at every edit, including after a resize or an undo.
+        var binding = optionsTarget;
+        Artboard? Current() => binding == optionsTarget && session?.ActiveArtboard is { } live &&
+            live.Id == id && session.ActiveLayer == null ? live : null;
+        bool syncing = false;
+        Action? refresh = null;
+        var values = new List<NumericUpDown>();
         var sizes = new (int Width, int Height)[] { (1080, 1080), (1080, 1920), (1920, 1080), (1200, 628) };
-        presets.SelectionChanged += (_, _) =>
+        var preset = new ComboBox
         {
-            if (presets.SelectedIndex <= 0) return;
-            var size = sizes[presets.SelectedIndex - 1];
-            width.Value = size.Width;
-            height.Value = size.Height;
+            Name = "ArtboardPreset", HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = sizes.Select(size => $"{size.Width} × {size.Height}").Prepend(Locale.T("Custom")).ToArray()
         };
-        var background = new TextBox
+        AutomationProperties.SetName(preset, Locale.T("Size"));
+        var name = new PaintValueField("ArtboardName", double.NaN, text => Apply(title: text))
         {
-            Text = board.Background is { } color ? $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}" : "",
-            Watermark = Locale.T("Transparent"),
-            MaxLength = 7
+            MaxLength = Artboard.MaxNameLength, FontSize = 13, Height = 30, Padding = new Thickness(8, 0)
         };
-        var body = Ui.Column(8, Ui.Label("Artboard Name"), name,
-            Ui.Row(8, Ui.Label("X"), x, Ui.Label("Y"), y), presets,
-            Ui.Row(8, Ui.Label("Width"), width, Ui.Label("Height"), height),
-            Ui.Label("Artboard Background (#RRGGBB)"), background);
-        if (!await new DialogWindow("Artboard Properties", body).Ask(this) || target.ActiveArtboard?.Id != board.Id) return;
-        try
+        AutomationProperties.SetName(name, Locale.T("Artboard Name"));
+        var swatch = new ColorSwatch { Width = 20, Height = 20, CornerRadius = new CornerRadius(4) };
+        var pickerButton = new Button
         {
-            SKColor? backgroundColor = null;
-            if (!string.IsNullOrWhiteSpace(background.Text))
+            Name = "ArtboardSwatch", Classes = { "flat" }, Content = swatch,
+            Padding = default, Height = 28, Width = 28
+        };
+        Locale.Tip(pickerButton, "Background Color");
+        AutomationProperties.SetName(pickerButton, Locale.T("Background Color"));
+        var background = new PaintValueField("ArtboardBackground", double.NaN, text =>
+        {
+            if (text.Length == 0) Apply(clear: true);
+            else if (PaintValueField.TryRgb(text, out var rgb)) Apply(backgroundColor: new SKColor(rgb | 0xff000000));
+            else ShowProblem(Locale.T("Enter a background color in #RRGGBB format."));
+        }) { PlaceholderText = Locale.T("Transparent"), MaxLength = 7, Height = 28, FontSize = 13 };
+        AutomationProperties.SetName(background, Locale.T("Artboard Background (#RRGGBB)"));
+        var remove = Ui.IconButton(Icons.Trash, "Remove artboard background", () => Apply(clear: true));
+        remove.Name = "RemoveArtboardBackground";
+        pickerButton.Click += (_, _) =>
+        {
+            if (!CanPickColor || session is not { } owner || Current() is not { } selected) return;
+            var pending = selected.Background ?? SKColors.White;
+            var picker = ColorPicker(owner, pending);
+            var edit = new ColorEdit(this, owner, null);
+            picker.Changed += color => edit.Preview(() =>
             {
-                if (!SKColor.TryParse(background.Text, out var parsed)) throw new ArgumentException(Locale.T("Enter a background color in #RRGGBB format."));
-                backgroundColor = parsed;
-            }
-            target.SetArtboard(name.Text ?? "", SKRectI.Create((int)(x.Value ?? board.X), (int)(y.Value ?? board.Y),
-                (int)(width.Value ?? board.Contents.Width), (int)(height.Value ?? board.Contents.Height)), backgroundColor);
+                pending = color;
+                Paint(color);
+            });
+            _ = ShowLocalColor(pickerButton, "Background Color", picker, picker.Set, edit, accept =>
+            {
+                if (accept) Apply(backgroundColor: pending);
+                else Sync();
+            });
+        };
+
+        void Paint(SKColor? color)
+        {
+            swatch.Background = new SolidColorBrush((color ?? SKColors.Transparent).ToDisplay(session!.Document.Profile, DisplayProfile));
+            background.Show(color is { } c ? $"#{c.Red:X2}{c.Green:X2}{c.Blue:X2}" : "");
+            remove.IsEnabled = color != null;
         }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
-        { await Prompts.Alert(this, "Artboard Properties", error.Message); }
+
+        void Sync()
+        {
+            if (syncing || Current() is not { } board) return;
+            syncing = true;
+            try
+            {
+                name.Show(board.Name);
+                var bounds = board.Bounds;
+                int[] fields = [bounds.Left, bounds.Top, bounds.Width, bounds.Height];
+                for (int i = 0; i < fields.Length; i++) values[i].Value = fields[i];
+                preset.SelectedIndex = Array.IndexOf(sizes, (bounds.Width, bounds.Height)) + 1;
+                Paint(board.Background);
+            }
+            finally { syncing = false; }
+        }
+
+        void Apply(string? title = null, SKRectI? rect = null, SKColor? backgroundColor = null, bool clear = false)
+        {
+            if (syncing || Current() is not { } board || session!.IsInteracting || IsDragging) return;
+            try
+            {
+                session.SetArtboard(title ?? board.Name, rect ?? board.Bounds, clear ? null : backgroundColor ?? board.Background);
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+            { ShowProblem(Locale.Message(error.Message)); }
+            finally { refresh?.Invoke(); }
+        }
+
+        Border Field(string label, string key, int index)
+        {
+            var number = Ui.Number(index < 2 ? 0 : 1, index < 2 ? -Artboard.MaxPosition : 1,
+                index < 2 ? Artboard.MaxPosition : DocumentLimits.MaxSide, value =>
+            {
+                if (syncing || Current() is not { } board) return;
+                var b = board.Bounds;
+                var n = (int)Math.Round(value);
+                Apply(rect: SKRectI.Create(index == 0 ? n : b.Left, index == 1 ? n : b.Top,
+                    index == 2 ? n : b.Width, index == 3 ? n : b.Height));
+            });
+            number.Name = "Artboard" + key;
+            values.Add(number);
+            var field = GeometryCell(Ui.Label(label), number);
+            AutomationProperties.SetName(number, Locale.T(key));
+            return field;
+        }
+
+        preset.SelectionChanged += (_, _) =>
+        {
+            if (syncing || Current() is not { } board || preset.SelectedIndex < 1) return;
+            var size = sizes[preset.SelectedIndex - 1];
+            Apply(rect: SKRectI.Create(board.X, board.Y, size.Width, size.Height));
+        };
+        body.Children.Add(Ui.EditableSurface(PaintLayout.Surface(name), name));
+        body.Children.Add(InspectorHeading("Position and size"));
+        body.Children.Add(PropertyPair(Field("X", "X", 0), Field("Y", "Y", 1), 184));
+        body.Children.Add(PropertyPair(Field("W", "Width", 2), Field("H", "Height", 3), 184));
+        body.Children.Add(preset);
+        body.Children.Add(InspectorRule());
+        body.Children.Add(InspectorHeading("Background"));
+        var color = Ui.EditableSurface(PaintLayout.Surface(PaintLayout.Columns("Auto,*", 4, pickerButton, background)), background);
+        body.Children.Add(InspectorRail(color, remove));
+        refresh = Sync;
+        refreshOptions += refresh;
+        Sync();
     }
 
     private void DuplicateArtboard()

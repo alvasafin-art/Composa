@@ -81,6 +81,27 @@ public sealed partial class MainWindow
         var original = target.CurrentTextStyle;
         var edit = new ColorEdit(this, target, layer != null ? "Change Text Style" : null);
         var first = textSwatch ? new SKColor(target.CurrentTextColor) : foreground ? target.Foreground : target.Background;
+        if (textSwatch)
+        {
+            var ink = (uint)first;
+            var gradient = target.CurrentTextGradient;
+            var content = VectorPaintDialog.Build(this, "Text", ink, gradient, (color, fill) => edit.Preview(() =>
+            {
+                ink = fill == null ? color | 0xFF000000 : color;
+                gradient = fill;
+                if (typing != null) typing.PreviewColor(original, ink, gradient);
+                else if (layer != null) target.PreviewTextStyle(layer, st => st.WithPaint(ink, gradient, 0, 0));
+                if (anchor is ColorSwatch swatch) swatch.Background = PaintSwatchBrush(target, ink, gradient);
+                if (gradient == null) foregroundSwatch.Background = new SolidColorBrush(new SKColor(ink).ToDisplay(target.Document.Profile, DisplayProfile));
+            }), true, out var sample);
+            return ShowLocalColor(anchor, "Text Color", content, sample, edit, accepted =>
+            {
+                typing?.FinishColor(original, accepted);
+                if (!accepted) return;
+                if (gradient == null) target.Foreground = new SKColor(ink);
+                if (typing == null && target.ActiveLayer?.Text == null) target.SetTextPaint(ink, gradient);
+            }, PaintLayout.Width);
+        }
         var picker = ColorPicker(target, first);
         picker.Changed += color => edit.Preview(() =>
         {
@@ -90,14 +111,13 @@ public sealed partial class MainWindow
             (foreground ? foregroundSwatch : backgroundSwatch).Background = paint;
             if (anchor is ColorSwatch swatch) swatch.Background = paint;
         });
-        return ShowLocalColor(anchor, textSwatch ? "Text Color" : foreground ? "Foreground Color" : "Background Color",
+        return ShowLocalColor(anchor, foreground ? "Foreground Color" : "Background Color",
             picker, picker.Set, edit, accepted =>
             {
                 if (typing != null) typing.FinishColor(original, accepted);
                 if (!accepted) return;
                 if (foreground) target.Foreground = picker.Color;
                 else target.Background = picker.Color;
-                if (textSwatch && typing == null && target.ActiveLayer?.Text == null) target.SetTextColor((uint)picker.Color);
             });
     }
 
@@ -159,6 +179,8 @@ public sealed partial class MainWindow
             double x = toolbar ? at.X - w / 2 : at.X + anchor.Bounds.Width + 8;
             double y = toolbar ? at.Y + anchor.Bounds.Height + 8 : at.Y - 16;
             if (!toolbar && x + w > area.Width - 8) x = at.X - w - 8;
+            if (inspectorHost.IsVisualAncestorOf(anchor) && inspectorHost.TranslatePoint(default, colorOverlay) is { } edge)
+                x = edge.X > area.Width / 2 ? edge.X - w - 8 : edge.X + inspectorHost.Bounds.Width + 8;
             if (area.Width < 700 && h > area.Height - at.Y - anchor.Bounds.Height && toolbar && at.X < area.Width / 2)
                 x = at.X + anchor.Bounds.Width + 8;
             x = Math.Clamp(x, 8, Math.Max(8, area.Width - w - 8));
@@ -237,7 +259,9 @@ public sealed partial class MainWindow
 
     private void LocalColorPointer(object? sender, PointerPressedEventArgs e)
     {
-        if (finishColor == null || e.Source is not Visual source || colorOverlay.IsVisualAncestorOf(source)) return;
+        if (finishColor == null || e.Source is not Visual source || TopLevel.GetTopLevel(source) != this ||
+            colorOverlay.IsVisualAncestorOf(source) || source is ComboBoxItem || source.FindAncestorOfType<ComboBoxItem>() != null ||
+                colorOverlay.GetVisualDescendants().OfType<ComboBox>().Any(combo => combo.IsDropDownOpen)) return;
         if (source == canvas && e.GetCurrentPoint(canvas).Properties.IsLeftButtonPressed && session is { } target)
         {
             e.Handled = true;

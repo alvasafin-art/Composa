@@ -366,23 +366,29 @@ public sealed class GradientEditor : StackPanel
             context.DrawRectangle(Brushes.Transparent,null,new Rect(Bounds.Size));
             var dark = new SolidColorBrush(Color.Parse("#555555")); var light = new SolidColorBrush(Color.Parse("#888888"));
             var bar=new Rect(7,10,Math.Max(1,Bounds.Width-14),24);
-            for (double y=bar.Y; y<bar.Bottom; y+=8)
-                for (double x=bar.X; x<bar.Right; x+=8)
-                    context.DrawRectangle((((int)(x-bar.X)/8+(int)(y-bar.Y)/8)%2==0) ? dark : light,null,
-                        new Rect(x,y,Math.Min(8,bar.Right-x),Math.Min(8,bar.Bottom-y)));
-            if (bitmap != null) context.DrawImage(bitmap,bar);
+            using (context.PushClip(new RoundedRect(bar, PairedStops ? 5 : 0)))
+            {
+                for (double y=bar.Y; y<bar.Bottom; y+=8)
+                    for (double x=bar.X; x<bar.Right; x+=8)
+                        context.DrawRectangle((((int)(x-bar.X)/8+(int)(y-bar.Y)/8)%2==0) ? dark : light,null,
+                            new Rect(x,y,Math.Min(8,bar.Right-x),Math.Min(8,bar.Bottom-y)));
+                if (bitmap != null) context.DrawImage(bitmap,bar);
+            }
             foreach (var stop in stops.Colors)
             {
                 var color = new SKColor(stop.Color).ToDisplay(profile, displayProfile);
-                context.DrawEllipse(new SolidColorBrush(color), ColorSwatch.NeedsEdge(color, Palette.Window.Color) ? ColorSwatch.ContrastPen : null,
-                    new Point(bar.X+DisplayPosition(stop.Position)*bar.Width,8),5,5);
+                var center = new Point(bar.X + DisplayPosition(stop.Position) * bar.Width, PairedStops ? bar.Center.Y : 8);
+                if (PairedStops)
+                {
+                    var selected = SelectedPosition == stop.Position;
+                    double radius = selected ? 6 : 4.5;
+                    context.DrawEllipse(Brushes.Black, null, center, radius + 1.5, radius + 1.5);
+                    context.DrawEllipse(new SolidColorBrush(color), new Pen(Brushes.White, selected ? 2 : 1), center, radius, radius);
+                }
+                else context.DrawEllipse(new SolidColorBrush(color),
+                    ColorSwatch.NeedsEdge(color, Palette.Window.Color) ? ColorSwatch.ContrastPen : null, center, 5, 5);
             }
-            if (PairedStops)
-            {
-                if (SelectedPosition is {} selected)
-                    context.DrawEllipse(null,new Pen(Palette.Accent,2),new Point(bar.X+DisplayPosition(selected)*bar.Width,8),6,6);
-                return;
-            }
+            if (PairedStops) return;
             foreach (var stop in stops.Opacities)
             {
                 byte level=(byte)Math.Round(stop.Opacity*255);

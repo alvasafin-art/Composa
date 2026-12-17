@@ -5,8 +5,13 @@ namespace Composa.Editing;
 
 public sealed partial class EditorSession
 {
-    public static bool SupportsStyle(Layer layer, LayerStyleKind kind) => kind == LayerStyleKind.Text
-        ? layer.Text != null : !layer.IsAdjustment && (layer.Pixels != null || layer.IsGroup);
+    public static bool SupportsStyle(Layer layer, LayerStyleKind kind) => kind switch
+    {
+        LayerStyleKind.Text => layer.Text != null,
+        LayerStyleKind.Fill => layer.Text != null || layer.Shape is { Kind: not ShapeKind.Line },
+        LayerStyleKind.Stroke => layer.Shape != null,
+        _ => !layer.IsAdjustment && (layer.Pixels != null || layer.IsGroup)
+    };
 
     public LayerStyleDefinition? LinkedStyle(Layer layer, LayerStyleKind kind) =>
         layer.StyleBinding(kind) is { } binding && document.Styles.TryGetValue(binding.Id, out var style)
@@ -19,12 +24,12 @@ public sealed partial class EditorSession
     public StyleFields StyleOverrides(Layer layer, LayerStyleKind kind)
     {
         if (LinkedStyle(layer, kind) is not { } style) return StyleFields.None;
-        var differences = style.Text is { } text ? text.Differences(layer.Text!)
+        var differences = style.Paint is { } paint ? paint.Differences(layer) : style.Text is { } text ? text.Differences(layer.Text!)
             : style.Appearance!.Differences(AppearanceStyleDefinition.From(layer));
         return (differences | layer.StyleBinding(kind)!.Overrides) & ApplicableFields(layer, style);
     }
 
-    private static StyleFields ApplicableFields(Layer layer, LayerStyleDefinition style) => style.Kind == LayerStyleKind.Text
+    private static StyleFields ApplicableFields(Layer layer, LayerStyleDefinition style) => style.Paint != null ? style.Fields : style.Kind == LayerStyleKind.Text
         ? StyleFields.Text : style.Fields & AppearanceStyleDefinition.From(layer).Fields;
 
     public bool IsStyleNameAvailable(LayerStyleKind kind, string? name, Guid? editing = null) =>
@@ -32,7 +37,7 @@ public sealed partial class EditorSession
             style.Id != editing && style.Kind == kind && string.Equals(style.Name, normalized, StringComparison.OrdinalIgnoreCase));
 
     public bool CanEditLayerStyle(Layer layer, LayerStyleKind kind) => SupportsStyle(layer, kind) &&
-        (kind == LayerStyleKind.Text ? !PixelsLocked(layer) : !IsLocked(layer) && (layer.Shape == null || !PixelsLocked(layer)));
+        (kind != LayerStyleKind.Appearance ? !PixelsLocked(layer) : !IsLocked(layer) && (layer.Shape == null || !PixelsLocked(layer)));
 
     public bool CanUpdateLayerStyle(LayerStyleDefinition style) =>
         document.AllLayers().Where(layer => IsStyleLink(layer, style)).All(layer => CanEditLayerStyle(layer, style.Kind));
@@ -43,7 +48,9 @@ public sealed partial class EditorSession
         if (document.Find(layer.Id) is not { } live || !CanEditLayerStyle(live, kind)
             || !IsStyleNameAvailable(kind, name) || document.Styles.Count >= DocumentLimits.MaxLayerStyles) return null;
         layer = live;
-        var definition = kind == LayerStyleKind.Text
+        var definition = kind is LayerStyleKind.Fill or LayerStyleKind.Stroke
+            ? new LayerStyleDefinition(Guid.NewGuid(), name) { Paint = PaintStyleDefinition.From(layer, kind == LayerStyleKind.Stroke) }
+            : kind == LayerStyleKind.Text
             ? new LayerStyleDefinition(Guid.NewGuid(), name, Text: TextStyleDefinition.From(layer.Text!))
             : new LayerStyleDefinition(Guid.NewGuid(), name, Appearance: AppearanceStyleDefinition.From(layer));
         var style = definition.Normalized()!;
@@ -56,16 +63,23 @@ public sealed partial class EditorSession
         return style;
     }
 
-    public bool ApplyLayerStyle(Layer layer, Guid id)
+    public bool ApplyLayerStyle(Layer layer, Guid id, bool selectedPaint = false)
     {
         FinishInteraction();
         if (document.Find(layer.Id) is not { } live || !document.Styles.TryGetValue(id, out var style)
-            || !CanEditLayerStyle(live, style.Kind) || LinkedStyle(live, style.Kind)?.Id == id) return false;
-        layer = live;
+            || !CanEditLayerStyle(live, style.Kind)) return false;
+        List<Layer> targets = selectedPaint && style.Paint != null && live == ActiveLayer ? SelectedRoots() : [live];
+        targets.RemoveAll(item => !CanEditLayerStyle(item, style.Kind) || LinkedStyle(item, style.Kind)?.Id == id);
+        if (targets.Count == 0) return false;
         Apply("Apply Layer Style", () =>
         {
-            layer.SetStyleBinding(style.Kind, new(style.Id));
-            if (ApplyStyleFields(layer, style, ApplicableFields(layer, style))) ReflowLayoutAncestors(layer);
+            foreach (var item in targets)
+            {
+                item.SetStyleBinding(style.Kind, new(style.Id));
+                if (style.Paint != null && item.Shape is { } shape)
+                    item.Shape = style.Paint.Stroke ? shape with { StrokeEnabled = true } : shape with { FillEnabled = true };
+                if (ApplyStyleFields(item, style, ApplicableFields(item, style))) ReflowLayoutAncestors(item);
+            }
         });
         LayersChanged?.Invoke();
         return true;
@@ -154,7 +168,7 @@ public sealed partial class EditorSession
         {
             var overrides = StyleOverrides(layer, next.Kind);
             if (layer.Id == promotedFrom && overrides != StyleFields.None)
-                overrides &= next.Text is { } text ? text.Differences(layer.Text!)
+                overrides &= next.Paint is { } paint ? paint.Differences(layer) : next.Text is { } text ? text.Differences(layer.Text!)
                     : next.Appearance!.Differences(AppearanceStyleDefinition.From(layer));
             if (!FitsStyleEffects(layer, next, ApplicableFields(layer, next) & ~overrides)) return false;
             changes.Add(layer, overrides);
@@ -162,7 +176,7 @@ public sealed partial class EditorSession
         void Replace()
         {
             document.Styles[next.Id] = next;
-            if (next.Text == old.Text && next.Appearance == old.Appearance) return;
+            if (next.Text == old.Text && next.Appearance == old.Appearance && next.Paint == old.Paint) return;
             var groups = new HashSet<Layer>();
             foreach (var (layer, overrides) in changes)
             {
@@ -186,6 +200,24 @@ public sealed partial class EditorSession
     private bool ApplyStyleFields(Layer layer, LayerStyleDefinition definition, StyleFields fields)
     {
         if (fields == StyleFields.None) return false;
+        if (definition.Paint is { } channel)
+        {
+            if (layer.Text is { } originalText)
+            {
+                var before = layer.ControlBounds;
+                SetTextCore(layer, originalText.WithPaint(channel.Color, channel.Gradient, 0, 0), preservePlacement: true);
+                return before != layer.ControlBounds;
+            }
+            if (layer.Shape is not { } source || layer.Pixels is not { } image) return false;
+            var next = channel.Stroke && source.Kind != ShapeKind.Line
+                ? source with { Stroke = channel.Color, StrokeGradient = channel.Gradient }
+                : source with { Fill = channel.Color, FillGradient = channel.Gradient };
+            var bounds = AffectedArea(layer);
+            layer.Pixels = RenderWorkingShape(next, image.Width, image.Height);
+            layer.Shape = next;
+            Invalidate(Geometry.Union(bounds, AffectedArea(layer)));
+            return false;
+        }
         if (definition.Text is { } text && layer.Text is { } current)
         {
             var style = text.Apply(current, fields);

@@ -359,6 +359,7 @@ public sealed partial class LayersPanel
             if (row.ContextFlyout is MenuFlyout { IsOpen: true } menu) menu.Hide();
             var visible = state.Visible && state.ParentVisible;
             if ((shown.Visible && shown.ParentVisible) != visible) eye.Content = EyeIcon(visible);
+            eye.IsVisible = !state.Visible || row.IsPointerOver || eye.IsKeyboardFocusWithin;
             var opacity = visible ? 1 : 0.45;
             content.Opacity = opacity;
             if (host.LayerCaption != null) StyleCaption(host.LayerCaption, state);

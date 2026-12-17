@@ -9,6 +9,56 @@ namespace Composa.Core.Tests;
 public sealed class SharedStylesTests
 {
     [Fact]
+    public void Selection_paint_application_includes_other_shapes_when_the_active_one_already_has_the_style()
+    {
+        var s = EditorSession.NewCanvas(400, 200, SKColors.White);
+        var first = s.AddShape(new SKRect(10, 10, 100, 100))!;
+        var fill = s.CreateLayerStyle(first, LayerStyleKind.Fill, "Ink")!;
+        var second = s.AddShape(new SKRect(110, 10, 200, 100))!;
+        s.SelectLayer(first.Id, extend: true);
+        Assert.True(s.ApplyLayerStyle(s.ActiveLayer!, fill.Id, selectedPaint: true));
+        Assert.Equal(fill.Id, second.SharedFillStyle!.Id);
+        s.Undo();
+        Assert.Null(s.Document.Find(second.Id)!.SharedFillStyle);
+        Assert.Equal(fill.Id, s.Document.Find(first.Id)!.SharedFillStyle!.Id);
+    }
+
+    [Fact]
+    public void Independent_fill_and_stroke_styles_roundtrip_and_update_only_their_own_channel()
+    {
+        var s = EditorSession.NewCanvas(420, 280, SKColors.White);
+        var first = s.AddShape(new ShapeStyle(ShapeKind.Rectangle, 0xff334466, 0)
+            { Stroke = 0xff774422, StrokeWidth = 7 }, new SKRect(15, 25, 100, 100))!;
+        var second = s.AddShape(new ShapeStyle(ShapeKind.Ellipse, 0xffff0000, 0)
+            { StrokeWidth = 4 }, new SKRect(165, 75, 300, 220))!;
+        var fill = s.CreateLayerStyle(first, LayerStyleKind.Fill, "Ink")!;
+        var stroke = s.CreateLayerStyle(first, LayerStyleKind.Stroke, "Outline")!;
+        Assert.True(s.ApplyLayerStyle(second, fill.Id));
+        Assert.Null(second.Shape!.Stroke);
+        Assert.True(s.ApplyLayerStyle(second, stroke.Id));
+        Assert.Equal(4, second.Shape!.StrokeWidth);
+        Assert.True(second.Shape.StrokeEnabled);
+        Assert.Equal(first.Shape!.Stroke, second.Shape.Stroke);
+        var gradient = new VectorGradient(GradientRamp.Between(0xff0000ff, 0xffffffff), Radial: true);
+        Assert.True(s.UpdateLayerStyle(fill with { Paint = fill.Paint! with { Gradient = gradient } }));
+        Assert.Equal(gradient, second.Shape.FillGradient);
+        using var buffer = new MemoryStream();
+        ProjectFile.Write(s.Document, buffer);
+        buffer.Position = 0;
+        var reopened = new EditorSession(ProjectFile.Read(buffer));
+        var linked = reopened.Document.Find(second.Id)!;
+        Assert.Equal(stroke.Id, linked.SharedStrokeStyle!.Id);
+        Assert.Equal(fill.Id, linked.SharedFillStyle!.Id);
+        Assert.Equal(StyleFields.None, reopened.StyleOverrides(linked, LayerStyleKind.Fill));
+        Assert.True(reopened.UpdateLayerStyle(stroke with { Paint = stroke.Paint! with { Color = 0xff887766 } }));
+        Assert.Equal(0xff887766u, linked.Shape!.Stroke);
+        Assert.Equal(gradient, linked.Shape.FillGradient);
+        Assert.Equal(4, linked.Shape.StrokeWidth);
+        reopened.Undo();
+        Assert.Equal(first.Shape.Stroke, reopened.Document.Find(second.Id)!.Shape!.Stroke);
+    }
+
+    [Fact]
     public void Eight_prices_reflow_together_with_local_color_and_one_undo()
     {
         var doc = new Document(500, 410);

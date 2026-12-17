@@ -237,7 +237,7 @@ public sealed partial class MainWindow
             if (current.CanCreateTextOnPath(target))
                 yield return Item("Edit Text", "Text on Path…", () => true,
                     () => { if (current.BeginTextOnPath(target) is { } layer) BeginTextEdit(layer); });
-            if (target.Shape.Path?.IsFullyClosed == true)
+            if (EditorSession.HasClosedOutline(target))
             {
                 var masks = new MenuItem { Header = Locale.T("Use path as vector mask") };
                 foreach (var candidate in current.Document.AllLayers().Where(layer => layer != target && layer.Pixels != null))

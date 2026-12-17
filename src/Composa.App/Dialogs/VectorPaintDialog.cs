@@ -28,7 +28,7 @@ internal static class VectorPaintDialog
     internal static Control Build(Window owner, string label, uint color, VectorGradient? current,
         Action<uint, VectorGradient?> preview, bool local, out Action<SKColor> sample)
     {
-        var body = new StackPanel { Spacing = local ? 8 : 12, Width = PaintLayout.Width };
+        var body = new StackPanel { Spacing = 12, Width = PaintLayout.Width };
         var initial = new SKColor(color);
         uint other = Math.Min(initial.Red, Math.Min(initial.Green, initial.Blue)) > 215 ? 0xff222222 : 0xffffffff;
         var gradient = current ?? new VectorGradient(GradientRamp.Between(color | 0xff000000, other));
@@ -70,30 +70,57 @@ internal static class VectorPaintDialog
         }
         stops.SelectedColorChanged += Show;
         sample = value => picker?.Set(value);
+        alpha.TextAlignment = Avalonia.Media.TextAlignment.Right;
+        var opacityHost = new Border();
+        PaintValueField? overall = null;
+        void SetOverall(string text)
+        {
+            if (!PaintValueField.TryNumber(text, 100, out var percent)) return;
+            opacity = (byte)Math.Round(percent * 255 / 100);
+            overall!.Show(Math.Round(percent).ToString("0"));
+            Update();
+        }
+        overall = new PaintValueField("GradientOpacity", 42, SetOverall) { TextAlignment = Avalonia.Media.TextAlignment.Right };
         var angle = Ui.SliderField("Angle °", gradient.Angle, -180, 180, value =>
-        { gradient = gradient with { Angle = value }; Update(); }, width: double.NaN);
+        { gradient = gradient with { Angle = value, Endpoints = null }; Update(); }, width: double.NaN);
         var scale = Ui.SliderField("Scale %", gradient.Scale * 100, 1, 400, value =>
-        { gradient = gradient with { Scale = value / 100 }; Update(); }, width: double.NaN);
-        var paintOpacity = Ui.SliderField("Overall %", opacity * 100d / 255, 0, 100, value =>
-        { opacity = (byte)Math.Round(value * 255 / 100); Update(); }, width: double.NaN);
-        var geometryRow = PaintLayout.Columns("*,*,*", 4, angle, scale, paintOpacity);
-        var geometry = Ui.Column(5, PaintLayout.Caption(Locale.T("Gradient settings")), geometryRow);
+        { gradient = gradient with { Scale = value / 100, Endpoints = null }; Update(); }, width: double.NaN);
+        var geometry = PaintLayout.Columns("*,*", 18, angle, scale);
+        var rule = new Border { Height = 1, Background = Palette.Rule, Margin = new Avalonia.Thickness(0, 1) };
+        var controls = Ui.Column(8, geometry, stops, rule);
+        Grid? paintHeader = null;
         void ShowMode()
         {
-            stops.IsVisible = geometry.IsVisible = mode != "Solid";
+            var solid = mode == "Solid";
+            if (label == "Text" && paintHeader != null)
+            {
+                paintHeader.Children[2].IsVisible = !solid;
+                paintHeader.ColumnDefinitions = new ColumnDefinitions(solid ? "*,86,0" : "*,86,105");
+            }
+            controls.IsVisible = !solid;
             angle.IsVisible = mode is "Linear" or "Angular";
             scale.IsVisible = mode != "Angular";
-            geometryRow.ColumnDefinitions = new ColumnDefinitions(mode == "Linear" ? "*,*,*" : "*,*");
+            geometry.ColumnDefinitions = new ColumnDefinitions(mode == "Linear" ? "*,*" : "*");
             Grid.SetColumn(scale, mode == "Linear" ? 1 : 0);
-            Grid.SetColumn(paintOpacity, mode == "Linear" ? 2 : 1);
-            paintOpacity.Value = Math.Round(opacity * 100d / 255);
-            Show(mode == "Solid" ? rgb.WithAlpha(opacity) : stops.SelectedColor);
+            stops.AlphaHost.Child = null;
+            opacityHost.Child = solid ? alpha : overall;
+            if (!solid) stops.AlphaHost.Child = alpha;
+            overall.Show(Math.Round(opacity * 100d / 255).ToString("0"));
+            Show(solid ? rgb.WithAlpha(opacity) : stops.SelectedColor);
         }
         var type = Ui.Combo(new[] { "Solid", "Linear", "Radial", "Angular" }, mode, Locale.T, value =>
         {
-            mode = value; gradient = gradient with { Radial = value == "Radial", Angular = value == "Angular" }; ShowMode(); Update();
+            mode = value;
+            gradient = gradient with
+            {
+                Radial = value == "Radial", Angular = value == "Angular",
+                Endpoints = value == "Angular" ? null : gradient.Endpoints
+            };
+            ShowMode();
+            Update();
         }, double.NaN);
-        type.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+        type.Name = "PaintType";
+        PaintLayout.FormatInput(type);
         var editorSession = DialogCanvasSampler.Editor(owner)?.Session;
         {
             var model = editorSession?.Document.ColorMode ?? CanvasColorMode.RGB;
@@ -101,7 +128,7 @@ internal static class VectorPaintDialog
             {
                 var value = mode == "Solid" ? rgb.WithAlpha(opacity) : stops.SelectedColor;
                 var next = new WorkingColorPicker(value, profile, display, compact: true,
-                    colorMode: name == "CMYK" ? CanvasColorMode.CMYK : CanvasColorMode.RGB, showSampleHint: local, vectorPaint: true);
+                    colorMode: name == "CMYK" ? CanvasColorMode.CMYK : CanvasColorMode.RGB, showSampleHint: false, vectorPaint: true);
                 next.Changed += value => { if (picker == next) ChangeColor(value); };
                 picker = next;
                 pickerHost.Child = next;
@@ -109,16 +136,18 @@ internal static class VectorPaintDialog
             var name = model == CanvasColorMode.CMYK ? "CMYK" : "RGB";
             var channels = Ui.Combo(new[] { "RGB", "CMYK" }, name, Locale.T, SetModel, double.NaN);
             channels.Name = "PaintChannels";
-            channels.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+            PaintLayout.FormatInput(channels);
             Locale.Tip(channels, "RGB uses the document profile. CMYK values use a mathematical RGB conversion without a printing profile.");
             SetModel(name);
-            var alphaField = PaintLayout.Surface(Ui.Row(2, alpha, PaintLayout.Caption("%")));
-            body.Children.Add(PaintLayout.Columns("*,86,105", 8,
-                Ui.Column(4, PaintLayout.Caption(Locale.T(label + " type")), type),
-                Ui.Column(4, PaintLayout.Caption(Locale.T("Model")), channels), Ui.Column(4, PaintLayout.Caption(Locale.T("Opacity")), alphaField)));
+            var alphaField = PaintLayout.Input(PaintLayout.Columns("*,42,14", 1, new Border(), opacityHost, PaintLayout.Caption("%")));
+            alphaField.Name = "PaintOpacityField";
+            Locale.Tip(alphaField, "Opacity");
+            paintHeader = PaintLayout.Columns("*,86,105", 8,
+                Ui.Column(4, PaintLayout.Caption(Locale.T(label == "Text" ? "Fill type" : label + " type")), type),
+                Ui.Column(4, PaintLayout.Caption(Locale.T("Model")), channels), Ui.Column(4, PaintLayout.Caption(Locale.T("Opacity")), alphaField));
+            body.Children.Add(paintHeader);
         }
-        body.Children.Add(stops);
-        body.Children.Add(geometry);
+        body.Children.Add(controls);
         body.Children.Add(pickerHost);
         if (editorSession is { } editor)
         {
@@ -154,7 +183,8 @@ internal static class VectorPaintDialog
                 };
                 palette.Children.Add(chip);
             }
-            if (palette.Children.Count > 0) body.Children.Add(Ui.Column(4, Ui.Label(Locale.T("Document colors"), Palette.Secondary, 11), palette));
+            if (palette.Children.Count > 0)
+                body.Children.Add(Ui.Column(6, PaintLayout.Caption(Locale.T("Document colors")), palette));
         }
         ShowMode();
         return body;

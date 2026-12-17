@@ -74,7 +74,7 @@ public sealed partial class MainWindow
         return row;
     }
 
-    private static Action AddStrokeProperties(StackPanel body, ShapeStyle initial, Func<ShapeStyle?> read,
+    private Action AddStrokeProperties(StackPanel body, ShapeStyle initial, Func<ShapeStyle?> read,
         Action<Func<ShapeStyle, ShapeStyle>, bool> change)
     {
         var line = initial.Kind == ShapeKind.Line;
@@ -117,16 +117,14 @@ public sealed partial class MainWindow
         var width = Number("Stroke width", line ? initial.LineWidth : initial.StrokeWidth, line ? 1 : 0, 5000,
             v => change(s => line ? s with { LineWidth = v } : s with { StrokeWidth = v, StrokeOptions = s.StrokeOptions ?? new() }, true));
         width.Name = "VectorStrokeWidth";
-        var position = Combo("Stroke position", Enum.GetValues<StrokePosition>(), StrokePosition.Center,
-            v => v switch { StrokePosition.Inside => "Inside", StrokePosition.Outside => "Outside", _ => "Center" },
-            v => ChangeOptions(s => s with { Position = v }));
-        body.Children.Add(PropertyPair(Field("Stroke width", width), Field("Stroke position", position)));
+        var syncPosition = AddStrokeAlignment(body, Field("Stroke width", width), read, change, () =>
+            session is { } editor && editor.SelectedRoots().Select(l => l.Shape?.StrokeOptions?.Position ?? StrokePosition.Center).Distinct().Skip(1).Any());
 
         var kind = Combo("Stroke pattern", [false, true], initial.Dash != null, v => v ? "Dashed" : "Solid",
             v => change(s => s with { Dash = v ? lastDash : null }, false),
             v => v ? "M1 9h6v2H1Z M11 9h6v2h-6Z M21 9h6v2h-6Z" : "M1 9h26v2H1Z");
         kind.Name = "VectorStrokePattern";
-        body.Children.Add(Field("Stroke pattern", kind));
+        body.Children.Add(InspectorRail(Field("Stroke pattern", kind)));
         var dashFields = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 7 };
         var dash = Number("Dash length", 14, .5, DocumentLimits.MaxSide, v => SetDash(0, v));
         var gap = Number("Dash gap", 10, .5, DocumentLimits.MaxSide, v => SetDash(1, v));
@@ -135,7 +133,7 @@ public sealed partial class MainWindow
         dashFields.Children.Add(Field("Dash length", dash));
         AddAt(dashFields, Field("Dash gap", gap), 1);
         AddAt(dashFields, Field("Dash offset", offset), 2);
-        body.Children.Add(dashFields);
+        body.Children.Add(InspectorRail(dashFields));
 
         void SetDash(int field, double value) => change(style =>
         {
@@ -152,7 +150,7 @@ public sealed partial class MainWindow
             v => v switch { StrokeProfile.TaperStart => "M1 9.5 27 6v8L1 10.5Z", StrokeProfile.TaperEnd => "M1 6 27 9.5v1L1 14Z",
                 StrokeProfile.TaperBoth => "M1 9.5 14 6 27 9.5v1L14 14 1 10.5Z", _ => "M1 8h26v4H1Z" });
         profile.Name = "VectorStrokeProfile";
-        body.Children.Add(Field("Width profile", profile));
+        body.Children.Add(InspectorRail(Field("Width profile", profile)));
 
         ComboBox MarkerControl(string name, bool start)
         {
@@ -174,20 +172,20 @@ public sealed partial class MainWindow
         var markers = PropertyPair(Field("Start marker", start), Field("End marker", end));
         var separator = Ui.Separator(false);
         body.Children.Add(separator);
-        body.Children.Add(markers);
+        body.Children.Add(InspectorRail(markers));
 
         var (capPanel, selectCap) = StrokeSegments("VectorStrokeCap",
             ["Flat cap", "Round cap", "Square cap"], ["M2 5h11v6H2Z", "M2 5h11a3 3 0 0 1 0 6H2Z", "M2 5h14v6H2Z"],
             (StrokeCap cap) => ChangeOptions(s => s with { Cap = cap }), showCapGuide: true);
         var capField = Field("Stroke caps", capPanel);
-        body.Children.Add(capField);
+        body.Children.Add(InspectorRail(capField));
 
         var (joinPanel, selectJoin) = StrokeSegments("VectorStrokeJoin",
             ["Miter join", "Round join", "Bevel join"], ["M3 3h15v15h-3.6V6.6H3Z", "M3 3h7a8 8 0 0 1 8 8v7h-3.6v-7a4.4 4.4 0 0 0-4.4-4.4H3Z", "M3 3h9l6 6v9h-3.6v-7.5l-3.9-3.9H3Z"],
             (StrokeJoin join) => ChangeOptions(s => s with { Join = join }));
         var miter = Number("Miter angle", 29, 1, 180, v => ChangeOptions(s => s with { MiterAngle = v }, true));
         var angle = Field("Miter angle (°)", miter);
-        if (!line) body.Children.Add(PropertyPair(Field("Stroke joins", joinPanel), angle));
+        if (!line) body.Children.Add(InspectorRail(PropertyPair(Field("Stroke joins", joinPanel), angle)));
 
         return () =>
         {
@@ -199,8 +197,7 @@ public sealed partial class MainWindow
                 bool closed = ClosedShape(style);
                 width.IsEnabled = style.StrokeEnabled && (line || style.Stroke != null);
                 width.Value = (decimal)(line ? style.LineWidth : style.StrokeWidth);
-                position.IsEnabled = closed;
-                position.SelectedIndex = (int)(closed ? settings.Position : StrokePosition.Center);
+                syncPosition();
                 kind.SelectedIndex = style.Dash == null ? 0 : 1;
                 dashFields.IsVisible = style.Dash != null;
                 if (style.Dash is { } pattern)

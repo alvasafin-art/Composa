@@ -16,6 +16,57 @@ namespace Composa.App.Tests;
 
 public sealed class SharedStylesUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Paint_style_palette_saves_edits_and_reopens_an_independent_gradient(bool stroke)
+    {
+        var window = new MainWindow { Width = 1440, Height = 960 };
+        var s = EditorSession.NewCanvas(640, 420, SKColors.White);
+        try
+        {
+            window.Show();
+            window.AddSession(s);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            var shape = s.AddShape(new ShapeStyle(ShapeKind.Rectangle, 0xff224466, 0) { Stroke = 0xff553344 },
+                new SKRect(60, 45, 210, 150))!;
+            window.SelectTool(Tool.Move);
+            Pump();
+            void Library()
+            {
+                var picker = window.GetVisualDescendants().OfType<Button>().Where(c => c.Name == "DocumentColorPicker").ElementAt(stroke ? 1 : 0);
+                picker.BringIntoView();
+                Pump();
+                Click(picker);
+                Pump();
+            }
+            Library();
+            Click(Find<Button>(window, "NewPaintStyle"));
+            Pump();
+            var dialog = Assert.Single(window.OwnedWindows);
+            Find<TextBox>(dialog, "NewLayerStyleName").Text = "Ocean";
+            Accept(dialog);
+            var style = Assert.Single(s.Document.Styles.Values);
+            Assert.Equal(stroke ? LayerStyleKind.Stroke : LayerStyleKind.Fill, style.Kind);
+            Library();
+            Assert.True(Screenshots.Save(window, stroke ? "stroke-style-library" : "fill-style-library"));
+            Click(Find<Button>(window, "EditDocumentStyle"));
+            Pump();
+            var panel = Find<StackPanel>(window, "PaintStyleEditor");
+            Find<TextBox>(panel, "SharedStyleName").Text = "Gradient";
+            panel.GetVisualDescendants().OfType<ComboBox>().Single(c => c.ItemCount == 4).SelectedIndex = 1;
+            Pump();
+            Click(Find<Button>(panel, "SaveStyleChanges"));
+            Pump();
+            Assert.Equal("Gradient", s.Document.Styles[style.Id].Name);
+            Assert.NotNull(stroke ? shape.Shape!.StrokeGradient : shape.Shape!.FillGradient);
+            Assert.Null(stroke ? shape.Shape!.FillGradient : shape.Shape!.StrokeGradient);
+            Library();
+            Assert.Single(window.GetVisualDescendants().OfType<Button>(), c => c.Name == "EditDocumentStyle");
+        }
+        finally { s.MarkSaved("palette.cmps"); window.Close(); }
+    }
+
     [AvaloniaFact]
     public void Shared_text_style_menu_discloses_scope_saves_edits_and_reverts_one_field()
     {

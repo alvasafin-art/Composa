@@ -2386,7 +2386,7 @@ Click a vector segment to split the contour	Щёлкните по сегмент
 Erase vector points or segments	Стереть узлы или сегменты контура
 Cut Path	Разрезать контур
 Erase Path	Стереть часть контура
-Stroke position	Положение
+Stroke position	Положение обводки
 Stroke pattern	Тип линии
 Solid	Сплошная
 Dashed	Пунктир
@@ -3548,3 +3548,21 @@ Text settings	Настройки текста
 Decoration	Оформление
 Search colors	Найти цвет
 No colors found	Цвета не найдены
+Fill styles	Стили заливки
+Stroke styles	Стили обводки
+Remove artboard background	Убрать фон монтажной области
+Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate	Протяните снаружи для создания · Внутри для перемещения · С Alt для копирования
+Create artboards in the parent document.	Создавайте монтажные области в родительском документе.
+Combine Shapes	Объединение контуров
+Vector Mask	Векторная маска
+Delete Vector Mask	Удаление векторной маски
+Vector mask	Векторная маска
+Path operations	Операции с контурами
+Unite shapes	Объединить фигуры
+Subtract upper shapes	Вычесть верхние фигуры
+Intersect shapes	Оставить пересечение
+Exclude overlaps	Исключить пересечения
+As vector mask	Как векторная маска
+Keep the area inside the upper shape	Оставить область внутри верхней фигуры
+Mask the bottom layer and hide the upper shapes. Edit the mask with the pen.	Наложить маску на нижний слой и скрыть верхние фигуры. Узлы маски можно править пером.
+The result is empty or too complex. Try different paths.	Получился пустой или слишком сложный контур. Выберите другие фигуры.

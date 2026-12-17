@@ -130,7 +130,7 @@ public static partial class SvgImporter
         if (!float.IsFinite(bounds.Left) || !float.IsFinite(bounds.Top) || !DocumentLimits.FitsSurface((long)Math.Ceiling(bounds.Width + 1), (long)Math.Ceiling(bounds.Height + 1))) return false;
         var rect = new SKRectI((int)MathF.Floor(bounds.Left), (int)MathF.Floor(bounds.Top), (int)MathF.Ceiling(bounds.Right), (int)MathF.Ceiling(bounds.Bottom));
         if ((long)rect.Width * rect.Height > budget) throw new InvalidDataException("The SVG exceeds the document memory limit.");
-        var geometry = Geometry(path, rect, fill != null, style.FillRule == "evenodd");
+        var geometry = VectorPath.FromOutline(path, rect, fill != null, style.FillRule == "evenodd");
         if (geometry == null) return false;
         var shape = new ShapeStyle(ShapeKind.Path, fill ?? 0, 0)
         {
@@ -271,64 +271,6 @@ public static partial class SvgImporter
         return path;
     }
 
-    private static VectorPath? Geometry(SKPath path, SKRectI rect, bool fill, bool evenOdd)
-    {
-        if (path.PointCount > 8192) return null;
-        var nodes = new List<BezierNode>();
-        using var iterator = path.CreateRawIterator();
-        var points = new SKPoint[4];
-        SKPoint Normalize(SKPoint p) => new((p.X - rect.Left) / rect.Width, (p.Y - rect.Top) / rect.Height);
-        void Add(SKPoint p, bool starts = false)
-        {
-            var n = Normalize(p);
-            nodes.Add(BezierNode.Corner(n.X, n.Y) with { StartsContour = starts });
-        }
-        static SKPoint Interpolate(SKPoint a, SKPoint b, float t) => new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
-        var closed = false;
-        var contour = 0;
-        List<int>? openContours = null;
-        bool ended = true;
-        for (var verb = iterator.Next(points); verb != SKPathVerb.Done; verb = iterator.Next(points))
-        {
-            switch (verb)
-            {
-                case SKPathVerb.Move:
-                    if (!ended) (openContours ??= []).Add(contour);
-                    contour = nodes.Count;
-                    ended = false;
-                    Add(points[0], nodes.Count > 0);
-                    break;
-                case SKPathVerb.Line: Add(points[1]); break;
-                case SKPathVerb.Cubic:
-                case SKPathVerb.Quad:
-                case SKPathVerb.Conic:
-                    if (nodes.Count == 0) return null;
-                    var last = verb == SKPathVerb.Cubic ? points[3] : points[2];
-                    // Quadratics become cubics. Quarter circles use Skia's conic weight to preserve their tangents.
-                    var weight = verb == SKPathVerb.Conic ? (float)(4 * iterator.ConicWeight() / (3 * (1 + iterator.ConicWeight()))) : 2f / 3;
-                    var a = Normalize(verb == SKPathVerb.Cubic ? points[1] : Interpolate(points[0], points[1], weight));
-                    var b = Normalize(verb == SKPathVerb.Cubic ? points[2] : Interpolate(last, points[1], weight));
-                    nodes[^1] = nodes[^1] with { OutX = a.X, OutY = a.Y };
-                    Add(last);
-                    nodes[^1] = nodes[^1] with { InX = b.X, InY = b.Y };
-                    break;
-                case SKPathVerb.Close: closed = ended = true; break;
-            }
-        }
-        if (nodes.Count < 2 || (fill && !closed && openContours != null)) return null;
-        if (closed && (!ended || openContours != null))
-        {
-            // The editor fills only explicitly closed contours in a mixed path.
-            // Keep the existing raster fallback when SVG would also fill open contours.
-            if (fill) return null;
-            if (!ended) nodes[contour] = nodes[contour] with { OpensContour = true };
-            if (openContours != null)
-                foreach (var start in openContours) nodes[start] = nodes[start] with { OpensContour = true };
-        }
-        // The fill implicitly spans the endpoints. Only an explicit close also strokes that edge.
-        return new VectorPath { Closed = closed, EvenOdd = evenOdd, Nodes = nodes.ToArray() };
-    }
-
     private static bool Paint(string value, string alpha, IReadOnlyDictionary<string, XElement> gradients, SKRect ink,
         out uint? color, out Func<SKRectI, VectorGradient>? gradient)
     {
@@ -377,7 +319,7 @@ public static partial class SvgImporter
         gradient = rect => new(ramp)
         {
             Endpoints = new((x1 - rect.Left) / rect.Width, (y1 - rect.Top) / rect.Height,
-                (x2 - rect.Left) / rect.Width, (y2 - rect.Top) / rect.Height)
+                (x2 - rect.Left) / rect.Width, (y2 - rect.Top) / rect.Height) { IsShapePaint = true }
         };
         return true;
     }

@@ -74,6 +74,14 @@ Position and size stays open while you scroll a tall inspector. In a short stack
 
 Choose a text or appearance style from the library button in its section. Click the pencil to edit the definition. **Update from selection** copies the current layer settings into the draft. Review the affected layer count and save to update the linked layers. Local overrides on other layers are preserved. The document color picker copies just the color. Typography, effects and opacity stay independent.
 
+Use the four rounded squares beside **Fill** or **Stroke** to create, apply and edit document paint styles. A paint style stores the color or gradient independently of the stroke width. Select several compatible shapes to apply the same paint in one undo step. Select characters while editing text to change just their paint.
+
+Click the swatch to choose a solid, linear, radial or angular fill. Click the gradient strip to add or select a stop. Drag a stop or type its position. **Alpha** affects the selected stop. **Opacity** affects the entire gradient. The same controls appear for shape fills, strokes and text gradients. To place a closed stroke inside, outside or across a path, use the button beside the width.
+
+With several closed shapes selected in one group, open **Path operations** beside **Position and size**. Subtraction removes the upper shapes from the bottom one. **As vector mask** hides the upper shapes and puts a separate editable mask on the bottom layer. Use the pen to edit its points. Moving a hidden source shape does not update the mask.
+
+Use **Artboard** to draw or move a page. Select its title to edit its name, coordinates, dimensions and background in Properties. **Crop** still trims the active canvas.
+
 ## Layer effects
 
 In **Properties**, click **+** beside **Effects** to add a stroke, shadow, glow or overlay. Adding the same effect twice gives you two independent rows. For example, put a narrow white outside stroke above a wider dark one. Click a row to adjust its settings beside the inspector and use the eye to compare the result. The **…** menu offers **Duplicate**, **Move Up** and **Move Down**. Reset and delete affect just the selected row. A layer can hold up to 64 effects.
@@ -92,4 +100,4 @@ Expand the layer in **Layers** to disable, edit or remove an individual filter. 
 
 Select a gradient layer or **Gradient Overlay** to edit stops in **Properties**. Click a color swatch to preview a different color on the canvas. Enter accepts it and Escape restores the previous color. Color and opacity stops can be edited separately. The checkerboard shows transparency. **Use foreground / background** restores a two-color gradient.
 
-Save **.cmps** to retain editable effects, filters, masks and shared styles. Composa reads projects with the earlier single-effect format. Ordered stacks, including repeated effects in shared styles, require CMPS 27. Older builds cannot open those files. Check the conversion report when exporting PSD. Features that cannot be represented as editable PSD data can be preserved as rendered pixels.
+Save **.cmps** to retain editable effects, filters, masks and shared styles. Composa reads projects with the earlier single-effect format. Ordered stacks, including repeated effects in shared styles, require CMPS 27. Independent paint styles, gradient text and aligned primitive strokes require CMPS 28. Older builds cannot open files that use newer formats. Keep the original file if you need to use an older editor. Check the conversion report when exporting PSD. Features that cannot be represented as editable PSD data can be preserved as rendered pixels.

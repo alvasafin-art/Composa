@@ -29,6 +29,12 @@ public sealed partial class MainWindow
         .. Enum.GetValues<LayerEffectKind>().Select(kind => (AppearanceStyleDefinition.EffectField(kind), LayerEffects.DisplayName(kind)))
     ];
 
+    // A fan of colour samples, distinct from path operations and the layout grid.
+    private static readonly Icons.Icon StyleSwatches = new(
+        "M5 3H8Q10 3 10 5V8Q10 10 8 10H5Q3 10 3 8V5Q3 3 5 3Z " +
+        "M16 3H19Q21 3 21 5V8Q21 10 19 10H16Q14 10 14 8V5Q14 3 16 3Z " +
+        "M5 14H8Q10 14 10 16V19Q10 21 8 21H5Q3 21 3 19V16Q3 14 5 14Z " +
+        "M16 14H19Q21 14 21 16V19Q21 21 19 21H16Q14 21 14 19V16Q14 14 16 14Z");
     private static readonly Icons.Icon EditStyleIcon = new("M4 16L16 4Q17 3 18 4L20 6Q21 7 20 8L8 20L3 21ZM14 6L18 10");
 
     private static Button StyleIcon(Icons.Icon icon, string title, Action click)
@@ -48,7 +54,7 @@ public sealed partial class MainWindow
         var owner = new WeakReference<EditorSession>(source);
         bool text = kind == LayerStyleKind.Text;
         var title = text ? "Text styles" : "Appearance styles";
-        var picker = StyleIcon(Icons.LayoutSquares, title, () => { });
+        var picker = StyleIcon(StyleSwatches, title, () => { });
         picker.Name = text ? "SharedTextStylePicker" : "SharedAppearanceStylePicker";
         picker.Click += (_, _) =>
         {
@@ -167,7 +173,11 @@ public sealed partial class MainWindow
             CloseInspectorPopup();
             if (owner.TryGetTarget(out var live) && session == live && current() is { } selected &&
                 live.Document.Styles.GetValueOrDefault(style.Id) == style)
-                live.ApplyLayerStyle(selected, style.Id);
+            {
+                if (style.Paint is { Stroke: false } paint && live.IsEditingText)
+                    live.SetTextPaint(paint.Color, paint.Gradient);
+                else live.ApplyLayerStyle(selected, style.Id, selectedPaint: true);
+            }
         };
         var edit = StyleIcon(EditStyleIcon, "Edit Style…", () =>
         {
@@ -181,10 +191,14 @@ public sealed partial class MainWindow
 
     private Button StyleActions(Button anchor, WeakReference<EditorSession> owner, Func<Layer?> current, LayerStyleKind kind)
     {
-        var caption = kind == LayerStyleKind.Text ? "Text style" : "Appearance style";
+        var caption = kind switch
+        {
+            LayerStyleKind.Text => "Text style", LayerStyleKind.Fill => "Fill styles",
+            LayerStyleKind.Stroke => "Stroke styles", _ => "Appearance style"
+        };
         var menu = new ContextMenu();
         var more = Ui.IconButton(Icons.MoreActions, caption, () => { });
-        more.Name = kind == LayerStyleKind.Text ? "SharedTextStyleActions" : "SharedAppearanceStyleActions";
+        more.Name = $"Shared{kind}StyleActions";
         more.ContextMenu = menu;
         more.Width = more.Height = 30;
         more.MinWidth = more.MinHeight = 0;
@@ -202,6 +216,8 @@ public sealed partial class MainWindow
                 {
                     if (kind == LayerStyleKind.Text)
                         this.GetVisualDescendants().OfType<NumericUpDown>().FirstOrDefault(number => number.Name == "TextSize")?.Focus();
+                    else if (kind is LayerStyleKind.Fill or LayerStyleKind.Stroke)
+                        this.GetVisualDescendants().OfType<PaintValueField>().FirstOrDefault(field => field.Name == kind + "Hex")?.Focus();
                     else
                         layers.GetVisualDescendants().OfType<NumericUpDown>().FirstOrDefault(number => number.Name == "LayerOpacity")?.Focus();
                 }));
@@ -270,9 +286,21 @@ public sealed partial class MainWindow
             {
                 Text = Locale.T("Aa"), FontFamily = new FontFamily(text.Face.FontFamily), FontSize = 14,
                 FontWeight = (FontWeight)weight, FontStyle = text.Face.Italic || text.Face.FontStyle?.Slant is SKFontStyleSlant.Italic or SKFontStyleSlant.Oblique ? FontStyle.Italic : FontStyle.Normal,
-                Foreground = ink, HorizontalAlignment = HorizontalAlignment.Center,
+                Foreground = PaintSwatchBrush(target, text.Color, text.FillGradient), HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
+        }
+        else if (item.Paint is { } channel)
+        {
+            sample.Background = StyleBrush(target, channel.Color);
+            if (channel.Gradient is { } gradient)
+            {
+                var brush = new LinearGradientBrush { StartPoint = new RelativePoint(0,.5,RelativeUnit.Relative),
+                    EndPoint = new RelativePoint(1,.5,RelativeUnit.Relative), Opacity = (channel.Color >> 24) / 255d };
+                foreach (var stop in gradient.Ramp.Colors)
+                    brush.GradientStops.Add(new GradientStop(gradient.Ramp.Sample(stop.Position).ToDisplay(target.Document.Profile, DisplayProfile), stop.Position));
+                sample.Background = brush;
+            }
         }
         else if (item.Appearance is { } appearance)
         {
@@ -337,6 +365,11 @@ public sealed partial class MainWindow
             ShowProblem("Unlock the linked layers before editing their style.");
             return;
         }
+        if (style.Paint is { } channel)
+        {
+            EditPaintStyle(anchor, target, live, style, channel);
+            return;
+        }
         if (style.Appearance is { } appearance)
         {
             CloseInspectorPopup();
@@ -386,6 +419,42 @@ public sealed partial class MainWindow
         var body = Ui.Column(10, title, CanvasLayoutEditor.Field("Style Name", name), fields, copy, count, buttons);
         body.Name = "SharedTextStyleEditor";
         ShowInspectorPopup(anchor, body, 346);
+    }
+
+    private void EditPaintStyle(Button anchor, EditorSession target, Layer layer, LayerStyleDefinition style, PaintStyleDefinition original)
+    {
+        var draft = original;
+        var name = new TextBox { Name = "SharedStyleName", Text = style.Name, MaxLength = LayerStyleDefinition.MaxNameLength, Height = 30 };
+        var host = new Border();
+        Guid? promoted = null;
+        void Populate()
+        {
+            host.Child = VectorPaintDialog.Build(this, original.Stroke ? "Stroke" : "Fill", draft.Color, draft.Gradient,
+                (color, gradient) => draft = draft with { Color = color, Gradient = gradient }, false, out _);
+        }
+        Populate();
+        var copy = Ui.TextButton("Update from selection", () =>
+        {
+            draft = PaintStyleDefinition.From(layer, original.Stroke);
+            promoted = layer.Id;
+            Populate();
+        });
+        var save = Ui.TextButton("Save", () =>
+        {
+            if (session != target || target.ActiveLayer?.Id != layer.Id || target.Document.Styles.GetValueOrDefault(style.Id) != style
+                || !target.IsStyleNameAvailable(style.Kind, name.Text, style.Id)) return;
+            var next = style with { Name = name.Text!.Trim(), Paint = draft };
+            if (next == style || target.UpdateLayerStyle(next, promoted)) CloseInspectorPopup();
+        }, accent: true);
+        save.Name = "SaveStyleChanges";
+        name.TextChanged += (_, _) => save.IsEnabled = target.IsStyleNameAvailable(style.Kind, name.Text, style.Id);
+        var footer = Ui.Row(6, Ui.TextButton("Cancel", CloseInspectorPopup), save);
+        footer.HorizontalAlignment = HorizontalAlignment.Right;
+        var body = Ui.Column(10, InspectorHeading("Edit Style…", StyleIcon(Icons.Close, "Close", CloseInspectorPopup)),
+            CanvasLayoutEditor.Field("Style Name", name), host, copy,
+            PaintLayout.Caption(Locale.T("Linked Objects") + " · " + target.StyleLinkCount(style)), footer);
+        body.Name = "PaintStyleEditor";
+        ShowInspectorPopup(anchor, body, PaintLayout.Width + 26);
     }
 
     private async Task EditSharedAppearanceStyle(EditorSession target, LayerStyleDefinition style, AppearanceStyleDefinition original)
@@ -500,12 +569,14 @@ public sealed partial class MainWindow
         swatch.Click += (_, _) => _ = PickColor();
         async Task PickColor()
         {
-            var original = new SKColor(draft.Color);
-            void Preview(SKColor color)
+            var original = draft;
+            void Preview(uint color, VectorGradient? gradient)
             {
-                if (draft.Color != (uint)color) Change(draft with { Color = (uint)color });
+                var next = draft with { Color = gradient == null ? color | 0xff000000 : color, FillGradient = gradient };
+                if (draft != next) Change(next);
             }
-            Preview(await Prompts.Color(dialog, "Text Color", original, Preview, target.Document.Profile, swatch) ?? original);
+            if (!await Dialogs.VectorPaintDialog.Edit(dialog, "Text", original.Color, original.FillGradient, Preview) && draft != original)
+                Change(original);
         }
         void UpdateSample()
         {
@@ -514,9 +585,8 @@ public sealed partial class MainWindow
             sample.FontStyle = draft.Face.Italic || draft.Face.FontStyle?.Slant is SKFontStyleSlant.Italic or SKFontStyleSlant.Oblique ? FontStyle.Italic : FontStyle.Normal;
             sample.FontSize = Math.Clamp(draft.Size, 12, 43);
             var ink = StyleBrush(target, draft.Color);
-            sample.Foreground = ink;
+            sample.Foreground = colorSample.Background = PaintSwatchBrush(target, draft.Color, draft.FillGradient);
             sampleFrame.Background = SampleBackground(ink.Color);
-            colorSample.Background = ink;
         }
         void Change(TextStyleDefinition value) { draft = value; changed(value); UpdateSample(); }
         void PopulateFaces()

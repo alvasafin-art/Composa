@@ -117,8 +117,8 @@ public sealed partial class MainWindow
         }
         else
         {
-            body.Children.Add(Ui.Label($"{Locale.T("Selected Layers")} · {target.Document.SelectedLayerIds.Count}", weight: FontWeight.SemiBold));
-            body.Children.Add(CreateAutoLayoutButton());
+            body.Children.Add(InspectorRule());
+            body.Children.Add(InspectorRail(CreateAutoLayoutButton()));
         }
     }
 

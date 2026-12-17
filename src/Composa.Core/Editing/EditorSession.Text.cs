@@ -382,6 +382,10 @@ public sealed partial class EditorSession
     /// <summary>The color the Type bar's swatch shows: the letter at the caret while typing, otherwise the style's own.</summary>
     public uint CurrentTextColor => TextEdit?.ColorAtCaret ?? CurrentTextStyle.Color;
 
+    public VectorGradient? CurrentTextGradient => TextEdit is { } edit
+        ? edit.Style.GradientAt(edit.HasSelection ? edit.SelectionStart : Math.Max(0, edit.Caret - 1))
+        : CurrentTextStyle.FillGradient;
+
     public double CurrentTextSize => TextEdit?.SizeAtCaret ?? CurrentTextStyle.Size;
     public void SetTextSize(double size)
     {
@@ -411,15 +415,17 @@ public sealed partial class EditorSession
     /// A color picked in the Type bar (or as the foreground while typing): paints the selected letters of the text
     /// being typed, or all of the text when nothing is selected or no text is open, which drops its per-letter colors.
     /// </summary>
-    public void SetTextColor(uint color)
+    public void SetTextColor(uint color) => SetTextPaint(color, null);
+
+    public void SetTextPaint(uint color, VectorGradient? gradient)
     {
-        if (TextEdit is { } editor) { editor.SetColor(color); return; }
-        ChangeTextStyle(st => st.WithColor(color, 0, 0));
+        if (TextEdit is { } editor) { editor.SetPaint(color, gradient); return; }
+        ChangeTextStyle(st => st.WithPaint(color, gradient, 0, 0));
     }
 
     /// <summary>Puts back the colors the text had when a picker opened, letter for letter as long as the wording is still the same.</summary>
     public void RestoreTextColors(TextStyle original) =>
-        ChangeTextStyle(st => st with { Color = original.Color, ColorRuns = original.Text == st.Text ? original.ColorRuns : null });
+        ChangeTextStyle(st => st with { Color = original.Color, FillGradient = original.FillGradient, ColorRuns = original.Text == st.Text ? original.ColorRuns : null });
 
     /// <summary>
     /// Shows a style on a text layer that is not open for typing while a dialog is still choosing it. Call between a

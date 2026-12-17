@@ -3,6 +3,9 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Themes.Fluent;
 
 namespace Composa.App;
@@ -11,6 +14,18 @@ public sealed class App : Application
 {
     static App()
     {
+        // Blank panel surfaces do not take focus themselves. Finish the old input
+        // before routing the press, leaving the original click available to its target.
+        InputElement.PointerPressedEvent.AddClassHandler<Window>((window, e) =>
+        {
+            if (e.Source is not Visual source || TopLevel.GetTopLevel(source) != window ||
+                !e.GetCurrentPoint(window).Properties.IsLeftButtonPressed ||
+                window.FocusManager?.GetFocusedElement() is not TextBox field) return;
+            Visual scope = field.FindAncestorOfType<NumericUpDown>() as Visual ?? field;
+            if (scope == source || scope.IsVisualAncestorOf(source)) return;
+            window.FocusManager.Focus(null);
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+
         Popup.ChildProperty.Changed.AddClassHandler<Popup>((popup, change) =>
         {
             // The popup host otherwise intercepts clicks even if its tooltip content ignores them.

@@ -32,7 +32,8 @@ public static class ProjectFile
     /// Version 21 retains geometric Harmonize. Version 22 stores local lights and their obstacle masks.
     /// Version 25 stores artboards. Version 26 allows artboards inside smart objects and larger or deeper manifests.
     /// </summary>
-    public const int Version = 27; // Ordered layer effects and repeated effects.
+    public const int Version = 28; // Independent paint styles, gradient text and primitive stroke alignment.
+    private const int VersionWithEffectStack = 27; // Ordered layer effects and repeated effects.
     private const int VersionWithEmbeddedArtboards = 26;
     private const int VersionWithArtboards = 25;
     private const int LegacyManifestBytes = 4 * 1024 * 1024;
@@ -158,6 +159,8 @@ public static class ProjectFile
         public AutoLayoutItem? AutoLayoutItem { get; set; }
         public LayoutImageFrame? LayoutFrame { get; set; }
         public LayerStyleBinding? SharedTextStyle { get; set; }
+        public LayerStyleBinding? SharedFillStyle { get; set; }
+        public LayerStyleBinding? SharedStrokeStyle { get; set; }
         public LayerStyleBinding? SharedAppearanceStyle { get; set; }
         public List<LayerRecord>? Children { get; set; }
         public string? SmartObject { get; set; }
@@ -223,7 +226,7 @@ public static class ProjectFile
         var rasters = new RasterBudget(rasterBudget ?? DocumentLimits.DocumentPixelBudget);
         int layerCount = 0;
         bool hasEmbeddedArtboards = false;
-        bool hasDeepGroups = false, hasEffectStack = false;
+        bool hasDeepGroups = false, hasEffectStack = false, hasExtendedPaint = false;
 
         ZipArchiveEntry Entry(string name, CompressionLevel compression = CompressionLevel.Optimal)
         {
@@ -356,6 +359,8 @@ public static class ProjectFile
         LayerRecord Record(Layer layer, int groupDepth)
         {
             // Older readers use a 64-level JSON parser, including collection and embedded-object wrappers.
+            hasExtendedPaint |= layer.Text?.HasGradients == true ||
+                layer.Shape is { Kind: not (ShapeKind.Path or ShapeKind.Line), StrokeOptions.Position: not StrokePosition.Center };
             hasEffectStack |= layer.Effects?.Stack != null;
             hasDeepGroups |= groupDepth >= 27;
             if (++layerCount > MaxLayers || groupDepth > MaxLayerDepth)
@@ -399,6 +404,7 @@ public static class ProjectFile
                 Shape = layer.Shape, Text = layer.Text, Effects = layer.Effects,
                 AutoLayout = layer.AutoLayout, AutoLayoutItem = layer.AutoLayoutItem, LayoutFrame = layer.LayoutFrame,
                 SharedTextStyle = layer.SharedTextStyle, SharedAppearanceStyle = layer.SharedAppearanceStyle,
+            SharedFillStyle = layer.SharedFillStyle, SharedStrokeStyle = layer.SharedStrokeStyle,
                 Children = layer.IsGroup ? layer.Children.Select(child => Record(child, groupDepth + 1)).ToList() : null,
                 SmartObject = layer.SmartObject is { } source ? StoreSource(source) : null
             };
@@ -420,6 +426,7 @@ public static class ProjectFile
 
         Manifest RecordDocument(Document value)
         {
+            hasExtendedPaint |= value.Styles.Values.Any(style => style.Paint != null || style.Text?.FillGradient != null);
             hasEffectStack |= value.Styles.Values.Any(style => style.Appearance?.Effects?.Stack != null);
             foreach (var layer in value.AllLayers())
             {
@@ -448,7 +455,8 @@ public static class ProjectFile
         }
         var manifest = RecordDocument(document);
         manifest.SmartObjects = objects.Count > 0 ? objects : null;
-        if (hasEffectStack) manifest.Version = Version;
+        if (hasExtendedPaint) manifest.Version = Version;
+        else if (hasEffectStack) manifest.Version = VersionWithEffectStack;
         else if (hasEmbeddedArtboards || hasDeepGroups) manifest.Version = VersionWithEmbeddedArtboards;
         else if (manifest.Artboards != null) manifest.Version = VersionWithArtboards;
         else if (savedModels.Count > 0) manifest.Version = VersionWithModels;
@@ -685,6 +693,7 @@ public static class ProjectFile
                 AutoLayoutItem = record.Kind == LayerKind.Raster ? record.AutoLayoutItem?.Normalized() : null,
                 LayoutFrame = record.Kind == LayerKind.Raster && record.LayoutFrame is { IsValid: true } frame ? frame : null,
                 SharedTextStyle = record.SharedTextStyle, SharedAppearanceStyle = record.SharedAppearanceStyle,
+            SharedFillStyle = record.SharedFillStyle, SharedStrokeStyle = record.SharedStrokeStyle,
                 VectorMask = record.VectorMask?.Normalized(), VectorMaskEnabled = record.VectorMaskEnabled ?? true, VectorMaskFollowsWarp = record.VectorMaskFollowsWarp
             };
             if (record.Tags != null)

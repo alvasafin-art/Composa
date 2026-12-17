@@ -181,6 +181,7 @@ public sealed partial class CanvasView : Decorator
             }
             ClearArtboardPreview();
             artboardDrawing = false;
+            ClearArtboardMove();
             transformSelection = null;
             moveGroupScope = moveHover = pendingAlignmentAnchor = null;
             libraryDropPoint = null;
@@ -317,14 +318,22 @@ public sealed partial class CanvasView : Decorator
 
     // Retain fractional pan input, but sample a reduced document on a stable
     // device-pixel phase even when a dock leaves the canvas an odd width.
-    private Point DisplayOrigin
+    private Point DisplayOrigin => SnapOrigin(origin);
+
+    private Point SnapOrigin(Point at)
     {
-        get
-        {
-            if (zoom >= 1) return origin;
-            var scale = Scaling;
-            return new Point(Math.Round(origin.X * scale) / scale, Math.Round(origin.Y * scale) / scale);
-        }
+        if (zoom >= 1) return at;
+        var scale = Scaling;
+        return new Point(Math.Round(at.X * scale) / scale, Math.Round(at.Y * scale) / scale);
+    }
+
+    // Only the moving page pans. Pointer mapping, adjacent pages and rulers stay in
+    // workspace coordinates. Feed the pan to the renderer before clipping the cache.
+    private Point ActivePageOrigin => drag == Drag.ArtboardMove ? origin + ArtboardPreviewOffset : origin;
+    private SKMatrix PageView(Point at)
+    {
+        var units = (float)UnitsPerPixel;
+        return SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)at.X, (float)at.Y));
     }
 
     public Point ToScreen(SKPoint p) => DisplayOrigin + new Vector(p.X * UnitsPerPixel, p.Y * UnitsPerPixel);
@@ -618,9 +627,8 @@ public sealed partial class CanvasView : Decorator
             outlineStale = false;
         }
         // Everything the render thread needs is captured here, on the UI thread.
-        var units = (float)UnitsPerPixel;
-        var displayOrigin = DisplayOrigin;
-        var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)displayOrigin.X, (float)displayOrigin.Y));
+        var displayOrigin = SnapOrigin(ActivePageOrigin);
+        var view = PageView(displayOrigin);
         var documentRect = new SKRect(0, 0, session.Document.Width, session.Document.Height);
         var artboardOverlay = session.ActiveArtboard == null && drag != Drag.Artboard ? null : CaptureArtboards(view, size);
         SKRect previewSource = default, previewTarget = default;
@@ -805,7 +813,7 @@ public sealed partial class CanvasView : Decorator
         {
             scale = (float)zoom;
             var scaling = Scaling;
-            var displayOrigin = DisplayOrigin;
+            var displayOrigin = SnapOrigin(ActivePageOrigin);
             double deviceX = Math.Round(displayOrigin.X * scaling), deviceY = Math.Round(displayOrigin.Y * scaling);
             double left = Math.Floor(deviceX + shown.Left * zoom), top = Math.Floor(deviceY + shown.Top * zoom);
             double right = Math.Ceiling(deviceX + shown.Right * zoom), bottom = Math.Ceiling(deviceY + shown.Bottom * zoom);

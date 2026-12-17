@@ -42,6 +42,9 @@ public sealed class WorkingColorPicker : StackPanel
         if (usesCmyk) CmykInk.FromRgb(color, ink);
         sample = MakeSwatch();
         var original = MakeSwatch();
+        // Keep the spectrum, hex field and popup anchored as the fourth channel appears.
+        if (vectorPaint && !usesCmyk)
+            sample.Height = original.Height = sample.Height + PaintLayout.InputHeight + RowGap;
         original.Background = new SolidColorBrush(color.ToDisplay(profile, display));
         Locale.Tip(sample, "New color");
         Locale.Tip(original, "Original color");
@@ -61,9 +64,16 @@ public sealed class WorkingColorPicker : StackPanel
         {
             if (text.TrimStart('#').Length == 6) SetHex(text);
         });
-        var numbers = Ui.Column(RowGap, labels.Select((label, i) => Row(label, fields[i])).Append(Row("#", hex)).ToArray());
+        Control ValueRow(string label, PaintValueField field)
+        {
+            if (!vectorPaint) return Row(label, field);
+            field.TextAlignment = Avalonia.Media.TextAlignment.Right;
+            return PaintLayout.Input(Row(label, field));
+        }
+        var numbers = Ui.Column(RowGap, labels.Select((label, i) => ValueRow(label, fields[i])).Append(ValueRow("#", hex)).ToArray());
         var size = compact ? 146 : 232;
-        var height = size + (usesCmyk || vectorPaint ? hex.Height + RowGap : 0);
+        var height = vectorPaint ? sample.Height + 7 + PaintLayout.InputHeight * (fields.Length + 1) + RowGap * fields.Length
+            : size + (usesCmyk ? hex.Height + RowGap : 0);
         square = new Spectrum(profile, display, false, Pick) { Name = "ColorSquare", Width = vectorPaint ? PaintLayout.Width - 121 : size, Height = height };
         hueStrip = new Spectrum(profile, display, true, Pick) { Name = "ColorHue", Width = 15, Height = height };
         var info = new DockPanel { LastChildFill = true, Width = compact ? 88 : 106 };
@@ -85,6 +95,7 @@ public sealed class WorkingColorPicker : StackPanel
             Children.Add(hint);
         }
         var palette = BuildPalette();
+        if (vectorPaint) palette.Margin = new Thickness(0, 6, 0, 0);
         palette.PropertyChanged += (_, e) =>
         {
             if (e.Property == Expander.IsExpandedProperty) PaletteExpandedChanged?.Invoke(palette.IsExpanded);

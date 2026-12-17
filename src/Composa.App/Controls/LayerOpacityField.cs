@@ -28,8 +28,15 @@ internal sealed class LayerOpacityField : Grid
     };
     private bool updating;
 
-    internal LayerOpacityField(string name)
+    private readonly bool precise;
+    internal LayerOpacityField(string name, bool precise = false)
     {
+        this.precise = precise;
+        if (precise)
+        {
+            number.Width = 53;
+            number.FormatString = "0.##";
+        }
         Height = FieldHeight;
         ColumnDefinitions = new("*,Auto,Auto");
         ColumnSpacing = 1;
@@ -50,7 +57,7 @@ internal sealed class LayerOpacityField : Grid
         number.GotFocus += (_, _) => mixed.IsVisible = false;
         number.LostFocus += (_, _) => mixed.IsVisible = number.Value == null;
         var percent = Ui.Label("%", Palette.Secondary, 12);
-        percent.Name = "LayerOpacityPercent";
+        percent.Name = precise ? "InspectorOpacityPercent" : "LayerOpacityPercent";
         percent.VerticalAlignment = VerticalAlignment.Center;
         SetColumn(percent, 2);
         Children.Add(percent);
@@ -84,7 +91,7 @@ internal sealed class LayerOpacityField : Grid
         {
             mixed.IsVisible = isMixed && !number.IsKeyboardFocusWithin;
             slider.Value = value;
-            number.SetCurrentValue(NumericUpDown.ValueProperty, isMixed ? null : (decimal)Math.Round(slider.Value));
+            number.SetCurrentValue(NumericUpDown.ValueProperty, isMixed ? null : (decimal)Math.Round(slider.Value, precise ? 2 : 0));
         }
         finally { updating = false; }
     }
@@ -92,7 +99,7 @@ internal sealed class LayerOpacityField : Grid
     private void Publish(double value)
     {
         if (updating) return;
-        Value = Math.Round(value);
+        Value = Math.Round(value, precise ? 2 : 0);
         Changed?.Invoke(Value);
     }
 

@@ -70,6 +70,41 @@ public sealed partial class LayersPanel
         return new Panel { Children = { thumb, badge } };
     }
 
+    private void AddLayerActions(Border row, Grid grid, Entry entry, Appearance state, Button eye)
+    {
+        eye.Name = "LayerVisibilityAction";
+        eye.HorizontalAlignment = HorizontalAlignment.Right;
+        AutomationProperties.SetName(eye, Locale.T("Show or hide (drag down the column to swipe, Alt-click to show only this layer)"));
+        var locked = state.Locks != LayerLocks.None;
+        var toggle = Ui.IconButton(CompactLock, locked ? "Unlock All" : "Lock All", () =>
+        {
+            var layer = state.ActiveBoard ? entry.Layer : ActivateLayer(entry);
+            if (layer != null && session?.Document.Find(layer.Id) == layer)
+                session.SetLayerLocks(layer, layer.Locks == LayerLocks.None ? LayerLocks.All : LayerLocks.None);
+        }, 15);
+        toggle.Name = "LayerLockAction";
+        toggle.Width = toggle.Height = VisibilityButtonSize;
+        toggle.MinHeight = toggle.MinWidth = 0;
+        toggle.Padding = default;
+        toggle.CornerRadius = Palette.FieldRadius;
+        var actions = Ui.Row(0, toggle, eye);
+        Grid.SetColumn(actions, 4);
+        grid.Children.Add(actions);
+        var status = grid.Children.FirstOrDefault(c => Grid.GetColumn(c) == 3);
+        void ShowActions(bool hover)
+        {
+            var show = !state.Renaming && (hover || actions.IsKeyboardFocusWithin);
+            if (status != null) status.IsVisible = !show;
+            toggle.IsVisible = show;
+            eye.IsVisible = show || !entry.Layer.Visible;
+        }
+        ShowActions(false);
+        row.PointerEntered += (_, _) => ShowActions(true);
+        row.PointerExited += (_, _) => ShowActions(false);
+        actions.GotFocus += (_, _) => ShowActions(row.IsPointerOver);
+        actions.LostFocus += (_, _) => ShowActions(row.IsPointerOver);
+    }
+
     private static void AddLayerStatus(Grid grid, Appearance state)
     {
         if (state.Locks == LayerLocks.None && !state.VectorMask) return;

@@ -145,7 +145,11 @@ public sealed partial class EditorSession
     /// <summary>Targets the artboard itself when its title or header is selected.</summary>
     public void FocusArtboard(Guid id)
     {
-        if (ActiveArtboard?.Id == id) ClearLayerSelection();
+        if (ActiveArtboard?.Id == id)
+        {
+            ClearLayerSelection();
+            if (IsEditingChannel) ResetChannelTarget();
+        }
         else SelectArtboard(id, clearLayerSelection: true);
     }
 

@@ -51,7 +51,11 @@ public sealed partial class EditorSession
                     foreach (var (id, style) in document.Styles)
                         next.Styles[id] = style with
                         {
-                            Text = style.Text is { } text ? text with { Color = swatches.Convert(text.Color) } : null,
+                            Text = style.Text is { } text ? text with { Color = swatches.Convert(text.Color), FillGradient = ConvertGradient(text.FillGradient, swatches) } : null,
+                            Paint = style.Paint is { } channel ? channel with
+                            {
+                                Color = swatches.Convert(channel.Color), Gradient = ConvertGradient(channel.Gradient, swatches)
+                            } : null,
                             Appearance = style.Appearance is { } appearance ? appearance with
                             {
                                 Paint = appearance.Paint != null ? ConvertPaint(appearance.Paint, swatches) : null,
@@ -93,12 +97,20 @@ public sealed partial class EditorSession
     private static void ConvertStyleColors(Layer layer, RgbColorConverter converter)
     {
         uint Color(uint value) => converter.Convert(value);
-        if (layer.Text is { } text) layer.Text = text with { Color = Color(text.Color), ColorRuns = text.ColorRuns?.Select(r => r with { Color = Color(r.Color) }).ToArray() };
+        if (layer.Text is { } text) layer.Text = text with
+        {
+            Color = Color(text.Color), FillGradient = ConvertGradient(text.FillGradient, converter),
+            ColorRuns = text.ColorRuns?.Select(r => r with
+                { Color = Color(r.Color), FillGradient = ConvertGradient(r.FillGradient, converter) }).ToArray()
+        };
         if (layer.Shape is { } shape) layer.Shape = ConvertPaint(ShapePaintDefinition.From(shape), converter).Apply(shape, StyleFields.Shape);
         if (layer.Adjustment is GradientMapAdjustment map) layer.Adjustment = map with { Shadows = Color(map.Shadows), Highlights = Color(map.Highlights) };
         layer.SmartFilters = layer.SmartFilters.Select(f => f with { Settings = f.Settings with { VignetteColor = Color(f.Settings.VignetteColor) } }).ToArray();
         if (layer.Effects is { } e) layer.Effects = ConvertEffects(e, converter);
     }
+
+    private static VectorGradient? ConvertGradient(VectorGradient? gradient, RgbColorConverter converter) =>
+        gradient == null ? null : gradient with { Ramp = ConvertRamp(gradient.Ramp, converter) };
 
     private static GradientRamp ConvertRamp(GradientRamp ramp, RgbColorConverter converter) =>
         ramp with { Colors = ramp.Colors.Select(stop => stop with { Color = converter.Convert(stop.Color) }).ToArray() };

@@ -35,7 +35,7 @@ public sealed partial class EditorSession
             inner.Transform = LayerTransform.Identity(pixels.Width, pixels.Height);
             inner.Mask = null; inner.VectorMask = null; inner.Effects = null; inner.Visible = true; inner.Opacity = 1; inner.FillOpacity = 1; inner.Blend = BlendMode.Normal; inner.Clipped = false;
             inner.BlendIf = new();
-            inner.SharedTextStyle = inner.SharedAppearanceStyle = null;
+            inner.SharedFillStyle = inner.SharedStrokeStyle = inner.SharedTextStyle = inner.SharedAppearanceStyle = null;
             content.Layers.Add(inner); content.SetActive(inner.Id);
             instance = original.Clone(); instance.Text = null; instance.Shape = null;
             instance.SharedTextStyle = null;
@@ -48,7 +48,7 @@ public sealed partial class EditorSession
             content = new Document(document.Width, document.Height) { Resolution = document.Resolution, Depth = document.WorkingDepth, Profile = document.Profile };
             content.Layers.AddRange(roots.Select(layer => layer.Clone(newIds: true)));
             foreach (var layer in content.AllLayers())
-                foreach (var binding in new[] { layer.SharedTextStyle, layer.SharedAppearanceStyle })
+                foreach (var binding in new[] { layer.SharedTextStyle, layer.SharedAppearanceStyle, layer.SharedFillStyle, layer.SharedStrokeStyle })
                     if (binding != null && document.Styles.TryGetValue(binding.Id, out var style))
                         content.Styles.TryAdd(binding.Id, style);
             content.SetActive(content.Layers[^1].Id);

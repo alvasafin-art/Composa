@@ -158,7 +158,6 @@ public sealed partial class LayersPanel
     {
         var dim = !state.Visible || !state.ParentVisible;
         var eye = VisibilityButton(!dim);
-        eye.Margin = new Thickness(14, 0, 0, 0);
         eye.Click += (_, _) =>
         {
             if (ActivateLayer(entry) is { } layer) session?.SetVisible(layer, !layer.Visible);
@@ -189,8 +188,7 @@ public sealed partial class LayersPanel
         if (state.Mask != null)
             contents.Children.Add(Thumb(new Image { Source = state.Mask, Stretch = Stretch.Uniform, Opacity = state.MaskEnabled ? 1 : 0.35 }, false, mask: true));
 
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto") };
-        grid.Children.Add(eye);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(entry.BoardId != null ? "14,Auto,*,Auto,Auto" : "0,Auto,*,Auto,Auto") };
         Grid.SetColumn(contents, 1); grid.Children.Add(contents);
         AddGroupGuide(grid, entry.Depth);
         var caption = Ui.Label(state.Name, size: 13);
@@ -211,6 +209,7 @@ public sealed partial class LayersPanel
             Tag = entry.Layer, Child = grid, Background = Brushes.Transparent, Focusable = true, MinHeight = 36,
             Margin = new Thickness(6, 0), Padding = new Thickness(8, 4, 10, 4)
         };
+        AddLayerActions(row, grid, entry, state, eye);
         DockRow.EnableHover(row);
         row.PointerPressed += (_, e) =>
         {

@@ -125,18 +125,20 @@ public sealed class TextEditor
     }
 
     /// <summary>Paints the selected letters in a color, or all of the text (dropping its per-letter colors) when nothing is selected. Undoable within the editor.</summary>
-    public void SetColor(uint color)
+    public void SetColor(uint color) => SetPaint(color, null);
+
+    public void SetPaint(uint color, VectorGradient? gradient)
     {
-        var next = Style.WithColor(color, SelectionStart, SelectionEnd);
+        var next = Style.WithPaint(color, gradient, SelectionStart, SelectionEnd);
         if (next == Style) return;
         Record(typing: false);
         Apply(next, Caret, Anchor);
     }
 
     // A palette drag preserves the range and records just the accepted color.
-    public void PreviewColor(TextStyle original, uint color)
+    public void PreviewColor(TextStyle original, uint color, VectorGradient? gradient = null)
     {
-        var next = original.WithColor(color, SelectionStart, SelectionEnd);
+        var next = original.WithPaint(color, gradient, SelectionStart, SelectionEnd);
         if (next != Style) Apply(next, Caret, Anchor);
     }
 

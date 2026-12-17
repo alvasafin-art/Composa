@@ -183,7 +183,7 @@ public sealed partial class CanvasView
          publishedFrameVersion != frameVersion || publishedFrame?.ViewStamp != CurrentFrameView ||
          Volatile.Read(ref presentedFrame) is not { } presented || presented.Version != publishedFrameVersion ||
          presented.Epoch != frameEpoch || presented.View != CurrentFrameView);
-    private FrameView CurrentFrameView => new(zoom, origin, Bounds.Size, Scaling, displayProfile,
+    private FrameView CurrentFrameView => new(zoom, ActivePageOrigin, Bounds.Size, Scaling, displayProfile,
         session?.CanvasWarpIdentity ?? 0, session?.WarpEdit != null && drag == Drag.WarpNode);
 
     private void NoteFrameViewChange()
@@ -216,13 +216,11 @@ public sealed partial class CanvasView
             cameraGestureImage != null || lightGestureImage != null || mockupGestureImage != null || modelGestureImage != null ||
             IsNavigating && acceleratedViewportVisible) return;
         if (fitPending && FitCore()) ViewChanged?.Invoke();
-        var units = (float)UnitsPerPixel;
-        var at = DisplayOrigin;
-        var view = SKMatrix.CreateScale(units, units).PostConcat(SKMatrix.CreateTranslation((float)at.X, (float)at.Y));
+        var view = PageView(SnapOrigin(ActivePageOrigin));
         var previousVersion = publishedFrameVersion;
         var previousView = publishedFrame?.ViewStamp;
         var focusChanged = artboardFocusFrame;
-        PrepareArtboardPreview(view, Bounds.Size);
+        PrepareArtboardPreview(drag == Drag.ArtboardMove ? PageView(DisplayOrigin) : view, Bounds.Size);
         UpdateViewCache(view, Bounds.Size, asynchronousOnly: true);
         // Submit the active frame first, then start any visible neighbor work before recording the scene.
         StartArtboardWorker(allowInline: focusChanged && frameWork == null && publishedFrameVersion == frameVersion);

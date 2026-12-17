@@ -36,6 +36,91 @@ public class LocalColorTests
         Pump();
     }
 
+    [AvaloniaTheory]
+    [InlineData("en", 950)]
+    [InlineData("ru", 600)]
+    public void Clicking_each_paint_mode_in_the_popup_previews_and_commits_the_gradient(string language, int height)
+    {
+        var previous = Locale.Language;
+        Locale.Language = language;
+        var window = new MainWindow { Width = 1440, Height = height };
+        var s = EditorSession.NewCanvas(460, 260, SKColors.White);
+        try
+        {
+            window.Show();
+            window.AddSession(s);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            var imported = language == "ru" ? new VectorGradient(GradientRamp.Between(0xff116688, 0xffe5c457))
+                { Endpoints = new(0, 0, 1, 1) { IsShapePaint = true } } : null;
+            var shape = s.AddShape(new ShapeStyle(ShapeKind.Rectangle, 0xff23547a, 0)
+                { FillGradient = imported }, new SKRect(20, 30, 240, 160))!;
+            window.SelectTool(Tool.Move);
+            Pump();
+            var field = Find<PaintValueField>(window, "FillHex");
+            var swatch = field.GetVisualParent()!.GetVisualDescendants().OfType<ColorSwatch>().Single();
+            swatch.BringIntoView();
+            Pump();
+            Open(window, swatch);
+            var panel = PropertiesTest.Color(window);
+            var combo = panel.GetVisualDescendants().OfType<ComboBox>().Single(c => c.ItemCount == 4);
+            foreach (var mode in imported == null ? new[] { 1, 2, 3 } : new[] { 2, 1, 3 })
+            {
+                Click(window, combo);
+                Assert.True(combo.IsDropDownOpen);
+                var item = Assert.IsType<ComboBoxItem>(combo.ContainerFromIndex(mode));
+                var popup = TopLevel.GetTopLevel(item)!;
+                var point = item.TranslatePoint(new Rect(item.Bounds.Size).Center, popup)!.Value;
+                popup.MouseMove(point);
+                popup.MouseDown(point, MouseButton.Left);
+                popup.MouseUp(point, MouseButton.Left);
+                Pump();
+                Assert.Same(panel, PropertiesTest.Color(window));
+                Assert.Equal(mode, combo.SelectedIndex);
+                Assert.True(panel.GetVisualDescendants().OfType<VectorStopsEditor>().Single().IsEffectivelyVisible);
+                var gradient = Assert.IsType<VectorGradient>(shape.Shape!.FillGradient);
+                Assert.Equal(mode == 2, gradient.Radial);
+                Assert.Equal(mode == 3, gradient.Angular);
+            }
+            Assert.Null(shape.Shape!.FillGradient!.Endpoints);
+            Assert.NotEqual(Palette.PanelRaised.Color, Palette.PaintInput.Color);
+            foreach (var name in new[] { "PaintType", "PaintChannels", "PaintOpacityField", "StopPositionField", "StopOpacityField" })
+            {
+                var fieldControl = Find<Control>(panel, name);
+                Assert.Equal(PaintLayout.InputHeight, fieldControl.Bounds.Height);
+            }
+            Assert.True(Screenshots.Save(window, imported == null ? "inspector-gradient-actual-popup" : "inspector-gradient-ru-compact"));
+            PropertiesTest.Press(panel, "Apply");
+            Assert.True(shape.Shape!.FillGradient!.Angular);
+            s.Undo();
+            Assert.Equal(imported, s.ActiveLayer!.Shape!.FillGradient);
+        }
+        finally { s.MarkSaved("gradient.cmps"); window.Close(); Locale.Language = previous; }
+    }
+
+    [AvaloniaFact]
+    public void Empty_panel_surface_commits_and_releases_the_active_input()
+    {
+        var window = new MainWindow { Width = 1440, Height = 950 };
+        var s = EditorSession.NewCanvas(460, 260, SKColors.White);
+        try
+        {
+            window.Show();
+            window.AddSession(s);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            var shape = s.AddShape(new SKRect(20, 30, 240, 160))!;
+            window.SelectTool(Tool.Move);
+            Pump();
+            var field = Find<PaintValueField>(window, "FillHex");
+            field.Focus();
+            field.Text = "123456";
+            Pump();
+            Click(window, window, new Point(window.Width - 42, window.Height - 58));
+            Assert.False(field.IsKeyboardFocusWithin);
+            Assert.Equal(0x123456u, shape.Shape!.Fill & 0xffffff);
+        }
+        finally { s.MarkSaved("focus.cmps"); window.Close(); }
+    }
+
     private static WorkingColorPicker Open(MainWindow w, Control source, string? shot = null, Point? at = null)
     {
         var dock = w.GetVisualDescendants().OfType<SideDock>().Single();

@@ -168,15 +168,7 @@ public sealed partial class MainWindow
         if (layer == null && s.ActiveArtboard is { } board)
         {
             SetPropertiesHeading("Artboard");
-            var sizeLabel = Ui.Label(Locale.T("Size"), Palette.Secondary);
-            sizeLabel.FontSize = UiTypography.Caption;
-            body.Children.Add(Ui.Column(2, sizeLabel, Ui.Label($"{board.Contents.Width} × {board.Contents.Height}{Locale.Unit(" px")}")));
-            var edit = Ui.TextButton("Artboard Properties…", () => _ = EditArtboard());
-            edit.HorizontalAlignment = HorizontalAlignment.Stretch;
-            edit.HorizontalContentAlignment = HorizontalAlignment.Center;
-            edit.VerticalContentAlignment = VerticalAlignment.Center;
-            edit.MinHeight = 30;
-            body.Children.Add(edit);
+            BuildArtboardProperties(body, board.Id);
             return;
         }
         if (optionsLayoutInspector != LayoutInspector.Preview && SupportsMixedGeometry(s))
@@ -190,7 +182,7 @@ public sealed partial class MainWindow
             }
             if (coordinates.Body.Parent is Panel previous) previous.Children.Remove(coordinates.Body);
             coordinates.Scale.Text = "—";
-            var mixed = Ui.Column(8, InspectorHeading("Position and size"), coordinates.Body, InspectorRule());
+            var mixed = Ui.Column(8, InspectorHeading("Position and size", PathOperationsButton(s)), coordinates.Body, InspectorRule());
             mixed.Name = "InspectorGeometry";
             mixed.IsEnabled = !s.SelectedRoots().Any(s.PositionLocked);
             body.Children.Add(mixed);
@@ -223,7 +215,7 @@ public sealed partial class MainWindow
         {
             SetPropertiesHeading($"{Locale.T("Selected layers")} · {objects.Count}", ObjectActions());
             if (!SupportsMixedGeometry(s)) body.Children.Add(Ui.Label(Locale.T("Mixed"), Palette.Secondary));
-            body.Children.Add(InspectorHeading("Appearance"));
+            body.Children.Add(InspectorHeading("Appearance", SupportsMixedGeometry(s) ? null : PathOperationsButton(s)));
             body.Children.Add(InspectorRail(OpacityField(s)));
             if (optionsLayoutInspector == LayoutInspector.Offer) AddLayoutOffer(body, s);
             return;
@@ -356,6 +348,7 @@ public sealed partial class MainWindow
             AddGeometry(body, coordinates, CurrentLayer);
         }
         Dimensions();
+        AddVectorMaskActions(body, CurrentLayer);
         if (optionsLayoutInspector == LayoutInspector.Group)
             AddGroupLayoutProperties(body, s, CurrentLayer);
 
@@ -401,6 +394,7 @@ public sealed partial class MainWindow
     {
         var label = Ui.Label(Locale.T(key), weight: Avalonia.Media.FontWeight.SemiBold);
         label.VerticalAlignment = VerticalAlignment.Center;
+        label.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
         var heading = PaintLayout.Columns("*,Auto", 4, label, action ?? new Border());
         heading.MinHeight = 24;
         return heading;
@@ -409,8 +403,49 @@ public sealed partial class MainWindow
     private static Grid InspectorRail(Control fields, Control? action = null) =>
         PaintLayout.Columns("*,28", 8, fields, action ?? new Border());
 
-    private Control OpacityField(EditorSession editor)
+    private Control InspectorOpacitySlider(EditorSession editor)
     {
+        var field = new LayerOpacityField("InspectorLayerOpacity", precise: true);
+        var owner = new WeakReference<EditorSession>(editor);
+        (Layer[] Layers, double[] Values)? drag = null;
+        field.Changed += n =>
+        {
+            if (!owner.TryGetTarget(out var live) || live != session) return;
+            if (drag == null)
+            {
+                if (live.IsInteracting) return;
+                if (!field.IsPointerEditing) { live.ChangeSelectedOpacity(n / 100); return; }
+                var layers = live.SelectedRoots().ToArray();
+                if (layers.Any(live.IsLocked) || layers.All(l => l.Opacity == n / 100)) return;
+                drag = (layers, layers.Select(l => l.Opacity).ToArray());
+                live.BeginCanvasPropertyEdit("Opacity");
+            }
+            live.SetOpacity(drag.Value.Layers, n / 100);
+        };
+        field.EditEnded += () =>
+        {
+            var before = drag;
+            drag = null;
+            if (before is not { } start || !owner.TryGetTarget(out var live) || !live.IsInteracting) return;
+            if (start.Layers.Select(l => l.Opacity).SequenceEqual(start.Values)) live.Cancel();
+            else live.CommitOpacityDrag();
+        };
+        void Sync()
+        {
+            if (!owner.TryGetTarget(out var live) || field.IsPointerEditing) return;
+            var opacity = live.ActiveLayer?.Opacity ?? 1;
+            var layers = live.SelectedRoots();
+            field.IsEnabled = !layers.Any(live.IsLocked);
+            field.ShowValue(opacity * 100, layers.Any(l => l.Opacity != opacity));
+        }
+        refreshOptions += Sync;
+        Sync();
+        return Ui.Column(4, PaintLayout.Caption(Locale.T("Opacity")), field);
+    }
+
+    private Control OpacityField(EditorSession editor, bool compact = false)
+    {
+        if (!compact) return InspectorOpacitySlider(editor);
         var updating = false;
         var owner = new WeakReference<EditorSession>(editor);
         var value = Ui.Number(100, 0, 100, n =>
@@ -441,6 +476,37 @@ public sealed partial class MainWindow
         return Ui.Column(4, PaintLayout.Caption(Locale.T("Opacity")), input);
     }
 
+    private static Border GeometryCell(Control caption, NumericUpDown value)
+    {
+        caption.Width = 18;
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        if (caption is TextBlock label)
+        {
+            label.TextAlignment = Avalonia.Media.TextAlignment.Center;
+            label.FontSize = 12;
+            label.Foreground = Palette.Weak;
+        }
+        value.FontWeight = Avalonia.Media.FontWeight.Normal;
+        value.FontSize = 13;
+        value.MinWidth = 0;
+        value.Width = double.NaN;
+        value.HorizontalAlignment = HorizontalAlignment.Stretch;
+        value.Padding = default;
+        value.Background = Avalonia.Media.Brushes.Transparent;
+        value.BorderThickness = default;
+        var rotation = value.Name?.EndsWith("Rotation", StringComparison.Ordinal) == true;
+        if (!rotation) AutomationProperties.SetName(value, ((TextBlock)caption).Text);
+        var unit = Ui.Label(rotation ? "°" : "", Palette.Secondary, 12);
+        unit.VerticalAlignment = VerticalAlignment.Center;
+        unit.IsVisible = rotation;
+        return Ui.EditableSurface(new Border
+        {
+            Height = 30, CornerRadius = Palette.FieldRadius, ClipToBounds = true,
+            Padding = new Thickness(5, 0, 7, 0),
+            Child = PaintLayout.Columns("Auto,*,Auto", 4, caption, value, unit)
+        }, value);
+    }
+
     private ObjectGeometry CoordinateGrid(StackPanel fields)
     {
         // The toolbar also uses the original transform controls for channel edits.
@@ -451,33 +517,7 @@ public sealed partial class MainWindow
             var caption = row.Children[0];
             var value = (NumericUpDown)row.Children[1];
             row.Children.Clear();
-            caption.Width = 18;
-            caption.VerticalAlignment = VerticalAlignment.Center;
-            if (caption is TextBlock label)
-            {
-                label.TextAlignment = Avalonia.Media.TextAlignment.Center;
-                label.FontSize = 12;
-                label.Foreground = Palette.Weak;
-            }
-            value.FontWeight = Avalonia.Media.FontWeight.Normal;
-            value.FontSize = 13;
-            value.MinWidth = 0;
-            value.Width = double.NaN;
-            value.HorizontalAlignment = HorizontalAlignment.Stretch;
-            value.Padding = default;
-            value.Background = Avalonia.Media.Brushes.Transparent;
-            value.BorderThickness = default;
-            var rotation = value.Name?.EndsWith("Rotation", StringComparison.Ordinal) == true;
-            if (!rotation) AutomationProperties.SetName(value, ((TextBlock)caption).Text);
-            var unit = Ui.Label(rotation ? "°" : "", Palette.Secondary, 12);
-            unit.VerticalAlignment = VerticalAlignment.Center;
-            unit.IsVisible = rotation;
-            cells.Add(Ui.EditableSurface(new Border
-            {
-                Height = 30, CornerRadius = Palette.FieldRadius, ClipToBounds = true,
-                Padding = new Thickness(5, 0, 7, 0),
-                Child = PaintLayout.Columns("Auto,*,Auto", 4, caption, value, unit)
-            }, value));
+            cells.Add(GeometryCell(caption, value));
         }
         fields.Children.Clear();
         var link = Ui.ProportionsLink("LinkObjectSize", constrainObjectSize);

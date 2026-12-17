@@ -224,6 +224,7 @@ public sealed partial class MainWindow : Window
         canvas.Problem += message => { problem = message; UpdateStatus(); };
         canvas.TransformPreviewChanged += QueueTransformFields;
         canvas.ToolStateChanged += () => { if (session?.WarpEdit != null || optionsPresentation.Warp) RebuildOptions(); else refreshOptions?.Invoke(); UpdateColors(); RefreshAiUi(); UpdateStatus(); };
+        canvas.CanCreateArtboard = () => session != null && !embeddedTabs.ContainsKey(session);
         canvas.AiToolsAvailable = () => settings.ImageRouteFor(AiTaskKind.RemoveObject) == ImageGenerationRoute.ComfyWorkflow
             ? aiTasks.ConnectionState == ComfyConnectionState.Connected && CanRunAi(AiTaskKind.RemoveObject)
             : CanRunAi(AiTaskKind.RemoveObject);
@@ -1219,7 +1220,7 @@ public sealed partial class MainWindow : Window
     [
         (Tool.Move, Icons.Move, "Move / Transform (V)"), (Tool.Marquee, Icons.Marquee, "Marquee (M)"),
         (Tool.Lasso, Icons.Lasso, "Lasso (L)"), (Tool.Wand, Icons.Wand, "Magic Wand (W)"),
-        (Tool.PromptRegion, Icons.PromptRegion, "AI region"), (Tool.Crop, Icons.Crop, "Crop (C)"), (Tool.Brush, Icons.Brush, "Brush (B)"), (Tool.Eraser, Icons.Eraser, "Eraser (E)"),
+        (Tool.PromptRegion, Icons.PromptRegion, "AI region"), (Tool.Crop, Icons.Crop, "Crop (C)"), (Tool.Artboard, Icons.Artboard, "Artboard"), (Tool.Brush, Icons.Brush, "Brush (B)"), (Tool.Eraser, Icons.Eraser, "Eraser (E)"),
         (Tool.RemoveObject, Icons.RemoveObject, "Remove Object · paint an area to remove with AI"),
         (Tool.CloneStamp, Icons.Stamp, "Clone Stamp (S) · Alt-click sets the source"),
         (Tool.Smear, Icons.Drop, "Smear (R)"), (Tool.Gradient, Icons.Gradient, "Gradient (G)"), (Tool.Shape, Icons.Shape, "Shape (U)"),
@@ -1432,6 +1433,8 @@ public sealed partial class MainWindow : Window
         problem = note = null;
         ShowTool(session.Tool);
         canvas.ToolChanged();
+        if (tool == Tool.Artboard && session.ActiveArtboard is { } board)
+            session.FocusArtboard(board.Id);
         RebuildOptions(updateLayout: false);
         UpdateStatus();
         // Settle the viewport before the next pointer event maps its coordinates.
@@ -1501,7 +1504,7 @@ public sealed partial class MainWindow : Window
     private static string Hint(EditorSession s) => s.WarpEdit != null ? "Drag Warp nodes · Shift locks direction · Arrows nudge selected node · Ctrl+Z undoes a point · Enter applies · Esc cancels"
         : s.IsEditingAlphaChannel || s.IsEditingComponent
         ? (s.IsEditingAlphaChannel ? "Alpha channel · " : "RGB component · ") + (s.Tool == Tool.Move ? "Drag channel contents · Handles transform · A selection limits the edit · Alt-drag duplicates" : "White adds · Black removes · Gray sets partial intensity · Other channels stay unchanged")
-        : s.Tool == Tool.Move ? ToolHint(s) : ToolHint(s) + " · Ctrl-drag moves the layer";
+        : s.Tool is Tool.Move or Tool.Artboard ? ToolHint(s) : ToolHint(s) + " · Ctrl-drag moves the layer";
 
     private static string ToolHint(EditorSession s) => s.Tool switch
     {
@@ -1516,6 +1519,7 @@ public sealed partial class MainWindow : Window
         Tool.SelectionBrush => "Paint the selection mask · Shift adds · Alt subtracts · [ ] changes size · Ctrl+D deselects",
         Tool.RemoveObject => "Paint over the object · release to remove with AI · [ ] changes size",
         Tool.Bucket => "Click to fill connected pixels with the foreground color",
+        Tool.Artboard => "Drag outside an artboard to draw · Drag inside to move · Alt-drag to duplicate",
         Tool.Crop => "Drag to crop · Shift keeps proportions · Alt symmetric · Enter applies · Escape cancels",
         Tool.Brush or Tool.Eraser => (s.EraserMode ? "Drag to erase" : "Drag to paint · Alt-click picks a color") + " · Shift-click draws a line · [ ] size · { } hardness · 1–0 opacity",
         Tool.SpotHealing => "Drag over blemishes to heal · [ ] size",

@@ -324,8 +324,19 @@ public sealed partial class SideDock : UserControl
         bool split = left == 1 && right == 1 && available - leftRail - rightRail >= 850 &&
             Ordered(true).Any(s => s.Title == "Layers" && groups.ContainsKey(s)) &&
             Ordered(false).Any(s => s.Title == "Properties" && groups.ContainsKey(s));
-        LeftHost.Width = (split ? 248 : left * width) + leftRail;
-        Width = (split ? (available >= 1400 ? 310 : 298) : right * width) + rightRail;
+        var leftWidth = split ? 248 : left * width;
+        var rightWidth = split ? (available >= 1400 ? 310 : 298) : right * width;
+        // Preserve an editable pair of fields and the action column when a split
+        // workspace is resized down to a very small window. Do not save this as a layout.
+        if (left == 1 && right == 1 && rightWidth < 252 &&
+            Ordered(false).Any(s => s.Title == "Properties" && groups.ContainsKey(s)))
+        {
+            var budget = available - leftRail - rightRail;
+            rightWidth = Math.Max(width, Math.Min(252, budget - 234));
+            leftWidth = Math.Max(96, Math.Min(width, budget - rightWidth - 142));
+        }
+        LeftHost.Width = leftWidth + leftRail;
+        Width = rightWidth + rightRail;
         PositionFlyout();
     }
 }

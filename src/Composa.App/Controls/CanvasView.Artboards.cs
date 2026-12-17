@@ -7,13 +7,60 @@ namespace Composa.App.Controls;
 
 public sealed partial class CanvasView
 {
+    internal Func<bool>? CanCreateArtboard;
     private bool artboardDrawing;
+    private Avalonia.Input.IPointer? movingArtboardPointer;
+
+    private void BeginArtboardMove(Artboard board, Avalonia.Input.IPointer pointer)
+    {
+        session!.FocusArtboard(board.Id);
+        // Focus may change both the local document space and the canvas origin.
+        pressDocument = currentDocument = ToDocument(pressScreen);
+        movingArtboardPointer = pointer;
+        drag = Drag.ArtboardMove;
+        UpdateCursor();
+        InvalidateCanvas();
+    }
+
+    private void ClearArtboardMove()
+    {
+        var pointer = movingArtboardPointer;
+        movingArtboardPointer = null;
+        if (drag == Drag.ArtboardMove) drag = Drag.None;
+        if (pointer?.Captured == this) pointer.Capture(null);
+    }
+
+    internal Vector ArtboardPreviewOffset
+    {
+        get
+        {
+            if (drag != Drag.ArtboardMove || session?.ActiveArtboard is not { } board ||
+                Distance(pressScreen, cursorScreen) <= 2) return default;
+            var position = ArtboardCopyPosition(board, currentDocument);
+            return new((position.X - board.X) * UnitsPerPixel, (position.Y - board.Y) * UnitsPerPixel);
+        }
+    }
+
+    private void FinishArtboardMove(SKPoint end, bool moved)
+    {
+        ClearArtboardMove();
+        if (!moved || session?.ActiveArtboard is not { } board) return;
+        var position = ArtboardCopyPosition(board, end);
+        try
+        {
+            session.SetArtboard(board.Name, SKRectI.Create(position.X, position.Y, board.Contents.Width, board.Contents.Height), board.Background);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        { Problem?.Invoke(Locale.Message(error.Message)); }
+    }
+
     private bool brushOutsideArtboard;
     private sealed record ArtboardOverlay(Action<SKCanvas> Backdrop, Action<SKCanvas> Labels, Action Release);
 
     internal void ArmArtboardDrawing()
     {
         artboardDrawing = true;
+        UpdateCursor();
         Focus();
     }
 
@@ -60,6 +107,7 @@ public sealed partial class CanvasView
     {
         ParkArtboardFrame();
         ClearArtboardCopy();
+        ClearArtboardMove();
         origin += new Vector(offset.X * UnitsPerPixel, offset.Y * UnitsPerPixel);
         moveGroupScope = moveHover = null;
         cropRect = null;
@@ -72,17 +120,22 @@ public sealed partial class CanvasView
         ViewChanged?.Invoke();
     }
 
-    private Artboard? PickArtboard(Point position, bool includeContent, out bool title)
+    private static bool EmptyArtboard(Artboard board) =>
+        board.Contents.Layers.Count == 0 || board.Contents.Layers.Count == 1 &&
+        board.Contents.Layers[0].Id == board.BackgroundLayerId;
+
+    private Artboard? PickArtboard(Point position, bool includeContent, out bool title, bool includeActive = false)
     {
         title = false;
         if (session?.ActiveArtboard is not { } active) return null;
         var local = ToDocument(position);
         var world = new SKPoint(local.X + active.X, local.Y + active.Y);
-        using var font = new SKFont(SKTypeface.Default, 12);
         var screen = position;
         foreach (var board in session.Artboards.Reverse())
         {
             var top = ToScreen(new(board.X - active.X, board.Y - active.Y));
+            if (screen.Y < top.Y - 20 || screen.Y > top.Y - 2 || screen.X < top.X) continue;
+            using var font = new SKFont(SKTypeface.Default, 12);
             var width = Math.Max(24, font.MeasureText(board.Name));
             if (new Rect(top.X, top.Y - 20, width, 18).Contains(screen))
             {
@@ -90,7 +143,8 @@ public sealed partial class CanvasView
                 return board;
             }
         }
-        if (!includeContent || Contains(active)) return null;
+        if (!includeContent) return null;
+        if (Contains(active)) return includeActive ? active : null;
         return session.ArtboardsIn(SKRect.Create(world.X, world.Y, 1, 1)).LastOrDefault(Contains);
 
         bool Contains(Artboard board) => world.X >= board.X && world.Y >= board.Y &&
@@ -100,11 +154,14 @@ public sealed partial class CanvasView
     private ArtboardOverlay CaptureArtboards(SKMatrix view, Size size)
     {
         var active = session?.ActiveArtboard;
-        var preview = CaptureArtboardPreview(view, size);
+        var preview = CaptureArtboardPreview(drag == Drag.ArtboardMove ? PageView(DisplayOrigin) : view, size);
         var text = Palette.Secondary.Color.ToSkia();
         var accent = Palette.Accent.Color.ToSkia();
         var selectedBoard = session?.ActiveLayer == null && artboardCopy is not { Visible: true } ? active?.Id : null;
         var copy = CaptureArtboardCopy(view, active);
+        var offset = ArtboardPreviewOffset;
+        var movingName = offset != default ? active?.Name : null;
+        var moved = movingName == null ? SKRect.Empty : view.MapRect(SKRect.Create(active!.Contents.Width, active.Contents.Height));
         var draft = drag == Drag.Artboard ? view.MapRect(ArtboardDraft(pressDocument, currentDocument)) : (SKRect?)null;
         return new ArtboardOverlay(
             target => preview?.Draw(target),
@@ -114,15 +171,23 @@ public sealed partial class CanvasView
                 using var paint = new SKPaint { Color = text, IsAntialias = true };
                 foreach (var (id, name, rect) in preview?.Names ?? [])
                 {
+                    if (id == selectedBoard && offset != default) continue;
                     paint.Color = id == selectedBoard ? accent : text;
                     target.DrawText(name, rect.Left, rect.Top - 5, SKTextAlign.Left, font, paint);
                     if (id == selectedBoard) DrawArtboardFrame(target, rect, accent);
+                }
+                if (movingName != null)
+                {
+                    paint.Color = accent;
+                    target.DrawText(movingName, moved.Left, moved.Top - 5, SKTextAlign.Left, font, paint);
+                    DrawArtboardFrame(target, moved, accent);
                 }
                 paint.Color = text;
                 if (draft is { } value)
                 {
                     paint.Color = text.WithAlpha(52);
                     target.DrawRect(value, paint);
+                    DrawArtboardFrame(target, value, accent);
                 }
                 if (copy != null) DrawArtboardCopy(target, copy, font, accent);
             },

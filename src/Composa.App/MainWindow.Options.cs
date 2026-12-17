@@ -18,6 +18,18 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    private IBrush PaintSwatchBrush(EditorSession target, uint color, VectorGradient? gradient)
+    {
+        var solid = new SKColor(color);
+        if (gradient == null) return new SolidColorBrush(solid.ToDisplay(target.Document.Profile, DisplayProfile));
+        GradientBrush brush = gradient.Angular ? new ConicGradientBrush() : gradient.Radial ? new RadialGradientBrush() :
+            new LinearGradientBrush { StartPoint = new RelativePoint(0, .5, RelativeUnit.Relative), EndPoint = new RelativePoint(1, .5, RelativeUnit.Relative) };
+        brush.Opacity = solid.Alpha / 255.0;
+        foreach (var stop in gradient.Ramp.Colors.Select(x => x.Position).Concat(gradient.Ramp.Opacities.Select(x => x.Position)).Distinct().Order())
+            brush.GradientStops.Add(new GradientStop(gradient.Ramp.Sample(stop).ToDisplay(target.Document.Profile, DisplayProfile), stop));
+        return brush;
+    }
+
     private static ShapeKind? InspectorShapeKind(ShapeStyle? style) => style?.IsRectangle() == true ? ShapeKind.Rectangle : style?.Kind;
     private Action? refreshTransformFields;
     private ObjectGeometry? moveCoordinates;
@@ -41,6 +53,7 @@ public sealed partial class MainWindow
         bool MoveDimensions, LayoutInspector Layout, LayoutDirection? ParentDirection, bool ImageFrame,
         bool ReplaceImage, bool SharedText, bool SharedShape, bool SharedShapeStroke, bool SharedShapeHasLine, bool SharedLocked,
         int SelectionCount, bool Locked, bool SmartObject, bool SmartMask, string? Alpha, RgbChannels Components,
+        bool VectorMask, (bool Shape, bool Mask, bool FirstMask) PathOperations,
         Layer? DetailLayer, LayerEffectKind? Effect, int EffectIndex, Guid? Blending);
 
     private OptionsPresentation DescribeOptions(EditorSession editor)
@@ -80,6 +93,7 @@ public sealed partial class MainWindow
             SelectionCount: editor.Document.SelectedLayerIds.Count, Locked: layer != null && (editor.SelectedEffect != null ? editor.IsLocked(layer) : editor.PixelsLocked(layer)),
             SmartObject: layer?.IsSmartObject == true, SmartMask: editor.IsEditingSmartFilterMask,
             Alpha: editor.EditingAlphaChannel, Components: editor.EditingRgbChannels,
+            VectorMask: layer?.VectorMask != null, PathOperations: PathOperationState(editor),
             DetailLayer: editor.SelectedEffect != null || editor.SelectedFilterBlending != null ? layer : null,
             Effect: editor.SelectedEffect?.Kind, EffectIndex: editor.SelectedEffectIndex, Blending: editor.SelectedFilterBlending?.FilterId);
     }
@@ -414,7 +428,7 @@ public sealed partial class MainWindow
                     s.Brush = s.Brush with { Size = v };
                     refreshTip?.Invoke();
                     canvas.InvalidateBrushCursor();
-                }, width: 150);
+                });
                 size.Unit = " px";
                 var hardness = Ui.SliderField("Hardness", s.Brush.Hardness * 100, 0, 100, v =>
                 {
@@ -429,10 +443,13 @@ public sealed partial class MainWindow
                     canvas.InvalidateBrushCursor();
                 });
                 hardness.Unit = " %";
+                const double brushParameterWidth = 148;
+                size.Width = hardness.Width = brushParameterWidth;
                 Add(size, hardness);
                 if (s.Tool is Tool.Brush or Tool.Eraser)
                 {
                     var flow = Ui.SliderField("Flow", s.Brush.Flow * 100, 1, 100, v => { s.Brush = s.Brush with { Flow = v / 100 }; refreshTip?.Invoke(); }, width: 100);
+                    flow.Width = brushParameterWidth;
                     flow.Unit = " %";
                     Add(flow);
                     refreshOptions += () => flow.Value = s.Brush.Flow * 100;
@@ -441,6 +458,7 @@ public sealed partial class MainWindow
                 if (s.Tool != Tool.SpotHealing)
                 {
                     var opacity = Ui.SliderField(s.Tool == Tool.Smear ? "Strength" : "Opacity", s.Brush.Opacity * 100, 1, 100, v => { s.Brush = s.Brush with { Opacity = v / 100 }; refreshTip?.Invoke(); });
+                    opacity.Width = brushParameterWidth;
                     opacity.Unit = " %";
                     Avalonia.Automation.AutomationProperties.SetName(opacity, Locale.T(opacity.Label));
                     setOpacity = v => opacity.Value = v;
@@ -577,6 +595,25 @@ public sealed partial class MainWindow
                 break;
             case Tool.PromptRegion:
                 Add(Title("AI region"), Flat(canvas.ShowPromptRegions ? "Hide regions" : "Show regions", TogglePromptRegions));
+                break;
+            case Tool.Artboard:
+                Add(Title("Artboard"));
+                var convertBoard = Flat("Convert to Artboard", () =>
+                {
+                    s.ConvertToArtboards(s.Title[..Math.Min(s.Title.Length, Artboard.MaxNameLength)]);
+                    if (s.ActiveArtboard is { } active) s.FocusArtboard(active.Id);
+                });
+                var drawBoard = Flat("Draw Artboard", canvas.ArmArtboardDrawing);
+                var fitBoards = Flat("Fit All Artboards", canvas.FitAllArtboards);
+                void UpdateBoardActions()
+                {
+                    convertBoard.IsVisible = s.ActiveArtboard == null;
+                    drawBoard.IsVisible = fitBoards.IsVisible = !convertBoard.IsVisible;
+                    convertBoard.IsEnabled = drawBoard.IsEnabled = canvas.CanCreateArtboard?.Invoke() != false;
+                }
+                UpdateBoardActions();
+                refreshOptions += UpdateBoardActions;
+                Add(convertBoard, drawBoard, fitBoards);
                 break;
             case Tool.Crop:
                 Add(Title("Crop"));
@@ -753,17 +790,7 @@ public sealed partial class MainWindow
             {
                 if (ReadStyle() is not {} live) return;
                 var gradient = label == "Stroke" ? live.StrokeGradient : live.FillGradient;
-                var color = new SKColor(get(live));
-                if (gradient == null) swatch.Background = new SolidColorBrush(color.ToDisplay(s.Document.Profile, DisplayProfile));
-                else
-                {
-                    GradientBrush brush = gradient.Radial ? new RadialGradientBrush() : new LinearGradientBrush
-                        { StartPoint=new RelativePoint(0,.5,RelativeUnit.Relative), EndPoint=new RelativePoint(1,.5,RelativeUnit.Relative) };
-                    brush.Opacity=color.Alpha/255.0;
-                    foreach (var stop in gradient.Ramp.Colors.Select(x=>x.Position).Concat(gradient.Ramp.Opacities.Select(x=>x.Position)).Distinct().Order())
-                        brush.GradientStops.Add(new GradientStop(gradient.Ramp.Sample(stop).ToDisplay(s.Document.Profile, DisplayProfile),stop));
-                    swatch.Background=brush;
-                }
+                swatch.Background = PaintSwatchBrush(s, get(live), gradient);
             };
             return swatch;
         }
@@ -838,8 +865,9 @@ public sealed partial class MainWindow
                 {
                     hex.Text = $"{rgb & 0xffffff:X6}";
                     hex.CommitValue();
-                });
+                }, stroke || style.Kind == ShapeKind.Line ? LayerStyleKind.Stroke : LayerStyleKind.Fill);
                 var area = Ui.Column(6, InspectorHeading(label, palette), InspectorRail(field, eye));
+                if (multi && row.Children.Count == 0 && SupportsMixedGeometry(s)) return area;
                 return Ui.Column(6, InspectorRule(), area);
             }
             var paintRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,26"), ColumnSpacing = 6 };
@@ -871,7 +899,7 @@ public sealed partial class MainWindow
                 PropertyNumber(common, radiusIcon, "Corner radius", new Border { IsVisible = false }));
             var withOpacity = inProperties && initial == null;
             link.VerticalAlignment = VerticalAlignment.Bottom;
-            var header = InspectorRail(withOpacity ? PropertyPair(OpacityField(s), radius, 190) : radius, link);
+            var header = InspectorRail(withOpacity ? PropertyPair(OpacityField(s, compact: true), radius, 190) : radius, link);
             var fields = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto"),
@@ -947,16 +975,19 @@ public sealed partial class MainWindow
         else
         {
             void ChangeWidth(double value) => Change(st => st.Kind == ShapeKind.Line ? st with { LineWidth = value } : st with { StrokeWidth = value });
-            var width = paintOnly
+            var width = inProperties
                 ? Dialogs.PanelParameter.Create("Stroke width", style.StrokeWidth, 0, 500, ChangeWidth, step: .01, format: "0.##", unit: " px", trackCeiling: 20)
                 : Ui.SliderField("Stroke width", style.StrokeWidth, 0, 500, ChangeWidth, width: toolbar ? 175 : 115);
-            row.Children.Add(width);
             refresh += () =>
             {
                 if (ReadStyle() is not { } live) return;
                 width.Value = live.StrokeWidth;
                 width.IsEnabled = live.Stroke != null && live.StrokeEnabled;
             };
+            if (inProperties && !hasLine && (multi ? s.SelectedRoots().All(EditorSession.HasClosedOutline) : style.Kind != ShapeKind.Path || style.Path?.IsFullyClosed == true))
+                refresh += AddStrokeAlignment(row, width, ReadStyle, Change, () => multi &&
+                    s.SelectedRoots().Select(l => l.Shape?.StrokeOptions?.Position ?? StrokePosition.Center).Distinct().Skip(1).Any());
+            else row.Children.Add(inProperties ? InspectorRail(width) : width);
             if (toolbar && !paintOnly && style.IsRectangle())
             {
                 var radius = Ui.SliderField("Corner radius", style.RadiusAt(0), 0, DocumentLimits.MaxSide,
@@ -993,9 +1024,15 @@ public sealed partial class MainWindow
             }
         }
         if (!paintOnly && row.Orientation == Orientation.Vertical)
-            foreach (var field in row.Children.OfType<Controls.SliderField>())
+            foreach (var field in row.Children.OfType<Controls.SliderField>().ToArray())
             {
-                if (inProperties) UseSceneSlider(field);
+                if (inProperties)
+                {
+                    UseSceneSlider(field);
+                    var index = row.Children.IndexOf(field);
+                    row.Children.RemoveAt(index);
+                    row.Children.Insert(index, InspectorRail(field));
+                }
                 else { field.Width = double.NaN; field.HorizontalAlignment = HorizontalAlignment.Stretch; }
             }
         void Sync()
@@ -1242,7 +1279,7 @@ public sealed partial class MainWindow
             swatch.VerticalAlignment = VerticalAlignment.Center;
             var prefix = Controls.PaintLayout.Caption("#");
             prefix.Margin = new Thickness(4, 0, 0, 0);
-            // Text runs store opaque RGB. Keep fill strength on the layer so changing it
+            // Keep fill strength on the layer so changing it
             // cannot flatten a selection of differently coloured letters or fade its effects.
             var alpha = new Controls.PaintValueField("TextFillOpacity", 33, value =>
             {
@@ -1259,6 +1296,28 @@ public sealed partial class MainWindow
             };
             var color = Controls.PaintLayout.Columns("Auto,Auto,*,1,Auto,Auto", 2, swatch, prefix, colorHex,
                 divider, alpha, marker);
+            var gradientLabel = Controls.PaintLayout.Caption("");
+            gradientLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+            gradientLabel.Cursor = swatch.Cursor;
+            gradientLabel.PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(gradientLabel).Properties.IsLeftButtonPressed)
+                {
+                    e.Handled = true;
+                    _ = PickToolColor(swatch, foreground: true, textSwatch: true);
+                }
+            };
+            Grid.SetColumn(gradientLabel, 2);
+            color.Children.Add(gradientLabel);
+            void RefreshFillLabel()
+            {
+                var fill = s.CurrentTextGradient;
+                prefix.IsVisible = colorHex.IsVisible = fill == null;
+                gradientLabel.IsVisible = fill != null;
+                if (fill != null) gradientLabel.Text = Locale.T(fill.Angular ? "Angular" : fill.Radial ? "Radial" : "Linear");
+            }
+            refreshOptions += RefreshFillLabel;
+            RefreshFillLabel();
             colorHex.HorizontalAlignment = HorizontalAlignment.Left;
             var decoration = Ui.Segments(underline, strike);
             underline.Width = strike.Width = double.NaN;
@@ -1344,7 +1403,7 @@ public sealed partial class MainWindow
             if (faceMenu.SelectedIndex != faceIndex) faceMenu.SelectedIndex = faceIndex;
             ToolTip.SetTip(faceMenu, faceIndex >= 0 ? FaceLabel(faceChoices[faceIndex]) : Locale.T("Font style"));
             var color = s.CurrentTextColor;
-            swatch.Background = new SolidColorBrush(new SKColor(color).ToDisplay(s.Document.Profile, DisplayProfile));
+            swatch.Background = PaintSwatchBrush(s, color, s.CurrentTextGradient);
             colorHex?.Show($"{color & 0xFFFFFF:X6}");
             foreach (var (alignment, button) in alignments)
             {

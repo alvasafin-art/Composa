@@ -72,6 +72,179 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
     }
 
     [AvaloniaFact]
+    public async Task Artboard_tool_draws_moves_previews_and_cancels_without_cropping_the_image()
+    {
+        Settings.Persist = false;
+        Locale.Language = "en";
+        var window = new MainWindow { Width = 1440, Height = 900 };
+        var session = Setup(-1, spread: false);
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            window.Canvas.Fit();
+            Pump();
+            var button = window.RailButton(Tool.Artboard);
+            var center = button.TranslatePoint(new(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(center, MouseButton.Left);
+            window.MouseUp(center, MouseButton.Left);
+            Pump();
+            Assert.Equal(Tool.Artboard, session.Tool);
+            Assert.NotSame(window.RailButton(Tool.Crop), button);
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, y)), window)!.Value;
+            var start = At(388, 8);
+            var end = At(488, 88);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            await Settle(window.Canvas);
+            Assert.Equal(2, session.Artboards.Count);
+            Assert.Equal(SKRectI.Create(360, 260), session.Artboards[0].Bounds);
+            var before = session.ActiveArtboard!.Bounds;
+            Assert.Equal(SKRectI.Create(388, 8, 100, 80), before);
+            var history = session.History.CurrentId;
+            start = At(35, 30);
+            end = At(51, 78);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            Pump();
+            Assert.True(window.Canvas.IsDragging);
+            Assert.NotEqual(default(Vector), window.Canvas.ArtboardPreviewOffset);
+            Assert.Equal(history, session.History.CurrentId);
+            Assert.Equal(before, session.ActiveArtboard.Bounds);
+            Assert.True(Screenshots.Save(window, "artboards-move-preview"));
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.MouseUp(end, MouseButton.Left);
+            Pump();
+            Assert.False(window.Canvas.IsDragging);
+            Assert.Equal(history, session.History.CurrentId);
+            Assert.Equal(before, session.ActiveArtboard.Bounds);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            await Settle(window.Canvas);
+            var moved = SKRectI.Create(404, 56, 100, 80);
+            Assert.Equal(moved, session.ActiveArtboard.Bounds);
+            session.Undo();
+            Assert.Equal(history, session.History.CurrentId);
+            Assert.Equal(before, session.ActiveArtboard!.Bounds);
+            session.Redo();
+            await Settle(window.Canvas);
+            Assert.Equal(moved, session.ActiveArtboard!.Bounds);
+            window.SelectTool(Tool.Move);
+            Pump();
+            start = At(0, 0) + new Vector(8, -9);
+            end = start + (At(8, 5) - At(0, 0));
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            await Settle(window.Canvas);
+            Assert.Equal(SKRectI.Create(412, 61, 100, 80), session.ActiveArtboard.Bounds);
+            Assert.Equal(2, session.Artboards.Count);
+            window.SelectTool(Tool.Crop);
+            Assert.NotNull(window.Canvas.CropRect);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(2.0)]
+    [InlineData(0.5)]
+    public async Task Moving_a_zoomed_artboard_renders_newly_exposed_pixels_before_release(double zoom)
+    {
+        Settings.Persist = false;
+        var window = new MainWindow { Width = 1280, Height = 720 };
+        var session = EditorSession.NewCanvas(3072, 512, SKColors.Red);
+        session.ConvertToArtboards("Wide");
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.SelectTool(Tool.Artboard);
+            var canvas = window.Canvas;
+            canvas.ZoomTo(zoom);
+            canvas.CenterOn(new SKPoint(1536, 256));
+            await Settle(canvas);
+            var center = canvas.Bounds.Size.Width / 2;
+            var y = canvas.Bounds.Height / 2;
+            var start = canvas.TranslatePoint(new(center, y), window)!.Value;
+            var end = start + new Vector(240, 0);
+            var sample = canvas.TranslatePoint(new(40, y), window)!.Value;
+            // Before the drag this part of the image lies 200 DIPs past the left
+            // edge, outside even the padded backing frame.
+            Assert.True(canvas.ToDocument(new(-200, y)).X > 0);
+            var state = session.History.CurrentId;
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            await Settle(canvas);
+            Assert.True(canvas.IsDragging);
+            Assert.Equal(state, session.History.CurrentId);
+            Assert.Equal(0, session.ActiveArtboard!.X);
+            var key = $"artboard-pan-preview-{(int)(zoom * 100)}";
+            Assert.True(Screenshots.Save(window, key));
+            using var image = SKBitmap.Decode(Path.Combine(Screenshots.Folder, key + ".png"));
+            Assert.Equal(SKColors.Red, image.GetPixel((int)sample.X, (int)sample.Y));
+            window.MouseUp(end, MouseButton.Left);
+            Assert.Equal((int)(240 / zoom), session.ActiveArtboard.X);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Artboard_inspector_edits_presets_background_name_and_geometry_without_a_modal()
+    {
+        Settings.Persist = false;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1440, Height = 900 };
+        var session = EditorSession.NewCanvas(360, 260, new SKColor(44, 80, 138));
+        session.ConvertToArtboards("Layout 1");
+        session.SetArtboard("Layout 1", SKRectI.Create(390, 0, 360, 260));
+        session.AddArtboard("Blank", SKRectI.Create(0, 0, 360, 260));
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
+            window.SelectTool(Tool.Artboard);
+            window.Canvas.FitAllArtboards();
+            await Settle(window.Canvas);
+            T Field<T>(string key) where T : Control =>
+                window.GetVisualDescendants().OfType<T>().Single(c => c.Name == "Artboard" + key && c.IsEffectivelyVisible);
+            var name = Field<PaintValueField>("Name");
+            name.Text = "Афиша";
+            name.CommitValue();
+            Assert.Equal("Афиша", session.ActiveArtboard!.Name);
+            Field<NumericUpDown>("X").Value = -40;
+            Field<NumericUpDown>("Y").Value = 10;
+            Field<NumericUpDown>("Width").Value = 390;
+            Field<NumericUpDown>("Height").Value = 250;
+            Assert.Equal(SKRectI.Create(-40, 10, 390, 250), session.ActiveArtboard.Bounds);
+            var background = Field<PaintValueField>("Background");
+            background.Text = "#CC3300";
+            background.CommitValue();
+            Assert.Equal(new SKColor(204, 51, 0), session.ActiveArtboard.Background);
+            Assert.True(Screenshots.Save(window, "artboards-inspector"));
+            var previous = session.History.CurrentId;
+            Field<ComboBox>("Preset").SelectedIndex = 1;
+            Assert.Equal(SKRectI.Create(-40, 10, 1080, 1080), session.ActiveArtboard.Bounds);
+            session.Undo();
+            await Settle(window.Canvas);
+            Assert.Equal(previous, session.History.CurrentId);
+            Assert.Equal(390m, Field<NumericUpDown>("Width").Value);
+            Assert.Equal(250m, Field<NumericUpDown>("Height").Value);
+            Assert.Equal(new SKColor(204, 51, 0), session.ActiveArtboard!.Background);
+            Assert.Empty(window.OwnedWindows);
+            session.FocusArtboard(session.Artboards[0].Id);
+            Pump();
+            Assert.Equal("Layout 1", Field<PaintValueField>("Name").Text);
+            Assert.Equal("", Field<PaintValueField>("Background").Text);
+            Assert.Equal(390m, Field<NumericUpDown>("X").Value);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); Locale.Language = "en"; }
+    }
+
+    [AvaloniaFact]
     public async Task Neighbor_artboards_stay_visible_during_a_stroke_and_title_switches_target()
     {
         Settings.Persist = false;
@@ -168,7 +341,14 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
             Assert.True(Screenshots.Save(window, "pr92-artboard-tree"));
             var photoRow = Assert.IsType<Border>(LayerRow(photo.Id));
             Assert.Contains(photoRow.GetVisualDescendants().OfType<Border>(), item => item.Name == "LayerColorMarker");
-            var eye = Assert.IsType<Viewbox>(Assert.Single(photoRow.GetVisualDescendants().OfType<Button>()).Content);
+            window.MouseMove(Center(photoRow));
+            Pump();
+            var actions = photoRow.GetVisualDescendants().OfType<Button>().ToArray();
+            var visibility = Assert.Single(actions, button => button.Name == "LayerVisibilityAction");
+            var toggle = Assert.Single(actions, button => button.Name == "LayerLockAction");
+            Assert.True(visibility.IsEffectivelyVisible && toggle.IsEffectivelyVisible);
+            Assert.True(Center(visibility).X > Center(toggle).X);
+            var eye = Assert.IsType<Viewbox>(visibility.Content);
             Assert.Equal(15, eye.Bounds.Width);
             Assert.Equal(eye.Bounds.Width, eye.Bounds.Height);
             Assert.Null(eye.RenderTransform);

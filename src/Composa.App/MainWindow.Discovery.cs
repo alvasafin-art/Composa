@@ -44,7 +44,7 @@ public sealed partial class MainWindow
             string category = tool switch
             {
                 Tool.Move or Tool.Hand or Tool.Zoom => "View and navigation",
-                Tool.Marquee or Tool.Lasso or Tool.Wand or Tool.Crop or Tool.PromptRegion => "Selection and crop",
+                Tool.Marquee or Tool.Lasso or Tool.Wand or Tool.Crop or Tool.Artboard or Tool.PromptRegion => "Selection and crop",
                 Tool.Text or Tool.Shape or Tool.Pen => "Shapes and type",
                 _ => "Paint and retouch"
             };

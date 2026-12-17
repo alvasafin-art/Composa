@@ -220,7 +220,7 @@ public sealed partial class LayersPanel : UserControl
             if (eyeSwipe is not { } show || session == null) return;
             if (!e.GetCurrentPoint(rows).Properties.IsLeftButtonPressed) { eyeSwipe = null; return; }
             var position = e.GetPosition(rows);
-            if (position.X > (session.ActiveArtboard == null ? 40 : 54)) return;
+            if (position.X < rows.Bounds.Width - 46 || position.X > rows.Bounds.Width) return;
             var row = LayerRowAt(position.Y);
             if (row?.Tag is Layer under && under.Visible != show) eyeSwipeStep = session.SwipeVisibility(under, show, eyeSwipeStep);
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel | Avalonia.Interactivity.RoutingStrategies.Bubble, true);
@@ -476,7 +476,6 @@ public sealed partial class LayersPanel : UserControl
 
         if (!state.ActiveBoard) return BuildInactiveArtboardLayer(entry, state, host);
         var eye = VisibilityButton(!dim);
-        if (entry.BoardId != null) eye.Margin = new Thickness(14, 0, 0, 0);
         host.Eye = eye;
         Locale.Tip(eye, "Show or hide (drag down the column to swipe, Alt-click to show only this layer)");
         eye.AddHandler(PointerPressedEvent, (_, e) =>
@@ -616,8 +615,7 @@ public sealed partial class LayersPanel : UserControl
             caption = name;
         }
 
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto") };
-        grid.Children.Add(eye);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(entry.BoardId != null ? "14,Auto,*,Auto,Auto" : "0,Auto,*,Auto,Auto") };
         Grid.SetColumn(content, 1);
         grid.Children.Add(content);
         AddGroupGuide(grid, entry.Depth);
@@ -633,6 +631,7 @@ public sealed partial class LayersPanel : UserControl
             Child = grid, Background = selected ? Palette.Selected : Brushes.Transparent, Padding = new Thickness(8, 4, 10, 4), MinHeight = 36,
             Margin = new Thickness(6, 0), Tag = layer, Focusable = true
         };
+        AddLayerActions(row, grid, entry, state, eye);
         DockRow.EnableHover(row);
         row.PointerPressed += (_, e) => RowPressed(entry.Layer, row, e);
         row.PointerMoved += (_, e) => RowMoved(e);
@@ -1218,7 +1217,7 @@ public sealed partial class LayersPanel : UserControl
         }
         if (layer.SceneModel != null)
             Add("Edit 3D Model…", () => SceneModelRequested?.Invoke(layer), !several);
-        if (layer.Shape?.Path is { Closed: true })
+        if (EditorSession.HasClosedOutline(layer))
         {
             var targets = new MenuItem { Header = Locale.T("Use path as vector mask") };
             foreach (var target in current.Document.AllLayers().Where(l => l.Id != layer.Id && l.Pixels != null))

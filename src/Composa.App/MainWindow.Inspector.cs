@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Composa.App.Controls;
 using Composa.Editing;
+using Composa.Model;
 using SkiaSharp;
 
 namespace Composa.App;
@@ -104,7 +105,8 @@ public sealed partial class MainWindow
         }
         void Outside(object? sender, PointerPressedEventArgs e)
         {
-            if (finishColor != null || e.Source is not Visual v || inspectorOverlay.IsVisualAncestorOf(v) ||
+            if (finishColor != null || e.Source is not Visual v || TopLevel.GetTopLevel(v) != this || inspectorOverlay.IsVisualAncestorOf(v) || v is ComboBoxItem || v.FindAncestorOfType<ComboBoxItem>() != null ||
+                inspectorOverlay.GetVisualDescendants().OfType<ComboBox>().Any(combo => combo.IsDropDownOpen) ||
                 colorOverlay.IsVisualAncestorOf(v) || keepCanvas && v == canvas ||
                 content.Name == "LayerEffectProperties" && v.GetVisualAncestors().OfType<Control>().Any(c => c.Name == "LayerEffectList")) return;
             if (v == anchor || anchor.IsVisualAncestorOf(v)) e.Handled = true;
@@ -135,9 +137,10 @@ public sealed partial class MainWindow
 
     // Reuse the existing colour command. Picking a colour never brings in an
     // unrelated style's font, stroke, opacity or effects.
-    private Button DocumentColors(EditorSession owner, Action<uint> apply)
+    private Button DocumentColors(EditorSession owner, Action<uint> apply, LayerStyleKind kind = LayerStyleKind.Fill)
     {
-        var button = Ui.IconButton(Icons.LayoutSquares, "Document colors", () => { });
+        var title = kind == LayerStyleKind.Stroke ? "Stroke styles" : "Fill styles";
+        var button = Ui.IconButton(StyleSwatches, title, () => { });
         button.Name = "DocumentColorPicker";
         button.Width = button.Height = 28;
         button.Padding = default;
@@ -146,37 +149,62 @@ public sealed partial class MainWindow
             if (owner != session || !button.IsEffectivelyVisible) return;
             var id = owner.Document.ActiveLayerId;
             var colors = new Dictionary<uint, string>();
-            void Add(uint color, string name) => colors.TryAdd(color | 0xff000000, name);
+            void Add(uint color, VectorGradient? gradient, string name)
+            {
+                if (gradient == null) colors.TryAdd(color | 0xff000000, name);
+                else foreach (var stop in gradient.Ramp.Colors) colors.TryAdd(stop.Color | 0xff000000, name);
+            }
             foreach (var style in owner.Document.Styles.Values)
             {
-                if (style.Text is { } text) Add(text.Color, style.Name);
+                if (style.Text is { } text) Add(text.Color, text.FillGradient, style.Name);
+                if (style.Paint is { } savedPaint) Add(savedPaint.Color, savedPaint.Gradient, style.Name);
                 if (style.Appearance?.Paint is { } paint)
                 {
-                    Add(paint.Fill, style.Name);
-                    if (paint.Stroke is { } stroke) Add(stroke, style.Name);
+                    Add(paint.Fill, paint.FillGradient, style.Name);
+                    if (paint.Stroke is { } stroke) Add(stroke, paint.StrokeGradient, style.Name);
                 }
             }
             foreach (var layer in owner.Document.AllLayers())
             {
                 if (layer.Text is { } text)
                 {
-                    Add(text.Color, layer.Name);
+                    Add(text.Color, text.FillGradient, layer.Name);
                     if (text.ColorRuns != null)
-                        foreach (var run in text.ColorRuns) Add(run.Color, layer.Name);
+                        foreach (var run in text.ColorRuns) Add(run.Color, run.FillGradient, layer.Name);
                 }
                 if (layer.Shape is { } shape)
                 {
-                    if (shape.FillEnabled) Add(shape.Fill, layer.Name);
-                    if (shape.Stroke is { } stroke && shape.StrokeEnabled) Add(stroke, layer.Name);
+                    if (shape.FillEnabled || shape.Kind == ShapeKind.Line) Add(shape.Fill, shape.FillGradient, layer.Name);
+                    if (shape.Stroke is { } stroke && shape.StrokeEnabled) Add(stroke, shape.StrokeGradient, layer.Name);
                 }
             }
-            var header = InspectorHeading("Document colors", Ui.IconButton(Icons.Close, "Close", CloseInspectorPopup));
+            if (owner.ActiveLayer is not { } subject || !EditorSession.SupportsStyle(subject, kind)) return;
+            var current = InspectorLayerTarget(owner, subject.Id);
+            var reference = new WeakReference<EditorSession>(owner);
+            var active = owner.LinkedStyle(subject, kind);
+            var more = StyleActions(button, reference, current, kind);
+            var create = StyleIcon(Icons.Plus, "Save as Style…", () =>
+            {
+                CloseInspectorPopup();
+                if (current() is { } selected) _ = SaveStyle(owner, selected, kind);
+            });
+            create.Name = "NewPaintStyle";
+            create.IsEnabled = owner.CanEditLayerStyle(subject, kind);
+            var header = PaintLayout.Columns("*,Auto,Auto,Auto", 2, Ui.Label(Locale.T(title), weight: FontWeight.SemiBold),
+                more, create, StyleIcon(Icons.Close, "Close", CloseInspectorPopup));
+            var styles = new ItemsControl
+            {
+                ItemTemplate = StyleTemplate(reference, new WeakReference<Button>(button), current, active?.Id)
+            };
+            var saved = owner.Document.Styles.Values.Where(style => style.Kind == kind)
+                .OrderBy(style => style.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
             var search = new TextBox { Name = "ColorSearch", PlaceholderText = Locale.T("Search colors"), Height = 30 };
             var list = Ui.Column(3);
             void Filter()
             {
                 list.Children.Clear();
                 var query = search.Text?.Trim() ?? "";
+                styles.ItemsSource = saved.Where(style => style.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
                 foreach (var (rgb, name) in colors)
                 {
                     var hex = $"#{rgb & 0xffffff:X6}";
@@ -207,8 +235,15 @@ public sealed partial class MainWindow
             }
             search.TextChanged += (_, _) => Filter();
             Filter();
-            var body = Ui.Column(10, header, search, new ScrollViewer { Content = list, MaxHeight = 320 });
-            ShowInspectorPopup(button, body, 300);
+            var items = Ui.Column(6, styles, PaintLayout.Caption(Locale.T("Document colors")), list);
+            var body = Ui.Column(10, header, search, new ScrollViewer { Content = items, MaxHeight = 340 });
+            if (active != null && owner.CanEditLayerStyle(subject, kind))
+                body.Children.Add(Ui.TextButton("Unlink Style", () =>
+                {
+                    CloseInspectorPopup();
+                    if (current() is { } selected) owner.UnlinkLayerStyle(selected, kind);
+                }));
+            ShowInspectorPopup(button, body, 304, () => { if (more.ContextMenu?.IsOpen == true) more.ContextMenu.Close(); });
             search.Focus();
         };
         return button;

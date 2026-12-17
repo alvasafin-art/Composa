@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Composa.Model;
 
-public enum LayerStyleKind { Text, Appearance }
+public enum LayerStyleKind { Text, Appearance, Fill, Stroke }
 
 [Flags]
 public enum StyleFields
@@ -24,8 +24,9 @@ public sealed record LayerStyleBinding(Guid Id, StyleFields Overrides = StyleFie
 public sealed record TextStyleDefinition(TextFace Face, double Size, uint Color, double Tracking, double Leading,
     bool PercentTracking, bool PercentLeading, double ParagraphSpacing)
 {
+    public VectorGradient? FillGradient { get; init; }
     public static TextStyleDefinition From(TextStyle style) => new(style.Face, style.Size, style.Color, style.Tracking,
-        style.Leading, style.Type.PercentTracking, style.Type.PercentLeading, style.Type.ParagraphSpacing);
+        style.Leading, style.Type.PercentTracking, style.Type.PercentLeading, style.Type.ParagraphSpacing) { FillGradient = style.FillGradient };
 
     internal TextStyleDefinition Normalized() => From(Apply(new TextStyle(), StyleFields.Text).Clamped());
 
@@ -34,7 +35,7 @@ public sealed record TextStyleDefinition(TextFace Face, double Size, uint Color,
         var result = StyleFields.None;
         if (Face != style.Face || style.FontRuns != null) result |= StyleFields.Typeface;
         if (Size != style.Size || style.SizeRuns != null) result |= StyleFields.Size;
-        if (Color != style.Color || style.ColorRuns != null) result |= StyleFields.Color;
+        if (Color != style.Color || FillGradient != style.FillGradient || style.ColorRuns != null) result |= StyleFields.Color;
         result |= SpacingDifferences(style.Format);
         if (style.FormatRuns != null)
             foreach (var run in style.FormatRuns) result |= SpacingDifferences(run.Format);
@@ -56,7 +57,7 @@ public sealed record TextStyleDefinition(TextFace Face, double Size, uint Color,
             style = style with { FontFamily = TextStyle.IsFamilyName(Face.FontFamily) ? Face.FontFamily : "Inter",
                 Bold = Face.Bold, Italic = Face.Italic, FontStyle = Face.FontStyle, FontRuns = null };
         if (fields.HasFlag(StyleFields.Size)) style = style with { Size = Size, SizeRuns = null };
-        if (fields.HasFlag(StyleFields.Color)) style = style with { Color = Color, ColorRuns = null };
+        if (fields.HasFlag(StyleFields.Color)) style = style with { Color = Color, FillGradient = FillGradient, ColorRuns = null };
         if ((fields & (StyleFields.Tracking | StyleFields.Leading | StyleFields.ParagraphSpacing)) == 0) return style;
         return style.FormatRange(0, 0, format => format with
         {
@@ -157,20 +158,44 @@ public sealed record AppearanceStyleDefinition(double Opacity, ShapePaintDefinit
     }
 }
 
+/// <summary>One paint channel. Stroke width, visibility and unrelated effects belong to the object.</summary>
+public sealed record PaintStyleDefinition(uint Color, VectorGradient? Gradient, bool Stroke)
+{
+    public static PaintStyleDefinition From(Layer layer, bool stroke)
+    {
+        if (layer.Text is { } text) return new(text.Color, text.FillGradient, false);
+        var shape = layer.Shape!;
+        return stroke && shape.Kind != ShapeKind.Line
+            ? new(shape.Stroke ?? 0xff000000, shape.StrokeGradient, true)
+            : new(shape.Fill, shape.FillGradient, stroke);
+    }
+
+    internal StyleFields Differences(Layer layer)
+    {
+        var actual = From(layer, Stroke);
+        if (layer.Text?.ColorRuns != null || actual != this)
+            return Stroke ? StyleFields.Stroke : StyleFields.Fill;
+        return StyleFields.None;
+    }
+}
+
 public sealed record LayerStyleDefinition(Guid Id, string Name, TextStyleDefinition? Text = null,
     AppearanceStyleDefinition? Appearance = null)
 {
+    public PaintStyleDefinition? Paint { get; init; }
     public const int MaxNameLength = 80;
-    [JsonIgnore] public LayerStyleKind Kind => Text != null ? LayerStyleKind.Text : LayerStyleKind.Appearance;
-    [JsonIgnore] public StyleFields Fields => Text != null ? StyleFields.Text : Appearance?.Fields ?? StyleFields.None;
+    [JsonIgnore] public LayerStyleKind Kind => Paint != null ? (Paint.Stroke ? LayerStyleKind.Stroke : LayerStyleKind.Fill)
+        : Text != null ? LayerStyleKind.Text : LayerStyleKind.Appearance;
+    [JsonIgnore] public StyleFields Fields => Paint != null ? (Paint.Stroke ? StyleFields.Stroke : StyleFields.Fill)
+        : Text != null ? StyleFields.Text : Appearance?.Fields ?? StyleFields.None;
     public static string? NormalizeName(string? value)
     {
         var name = value?.Trim();
         return name is { Length: > 0 and <= MaxNameLength } && !name.Any(char.IsControl) ? name : null;
     }
     internal LayerStyleDefinition? Normalized() =>
-        Id != Guid.Empty && NormalizeName(Name) is { } name && (Text != null) != (Appearance != null)
-            ? this with { Name = name, Text = Text?.Normalized(), Appearance = Appearance?.Normalized() }
+        Id != Guid.Empty && NormalizeName(Name) is { } name && (Text != null ? 1 : 0) + (Appearance != null ? 1 : 0) + (Paint != null ? 1 : 0) == 1
+            ? this with { Name = name, Paint = Paint == null ? null : Paint with { Gradient = Paint.Gradient?.Normalized() }, Text = Text?.Normalized(), Appearance = Appearance?.Normalized() }
             : null;
 }
 
@@ -179,10 +204,21 @@ public sealed partial class Layer
     public LayerStyleBinding? SharedTextStyle { get; set; }
     public LayerStyleBinding? SharedAppearanceStyle { get; set; }
 
-    public LayerStyleBinding? StyleBinding(LayerStyleKind kind) => kind == LayerStyleKind.Text ? SharedTextStyle : SharedAppearanceStyle;
+    public LayerStyleBinding? SharedFillStyle { get; set; }
+    public LayerStyleBinding? SharedStrokeStyle { get; set; }
+
+    public LayerStyleBinding? StyleBinding(LayerStyleKind kind) => kind switch
+    {
+        LayerStyleKind.Text => SharedTextStyle,
+        LayerStyleKind.Fill => SharedFillStyle,
+        LayerStyleKind.Stroke => SharedStrokeStyle,
+        _ => SharedAppearanceStyle
+    };
     internal void SetStyleBinding(LayerStyleKind kind, LayerStyleBinding? binding)
     {
         if (kind == LayerStyleKind.Text) SharedTextStyle = binding;
+        else if (kind == LayerStyleKind.Fill) SharedFillStyle = binding;
+        else if (kind == LayerStyleKind.Stroke) SharedStrokeStyle = binding;
         else SharedAppearanceStyle = binding;
     }
 }

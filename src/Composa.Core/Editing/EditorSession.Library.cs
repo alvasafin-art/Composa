@@ -80,7 +80,7 @@ public sealed partial class EditorSession
         foreach (var definition in element.Styles.Values)
         {
             var candidates = document.Styles.Values.Concat(imported).Where(style => style.Kind == definition.Kind).ToArray();
-            var match = candidates.Where(style => style.Text == definition.Text && style.Appearance == definition.Appearance)
+            var match = candidates.Where(style => style.Text == definition.Text && style.Appearance == definition.Appearance && style.Paint == definition.Paint)
                 .OrderByDescending(style => string.Equals(style.Name, definition.Name, StringComparison.OrdinalIgnoreCase))
                 .FirstOrDefault();
             if (match != null) { remapped.Add(definition.Id, match.Id); continue; }
