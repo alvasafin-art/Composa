@@ -214,6 +214,17 @@ public class MaskRefinementUiTests
             var session = EditorSession.NewCanvas(180, 120, SKColors.CornflowerBlue, ColorDepth.Sixteen); window.AddSession(session); session.SelectRect(new(30, 20, 150, 100));
             var image = session.ActiveLayer!.Pixels; var sourceId = session.ActiveLayer.Id; var state = session.History.CurrentId; var task = Invoke(window);
             var dialog = window.OwnedWindows.OfType<SelectMaskDialog>().Single(); Dispatcher.UIThread.RunJobs();
+            var weightTerms = dialog.GetVisualDescendants().OfType<StackPanel>().Single(c => c.Name == "VitMatteWeightTerms");
+            Assert.Equal(HasModel, weightTerms.IsEffectivelyVisible);
+            if (HasModel)
+            {
+                var method = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "RefineMethod");
+                method.SelectedItem = "Image edges";
+                Assert.False(weightTerms.IsEffectivelyVisible);
+                method.SelectedItem = "AI fine detail";
+                Assert.True(weightTerms.IsEffectivelyVisible);
+                method.SelectedItem = "AI matting";
+            }
             var brush = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Items.Cast<object>().Contains("Remove background")); brush.SelectedItem = "Remove background";
             var preview = dialog.View;
             Point At(float x, float y) => preview.TranslatePoint(preview.ToView(new(x, y)), dialog)!.Value;

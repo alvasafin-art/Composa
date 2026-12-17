@@ -80,6 +80,18 @@ public class AiSetupWizardTests
             Assert.True(weightTerms.Bounds.Width > 0);
             Assert.InRange(weightTerms.TranslatePoint(default, dialog)!.Value.X + weightTerms.Bounds.Width, 0, dialog.Width);
             Assert.True(Screenshots.Save(dialog, "studio-narrow-moge-terms-" + theme));
+            Find<ToggleButton>(dialog, "LocalObjectSelection").IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+            var vitMatteTerms = Find<StackPanel>(dialog, "VitMatteWeightTerms");
+            Assert.Contains(language == "ru" ? "только для некоммерческого использования" : "for non-commercial use only",
+                Assert.Single(vitMatteTerms.Children.OfType<TextBlock>()).Text!);
+            var adobe = Assert.Single(vitMatteTerms.Children.OfType<Button>());
+            Assert.Contains("adobe-research/Deep_Image_Matting_Dataset", ToolTip.GetTip(adobe)?.ToString());
+            vitMatteTerms.BringIntoView();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(vitMatteTerms.IsEffectivelyVisible);
+            Assert.InRange(vitMatteTerms.TranslatePoint(default, dialog)!.Value.X + vitMatteTerms.Bounds.Width, 0, dialog.Width);
+            Assert.True(Screenshots.Save(dialog, "studio-narrow-vitmatte-terms-" + theme));
             dialog.Close(true);
             Assert.True(await pending);
             Assert.Single(settings.HiddenImageModels);
@@ -169,7 +181,9 @@ public class AiSetupWizardTests
         {
             Press(dialog, "Start_none");
             Find<ComboBox>(dialog, "BuiltIn_Light").SelectedIndex = 1;
+            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
             Press(dialog, "Next");
+            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(),
                 block => block.Text?.Contains("outside this estimate") == true);
         }
@@ -211,6 +225,7 @@ public class AiSetupWizardTests
             Press(dialog, "Back");
             Assert.Contains("external services", Find<Button>(dialog, "Skip").Content?.ToString());
             Press(dialog, "Skip");
+            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
             Assert.Equal(["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"], wizard.SelectedGroups.Select(g => g.Name));
             Assert.False(SettingsTransfer.IsBusy);
         }

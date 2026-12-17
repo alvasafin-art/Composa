@@ -26,6 +26,19 @@ public static partial class AiDialogs
         return terms;
     }
 
+    internal const string VitMatteNonCommercialNotice = "ViTMatte weights are for non-commercial use only.";
+
+    internal static Control VitMatteWeightTerms(Window owner)
+    {
+        var adobe = new Uri(RefinementModels.VitMatteAdobeTerms);
+        var details = SetupLink("Adobe model terms", async () => await owner.Launcher.LaunchUriAsync(adobe));
+        details.HorizontalAlignment = HorizontalAlignment.Left;
+        ToolTip.SetTip(details, adobe.AbsoluteUri);
+        var terms = Ui.Column(4, Caption(VitMatteNonCommercialNotice), details);
+        terms.Name = "VitMatteWeightTerms";
+        return terms;
+    }
+
     private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token, ContentControl objectRoute)
     {
         var rows = Ui.Column(12);
@@ -298,7 +311,11 @@ public static partial class AiDialogs
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AiStorage.Root, UninstalledGpu(), cancel, observer), cancel));
         var basic = Ui.Column(10, objectRoute);
         foreach (var group in BuiltInModels.Groups.Where(g => AiSetupWizard.IsBaseSelection(g.Name)))
+        {
             basic.Children.Add(Columns("*,Auto", Caption(group.Name), actions[group]));
+            if (group.Files.Contains(RefinementModels.VitMatte))
+                basic.Children.Add(VitMatteWeightTerms(owner));
+        }
         var baseDetails = Disclosure(L("Встроенное выделение и удаление фона", "Built-in selection and background removal"), basic, out var showBase);
         showBase.Name = "LocalObjectSelection";
         var inventoryCard = Card(inventory, 0);

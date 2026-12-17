@@ -405,6 +405,7 @@ internal sealed partial class AiSetupWizard
             rows.Children.Clear();
             rows.Children.Add(Note(T("Выделение объектов уже входит в редактор.",
                 "Object selection is included.")));
+            rows.Children.Add(AiDialogs.VitMatteWeightTerms(wizard));
             Add("Siax", "4x NMKD Siax 200k", T("Апскейл", "Upscale"), T("Увеличьте разрешение и детализацию изображения.",
                 "Increase image resolution and detail."));
             Add("Fog", "Depth Anything V2 Small", T("Туман и размытие", "Fog and depth blur"),

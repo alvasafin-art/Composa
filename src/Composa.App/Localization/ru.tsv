@@ -3419,3 +3419,6 @@ Exit solo	Выйти из изоляции
 MoGe weights are for non-commercial use. CC BY-NC-SA 4.0 and Waymo terms apply.	Веса MoGe предназначены для некоммерческого использования. Действуют CC BY-NC-SA 4.0 и условия Waymo.
 MoGe weight license	Лицензия весов MoGe
 Waymo terms	Условия Waymo
+ViTMatte weights are for non-commercial use only.	Веса ViTMatte предназначены только для некоммерческого использования.
+Adobe model terms	Условия Adobe для модели
+Automatic uses ViTMatte when installed. Its weights are for non-commercial use only.	Автоматический режим использует ViTMatte, если модель установлена. Её веса предназначены только для некоммерческого использования.

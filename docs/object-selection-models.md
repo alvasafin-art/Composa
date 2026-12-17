@@ -4,6 +4,8 @@
 
 EfficientSAM finds the object. ViTMatte estimates partial coverage along its boundary. Both are available in **Settings → Models → Built-in models**. Composa reuses compatible weights from earlier installations. Local foreground and background colour samples help resolve gaps in hair or fur. **Quick outline · Local** produces a crisp selection. The original active-layer RGB or the visible composition is sampled according to **Sample all layers**. An interrupted or stale result is discarded. Each completed selection is one undo step.
 
+The ViTMatte Small Composition-1k weights are for non-commercial use only under the [Adobe Deep Image Matting Dataset terms](https://github.com/adobe-research/Deep_Image_Matting_Dataset/blob/main/LICENSE.md). The attribution is included in [Third-Party Notices](../packaging/THIRD-PARTY-NOTICES.txt).
+
 On Windows, EfficientSAM and ViTMatte use the GPU through DirectML by default. If the driver cannot load or run a model, Composa retries that model on the CPU. Turn off GPU acceleration in **Settings → Editor** to force CPU processing. On other platforms both models use the CPU.
 
 ## Moving a subject to another background

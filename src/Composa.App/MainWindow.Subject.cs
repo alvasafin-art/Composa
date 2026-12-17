@@ -108,7 +108,8 @@ public sealed partial class MainWindow
             RefreshAiUi();
         };
         RefreshObjectModelChoices();
-        Locale.Tip(combo, "Click an object or drag a box around it. Automatic refines hair and soft edges locally. Quick outline makes a crisp selection.");
+        Locale.Tip(combo, "Click an object or drag a box around it. Automatic refines hair and soft edges locally. Quick outline makes a crisp selection.\n"
+            + "Automatic uses ViTMatte when installed. Its weights are for non-commercial use only.");
         return combo;
     }
 
