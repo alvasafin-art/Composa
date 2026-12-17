@@ -140,7 +140,8 @@ public class QwenImageTests
         if (task is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject) session.SelectRect(new SKRect(50, 30, 80, 65));
         var request = Request(task);
         if (task == AiTaskKind.GenerativeExpand) request = request with { ExpansionBounds = new(-10, -10, 145, 110), ExpansionMinimumSide = 192 };
-        var connection = new Connection(); var service = Service(connection);
+        var pixelPerfect = task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill;
+        var connection = new Connection { DrawEdit = pixelPerfect }; var service = Service(connection);
         var before = session.History.CurrentId; var history = session.History.Count; var width = session.Document.Width;
         var source = session.ActiveLayer!.Pixels!.Bytes.ToArray();
         await service.RunAsync(new EditorCommandService(session), request, TestContext.Current.CancellationToken);
@@ -155,6 +156,7 @@ public class QwenImageTests
             Assert.Equal("masked", graph["sample"]!["inputs"]!["latent_image"]![0]!.GetValue<string>());
             Assert.False(graph.ContainsKey("align"));
         }
+        if (pixelPerfect) Assert.NotNull(session.ActiveLayer!.Mask);
         Assert.Equal(history + 1, session.History.Count);
         Assert.Equal(source, session.Document.AllLayers().First(layer => layer.Name == "PNG").Pixels!.Bytes);
         session.Undo(); Assert.Equal(before, session.History.CurrentId); Assert.Equal(width, session.Document.Width);
@@ -813,6 +815,7 @@ public class QwenImageTests
         internal List<JsonObject> Graphs { get; } = [];
         internal bool MissingAlignment, MissingHelper, Offline; internal int FailAt;
         internal Action? OnExecute;
+        internal bool DrawEdit { get; init; }
         internal string EngineId { get; init; } = QwenImageWorkflow.EngineId;
         private SKBitmap? source;
         public Task<(ComfyServerInfo, ComfyServerCapabilities)> TestConnectionAsync(CancellationToken token = default)
@@ -841,7 +844,17 @@ public class QwenImageTests
         }
         public Task<SKBitmap> DownloadAsync(ComfyImageReference image, CancellationToken token = default)
         {
-            if (source != null) return Task.FromResult(Pixels.Clone(source));
+            if (source != null)
+            {
+                var result = Pixels.Clone(source);
+                if (DrawEdit)
+                {
+                    using var canvas = new SKCanvas(result);
+                    using var paint = new SKPaint { Color = SKColors.Magenta };
+                    canvas.DrawCircle(result.Width / 2, result.Height / 2, 12, paint);
+                }
+                return Task.FromResult(result);
+            }
             var graph = Graphs.Last(); var bitmap = Pixels.NewColor(graph["latent"]!["inputs"]!["width"]!.GetValue<int>(), graph["latent"]!["inputs"]!["height"]!.GetValue<int>());
             bitmap.Erase(SKColors.Gray); return Task.FromResult(bitmap);
         }

@@ -132,6 +132,30 @@ public class PixelPerfectTests
         var frame = PixelPerfectFrame.Create(bounds, request);
         var dx = enabled ? frame.Content.Left - bounds.Left : 0;
         var dy = enabled ? frame.Content.Top - bounds.Top : 0;
+        SKBitmap ModelResult()
+        {
+            var size = enabled ? frame.Size : bounds.Size;
+            var bitmap = Pixels.NewColor(size.Width, size.Height);
+            bitmap.Erase(new SKColor(130, 130, 130));
+            using var canvas = new SKCanvas(bitmap);
+            using var paint = new SKPaint { Color = SKColors.Red, IsAntialias = true };
+            canvas.DrawRect(66 + dx, 45 + dy, 32, 32, paint);
+            canvas.DrawCircle(98 + dx, 63 + dy, 7.5f, paint);
+            return bitmap;
+        }
+
+        // Render the previous, full-frame insertion with the same finishing
+        // and placement, including the independent selection mask for Fill.
+        var expected = EditorSession.NewCanvas(173, 121, SKColors.Gray);
+        if (enabled)
+        {
+            using var editable = fill ? new EditableMaskedWorkflow(prepared, request) : null;
+            var finished = editable != null ? editable.Finish(ModelResult(), TestContext.Current.CancellationToken)
+                : frame.Restore(ModelResult(), prepared.ContextImage, bounds, TestContext.Current.CancellationToken);
+            AiTaskService.Insert(new EditorCommandService(expected), request.Task,
+                fill ? AiOutputMode.NewLayerWithMask : AiOutputMode.NewLayer, [finished], prepared.TargetBounds,
+                prepared, localOutputMask: editable?.Mask);
+        }
         var fake = new AiVariantsTests.Connection
         {
             InspectUpload = (name, image) =>
@@ -140,16 +164,7 @@ public class PixelPerfectTests
                 Assert.Equal(enabled ? frame.Size : bounds.Size, image.Info.Size);
                 Assert.Equal(SKColors.Gray, image.GetPixel(0, 0));
             },
-            DownloadImage = () =>
-            {
-                var size = enabled ? frame.Size : bounds.Size;
-                var bitmap = Pixels.NewColor(size.Width, size.Height);
-                bitmap.Erase(new SKColor(130, 130, 130));
-                using var canvas = new SKCanvas(bitmap);
-                using var paint = new SKPaint { Color = SKColors.Red };
-                canvas.DrawRect(66 + dx, 45 + dy, 32, 32, paint);
-                return bitmap;
-            }
+            DownloadImage = ModelResult
         };
         var service = new AiTaskService(() => "http://localhost:8188",
             Path.Combine(AppContext.BaseDirectory, "ai", "engines"), _ => fake);
@@ -169,10 +184,34 @@ public class PixelPerfectTests
             Assert.Equal(frame.Size.Width, scale["width"]!.GetValue<int>());
             Assert.Equal(frame.Size.Height, scale["height"]!.GetValue<int>());
         }
-        var result = session.ActiveLayer!.Pixels!;
-        Assert.Equal(new SKSizeI(173, 121), result.Info.Size);
-        Assert.Equal(SKColors.Red, result.GetPixel(66, 45));
-        Assert.Equal(enabled ? SKColors.Gray : new SKColor(130, 130, 130), result.GetPixel(54, 31));
+        var layer = session.ActiveLayer!;
+        using var rendered = session.Flatten();
+        Assert.Equal(SKColors.Red, rendered.GetPixel(66, 45));
+        Assert.Equal(enabled ? SKColors.Gray : new SKColor(130, 130, 130), rendered.GetPixel(54, 31));
+        if (enabled)
+        {
+            using var previous = expected.Flatten();
+            Assert.True(previous.GetPixelSpan().SequenceEqual(rendered.GetPixelSpan()));
+            Assert.True(layer.Pixels!.Width < 173);
+            Assert.True(layer.Pixels.Height < 121);
+            Assert.Equal(layer.Pixels.Info.Size, layer.Mask!.Info.Size);
+            Assert.True(layer.MaskEnabled);
+            Assert.Equal(SKColorType.Alpha8, layer.Mask.ColorType);
+            Assert.True(layer.Transform.X > 0 && layer.Transform.Y > 0);
+
+            session.EditingMask = true;
+            session.Fill(SKColors.Black);
+            using var hidden = session.Flatten();
+            Assert.Equal(SKColors.Gray, hidden.GetPixel(66, 45));
+            session.Undo();
+            using var restored = session.Flatten();
+            Assert.True(rendered.GetPixelSpan().SequenceEqual(restored.GetPixelSpan()));
+        }
+        else
+        {
+            Assert.Equal(new SKSizeI(173, 121), layer.Pixels!.Info.Size);
+            Assert.Null(layer.Mask);
+        }
         session.Undo();
         Assert.Single(session.Document.Layers);
         Assert.Equal(SKColors.Gray, session.ActiveLayer!.Pixels!.GetPixel(66, 45));
@@ -518,5 +557,51 @@ public class PixelPerfectTests
         generated.Erase(new SKColor(117, 143, 159));
         PixelPerfect.Apply(generated, source, source.Info.Rect, TestContext.Current.CancellationToken);
         Assert.True(source.GetPixelSpan().SequenceEqual(generated.GetPixelSpan()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_identical_result_preserves_the_original_canvas(bool withEditedVariant)
+    {
+        var session = EditorSession.NewCanvas(160, 96, SKColors.White);
+        var before = session.History.CurrentId;
+        var calls = 0;
+        var fake = new AiVariantsTests.Connection
+        {
+            DownloadImage = () =>
+            {
+                var model = Pixels.NewColor(160, 96);
+                model.Erase(SKColors.White);
+                if (++calls == 2)
+                {
+                    using var canvas = new SKCanvas(model);
+                    using var paint = new SKPaint { Color = SKColors.Red };
+                    canvas.DrawCircle(80, 48, 14, paint);
+                }
+                return model;
+            }
+        };
+        var service = new AiTaskService(() => "http://localhost:8188",
+            Path.Combine(AppContext.BaseDirectory, "ai", "engines"), _ => fake);
+        await service.RunAsync(new EditorCommandService(session), new AiTaskRequest
+        {
+            Task = AiTaskKind.ImageEdit, AlignMaskedEdits = true, EngineId = "flux2-klein-intel-xpu", Prompt = "Add red",
+            Settings = new() { Variants = withEditedVariant ? 2 : 1, VariantMode = AiVariantMode.List }
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SKColors.White, session.Composite().GetPixel(80, 48));
+        if (!withEditedVariant)
+        {
+            Assert.Equal(before, session.History.CurrentId);
+            Assert.Single(session.Document.Layers);
+            return;
+        }
+        var group = session.AiVariantGroup!;
+        Assert.Equal(2, group.Children.Count);
+        Assert.True(group.Children[0].Visible);
+        Assert.False(group.Children[1].Visible);
+        session.SelectAiVariant(group, 1);
+        Assert.Equal(SKColors.Red, session.Composite().GetPixel(80, 48));
     }
 }

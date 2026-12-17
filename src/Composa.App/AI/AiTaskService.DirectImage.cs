@@ -41,7 +41,8 @@ public sealed partial class AiTaskService
         var artboard = target.ActiveArtboard?.Id;
         if (target.IsInteracting) throw new InvalidOperationException("Finish the current interaction before running AI.");
         request = PrepareRequest(target, request);
-        if (!PixelPerfect.Enabled(request)) request = PrepareGenericCoordinates(target, request);
+        var pixelPerfect = PixelPerfect.Enabled(request);
+        if (!pixelPerfect) request = PrepareGenericCoordinates(target, request);
         var initialState = target.History.CurrentId;
         var initialLayer = target.Document.ActiveLayerId;
         var bounds = target.Document.Bounds;
@@ -199,9 +200,9 @@ public sealed partial class AiTaskService
             var placement = svg ? bounds : upscale ? prepared!.TargetBounds : edit || selectionTask ? bounds : Fit(remaining[0], bounds);
             Operation = Operation! with { Stage = "Applying result", Value = null, Maximum = null, TransferBytes = null };
             StateChanged?.Invoke();
-            await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard);
+            if (!pixelPerfect) await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard);
             var depthScale = target.Document.Depth == ColorDepth.Sixteen ? 4 : 1;
-            if (!utility && target.Document.RasterPixels() + outputPixels * depthScale + maskPixels * variants > DocumentLimits.DocumentPixelBudget)
+            if (!utility && !pixelPerfect && target.Document.RasterPixels() + outputPixels * depthScale + maskPixels * variants > DocumentLimits.DocumentPixelBudget)
                 throw new InvalidOperationException("These variants exceed the document's raster budget.");
             var layerOnly = ResultNeedsSeparateLayer(target, initialState, initialLayer, mode);
             var hasExpansionFrame = expand && prepared?.ExpansionBounds != null;
@@ -244,6 +245,12 @@ public sealed partial class AiTaskService
                     throw new InvalidDataException("Gemini returned layers with different canvas sizes.");
                 target.InsertAiOutput(request.Task, remaining.Select((image, index) =>
                     new AiOutput(index == 0 ? "Background" : $"Layer {index}", image, Bounds: layerBounds)).ToList(), group: true);
+                remaining.Clear();
+            }
+            else if (pixelPerfect)
+            {
+                await ApplyPixelPerfectLayersAsync(target, request.Task, mode, remaining, prepared!, outputIsComposited: false,
+                    variants: variants > 1, localOutputMask: outputMask, targetAvailable, artboard, linked.Token);
                 remaining.Clear();
             }
             else
