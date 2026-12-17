@@ -143,7 +143,6 @@ internal static class PanoramaSetup
         MoGeAvailability.Ready => null,
         MoGeAvailability.WeightsMissing => model switch
         {
-            MoGeVersion.MoGe3Int8Wide => "Download MoGe-3 INT8 Wide in Settings → Operations → Built-in Composa operations.",
             MoGeVersion.MoGe3 => "Download MoGe-3 in Settings → Operations → Built-in Composa operations.",
             _ => "Download MoGe-2 in Settings → Operations → Built-in Composa operations."
         },

@@ -69,8 +69,7 @@ public static partial class AiDialogs
         });
 
         static MoGeVersion? DepthVersion(BuiltInModels.Group group) =>
-            group.Files[0] == MoGeDepth.MoGe3WideLocalModel ? MoGeVersion.MoGe3Int8Wide :
-                group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
+            group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
                 group.Files[0] == MoGeDepth.LocalModel ? MoGeVersion.MoGe2 : null;
 
         static SceneLightNormalModel? LightVersion(BuiltInModels.Group group) =>
@@ -235,7 +234,7 @@ public static partial class AiDialogs
         {
             var profile = DepthVersion(group) switch
             {
-                MoGeVersion.MoGe2 => "Compact model", MoGeVersion.MoGe3Int8Wide => "Smaller download",
+                MoGeVersion.MoGe2 => "Compact model",
                 MoGeVersion.MoGe3 => "High precision", _ when LightVersion(group) == SceneLightNormalModel.MarigoldW4A16 => "Smaller download", _ => ""
             };
             return group.Name + (profile.Length == 0 ? "" : " · " + Locale.T(profile))

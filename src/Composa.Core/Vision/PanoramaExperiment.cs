@@ -59,10 +59,9 @@ public static class PanoramaExperiment
 
     public static bool DepthEnabled => !string.IsNullOrWhiteSpace(WeightOverride);
 
-    public static string? FindWeights(PanoramaRuntime runtime, MoGeVersion version = MoGeVersion.MoGe3)
+    public static string? FindWeights(PanoramaRuntime runtime)
     {
-        var model = MoGeDepth.MoGe3Model(version);
-        if (version == MoGeVersion.MoGe3Int8Wide) return model.IsInstalled ? model.Path : null;
+        var model = MoGeDepth.MoGe3LocalModel;
         if (DepthEnabled) return model.HasExpectedSize(WeightOverride!) ? WeightOverride : null;
         if (model.IsInstalled) return model.Path;
         return runtime.GeometryModelDirectories().Select(directory => Path.Combine(directory, model.File))
@@ -120,21 +119,16 @@ public static class PanoramaExperiment
     }
 
     internal static MoGeMap Analyze(int width, int height, byte[] input, string weights, PanoramaRuntime runtime,
-        CancellationToken cancellation, MoGeVersion version = MoGeVersion.MoGe3)
+        CancellationToken cancellation)
     {
-        var wide = version == MoGeVersion.MoGe3Int8Wide;
-        if (wide && !runtime.IsStandalone)
-            throw new PanoramaRuntimeException("Install the local geometry runtime in Settings → Operations → Built-in Composa operations.",
-                "MoGe-3 INT8 Wide requires the Composa geometry bridge.");
         using var job = new Job();
         var source = job.PathFor("source.rgb");
         var destination = job.PathFor("depth.bin");
         File.WriteAllBytes(source, input);
         var arguments = new List<string> { "depth", source, destination, weights };
-        if (wide) arguments.Add("--wide-int8");
         if (runtime.ComputeDevice == "vulkan")
         {
-            if (wide || !File.Exists(runtime.VulkanRunner) || runtime.VulkanCache == null)
+            if (!File.Exists(runtime.VulkanRunner) || runtime.VulkanCache == null)
                 throw new PanoramaRuntimeException("Install Vulkan in Settings → Performance.",
                     "Vulkan runner unavailable for the requested MoGe-3 model.");
             arguments.AddRange(["--vulkan-runner", runtime.VulkanRunner!, "--vulkan-cache", runtime.VulkanCache]);
@@ -157,15 +151,12 @@ public static class PanoramaExperiment
         return ReadDepth(destination, width, height);
     }
 
-    internal static string VerifyWeights(PanoramaRuntime runtime, CancellationToken cancellation,
-        MoGeVersion version = MoGeVersion.MoGe3)
+    internal static string VerifyWeights(PanoramaRuntime runtime, CancellationToken cancellation)
     {
-        var model = MoGeDepth.MoGe3Model(version);
-        var path = FindWeights(runtime, version);
+        var model = MoGeDepth.MoGe3LocalModel;
+        var path = FindWeights(runtime);
         if (path == null)
-            throw new FileNotFoundException(version == MoGeVersion.MoGe3Int8Wide
-                ? "Download MoGe-3 INT8 Wide in Settings → Operations → Built-in Composa operations."
-                : "Download MoGe-3 in Settings → Operations → Built-in Composa operations.", path);
+            throw new FileNotFoundException("Download MoGe-3 in Settings → Operations → Built-in Composa operations.");
         var file = new FileInfo(path);
         var identity = (file.FullName, file.Length, file.LastWriteTimeUtc);
         lock (weightLock)

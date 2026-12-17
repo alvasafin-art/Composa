@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using Composa.Editing;
 using Composa.AI;
 using Composa.Model;
+using Composa.Vision;
 using SkiaSharp;
 
 namespace Composa.App.Tests;
@@ -13,6 +14,14 @@ namespace Composa.App.Tests;
 /// <summary>Tool toggles that follow the person rather than the document.</summary>
 public class SettingsTests
 {
+    [Fact]
+    public void Retired_wide_int8_preference_uses_moge3_fp16()
+    {
+        var settings = Settings.FromJson("""{"DepthModel":2}""");
+        Assert.Equal(MoGeVersion.MoGe3, settings.DepthModel);
+        Assert.DoesNotContain(BuiltInModels.Files, file => file.Id == "moge3-vitl-int8-wide");
+    }
+
     [Fact]
     public async Task Queued_tool_preferences_cannot_overwrite_a_later_synchronous_save()
     {

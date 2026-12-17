@@ -125,10 +125,7 @@ public sealed class MoGe3SetupTests
         var window = new MainWindow { Width = 1400, Height = 900 };
         try
         {
-            var wide = Environment.GetEnvironmentVariable("COMPOSA_MOGE3_TEST_WIDE") == "1";
-            window.Settings.DepthModel = wide ? MoGeVersion.MoGe3Int8Wide : MoGeVersion.MoGe3;
-            if (wide && Environment.GetEnvironmentVariable("COMPOSA_MOGE3_TEST_DOWNLOAD_WIDE") == "1")
-                await LocalModelStore.DownloadAsync(MoGeDepth.MoGe3WideLocalModel, null, TestContext.Current.CancellationToken);
+            window.Settings.DepthModel = MoGeVersion.MoGe3;
             if (backend is { } selected)
             {
                 window.Settings.MoGe3Backend = selected;

@@ -7,24 +7,22 @@ namespace Composa.Core.Tests;
 public sealed class NativeMoGeParityTests
 {
     [Fact]
-    public void Wide_int8_maps_roundtrip_and_are_distinct_from_fp16()
+    public void Retired_wide_int8_maps_still_roundtrip()
     {
         Assert.Equal(0, (int)MoGeVersion.MoGe2);
         Assert.Equal(1, (int)MoGeVersion.MoGe3);
-        var selected = MoGeVersion.MoGe3Int8Wide;
+        var selected = MoGeVersion.MoGe3;
         var analyzer = new MoGeDepth(Path.GetTempPath(), () => selected);
         var original = new MoGeMap(1, 1, 1, [2], [0, 0, -1])
         {
-            ModelSha256 = MoGeDepth.MoGe3WideLocalModel.Sha256
+            ModelSha256 = MoGeDepth.LegacyWideModelSha256
         };
         using var file = new MemoryStream();
         SceneDepthAsset.Write(file, original);
         file.Position = 0;
         var wide = SceneDepthAsset.Read(file, file.Length);
-        Assert.True(analyzer.UsesSelectedModel(wide));
         Assert.Equal(2f, wide.Depth[0]);
         Assert.True(MoGeDepth.IsMoGe3Map(wide.ModelSha256));
-        selected = MoGeVersion.MoGe3;
         Assert.False(analyzer.UsesSelectedModel(wide));
         selected = MoGeVersion.MoGe2;
         Assert.False(analyzer.UsesSelectedModel(wide));
