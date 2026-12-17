@@ -146,6 +146,7 @@ public sealed class DirectImageEditTests
     [InlineData(AiTaskKind.GenerativeExpand, true, false, true)]
     [InlineData(AiTaskKind.GenerativeExpand, false, false, false)]
     [InlineData(AiTaskKind.RemoveObject, false, false, false)]
+    [InlineData(AiTaskKind.GenerativeFill, false, false, false)]
     public async Task Direct_edits_use_the_editor_mask_and_undo_in_one_step(AiTaskKind task, bool crop, bool documentChanged, bool cropChanged)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -170,7 +171,8 @@ public sealed class DirectImageEditTests
                 document.ActiveLayer!.Name = "Edited during generation";
             });
             var run = service.RunDirectImageAsync(new EditorCommandService(document), DirectImageGenerator.For(settings, task),
-                new AiTaskRequest { Task = task, ExpansionBounds = crop ? new(-64, -32, 256, 256) : null },
+                new AiTaskRequest { Task = task, AlignMaskedEdits = task == AiTaskKind.GenerativeFill,
+                    ExpansionBounds = crop ? new(-64, -32, 256, 256) : null },
                 () => true, deadline.Token, expansionFrameUnchanged: () => !cropChanged);
             await reply;
             if (documentChanged)
@@ -197,8 +199,21 @@ public sealed class DirectImageEditTests
                 Assert.True(outsideCanvas.Red > outsideCanvas.Blue);
             }
             Assert.NotNull(output.Mask);
-            Assert.Equal((byte)255, output.Mask.GetPixel(crop ? 16 : 128, 128).Alpha);
-            Assert.Equal((byte)0, output.Mask.GetPixel(220, 220).Alpha);
+            if (task == AiTaskKind.GenerativeFill)
+            {
+                Assert.True(output.MaskEnabled);
+                Assert.True(output.Mask.Width < 256 && output.Mask.Height < 256);
+                Assert.Equal(output.Pixels!.Info.Size, output.Mask.Info.Size);
+                var x = 128 - (int)output.Transform.X;
+                var y = 128 - (int)output.Transform.Y;
+                Assert.Equal((byte)255, output.Mask.GetPixel(x, y).Alpha);
+                Assert.Equal(SKColors.OrangeRed, document.Composite().GetPixel(128, 128));
+            }
+            else
+            {
+                Assert.Equal((byte)255, output.Mask.GetPixel(crop ? 16 : 128, 128).Alpha);
+                Assert.Equal((byte)0, output.Mask.GetPixel(220, 220).Alpha);
+            }
             Assert.Equal(SKColors.CornflowerBlue, document.Composite().GetPixel(220, 220));
             document.Undo();
             Assert.Equal(state, document.History.CurrentId);
@@ -245,8 +260,14 @@ public sealed class DirectImageEditTests
     {
         var layer = Assert.Single(document.Document.AllLayers().Where(layer => layer.Tags.Contains("ai-generated")));
         Assert.NotNull(layer.Mask);
-        Assert.Equal((byte)0, layer.Mask.GetPixel(64, 128).Alpha);
-        Assert.Equal((byte)255, layer.Mask.GetPixel(128, 128).Alpha);
+        byte CoverageAt(int x, int y)
+        {
+            var localX = x - (int)layer.Transform.X;
+            var localY = y - (int)layer.Transform.Y;
+            return layer.Mask.Info.Rect.Contains(localX, localY) ? layer.Mask.GetPixel(localX, localY).Alpha : (byte)0;
+        }
+        Assert.Equal((byte)0, CoverageAt(64, 128));
+        Assert.Equal((byte)255, CoverageAt(128, 128));
         var composite = document.Composite();
         for (var y = 0; y < composite.Height; y++)
         for (var x = 0; x < composite.Width; x++)

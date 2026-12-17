@@ -503,7 +503,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
 #if CANVAS_PERFORMANCE
                 var waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                await WaitForResultTargetAsync(editor.Session, targetAvailable, linked.Token, artboard);
+                var pixelPerfect = PixelPerfect.Enabled(request);
+                if (!pixelPerfect) await WaitForResultTargetAsync(editor.Session, targetAvailable, linked.Token, artboard);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI wait to apply", waitStart);
                 var applyStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -511,10 +512,16 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var layerOnly = ResultNeedsSeparateLayer(editor.Session, initialState, initialLayer, binding.OutputMode);
                 var hasExpansionFrame = request.Task == AiTaskKind.GenerativeExpand && inputs.ExpansionBounds != null;
                 layerOnly |= hasExpansionFrame && expansionFrameUnchanged?.Invoke() == false;
-                Insert(editor, request.Task, binding.OutputMode, images, inputs.TargetBounds, inputs, binding.OutputIsComposited,
-                    variants: variants > 1 || request.CollectVariants, appendTo: request.AppendToVariants,
-                    localOutputMask: localOutputMask, preserveBiRefNetMatte: preserveBiRefNetMatte,
-                    layerOnly: layerOnly);
+                var collectVariants = variants > 1 || request.CollectVariants;
+                if (pixelPerfect)
+                    await ApplyPixelPerfectLayersAsync(editor.Session, request.Task, binding.OutputMode, images, inputs,
+                        binding.OutputIsComposited, collectVariants, layerOnly ? null : request.AppendToVariants,
+                        localOutputMask, targetAvailable, artboard, linked.Token);
+                else
+                    Insert(editor, request.Task, binding.OutputMode, images, inputs.TargetBounds, inputs, binding.OutputIsComposited,
+                        variants: collectVariants, appendTo: request.AppendToVariants,
+                        localOutputMask: localOutputMask, preserveBiRefNetMatte: preserveBiRefNetMatte,
+                        layerOnly: layerOnly);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI apply document", applyStart);
 #endif
@@ -993,6 +1000,61 @@ public sealed partial class AiTaskService : IAiTaskRunner
             return new AiOutput(images.Count == 1 ? "AI " + task.DisplayName() : $"AI {task.DisplayName()} {index + 1}", image, mask, Bounds: placement);
         }).ToList();
         session.InsertAiOutput(task, outputs, group: mode == AiOutputMode.LayerGroup, variants: variants, atTop: layerOnly, appendTo: layerOnly ? null : appendTo);
+    }
+
+    private static async Task ApplyPixelPerfectLayersAsync(EditorSession session, AiTaskKind task, AiOutputMode mode,
+        IReadOnlyList<SKBitmap> images, AiTaskInputs inputs, bool outputIsComposited, bool variants,
+        SKBitmap? localOutputMask, Func<bool>? targetAvailable, Guid? artboard, CancellationToken token)
+    {
+        var outputs = new List<AiOutput>();
+        var adopted = false;
+        var hasEdits = false;
+        try
+        {
+            await Task.Run(() =>
+            {
+                var selection = mode == AiOutputMode.NewLayerWithMask ? inputs.OutputMask ?? inputs.SelectionMask : null;
+                using var support = localOutputMask == null && selection != null && outputIsComposited
+                    ? SelectionMask.Expand(inputs.PreprocessedMask ?? selection, inputs.TransitionMargin) : null;
+                for (var i = 0; i < images.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    using var stitchedMask = support == null ? null
+                        : AiResultPostprocessor.CompositedMask(images[i], inputs.ContextImage, support, selection);
+                    var name = images.Count == 1 ? "AI " + task.DisplayName() : $"AI {task.DisplayName()} {i + 1}";
+                    if (PixelPerfect.CreateLayer(name, images[i], inputs.ContextImage,
+                        selection == null ? null : localOutputMask ?? stitchedMask ?? selection, token) is { } output)
+                    {
+                        outputs.Add(output);
+                        hasEdits = true;
+                    }
+                    else if (variants)
+                    {
+                        // A no-op variant still represents the original canvas.
+                        outputs.Add(new AiOutput(name, Pixels.NewColor(1, 1), Pixels.NewMask(1, 1)));
+                    }
+                }
+            }, token);
+            await WaitForResultTargetAsync(session, targetAvailable, token, artboard);
+            // The model saw the visible canvas. Place the patch above that
+            // composite so layers above the original selection aren't drawn twice.
+            if (hasEdits)
+            {
+                session.InsertAiOutput(task, outputs, group: mode == AiOutputMode.LayerGroup,
+                    variants: variants && outputs.Count > 1, atTop: true);
+                adopted = true;
+            }
+            foreach (var image in images) image.Dispose();
+        }
+        finally
+        {
+            if (!adopted)
+                foreach (var output in outputs)
+                {
+                    output.Pixels.Dispose();
+                    output.Mask?.Dispose();
+                }
+        }
     }
 
     private static SKBitmap MaskForBounds(SKBitmap documentMask, SKRectI bounds, int width, int height)
