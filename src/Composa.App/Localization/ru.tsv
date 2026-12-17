@@ -277,6 +277,7 @@ Clone Stamp	Штамп
 Clone Stamp (S) · Alt-click sets the source	Штамп (S) · Alt + щелчок задаёт образец
 Clone from a source point or drag a selection to a donor	Клонируйте из точки-образца или перетащите выделение на область-образец
 Close	Закрыть
+Close Others	Закрыть остальные
 Minimize window	Свернуть окно
 Maximize window	Развернуть окно
 Restore window	Восстановить окно
@@ -337,6 +338,7 @@ Convert Color Profile…	Преобразовать цветовой профи�
 Convert to Smart Object	Преобразовать в смарт-объект
 Cooler to warmer, and green to magenta, away from the camera's own white balance.	Изменяет баланс белого камеры по двум осям: холоднее или теплее, зеленее или пурпурнее.
 Copy	Копировать
+Copy Image	Копировать изображение
 Copy Merged	Скопировать совмещённые данные
 Copy script	Скопировать сценарий
 Corner radii	Радиусы углов
@@ -584,6 +586,7 @@ For automatic startup use http://localhost:port without a path or credentials.	�
 Foreground color	Основной цвет
 Foreground to transparent	От основного цвета к прозрачному
 Forget saved key	Удалить сохранённый ключ
+Free	Свободно
 Freeze / Reconstruct…	Заморозка и реконструкция…
 Full brush outline	Полный контур кисти
 Full-resolution preview	Предпросмотр в полном разрешении
@@ -875,6 +878,7 @@ Opacity at this stop	Непрозрачность в этой точке
 Opacity stops	Точки непрозрачности
 Opacity stops · positions in %	Точки непрозрачности · позиции в %
 Open	Открыть
+Open Containing Folder	Открыть папку с файлом
 Open Recent	Недавние документы
 Open a document before running a script.	Перед запуском сценария откройте документ.
 Open a document first.	Сначала откройте документ.

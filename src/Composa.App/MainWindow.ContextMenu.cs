@@ -130,7 +130,6 @@ public sealed partial class MainWindow
     private static MenuFlyout? CanvasCommandFlyout(IEnumerable<object> entries)
     {
         var menu = new MenuFlyout();
-        menu.FlyoutPresenterClasses.Add("editor-context");
         foreach (var entry in entries) menu.Items.Add(entry);
         return menu.Items.Count > 0 ? menu : null;
     }
@@ -294,7 +293,6 @@ public sealed partial class MainWindow
         var tool = target.Tool;
         var panel = Ui.Column(6);
         var flyout = new Flyout { Content = panel };
-        flyout.FlyoutPresenterClasses.Add("editor-tool-context");
         panel.Width = 316;
         panel.AddHandler(KeyDownEvent, (_, e) =>
         {

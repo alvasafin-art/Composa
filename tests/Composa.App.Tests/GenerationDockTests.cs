@@ -1366,6 +1366,8 @@ public class GenerationDockTests
             void InspectMenu(string name)
             {
                 var menu = Assert.Single(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
+                MenuSurfaceTests.CheckSurface(menu.GetVisualDescendants().OfType<Border>().Single(b =>
+                    b.TemplatedParent == menu && b.Name == "LayoutRoot"));
                 var items = menu.Items.OfType<MenuItem>().ToList();
                 Assert.All(items, item => Assert.Empty(item.Items));
                 Assert.Contains(items, item => Equals(item.Header, Locale.T("Remove background")));

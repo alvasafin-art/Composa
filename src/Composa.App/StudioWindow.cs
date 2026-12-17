@@ -14,6 +14,7 @@ namespace Composa.App;
 /// <summary>Shared title bar for the editor and standalone Composa windows.</summary>
 public class StudioWindow : Window
 {
+    internal const double CaptionHeight = 40;
     internal static readonly CornerRadius FrameRadius = new(14);
     private static readonly Icons.Icon MaximizeIcon = new("M5 5H19V19H5Z");
     private static readonly Icons.Icon RestoreIcon = new("M8 8H19V19H8Z M5 15V5H15");
@@ -78,7 +79,7 @@ public class StudioWindow : Window
         Grid.SetColumn(actions, 1);
         caption = new Grid
         {
-            Name = "WindowCaption", Height = 40, Background = Palette.Panel,
+            Name = "WindowCaption", Height = CaptionHeight, Background = Palette.Panel,
             ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { drag, actions }
         };
         Grid.SetRow(presenter, 1);

@@ -34,6 +34,7 @@ public sealed partial class MainWindow : StudioWindow
     /// <summary>The right-hand column: the Layers panel with the panels of the Window menu under it.</summary>
     private readonly SideDock dock;
     private readonly List<Control> canvasChrome = [];
+    private readonly Control documentBar;
     private readonly StackPanel tabs = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private Grid documentTabBar = null!;
     private ScrollViewer documentTabScroll = null!;
@@ -203,7 +204,8 @@ public sealed partial class MainWindow : StudioWindow
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*") };
         root.Children.Add(BuildCommandBar());
         AddRow(root, Chrome(updateNotice), 1);
-        AddRow(root, Chrome(BuildTabBar()), 2);
+        documentBar = BuildTabBar();
+        AddRow(root, Chrome(documentBar), 2);
         AddRow(root, Chrome(optionsHost), 3);
         AddRow(root, center, 4);
         Grid.SetRowSpan(inspectorOverlay, 5);
@@ -843,7 +845,7 @@ public sealed partial class MainWindow : StudioWindow
     {
         MenuItem Entry(string header, Action run, bool enabled = true)
         {
-            var entry = new MenuItem { Header = header, IsEnabled = enabled };
+            var entry = new MenuItem { Header = Locale.T(header), IsEnabled = enabled };
             entry.Click += (_, _) => run();
             return entry;
         }

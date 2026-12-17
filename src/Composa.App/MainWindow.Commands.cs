@@ -53,7 +53,11 @@ public sealed partial class MainWindow
 
         MenuItem Top(string header, params object[] items)
         {
-            var top = new MenuItem { Header = Locale.T(header), Padding = new Avalonia.Thickness(5, 0), Height = 20, MinHeight = 0 };
+            var top = new MenuItem
+            {
+                Header = Locale.T(header), Classes = { "command-heading" },
+                Padding = new Avalonia.Thickness(7, 0), Height = 26, MinHeight = 0
+            };
             foreach (var item in items) top.Items.Add(item);
             top.SubmenuOpened += (_, e) =>
             {

@@ -69,8 +69,8 @@ public sealed partial class MainWindow
         var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = content };
         var card = new Border
         {
-            Name = "InspectorPopup", Background = Palette.PanelRaised, BorderBrush = Palette.Edge,
-            BorderThickness = new Thickness(1), Padding = new Thickness(12), CornerRadius = new CornerRadius(10),
+            Name = "InspectorPopup", Background = Palette.Panel,
+            Padding = new Thickness(12), CornerRadius = Palette.MenuRadius,
             BoxShadow = Palette.PopupShadow, Width = width, Child = scroll, Focusable = true
         };
         KeyboardNavigation.SetTabNavigation(card, KeyboardNavigationMode.Cycle);
