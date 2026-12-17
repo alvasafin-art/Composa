@@ -118,7 +118,7 @@ public sealed class Settings
     {
         var address = AI.ComfyServerAddress.Parse(serverUrl).ToString();
         if (ComfyModelSelections.ContainsKey(address) || string.IsNullOrWhiteSpace(AiUpscalerModel) || AiUpscalerModel == DefaultUpscalerModel) return;
-        var choices = slots.Where(slot => slot.Kind == Composa.AI.EngineAssetKind.Upscaler && slot.Default != AiUpscalerModel)
+        var choices = slots.Where(slot => slot.Kind == Composa.AI.EngineAssetKind.Upscaler)
             .ToDictionary(slot => slot.Key, _ => AiUpscalerModel, StringComparer.Ordinal);
         if (choices.Count > 0) SetComfyModels(address, choices);
     }
@@ -147,7 +147,6 @@ public sealed class Settings
     public string ComfyAdditionalPrompt { get; set; } = Composa.AI.AiPromptDefaults.PreserveAppearance;
     public bool AiAlignMaskedEdits { get; set; } = true;
     public bool ExternalModelsEnabled { get; set; } = true;
-    public bool PromptEnhancementEnabled { get; set; } = true;
     public string? EnhancerProvider { get; set; }
     public string EnhancerRemoteCli { get; set; } = "codex";
     public string EnhancerCodexPath { get; set; } = "";
@@ -188,9 +187,15 @@ public sealed class Settings
     public Dictionary<string, HashSet<string>> ImageApiUpscalers { get; set; } = [];
     public Dictionary<string, Dictionary<string, AI.ImageApiRate>> ImageApiRates { get; set; } = [];
     public Dictionary<string, string> EnhancerServerModels { get; set; } = [];
-    public Dictionary<string, List<string>> EnhancerCliModels { get; set; } = [];
     public string EnhancerServerApiUrl { get; set; } = "";
     public string EnhancerServerApiMode { get; set; } = "auto";
+    internal bool HasEnhancerModel() => !string.IsNullOrWhiteSpace(EffectiveEnhancerProvider() switch
+    {
+        "direct" => EnhancerApiModel,
+        "local-codex" => EnhancerCodexModel,
+        "comfy" => EnhancerModel,
+        var provider => EnhancerServerModels.GetValueOrDefault(provider)
+    });
     public string EffectiveEnhancerProvider() => EnhancerProvider ?? (EnhancerUseCompatibleApi ? "direct" : "comfy");
     public bool EnhancerUseCompatibleApi { get; set; }
     public string EnhancerApiUrl { get; set; } = "http://127.0.0.1:1234/v1";
@@ -355,7 +360,6 @@ public sealed class Settings
         value.ImageApiCutouts ??= [];
         value.ImageApiRates ??= [];
         value.EnhancerApiCatalogs ??= [];
-        value.EnhancerCliModels ??= [];
         value.EraserPresets ??= [];
         value.BrushPresets ??= [];
         value.RecentCanvasPresets ??= [];
@@ -367,17 +371,33 @@ public sealed class Settings
         if (value.Dock.TryGetValue("AI Generation", out var retired) && retired != null)
             value.Dock["AI Generation"] = retired with { Visible = false };
 
-        // Preserve explicit native SeedVR2 choices when adopting the official template defaults.
+        // Slot keys include the factory filename. Keep selections scoped to their original server.
         foreach (var choices in value.ComfyModelSelections.Values)
-        foreach (var (node, type, input, oldDefault, newDefault) in new[]
+        foreach (var (engine, node, type, input, oldDefault, newDefault) in new[]
         {
-            ("model", "UNETLoader", "unet_name", "seedvr2_3b_fp16.safetensors", "seedvr2_7b_int8_convrot.safetensors"),
-            ("vae", "VAELoader", "vae_name", "ema_vae_fp16.safetensors", "seedvr2_ema_vae_fp16.safetensors")
+            ("seedvr2-native", "model", "UNETLoader", "unet_name", "seedvr2_3b_fp16.safetensors", "seedvr2_7b_int8_convrot.safetensors"),
+            ("seedvr2-native", "vae", "VAELoader", "vae_name", "ema_vae_fp16.safetensors", "seedvr2_ema_vae_fp16.safetensors"),
+            ("composa-upscale", "model", "UpscaleModelLoader", "model_name", "4x-UltraSharpV2.safetensors", "4x_NMKD-Siax_200k.pth"),
+            ("composa-selection", "model", "LoadBackgroundRemovalModel", "bg_removal_name", "birefnet.safetensors", "birefnet_v2_lite_dis5k_bf16.safetensors")
         })
         {
-            var oldKey = JsonSerializer.Serialize(new[] { "seedvr2-native", type, node, input, oldDefault });
+            var oldKey = JsonSerializer.Serialize(new[] { engine, type, node, input, oldDefault });
             if (choices.Remove(oldKey, out var selected))
-                choices.TryAdd(JsonSerializer.Serialize(new[] { "seedvr2-native", type, node, input, newDefault }), selected);
+                choices.TryAdd(JsonSerializer.Serialize(new[] { engine, type, node, input, newDefault }), selected);
+        }
+        MigrateFactoryModelKey("Upscale", "4x-UltraSharpV2.safetensors",
+            new AI.WorkflowModelSlot("composa-upscale", "model", "UpscaleModelLoader", "model_name",
+                "4x_NMKD-Siax_200k.pth", Composa.AI.EngineAssetKind.Upscaler));
+        MigrateFactoryModelKey("ObjectSelection", "birefnet.safetensors",
+            new AI.WorkflowModelSlot("composa-selection", "model", "LoadBackgroundRemovalModel", "bg_removal_name",
+                "birefnet_v2_lite_dis5k_bf16.safetensors", Composa.AI.EngineAssetKind.BackgroundRemoval));
+        void MigrateFactoryModelKey(string task, string oldFile, AI.WorkflowModelSlot slot)
+        {
+            var engineId = value.AiTaskEngineIds.GetValueOrDefault(task);
+            if (value.AiTaskModelKeys.GetValueOrDefault(task) != "server:" + oldFile ||
+                engineId != null && engineId != slot.EngineId) return;
+            var selectedFile = value.ComfyModelsFor(value.ComfyServerUrl).GetValueOrDefault(slot.Key) ?? slot.Default;
+            value.AiTaskModelKeys[task] = "server:" + selectedFile.Replace('\\', '/');
         }
         // Only SAM Quality and installed BiRefNet models are offered now.
         if (value.ObjectSelectionModel is not (ObjectSelectionSource.EfficientSamS or ObjectSelectionSource.ComfyUI)

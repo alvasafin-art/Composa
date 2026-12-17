@@ -123,7 +123,7 @@ internal sealed partial class AiSetupWizard
                 textAddress = settings.EnhancerApiUrl;
                 textModel = settings.EnhancerApiModel;
                 useImageService = TextEndpoint == textAddress;
-                enhancePrompts = settings.PromptEnhancementEnabled && !string.IsNullOrWhiteSpace(textModel);
+                enhancePrompts = !string.IsNullOrWhiteSpace(textModel);
             }
         }
         if (address == ComfyServerAddress.Cloud) { comfy = "cloud"; previousAddress = settings.RegularComfyUrl; }
@@ -320,11 +320,10 @@ internal sealed partial class AiSetupWizard
         if (!s.ExternalModelsEnabled)
         {
             s.ImageOperationRoutes[AiTaskKind.ObjectSelection] = ImageGenerationRoute.BuiltIn;
-            s.PromptEnhancementEnabled = false;
+            s.EnhancerModel = "";
         }
         if (source == "api")
         {
-            s.PromptEnhancementEnabled = TextConfigured;
             var api = ImageApi();
             if (!ReusingApi || providerOverride.HasValue)
             {
@@ -363,7 +362,7 @@ internal sealed partial class AiSetupWizard
                 var prior = s.ImageOperationApiModels.GetValueOrDefault(task);
                 var entry = task == AiTaskKind.ObjectSelection ? entries.FirstOrDefault(e => e.Role == 3) :
                     GeminiImageProfile.IsLayered(task) ? native :
-                    task == AiTaskKind.Upscale ? entries.FirstOrDefault(e => e.Role == 2) ?? native :
+                    task == AiTaskKind.Upscale ? native ?? entries.FirstOrDefault(e => e.Role == 2) :
                     entries.OrderByDescending(e => e.Id == prior).FirstOrDefault(e => e.Role == 0 || task == AiTaskKind.GenerateImage && e.Role == 1);
                 if (entry == null)
                 {

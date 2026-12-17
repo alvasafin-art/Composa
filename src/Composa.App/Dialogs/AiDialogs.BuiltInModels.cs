@@ -39,7 +39,7 @@ public static partial class AiDialogs
         return terms;
     }
 
-    private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token, ContentControl objectRoute)
+    private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token)
     {
         var rows = Ui.Column(12);
         var inventory = Ui.Column(0);
@@ -67,19 +67,6 @@ public static partial class AiDialogs
         GeometryBackend MarigoldBackend() => PanoramaSetup.LightBackend(settings);
         var import = Ui.TextButton("Use installed models…", () => { });
         import.Name = "ImportBuiltInModels";
-
-        var marigoldLicence = Ui.TextButton("Marigold model license…", () =>
-        {
-            try
-            {
-                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                    SceneLightModels.Release) { UseShellExecute = true });
-            }
-            catch (System.ComponentModel.Win32Exception)
-            {
-                status.Text = SceneLightModels.Release;
-            }
-        });
 
         static MoGeVersion? DepthVersion(BuiltInModels.Group group) =>
             group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
@@ -225,11 +212,29 @@ public static partial class AiDialogs
             });
             actions.Add(group, Ui.Row(8, state, button));
             var locked = AiSetupWizard.IsBaseSelection(group.Name);
-            var entry = InsetRow(Columns("*,Auto,Auto", Caption(group.Name),
+            var modelName = Caption(group.Name);
+            Control label = locked
+                ? Ui.Column(4, modelName, group.Files.Contains(RefinementModels.VitMatte)
+                    ? VitMatteWeightTerms(owner) : LocalWeightTerms(group))
+                : modelName;
+            var entry = InsetRow(Columns("*,Auto,Auto", label,
                 Caption(string.Format(Locale.T("{0:N0} MB"), group.Files.Sum(f => f.Bytes) / 1e6)),
-                locked ? Caption(L("Встроена", "Included")) : remove), vertical: 10);
+                locked ? new Border() : remove), vertical: 10);
             inventory.Children.Add(entry);
             refreshRows.Add(() => entry.IsVisible = !checking && !group.MissingFiles(installed).Any());
+        }
+
+        Control LocalWeightTerms(BuiltInModels.Group group)
+        {
+            var file = group.Files[0];
+            if (DepthVersion(group) is { } depth) return MoGeWeightTerms(owner, depth);
+            var text = file.Licence switch
+            {
+                "CreativeML Open RAIL++-M" => Locale.T("Commercial use subject to conditions"),
+                "Apache-2.0" or "BSD-2-Clause" or "MIT" or "WTFPL" => Locale.T("Commercial use allowed"),
+                _ => Locale.T("Commercial use depends on the model terms")
+            };
+            return AiSetupWizard.LicenseLink(text + " · " + file.Licence, file.Source, owner, status);
         }
 
         string Operation(BuiltInModels.Group group) => group.Name switch
@@ -274,13 +279,8 @@ public static partial class AiDialogs
             var content = Ui.Column(8, Columns("*,Auto", Heading(title, 15), actionHost));
             if (variants.Length > 1) content.Children.Add(SetupInput(picker));
             else content.Children.Add(Caption(Label(chosen)));
-            if (section.Key == "Scene lighting") content.Children.Add(marigoldLicence);
-            var terms = new ContentControl();
-            if (DepthVersion(chosen) is { } depthVersion)
-            {
-                terms.Content = MoGeWeightTerms(owner, depthVersion);
-                content.Children.Add(terms);
-            }
+            var terms = new ContentControl { Content = LocalWeightTerms(chosen) };
+            content.Children.Add(terms);
             rows.Children.Add(Card(content, 14));
             refreshRows.Add(() => picker.IsEnabled = variants.Length > 1 && !SettingsTransfer.IsBusy && !checking);
             picker.SelectionChanged += (_, _) =>
@@ -288,8 +288,7 @@ public static partial class AiDialogs
                 if (picker.SelectedIndex < 0) return;
                 chosen = variants[picker.SelectedIndex];
                 actionHost.Content = actions[chosen];
-                if (DepthVersion(chosen) is { } version)
-                    terms.Content = MoGeWeightTerms(owner, version);
+                terms.Content = LocalWeightTerms(chosen);
                 if (!chosen.MissingFiles(installed).Any() && controls.First(entry => entry.Group == chosen).Action is { } use &&
                     Equals(use.Content, Locale.T("Use model")))
                     use.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -309,19 +308,10 @@ public static partial class AiDialogs
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AiStorage.Root, false, cancel, observer), cancel));
         gpuRuntime.Click += async (_, _) => await SettingsTransfer.Run("Installing local geometry runtime…", (observer, cancel) =>
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AiStorage.Root, UninstalledGpu(), cancel, observer), cancel));
-        var basic = Ui.Column(10, objectRoute);
-        foreach (var group in BuiltInModels.Groups.Where(g => AiSetupWizard.IsBaseSelection(g.Name)))
-        {
-            basic.Children.Add(Columns("*,Auto", Caption(group.Name), actions[group]));
-            if (group.Files.Contains(RefinementModels.VitMatte))
-                basic.Children.Add(VitMatteWeightTerms(owner));
-        }
-        var baseDetails = Disclosure(L("Встроенное выделение и удаление фона", "Built-in selection and background removal"), basic, out var showBase);
-        showBase.Name = "LocalObjectSelection";
         var inventoryCard = Card(inventory, 0);
         var installedTitle = Heading(L("Установленные модели", "Installed models"), 16);
         refreshRows.Add(() => inventoryCard.IsVisible = installedTitle.IsVisible = inventory.Children.Any(item => item.IsVisible));
-        var panel = Ui.Column(14, rows, SettingsTransfer.View(token), status, installedTitle, inventoryCard, baseDetails,
+        var panel = Ui.Column(14, rows, SettingsTransfer.View(token), status, installedTitle, inventoryCard,
             Disclosure(L("Импорт и движки моделей", "Import and model runtimes"),
                 Ui.Column(10, import, runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime)), out _));
         var scanRevision = 0;

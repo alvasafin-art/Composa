@@ -119,7 +119,13 @@ public sealed partial class AiTaskService
             }
             var generationSettings = editInputs?.ResolutionSettings(generator, request.Settings.Values, files?.Mask != null)
                 ?? request.Settings.Values;
-            var variants = decompose || svg ? 1 : request.Settings.Variants;
+            if (upscale && generator.HasGeminiProfile &&
+                NanoBanana.IsAutoResolution(generationSettings.GetValueOrDefault("apiQuality") as string))
+                generationSettings = new Dictionary<string, object?>(generationSettings)
+                {
+                    ["apiQuality"] = request.Settings.UpscaleFactor == 4 ? "4K" : "2K"
+                };
+            var variants = decompose || svg || utility ? 1 : request.Settings.Variants;
             var stage = utility ? generator.Label : generator.Route switch
             {
                 ImageGenerationRoute.LocalCodex => "Generating through Codex CLI…",

@@ -103,7 +103,7 @@ internal sealed partial class AiSetupWizard
         return rows;
     }
 
-    private static Description Paid(string text) => new(text, T("Условия сервиса Comfy", "Comfy terms of service"), "", false);
+    private static Description Paid(string text) => new(text, T("Коммерческое использование по условиям сервиса Comfy", "Commercial use subject to Comfy terms"), "", false);
 
     internal static string ModelSize(string id) => Units(Describe(id).Size);
     internal static int ModelOrder(string id) => id == "nano-banana-3" ? -1 : Array.IndexOf(Order, id) is >= 0 and var i ? i : 100;
@@ -123,6 +123,35 @@ internal sealed partial class AiSetupWizard
         return more;
     }
 
+    internal static Button LicenseLink(string label, string url, Window owner, TextBlock status)
+    {
+        var link = SetupLink(label + "  ↗", async () =>
+        {
+            if (!await owner.Launcher.LaunchUriAsync(new Uri(url))) status.Text = url;
+        }, 12);
+        link.HorizontalAlignment = HorizontalAlignment.Left;
+        return link;
+    }
+
+    internal static Control UtilityLicense(EngineProfile engine, string? file, Window owner, TextBlock status)
+    {
+        var name = file?.Replace('\\', '/').Split('/').Last() ?? "";
+        var (label, url) = (engine.ApiModel, engine.Id, name.ToLowerInvariant()) switch
+        {
+            (PartnerNodes.NanoBananaUpscale, _, _) => ("Commercial use depends on the provider terms", "https://ai.google.dev/gemini-api/terms"),
+            (_, _, "4x-ultrasharpv2.safetensors") => ("Non-commercial use only · CC BY-NC-SA 4.0", "https://huggingface.co/Kim2091/UltraSharpV2"),
+            (_, _, "4x_nmkd-siax_200k.pth") => ("Commercial use allowed · WTFPL", "https://openmodeldb.info/models/4x-NMKD-Siax-CX"),
+            (_, "seedvr2-native", _) => ("Commercial use allowed · Apache 2.0", "https://huggingface.co/ByteDance-Seed/SeedVR2-7B"),
+            (_, _, var value) when value.StartsWith("birefnet_v2_", StringComparison.Ordinal) =>
+                ("Commercial use subject to conditions · DINOv3", "https://huggingface.co/Comfy-Org/BiRefNet-v2"),
+            (_, _, "birefnet.safetensors" or "birefnet-hr.safetensors" or "birefnet-matting.safetensors") =>
+                ("Commercial use allowed · MIT", "https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE"),
+            (_, _, _) when engine.PaidApi => ("Commercial use depends on the provider terms", "https://www.comfy.org/terms-of-service"),
+            _ => ("Check the commercial-use terms for the installed file.", "")
+        };
+        return url.Length == 0 ? Note(label) : LicenseLink(Locale.T(label), url, owner, status);
+    }
+
     private static Button License(EngineProfile p, Description info, Window wizard, TextBlock status)
     {
         var url = p.Id switch
@@ -135,10 +164,7 @@ internal sealed partial class AiSetupWizard
             "z-image" or "z-image-turbo" => "https://www.apache.org/licenses/LICENSE-2.0",
             _ => "https://www.comfy.org/terms-of-service"
         };
-        var link = SetupLink(info.License + "  ↗", async () =>
-        {
-            if (!await wizard.Launcher.LaunchUriAsync(new Uri(url))) status.Text = url;
-        }, 12);
+        var link = LicenseLink(info.License, url, wizard, status);
         link.Name = "License_" + p.Id;
         link.HorizontalAlignment = HorizontalAlignment.Left;
         var orange = new SolidColorBrush(Color.Parse(((App)Application.Current!).CurrentTheme == EditorTheme.LightNeutral ? "#924600" : "#FFBA6D"));
@@ -264,8 +290,8 @@ internal sealed partial class AiSetupWizard
             "Find a subject that blends into the background."), 625, "birefnet_v2_cod_bf16.safetensors"),
         new("NMKD", "NMKD Siax · ×4", T("Компактная модель для чётких фотографий и JPEG с небольшими следами сжатия.",
             "Compact model for clear photos and lightly compressed JPEGs."), 67, "4x_NMKD-Siax_200k.pth"),
-        new("UltraSharp", "UltraSharp V2 · ×4", T("Подчёркивает контуры и мелкие детали. На портретах резкость может оказаться чрезмерной.",
-            "Sharpens edges and fine details. May look too sharp on portraits."), 140, "4x-UltraSharpV2.safetensors"),
+        new("UltraSharp", "UltraSharp V2 · ×4", T("Подчёркивает контуры и мелкие детали. Только некоммерческое использование (CC BY-NC-SA 4.0).",
+            "Sharpens edges and fine details. Non-commercial use only (CC BY-NC-SA 4.0)."), 140, "4x-UltraSharpV2.safetensors"),
         new("SeedVR2", "SeedVR2 · 7B", T("Восстанавливает размытые детали, но может изменить их. Рекомендуем от 16 ГБ видеопамяти. Размер включает VAE.",
             "Reconstructs blurred detail but may change it. We suggest 16 GB of VRAM or more. Includes the VAE."), 8836, "seedvr2_7b_int8_convrot.safetensors")
     ];
@@ -281,7 +307,7 @@ internal sealed partial class AiSetupWizard
             var available = Available(task).OrderBy(c => c.Engine.PaidApi).ToArray();
             if (available.Length == 0) continue;
             bool cut = task == AiTaskKind.ObjectSelection;
-            var title = cut ? T("Удаление фона", "Background removal") : T("Апскейл", "Upscale");
+            var title = cut ? T("Выделение и отделение от фона", "Selection and background removal") : T("Апскейл", "Upscale");
             var picture = Example(cut ? "cut" : "Siax", title, 222);
             picture.VerticalAlignment = VerticalAlignment.Top;
             var options = Ui.Column(8);
@@ -319,7 +345,7 @@ internal sealed partial class AiSetupWizard
         void Total() => status.Text = ExtraSize();
         foreach (var group in Equipment.GroupBy(t => t.Background))
         {
-            var title = group.Key ? T("Удаление фона", "Background removal") : T("Апскейл", "Upscale");
+            var title = group.Key ? T("Выделение и отделение от фона", "Selection and background removal") : T("Апскейл", "Upscale");
             var example = Example(group.Key ? "cut" : "Siax", title, 222);
             var side = Ui.Column(10, Heading(title, 16));
             var options = Ui.Column(8);

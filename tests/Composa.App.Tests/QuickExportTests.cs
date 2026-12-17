@@ -38,7 +38,9 @@ public class QuickExportTests
             var quick = Assert.Single(items, i => Equals(i.Header, Locale.T("Export PNG…")));
             Assert.Equal(Key.E, quick.InputGesture!.Key);
             Assert.Equal(KeyModifiers.Control | KeyModifiers.Shift, quick.InputGesture.KeyModifiers);
-            Assert.Single(items, i => Equals(i.Header, Locale.T("Export…")));
+            var export = Assert.Single(items, i => Equals(i.Header, Locale.T("Export…")));
+            Assert.Equal(Key.W, export.InputGesture!.Key);
+            Assert.Equal(KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift, export.InputGesture.KeyModifiers);
             Assert.DoesNotContain(items, i => new[] { "Export JPEG…", "Export WebP…", "Export TIFF…" }
                 .Any(name => Equals(i.Header, Locale.T(name))));
             var pickers = new List<Avalonia.Platform.Storage.FilePickerSaveOptions>();
@@ -101,6 +103,7 @@ public class QuickExportTests
             var formats = dialog.GetVisualDescendants().OfType<RadioButton>().Where(r => r.GroupName == "ExportFormat").ToArray();
             Assert.Equal(new[] { "PNG", "JPEG", "WebP", "TIFF" }, formats.Select(r => r.Content as string));
             Assert.True(formats[1].IsChecked);
+            Assert.True(Screenshots.Save(dialog, "export-image-shortcut"));
             var cancel = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, Locale.T("Cancel")));
             cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);

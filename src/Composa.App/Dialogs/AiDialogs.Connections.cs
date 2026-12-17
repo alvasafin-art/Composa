@@ -347,7 +347,8 @@ public static partial class AiDialogs
         internal DirectImageGenerator ModelFor(AiTaskKind task) => Draft() with
         {
             Route = routes[task], Task = task, ApiModel = modelOverrides.GetValueOrDefault(task) ??
-                (ImageOperationModels.IsUtility(task) ? "" : DefaultApiModel()),
+                (task == AiTaskKind.Upscale && NanoBananaModelForConnection() == NanoBanana.Model3 && modelFamily != ImageModelFamily.Basic
+                    ? NanoBanana.Model3 : ImageOperationModels.IsUtility(task) ? "" : DefaultApiModel()),
             UtilityPath = task == AiTaskKind.Upscale ? upscalePath : segmentationPath,
             UtilityModel = segmentationModel
         };
@@ -361,14 +362,7 @@ public static partial class AiDialogs
         internal IEnumerable<ImageModelChoice> ModelOptions(AiTaskKind task)
         {
             var direct = ModelFor(task) with { Route = ImageGenerationRoute.DirectApi };
-            bool enabled;
-            try
-            {
-                enabled = catalog.CanFetch && (!string.IsNullOrWhiteSpace(key.Text) || !forgetKey &&
-                    !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(direct.Api.CredentialEndpoint)));
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception)
-            { enabled = false; }
+            var enabled = HasApiCredential(direct);
             var localPath = ImageOperationModels.IsUtility(task) ? direct.UtilityPath : direct.CodexPath;
             var localConfigured = (!string.IsNullOrWhiteSpace(localPath) || routes[task] == ImageGenerationRoute.LocalCodex ||
                 !ImageOperationModels.IsUtility(task) && CliCheck.Passed) &&
@@ -398,10 +392,22 @@ public static partial class AiDialogs
             RouteChanged?.Invoke();
         }
 
+        private bool HasApiCredential(DirectImageGenerator generator)
+        {
+            try
+            {
+                return catalog.CanFetch && (!string.IsNullOrWhiteSpace(key.Text) || !forgetKey &&
+                    !string.IsNullOrWhiteSpace(DirectImageGenerator.ReadKey(generator.Api.CredentialEndpoint)));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception)
+            { return false; }
+        }
+
         internal IReadOnlyList<EngineProfile> PromptProfiles()
         {
             var configured = Draft();
-            var direct = catalog.Models.Select(item => item.Id).Concat(modelOverrides.Values).Append(configured.ApiModel)
+            var direct = (HasApiCredential(configured) ? catalog.Models.Select(item => item.Id)
+                .Concat(modelOverrides.Values).Append(configured.ApiModel) : [])
                 .Where(id => id.Length > 0).Distinct(StringComparer.Ordinal)
                 .Select(id => (configured with { Route = ImageGenerationRoute.DirectApi, ApiModel = id }).PromptProfile());
             if (LocalCodex.FindExecutable(path.Text) != null || routes.ContainsValue(ImageGenerationRoute.LocalCodex))
@@ -420,7 +426,7 @@ public static partial class AiDialogs
             remoteReasoningEffort = settings.ImageRemoteCodexEffort;
             modelOverrides = new(settings.ImageOperationApiModels);
             route = routes[AiTaskKind.GenerateImage];
-            apiProvider = settings.ImageApiProvider;
+            apiProvider = settings.ImageApiProvider == ImageApiProvider.Polza ? ImageApiProvider.Automatic : settings.ImageApiProvider;
             modelFamily = settings.ImageModelFamily;
             var codex = new CodexConnectionFields(settings.ImageGenerationCodexPath, "gpt-image-2", showModel: false, firstRun: firstRun);
             path = codex.Path;
@@ -458,10 +464,10 @@ public static partial class AiDialogs
             codexName.TextChanged += (_, _) => RouteChanged?.Invoke();
             var nameField = firstRun ? StudioSettingsLayout.SetupField("Display name", StudioSettingsLayout.SetupInput(displayName)) : null;
             var protocol = new TextBox { IsReadOnly = true, PlaceholderText = Locale.Language == "ru" ? "По адресу API" : "Based on API URL" };
-            var providerPicker = Ui.Combo(Enum.GetValues<ImageApiProvider>(), apiProvider, value => Locale.T(value switch
+            var providerPicker = Ui.Combo(Enum.GetValues<ImageApiProvider>().Where(value => value != ImageApiProvider.Polza).ToArray(), apiProvider, value => Locale.T(value switch
             {
                 ImageApiProvider.Gemini => "Google Gemini", ImageApiProvider.OpenRouter => "OpenRouter",
-                ImageApiProvider.Polza => "Polza AI", ImageApiProvider.OpenAiImages => "OpenAI-compatible", _ => "Auto"
+                ImageApiProvider.OpenAiImages => "OpenAI-compatible", _ => "Auto"
             }), selected =>
             {
                 var previousAddress = ProviderAddress(apiProvider);
@@ -500,7 +506,8 @@ public static partial class AiDialogs
                         StudioSettingsLayout.SetupField("API key", StudioSettingsLayout.SetupInput(key))),
                     StudioSettingsLayout.Disclosure(Locale.Language == "ru" ? "Провайдер и профиль модели" : "Provider and model profile",
                         Ui.Column(10, connectionProfile, forget), out _),
-                    catalog.View);
+                    catalog.View,
+                    ConnectionNote("For upscale use Nano Banana 3 (gemini-nano-banana-3) via Google Gemini."));
 
             void RefreshFamily()
             {
@@ -644,8 +651,8 @@ public static partial class AiDialogs
                 return "Server CLI is signed in. Image generation is available.";
             }
             RemoteCliCheck = new ConnectionCheck(lifetime, DiscoverRemoteImageModels, "", buttonText: "Check connection");
-            RemoteCliSettings = Ui.Column(10, ConnectionNote("Codex CLI · ComfyUI server"), remoteStatus,
-                StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Language model", remoteModel),
+            RemoteCliSettings = Ui.Column(10, remoteStatus,
+                StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Model", remoteModel),
                     StudioSettingsLayout.SetupField("Reasoning effort", remoteEffort)),
                 firstRun ? new Border() : RemoteCliCheck.View);
             ResetRemoteCli = () =>
@@ -767,7 +774,6 @@ public static partial class AiDialogs
         private static string? ProviderAddress(ImageApiProvider provider) => provider switch
         {
             ImageApiProvider.Gemini => "https://" + GeminiImageProfile.Host + "/v1beta",
-            ImageApiProvider.Polza => DirectImageUtilities.PolzaAddress,
             ImageApiProvider.OpenRouter => "https://openrouter.ai/api/v1",
             ImageApiProvider.OpenAiImages => "https://api.openai.com/v1",
             _ => null

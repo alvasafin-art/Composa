@@ -368,7 +368,7 @@ public class GenerationDockTests
                 Pump();
                 section.Content.GetVisualDescendants().OfType<TextBox>().Single(box => box.AcceptsReturn).Text = "A ceramic cube";
                 Pump();
-                Assert.Contains(section.Content.GetVisualDescendants().OfType<Button>(), button => button.Name == "AiActiveWorkflow" && button.IsEffectivelyVisible);
+                Assert.DoesNotContain(section.Content.GetVisualDescendants().OfType<Button>(), button => button.Name == "AiActiveWorkflow" && button.IsEffectivelyVisible);
                 var run = section.Content.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRun");
                 Assert.True(run.IsEffectivelyEnabled);
                 run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

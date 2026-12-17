@@ -94,6 +94,8 @@ internal static class ImageOperationModels
         var remote = draft with { Route = ImageGenerationRoute.RemoteCodex };
         if (remoteReady && remote.Availability(draft.Task) == null) yield return DirectChoice(remote);
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
+        if (apiEnabled && api.NativeGeminiConnection && api.ModelFamily != ImageModelFamily.Basic)
+            apiModels = apiModels.Prepend((NanoBanana.Model3, "Nano Banana 3"));
         var availableApiModels = apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0)
             .DistinctBy(item => item.Id).ToArray();
         if (GeminiImageProfile.IsLayered(draft.Task))

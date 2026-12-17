@@ -96,7 +96,7 @@ public sealed partial class MainWindow
         var connect = DockSlot(aiConnectModels);
         Grid.SetColumnSpan(connect, 2);
         actions.Children.Add(connect);
-        var body = Ui.Column(AiGenerationControls.EditorSpacing, header, DockSlot(aiFloatingPrompt), DockSlot(promptRegionList), actions, DockSlot(aiWorkflowLink),
+        var body = Ui.Column(AiGenerationControls.EditorSpacing, header, DockSlot(aiFloatingPrompt), DockSlot(promptRegionList), actions,
             DockSlot(aiReferenceHost), DockSlot(aiFloatingVariants));
         body.Margin = new Thickness(AiGenerationControls.EditorSpacing);
         var view = new ScrollViewer { Name = "AiGenerationDock", Content = body, Background = Palette.Panel,

@@ -137,7 +137,7 @@ public sealed partial class MainWindow
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = Ui.Column(6, header, Slot(aiReferenceHost), aiRegionHost, Slot(aiFloatingPrompt), footer,
-                Slot(aiConnectModels), Slot(aiWorkflowLink))
+                Slot(aiConnectModels))
         };
         Slot(promptRegionList);
         Slot(aiFloatingVariants);

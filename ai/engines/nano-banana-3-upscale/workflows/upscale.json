@@ -1,0 +1,28 @@
+{
+  "source": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "placeholder.png"
+    }
+  },
+  "upscale": {
+    "class_type": "GeminiNanoBanana3Upscale",
+    "inputs": {
+      "image": [
+        "source",
+        0
+      ],
+      "resolution": "4K"
+    }
+  },
+  "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "Composa/nano-banana-3-upscale",
+      "images": [
+        "upscale",
+        0
+      ]
+    }
+  }
+}

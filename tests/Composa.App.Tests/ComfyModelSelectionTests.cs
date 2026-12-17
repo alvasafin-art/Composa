@@ -77,6 +77,8 @@ public class ComfyModelSelectionTests
     [AvaloniaFact]
     public async Task Operations_and_model_files_show_every_compatible_weight_from_the_connected_loaders()
     {
+        var previousLanguage = Locale.Language;
+        Locale.Language = "ru";
         const string upscale = "4x_NMKD-Siax_200k.pth";
         const string mask = "alternate/portrait-mask.safetensors";
         using var handler = new Server();
@@ -97,11 +99,22 @@ public class ComfyModelSelectionTests
                 button => button.Name is "OperationRelight" or "OperationMatchToScene");
             var upscalePicker = Picker(AiTaskKind.Upscale);
             Assert.Contains(upscalePicker.Items.OfType<ComboBoxItem>(), header => !header.IsEnabled &&
-                header.Content is TextBlock { Text: "ComfyUI server" });
+                header.Content is TextBlock label && label.Text == Locale.T("ComfyUI server"));
             Assert.Contains(upscalePicker.Items.OfType<ImageModelChoice>(), choice => choice is { Identifier: upscale, Available: true });
             Assert.True(Assert.IsType<ImageModelChoice>(upscalePicker.SelectedItem).Available);
             Assert.DoesNotContain(upscalePicker.Items.OfType<ImageModelChoice>(), choice => choice.Name == "Topaz Upscale");
             Assert.True(Screenshots.Save(dialog, "studio-settings-operations-catalog"));
+            upscalePicker.IsDropDownOpen = true;
+            Assert.True(Screenshots.Save(dialog, "studio-settings-upscale-models-ru"));
+            upscalePicker.IsDropDownOpen = false;
+            var advanced = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.Name == "Advanced");
+            advanced.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            var reset = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.Name == "ResetEditingModels");
+            Assert.True(reset.IsEffectivelyEnabled);
+            reset.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Screenshots.Save(dialog, "studio-settings-edit-defaults-ru"));
             var maskPicker = Picker(AiTaskKind.ObjectSelection);
             Assert.Contains(maskPicker.Items.OfType<ImageModelChoice>(), choice => choice is { Identifier: mask, Available: true });
             Assert.DoesNotContain(maskPicker.Items.OfType<ImageModelChoice>(), choice => choice.Route == ImageGenerationRoute.DirectApi);
@@ -119,8 +132,10 @@ public class ComfyModelSelectionTests
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "portrait-mask");
             Category(1);
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "portrait-mask");
+            var exactFile = service.Engines.ModelFor(service.Engines.Find("composa-upscale")!, AiTaskKind.Upscale,
+                new Dictionary<string, string>());
             var upscaleFile = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button =>
-                button.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == Path.GetFileNameWithoutExtension(upscale)));
+                button.Name == "Files_" + exactFile.SelectionKey);
             upscaleFile.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             Assert.Contains(dialog.GetVisualDescendants().OfType<ComboBox>(), field => field.SelectedItem?.ToString() == upscale);
@@ -134,7 +149,7 @@ public class ComfyModelSelectionTests
             ComboBox Picker(AiTaskKind task) =>
                 Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), combo => combo.Name == "DefaultModel" + task);
         }
-        finally { owner.Close(); }
+        finally { owner.Close(); Locale.Language = previousLanguage; }
     }
 
     [AvaloniaFact]
@@ -576,10 +591,7 @@ public class ComfyModelSelectionTests
             Dispatcher.UIThread.RunJobs();
             Assert.Single(dialog.GetVisualDescendants().OfType<ComfyModelPicker>());
             Assert.True(Screenshots.Save(dialog, "comfy-complete-settings"));
-            tabs.SelectedIndex = 4;
-            Dispatcher.UIThread.RunJobs();
-            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "WorkflowJson");
-            Assert.True(Screenshots.Save(dialog, "workflow-settings"));
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Workflows")));
         }
         finally { dialog.Close(false); owner.Close(); }
         Assert.False(await task);

@@ -29,7 +29,7 @@ internal sealed partial class AiSetupWizard
                 row(AiTaskKind.ImageEdit, T("Редактирование изображений", "Image editing")),
                 expand, advanced), 18),
             Heading(T("Другие инструменты", "Other tools"), 16),
-            Card(Ui.Column(13, row(AiTaskKind.ObjectSelection, T("Удаление фона", "Background removal")),
+            Card(Ui.Column(13, row(AiTaskKind.ObjectSelection, T("Выделение и отделение от фона", "Selection and background removal")),
                 row(AiTaskKind.Upscale, T("Апскейл", "Upscale"))), 18),
             Columns("*,Auto", Heading("Prompt enhancer", 15), ActionButton("PromptSettings", T("Настроить", "Configure"), promptSettings)));
     }

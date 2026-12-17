@@ -16,7 +16,7 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private const string ExactAnyAngle = "panorama-anyangle-local";
-    internal const string AnyAngleModelName = "Qwen 2.1 AnyAngle · Panorama Stickers";
+    internal const string AnyAngleModelName = "Qwen 2.1 AnyAngle";
     internal Func<SKBitmap, MoGeMap, SceneCameraSettings, CancellationToken, SKBitmap>? PanoramaRenderer { get; set; }
 
     private static bool UsesPanorama(SceneCameraSettings camera) =>

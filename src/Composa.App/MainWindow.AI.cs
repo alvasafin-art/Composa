@@ -86,7 +86,6 @@ public sealed partial class MainWindow
     };
     private readonly AiPromptField aiFloatingPrompt = AiGenerationControls.PromptField("Describe the edit…", inlinePanel: true);
     private readonly StackPanel aiReferenceHost = new() { Spacing = 5 };
-    private Button aiWorkflowLink = null!;
     private readonly Dictionary<EditorSession, List<AiReferenceItem>> documentAiReferences = [];
     private List<AiReferenceItem>? ReferencesFor(EditorSession? owner) =>
         owner == null ? null : documentAiReferences.GetValueOrDefault(owner);
@@ -463,20 +462,6 @@ public sealed partial class MainWindow
         });
         foreach (var control in new Button[] { aiHeaderReference, aiEnhance, aiPixelAlignment, aiAdvanced })
             control.Classes.Add("ai-panel-control");
-        var workflowName = Ui.Label("", Palette.Secondary, 11);
-        workflowName.TextTrimming = TextTrimming.CharacterEllipsis;
-        aiWorkflowLink = Ui.TextButton("Workflows", () =>
-        {
-            var task = EditorTask;
-            var id = settings.Workflows.ActiveId(task, PanelEngine(task)?.Id, PanelUsesAssignedWorkflow(task));
-            _ = ShowAiSettings(4, id == null ? null : "workflow:" + id);
-        });
-        aiWorkflowLink.Content = workflowName;
-        aiWorkflowLink.Name = "AiActiveWorkflow";
-        aiWorkflowLink.Classes.Add("flat");
-        aiWorkflowLink.Classes.Add("ai-panel-control");
-        aiWorkflowLink.HorizontalAlignment = HorizontalAlignment.Stretch;
-        aiWorkflowLink.IsVisible = false;
         void ToggleCollapsed() => SetFloatingCollapsed(!settings.AiFloatingCollapsed);
         var close = aiFloatingCollapse = Ui.TextButton("Edit selection", ToggleCollapsed);
         close.Classes.Add("flat");
@@ -553,7 +538,7 @@ public sealed partial class MainWindow
         var bar = new AiPromptToolbar(Ui.Row(0, aiEngineCombo), Ui.Row(3, aiFloatingMore, close, run));
         aiFloatingPrompt.HorizontalAlignment = HorizontalAlignment.Stretch;
         return Ui.Column(AiGenerationControls.EditorSpacing, aiFloatingHeader, aiFloatingPrompt, promptRegionList,
-            bar, aiConnectModels, aiWorkflowLink, aiReferenceHost, aiFloatingVariants);
+            bar, aiConnectModels, aiReferenceHost, aiFloatingVariants);
     }
 
     private void RefreshEditorModels()
@@ -686,7 +671,7 @@ public sealed partial class MainWindow
             && !(editorInToolbar && EditorTask is AiTaskKind.Harmonize or AiTaskKind.RemoveObject or AiTaskKind.DecomposeImage);
         aiPixelAlignment.IsChecked = settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
-        if (aiEnhance != null) aiEnhance.IsVisible = settings.PromptEnhancementEnabled && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
+        if (aiEnhance != null) aiEnhance.IsVisible = settings.HasEnhancerModel() && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
         if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded && (hasModels || aiInlineRun?.Holding == true);
         if (aiConnectModels != null)
             aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
@@ -701,7 +686,6 @@ public sealed partial class MainWindow
         aiFloatingPrompt.IsEnabled = hasModels && !busy;
         if (aiEnhance != null) aiEnhance.IsEnabled = hasModels && !busy;
         aiAdvanced.IsEnabled = hasModels && !busy;
-        aiWorkflowLink.IsEnabled = hasModels && !busy;
         aiReferenceHost.IsEnabled = hasModels && !busy;
         promptRegionList.IsEnabled = hasModels && !busy;
         foreach (var region in listedRegions)
@@ -725,11 +709,6 @@ public sealed partial class MainWindow
         if (editorInToolbar) UpdateToolbarAvailability(incomplete, busy);
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
-        var workflowId = settings.Workflows.ActiveId(task, fillEngine?.Id, PanelUsesAssignedWorkflow(task));
-        var activeWorkflow = workflowId == null ? null : settings.Workflows.Workflows.GetValueOrDefault(workflowId);
-        aiWorkflowLink.IsVisible = expanded && direct == null && activeWorkflow != null;
-        if (aiWorkflowLink.Content is TextBlock workflowName) workflowName.Text = activeWorkflow?.Name;
-        Locale.Tip(aiWorkflowLink, "Workflow bindings");
         var operation = aiTasks.Operation;
         var status = aiLastError ?? (busy ? operation?.Stage : AiAvailability(task).Reason)
             ?? (direct == null && DockEditorVisible && aiTasks.ConnectionState != ComfyConnectionState.Connected ? "ComfyUI · " + aiTasks.ConnectionState.ToString().ToLowerInvariant() : null) ?? (operation?.Status switch
@@ -741,6 +720,7 @@ public sealed partial class MainWindow
         });
         if (aiFloatingGenerate != null && aiInlineRun?.Holding != true)
             Locale.Tip(aiFloatingGenerate, incomplete ? "Describe every enabled region" : string.IsNullOrEmpty(status) ? "Run one variant" : status);
+        var activeWorkflow = settings.Workflows.Active(task, fillEngine?.Id, PanelUsesAssignedWorkflow(task));
         var directApi = direct is { Route: ImageGenerationRoute.DirectApi };
         aiPriceBadge.IsVisible = expanded && hasModels && !busy && aiInlineRun?.Holding != true && (directApi || direct == null &&
             (activeWorkflow == null ? fillEngine?.PaidApi == true : ComfyClient.UsesApiCredits(activeWorkflow.Graph)));
