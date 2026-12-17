@@ -210,7 +210,7 @@ public sealed partial class CanvasView
             case Drag.Patch: session.CancelPreview(); break;
             case Drag.PenNode: if (!penDraftDrag) session.Cancel(); penLayer = null; penOriginal = null; penCornerDrag = null; penDraft.Clear(); break;
             case Drag.PenErase: EndPenErase(keep: false); break;
-            case Drag.SelectionBrush: session.CancelSelectionBrush(); break;
+            case Drag.SelectionBrush: drag = Drag.None; session.CancelSelectionBrush(); break;
             case Drag.Transform: session.CancelTransform(); break;
             case Drag.MovePixels: session.EndMovePixels(keep: false); break;
             case Drag.Gradient: gradientPending = true; SettleGradient(keep: false); break;

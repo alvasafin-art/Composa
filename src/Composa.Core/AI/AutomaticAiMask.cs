@@ -20,6 +20,7 @@ public static class AutomaticAiMask
     public const int DefaultContextPercent = 100;
     public const int MinimumContextPercent = 25;
     public const int MaximumContextPercent = 400;
+    private const int ContextGrid = 32;
 
     public static AiTaskRequest IgnoreLegacyControls(AiTaskRequest request)
     {
@@ -99,6 +100,8 @@ public static class AutomaticAiMask
         // satisfies partner API aspect limits whenever the source canvas allows it.
         w = Math.Min(canvas.Width, Math.Max(w, (h + 2) / 3));
         h = Math.Min(canvas.Height, Math.Max(h, (w + 2) / 3));
+        w = Math.Min(canvas.Width, (w + ContextGrid - 1) / ContextGrid * ContextGrid);
+        h = Math.Min(canvas.Height, (h + ContextGrid - 1) / ContextGrid * ContextGrid);
         var left = Math.Clamp((int)Math.Round((selection.Left + (double)selection.Right - w) / 2), canvas.Left, canvas.Right - w);
         var top = Math.Clamp((int)Math.Round((selection.Top + (double)selection.Bottom - h) / 2), canvas.Top, canvas.Bottom - h);
         return new(new(left, top, left + w, top + h), seam, padding);

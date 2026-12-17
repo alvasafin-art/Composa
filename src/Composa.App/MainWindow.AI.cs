@@ -354,6 +354,7 @@ public sealed partial class MainWindow
 
     private SKRectI? previewContext;
     private int previewRevision;
+    private bool aiContextRefreshQueued;
 
     internal async Task PreviewAiContext(SKRectI bounds)
     {
@@ -384,7 +385,7 @@ public sealed partial class MainWindow
         SKRectI? context = null;
         if ((EditorTask is AiTaskKind.GenerativeFill or AiTaskKind.RemoveObject || EditorTask == AiTaskKind.GenerativeExpand && session?.Tool != Tool.Crop) && settings.AiShowContextBounds
             && (DirectImageFor(EditorTask) != null || aiTasks.ConnectionState == ComfyConnectionState.Connected)
-            && session is { Selection: { } selection, IsPaintingSelection: false } && !canvas.IsDragging)
+            && session is { Selection: { } selection } && (!canvas.IsDragging || session.IsPaintingSelection))
         {
             var bounds = AutomaticAiMask.ContourBounds(selection);
             if (!bounds.IsEmpty)
@@ -392,6 +393,17 @@ public sealed partial class MainWindow
                     : AutomaticAiMask.Geometry(bounds, session.Document.Bounds, settings.AiSelectionContextPercent).Bounds;
         }
         canvas.AiContextBounds = context;
+    }
+
+    private void QueueAiContextBoundsRefresh()
+    {
+        if (aiContextRefreshQueued || !settings.AiShowContextBounds) return;
+        aiContextRefreshQueued = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            aiContextRefreshQueued = false;
+            if (session?.IsPaintingSelection == true) RefreshAiContextBounds();
+        }, Avalonia.Threading.DispatcherPriority.Render);
     }
 
     private Button BuildAiTaskMenu()

@@ -9,6 +9,22 @@ namespace Composa.Core.Tests;
 public class AutomaticAiSeamsTests
 {
     [Theory]
+    [InlineData(390, 400, 305, 401, 96)]
+    [InlineData(5, 395, 0, 401, 160)]
+    public void Context_moves_inside_the_canvas_without_losing_the_selection(int left, int right, int expectedLeft, int expectedRight, int expectedHeight)
+    {
+        var selection = new SKRectI(left, 100, right, 121);
+        var canvas = SKRectI.Create(401, 301);
+        var context = AutomaticAiMask.Geometry(selection, canvas).Bounds;
+
+        Assert.Equal(expectedLeft, context.Left);
+        Assert.Equal(expectedRight, context.Right);
+        Assert.Equal(expectedHeight, context.Height);
+        Assert.True(canvas.Contains(context));
+        Assert.True(context.Contains(selection));
+    }
+
+    [Theory]
     [InlineData(1, 0)]
     [InlineData(13, 9)]
     [InlineData(97, 172)]

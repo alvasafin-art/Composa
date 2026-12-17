@@ -584,7 +584,11 @@ public sealed partial class MainWindow : Window
         {
             if (added != session) return;
             var paintingSelection = added.IsPaintingSelection;
-            if (paintingSelection && wasPaintingSelection) return;
+            if (paintingSelection && wasPaintingSelection)
+            {
+                QueueAiContextBoundsRefresh();
+                return;
+            }
             wasPaintingSelection = paintingSelection;
             floatingBoundsMask = null;
             // The final target was already refreshed by LayersChanged during artboard navigation.

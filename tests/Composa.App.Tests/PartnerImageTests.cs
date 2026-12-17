@@ -168,8 +168,8 @@ public class PartnerImageTests
         var session = EditorSession.NewCanvas(500, 400, SKColors.White); session.SelectRect(new SKRect(240, 180, 260, 200));
         var request = new AiTaskRequest { Task = AiTaskKind.RemoveObject, Settings = new() { Values = new() { ["maskGrow"] = 0, ["maskBlend"] = 0, ["gptContextPadding"] = 10 } } };
         using var inputs = AiTaskInputPreparer.Prepare(session, request); using var api = new PartnerImageInputs(inputs, request);
-        Assert.Equal((90, 90), (api.Images["apiSource"].Width, api.Images["apiSource"].Height));
-        Assert.Equal(SKColors.Black, api.Images["apiSource"].GetPixel(45, 45));
+        Assert.Equal((96, 96), (api.Images["apiSource"].Width, api.Images["apiSource"].Height));
+        Assert.Equal(SKColors.Black, api.Images["apiSource"].GetPixel(48, 48));
         Assert.Equal(SKColors.White, inputs.ContextImage.GetPixel(250, 190));
         Assert.Equal(SKColors.White, session.ActiveLayer!.Pixels!.GetPixel(250, 190));
     }
@@ -201,7 +201,7 @@ public class PartnerImageTests
         var request = new AiTaskRequest { Task = AiTaskKind.GenerativeFill, Settings = new() { Values = new()
             { ["gptContextPadding"] = padding, ["maskBlend"] = blend, ["maskGrow"] = 64, ["maskBlur"] = 64, ["maskContext"] = 8 } } };
         using var inputs = AiTaskInputPreparer.Prepare(s, request); using var api = new PartnerImageInputs(inputs, request);
-        Assert.Equal((90, 90), (api.Images["apiSource"].Width, api.Images["apiSource"].Height));
+        Assert.Equal((96, 96), (api.Images["apiSource"].Width, api.Images["apiSource"].Height));
         Assert.Single(api.Images);
     }
 
@@ -213,7 +213,7 @@ public class PartnerImageTests
         s.ApplyAiSelection(AiTaskKind.ObjectSelection, selection);
         var request = new AiTaskRequest { Task = AiTaskKind.GenerativeFill, Settings = new() { Values = new() { ["maskBlend"] = 0, ["gptContextPadding"] = 32 } } };
         using var inputs = AiTaskInputPreparer.Prepare(s, request); using var api = new PartnerImageInputs(inputs, request);
-        var source = api.Images["apiSource"]; Assert.Equal((90, 90), (source.Width, source.Height));
+        var source = api.Images["apiSource"]; Assert.Equal((96, 96), (source.Width, source.Height));
         var generated = GeneratedPatch(inputs, api, SKColors.CornflowerBlue);
         generated.SetPixel(10 - api.SourceBounds.Left, 60 - api.SourceBounds.Top, SKColors.Red); Pixels.Invalidate(generated);
         var result = api.Finish(generated);
