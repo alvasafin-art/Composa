@@ -11,6 +11,21 @@ namespace Composa.App.Dialogs;
 
 public static partial class AiDialogs
 {
+    internal static Control MoGeWeightTerms(Window owner, MoGeVersion version)
+    {
+        var modelCard = version == MoGeVersion.MoGe2 ? "moge-2-vits-normal" : "moge-3-vitl";
+        var microsoft = new Uri($"https://huggingface.co/microsoft/{modelCard}#license-and-usage");
+        var waymo = new Uri("https://waymo.com/open/terms/#license-agreement");
+        var details = SetupLink("MoGe weight license", async () => await owner.Launcher.LaunchUriAsync(microsoft));
+        var dataset = SetupLink("Waymo terms", async () => await owner.Launcher.LaunchUriAsync(waymo));
+        ToolTip.SetTip(details, microsoft.AbsoluteUri);
+        ToolTip.SetTip(dataset, waymo.AbsoluteUri);
+        var terms = Ui.Column(4, Caption("MoGe weights are for non-commercial use. CC BY-NC-SA 4.0 and Waymo terms apply."),
+            Ui.Row(12, details, dataset));
+        terms.Name = "MoGeWeightTerms";
+        return terms;
+    }
+
     private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token, ContentControl objectRoute)
     {
         var rows = Ui.Column(12);
@@ -248,6 +263,12 @@ public static partial class AiDialogs
             if (variants.Length > 1) content.Children.Add(SetupInput(picker));
             else content.Children.Add(Caption(Label(chosen)));
             if (section.Key == "Scene lighting") content.Children.Add(marigoldLicence);
+            var terms = new ContentControl();
+            if (DepthVersion(chosen) is { } depthVersion)
+            {
+                terms.Content = MoGeWeightTerms(owner, depthVersion);
+                content.Children.Add(terms);
+            }
             rows.Children.Add(Card(content, 14));
             refreshRows.Add(() => picker.IsEnabled = variants.Length > 1 && !SettingsTransfer.IsBusy && !checking);
             picker.SelectionChanged += (_, _) =>
@@ -255,6 +276,8 @@ public static partial class AiDialogs
                 if (picker.SelectedIndex < 0) return;
                 chosen = variants[picker.SelectedIndex];
                 actionHost.Content = actions[chosen];
+                if (DepthVersion(chosen) is { } version)
+                    terms.Content = MoGeWeightTerms(owner, version);
                 if (!chosen.MissingFiles(installed).Any() && controls.First(entry => entry.Group == chosen).Action is { } use &&
                     Equals(use.Content, Locale.T("Use model")))
                     use.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));

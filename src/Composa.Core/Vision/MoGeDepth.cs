@@ -19,23 +19,25 @@ public sealed class MoGeDepth(string cacheDirectory, Func<MoGeVersion>? selectio
     internal const string LegacyModelSha256 = "7e52bc32741b33b8136342f776d7a71936f80464cb4b24c620411410fb35a086";
     internal const string WideModelSha256 = "3eeb74722598d9df1600631bce049010399dba96842de87a86fa77dd1d8fe37e";
 
+    private const string WeightLicence = "CC BY-NC-SA 4.0 + Waymo terms";
+
     private sealed record DepthFile() : OnnxModel("moge2-vits-normal", "MoGe-2 ViT-S Normal", "moge2_vits_normal_official.onnx",
-        ModelSha256, 140852051, "MIT", "Microsoft and the MoGe authors",
+        ModelSha256, 140852051, WeightLicence, "Microsoft and the MoGe authors",
         "https://github.com/microsoft/MoGe/blob/main/docs/onnx.md",
         "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx");
 
     private sealed record Depth3File() : OnnxModel("moge3-vitl-fp16", "MoGe-3 ViT-L FP16", "moge_3_vitl_fp16.safetensors",
-        PanoramaExperiment.ModelSha256, 740652334, "MIT", "Comfy Org and the MoGe authors",
+        PanoramaExperiment.ModelSha256, 740652334, WeightLicence, "Microsoft and the MoGe authors; FP16 conversion by Comfy Org",
         "https://huggingface.co/Comfy-Org/MoGe/blob/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2/geometry_estimation/moge_3_vitl_fp16.safetensors",
         "https://huggingface.co/Comfy-Org/MoGe/resolve/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2/geometry_estimation/moge_3_vitl_fp16.safetensors");
 
     private sealed record Depth3WideFile() : OnnxModel("moge3-vitl-int8-wide", "MoGe-3 INT8 Wide", "moge3-wide-int8.safetensors",
-        WideModelSha256, 373_221_394, "MIT", "Microsoft and the MoGe authors; INT8 export by Composa",
+        WideModelSha256, 373_221_394, WeightLicence, "Microsoft and the MoGe authors; INT8 export by Composa",
         "https://github.com/alvasafin-art/Composa/releases/tag/models-moge3-int8-wide-v1",
         "https://github.com/alvasafin-art/Composa/releases/download/models-moge3-int8-wide-v1/moge3-wide-int8.safetensors");
 
     private sealed record LegacyDepthFile() : OnnxModel("moge2-vits-normal-legacy", "MoGe-2 ViT-S Normal", "moge2_vits_normal.onnx",
-        LegacyModelSha256, 140830436, "MIT", "Microsoft and the MoGe authors",
+        LegacyModelSha256, 140830436, WeightLicence, "Microsoft and the MoGe authors",
         "https://github.com/microsoft/MoGe/tree/74fbce054ebed49800de42d0ad0e83495065719a", "");
 
     public const int AnalysisEdge = 640;

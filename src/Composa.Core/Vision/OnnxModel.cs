@@ -4,8 +4,8 @@ namespace Composa.Vision;
 
 /// <summary>
 /// One on-device model file: where it is, what it must hash to, and whose it is. The subject and upscale catalogs
-/// derive their records from it, so the same rules hold for every model: a permissive licence, a pinned hash
-/// checked before the first load, and an optional download at the user's request.
+/// derive their records from it, with the corresponding licence, a pinned hash
+/// checked before the first load, and any download offered at the user's request.
 /// </summary>
 public abstract record OnnxModel(
     string Id,

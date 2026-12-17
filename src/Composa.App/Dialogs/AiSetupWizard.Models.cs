@@ -416,6 +416,7 @@ internal sealed partial class AiSetupWizard
             Add("Geometry", Geometry, T("Смарт-мокап и изменение ракурса сцены", "Smart Mockup and Viewpoint"),
                 T("Нанесите логотип или принт на предмет. Изображение повторит рельеф и ракурс поверхности. Для смены ракурса сцены дополнительно нужна генеративная модель через ComfyUI, API или CLI.",
                     "Place a logo or print on an object. It follows the surface and perspective. Changing the camera angle also requires a generative model via ComfyUI, API or CLI."));
+            rows.Children.Add(AiDialogs.MoGeWeightTerms(wizard, DepthChoice));
             Total();
             foreach (var pending in removals)
                 rows.Children.Add(Note(T("После подтверждения будет удалена модель ", "Will be removed after confirmation · ") + pending, Palette.Accent));

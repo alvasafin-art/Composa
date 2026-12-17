@@ -41,7 +41,7 @@ python scripts/models/export-crefnet-e.py /path/to/CRefNet /path/to/crefnet-e.pt
 
 ## Модель глубины сцены
 
-В **Settings → Models → Built-in models** можно выбрать **MoGe-2 ViT-S**, **MoGe-3 ViT-L FP16** или **MoGe-3 INT8 Wide**. Выбор применяется к Smart Mockup и другим инструментам глубины. Нажмите **Download and use**, чтобы скачать отсутствующие веса и выбрать модель. Обе модели MoGe-3 используют локальную среду геометрии Composa.
+В **Settings → Models → Built-in models** можно выбрать **MoGe-2 ViT-S**, **MoGe-3 ViT-L FP16** или **MoGe-3 INT8 Wide**. Выбор применяется к Smart Mockup и другим инструментам глубины. Нажмите **Download and use**, чтобы скачать отсутствующие веса и выбрать модель. Обе модели MoGe-3 используют локальную среду геометрии Composa. Веса предназначены для некоммерческого использования согласно [CC BY-NC-SA 4.0 и условиям датасетов](https://huggingface.co/microsoft/moge-3-vitl#license-and-usage), включая [соглашение Waymo](https://waymo.com/open/terms/#license-agreement). Ссылки на условия есть рядом с выбором модели и в мастере установки.
 
 Wide INT8 занимает **373,2 МБ** на диске. Веса доступны в [отдельном релизе моделей](https://github.com/alvasafin-art/Composa/releases/tag/models-moge3-int8-wide-v1) и проверяются по SHA-256 перед использованием. При запуске Composa восстанавливает тензоры из INT8 перед выполнением существующего анализа.
 

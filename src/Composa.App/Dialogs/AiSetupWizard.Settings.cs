@@ -308,6 +308,8 @@ internal sealed partial class AiSetupWizard
         if (!demo && source == "comfy" && comfy == "install")
             list.Children.Add(Note(T("С учётом распаковки ≈ ", "Including extraction ≈ ") + Size(RequiredBytes) +
                 T("  ·  Свободно ", "  ·  Available ") + Size(FreeBytes)));
+        if (tools.Contains(Geometry))
+            list.Children.Add(AiDialogs.MoGeWeightTerms(wizard, DepthChoice));
         if (MayNeedExtraRuntime)
             list.Children.Add(Note(T("Среда выполнения MoGe или Marigold может потребовать дополнительного места. Её загрузка не включена в оценку.",
                 "The MoGe or Marigold runtime may need additional disk space. Its download is outside this estimate.")));

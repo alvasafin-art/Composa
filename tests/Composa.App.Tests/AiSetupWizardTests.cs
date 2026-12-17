@@ -66,6 +66,20 @@ public class AiSetupWizardTests
             Dispatcher.UIThread.RunJobs();
             Press(dialog, "Advanced");
             Assert.True(Screenshots.Save(dialog, "studio-narrow-operations-" + theme));
+            Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>()).SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Press(dialog, "Tab_Composa");
+            var weightTerms = Find<StackPanel>(dialog, "MoGeWeightTerms");
+            var copy = Assert.Single(weightTerms.Children.OfType<TextBlock>()).Text!;
+            Assert.Contains("CC BY-NC-SA 4.0", copy);
+            Assert.Contains(language == "ru" ? "для некоммерческого использования" : "for non-commercial use", copy);
+            Assert.Equal(2, weightTerms.GetVisualDescendants().OfType<Button>().Count());
+            weightTerms.BringIntoView();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(weightTerms.IsVisible);
+            Assert.True(weightTerms.Bounds.Width > 0);
+            Assert.InRange(weightTerms.TranslatePoint(default, dialog)!.Value.X + weightTerms.Bounds.Width, 0, dialog.Width);
+            Assert.True(Screenshots.Save(dialog, "studio-narrow-moge-terms-" + theme));
             dialog.Close(true);
             Assert.True(await pending);
             Assert.Single(settings.HiddenImageModels);
@@ -160,6 +174,24 @@ public class AiSetupWizardTests
                 block => block.Text?.Contains("outside this estimate") == true);
         }
         finally { dialog.Close(); Locale.Language = language; }
+    }
+
+    [AvaloniaFact]
+    public void Setup_shows_moge_weight_terms_when_choosing_and_reviewing_download()
+    {
+        var dialog = Wizard(new Settings()).CreateWindow();
+        dialog.Show();
+        try
+        {
+            Press(dialog, "Start_none");
+            Find<ComboBox>(dialog, "BuiltIn_Geometry").SelectedIndex = 1;
+            var terms = Find<StackPanel>(dialog, "MoGeWeightTerms");
+            Assert.Contains(terms.GetVisualDescendants().OfType<Button>(),
+                link => ToolTip.GetTip(link)?.ToString()?.Contains("/microsoft/moge-3-vitl") == true);
+            Press(dialog, "Next");
+            Assert.True(Find<StackPanel>(dialog, "MoGeWeightTerms").IsVisible);
+        }
+        finally { dialog.Close(); }
     }
 
     [AvaloniaFact]

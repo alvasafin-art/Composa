@@ -1,4 +1,4 @@
-"""Export the pinned MIT MoGe-2 ViT-S Normal checkpoint and measure local FP32 parity."""
+"""Export the pinned MoGe-2 ViT-S Normal checkpoint and measure local FP32 parity."""
 import argparse
 import hashlib
 import json

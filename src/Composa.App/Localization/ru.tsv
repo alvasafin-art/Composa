@@ -3417,3 +3417,6 @@ Solo preview	Изоляция
 Exit solo	Выйти из изоляции
 {0} is reserved for the canvas.	Сочетание {0} зарезервировано для холста.
 {0} is assigned to both {1} and {2}.	Сочетание {0} назначено двум командам «{1}» и «{2}».
+MoGe weights are for non-commercial use. CC BY-NC-SA 4.0 and Waymo terms apply.	Веса MoGe предназначены для некоммерческого использования. Действуют CC BY-NC-SA 4.0 и условия Waymo.
+MoGe weight license	Лицензия весов MoGe
+Waymo terms	Условия Waymo
