@@ -325,6 +325,7 @@ public static partial class AiDialogs
         internal Action LoadPreviewModels { get; }
 #endif
         internal Control CliSettings { get; }
+        internal TextBox CliExecutable => path;
         internal ConnectionCheck CliCheck { get; }
         internal Control RemoteCliSettings { get; }
         internal ConnectionCheck RemoteCliCheck { get; }
@@ -741,7 +742,15 @@ public static partial class AiDialogs
             }
             foreach (var input in new[] { model, url, key, path }) input.TextChanged += (_, _) => Refresh();
             url.TextChanged += (_, _) => RefreshFamily();
-            server.TextChanged += (_, _) => { check.Reset(); ResetRemoteCli(); };
+            var checkedServer = server.Text?.Trim();
+            server.TextChanged += (_, _) =>
+            {
+                var address = server.Text?.Trim();
+                if (address == checkedServer) return;
+                checkedServer = address;
+                check.Reset();
+                ResetRemoteCli();
+            };
             forget.Click += (_, _) => Refresh();
             View.AttachedToVisualTree += (_, _) => Refresh();
             RefreshFamily();
