@@ -2887,7 +2887,6 @@ Original	Исходный
 Foreground	Передний план
 By depth	По глубине
 Edit Smart Mockup…	Редактировать смарт-мокап…
-Download MoGe-3 INT8 Wide in Settings → Operations → Built-in Composa operations.	Скачайте MoGe-3 INT8 Wide в разделе «Настройки → Операции → Встроенные операции Composa».
 External services	Через внешние сервисы
 Built-in Composa operations	Встроенные операции Composa
 Scene geometry	Геометрия сцены
@@ -3617,3 +3616,9 @@ Desktop monitor	Монитор
 Choose a preset or drag to draw · Drag the title to move the canvas	Выберите размер или нарисуйте область · Потяните за название, чтобы переместить холст
 Workspace	Рабочее пространство
 The object exceeds the workspace limits.	Объект выходит за пределы рабочего пространства.
+MoGe weights are for non-commercial use. CC BY-NC-SA 4.0 and Waymo terms apply.	Веса MoGe предназначены для некоммерческого использования. Действуют CC BY-NC-SA 4.0 и условия Waymo.
+MoGe weight license	Лицензия весов MoGe
+Waymo terms	Условия Waymo
+ViTMatte weights are for non-commercial use only.	Веса ViTMatte предназначены только для некоммерческого использования.
+Adobe model terms	Условия Adobe для модели
+Automatic uses ViTMatte when installed. Its weights are for non-commercial use only.	Автоматический режим использует ViTMatte, если модель установлена. Её веса предназначены только для некоммерческого использования.

@@ -343,7 +343,9 @@ public sealed class Settings
         if (value.OnnxGeometryBackend is { } onnx && !Enum.IsDefined(onnx)) value.OnnxGeometryBackend = null;
         if (value.MoGe3Backend is { } moge && !Enum.IsDefined(moge)) value.MoGe3Backend = null;
         if (value.MarigoldBackend is { } marigold && !Enum.IsDefined(marigold)) value.MarigoldBackend = null;
-        if (!Enum.IsDefined(value.DepthModel)) value.DepthModel = MoGeVersion.MoGe2;
+        // Older preferences stored the retired MoGe-3 Wide INT8 choice as 2.
+        if ((int)value.DepthModel == 2) value.DepthModel = MoGeVersion.MoGe3;
+        else if (!Enum.IsDefined(value.DepthModel)) value.DepthModel = MoGeVersion.MoGe2;
         if (!Enum.IsDefined(value.SceneLightModel)) value.SceneLightModel = SceneLightNormalModel.Metric3D;
         value.ImageOperationApiModels ??= [];
         value.ImageApiCatalogs ??= [];

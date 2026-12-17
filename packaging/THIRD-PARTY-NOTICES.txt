@@ -36,7 +36,12 @@ On-device subject selection
 Release packages include ONNX Runtime and licence texts in model-licenses/. The optional SAM Quality (EfficientSAM S encoder/decoder) and ViTMatte Small models run locally. The user can download their pinned weights in Settings > Models.
 
 models/vitmatte_small.onnx: ViTMatte Small Composition-1k, Hust Vision Lab.
-Weights: Apache-2.0, https://huggingface.co/hustvl/vitmatte-small-composition-1k
+Model card: Apache-2.0, https://huggingface.co/hustvl/vitmatte-small-composition-1k
+Composition-1k training data: Adobe Deep Image Matting Dataset. The Adobe terms limit use and distribution of these weights to non-commercial purposes and prohibit sale.
+Adobe terms: https://github.com/adobe-research/Deep_Image_Matting_Dataset/blob/main/LICENSE.md
+Packaged terms: model-licenses/Adobe-Deep-Image-Matting-Dataset-License.txt
+Dataset attribution: Ning Xu, Brian Price, Scott Cohen, and Thomas Huang. Deep Image Matting. Proceedings of the Conference on Computer Vision and Pattern Recognition, 2017.
+ViTMatte authors: Jingfeng Yao, Xinggang Wang, Shusheng Yang, and Baoyuan Wang.
 Original implementation: Copyright (c) 2023 Hust Vision Lab, MIT.
 Source: https://github.com/hustvl/ViTMatte
 ONNX export: Xenova / Hugging Face, revision 6bc1297f6140f055a227b6d2cfe8c093281f35d2.
@@ -46,7 +51,7 @@ Composa uses the weights through ONNX Runtime; no upstream Python implementation
 ONNX Runtime 1.30.0, Copyright (c) Microsoft Corporation, MIT licence.
 Source: https://github.com/microsoft/onnxruntime
 
-Local scene geometry uses MoGe-2 ViT-S Normal (MIT) for depth, normals and camera calibration. The export provenance and the MoGe, DINOv2 and utils3d licences are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM S. EfficientSAM Ti is a development fixture. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
+Local scene geometry uses optional MoGe-2 ViT-S Normal weights for depth, normals and camera calibration. See model-licenses/MoGe-2-model.txt for the ONNX exports and their provenance. The MIT and Apache-2.0 notices for the MoGe source code and its dependencies are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM S. EfficientSAM Ti is a development fixture. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
 
 Distance Fog and Focus Blur use Depth Anything V2 Small (Apache-2.0), Lihe Yang et al.; ONNX conversion by onnx-community.
 Optional model: depth_anything_v2_small.onnx, 99,060,839 bytes.
@@ -99,7 +104,22 @@ Panorama Stickers, Copyright its contributors, MIT.
 Source: https://github.com/nomadoor/ComfyUI-Panorama-Stickers/tree/e28d873e8ad7c965a62d4177f87e36510b313162
 The unmodified headless Panorama Studio dependencies and licence are included in scripts/panorama/vendor/.
 
-Optional MoGe-3 ViT-L FP16 weights, Comfy Org and the MoGe authors, MIT.
+MoGe model weights (MoGe-2 ViT-S Normal and MoGe-3 ViT-L)
+Microsoft states that the pretrained weights are licensed under CC BY-NC-SA 4.0.
+The applicable dataset terms also govern the weights, including the Waymo Dataset
+License Agreement for Non-Commercial Use and its Section 4 restrictions.
+Model cards and dataset notices:
+https://huggingface.co/microsoft/moge-2-vits-normal#license-and-usage
+https://huggingface.co/microsoft/moge-3-vitl#license-and-usage
+See model-licenses/CC-BY-NC-SA-4.0.txt and model-licenses/Waymo-Open-Dataset-License.txt.
+
+This model was made using the Waymo Open Dataset, provided by Waymo LLC under the
+Waymo Dataset License Agreement for Non-Commercial Use, available at
+https://waymo.com/open/terms/, and your access and use of such work are governed
+by the terms and conditions therein.
+
+Optional MoGe-3 ViT-L weights by Microsoft and the MoGe authors, converted to
+FP16 safetensors by Comfy Org. The conversion changes precision and tensor layout.
 Source: https://huggingface.co/Comfy-Org/MoGe/tree/b5b699ce71f3a4a69ac6ecf7795320ecda8494b2
 740,652,334 bytes. SHA-256 52ad9a13037a28fd65003cae7df056c8f903f5aed2c3a5c802be0f5c74a6a7b8.
 The weights are downloaded on demand and loaded by the local ComfyUI runtime.
@@ -125,12 +145,6 @@ The full license accompanies the optional downloads and is also in scripts/panor
 Composa modified the UNet weights with Optimum Quanto (INT4 W4A16 or INT8 W8A16) and precomputed the empty-prompt conditioning.
 The FP16 VAE comes from the original release. Versioned modified weights and notices:
 https://github.com/alvasafin-art/Composa/releases/tag/models-marigold-normals-v1
-
-Optional MoGe-3 ViT-L Wide INT8 weights, Microsoft and the MoGe authors, MIT.
-Composa's per-output-channel INT8 conversion of the Comfy Org MoGe-3 ViT-L FP16 weights.
-Source and upstream license: https://github.com/alvasafin-art/Composa/releases/tag/models-moge3-int8-wide-v1
-373,221,394 bytes. SHA-256 3eeb74722598d9df1600631bce049010399dba96842de87a86fa77dd1d8fe37e.
-The weights are downloaded on demand and omitted from the app package.
 
 Optional 4x NMKD Siax 200k by NMKD, WTFPL. Model: https://openmodeldb.info/models/4x-NMKD-Siax-CX
 ONNX export: https://huggingface.co/notaneimu/onnx-image-models/tree/e4cafda1199bcec66a76b10025aafb655cd0ff30

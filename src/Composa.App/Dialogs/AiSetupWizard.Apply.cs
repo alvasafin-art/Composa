@@ -238,7 +238,7 @@ internal sealed partial class AiSetupWizard
     private readonly HashSet<string> existingTools = [], removals = [];
     private long MissingBytes(IEnumerable<string> names) => BuiltInModels.Groups.Where(g => names.Contains(g.Name))
         .SelectMany(g => g.MissingFiles(presentFiles)).DistinctBy(f => f.Sha256).Sum(f => f.Bytes);
-    private MoGeVersion DepthChoice => geometryChoice switch { 1 => MoGeVersion.MoGe3, 2 => MoGeVersion.MoGe3Int8Wide, _ => MoGeVersion.MoGe2 };
+    private MoGeVersion DepthChoice => geometryChoice == 1 ? MoGeVersion.MoGe3 : MoGeVersion.MoGe2;
     private SceneLightNormalModel LightChoice => lightChoice switch { 1 => SceneLightNormalModel.MarigoldW4A16,
         2 => SceneLightNormalModel.MarigoldInt8, _ => SceneLightNormalModel.Metric3D };
 
@@ -258,7 +258,7 @@ internal sealed partial class AiSetupWizard
             if (!IsBaseSelection(group.Name) && !group.MissingFiles(present).Any()) existingTools.Add(group.Name);
         int Preferred(string[] variants, int preferred) => existingTools.Contains(variants[preferred]) ? preferred :
             Math.Max(0, Array.FindIndex(variants, existingTools.Contains));
-        geometryChoice = Preferred(GeometryModels, destination.DepthModel switch { MoGeVersion.MoGe3 => 1, MoGeVersion.MoGe3Int8Wide => 2, _ => 0 });
+        geometryChoice = Preferred(GeometryModels, destination.DepthModel == MoGeVersion.MoGe3 ? 1 : 0);
         lightChoice = Preferred(LightModels, destination.SceneLightModel switch { SceneLightNormalModel.MarigoldW4A16 => 1, SceneLightNormalModel.MarigoldInt8 => 2, _ => 0 });
         tools.UnionWith(existingTools.Where(n => n == Light || n == Geometry || !LightModels.Contains(n) && !GeometryModels.Contains(n)));
     }

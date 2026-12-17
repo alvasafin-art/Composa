@@ -11,6 +11,34 @@ namespace Composa.App.Dialogs;
 
 public static partial class AiDialogs
 {
+    internal static Control MoGeWeightTerms(Window owner, MoGeVersion version)
+    {
+        var modelCard = version == MoGeVersion.MoGe2 ? "moge-2-vits-normal" : "moge-3-vitl";
+        var microsoft = new Uri($"https://huggingface.co/microsoft/{modelCard}#license-and-usage");
+        var waymo = new Uri("https://waymo.com/open/terms/#license-agreement");
+        var details = SetupLink("MoGe weight license", async () => await owner.Launcher.LaunchUriAsync(microsoft));
+        var dataset = SetupLink("Waymo terms", async () => await owner.Launcher.LaunchUriAsync(waymo));
+        ToolTip.SetTip(details, microsoft.AbsoluteUri);
+        ToolTip.SetTip(dataset, waymo.AbsoluteUri);
+        var terms = Ui.Column(4, Caption("MoGe weights are for non-commercial use. CC BY-NC-SA 4.0 and Waymo terms apply."),
+            Ui.Row(12, details, dataset));
+        terms.Name = "MoGeWeightTerms";
+        return terms;
+    }
+
+    internal const string VitMatteNonCommercialNotice = "ViTMatte weights are for non-commercial use only.";
+
+    internal static Control VitMatteWeightTerms(Window owner)
+    {
+        var adobe = new Uri(RefinementModels.VitMatteAdobeTerms);
+        var details = SetupLink("Adobe model terms", async () => await owner.Launcher.LaunchUriAsync(adobe));
+        details.HorizontalAlignment = HorizontalAlignment.Left;
+        ToolTip.SetTip(details, adobe.AbsoluteUri);
+        var terms = Ui.Column(4, Caption(VitMatteNonCommercialNotice), details);
+        terms.Name = "VitMatteWeightTerms";
+        return terms;
+    }
+
     private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token, ContentControl objectRoute)
     {
         var rows = Ui.Column(12);
@@ -54,8 +82,7 @@ public static partial class AiDialogs
         });
 
         static MoGeVersion? DepthVersion(BuiltInModels.Group group) =>
-            group.Files[0] == MoGeDepth.MoGe3WideLocalModel ? MoGeVersion.MoGe3Int8Wide :
-                group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
+            group.Files[0] == MoGeDepth.MoGe3LocalModel ? MoGeVersion.MoGe3 :
                 group.Files[0] == MoGeDepth.LocalModel ? MoGeVersion.MoGe2 : null;
 
         static SceneLightNormalModel? LightVersion(BuiltInModels.Group group) =>
@@ -220,7 +247,7 @@ public static partial class AiDialogs
         {
             var profile = DepthVersion(group) switch
             {
-                MoGeVersion.MoGe2 => "Compact model", MoGeVersion.MoGe3Int8Wide => "Smaller download",
+                MoGeVersion.MoGe2 => "Compact model",
                 MoGeVersion.MoGe3 => "High precision", _ when LightVersion(group) == SceneLightNormalModel.MarigoldW4A16 => "Smaller download", _ => ""
             };
             return group.Name + (profile.Length == 0 ? "" : " · " + Locale.T(profile))
@@ -248,6 +275,12 @@ public static partial class AiDialogs
             if (variants.Length > 1) content.Children.Add(SetupInput(picker));
             else content.Children.Add(Caption(Label(chosen)));
             if (section.Key == "Scene lighting") content.Children.Add(marigoldLicence);
+            var terms = new ContentControl();
+            if (DepthVersion(chosen) is { } depthVersion)
+            {
+                terms.Content = MoGeWeightTerms(owner, depthVersion);
+                content.Children.Add(terms);
+            }
             rows.Children.Add(Card(content, 14));
             refreshRows.Add(() => picker.IsEnabled = variants.Length > 1 && !SettingsTransfer.IsBusy && !checking);
             picker.SelectionChanged += (_, _) =>
@@ -255,6 +288,8 @@ public static partial class AiDialogs
                 if (picker.SelectedIndex < 0) return;
                 chosen = variants[picker.SelectedIndex];
                 actionHost.Content = actions[chosen];
+                if (DepthVersion(chosen) is { } version)
+                    terms.Content = MoGeWeightTerms(owner, version);
                 if (!chosen.MissingFiles(installed).Any() && controls.First(entry => entry.Group == chosen).Action is { } use &&
                     Equals(use.Content, Locale.T("Use model")))
                     use.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -276,7 +311,11 @@ public static partial class AiDialogs
             Task.Run(() => LocalGeometryRuntime.InstallAsync(AiStorage.Root, UninstalledGpu(), cancel, observer), cancel));
         var basic = Ui.Column(10, objectRoute);
         foreach (var group in BuiltInModels.Groups.Where(g => AiSetupWizard.IsBaseSelection(g.Name)))
+        {
             basic.Children.Add(Columns("*,Auto", Caption(group.Name), actions[group]));
+            if (group.Files.Contains(RefinementModels.VitMatte))
+                basic.Children.Add(VitMatteWeightTerms(owner));
+        }
         var baseDetails = Disclosure(L("Встроенное выделение и удаление фона", "Built-in selection and background removal"), basic, out var showBase);
         showBase.Name = "LocalObjectSelection";
         var inventoryCard = Card(inventory, 0);
