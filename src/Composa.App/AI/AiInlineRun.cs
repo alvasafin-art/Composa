@@ -46,7 +46,10 @@ internal sealed class AiInlineRun
     private readonly Action<int> launch;
     private readonly TextBlock caption = Ui.Label("", size: AiGenerationControls.ToolbarLabelSize, weight: FontWeight.SemiBold);
     private StackPanel? label;
-    private Control? outgoing;
+    private string? toolbarAction;
+    private bool Toolbar => toolbarAction != null;
+    private const double ActionWidth = 98, ActionHeight = 30;
+    private double ToolbarWidth => ActionWidth + (supportsVariants ? ActionHeight + 1 : 0);
     private Phase phase;
     private long entered;
     private long colorStarted;
@@ -80,6 +83,7 @@ internal sealed class AiInlineRun
         run.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         run.VerticalContentAlignment = VerticalAlignment.Stretch;
         run.Content = face;
+        progress.Name = "AiProgressFill";
         progress.RenderTransform = progressScale;
         progress.IsHitTestVisible = false;
         colors.Children.Add(new Border
@@ -127,11 +131,23 @@ internal sealed class AiInlineRun
     internal bool Busy => phase is Phase.Queue or Phase.Wait or Phase.Progress or Phase.Apply or Phase.Cancel;
     internal bool Holding => phase != Phase.Ready;
 
-    internal void Configure(bool canStart, bool variants)
+    internal void CancelToolbarRun()
+    {
+        if (!Toolbar || !Busy || phase == Phase.Cancel) return;
+        SetPhase(Phase.Cancel);
+        stop();
+    }
+
+    internal void Configure(bool canStart, bool variants, string? action = null)
     {
         this.canStart = canStart;
         supportsVariants = variants;
-        ConfigureButtons();
+        if (toolbarAction != action)
+        {
+            toolbarAction = action;
+            SetPhase(phase, force: true);
+        }
+        else ConfigureButtons();
         ScheduleTick();
     }
 
@@ -181,14 +197,51 @@ internal sealed class AiInlineRun
     private void ConfigureButtons()
     {
         run.IsEnabled = phase != Phase.Ready || canStart;
-        run.IsHitTestVisible = run.Focusable = phase == Phase.Ready;
-        more.IsVisible = supportsVariants || Busy;
+        run.IsHitTestVisible = run.Focusable = phase == Phase.Ready || Toolbar && Busy && phase != Phase.Cancel;
+        more.IsVisible = Toolbar ? supportsVariants && !Holding : supportsVariants || Busy;
         more.IsEnabled = phase == Phase.Ready && canStart || Busy && phase != Phase.Cancel;
-        run.CornerRadius = more.IsVisible ? new CornerRadius(Radius, 0, 0, Radius) : new CornerRadius(Radius);
-        face.Clip = more.IsVisible ? SplitFace : StandaloneFace;
+        var radius = Toolbar ? 8 : Radius;
+        View.Spacing = Toolbar ? 1 : 0;
+        run.Width = run.MinWidth = Toolbar ? Holding ? ToolbarWidth : ActionWidth : Width;
+        run.Height = run.MinHeight = more.Height = more.MinHeight = Toolbar ? ActionHeight : Height;
+        run.CornerRadius = more.IsVisible ? new CornerRadius(radius, 0, 0, radius) : new CornerRadius(radius);
+        more.CornerRadius = new CornerRadius(0, radius, radius, 0);
+        if (Toolbar)
+        {
+            more.Width = ActionHeight;
+            more.Padding = more.BorderThickness = default;
+            more.Background = Palette.Foreground;
+            face.Clip = Holding ? new RectangleGeometry(new Rect(0, 0, ToolbarWidth, ActionHeight), radius, radius) : null;
+        }
+        else
+        {
+            more.Width = VariantWidth;
+            more.Padding = new Thickness(0, 0, 2, 0);
+            more.ClearValue(TemplatedControl.BorderThicknessProperty);
+            more.ClearValue(TemplatedControl.BackgroundProperty);
+            face.Clip = more.IsVisible ? SplitFace : StandaloneFace;
+        }
+        // Keep the inverted labels legible with the pointer still over the submit button.
+        if (Toolbar && !Holding)
+        {
+            run.Resources["ButtonBackgroundPointerOver"] = more.Resources["ButtonBackgroundPointerOver"] = Palette.ActiveHover;
+            run.Resources["ButtonBackgroundPressed"] = more.Resources["ButtonBackgroundPressed"] = Palette.ActivePressed;
+        }
+        else
+        {
+            run.Resources.Remove("ButtonBackgroundPointerOver");
+            run.Resources.Remove("ButtonBackgroundPressed");
+            more.Resources.Remove("ButtonBackgroundPointerOver");
+            more.Resources.Remove("ButtonBackgroundPressed");
+        }
+        colors.IsVisible = !Toolbar;
+        progress.Width = Toolbar ? ToolbarWidth : Width;
+        progress.Height = Toolbar ? ActionHeight : 2;
+        progress.Background = Toolbar ? Palette.SegmentSelected : Brushes.White;
         var variants = phase == Phase.Ready;
         more.Flyout = variants ? variantMenu : null;
-        more.Content = Busy ? Icons.Create(Icons.Close, 11) : Ui.DropArrow();
+        more.Content = Toolbar ? Icons.Create(Icons.ChevronDown, 12, Palette.Panel) :
+            Busy ? Icons.Create(Icons.Close, 11) : Ui.DropArrow();
         var hint = variants ? "Number of variants" : "Cancel";
         Locale.Tip(more, hint);
         AutomationProperties.SetName(more, Locale.T(hint));
@@ -197,25 +250,18 @@ internal sealed class AiInlineRun
     private void SetPhase(Phase next, bool force = false)
     {
         if (phase == next && !force) return;
-        if (outgoing != null) face.Children.Remove(outgoing);
-        outgoing = label;
-        if (outgoing != null)
+        // Atomically swap captions even if the server reports several stages in one frame.
+        if (label != null)
         {
-            // Snapshot the previous row's text so timer ticks never modify a fading label.
-            label!.Children.Remove(caption);
-            var previous = Ui.Label(caption.Text ?? "", caption.Foreground, caption.FontSize, FontWeight.SemiBold);
-            previous.MaxWidth = caption.MaxWidth;
-            previous.Width = caption.Width;
-            previous.TextTrimming = caption.TextTrimming;
-            previous.FontFeatures = caption.FontFeatures;
-            label.Children.Add(previous);
+            label.Children.Remove(caption);
+            face.Children.Remove(label);
         }
         entered = Stopwatch.GetTimestamp();
         if (ColorsMoving(next) && !ColorsMoving(phase) && colors.Opacity < .001)
             colorStarted = entered;
         previousColorOpacity = colors.Opacity;
         phase = next;
-        run.Background = phase switch
+        run.Background = Toolbar ? phase == Phase.Ready ? Palette.Foreground : Palette.Field : phase switch
         {
             Phase.Ready => Palette.Active,
             Phase.Wait or Phase.Progress => Brush("#293950"),
@@ -223,21 +269,22 @@ internal sealed class AiInlineRun
             Phase.Cancelled => Brush("#454A53"),
             _ => Brush("#35485D")
         };
-        caption.Foreground = phase == Phase.Ready ? Palette.ActionText : Brushes.White;
+        caption.Foreground = Toolbar ? phase == Phase.Ready ? Palette.Panel : Palette.Foreground :
+            phase == Phase.Ready ? Palette.ActionText : Brushes.White;
         Icons.Icon? glyph = phase switch
         {
-            Phase.Ready => Icons.Run,
+            Phase.Ready => Toolbar ? null : Icons.Run,
+            _ when Toolbar && Busy && phase != Phase.Cancel => Icons.Close,
             Phase.Done => Check, Phase.Charge when operation?.CreditsUsed != null => Icons.Coin, _ => null
         };
         label = glyph is { } icon ? Ui.Row(4, Icons.Create(icon, 13, caption.Foreground), caption) : Ui.Row(0, caption);
-        caption.MaxWidth = Width - 8 - (glyph != null ? 17 : 0);
-        caption.Width = phase == Phase.Progress ? caption.MaxWidth : double.NaN;
+        caption.MaxWidth = (Toolbar ? Holding ? ToolbarWidth : ActionWidth : Width) - 8 - (glyph != null ? 17 : 0);
+        caption.Width = !Toolbar && phase == Phase.Progress ? caption.MaxWidth : double.NaN;
         label.HorizontalAlignment = HorizontalAlignment.Center;
         label.IsHitTestVisible = false;
-        label.Opacity = outgoing == null ? 1 : 0;
         face.Children.Add(label);
         progress.IsVisible = phase == Phase.Progress;
-        if (phase == Phase.Queue) progressScale.ScaleX = 0;
+        if (phase == Phase.Queue || phase == Phase.Ready) progressScale.ScaleX = 0;
         ConfigureButtons();
         UpdateCaption();
     }
@@ -254,6 +301,7 @@ internal sealed class AiInlineRun
             Phase.Queue => Locale.T("Queued"),
             Phase.Wait => operation?.TransferBytes is { } bytes
                 ? string.Format(Locale.T("{0:0.0} MB"), bytes / 1_000_000d) : time,
+            Phase.Progress when Toolbar => $"{percent} %",
             Phase.Progress => $"{progressTime} · {percent}%",
             Phase.Apply => Locale.T("Inserting"),
             Phase.Cancel => Locale.T("Stopping"),
@@ -261,7 +309,7 @@ internal sealed class AiInlineRun
             Phase.Charge => charge ?? "",
             Phase.Failed => Locale.T("Failed"),
             Phase.Cancelled => Locale.T("Canceled"),
-            _ => RunLabel
+            _ => toolbarAction ?? RunLabel
         };
         if (caption.Text != text) caption.Text = text;
         var hint = phase switch
@@ -272,6 +320,7 @@ internal sealed class AiInlineRun
             Phase.Charge when operation?.CreditsUsed != null => $"{Locale.T("Credits spent")}: {charge}",
             _ => text
         };
+        if (Toolbar && Busy && phase != Phase.Cancel) hint = $"{Locale.T("Cancel")} · {hint}";
         if (!Equals(ToolTip.GetTip(run), hint)) ToolTip.SetTip(run, hint);
         if (AutomationProperties.GetName(run) != hint) AutomationProperties.SetName(run, hint);
     }
@@ -280,16 +329,9 @@ internal sealed class AiInlineRun
     {
         if (!View.IsEffectivelyVisible || TopLevel.GetTopLevel(View) == null) { timer.Stop(); return; }
         var age = Stopwatch.GetElapsedTime(entered).TotalMilliseconds;
-        if (outgoing != null)
-        {
-            var blend = SmoothStep(age / 180);
-            outgoing.Opacity = 1 - blend;
-            label!.Opacity = blend;
-            if (blend >= 1) { face.Children.Remove(outgoing); outgoing = null; }
-        }
-        if (ColorsMoving(phase))
+        if (!Toolbar && ColorsMoving(phase))
             colorOffset.X = -ColorOverscan - Stopwatch.GetElapsedTime(colorStarted).TotalMilliseconds % ColorTravelTime * ColorPeriod / ColorTravelTime;
-        colors.Opacity = phase switch
+        colors.Opacity = Toolbar ? 0 : phase switch
         {
             Phase.Wait or Phase.Progress => previousColorOpacity + (1 - previousColorOpacity) * SmoothStep(age / 260),
             Phase.Done => Math.Max(previousColorOpacity, SmoothStep(age / 145)) * (1 - SmoothStep((age - 190) / (DoneTime - 190))),
@@ -298,7 +340,7 @@ internal sealed class AiInlineRun
         if (phase == Phase.Progress)
         {
             var fraction = SmoothStep(Stopwatch.GetElapsedTime(progressChanged).TotalMilliseconds / 240);
-            progressScale.ScaleX = oldProgress + (nextProgress - oldProgress) * fraction;
+            progressScale.ScaleX = fraction >= 1 ? nextProgress : oldProgress + (nextProgress - oldProgress) * fraction;
         }
         if (Busy && (int)Math.Max(clock.Elapsed.TotalSeconds, operation?.ElapsedSeconds ?? 0) != shownSecond)
             UpdateCaption();
@@ -317,7 +359,7 @@ internal sealed class AiInlineRun
     private void ScheduleTick()
     {
         if (!View.IsEffectivelyVisible || TopLevel.GetTopLevel(View) is not { } root) { timer.Stop(); return; }
-        if (outgoing != null || ColorsMoving(phase) || colors.Opacity > 0)
+        if (Toolbar ? phase == Phase.Progress && progressScale.ScaleX != nextProgress : ColorsMoving(phase) || colors.Opacity > 0)
         {
             timer.Stop();
             if (framePending) return;

@@ -482,7 +482,11 @@ public sealed partial class MainWindow
             if (editorInToolbar) _ = LaunchToolbarAi(count);
             else _ = RunAi(EditorTask, aiFloatingPrompt.Text ?? "", useInlinePrompt: true, runCount: count);
         }
-        aiFloatingGenerate = Ui.TextButton(AiInlineRun.RunLabel, () => Launch(1), accent: true);
+        aiFloatingGenerate = Ui.TextButton(AiInlineRun.RunLabel, () =>
+        {
+            if (editorInToolbar && aiInlineRun?.Busy == true) aiInlineRun.CancelToolbarRun();
+            else Launch(1);
+        }, accent: true);
         ToolTip.SetShowOnDisabled(aiFloatingGenerate, true);
         aiFloatingMore = AiGenerationControls.IconAction(Icons.MoreActions, "AiMore", "More AI operations", () => { });
         aiFloatingMore.Flyout = BuildAiFloatingTaskMenu();
@@ -705,7 +709,7 @@ public sealed partial class MainWindow
             (!(DockEditorVisible || editorInToolbar) || task != AiTaskKind.GenerateImage ||
             !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
         if (editorInToolbar) UpdateToolbarAvailability(incomplete, busy);
-        aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task));
+        aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
         var workflowId = settings.Workflows.ActiveId(task, fillEngine?.Id, PanelUsesAssignedWorkflow(task));
         var activeWorkflow = workflowId == null ? null : settings.Workflows.Workflows.GetValueOrDefault(workflowId);

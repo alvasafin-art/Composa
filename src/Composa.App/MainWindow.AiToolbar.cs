@@ -59,10 +59,11 @@ public sealed partial class MainWindow
     private readonly Border aiPropertyRegions = new();
     private readonly Border aiPropertyResults = new();
     private readonly Button aiOperationChoice = new() { Classes = { "flat" }, Name = "AiOperationChoice" };
-    private Button aiToggle = null!, aiBoxButton = null!, aiKeep = null!;
+    private Button aiToggle = null!, aiBoxButton = null!;
     private (AiTaskKind Mode, bool Compact, bool Small, Tool Tool, bool Busy)? aiActionLayout;
     private bool arrangingAi, toolbarPriceReserved;
     private bool? toolbarText;
+    private bool? showResultLabels;
     private (AiTaskKind Task, string Language)? toolbarTitle;
 
     private static Border AiSurface(string name, int padding) => new()
@@ -122,16 +123,10 @@ public sealed partial class MainWindow
         aiOperationChoice.Height = 30;
         aiOperationChoice.Padding = new Thickness(4, 0);
         aiBoxButton = AiToolButton("AiPromptBoxes", Icons.PromptRegion, "AI region", ToggleAiRegions);
-        aiKeep = AiToolButton("AiKeepOpen", Icons.LayoutColumns, "Keep prompt open after generation", () =>
-        {
-            settings.AiKeepPrompt = !settings.AiKeepPrompt;
-            settings.Save();
-            RefreshAiUi();
-        });
         var close = AiToolButton("CloseAiPrompt", Icons.Close, "Close", () => HideToolbarPrompt(false));
-        var collapse = AiToolButton("CollapseAiPrompt", Icons.ChevronDown, "Collapse", () => HideToolbarPrompt(true));
-        var buttons = Ui.Row(1, aiBoxButton, aiKeep, Slot(aiHeaderReference!), Slot(aiEnhance), Slot(aiPixelAlignment),
-            Slot(aiAdvanced), collapse, close);
+        var collapse = AiToolButton("CollapseAiPrompt", Icons.MinimizePrompt, "Collapse", () => HideToolbarPrompt(true));
+        var buttons = Ui.Row(1, aiBoxButton, Slot(aiHeaderReference!), Slot(aiEnhance),
+            Slot(aiPixelAlignment), Slot(aiAdvanced), collapse, close);
         var header = new AiPromptToolbar(aiOperationChoice, buttons);
         var footer = new AiPromptToolbar(Slot(aiEngineCombo!), Ui.Row(5, Slot(aiPriceBadge), Slot(aiFloatingActions!)));
         aiComposer.Child = new ScrollViewer
@@ -243,7 +238,7 @@ public sealed partial class MainWindow
         }
         void Operation(AiTaskKind task, Icons.Icon icon) => Add(task.DisplayName(), icon, () => ChooseToolbarOperation(task));
         if (all || automaticDockTask != AiTaskKind.GenerateImage) Operation(AiTaskKind.GenerateImage, Icons.Image);
-        if (all || automaticDockTask == AiTaskKind.GenerativeFill) Operation(AiTaskKind.ImageEdit, Icons.Wand);
+        if (all || automaticDockTask == AiTaskKind.GenerativeFill) Operation(AiTaskKind.ImageEdit, Icons.AiEdit);
         if (all && session.Selection != null) Operation(AiTaskKind.GenerativeFill, Icons.Bucket);
         if (all)
         {
@@ -331,8 +326,6 @@ public sealed partial class MainWindow
         aiComposer.IsVisible = state.Open && state.Prompt;
         aiBoxButton.IsVisible = RegionPrompt.Supports(EditorTask);
         aiBoxButton.Background = session!.Tool == Tool.PromptRegion ? Palette.Selected : Brushes.Transparent;
-        aiKeep.IsVisible = !settings.AiResultsBelow;
-        aiKeep.Background = settings.AiKeepPrompt ? Palette.Selected : Brushes.Transparent;
         if (toolbarTitle != (EditorTask, Locale.Language))
         {
             toolbarTitle = (EditorTask, Locale.Language);
@@ -370,6 +363,16 @@ public sealed partial class MainWindow
         aiBoxButton.BorderBrush = incomplete ? Palette.SettingsWarningText : Brushes.Transparent;
     }
 
+    private static string RunTask(AiTaskKind task) => task switch
+    {
+        AiTaskKind.GenerateSvg => "AI create",
+        AiTaskKind.ChangeBackground => "Replace",
+        AiTaskKind.RemoveObject => "AI remove",
+        AiTaskKind.GenerativeExpand => "AI expand",
+        AiTaskKind.DecomposeImage or AiTaskKind.Harmonize => "Apply",
+        _ => ShortTask(task)
+    };
+
     private static string ShortTask(AiTaskKind task) => task switch
     {
         AiTaskKind.ImageEdit => "AI edit",
@@ -382,7 +385,7 @@ public sealed partial class MainWindow
     {
         AiTaskKind.GenerateImage => Icons.Image, AiTaskKind.GenerativeFill => Icons.Bucket,
         AiTaskKind.ChangeBackground => Icons.Layers, AiTaskKind.GenerateSvg => Icons.Pen,
-        _ => Icons.Wand
+        _ => Icons.AiEdit
     };
 
     private void ArrangeAiTools()
@@ -401,6 +404,14 @@ public sealed partial class MainWindow
             aiToolbarOverlay.MaxWidth = Math.Max(1, canvas.Bounds.Width - 12);
             aiComposer.Width = Math.Clamp(canvas.Bounds.Width - 16, 1, 552);
             aiComposer.MaxHeight = Math.Max(90, canvas.Bounds.Height - ToolInset - 24);
+            if (aiEngineCombo != null)
+                aiEngineCombo.Width = editorInToolbar ? Math.Clamp(aiComposer.Width - 232, 100, 234) : AiGenerationControls.ModelPickerWidth;
+            bool labels = canvas.Bounds.Width >= 638;
+            if (showResultLabels != labels)
+            {
+                showResultLabels = labels;
+                if (open && aiResultBar.IsVisible) RefreshToolbarResults(false);
+            }
             bool small = canvas.Bounds.Width < 480 || !settings.AiToolbarLabels;
             if (open && aiActionLayout != (automaticDockTask, compact, small, session!.Tool, ToolbarBusy))
             {
@@ -457,7 +468,9 @@ public sealed partial class MainWindow
         if (state.Group != group.Id) { state.Group = group.Id; state.First = 0; }
         state.First = Math.Clamp(state.First, 0, Math.Max(0, count - 3));
         if (selected < state.First || selected >= state.First + 3) state.First = Math.Clamp(selected - 1, 0, Math.Max(0, count - 3));
-        var row = Ui.Row(3);
+        var row = Ui.Row(2);
+        var nav = inspector ? Ui.Row(1) : row;
+        var tiles = new UniformGrid { Columns = 3, Rows = 1 };
         void Select(int index)
         {
             if (session?.AiVariantGroup != group || ToolbarBusy) return;
@@ -470,7 +483,9 @@ public sealed partial class MainWindow
         {
             var prev = AiToolButton("PreviousAiVariant", Icons.ChevronLeft, "Previous variant", () => Select(selected - 1));
             prev.IsEnabled = selected > 0;
-            row.Children.Add(prev);
+            prev.Width = 20;
+            prev.Padding = default;
+            nav.Children.Add(prev);
         }
         if (!Equals(variantDisplay, DisplayProfile)) { variantPreviews.Clear(); variantDisplay = DisplayProfile; }
         for (int i = state.First; i < Math.Min(count, state.First + 3); i++)
@@ -479,42 +494,100 @@ public sealed partial class MainWindow
             var button = Ui.TextButton((index + 1).ToString(), () => Select(index));
             button.Name = "AiVariant" + index;
             if (group.Children[i].Pixels is { } pixels)
-                button.Content = new Image { Source = variantPreviews.GetValue(pixels, p => Ui.ToAvaloniaBitmap(p, 72, DisplayProfile)),
-                    Width = 36, Height = 26, Stretch = Stretch.Uniform };
-            button.MinWidth = 28;
+                button.Content = new Border
+                {
+                    ClipToBounds = true, CornerRadius = new CornerRadius(5),
+                    Child = new Image { Source = variantPreviews.GetValue(pixels, p => Ui.ToAvaloniaBitmap(p, 176, DisplayProfile)),
+                        Stretch = Stretch.UniformToFill }
+                };
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.VerticalContentAlignment = VerticalAlignment.Stretch;
+            button.MinWidth = 0;
+            button.Height = inspector ? 62 : 36;
+            if (inspector) { button.HorizontalAlignment = HorizontalAlignment.Stretch; button.Margin = new Thickness(2, 0); }
+            else button.Width = 44;
+            button.Background = Brushes.Transparent;
             button.Padding = new Thickness(2);
-            button.CornerRadius = new CornerRadius(5);
+            button.CornerRadius = new CornerRadius(8);
             button.BorderThickness = new Thickness(1);
             button.BorderBrush = i == selected ? Palette.Foreground : Brushes.Transparent;
             Locale.Tip(button, $"Variant {index + 1}");
             AutomationProperties.SetName(button, Locale.Message($"Variant {index + 1}"));
-            row.Children.Add(button);
+            if (inspector) tiles.Children.Add(button);
+            else row.Children.Add(button);
         }
         if (count > 3)
         {
             var next = AiToolButton("NextAiVariant", Icons.ChevronRight, "Next variant", () => Select(selected + 1));
             next.IsEnabled = selected + 1 < count;
-            row.Children.Add(next);
+            next.Width = 20;
+            next.Padding = default;
+            nav.Children.Add(next);
         }
-        var actions = Ui.Row(3, CompareVariants(session, group.Id));
+        Button ActionButton(Button button, Icons.Icon icon, string title)
+        {
+            button.Height = 30;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.Width = double.NaN;
+            button.MinWidth = 0;
+            button.Padding = new Thickness(inspector ? 2 : 6, 0);
+            var label = Ui.Label(Locale.T(title), size: 12);
+            var glyph = Icons.Create(icon, 15);
+            void Fit()
+            {
+                glyph.IsVisible = !inspector || inspectorHost.Bounds.Width >= 240;
+                label.IsVisible = inspector || canvas.Bounds.Width >= 638;
+            }
+            Fit();
+            if (inspector) button.SizeChanged += (_, _) => Fit();
+            button.Content = Ui.Row(5, glyph, label);
+            return button;
+        }
+        var compare = ActionButton(CompareVariants(session, group.Id), Icons.LayoutColumns, "Compare");
+        Button? repeat = null, back = null;
         if (state.LastRun is { } run && run.Group == group.Id)
         {
-            actions.Children.Add(AiToolButton("AiRepeat", Icons.Redo, "Repeat", () =>
+            var again = Icons.Packed("rotate-right");
+            repeat = ActionButton(AiToolButton("AiRepeat", again, "Repeat", () =>
             {
                 if (state.LastRun is { } latest && latest.Group == group.Id) _ = LaunchToolbarAi(latest.Count, latest);
-            }));
+            }), again, "Repeat");
             if (!aiComposer.IsVisible)
-                actions.Children.Add(AiToolButton("AiReturn", Icons.Undo, "Back to prompt", () => OpenToolbarPrompt(run.Task)));
+                back = ActionButton(AiToolButton("AiReturn", Icons.Undo, "Back to prompt", () => OpenToolbarPrompt(run.Task)),
+                    Icons.Undo, "To prompt");
         }
-        actions.Children.Add(AiToolButton("AiContinue", Icons.Wand, "Edit Image", () => OpenToolbarPrompt(AiTaskKind.ImageEdit)));
-        if (!inspector)
+        var edit = ActionButton(AiToolButton("AiContinue", Icons.AiEdit, "Edit Image", () =>
+            OpenToolbarPrompt(AiTaskKind.ImageEdit)), Icons.AiEdit, "Edit");
+        edit.Background = Palette.Field;
+        Control result;
+        if (inspector)
+        {
+            var title = Ui.Label(Locale.T("Variants"), weight: FontWeight.SemiBold);
+            var head = new Grid { ColumnDefinitions = new("*,Auto") };
+            head.Children.Add(title);
+            AddAt(head, Ui.Row(5, Ui.Label($"{selected + 1} / {count}", Palette.Secondary, 12), nav), 1);
+            var actions = new UniformGrid { Rows = 1 };
+            actions.Children.Add(compare);
+            if (repeat != null) actions.Children.Add(repeat);
+            var changes = new Grid { ColumnDefinitions = new(back == null ? "Auto,*" : "0.85*,1.15*") };
+            if (back != null) changes.Children.Add(back);
+            AddAt(changes, edit, 1);
+            result = Ui.Column(5, head, tiles, actions, changes);
+        }
+        else
+        {
+            var actions = Ui.Row(2, new Border { Width = 1, Height = 20, Background = Palette.Rule, Margin = new Thickness(3,0) }, compare);
+            if (repeat != null) actions.Children.Add(repeat);
+            if (back != null) actions.Children.Add(back);
+            actions.Children.Add(edit);
             actions.Children.Add(AiToolButton("AiCloseResults", Icons.Close, "Close", () =>
             {
                 state.HideResults = true;
                 RefreshAiUi();
             }));
-        var result = inspector ? Ui.Column(5, Ui.Label(Locale.T("Variants") + $"  {selected + 1}/{count}", size: 12), row, actions) :
-            (Control)new AiPromptToolbar(row, actions);
+            result = new AiPromptToolbar(row, actions);
+        }
         result.IsEnabled = !ToolbarBusy;
         var holder = inspector ? aiPropertyResults : aiResultBar;
         holder.Padding = new Thickness(inspector ? 10 : 6);

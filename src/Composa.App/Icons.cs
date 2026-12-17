@@ -59,6 +59,8 @@ public static partial class Icons
     public static readonly Icon Folder = Packed("folder");
     public static readonly Icon Plus = Packed("plus");
     public static readonly Icon Image = Packed("image");
+    internal static readonly Icon AiEdit = Packed("image-edit");
+    internal static readonly Icon MinimizePrompt = new("M5 12H19");
     public static readonly Icon Close = Packed("close");
     public static readonly Icon Trash = Packed("trash");
     public static readonly Icon Mask = Packed("mask");
