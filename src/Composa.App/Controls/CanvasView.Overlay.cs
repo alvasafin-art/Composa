@@ -98,7 +98,7 @@ public sealed partial class CanvasView
         }
         if ((tool == Tool.Move || contextLayerId != null) && drag == Drag.None) CaptureMoveTargets(steps, view, hair);
 
-        if (aiContextBounds is { } aiBounds && session.Selection != null && !session.IsPaintingSelection && drag == Drag.None)
+        if (aiContextBounds is { } aiBounds && session.Selection != null && drag is Drag.None or Drag.SelectionBrush)
         {
             var screen = view.MapRect(new SKRect(aiBounds.Left, aiBounds.Top, aiBounds.Right, aiBounds.Bottom));
             steps.Add(canvas =>

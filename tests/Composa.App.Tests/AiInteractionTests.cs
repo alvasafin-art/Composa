@@ -20,6 +20,47 @@ namespace Composa.App.Tests;
 public class AiInteractionTests
 {
     [AvaloniaFact]
+    public void Ai_context_rounds_on_the_canvas_during_a_brush_stroke_without_pixel_perfect()
+    {
+        var window = new MainWindow { Width = 1280, Height = 900 };
+        window.Settings.CheckForUpdates = false;
+        window.Settings.AiAlignMaskedEdits = false;
+        window.AiTasks.SetConnectedForTests(PartnerImageTests.Capabilities());
+        window.Show();
+        try
+        {
+            var editor = EditorSession.NewCanvas(401, 301, SKColors.White);
+            window.AddSession(editor);
+            editor.Tool = Tool.SelectionBrush;
+            editor.SelectionBrushSize = 32;
+            window.Canvas.Fit();
+            Dispatcher.UIThread.RunJobs();
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new SKPoint(x, y)), window)!.Value;
+
+            window.MouseDown(At(80, 80), MouseButton.Left);
+            Assert.True(editor.IsPaintingSelection);
+            Assert.Equal(new SKRectI(16, 16, 144, 144), window.Canvas.AiContextBounds);
+
+            window.MouseMove(At(140, 80), RawInputModifiers.LeftMouseButton);
+            Dispatcher.UIThread.RunJobs();
+            var context = new SKRectI(14, 16, 206, 144);
+            Assert.Equal(context, window.Canvas.AiContextBounds);
+
+            window.MouseUp(At(140, 80), MouseButton.Left);
+            Assert.False(editor.IsPaintingSelection);
+            Assert.Equal(context, window.Canvas.AiContextBounds);
+            using var inputs = AiTaskInputPreparer.Prepare(editor, new() { Task = AiTaskKind.GenerativeFill, AlignMaskedEdits = false });
+            Assert.Equal(context, inputs.MaskPlan!.Bounds);
+
+            window.MouseDown(At(280, 80), MouseButton.Left);
+            Assert.NotEqual(context, window.Canvas.AiContextBounds);
+            window.Canvas.CancelInteraction();
+            Assert.Equal(context, window.Canvas.AiContextBounds);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task Previewing_generation_area_restores_canvas_and_preserves_selection()
     {
         var window = new MainWindow();
