@@ -7,19 +7,12 @@ using SkiaSharp;
 
 namespace Composa.Rendering;
 
-/// <summary>Atmospheric attenuation and a circular aperture for relative photographic depth.</summary>
+/// <summary>Atmospheric attenuation and depth-aware defocus for relative photographic depth.</summary>
 internal static class RelativeDepthRenderer
 {
     private static readonly Vector3 DefaultAir = new(.78f, .82f, .86f);
     private static readonly ConditionalWeakTable<MoGeMap, AirColor> AirByMap = new();
     private sealed record AirColor(Vector3 Color);
-
-    private static readonly Vector2[] Aperture = Enumerable.Range(0, 64).Select(i =>
-    {
-        var r = MathF.Sqrt((i + .5f) / 64);
-        var theta = i * (Math.PI * (3 - Math.Sqrt(5)));
-        return new Vector2(r * (float)Math.Cos(theta), r * (float)Math.Sin(theta));
-    }).ToArray();
 
     internal static void Apply(SceneDepthEffect effect, SKBitmap backdrop, SKBitmap output,
         double x0, double y0, double step, bool parallel)
@@ -81,12 +74,10 @@ internal static class RelativeDepthRenderer
         }
 
         var radius = (float)(settings.Radius / step);
-        if (radius <= .1f) return;
+        if (radius < 1) return;
         var sharp = (float)settings.FocusRange * .5f;
         var focus = (float)settings.Focus;
-        var samples = new (float Depth, float Radius, float Highlight)[input.Width * input.Height];
-        var offsets = Aperture.Select(tap => (X: (int)MathF.Floor(tap.X * radius + .5f),
-            Y: (int)MathF.Floor(tap.Y * radius + .5f), Distance: tap.Length() * radius)).ToArray();
+        var samples = new RelativeDepthAperture.Sample[input.Width * input.Height];
         var highlightThreshold = (float)settings.BlurHighlightThreshold;
         var highlightScale = 4 * (float)settings.BlurHighlights;
         ForRows(y =>
@@ -100,12 +91,13 @@ internal static class RelativeDepthRenderer
                 var p = pixel.Straight;
                 var luma = Vector3.Dot(new(p.R, p.G, p.B), RelativeSceneDepth.Luma);
                 var hot = Math.Max(0, luma - highlightThreshold) / Math.Max(.001f, 1 - highlightThreshold);
-                samples[y * input.Width + x] = (z, coc, 1 + highlightScale * hot * hot);
+                samples[y * input.Width + x] = new(z, coc, 1 + highlightScale * hot * hot);
             }
         });
 
-        var cell = radius / 8;
-        float Share(float coc) { var ratio = cell / Math.Max(cell, coc); return ratio * ratio; }
+        var aperture = new RelativeDepthAperture(input, samples, radius, x0, y0, step);
+        var maximumRadius = radius * Math.Clamp((Math.Max(focus, 1 - focus) - sharp) / Math.Max(.001f, 1 - sharp), 0, 1);
+        aperture.PrepareGrid(x0, y0, step, maximumRadius, parallel);
         ForRows(y =>
         {
             for (var x = 0; x < input.Width; x++)
@@ -116,23 +108,8 @@ internal static class RelativeDepthRenderer
                 var strength = sampler.WithBrush(DocX(x), DocY(y), 1);
                 if (strength <= 0) continue;
                 var behind = SceneDepthSampler.Smooth(.05f, .15f, center.Radius / radius);
-                var total = Share(center.Radius) * center.Highlight;
-                var sum = original * total;
-                foreach (var (dx, dy, distance) in offsets)
-                {
-                    var sx = Math.Clamp(x + dx, 0, input.Width - 1);
-                    var sy = Math.Clamp(y + dy, 0, input.Height - 1);
-                    var other = samples[sy * input.Width + sx];
-                    if (other.Highlight <= 0 || other.Radius < distance) continue;
-                    var weight = Share(Math.Max(center.Radius, other.Radius)) * other.Highlight;
-                    if (other.Depth > center.Depth + 1e-4f) weight *= behind;
-                    if (weight > 0)
-                    {
-                        sum += input.Read(sx, sy) * weight;
-                        total += weight;
-                    }
-                }
-                destination.Write(x, y, sum * (strength / total) + original * (1 - strength));
+                var blurred = aperture.Gather(x, y, center, behind);
+                destination.Write(x, y, blurred * strength + original * (1 - strength));
             }
         });
     }
