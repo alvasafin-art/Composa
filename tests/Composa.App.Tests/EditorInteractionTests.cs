@@ -475,6 +475,15 @@ public class EditorInteractionTests
         Assert.True(string.IsNullOrEmpty(q.Text));
     });
 
+    private static Point HoverVisibilityButton(MainWindow window, Border row)
+    {
+        window.MouseMove(row.TranslatePoint(new Rect(row.Bounds.Size).Center, window)!.Value);
+        Pump();
+        var eye = row.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "LayerVisibilityAction");
+        Assert.True(eye.IsEffectivelyVisible);
+        return eye.TranslatePoint(new Rect(eye.Bounds.Size).Center, window)!.Value;
+    }
+
     [AvaloniaFact]
     public void One_visibility_swipe_takes_one_undo() => Run((w, s) =>
     {
@@ -482,12 +491,14 @@ public class EditorInteractionTests
         s.AddBlankLayer();
         Pump();
         var start = s.History.Count;
+        Border Row(int index) => Panel(w).GetVisualDescendants().OfType<Border>().Single(b => b.Tag == s.Document.Layers[index]);
+        var startPoint = HoverVisibilityButton(w, Row(2));
         Point Eye(int index)
         {
-            var row = Panel(w).GetVisualDescendants().OfType<Border>().Single(b => b.Tag == s.Document.Layers[index]);
-            return row.TranslatePoint(new Point(16, row.Bounds.Height / 2), w)!.Value;
+            var row = Row(index);
+            return new Point(startPoint.X, row.TranslatePoint(new Rect(row.Bounds.Size).Center, w)!.Value.Y);
         }
-        w.MouseDown(Eye(2), MouseButton.Left);
+        w.MouseDown(startPoint, MouseButton.Left);
         Pump();
         w.MouseMove(Eye(1), RawInputModifiers.LeftMouseButton);
         Pump();
@@ -526,7 +537,7 @@ public class EditorInteractionTests
         var cover = s.AddImageLayer("Cover", EditorSession.NewCanvas(320, 220, SKColors.Gold).ActiveLayer!.Pixels!, fit: false);
         Pump();
         var row = Panel(w).GetVisualDescendants().OfType<Border>().Single(b => b.Tag == original);
-        var pt = row.TranslatePoint(new Point(16, row.Bounds.Height / 2), w)!.Value;
+        var pt = HoverVisibilityButton(w, row);
         w.MouseDown(pt, MouseButton.Left, RawInputModifiers.Alt);
         w.MouseUp(pt, MouseButton.Left, RawInputModifiers.Alt);
         Pump();

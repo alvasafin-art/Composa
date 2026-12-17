@@ -392,7 +392,7 @@ public sealed partial class MainWindow
         void Populate()
         {
             fields.Children.Clear();
-            BuildTextStyleEditor(fields, this, target, draft, next => draft = next);
+            BuildTextStyleEditor(fields, target, draft, next => draft = next);
         }
         Populate();
         Guid? promotedFrom = null;
@@ -557,7 +557,7 @@ public sealed partial class MainWindow
         finally { Rollback(); }
     }
 
-    private void BuildTextStyleEditor(StackPanel body, Window dialog, EditorSession target,
+    private void BuildTextStyleEditor(StackPanel body, EditorSession target,
         TextStyleDefinition draft, Action<TextStyleDefinition> changed)
     {
         var familyNames = EditorSession.FontFamilies.Append(draft.Face.FontFamily).Distinct().Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -569,18 +569,23 @@ public sealed partial class MainWindow
         var swatch = LayoutButton("Text Color", () => { });
         var colorSample = new Controls.ColorSwatch { Width = 17, Height = 17, CornerRadius = new CornerRadius(3) };
         swatch.Content = Ui.Row(6, colorSample, Ui.Label(Locale.T("Text Color")));
-        swatch.Click += (_, _) => _ = PickColor();
-        async Task PickColor()
+        swatch.Click += (_, _) =>
         {
+            if (!CanPickColor || session != target) return;
             var original = draft;
             void Preview(uint color, VectorGradient? gradient)
             {
                 var next = draft with { Color = gradient == null ? color | 0xff000000 : color, FillGradient = gradient };
                 if (draft != next) Change(next);
             }
-            if (!await Dialogs.VectorPaintDialog.Edit(dialog, "Text", original.Color, original.FillGradient, Preview) && draft != original)
-                Change(original);
-        }
+            var edit = new ColorEdit(this, target, null);
+            var content = VectorPaintDialog.Build(this, "Text", original.Color, original.FillGradient,
+                (color, gradient) => edit.Preview(() => Preview(color, gradient)), true, out var sampleColor);
+            _ = ShowLocalColor(swatch, "Text Color", content, sampleColor, edit, accepted =>
+            {
+                if (!accepted && draft != original) Change(original);
+            }, PaintLayout.Width);
+        };
         void UpdateSample()
         {
             sample.FontFamily = new FontFamily(draft.Face.FontFamily);
