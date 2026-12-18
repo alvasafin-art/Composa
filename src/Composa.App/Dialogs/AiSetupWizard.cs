@@ -23,7 +23,6 @@ internal sealed partial class AiSetupWizard
         draft = new()
         {
             EnhancerCodexModel = "gpt-5.4", ImageCodexLanguageModel = "gpt-5.4", ImageCodexDisplayName = "GPT Image",
-            EnhancerCliModels = new() { ["local-codex"] = ["gpt-5.4", "gpt-5.4-mini"] }
         };
         chosen.Add("ideogram-4.6-dev");
         apiName = Samples[0].Provider;
