@@ -2461,11 +2461,11 @@ AI region	AI-область
 AI regions	AI-области
 Region prompt	Промпт области
 Role	Роль
-Edit in place	На месте
+Edit in place	Изменить объект
 New object	Новый объект
 Source	Источник
 From region {0}	Из области {0}
-From image {0}	Из снимка {0}
+From image {0}	Из image {0}
 Select source	Выбрать источник
 Object to move (optional)	Что перенести (необязательно)
 Describe the result	Опишите результат
