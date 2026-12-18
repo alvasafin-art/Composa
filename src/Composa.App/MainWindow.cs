@@ -593,6 +593,7 @@ public sealed partial class MainWindow : StudioWindow
             }
             wasPaintingSelection = paintingSelection;
             floatingBoundsMask = null;
+            RefreshOpeningsButton();
             // The final target was already refreshed by LayersChanged during artboard navigation.
             if (added.IsChangingArtboardFocus) return;
             if (added.IsMovingPixels)

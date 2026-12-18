@@ -886,8 +886,7 @@ public static partial class AiDialogs
         const string editorGpuLabel = "Use GPU acceleration for editing";
         var editorGpu = new Controls.EditorSwitch { Name = "UseEditorGpu", Content = Locale.T(editorGpuLabel),
             IsChecked = settings.UseEditorGpu, IsEnabled = Composa.Rendering.GpuAcceleration.CanEnable };
-        var devices = new Composa.Vision.OnnxModel[] { Composa.Vision.PromptModels.EfficientSamS.Encoder,
-            Composa.Vision.PromptModels.EfficientSamS.Decoder, Composa.Vision.RefinementModels.VitMatte };
+        var devices = new[] { Composa.Vision.LocalSelectionModels.Openings };
         var usedDevices = devices.Select(m => (m.Name, Device: Composa.Vision.ModelRunner.DeviceFor(m)))
             .Where(m => m.Device != null).Select(m => $"{m.Name}: {m.Device}").ToArray();
         if (usedDevices.Length > 0) ToolTip.SetTip(selectionGpu, string.Join(Environment.NewLine, usedDevices));
@@ -1340,7 +1339,7 @@ public static partial class AiDialogs
             ("Workspace layout", "classic modern tools panels классическая новая панели раскладка", 3, layoutPicker, null, null),
             ("AI tools", "toolbar prompts variants ии запрос варианты инструменты холст", 3, labels, null, null),
             (rememberPromptsLabel, "remember save drafts prompt промпт промт черновики сохранение", 3, rememberPrompts, null, null),
-            (gpuLabel, "GPU CPU SAM ViTMatte DirectML видеокарта выделение", 7, selectionGpu, null, null),
+            (gpuLabel, "GPU CPU MagicTouch BiRefNet DirectML видеокарта выделение", 7, selectionGpu, null, null),
             (rasterGpuLabel, "GPU CPU OpenCL Gaussian RGB16 видеокарта ускорение фильтры", 7, rasterGpu, null, null),
             (editorGpuLabel, "GPU CPU OpenCL rendering brush effects видеокарта ускорение холст кисть эффекты", 7, editorGpu, null, null),
             ("Group side panels in tabs", "панели вкладки", 3, groupedPanels, null, null),

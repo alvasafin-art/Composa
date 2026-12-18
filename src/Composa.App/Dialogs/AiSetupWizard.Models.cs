@@ -378,7 +378,7 @@ internal sealed partial class AiSetupWizard
         Total();
         return column;
     }
-    private static readonly string[] Selection = ["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"];
+    private static readonly string[] Selection = ["MagicTouch V2 INT8", "BiRefNet V1 Lite Matting", "U²-Net lite", "MODNet"];
     internal static bool IsBaseSelection(string name) => Selection.Contains(name);
     private static long Bytes(IEnumerable<string> names) => BuiltInModels.Groups.Where(g => names.Contains(g.Name))
         .SelectMany(g => g.Files).DistinctBy(f => f.Sha256).Sum(f => f.Bytes);
@@ -431,7 +431,6 @@ internal sealed partial class AiSetupWizard
             rows.Children.Clear();
             rows.Children.Add(Note(T("Выделение объектов уже входит в редактор.",
                 "Object selection is included.")));
-            rows.Children.Add(AiDialogs.VitMatteWeightTerms(wizard));
             Add("Siax", "4x NMKD Siax 200k", T("Апскейл", "Upscale"), T("Увеличьте разрешение и детализацию изображения.",
                 "Increase image resolution and detail."));
             Add("Fog", "Depth Anything V2 Small", T("Туман и размытие", "Fog and depth blur"),

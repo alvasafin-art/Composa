@@ -25,7 +25,7 @@ public class MaskRefinementUiTests
 {
     public static bool HasModel => TrimapMatting.IsAvailable;
 
-    [AvaloniaFact(SkipUnless = nameof(HasModel), Skip = "Requires the pinned ViTMatte model")]
+    [AvaloniaFact(SkipUnless = nameof(HasModel), Skip = "Requires BiRefNet V1 Lite Matting and the local selection runtime")]
     public async Task Agent_refinement_refuses_a_stale_result_after_the_person_edits_the_document()
     {
         var window = new MainWindow { Width = 1280, Height = 900 }; window.Show();
@@ -34,7 +34,7 @@ public class MaskRefinementUiTests
             var session = EditorSession.NewCanvas(1000, 750, SKColors.CornflowerBlue); window.AddSession(session); session.SelectRect(new(200, 150, 800, 600));
             var tools = new ComposaTools(window); var computation = tools.RefineSelection(method: "ai");
             Dispatcher.UIThread.RunJobs(); await Task.Delay(15); session.Fill(SKColors.Orange); var state = session.History.CurrentId; var selection = session.Selection;
-            for (var i = 0; i < 600 && !computation.IsCompleted; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
+            await Finish(computation, waitForResult: false);
             Assert.True(computation.IsCompleted); await Assert.ThrowsAsync<ModelContextProtocol.McpException>(async () => await computation);
             Assert.Equal(state, session.History.CurrentId); Assert.Same(selection, session.Selection); Assert.Equal(SKColors.Orange, session.ActiveLayer!.Pixels!.GetPixel(400, 300));
         }
@@ -214,17 +214,8 @@ public class MaskRefinementUiTests
             var session = EditorSession.NewCanvas(180, 120, SKColors.CornflowerBlue, ColorDepth.Sixteen); window.AddSession(session); session.SelectRect(new(30, 20, 150, 100));
             var image = session.ActiveLayer!.Pixels; var sourceId = session.ActiveLayer.Id; var state = session.History.CurrentId; var task = Invoke(window);
             var dialog = window.OwnedWindows.OfType<SelectMaskDialog>().Single(); Dispatcher.UIThread.RunJobs();
-            var weightTerms = dialog.GetVisualDescendants().OfType<StackPanel>().Single(c => c.Name == "VitMatteWeightTerms");
-            Assert.Equal(HasModel, weightTerms.IsEffectivelyVisible);
-            if (HasModel)
-            {
-                var method = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "RefineMethod");
-                method.SelectedItem = "Image edges";
-                Assert.False(weightTerms.IsEffectivelyVisible);
-                method.SelectedItem = "AI fine detail";
-                Assert.True(weightTerms.IsEffectivelyVisible);
-                method.SelectedItem = "AI matting";
-            }
+            var method = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "RefineMethod");
+            Assert.Equal(HasModel, method.Items.Cast<string>().Contains("AI fine detail"));
             var brush = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Items.Cast<object>().Contains("Remove background")); brush.SelectedItem = "Remove background";
             var preview = dialog.View;
             Point At(float x, float y) => preview.TranslatePoint(preview.ToView(new(x, y)), dialog)!.Value;
@@ -317,9 +308,15 @@ public class MaskRefinementUiTests
 
     private static Task Invoke(MainWindow window) => (Task)typeof(MainWindow).GetMethod("RefineSelection", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
     private static void Accept(SelectMaskDialog dialog) => dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    private static async Task Finish(Task task)
+    private static async Task Finish(Task task, bool waitForResult = true)
     {
-        for (var i = 0; i < 300 && !task.IsCompleted; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
-        Assert.True(task.IsCompleted, "The refinement dialog did not finish."); await task;
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (!task.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Assert.True(task.IsCompleted, "The refinement did not finish.");
+        if (waitForResult) await task;
     }
 }

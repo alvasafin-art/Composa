@@ -162,7 +162,7 @@ public static unsafe class PromptSegmentation
         var area = Selections.SelectionMask.Bounds(outline);
         if (area.IsEmpty) return Pixels.Clone(outline);
         var radius = Math.Clamp(Math.Max(area.Width, area.Height) / 18, 8, 32);
-        // Known background outside this margin cannot contribute alpha. Give ViTMatte
+        // Known background outside this margin cannot contribute alpha. Give the local matte model
         // additional RGB context on both sides of the unknown trimap band.
         area.Inflate(radius + 64, radius + 64);
         area = SKRectI.Intersect(area, canvas);

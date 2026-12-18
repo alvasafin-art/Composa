@@ -170,9 +170,7 @@ public class AiSetupWizardTests
         {
             Press(dialog, "Start_none");
             Find<ComboBox>(dialog, "BuiltIn_Light").SelectedIndex = 1;
-            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
             Press(dialog, "Next");
-            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(),
                 block => block.Text?.Contains("outside this estimate") == true);
         }
@@ -214,8 +212,7 @@ public class AiSetupWizardTests
             Press(dialog, "Back");
             Assert.Contains("external services", Find<Button>(dialog, "Skip").Content?.ToString());
             Press(dialog, "Skip");
-            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
-            Assert.Equal(["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"], wizard.SelectedGroups.Select(g => g.Name));
+            Assert.Equal(["MagicTouch V2 INT8", "BiRefNet V1 Lite Matting", "U²-Net lite", "MODNet"], wizard.SelectedGroups.Select(g => g.Name));
             Assert.False(SettingsTransfer.IsBusy);
         }
         finally { dialog.Close(); }

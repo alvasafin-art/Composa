@@ -12,8 +12,7 @@ internal static class WideBandDepthCoverage
     internal static SceneDepthCoverage Build(SKBitmap source, MoGeMap map, float near, float far,
         SKRectI? subjectBounds, CancellationToken cancellation)
     {
-        if (!Enabled || !SubjectModels.U2NetP.IsInstalled ||
-            subjectBounds.HasValue && (!PromptModels.EfficientSamS.Encoder.IsInstalled || !PromptModels.EfficientSamS.Decoder.IsInstalled))
+        if (!Enabled || !TrimapMatting.IsAvailable)
             return SceneDepthCoverage.Build(source, map, near, far, cancellation);
         var scale = SceneDepthCoverage.WorkingScale(source.Width, source.Height);
         var width = Math.Max(1, (int)(source.Width * scale));
@@ -30,21 +29,17 @@ internal static class WideBandDepthCoverage
         return SceneDepthCoverage.BuildNeural(working, map, near, far, proposal, cancellation);
     }
 
-    internal static SKBitmap Propose(SKBitmap image, SKRectI? bounds, double scale, CancellationToken cancellation)
+    internal static SKBitmap? Propose(SKBitmap image, SKRectI? bounds, double scale, CancellationToken cancellation)
     {
         if (bounds is { } b)
         {
             var box = new SKRectI((int)Math.Floor(b.Left * scale), (int)Math.Floor(b.Top * scale),
                 (int)Math.Ceiling(b.Right * scale), (int)Math.Ceiling(b.Bottom * scale));
             box = SKRectI.Intersect(box, image.Info.Rect);
-            if (box.Width >= 2 && box.Height >= 2)
-            {
-                var model = PromptModels.EfficientSamS;
-                var embedding = PromptSegmentation.Encode(image, model, cancellation);
-                return PromptSegmentation.Decode(embedding, model, image.Width, image.Height, null, box, cancellation);
-            }
+            if (box.Width >= 2 && box.Height >= 2 && LocalSelectionRuntime.CanSelect)
+                return LocalSelectionRuntime.Segment(image, null, box, cancellation);
         }
-        return SubjectMatting.Matte(image, SubjectModels.U2NetP, cancellation);
+        return ModelRunner.CanRun(SubjectModels.U2NetP) ? SubjectMatting.Matte(image, SubjectModels.U2NetP, cancellation) : null;
     }
 
 }

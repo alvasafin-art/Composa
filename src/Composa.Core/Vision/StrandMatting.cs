@@ -154,7 +154,7 @@ internal static unsafe class StrandMatting
         using var core = SelectionMask.Contract(seeds, 1);
         if (core == null) return;
         using var band = SelectionMask.Expand(core, 8);
-        // Context outside the edited band remains available to ViTMatte. Only edited
+        // Context outside the edited band remains available to the local matte model. Only edited
         // pixels are copied back, so other edges keep their original alpha exactly.
         var area = Surround(7 * reach);
         using var localImage = Pixels.Subset(image, area);

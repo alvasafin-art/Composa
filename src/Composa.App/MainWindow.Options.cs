@@ -510,7 +510,7 @@ public sealed partial class MainWindow
                         Add(Ui.SliderField("Tolerance", s.WandTolerance, 0, 255, v => s.WandTolerance = (int)v, width: 130), Ui.Switch("Contiguous", s.WandContiguous, v => s.WandContiguous = v));
                     else
                     {
-                        Add(ObjectSelectionModelMenu());
+                        Add(ObjectSelectionModelMenu(), ObjectOpeningsButton());
                         var edge = Ui.Number(s.ObjectEdgeOffset, -10, 10, v => s.ObjectEdgeOffset = (int)v, 1, "0", 52);
                         Locale.Tip(edge, "Positive values tighten the detected outline inward; negative values loosen it outward");
                         Add(Ui.Row(5, Ui.Label(Locale.T("Edge"), Palette.Secondary), edge, Ui.Label(Locale.T("px"), Palette.Secondary)));

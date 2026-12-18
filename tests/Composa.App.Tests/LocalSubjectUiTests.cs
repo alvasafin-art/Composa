@@ -42,7 +42,7 @@ public class LocalSubjectUiTests
         ComboBox Menu() => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel");
         Assert.Equal(ObjectSelectionSource.EfficientSamS, window.Settings.ObjectSelectionModel);
         Assert.Equal(0, Menu().SelectedIndex); Assert.True(window.Canvas.ObjectSelectionAvailable!());
-        Assert.Equal(new[] { "Automatic · Local", "Quick outline · Local" }, Menu().Items.Cast<string>());
+        Assert.Equal(new[] { "Normal", "Hair and fur", "Fine details and text" }, Menu().Items.Cast<string>());
         var second = EditorSession.NewCanvas(400, 300); window.AddSession(second);
         Assert.Equal(0, Menu().SelectedIndex); Assert.Equal(ObjectSelectionSource.EfficientSamS, window.Settings.ObjectSelectionModel);
         window.SelectTool(Tool.Wand); second.WandMode = WandMode.Object; window.SelectTool(Tool.Wand);
@@ -57,7 +57,9 @@ public class LocalSubjectUiTests
         Screenshots.Save(window, "local-object-selection-model-menu"); window.Close();
     }
 
-    [AvaloniaTheory]
+    public static bool HasMagicTouch => LocalSelectionRuntime.CanSelect;
+
+    [AvaloniaTheory(SkipUnless = nameof(HasMagicTouch), Skip = "Install MagicTouch and the local selection runtime")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Local_box_runs_without_a_ComfyUI_connection_and_can_be_undone(bool precise)
@@ -83,7 +85,7 @@ public class LocalSubjectUiTests
         window.Close();
     }
 
-    [AvaloniaFact]
+    [AvaloniaFact(SkipUnless = nameof(HasMagicTouch), Skip = "Install MagicTouch and the local selection runtime")]
     public async Task A_rough_selection_can_target_one_of_two_objects_without_switching_tools()
     {
         var window = new MainWindow(); window.Settings.CheckForUpdates = false; window.Show();
@@ -124,19 +126,24 @@ public class LocalSubjectUiTests
     }
 
     [AvaloniaFact]
-    public void Quick_outline_is_remembered_across_tools_tabs_and_settings()
+    public void Local_profile_and_openings_button_follow_selection_tools_and_document_tabs()
     {
         var window=new MainWindow {Width=1440,Height=900};window.Settings.CheckForUpdates=false;window.Show();
         try
         {
             window.AddSession(EditorSession.NewCanvas(320,240));window.SelectTool(Tool.ObjectSelectionAi);
             ComboBox Menu() => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel");
-            Assert.Equal("Automatic · Local", Menu().SelectedItem);
+            Assert.Equal("Normal", Menu().SelectedItem);
+            Button Openings() => window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RefineObjectOpenings");
+            Assert.False(Openings().IsEnabled);
+            window.Session!.SelectRect(new(30, 30, 180, 150));
+            Assert.True(Openings().IsEnabled);
             Menu().SelectedIndex = 1;
             window.SelectTool(Tool.Brush); window.AddSession(EditorSession.NewCanvas(400, 300));
             window.Session!.WandMode = WandMode.Object; window.SelectTool(Tool.Wand);
-            Assert.Equal("Quick outline · Local", Menu().SelectedItem);
-            Assert.True(Settings.FromJson(System.Text.Json.JsonSerializer.Serialize(window.Settings)).ObjectSelectionQuickOutline);
+            Assert.Equal("Hair and fur", Menu().SelectedItem);
+            Assert.False(Openings().IsEnabled);
+            Assert.Equal(ObjectSelectionProfile.HairAndFur, Settings.FromJson(System.Text.Json.JsonSerializer.Serialize(window.Settings)).LocalSelectionProfile);
             Assert.True(Screenshots.Save(window, "sam-precise-edges-options"));
         }
         finally {window.Close();}

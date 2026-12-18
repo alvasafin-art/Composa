@@ -10,25 +10,12 @@ namespace Composa.Core.Tests;
 public class TrimapMattingTests
 {
     public sealed class NativeMattingFactAttribute : FactAttribute
-    { public NativeMattingFactAttribute() { if (!TrimapMatting.IsAvailable) Skip = "Run scripts/models/fetch.sh to install the pinned AI Matting model."; } }
-
-    [Fact]
-    public void Model_input_preserves_aspect_ratio_RGB_order_and_trimap_levels_and_pads_after_normalization()
-    {
-        using var image = Pixels.NewColor(35, 17); image.Erase(new SKColor(51, 102, 204)); using var trimap = Pixels.NewMask(35, 17, 128);
-        trimap.SetPixel(0, 0, new SKColor(0, 0, 0, 255));
-        var (input, width, height) = TrimapMatting.Pack(image, trimap); Assert.Equal(64, width); Assert.Equal(32, height); var area = width * height;
-        Assert.InRange(Math.Abs(input[0] + .6f), 0, 1e-6); Assert.InRange(Math.Abs(input[area] + .2f), 0, 1e-6); Assert.InRange(Math.Abs(input[area * 2] - .6f), 0, 1e-6);
-        Assert.Equal(1, input[area * 3]); Assert.Equal(128 / 255f, input[area * 3 + 1]);
-        for (var c = 0; c < 4; c++) { Assert.Equal(0, input[c * area + 35]); Assert.Equal(0, input[c * area + 17 * width]); }
-        using var wide = Pixels.NewWorkingColor(35, 17, ColorDepth.Sixteen, RgbProfile.DisplayP3);
-        Assert.Throws<ArgumentException>(() => TrimapMatting.Pack(wide, trimap));
-    }
+    { public NativeMattingFactAttribute() { if (!TrimapMatting.IsAvailable) Skip = "Install BiRefNet V1 Lite Matting and the local selection runtime."; } }
 
     [NativeMattingFact]
-    public void Pinned_native_model_accepts_rectangular_padded_input_and_preserves_all_hard_local_constraints()
+    public void Pinned_native_model_accepts_rectangular_input_and_preserves_all_hard_local_constraints()
     {
-        Assert.True(RefinementModels.VitMatte.Verify());
+        Assert.True(LocalSelectionModels.Matting.Verify());
         using var image = Pixels.NewWorkingColor(131, 97, ColorDepth.Sixteen, RgbProfile.DisplayP3); image.Erase(SKColors.DarkSlateBlue);
         using (var canvas = new SKCanvas(image)) using (var paint = new SKPaint { Color = SKColors.Orange, IsAntialias = true }) canvas.DrawOval(new(32, 15, 103, 88), paint);
         using var mask = SelectionMask.FromEllipse(131, 97, new(32, 15, 103, 88)); using var edits = Pixels.NewMask(131, 97);

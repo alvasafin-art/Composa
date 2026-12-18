@@ -3647,3 +3647,14 @@ Commercial use subject to conditions · DINOv3	Коммерческое испо
 Check the commercial-use terms for the installed file.	Уточните условия коммерческого использования для установленного файла.
 For upscale use Nano Banana 3 (gemini-nano-banana-3) via Google Gemini.	Для апскейла используйте Nano Banana 3 (gemini-nano-banana-3) через Google Gemini.
 Text enhancement	Улучшение текста
+Hair and fur	Волосы и шерсть
+Fine details and text	Тонкие детали и текст
+Refine openings	Уточнить просветы
+Refining openings…	Уточнение просветов…
+No openings changed.	Маска просветов не изменилась.
+Selecting with MagicTouch…	Выделение через MagicTouch…
+Click an object or drag a box around it. Use Alt for corrections.	Нажмите на объект или обведите его рамкой. Для уточнения используйте Alt.
+Install local selection runtime…	Установить среду выделения…
+Installing local selection runtime…	Установка среды выделения…
+MagicTouch and BiRefNet use a local Python 3.12 runtime.	MagicTouch и BiRefNet используют локальную среду Python 3.12.
+Install BiRefNet V2 Lite DIS5K in AI Settings → Models.	Установите BiRefNet V2 Lite DIS5K в настройках ИИ на странице «Модели».

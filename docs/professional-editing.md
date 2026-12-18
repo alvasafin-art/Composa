@@ -17,11 +17,9 @@ These tools use conventional texture search rather than generative AI. The fill 
 
 ## Local object selection
 
-The model menu offers **SAM Quality** (local EfficientSAM S) and installed **BiRefNet** variants from ComfyUI. Choose a model, then click an object or drag a rectangle with the same Object Selection tool. Select > Subject prompts the full canvas. Shift adds and Alt subtracts.
+The local object tool offers **Normal**, **Hair and fur**, and **Fine details and text**. Click a subject or outline it with a rectangle. **Select → Subject** prompts the full canvas. Shift adds to the selection and Alt subtracts.
 
-SAM Quality uses ONNX Runtime locally and requires no Python, PyTorch, ComfyUI, runtime download or GPU. S adds about 101 MiB of weights. Sessions load on first use and remain cached; one image embedding speeds repeated prompts. Selection consumes additional CPU/RAM while running; idle selection performs no inference. BiRefNet runs on the configured ComfyUI server.
-
-Choose **Automatic · Local** to refine SAM's result with ViTMatte when installed. It retains soft alpha for hair and translucent edges, applies as one Undo step and preserves original pixels. This local option works for point/rectangle prompts and Select Subject; it takes longer and is remembered between tools, tabs and launches. Cancel or changing the source discards both stages. Quick outline produces a crisp selection.
+MagicTouch V2 INT8 selects the shape and BiRefNet V1 Lite Matting refines its boundary. Text and fine details also use the RGB-based editor routines. **Refine openings** applies BiRefNet V2 Lite DIS5K when requested after the selection. The [object selection guide](object-selection-models.md) covers local model setup and optional ComfyUI alternatives.
 
 SAM selections receive their own committed mask; inference temporaries are disposed separately. Real encoder/decoder tests cover portrait and landscape object geometry, and selection history survives inference cleanup. Folder choices (including Bucket instead of Gradient, Eraser, marquee and lasso variants) follow document tabs, survive closing all documents, and are saved between launches.
 
@@ -31,7 +29,7 @@ Tone curves use a natural cubic spline and allow the black/white endpoint handle
 
 ## Refined masks and saved selections
 
-**Select > Select and Mask** has zoom/pan, Gray/Black/White/Mask/Overlay/Trimap previews, local foreground/background/refine brushes and stroke undo. AI matting uses ViTMatte locally when installed. AI fine detail adds slower original-scale inference for fine mesh. The ViTMatte weights are for [non-commercial use only](https://github.com/adobe-research/Deep_Image_Matting_Dataset/blob/main/LICENSE.md). Classic RGB matting, Image edges and Keep edge are also available. Radius, Smooth, Feather, Contrast and Shift edge control the result. Previews run in the background and stale work is cancelled; 100% enables full-resolution preview, and final output always uses the original grid. Decontaminate has an adjustable amount and requires a new RGB layer with an editable mask, preserving the source. Output can otherwise be a selection or an unlocked raster layer's mask. See [model and workflow details](ai-models.md).
+**Select > Select and Mask** has zoom/pan, Gray/Black/White/Mask/Overlay/Trimap previews, local foreground/background/refine brushes and stroke undo. AI matting uses BiRefNet V1 Lite Matting locally when installed. AI fine detail adds original-scale inference for fine mesh. Classic RGB matting, Image edges and Keep edge are also available. Radius, Smooth, Feather, Contrast and Shift edge control the result. Previews run in the background and stale work is cancelled; 100% enables full-resolution preview, and final output always uses the original grid. Decontaminate has an adjustable amount and requires a new RGB layer with an editable mask, preserving the source. Output can otherwise be a selection or an unlocked raster layer's mask. See [model and workflow details](ai-models.md).
 
 **Select > Save Selection** stores a named alpha channel. **Load Selection** restores it with replace/add/subtract/intersect and can delete stored channels. Channels follow crop, image size, canvas rotation and flips, and participate in Undo.
 
