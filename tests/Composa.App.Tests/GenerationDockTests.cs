@@ -21,15 +21,28 @@ namespace Composa.App.Tests;
 
 public class GenerationDockTests
 {
+    private static void ClickToolbar(MainWindow window, string name)
+    {
+        var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+    }
+
+    private static void SelectTab(MainWindow window, EditorSession document)
+    {
+        var tab = window.GetVisualDescendants().OfType<Border>().Single(b => ReferenceEquals(b.Tag, document));
+        var point = tab.TranslatePoint(new Point(8, 8), window)!.Value;
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        Pump();
+        Assert.Same(document, window.Session);
+    }
+
     internal static Border OpenEditPrompt(MainWindow window)
     {
         Pump();
-        foreach (var name in new[] { "AiToolsToggle", "AiPrimary" })
-        {
-            var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
-            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Pump();
-        }
+        ClickToolbar(window, "AiToolsToggle");
+        ClickToolbar(window, "AiPrimary");
         return window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AiComposer" && b.IsEffectivelyVisible);
     }
 
@@ -525,6 +538,114 @@ public class GenerationDockTests
     }
 
     [AvaloniaFact]
+    public void Ai_tool_strip_follows_the_window_but_prompts_follow_the_document()
+    {
+        var window = new MainWindow { Width = 1180, Height = 760 };
+        window.Settings.AiToolbarLabels = false;
+        window.Show();
+        var first = EditorSession.NewCanvas(480, 320, SKColors.White);
+        var second = EditorSession.NewCanvas(360, 240, SKColors.White);
+        try
+        {
+            window.AddSession(first);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            ConnectFixture(window);
+            Pump();
+            bool Expanded() => window.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "AiPrimary" && b.IsEffectivelyVisible);
+            Assert.False(Expanded());
+            ClickToolbar(window, "AiToolsToggle");
+            ClickToolbar(window, "AiPrimary");
+            var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(p => p.IsEffectivelyVisible);
+            prompt.Text = "First document";
+            window.AddSession(second);
+            Pump();
+            Assert.True(Expanded());
+            Assert.False(prompt.IsEffectivelyVisible);
+            ClickToolbar(window, "AiToolsToggle");
+            SelectTab(window, first);
+            Assert.False(Expanded());
+            Assert.False(prompt.IsEffectivelyVisible);
+            ClickToolbar(window, "AiToolsToggle");
+            Assert.True(prompt.IsEffectivelyVisible);
+            Assert.Equal("First document", prompt.Text);
+            SelectTab(window, second);
+            Assert.True(Expanded());
+            ClickToolbar(window, "AiPrimary");
+            Assert.True(string.IsNullOrEmpty(prompt.Text));
+        }
+        finally
+        {
+            first.MarkSaved("first.cmps");
+            second.MarkSaved("second.cmps");
+            window.Close();
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1280)]
+    [InlineData("en", EditorTheme.LightNeutral, 900)]
+    public void Expansion_menu_groups_ratios_and_previews_a_centered_frame(string language, EditorTheme theme, int width)
+    {
+        var app = (App)Application.Current!;
+        var before = (Locale.Language, app.CurrentTheme);
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = 760 };
+        app.ApplyTheme(theme);
+        window.Settings.AiToolbarLabels = false;
+        window.Show();
+        var owner = EditorSession.NewCanvas(480, 320, SKColors.White);
+        DrawCoffee(owner.ActiveLayer!.Pixels!);
+        try
+        {
+            window.AddSession(owner);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            ConnectFixture(window);
+            Pump();
+            ClickToolbar(window, "AiToolsToggle");
+            ClickToolbar(window, "AiExpand");
+            var menu = Assert.Single(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
+            var items = menu.Items.OfType<MenuItem>().ToArray();
+            Assert.Equal(new[] { "+20 %", Locale.T("To canvas edges"), Locale.T("Set bounds manually"), Locale.T("Advanced settings") },
+                items.Select(i => i.Header as string));
+            Assert.All(items, item => Assert.Null(item.Icon));
+            Assert.True(Screenshots.Save(window, $"ai-expand-menu-{language}"));
+            var more = items.Last();
+            more.IsSubMenuOpen = true;
+            Pump();
+            var formats = more.Items.OfType<MenuItem>().ToArray();
+            var ratios = new[] { (1, 1), (5, 4), (4, 3), (16, 9), (2, 1), (4, 5), (3, 4), (9, 16), (1, 2) };
+            Assert.Equal(ratios.Length, formats.Length);
+            Assert.True(Screenshots.Save(window, $"ai-expand-formats-{language}"));
+            foreach (var (x, y) in ratios)
+            {
+                var item = Assert.Single(formats, f => Equals(f.Header, $"{x} ∶ {y}"));
+                var icon = Assert.IsType<Border>(item.Icon);
+                Assert.Equal((double)x / y, icon.Width / icon.Height, 3);
+                Assert.True(icon.CornerRadius.TopLeft > 0);
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                var rect = Assert.IsType<SKRect>(window.Canvas.CropRect);
+                Assert.True(rect.Width >= 480 && rect.Height >= 320);
+                Assert.Equal(rect.Width * y, rect.Height * x);
+                Assert.InRange(rect.MidX, 240f, 240.5f);
+                Assert.InRange(rect.MidY, 160f, 160.5f);
+            }
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(new SKRect(-96, -64, 576, 384), window.Canvas.CropRect);
+            items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(new SKRect(0, 0, 480, 320), window.Canvas.CropRect);
+            items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(Tool.Crop, owner.Tool);
+        }
+        finally
+        {
+            owner.MarkSaved("expansion.cmps");
+            window.Close();
+            app.ApplyTheme(before.CurrentTheme);
+            Locale.Language = before.Language;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Prompt_drafts_are_separate_for_each_document_and_operation_and_can_be_turned_off()
     {
         var window = new MainWindow { Width = 1100, Height = 800 };
@@ -560,19 +681,11 @@ public class GenerationDockTests
             Choose("Image Edit");
             Assert.Equal("Sharpen the foreground.", prompt.Text);
 
-            void SelectTab(EditorSession document)
-            {
-                var tab = window.GetVisualDescendants().OfType<Border>().Single(b => ReferenceEquals(b.Tag, document));
-                var point = tab.TranslatePoint(new Point(8, 8), window)!.Value;
-                window.MouseDown(point, MouseButton.Left);
-                window.MouseUp(point, MouseButton.Left);
-                Pump();
-            }
-            SelectTab(first);
+            SelectTab(window, first);
             Assert.Equal("Soften the shadows.", prompt.Text);
             Choose("Generate Image");
             Assert.Equal("A new landscape.", prompt.Text);
-            SelectTab(second);
+            SelectTab(window, second);
             Assert.Equal("Sharpen the foreground.", prompt.Text);
             Choose("Generate Image");
             Assert.Equal("A different landscape.", prompt.Text);
@@ -601,7 +714,7 @@ public class GenerationDockTests
             Assert.Equal("", prompt.Text);
             Choose("Generate Image");
             Assert.Equal("", prompt.Text);
-            SelectTab(first);
+            SelectTab(window, first);
             Assert.Equal("", prompt.Text);
         }
         finally { window.Close(); }
@@ -1297,7 +1410,7 @@ public class GenerationDockTests
         finally { session.MarkSaved("handoff.cmps", session.History.CurrentId); window.Close(); }
     }
 
-    private static void DrawCoffee(SKBitmap target, int variant = 0)
+    internal static void DrawCoffee(SKBitmap target, int variant = 0)
     {
         var file = variant == 2 ? "coffee-portrait.jpg" : "coffee.jpg";
         using var photo = SKBitmap.Decode(Path.Combine(Screenshots.Root, "docs", "design", "auto-layout-library", "assets", file));
@@ -1608,6 +1721,145 @@ public class GenerationDockTests
             Assert.False(primary.IsEffectivelyVisible);
         }
         finally { owner.MarkSaved("blank.cmps"); window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(IdeogramWorkflow.EngineId, "ru", EditorTheme.Classic)]
+    [InlineData(Flux3Workflow.EngineId, "ru", EditorTheme.DarkNeutral)]
+    [InlineData(Flux3Workflow.EngineId, "en", EditorTheme.LightNeutral)]
+    public void Region_roles_are_native_coordinate_only_and_commit_with_the_prompt(string engine, string language, EditorTheme theme)
+    {
+        var app = (App)Application.Current!;
+        var old = (app.CurrentTheme, Locale.Language);
+        Locale.Language = language;
+        var window = new MainWindow { Width = 1280, Height = 860 };
+        app.ApplyTheme(theme);
+        window.Settings.AiShiftCanvas = false;
+        window.Settings.AiTaskEngineIds[AiTaskKind.ImageEdit.ToString()] = engine;
+        window.Settings.AiTaskEngineIds[AiTaskKind.GenerateImage.ToString()] = engine;
+        window.Settings.AiTaskModelKeys.Clear();
+        window.Show();
+        var session = EditorSession.NewCanvas(480, 320, SKColors.White);
+        DrawCoffee(session.ActiveLayer!.Pixels!);
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            var catalog = window.AiTasks.Engines;
+            var pack = catalog.Find(engine)!;
+            window.AiTasks.SetConnectedForTests(new ComfyServerCapabilities
+            {
+                NodeTypes = pack.RequiredNodeTypes.ToHashSet(),
+                ModelChoices = catalog.ModelSlots(pack).GroupBy(s => s.LoaderKey)
+                    .ToDictionary(g => g.Key, g => g.Select(s => s.Default).ToHashSet()),
+                Assets = pack.RequiredAssets.GroupBy(s => s.Kind)
+                    .ToDictionary(g => g.Key, g => g.Select(s => s.Name).ToHashSet())
+            });
+            Pump();
+            window.Canvas.Fit();
+            ClickToolbar(window, "AiToolsToggle");
+            ClickToolbar(window, "AiRegions");
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x,y)), window)!.Value;
+            void Draw(int x, int y, int w, int h)
+            {
+                window.MouseDown(At(x, y), MouseButton.Left);
+                window.MouseMove(At(x + w, y + h), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(At(x + w, y + h), MouseButton.Left);
+                Pump();
+            }
+            void Save(string name) => Assert.True(Screenshots.Save(window, $"roles-{engine}-{language}-{name}"));
+            Button? Role() => window.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Name == "RegionRole" && b.IsEffectivelyVisible);
+            void Select(string option)
+            {
+                var button = Assert.IsType<Button>(Role());
+                var point = button.TranslatePoint(new Point(6, 8), window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                Pump();
+                var menu = Assert.IsType<MenuFlyout>(button.Flyout);
+                Assert.True(menu.IsOpen);
+                if (option is "Text" or "Reference1") Save("menu");
+                var item = menu.Items.OfType<MenuItem>().Single(i => i.Name == "RegionRole" + option);
+                var pos = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(pos);
+                window.MouseDown(pos, MouseButton.Left);
+                window.MouseUp(pos, MouseButton.Left);
+                window.MouseMove(new Point(420, 280));
+                Pump();
+                Assert.NotNull(Role());
+            }
+            void Key(PhysicalKey key) { window.KeyPressQwerty(key, RawInputModifiers.None); Pump(); }
+            bool flux = engine == Flux3Workflow.EngineId;
+            Draw(90, 40, 190, 80);
+            void HoverRole(string shot)
+            {
+                var role = Assert.IsType<Button>(Role());
+                window.MouseMove(role.TranslatePoint(new Point(12, 10), window)!.Value);
+                Pump();
+                Assert.True(role.IsPointerOver);
+                Save(shot);
+            }
+            HoverRole("initial");
+            Select(flux ? "Source" : "Text");
+            window.KeyTextInput(flux ? "Paper filter" : "Кофе");
+            Pump();
+            Save("canvas");
+            Key(PhysicalKey.Enter);
+            Assert.Null(Role());
+            var first = Assert.Single(session.Document.PromptRegions);
+            Assert.Equal(!flux, first.IsText);
+            Assert.Equal(flux ? "Paper filter" : "Кофе", first.Prompt);
+            if (flux)
+            {
+                Assert.Equal(FluxRegionRole.Source, first.Flux!.Role);
+                Draw(315, 135, 120, 100);
+                Select("Move1");
+                window.KeyTextInput("Move to the right");
+                Key(PhysicalKey.Enter);
+                Assert.Equal(1, session.Document.PromptRegions[1].Flux!.SourceNumber);
+                window.AddAiReferenceForTests(Composa.Rendering.Pixels.Clone(session.ActiveLayer!.Pixels!));
+                Pump();
+            }
+            var name = flux ? "RegionPrompt2" : "RegionPrompt1";
+            ClickToolbar(window, name);
+            HoverRole("dock");
+            if (flux)
+            {
+                Select("Reference1");
+                var preview = window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "RegionReferencePreview");
+                Point OnRef(double x, double y) => preview.TranslatePoint(new Point(preview.Bounds.Width / 2 + x, y), window)!.Value;
+                Assert.Same(preview, window.InputHitTest(OnRef(-44, 18)));
+                window.MouseDown(OnRef(-44, 18), MouseButton.Left);
+                window.MouseMove(OnRef(30, 85), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(OnRef(30, 85), MouseButton.Left);
+                Pump();
+                Save("reference");
+                Key(PhysicalKey.Enter);
+                Assert.True(session.Document.PromptRegions[1].Flux!.Crop?.Valid);
+                session.Undo();
+                Pump();
+                ClickToolbar(window, name);
+            }
+            Select(flux ? "Add" : "Object");
+            Key(PhysicalKey.Escape);
+            Assert.Null(Role());
+            Assert.Equal(first, session.Document.PromptRegions[0]);
+            if (flux) Assert.Equal(FluxRegionRole.Move, session.Document.PromptRegions[1].Flux!.Role);
+            window.Settings.RegionModes[engine] = RegionDelivery.Overlay;
+            Draw(40, 250, 94, 32);
+            Assert.Null(Role());
+            Key(PhysicalKey.Escape);
+            ClickToolbar(window, name);
+            Assert.Null(Role());
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBox>(), t => t.Name == "RegionPromptInput");
+        }
+        finally
+        {
+            session.MarkEmbeddedSaved();
+            window.Close();
+            app.ApplyTheme(old.CurrentTheme);
+            Locale.Language = old.Language;
+        }
     }
 
     private static void ConnectFixture(MainWindow window)

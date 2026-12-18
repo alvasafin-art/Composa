@@ -369,7 +369,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var variantSeed = (seed + index) & long.MaxValue;
                 var boundGraph = saved != null ? EditableWorkflows.Bind(saved, binding, inputs, request, files, variantSeed, editFrame)
                     : BuildExecutionGraph(graph, engine, binding, inputs, request, files, variantSeed,
-                        capabilities, initialBounds, editable, qwenInputs, apiInputs, editFrame);
+                        capabilities, initialBounds, editable, qwenInputs, apiInputs, modelFiles, editFrame);
                 if (saved != null && engine.Lora.Supported && WorkflowExecution.LoraTarget(boundGraph) != null)
                     WorkflowExecution.Loras(boundGraph, engine, request.Settings.Loras, capabilities);
                 if (variants > 1 && request.Settings.VariantMode == AiVariantMode.Batch)
@@ -531,7 +531,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     Insert(editor, request.Task, binding.OutputMode, images, inputs.TargetBounds, inputs, binding.OutputIsComposited,
                         variants: collectVariants, appendTo: request.AppendToVariants,
                         localOutputMask: localOutputMask, preserveBiRefNetMatte: preserveBiRefNetMatte,
-                        layerOnly: layerOnly, preserveUpscalePixels: engine.ApiModel == PartnerNodes.NanoBananaUpscale);
+                        upscaleLayerOnly: request.Settings.UpscaleLayerOnly, layerOnly: layerOnly, preserveUpscalePixels: engine.ApiModel == PartnerNodes.NanoBananaUpscale);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI apply document", applyStart);
 #endif
@@ -628,7 +628,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
         {
             if (!RegionPrompt.Supports(request.Task))
                 throw new InvalidOperationException("AI regions require Generate Image, Image Edit or Generative Fill.");
-            if (request.Regions.Any(r => !r.Valid || string.IsNullOrWhiteSpace(r.Prompt) || !session.Document.Bounds.Contains(r.Bounds)))
+            var fluxTransfer = request.RegionDelivery == RegionDelivery.Coordinates &&
+                request.Task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill &&
+                EngineFor(request.Task, request.EngineId) is { Id: Flux3Workflow.EngineId } engine &&
+                ActiveWorkflow(request.Task, engine, request.UseAssignedWorkflow) == null;
+            if (request.Regions.Any(r => !r.Valid || !session.Document.Bounds.Contains(r.Bounds) ||
+                string.IsNullOrWhiteSpace(r.Prompt) && !(fluxTransfer && r.Flux?.Role == FluxRegionRole.Source)))
                 throw new InvalidOperationException("Each enabled AI region needs a prompt and must fit inside the canvas.");
             if (request.RegionDelivery == RegionDelivery.Overlay)
             {
@@ -661,7 +666,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
 
     private JsonObject BuildExecutionGraph(JsonObject graph, EngineProfile engine, EngineTaskBinding binding, AiTaskInputs inputs,
         AiTaskRequest request, IReadOnlyDictionary<string, string> files, long seed, ComfyServerCapabilities capabilities, SKRectI documentBounds,
-        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs, PixelPerfectFrame? editFrame = null)
+        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs,
+        IReadOnlyDictionary<string, string> modelFiles, PixelPerfectFrame? editFrame = null)
     {
         var qwen = engine.Id == QwenImageWorkflow.EngineId;
         var values = inputs.Values(files);
@@ -695,7 +701,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             padded.Bind(values, inputs, request);
         values["seed"] = seed;
         if (editable == null && request.Task is (AiTaskKind.GenerativeFill or AiTaskKind.GenerativeExpand)) values["maskGrow"] = 0;
-        var boundGraph = qwenInputs != null ? qwenInputs.Bind(graph, files, seed, engine.Id == Flux3Workflow.EngineId)
+        var boundGraph = qwenInputs != null ? qwenInputs.Bind(graph, files, seed, engine.Id == Flux3Workflow.EngineId, modelFiles)
             : apiInputs == null ? WorkflowBinder.Bind(graph, binding, values) : apiInputs.Bind(graph, engine, files, seed,
                 NanoBanana.IsModel(engine.ApiModel) ? PartnerPricing.Choices(capabilities, engine.ApiModel!, "resolution") : null);
         if (request.Task == AiTaskKind.GenerativeExpand && !engine.PaidApi && qwenInputs == null && request.ExpansionMode == AiExpansionMode.MaskedRegion)
@@ -785,7 +791,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (scene && !engine.PaidApi)
         {
             if (engine.Id == IdeogramWorkflow.EngineId)
-                IdeogramWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 256, 256, scene: true);
+                IdeogramWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 256, 256,
+                    scene: true, magicPrompt: profile.IdeogramMagicPrompt, modelFiles: choices);
             else if (engine.Id == Flux3Workflow.EngineId)
                 Flux3Workflow.BindScene(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 96, 96);
             else if (engine.Id == QwenImageWorkflow.EngineId)
@@ -806,7 +813,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 SelectionMask = masked ? mask : null, PreprocessedMask = mask, PreprocessedImage = source, BackgroundMask = mask, AlphaMask = mask,
                 TargetBounds = masked ? new(30, 25, 70, 65) : source.Info.Rect, ExpansionBounds = source.Info.Rect };
             var request = new AiTaskRequest { EngineId = engine.Id, Task = task, AlignMaskedEdits = profile.AlignPixels ?? true, ExpansionMinimumSide = 96, Settings = new AiGenerationSettings { Width = 96, Height = 96,
-                 UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
+                 UpscaleLayerOnly = profile.UpscaleLayerOnly, UpscaleFactor = profile.UpscaleFactor, Loras = loras, Variants = Math.Clamp(profile.Variants, 1, 3),
                  IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
                   VariantMode = nano || engine.ApiModel == PartnerNodes.Seedream || engine.Id is QwenImageWorkflow.EngineId or Flux3Workflow.EngineId or IdeogramWorkflow.EngineId ? AiVariantMode.List : profile.VariantMode,
                   Values = new() { ["apiQuality"] = profile.ApiQuality,
@@ -817,7 +824,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 ? new EditableMaskedWorkflow(inputs, request) : null;
             var files = (qwen?.Images.Keys.AsEnumerable() ?? api?.Images.Keys.AsEnumerable() ?? inputs.Images().Keys)
                 .ToDictionary(k => k, k => "preview.png", StringComparer.OrdinalIgnoreCase);
-            graph = BuildExecutionGraph(graph, engine, binding, inputs, request, files, 1, capabilities, source.Info.Rect, editable, qwen, api);
+            graph = BuildExecutionGraph(graph, engine, binding, inputs, request, files, 1, capabilities, source.Info.Rect, editable, qwen, api, choices);
         }
         WorkflowModels.ResolvePaths(graph, capabilities);
         missing.AddRange(EngineCompatibility.CheckWorkflow(graph, capabilities).Missing);
@@ -875,7 +882,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         finally { listening = false; }
     }
 
-    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false, bool preserveUpscalePixels = false, Guid? appendTo = null)
+    internal static void Insert(IEditorCommandService editor, AiTaskKind task, AiOutputMode mode, IReadOnlyList<SKBitmap> images, SKRectI targetBounds, AiTaskInputs? inputs = null, bool outputIsComposited = false, bool variants = false, SKBitmap? localOutputMask = null, bool preserveBiRefNetMatte = false, bool layerOnly = false, bool preserveUpscalePixels = false, Guid? appendTo = null, bool upscaleLayerOnly = false)
     {
         var session = editor.Session;
         if (task == AiTaskKind.GenerativeExpand && inputs?.PreprocessedImage is { } expanded)
@@ -964,7 +971,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             }
             editor.Transaction("AI Upscale", target =>
             {
-                target.ResizeImage(images[0].Width, images[0].Height);
+                if (!upscaleLayerOnly) target.ResizeImage(images[0].Width, images[0].Height);
                 target.InsertAiOutput(task, images.Select((image, index) =>
                     new AiOutput(images.Count == 1 ? "AI Upscale" : $"AI Upscale {index + 1}", image)).ToList());
             });

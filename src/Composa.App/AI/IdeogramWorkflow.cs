@@ -13,8 +13,13 @@ internal static class IdeogramWorkflow
     public const string EngineId = "ideogram-4.6-dev";
     internal const string MagicPromptLora = "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors";
 
+    // This loader is injected only when a plain caption needs rewriting.
+    internal static readonly WorkflowModelSlot MagicPromptSlot = new(EngineId, "magicPromptLora", "LoraLoader",
+        "lora_name", MagicPromptLora, EngineAssetKind.Lora);
+
     internal static void Bind(JsonObject graph, IReadOnlyDictionary<string, string> files,
-        string prompt, long seed, int width, int height, bool scene = false, bool magicPrompt = false, bool snapback = true)
+        string prompt, long seed, int width, int height, bool scene = false, bool magicPrompt = false, bool snapback = true,
+        IReadOnlyDictionary<string, string>? modelFiles = null)
     {
         graph["prompt"]!["inputs"]!["text"] = prompt;
         graph["noise"]!["inputs"]!["noise_seed"] = seed;
@@ -33,7 +38,8 @@ internal static class IdeogramWorkflow
         var hasReferences = ReferenceWorkflow.AddImages(graph, files, references);
         // The Magic Prompt node drops bounding boxes. Pass structured captions straight to the encoder.
         if (magicPrompt && !IsStructuredCaption(prompt))
-            AddMagicPrompt(graph, references, prompt, seed, width, height);
+            AddMagicPrompt(graph, references, prompt, seed, width, height,
+                modelFiles?.GetValueOrDefault(MagicPromptSlot.Key) ?? MagicPromptSlot.Default);
         if (!hasReferences) return;
         graph["guider"]!["inputs"]!["conditioning"] = new JsonArray("references", 0);
         if (!source) return;
@@ -64,16 +70,16 @@ internal static class IdeogramWorkflow
         catch (JsonException) { return false; }
     }
 
-    private static void AddMagicPrompt(JsonObject graph, JsonObject references, string prompt, long seed, int width, int height)
+    private static void AddMagicPrompt(JsonObject graph, JsonObject references, string prompt, long seed, int width, int height, string lora)
     {
-        graph["magicPromptLora"] = new JsonObject { ["class_type"] = "LoraLoader", ["inputs"] = new JsonObject
+        graph[MagicPromptSlot.NodeId] = new JsonObject { ["class_type"] = MagicPromptSlot.NodeType, ["inputs"] = new JsonObject
         {
             ["model"] = new JsonArray("unet", 0), ["clip"] = new JsonArray("clip", 0),
-            ["lora_name"] = MagicPromptLora, ["strength_model"] = 0, ["strength_clip"] = 1
+            [MagicPromptSlot.Input] = lora, ["strength_model"] = 0, ["strength_clip"] = 1
         }};
         var inputs = new JsonObject
         {
-            ["clip"] = new JsonArray("magicPromptLora", 1), ["prompt"] = prompt, ["seed"] = seed,
+            ["clip"] = new JsonArray(MagicPromptSlot.NodeId, 1), ["prompt"] = prompt, ["seed"] = seed,
             ["width"] = width, ["height"] = height, ["max_length"] = 8192,
             ["temperature"] = 0.7, ["top_k"] = 20, ["top_p"] = 0.8
         };
@@ -129,20 +135,26 @@ internal static class IdeogramWorkflow
         int Y(int y) => (int)Math.Round(1000d * (offset.Y + (double)(y - frame.Top) / frame.Height * content.Height) / padded.Height);
         var elements = regions.Select(region => new
         {
-            type = "obj",
+            type = region.IsText ? "text" : "obj",
             bbox = new[] { Y(region.Top), X(region.Left), Y(region.Bottom), X(region.Right) },
-            desc = region.Prompt.Trim()
+            text = region.IsText ? region.Prompt.Trim() : null,
+            desc = region.IsText ? $"Render the exact text \"{region.Prompt.Trim()}\"." : region.Prompt.Trim()
         }).ToArray();
 
+        var options = new JsonSerializerOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        };
         if (request.Task == AiTaskKind.GenerateImage)
             return JsonSerializer.Serialize(new { high_level_description = prompt,
                 compositional_deconstruction = new { background = "", elements } },
-                new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+                options);
 
-        if (request.Task == AiTaskKind.ImageEdit)
+        if (request.Task == AiTaskKind.ImageEdit || elements.Any(e => e.text != null))
         {
             // The local ComfyUI encoder accepts the same per-instruction bbox extension as KJ's edit builder.
-            var preserveAppearance = request.AdditionalPrompt.Trim() == AiPromptDefaults.PreserveAppearance;
+            var preserveAppearance = request.Task == AiTaskKind.ImageEdit && request.AdditionalPrompt.Trim() == AiPromptDefaults.PreserveAppearance;
             var instruction = preserveAppearance ? request.Prompt.Trim() : prompt;
             return JsonSerializer.Serialize(new
             {
@@ -156,7 +168,7 @@ internal static class IdeogramWorkflow
                         ? new[] { new { type = "style", desc = AiPromptDefaults.PreserveAppearance } }
                         : []
                 }
-            }, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+            }, options);
         }
 
         var lines = new List<string> { prompt };

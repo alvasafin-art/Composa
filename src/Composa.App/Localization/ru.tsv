@@ -143,6 +143,7 @@ Attach…	Прикрепить…
 Auto	Авто
 Auto Levels	Автоуровни
 Auto Select	Автовыбор
+Select a group or pick a layer inside it with one click.	Выбирайте одним щелчком группу или отдельный слой внутри неё.
 Auto balances the average color; Custom follows Temperature and Tint. Click the thumbnail to set them from one pixel.	Авто балансирует средний цвет. В ручном режиме задайте температуру и оттенок или выберите пиксель на миниатюре.
 Auto performs edits. Script modes produce reusable code without executing it.	В авторежиме правки выполняются сразу. В режиме сценария создаётся код для повторного использования.
 Automatic light direction	Автоматическое направление света
@@ -2306,7 +2307,6 @@ Classic editor panel arrangement	Привычное расположение п�
 Docked beside the workspace	Закреплена справа от рабочей области
 Appears beside the selected area	Появляется рядом с выбранной областью
 API protocol	Протокол API
-OpenAI chat completions	Завершения чата OpenAI
 Instructions for image generation	Промпт для генерации
 Instructions for image editing	Промпт для редактирования
 Main model	Основная модель
@@ -2465,6 +2465,22 @@ Miter angle	Предел угла
 AI region	AI-область
 AI regions	AI-области
 Region prompt	Промпт области
+Role	Роль
+Edit in place	Изменить объект
+New object	Новый объект
+Source	Источник
+From region {0}	Из области {0}
+From image {0}	Из image {0}
+Select source	Выбрать источник
+Object to move (optional)	Что перенести (необязательно)
+Describe the result	Опишите результат
+Exact text to display	Текст надписи
+Draw a destination box and select this region there.	В новой рамке выберите эту область как источник.
+Drag to select · Click to reset	Выделите объект · Клик для сброса
+Select an enabled source region for the transfer.	Выберите активную область-источник для переноса.
+Select an attached reference image for the region.	Выберите для области один из добавленных референсов.
+Choose the source region in a destination box.	В рамке назначения выберите область, из которой нужно перенести объект.
+Extend the edit context to include both the source and destination regions.	Расширьте область контекста так, чтобы в неё попали обе рамки переноса.
 Disable region	Исключить область
 Enable region	Включить область
 Delete region	Удалить область
@@ -2562,7 +2578,8 @@ Standard	Стандартное
 Fine	Детальное
 Fade colors	Обесцвечивание
 Highlights	Светлые блики
-Automatic fog color	Автоматический цвет тумана
+Falloff	Нарастание
+Automatic color	Автоматический цвет
 Open model settings	Открыть настройки моделей
 Install Depth Anything V2 Small in Settings → Operations → Built-in Composa operations.	Установите Depth Anything V2 Small в разделе «Настройки → Операции → Встроенные операции Composa».
 Depth range masks, scene light, Smart Mockup and Viewpoint	Маски по глубине, освещение сцены, смарт-мокапы и ракурс
@@ -3349,6 +3366,21 @@ Downloading ComfyUI Portable…	Скачивание ComfyUI Portable…
 Checking the ComfyUI archive…	Проверка архива ComfyUI…
 Extracting ComfyUI Portable…	Распаковка ComfyUI Portable…
 Start on CPU	Использовать CPU
+Installation and model folders	Папки установки и моделей
+Start with Composa	Запускать вместе с Composa
+Start	Запустить
+Updating ComfyUI Portable…	Обновление ComfyUI Portable…
+Stop local ComfyUI before updating.	Перед обновлением остановите локальный ComfyUI.
+Select this installation to enable automatic startup.	Для автозапуска выберите эту установку в качестве локального сервера.
+Check for updates	Проверить обновления
+Checking for updates…	Проверяем обновления…
+Could not check for updates.	Не удалось проверить обновления.
+Installed version unknown. Latest stable version: {0}.	Версия не определена. Последняя стабильная версия — {0}.
+Version {0} is available	Доступна версия {0}
+No updates available	Обновлений нет
+The ComfyUI Portable updater is missing.	Не найдена программа обновления ComfyUI Portable.
+ComfyUI dependencies were not updated. Check your connection and retry.	Не удалось обновить зависимости ComfyUI. Проверьте подключение к интернету и повторите попытку.
+ComfyUI update failed. Check the network and write access to the installation folder.	Не удалось обновить ComfyUI. Проверьте подключение к интернету и доступ к папке установки.
 Start local ComfyUI	Запустить локальный ComfyUI
 Stop local ComfyUI	Остановить локальный ComfyUI
 A ComfyUI server already uses the local port.	Локальный порт уже занят сервером ComfyUI.
@@ -3653,3 +3685,10 @@ Commercial use subject to conditions · DINOv3	Коммерческое испо
 Check the commercial-use terms for the installed file.	Уточните условия коммерческого использования для установленного файла.
 For upscale use Nano Banana 3 (gemini-nano-banana-3) via Google Gemini.	Для апскейла используйте Nano Banana 3 (gemini-nano-banana-3) через Google Gemini.
 Text enhancement	Улучшение текста
+Keep the canvas size and add the enlarged result as a new layer.	Добавить увеличенный результат новым слоем, сохранив размер холста.
+Accent color	Цвет акцента
+Mint	Мятный
+Lilac	Сиреневый
+Terracotta	Терракотовый
+LoRA · only for Magic Prompt	LoRA · только для Magic Prompt
+Neutral	Нейтральный

@@ -18,7 +18,7 @@ internal sealed partial class AiSetupWizard
     private void ReadServerModels()
     {
         choices.Clear();
-        var files = destination.ComfyModelsFor(address);
+        var files = ServerFiles;
         foreach (var task in AiGenerationControls.VisibleOperations.Where(AiGenerationControls.IsOperationEnabled))
             choices[task] = ImageOperationModels.Choices(service, task, null, files, destination.Workflows,
                 destination, true, true, [], null)
@@ -27,6 +27,7 @@ internal sealed partial class AiSetupWizard
             if (!Available(task).Any(c => c.SelectionKey == selected.SelectionKey)) selectedTools.Remove(task);
     }
 
+    private bool UsesCredits => comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi);
     private bool HasTools => comfy == "install" || new[] { AiTaskKind.Upscale, AiTaskKind.ObjectSelection }
         .Any(task => Available(task).Any());
     internal static bool CanInstall => ManagedComfy.Packages.Length > 0 && !Directory.Exists(ManagedComfy.Folder);
@@ -51,7 +52,9 @@ internal sealed partial class AiSetupWizard
         foreach (var task in AiGenerationControls.VisibleOperations.Where(AiGenerationControls.IsOperationEnabled))
             choices[task] = service.Engines.ImageModels(task, null, new Dictionary<string, string>())
                 .Where(c => c.Engine.PaidApi || Order.Contains(c.Engine.Id)).ToArray();
-        if (Generators.Any(p => p.Id == IdeogramWorkflow.EngineId)) chosen.Add(IdeogramWorkflow.EngineId);
+        manualModels = false;
+        suggestedId = IdeogramWorkflow.EngineId;
+        if (Generators.Any(p => p.Id == suggestedId)) chosen.Add(suggestedId);
     }
 
     private IEnumerable<(WorkflowModelSlot Slot, string File)> Plan(EngineProfile engine, string? variant = null)
@@ -161,6 +164,7 @@ internal sealed partial class AiSetupWizard
                 if (address != checkedServer)
                 {
                     chosen.Clear();
+                    extra.Clear();
                     selectedTools.Clear();
                     if (comfy != "cloud") cloudKey = "";
                     paid = comfy == "cloud";
@@ -171,17 +175,22 @@ internal sealed partial class AiSetupWizard
                 chosen.IntersectWith(Available(AiTaskKind.GenerateImage).Select(c => c.Engine.Id));
                 if (address != checkedServer)
                 {
-                    foreach (var model in Available(AiTaskKind.GenerateImage).Where(c => !c.Engine.PaidApi &&
-                        !destination.HiddenImageModels.Contains(ImageOperationModels.VisibilityKey(address, c.SelectionKey))))
-                        chosen.Add(model.Engine.Id);
-                    paid = !Generators.Any(p => !p.PaidApi);
+                    var ready = Available(AiTaskKind.GenerateImage).Where(c => !c.Engine.PaidApi &&
+                        !destination.HiddenImageModels.Contains(ImageOperationModels.VisibilityKey(address, c.SelectionKey)));
+                    var suggested = ready.OrderByDescending(c => c.Engine.Id == destination.AiEngineId)
+                        .ThenByDescending(c => c.Engine.Id == IdeogramWorkflow.EngineId)
+                        .ThenByDescending(c => Tasks(c.Engine).Contains(AiTaskKind.ImageEdit)).FirstOrDefault();
+                    suggestedId = suggested?.Engine.Id;
+                    manualModels = false;
+                    if (suggestedId != null) chosen.Add(suggestedId);
+                    paid = comfy == "cloud" && !Generators.Any(p => !p.PaidApi);
                 }
                 checkedServer = address;
                 reviewing = false;
             }
             if (step == "models" && comfy == "install" && PortablePlan.Any(item => ComfyModelInstallation.Weights[item.File].Gated) && string.IsNullOrWhiteSpace(readToken))
                 throw new FormatException(T("Введите токен чтения Hugging Face или выберите другую модель.", "Enter a Hugging Face read token or select a different model."));
-            if (step == "tools" && (selectedTools.Values.Any(c => c.Engine.PaidApi) || SelectedProfiles.Any(p => p.PaidApi)) && string.IsNullOrWhiteSpace(cloudKey))
+            if (step == "tools" && SelectedProfiles.Any(p => p.PaidApi) && string.IsNullOrWhiteSpace(cloudKey))
                 throw new FormatException(T("Укажите ключ Comfy.org для платных моделей.", "Enter a Comfy.org key for paid models."));
             if (step == "models" && SelectedProfiles.Any(p => p.PaidApi) && string.IsNullOrWhiteSpace(cloudKey))
             {
@@ -293,7 +302,7 @@ internal sealed partial class AiSetupWizard
                 destination.AcceptedMarigoldTerms = true;
             }
             var changes = source == "api" ? ValidateApi() : new Dictionary<string, string?>();
-            if (source == "comfy" && (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi) || selectedTools.Values.Any(c => c.Engine.PaidApi)))
+            if (source == "comfy" && UsesCredits)
                 changes[UserApiKeys.Target("Comfy", ComfyServerAddress.Parse(address).HttpBase)] = cloudKey.Trim();
             AcceptChoices(changes, source == "comfy" && comfy == "install");
             wizard.Close(true);
@@ -316,7 +325,7 @@ internal sealed partial class AiSetupWizard
     private void ApplyChoices()
     {
         var s = destination;
-        s.ExternalModelsEnabled = source is not ("none" or "skip");
+        s.ExternalModelsEnabled = source != "none";
         if (!s.ExternalModelsEnabled)
         {
             s.ImageOperationRoutes[AiTaskKind.ObjectSelection] = ImageGenerationRoute.BuiltIn;
@@ -388,7 +397,7 @@ internal sealed partial class AiSetupWizard
         if (source == "comfy")
         {
             if (comfy == "install") s.ComfyLocalInstallations[address] = ".";
-            var files = new Dictionary<string, string>(s.ComfyModelsFor(address));
+            var files = new Dictionary<string, string>(comfy == "install" ? s.ComfyModelsFor(address) : ServerFiles);
             if (comfy == "install")
             {
                 foreach (var (slot, file) in PortablePlan) files[slot.Key] = file;
@@ -414,7 +423,7 @@ internal sealed partial class AiSetupWizard
             s.SetComfyModels(address, files);
             service.SelectedEngine = service.Engines.Find(s.AiEngineId);
             live.AcceptSettingsPreview(service, address);
-            if (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi) || selectedTools.Values.Any(c => c.Engine.PaidApi)) live.SessionApiKey = cloudKey.Trim();
+            if (UsesCredits) live.SessionApiKey = cloudKey.Trim();
         }
         if (tools.Contains(Geometry)) s.DepthModel = DepthChoice;
         if (tools.Contains(Light)) s.SceneLightModel = LightChoice;

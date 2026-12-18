@@ -92,6 +92,113 @@ internal static class ManagedComfy
         finally { Directory.Delete(stage, recursive: true); }
     }
 
+    // OwnerMarker identifies the original archive. Portable updates only the checkout inside it.
+    internal static ReleaseVersion? InstalledVersion(string root)
+    {
+        foreach (var (name, key) in new[] { ("comfyui_version.py", "__version__"), ("pyproject.toml", "version") })
+        {
+            var path = Path.Combine(root, name);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var project = name != "pyproject.toml";
+                foreach (var line in File.ReadLines(path).Take(100))
+                {
+                    var text = line.Trim();
+                    if (text.StartsWith('[')) project = text == "[project]";
+                    if (!project || !text.StartsWith(key, StringComparison.Ordinal)) continue;
+                    var pair = text.Split('=', 2, StringSplitOptions.TrimEntries);
+                    if (pair.Length == 2 && pair[0] == key &&
+                        ReleaseVersion.TryParse(pair[1].Split('#', 2)[0].Trim().Trim('"', '\''), out var version))
+                        return version;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return null;
+    }
+
+    internal static async Task<ReleaseVersion?> LatestStableAsync(IReleaseSource source, CancellationToken token)
+    {
+        try
+        {
+            var release = await source.Latest(token);
+            if (release is { PreRelease: false } && ReleaseVersion.TryParse(release.Tag, out var version) && !version.IsPreRelease)
+                return version;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or System.Text.Json.JsonException) { }
+        return null;
+    }
+
+    private static bool updating;
+
+    internal static async Task UpdateAsync(CancellationToken token)
+    {
+        if (updating || IsRunning) throw new IOException("Stop local ComfyUI before updating.");
+        var installation = Installation ?? throw new IOException("Install ComfyUI Portable first.");
+        CheckPortAvailable(8188);
+        updating = true;
+        try
+        {
+            await UpdatePortableAsync(Folder, installation, RunUpdater, token);
+        }
+        finally { updating = false; }
+    }
+
+    // Mirror Portable's update_comfyui_stable.bat with the bundled interpreter and no interactive pause.
+    internal static async Task UpdatePortableAsync(string folder, LocalComfyInstallation installation,
+        Func<ProcessStartInfo, CancellationToken, Task> run, CancellationToken token)
+    {
+        var directory = Path.Combine(folder, "update");
+        var script = Path.Combine(directory, "update.py");
+        var python = Path.Combine(folder, "python_embeded", "python.exe");
+        if (!File.Exists(Path.Combine(folder, OwnerMarker)) || !File.Exists(script) || !File.Exists(python) ||
+            !AiStorage.Same(installation.Root, Path.Combine(folder, "ComfyUI")))
+            throw new IOException("The ComfyUI Portable updater is missing.");
+        var start = new ProcessStartInfo(python)
+        {
+            WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
+        };
+        foreach (var arg in new[] { "-s", script, installation.Root, "--stable" }) start.ArgumentList.Add(arg);
+        start.Environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1";
+        start.Environment["PIP_CACHE_DIR"] = Path.Combine(folder, "cache", "pip");
+        token.ThrowIfCancellationRequested();
+        await run(start, token).ConfigureAwait(false);
+        var replacement = Path.Combine(directory, "update_new.py");
+        if (File.Exists(replacement))
+        {
+            File.Move(replacement, script, overwrite: true);
+            start.ArgumentList.Add("--skip_self_update");
+            await run(start, token).ConfigureAwait(false);
+        }
+        // Portable can swallow pip failures. The recorded requirements only advance on success.
+        var recorded = Path.Combine(directory, "current_requirements.txt");
+        var required = Path.Combine(installation.Root, "requirements.txt");
+        if (!File.Exists(recorded) || !File.Exists(required) ||
+            !File.ReadAllBytes(recorded).AsSpan().SequenceEqual(File.ReadAllBytes(required)))
+            throw new IOException("ComfyUI dependencies were not updated. Check your connection and retry.");
+    }
+
+    private static async Task RunUpdater(ProcessStartInfo start, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var process = Process.Start(start) ?? throw new IOException("The ComfyUI Portable updater is missing.");
+        process.StandardInput.Close();
+        var output = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+        var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        try { await process.WaitForExitAsync(token).ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            throw;
+        }
+        finally { await Task.WhenAll(output, errors).ConfigureAwait(false); }
+        if (process.ExitCode != 0)
+            throw new IOException("ComfyUI update failed. Check the network and write access to the installation folder.");
+    }
+
     private static string ProcessorMarker => Path.Combine(Folder, ".composa-cpu");
     internal static bool CpuOnly => File.Exists(ProcessorMarker);
     internal static void SetProcessor(bool cpu)
@@ -148,6 +255,7 @@ internal static class ManagedComfy
 
     internal static void Start(bool cpu)
     {
+        if (updating) throw new IOException("Updating ComfyUI Portable…");
         if (IsRunning) return;
         Stop();
         var installation = Installation ?? throw new IOException("Install ComfyUI Portable first.");

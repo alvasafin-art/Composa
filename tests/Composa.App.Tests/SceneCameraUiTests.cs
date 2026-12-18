@@ -27,6 +27,99 @@ public sealed class SceneCameraUiTests
     private static string PathFor(string file) => Path.Combine(Evidence!, file);
     private static string Input(string file) => PathFor(Path.Combine("inputs", file));
 
+    [AvaloniaTheory]
+    [InlineData(1280, "ru", EditorTheme.Classic)]
+    [InlineData(900, "en", EditorTheme.DarkNeutral)]
+    [InlineData(560, "ru", EditorTheme.LightNeutral)]
+    public async Task Scene_actions_stay_on_the_right_and_out_of_properties(int width, string language, EditorTheme theme)
+    {
+        var app = (App)Application.Current!;
+        var previous = (Locale.Language, app.CurrentTheme);
+        Locale.Language = language;
+        var server = new AnyAngleTestConnection();
+        var window = new MainWindow(null, _ => server) { Width = width, Height = 840 };
+        app.ApplyTheme(theme);
+        var owner = EditorSession.NewCanvas(600, 400, SKColors.White);
+        GenerationDockTests.DrawCoffee(owner.ActiveLayer!.Pixels!);
+        try
+        {
+            await window.AiTasks.TestConnectionAsync(TestContext.Current.CancellationToken);
+            window.Show();
+            window.AddSession(owner);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            window.Canvas.Fit();
+            Screenshots.WaitForCanvas(window);
+            var layers = window.GetVisualDescendants().OfType<LayersPanel>().Single();
+            var blend = layers.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LayerBlendMode");
+            var tab = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "DockPanelTab" && b.Tag is DockSection { Title: "Layers" });
+            if (width == 1280)
+            {
+                Assert.Equal(tab.TranslatePoint(default, window)!.Value.X, blend.TranslatePoint(default, window)!.Value.X, 1);
+                Assert.True(Screenshots.Save(window, "layers-blend-ru"));
+            }
+            void Check(string prefix, string name)
+            {
+                Screenshots.WaitForCanvas(window);
+                var apply = FindButton(window, prefix + "Apply");
+                var cancel = FindButton(window, prefix + "Cancel");
+                Assert.True(apply.IsEffectivelyVisible && cancel.IsEffectivelyVisible);
+                var end = apply.TranslatePoint(new Point(apply.Bounds.Width, 0), window)!.Value;
+                Assert.InRange(window.ClientSize.Width - end.X, 0, 20);
+                Assert.True(cancel.TranslatePoint(default, window)!.Value.X < apply.TranslatePoint(default, window)!.Value.X);
+                var properties = window.GetVisualDescendants().OfType<StackPanel>().Single(c => c.Name == "ObjectProperties");
+                Assert.DoesNotContain(properties.GetVisualDescendants().OfType<Button>(), b =>
+                    Equals(b.Content, Locale.T("Apply")) || Equals(b.Content, Locale.T("Cancel")));
+                if (name == nameof(SceneDepthKind.Fog))
+                {
+                    var automatic = properties.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "DepthFogColorAuto");
+                    Assert.InRange(automatic.Bounds.Height, 1, 30);
+                }
+                Assert.True(Screenshots.Save(window, $"scene-{name}-{width}"));
+                if (width == 1280 && name == nameof(SceneDepthKind.Fog))
+                {
+                    var dock = window.GetVisualDescendants().OfType<SideDock>().Single();
+                    var section = dock.Section("Properties");
+                    dock.SetVisible(section, false);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.True(FindButton(window, "DepthShowProperties").IsEffectivelyVisible);
+                    Press(window, "DepthShowProperties");
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.True(dock.Presents(section));
+                    Assert.False(FindButton(window, "DepthShowProperties").IsEffectivelyVisible);
+                }
+                Press(window, prefix + "Cancel");
+            }
+            foreach (var kind in new[] { SceneDepthKind.Fog, SceneDepthKind.FocusBlur })
+            {
+                window.StartSceneDepth(kind, analyze: false);
+                if (width == 1280 && ModelRunner.CanRun(RelativeSceneDepth.Model))
+                    Assert.True(await window.AnalyzeVisibleSceneDepth());
+                Check("Depth", kind.ToString());
+            }
+            var camera = window.StartSceneCamera(analyze: false)!;
+            var map = new MoGeMap(60, 40, 48, Enumerable.Repeat(4f, 2400).ToArray(), new float[7200]);
+            Assert.True(camera.Adopt(map, null, null));
+            Press(window, "CameraOrbitMode");
+            await window.WaitForSceneCameraPreview();
+            var arrow = Assert.IsType<PathIcon>(FindButton(window, "CameraRestoreModel").Content);
+            Assert.Same(Palette.OnPrimary, arrow.Foreground);
+            Check("Camera", "viewpoint");
+            owner.AddAdjustmentLayer(new Composa.Filters.ExposureAdjustment { Exposure = -.65 });
+            var mask = window.StartSceneDepth(SceneDepthKind.RangeMask, analyze: false)!;
+            Assert.True(mask.Adopt(mask.CaptureInput(), map));
+            Press(window, "DepthBefore");
+            Press(window, "DepthBefore");
+            Check("Depth", "mask");
+        }
+        finally
+        {
+            owner.MarkEmbeddedSaved();
+            window.Close();
+            app.ApplyTheme(previous.CurrentTheme);
+            Locale.Language = previous.Language;
+        }
+    }
+
     [AvaloniaFact]
     public async Task Viewpoint_omits_edge_gaps_and_calibration_controls_and_resets_the_draft()
     {
@@ -48,7 +141,7 @@ public sealed class SceneCameraUiTests
             draft.SetPose(SceneCameraTarget.Scene, pose with { Yaw = 21 });
             Press(window, "CameraReset");
             Assert.Equal(pose, draft.Settings.Scene);
-            Press(window, "CameraCancelProperties");
+            Press(window, "CameraCancel");
         }
         finally { window.Close(); }
     }
@@ -88,7 +181,7 @@ public sealed class SceneCameraUiTests
             Assert.Equal([("panorama-original", 160, 120), ("panorama-shot", 192, 144)], server.Uploads);
             Assert.NotNull(server.Graph);
             Assert.Equal(PanoramaAnyAngle.LoraFile, (string?)server.Graph["6"]!["inputs"]!["lora_name"]);
-            Press(window, "CameraApplyProperties");
+            Press(window, "CameraApply");
             Assert.True(owner.ActiveLayer!.IsCameraRestoration);
             Assert.Equal(SKColorType.Rgba8888, owner.ActiveLayer.Pixels!.ColorType);
             Assert.Equal(1f, owner.ActiveLayer.HitCoverage(new(80, 60)));
@@ -197,7 +290,7 @@ public sealed class SceneCameraUiTests
             var prompt = server.Graphs.Single()["gpt"]!["inputs"]!["prompt"]!.GetValue<string>();
             Assert.Equal(PanoramaExperiment.Prompt, prompt);
             Assert.Equal(history, owner.History.CurrentId);
-            Press(window, "CameraApplyProperties");
+            Press(window, "CameraApply");
             Assert.True(owner.ActiveLayer!.IsCameraRestoration);
             Assert.Equal("Restore Viewpoint with AI", owner.History.UndoName);
             Assert.NotEqual(history, owner.History.CurrentId);

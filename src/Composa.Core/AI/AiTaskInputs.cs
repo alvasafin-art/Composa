@@ -20,6 +20,7 @@ public sealed record AiGenerationSettings
 {
     public int Variants { get; init; } = 1;
     public AiVariantMode VariantMode { get; init; } = AiVariantMode.List;
+    public bool UpscaleLayerOnly { get; init; }
     public int UpscaleFactor { get; init; } = 4;
     public int Width { get; init; }
     public int Height { get; init; }
@@ -68,6 +69,7 @@ public sealed record AiTaskRequest
     /// <summary>An optional user-supplied visual reference. Kept for Engine Pack backwards compatibility.</summary>
     public SKBitmap? ReferenceImage { get; init; }
     /// <summary>User-supplied visual references, in UI order. Engine Packs bind them as referenceImage1…referenceImage6.</summary>
+    public Guid[] ReferenceKeys { get; init; } = [];
     public IReadOnlyList<SKBitmap> ReferenceImages { get; init; } = [];
     /// <summary>Pixel budget for each reference, or null to preserve its original dimensions.</summary>
     public double? ReferenceMegapixels { get; init; } = 1;

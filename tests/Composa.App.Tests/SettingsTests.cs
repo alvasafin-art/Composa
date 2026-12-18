@@ -53,6 +53,7 @@ public class SettingsTests
         var settings = new Settings
         {
             UseSelectionGpu = false, ShowTransformControls = false, AutoSelect = false, ShowPixelGrid = false,
+            PickIndividualLayers = true, StartManagedComfy = false,
             AiGptContextPadding = 64,
             AiSelectionContextPercent = 150,
             AiTaskEngineIds = new() { [nameof(AiTaskKind.GenerateImage)] = "chatgpt-image-2.5", [nameof(AiTaskKind.GenerativeExpand)] = "flux2-klein-intel-xpu" },
@@ -70,6 +71,8 @@ public class SettingsTests
         var loaded = JsonSerializer.Deserialize<Settings>(json)!;
         Assert.Equal((false, false, false), (loaded.ShowTransformControls, loaded.AutoSelect, loaded.ShowPixelGrid));
         Assert.False(loaded.UseSelectionGpu);
+        Assert.True(loaded.PickIndividualLayers);
+        Assert.False(loaded.StartManagedComfy);
         Assert.Equal(settings.View, loaded.View);
         Assert.Equal(64, loaded.AiGptContextPadding);
         Assert.Equal(150, loaded.AiSelectionContextPercent);

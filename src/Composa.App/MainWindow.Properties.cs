@@ -339,7 +339,7 @@ public sealed partial class MainWindow
         void Dimensions()
         {
             if (!CanShowMoveDimensions(s)) return;
-            if (layer.Pixels == null || layer.IsAdjustment || layer.PlacedGradient != null || s.IsEditingText || s.WarpEdit != null)
+            if (layer.Pixels == null || layer.IsAdjustment || layer.PlacedGradient != null || s.WarpEdit != null)
             {
                 AddMoveDimensions(body, CurrentLayer);
                 return;

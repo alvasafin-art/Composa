@@ -30,6 +30,7 @@ public sealed class Settings
     public string? PanoramaPythonPath { get; set; }
     public string? PanoramaComfyRoot { get; set; }
     public string? AiStorageDirectory { get; set; }
+    public bool StartManagedComfy { get; set; } = true;
     public Dictionary<string, string> ComfyLocalInstallations { get; set; } = [];
     public Dictionary<string, string> ComfyLocalLibraries { get; set; } = [];
     public bool RememberAiPrompts { get; set; } = true;
@@ -37,6 +38,7 @@ public sealed class Settings
     public double WindowHeight { get; set; } = 820;
     public bool Maximized { get; set; }
     public string Language { get; set; } = "en";
+    public string InterfaceAccent { get; set; } = "neutral";
     public EditorTheme Theme { get; set; } = EditorTheme.Classic;
     public IconStyle IconStyle { get; set; }
     public bool EditorWelcomeSeen { get; set; }
@@ -47,6 +49,7 @@ public sealed class Settings
     /// <summary>Toggles that belong to the person rather than to a document, kept the way Photoshop keeps its tool options.</summary>
     public bool ShowTransformControls { get; set; } = true;
     public bool AutoSelect { get; set; } = true;
+    public bool PickIndividualLayers { get; set; }
     public bool AutoUpdateLinkedSources { get; set; } = true;
     public DisplayColorMode DisplayColorMode { get; set; } = DisplayColorMode.Automatic;
     public string? DisplayProfilePath { get; set; }
@@ -567,6 +570,7 @@ public sealed record AiOperationSettings
     public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
     public string NanoBananaMaskMode { get; init; } = "contextCrop";
+    public bool UpscaleLayerOnly { get; init; }
     public int UpscaleFactor { get; init; } = 2;
     public Composa.AI.AiExpansionMode ExpansionMode { get; init; } = Composa.AI.AiExpansionMode.MaskedRegion;
     public int ExpansionMinimumSide { get; init; } = 1024;

@@ -39,7 +39,8 @@ public sealed class AiSetupPreviewTests
 
     private static void Run(bool full, string variant)
     {
-        var wizard = new AiSetupWizard().CreateWindow();
+        var setup = new AiSetupWizard();
+        var wizard = setup.CreateWindow();
         if (!full) { wizard.Width = 820; wizard.Height = 650; }
         wizard.Show();
         Window view = wizard;
@@ -55,7 +56,7 @@ public sealed class AiSetupPreviewTests
         void Shot(string name)
         {
             Pump();
-            if (full || name is "01-start" or "02-address" or "03-install" or "28-cli" or "07-upscale" or "18-settings-api" or "04-models" or "09-tools" or "14-library" or "19-api")
+            if (full || name is "suggestion-server" or "server-expanded" or "suggestion" or "expanded-model" or "api-catalog" or "01-start" or "02-address" or "03-install" or "28-cli" or "07-upscale" or "18-settings-api" or "04-models" or "09-tools" or "14-library" or "19-api")
                 Assert.True(Screenshots.Save(view, "native-" + (full ? "" : variant + "-") + name));
         }
         try
@@ -63,6 +64,21 @@ public sealed class AiSetupPreviewTests
             Shot("01-start");
             Click("Start_comfy");
             Shot("02-address");
+            if (full || variant == "ru-LightNeutral")
+            {
+                Click("Next");
+                Shot("suggestion-server");
+                Click("ManualModels");
+                Find<ToggleButton>("Expand_ideogram-4.6-dev").IsChecked = true;
+                Shot("server-expanded");
+                Click("Match_ideogram-4.6-dev");
+                var dialog = Assert.Single(wizard.OwnedWindows);
+                Assert.Contains(dialog.GetVisualDescendants().OfType<ComboBox>(), c => c.Name == "File_Lora_magicPromptLora");
+                Assert.True(Screenshots.Save(dialog, full ? "native-match" : "native-" + variant + "-match"));
+                dialog.Close(false);
+                Pump();
+                Click("Back");
+            }
             Click("Tab_install");
             Shot("03-install");
             foreach (var vendor in new[] { "AMD", "Intel", "CPU", "NVIDIA" })
@@ -71,7 +87,12 @@ public sealed class AiSetupPreviewTests
                 Assert.Equal(1.5, Find<Button>("Device_" + vendor).BorderThickness.Left);
             }
             Click("Next");
+            Shot("suggestion");
+            Click("ManualModels");
             Shot("04-models");
+            Find<ToggleButton>("Expand_ideogram-4.6-dev").IsChecked = true;
+            Shot("expanded-model");
+            Find<ToggleButton>("Expand_ideogram-4.6-dev").IsChecked = false;
             Assert.True(Find<ToggleButton>("Select_ideogram-4.6-dev").IsChecked);
             Find<Button>("License_ideogram-4.6-dev");
             Find<ToggleButton>("Select_flux3-image-klein").IsChecked = true;
@@ -93,28 +114,31 @@ public sealed class AiSetupPreviewTests
             }
             StaticExample("cut");
             StaticExample("Siax");
-            scroll = wizard.GetVisualDescendants().OfType<ScrollViewer>().First();
-            scroll.ScrollToEnd();
-            Find<ToggleButton>("SeedVR2").IsChecked = true;
+            string[] Files() => setup.PortablePlan.Select(item => item.File).ToArray();
+            Assert.Contains("4x_NMKD-Siax_200k.pth", Files());
+            Assert.Contains("birefnet_v2_lite_dis5k_bf16.safetensors", Files());
+            Click("ExtraDetail");
+            Assert.Contains("birefnet-matting.safetensors", Files());
+            Assert.Contains("birefnet_v2_dis5k_bf16.safetensors", Files());
+            Assert.Contains("seedvr2_7b_int8_convrot.safetensors", Files());
+            Assert.DoesNotContain("4x_NMKD-Siax_200k.pth", Files());
             Shot("36-upscalers");
-            Find<ToggleButton>("SeedVR2").IsChecked = false;
-            Find<ToggleButton>("NMKD").IsChecked = true;
-            Find<ToggleButton>("BiRefNet").IsChecked = true;
+            Find<ToggleButton>("ExtraDetails").IsChecked = true;
+            var priorHeight = wizard.Height;
+            wizard.Height = 650;
+            Shot("extra-licences");
+            wizard.Height = priorHeight;
+            Click("SkipExtras");
+            Assert.DoesNotContain("birefnet-matting.safetensors", Files());
+            Assert.DoesNotContain("seedvr2_7b_int8_convrot.safetensors", Files());
+            Click("Back");
+            Click("ExtraFast");
             Click("Next");
             Shot("08-local");
             foreach (var id in new[] { "Siax", "Fog", "Light", "Geometry" }) StaticExample(id);
-            Find<ToggleButton>("Light").IsChecked = true;
-            Pump();
-            Assert.True(Find<ToggleButton>("Fog").IsChecked);
-            Assert.False(Find<ToggleButton>("Fog").IsEnabled);
+            Click("LocalDetail");
             Shot("09-tools");
-            Find<ToggleButton>("Light").IsChecked = false;
-            Assert.False(Find<ToggleButton>("Fog").IsChecked);
-            Find<ToggleButton>("Fog").IsChecked = true;
-            Find<ToggleButton>("Light").IsChecked = true;
-            Find<ToggleButton>("Light").IsChecked = false;
-            Assert.True(Find<ToggleButton>("Fog").IsChecked);
-            Find<ToggleButton>("Light").IsChecked = true;
+            Click("LocalFast");
             Click("Next");
             Shot("10-review");
             var start = Find<Button>("Settings");
@@ -210,7 +234,7 @@ public sealed class AiSetupPreviewTests
             light.SelectedIndex = 1;
             Pump();
             Click("Install_Light");
-            Find<ComboBox>("BuiltIn_Geometry").SelectedIndex = 2;
+            Find<ComboBox>("BuiltIn_Geometry").SelectedIndex = 1;
             Click("Install_Geometry");
             Pump();
             Assert.True(Find<ToggleButton>("Geometry").IsChecked);
@@ -236,6 +260,9 @@ public sealed class AiSetupPreviewTests
             var prompt = Find<TextBox>("EnhancerInstructions");
             if (full)
             {
+                // A short instruction now fits the wider single editor. Exercise scrolling with a long draft.
+                prompt.Text = string.Join("\n", Enumerable.Repeat(prompt.Text, 8));
+                Pump();
                 var viewer = prompt.GetVisualDescendants().OfType<ScrollViewer>().First();
                 view.MouseWheel(prompt.TranslatePoint(new Point(25, 25), view)!.Value, new Vector(0, -1), RawInputModifiers.None);
                 Pump();
@@ -257,7 +284,7 @@ public sealed class AiSetupPreviewTests
             pages.SelectedIndex = 1;
             Pump();
             Assert.Equal(1, Find<ComboBox>("BuiltIn_Light").SelectedIndex);
-            Assert.Equal(2, Find<ComboBox>("BuiltIn_Geometry").SelectedIndex);
+            Assert.Equal(1, Find<ComboBox>("BuiltIn_Geometry").SelectedIndex);
             Click("Tab_CLI");
             Shot("29-cli-library");
             Click("CliSettings");
@@ -352,6 +379,7 @@ public sealed class AiSetupPreviewTests
             Find<ComboBox>("ApiFormat").SelectedIndex = 1;
             Shot("46-gpt");
             Find<ComboBox>("ApiFormat").SelectedIndex = 0;
+            Shot("api-catalog");
             Click("AddById");
             Shot("19-api");
             Find<TextBox>("ApiId").Text = "studio/image-v2";
@@ -365,7 +393,8 @@ public sealed class AiSetupPreviewTests
             Click("Tab_cloud");
             Shot("21-cloud");
             Click("Back");
-            Click("Skip");
+            Click("Start_none");
+            Click("Next");
             Shot("22-no-ai");
             Click("Edit_local");
             Click("Next");

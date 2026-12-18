@@ -41,7 +41,7 @@ public sealed partial class MainWindow
         var radius = run.Height / 2;
         run.CornerRadius = new CornerRadius(radius, 0, 0, radius);
         var arrow = SceneIcon(Icons.ChevronDown, "Choose restoration model", "CameraRestoreModel", () => { });
-        var glyph = Ui.DropArrow(Avalonia.Media.Brushes.White);
+        var glyph = Ui.DropArrow(Palette.OnPrimary);
         arrow.Content = glyph;
         arrow.Classes.Add("accent");
         arrow.Width = 35;

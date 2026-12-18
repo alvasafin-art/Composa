@@ -170,7 +170,7 @@ public sealed partial class CanvasView
             if (draggedRegion is { } old) regions.Remove(old);
             if (!frame.IsEmpty && (draggedRegion != null || document.PromptRegions.Count < 1000))
             {
-                var number = draggedRegion?.Number ?? Enumerable.Range(1, 1000).First(n => document.PromptRegions.All(r => r.Number != n));
+                var number = draggedRegion?.Number ?? document.NextRegionNumber();
                 regions.Add(new(number, frame.Left, frame.Top, frame.Right, frame.Bottom));
             }
         }

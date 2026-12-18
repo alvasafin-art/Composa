@@ -25,12 +25,55 @@ public class StudioWindow : Window
 
     public StudioWindow()
     {
-        // Leave the resize border to the platform. The caption belongs to the client area.
-        WindowDecorations = WindowDecorations.BorderOnly;
+        // Win32 BorderOnly paints a second rectangular frame behind our rounded client.
+        WindowDecorations = OperatingSystem.IsWindows() ? WindowDecorations.None : WindowDecorations.BorderOnly;
+        if (OperatingSystem.IsWindows())
+        {
+            AddHandler(PointerPressedEvent, ResizeFromEdge, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            AddHandler(PointerMovedEvent, ShowResizeCursor, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        }
         Background = Brushes.Transparent;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
         Template = new FuncControlTemplate<StudioWindow>((_, scope) => BuildFrame(scope));
     }
+
+    private WindowEdge? ResizeEdge(Point point)
+    {
+        if (!CanResize || WindowState != WindowState.Normal) return null;
+        const double edge = 5;
+        bool left = point.X < edge, right = point.X >= Bounds.Width - edge;
+        if (point.Y < edge) return left ? WindowEdge.NorthWest : right ? WindowEdge.NorthEast : WindowEdge.North;
+        if (point.Y >= Bounds.Height - edge) return left ? WindowEdge.SouthWest : right ? WindowEdge.SouthEast : WindowEdge.South;
+        return left ? WindowEdge.West : right ? WindowEdge.East : null;
+    }
+
+    private void ResizeFromEdge(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && ResizeEdge(e.GetPosition(this)) is { } edge)
+        {
+            BeginResizeDrag(edge, e);
+            e.Handled = true;
+        }
+    }
+
+    private void ShowResizeCursor(object? sender, PointerEventArgs e)
+    {
+        if (e.Pointer.Captured != null || frame == null) return;
+        var type = ResizeEdge(e.GetPosition(this)) switch
+        {
+            WindowEdge.North or WindowEdge.South => StandardCursorType.SizeNorthSouth,
+            WindowEdge.West or WindowEdge.East => StandardCursorType.SizeWestEast,
+            WindowEdge.NorthWest or WindowEdge.SouthEast => StandardCursorType.TopLeftCorner,
+            WindowEdge.NorthEast or WindowEdge.SouthWest => StandardCursorType.TopRightCorner,
+            _ => (StandardCursorType?)null
+        };
+        if (type != resizeCursor)
+        {
+            resizeCursor = type;
+            frame.Cursor = type is { } value ? new Cursor(value) : null;
+        }
+    }
+    private StandardCursorType? resizeCursor;
 
     private Control BuildFrame(INameScope scope)
     {

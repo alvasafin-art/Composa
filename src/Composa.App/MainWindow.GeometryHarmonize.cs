@@ -277,12 +277,9 @@ public sealed partial class MainWindow
         var compare = Flat("Before", () => { state.Before = !state.Before; RefreshHarmonize(); RebuildOptions(); });
         compare.Content = Locale.T(state.Before ? "After" : "Before");
         compare.Name = "HarmonizeBefore";
-        var apply = Ui.TextButton("Apply", () => _ = FinishHarmonize(state, true), accent: true);
-        apply.Name = "HarmonizeApply";
-        var cancel = Flat("Cancel", () => _ = FinishHarmonize(state, false));
-        cancel.Name = "HarmonizeCancel";
+        SceneActions("Harmonize", ShowHarmonizeProperties, keep => _ = FinishHarmonize(state, keep));
         row.Children.AddRange([Ui.Label(Locale.T("Geometric Harmonize"), weight: FontWeight.SemiBold),
-            Flat("Properties", ShowHarmonizeProperties), compare, Flat("Linked Draft", () => LinkHarmonize(state)), cancel, apply]);
+            compare, Flat("Linked Draft", () => LinkHarmonize(state))]);
     }
 
     private void BuildHarmonizeProperties(StackPanel body, HarmonizeWorkspace state)

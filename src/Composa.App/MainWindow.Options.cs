@@ -284,7 +284,7 @@ public sealed partial class MainWindow
         toolActions.Children.Clear();
         toolActions.IsVisible = false;
         syncShapeColors = null;
-        optionsHost.Height = session == null || !HasStandardOptions ? double.NaN : 44;
+        optionsHost.Height = session == null ? double.NaN : 44;
         optionsHost.MinHeight = 40;
         ClearStaleLayoutProposal();
         optionsPresentation = session is { } current ? DescribeOptions(current) : default;
@@ -300,50 +300,33 @@ public sealed partial class MainWindow
         var wrap = new Controls.ToolOptionsPanel(ToggleOptions) { Classes = { "options" } };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
-        if (VisibleSceneModel is { } model)
+        if (VisibleSceneModel is { } model) ModelToolbar(row, model);
+        else if (VisibleHarmonize is { } shadow) BuildHarmonizeToolbar(row, shadow);
+        else if (VisibleCamera is { } camera) BuildCameraToolbar(row, camera);
+        else if (VisibleDepthEdit is { } depth)
         {
-            ModelToolbar(row, model);
-            InstallToolOptions(row);
-            return;
-        }
-        if (VisibleHarmonize is { } shadow)
-        {
-            BuildHarmonizeToolbar(row, shadow);
-            InstallToolOptions(row);
-            return;
-        }
-        if (VisibleCamera is { } camera)
-        {
-            BuildCameraToolbar(row, camera);
-            InstallToolOptions(row);
-            return;
-        }
-        if (VisibleDepthEdit is { } depth)
-        {
-            var apply = Ui.TextButton("Apply", () => FinishSceneDepth(depth, true), accent: true);
-            apply.Name = "DepthApply";
-            depth.ApplyButton = apply;
-            apply.IsEnabled = depth.ReadyToApply;
-            var cancel = Flat("Cancel", () => FinishSceneDepth(depth, false));
-            cancel.Name = "DepthCancel";
-            Add(Ui.Label(Locale.T(DepthName(depth.Draft.Kind)), weight: Avalonia.Media.FontWeight.SemiBold),
-                Flat("Properties", ShowSceneDepthProperties));
+            Add(Ui.Label(Locale.T(DepthName(depth.Draft.Kind)), weight: Avalonia.Media.FontWeight.SemiBold));
             if (depth.Draft.Kind == SceneDepthKind.SceneLight) Add(Flat("Linked Draft", () => LinkDepth(depth)));
-            Add(cancel, apply);
-            InstallToolOptions(row);
-            return;
+            depth.ApplyButton = SceneActions("Depth", ShowSceneDepthProperties, keep => FinishSceneDepth(depth, keep));
+            depth.ApplyButton.IsEnabled = depth.ReadyToApply;
         }
-        if (VisibleMockup is { } mockup)
+        else if (VisibleMockup is { } mockup)
         {
             Add(Ui.Label(Locale.T("Smart Mockup"), weight: Avalonia.Media.FontWeight.SemiBold));
-            var props = Flat("Properties", ShowSmartMockupProperties);
-            props.Name = "MockupShowProperties";
-            var cancel = Flat("Cancel", () => FinishSmartMockup(mockup, false));
-            cancel.Name = "MockupCompactCancel";
-            var apply = Ui.TextButton("Apply", () => FinishSmartMockup(mockup, true), accent: true);
-            apply.Name = "MockupCompactApply";
-            Add(props, cancel, apply);
-            InstallToolOptions(row);
+            mockup.ApplyButton = SceneActions("Mockup", ShowSmartMockupProperties, keep => FinishSmartMockup(mockup, keep));
+            mockup.ApplyButton.IsEnabled = mockup.CanApply;
+        }
+        if (!HasStandardOptions)
+        {
+            foreach (var item in row.Children.ToArray())
+            {
+                row.Children.Remove(item);
+                wrap.Children.Add(new Controls.ToolOptionsPanel.Field
+                {
+                    Child = item, Padding = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            InstallToolOptions(wrap);
             return;
         }
         void AddFindObject()
@@ -396,12 +379,10 @@ public sealed partial class MainWindow
                     break;
                 }
                 Add(Title("Move"));
+                BuildMoveOptions(row);
                 if (s.IsEditingChannel) { BuildTransformFields(row); break; }
                 var geometry = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Classes = { "options" } };
                 BuildTransformFields(geometry);
-                // Auto Select and the transform handles belong to Move; numeric geometry belongs to its inspector.
-                foreach (var toggle in geometry.Children.OfType<CheckBox>().ToArray())
-                { geometry.Children.Remove(toggle); row.Children.Add(toggle); }
                 if (geometry.Children.Count == 5 && s.IndependentMaskTarget == null && s.ActiveLayer?.PlacedGradient == null &&
                     s.ActiveLayer?.IsAdjustment != true && (s.Document.SelectedLayerIds.Count == 1 || SupportsMixedGeometry(s)))
                     moveCoordinates = CoordinateGrid(geometry);
@@ -692,10 +673,11 @@ public sealed partial class MainWindow
                     action.VerticalContentAlignment = VerticalAlignment.Center;
                     action.Padding = new Thickness(9, 0);
                 }
+                static bool IsSwitchOption(Control option) => option is CheckBox || option.Name == "MoveSelectionTarget";
                 var boundary = previous != null && (previous.Classes.Contains("tool-title") ||
-                    (control is CheckBox) != (previous is CheckBox) ||
+                    IsSwitchOption(control) != IsSwitchOption(previous) ||
                     control.Name is "AlignmentReference" or "TransformActions" or "ToolTextAlignment" or "ToolTextLeading");
-                var gap = control is Controls.SliderField ? 16 : control is CheckBox ? 14 : 7;
+                var gap = control is Controls.SliderField ? 16 : IsSwitchOption(control) ? 14 : 7;
                 Control item = control;
                 Border? line = null;
                 if (boundary)
@@ -1464,20 +1446,34 @@ public sealed partial class MainWindow
         return button;
     }
 
+    private void BuildMoveOptions(StackPanel row)
+    {
+        var s = session!;
+        var target = Ui.Combo(new[] { false, true }, canvas.PickIndividualLayers,
+            layer => Locale.T(layer ? "Layer" : "Group"),
+            layer => { canvas.PickIndividualLayers = layer; RememberToolSettings(); }, 96);
+        target.Name = "MoveSelectionTarget";
+        target.IsEnabled = canvas.AutoSelect && !s.IsEditingChannel && s.IndependentMaskTarget == null;
+        Locale.Tip(target, "Select a group or pick a layer inside it with one click.");
+        var autoSelect = Ui.Switch("Auto Select", canvas.AutoSelect, enabled =>
+        {
+            canvas.AutoSelect = enabled;
+            target.IsEnabled = enabled && s.IndependentMaskTarget == null && !s.IsEditingChannel;
+            RememberToolSettings();
+        });
+        autoSelect.IsEnabled = !s.IsEditingChannel;
+        Locale.Tip(autoSelect, "Click a layer's pixels to select it. Off, a drag moves the current layer from anywhere; Ctrl-click still picks.");
+        row.Children.Add(autoSelect);
+        row.Children.Add(target);
+        row.Children.Add(Ui.Switch("Controls", canvas.ShowTransformControls, v => { canvas.ShowTransformControls = v; canvas.InvalidateCanvas(); RememberToolSettings(); }));
+        if (s.IndependentMaskTarget != null) row.Children.Add(Ui.Label(Locale.T("Mask"), Palette.Secondary));
+    }
+
     private void BuildTransformFields(StackPanel row, bool properties = false)
     {
         var s = session!;
         var target = transformTarget;
         var layer = s.IsEditingChannel ? s.ChannelControlLayer : s.ActiveLayer;
-        if (!properties)
-        {
-            var autoSelect = Ui.Switch("Auto Select", canvas.AutoSelect, v => { canvas.AutoSelect = v; RememberToolSettings(); });
-            autoSelect.IsEnabled = !s.IsEditingChannel;
-            Locale.Tip(autoSelect, "Click a layer's pixels to select it. Off, a drag moves the current layer from anywhere; Ctrl-click still picks.");
-            row.Children.Add(autoSelect);
-            row.Children.Add(Ui.Switch("Controls", canvas.ShowTransformControls, v => { canvas.ShowTransformControls = v; canvas.InvalidateCanvas(); RememberToolSettings(); }));
-            if (s.IndependentMaskTarget != null) row.Children.Add(Ui.Label(Locale.T("Mask"), Palette.Secondary));
-        }
         if (layer == null || layer.Pixels == null && s.IndependentMaskTarget != layer)
         {
             if (layer != null) row.Children.Add(Ui.Label(Locale.T(layer.IsGroup ? "Moves every layer in the folder" : "This layer has no pixels"), Palette.Secondary));

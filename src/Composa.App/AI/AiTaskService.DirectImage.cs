@@ -263,7 +263,7 @@ public sealed partial class AiTaskService
             else
             {
                 Insert(editor, request.Task, mode, remaining, placement, inputs: prepared, variants: remaining.Count > 1 || request.CollectVariants,
-                    appendTo: request.AppendToVariants, localOutputMask: outputMask, layerOnly: layerOnly, preserveUpscalePixels: upscale && generator.IsGemini);
+                    appendTo: request.AppendToVariants, localOutputMask: outputMask, upscaleLayerOnly: request.Settings.UpscaleLayerOnly, layerOnly: layerOnly, preserveUpscalePixels: upscale && generator.IsGemini);
                 remaining.Clear();
             }
             var total = charges.Count == variants && charges.All(rate => rate.Currency == charges[0].Currency)

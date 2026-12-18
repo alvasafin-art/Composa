@@ -1,0 +1,56 @@
+{
+  "id": "bria-selection",
+  "modelName": "Bria Remove Background",
+  "displayName": "Bria Remove Background",
+  "manifestVersion": 1,
+  "minimumComfyVersion": "0.37.0",
+  "requiredNodeTypes": [
+    "BriaRemoveImageBackground",
+    "LoadImage",
+    "SaveImage"
+  ],
+  "requiredAssets": [],
+  "workflows": [
+    {
+      "id": "selection",
+      "version": 1,
+      "file": "workflows/selection.json",
+      "outputNodes": [
+        "save"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "task": "selectSubject",
+      "version": 1,
+      "workflow": "selection",
+      "outputMode": "selection",
+      "inputs": {
+        "sourceImage": {
+          "nodeId": "source",
+          "input": "image"
+        }
+      }
+    },
+    {
+      "task": "objectSelection",
+      "version": 1,
+      "workflow": "selection",
+      "outputMode": "selection",
+      "inputs": {
+        "sourceImage": {
+          "nodeId": "source",
+          "input": "image"
+        }
+      }
+    }
+  ],
+  "parameters": [],
+  "lora": {
+    "supported": false,
+    "maximum": 0
+  },
+  "paidApi": true,
+  "apiModel": "BriaRemoveImageBackground"
+}

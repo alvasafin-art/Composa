@@ -19,6 +19,7 @@ public sealed partial class MainWindow
     private sealed class ModelWorkspace(SceneModelDraft draft)
     {
         public SceneModelDraft Draft { get; } = draft;
+        public Button? ApplyButton;
         public SceneModelDraft.GestureComposite Gesture { get; } = new(draft, ModelGestureEdge);
         public bool Closed;
         public EditorSession? Linked;
@@ -327,13 +328,10 @@ public sealed partial class MainWindow
     {
         var mode = Flat(state.Before ? "After" : "Before", () => { state.Before = !state.Before; RefreshSceneModel(); RebuildOptions(); });
         mode.Name = "SceneModelBefore";
-        var cancel = Flat("Cancel", () => _ = FinishSceneModel(state, false));
-        cancel.Name = "SceneModelCancel";
-        var apply = Ui.TextButton("Apply", () => _ = FinishSceneModel(state, true), accent: true);
-        apply.Name = "SceneModelApply";
-        apply.IsEnabled = state.Draft.Ready;
+        state.ApplyButton = SceneActions("SceneModel", ShowSceneModelProperties, keep => _ = FinishSceneModel(state, keep));
+        state.ApplyButton.IsEnabled = state.Draft.Ready;
         row.Children.AddRange([Ui.Label(Locale.T("3D Model"), weight: FontWeight.SemiBold),
-            Flat("Properties", ShowSceneModelProperties), mode, Flat("Linked Draft", () => LinkSceneModel(state)), cancel, apply]);
+            mode, Flat("Linked Draft", () => LinkSceneModel(state))]);
     }
 
     private void ModelProperties(StackPanel body, ModelWorkspace state)
@@ -392,8 +390,7 @@ public sealed partial class MainWindow
             occlusion.IsChecked = recipe.Occlude;
             place.IsEnabled = state.Draft.Ready;
             place.Classes.Set("accent", state.Placing);
-            if (state.Draft.Ready && toolOptionsHost.Child is StackPanel options)
-                if (options.Children.OfType<Button>().FirstOrDefault(button => button.Name == "SceneModelApply") is { } button) button.IsEnabled = true;
+            if (state.ApplyButton != null) state.ApplyButton.IsEnabled = state.Draft.Ready;
             status.Text = Locale.T(state.Status ?? (state.Placing ? "Click the floor or tabletop under the model." : "Drag the base, rotation ring or scale square."));
             sync = false;
         };

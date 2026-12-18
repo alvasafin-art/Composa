@@ -19,9 +19,12 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    // The tool strip belongs to the window. Each document keeps its own prompt and results.
+    private bool aiToolsOpen;
+
     private sealed class ToolbarDraft
     {
-        internal bool Open, Prompt, HasSelection, HideResults;
+        internal bool Prompt, HasSelection, HideResults;
         internal AiTaskKind? Task;
         internal Tool ReturnTool = Tool.Move;
         internal int First;
@@ -95,13 +98,13 @@ public sealed partial class MainWindow
         {
             if (session == null) return;
             var state = ToolbarState;
-            state.Open = !state.Open;
+            aiToolsOpen = !aiToolsOpen;
             state.HideResults = false;
-            if (state.Open && automaticDockTask == AiTaskKind.GenerateImage && !state.Prompt)
+            if (aiToolsOpen && automaticDockTask == AiTaskKind.GenerateImage && !state.Prompt)
                 OpenToolbarPrompt(AiTaskKind.GenerateImage);
             else
             {
-                if (!state.Open && session.Tool == Tool.PromptRegion) FinishAiRegions();
+                if (!aiToolsOpen && session.Tool == Tool.PromptRegion) FinishAiRegions();
                 RefreshAiUi();
             }
         });
@@ -162,7 +165,7 @@ public sealed partial class MainWindow
     {
         if (session == null) return;
         var state = ToolbarState;
-        state.Open = state.Prompt = true;
+        aiToolsOpen = state.Prompt = true;
         state.HideResults = false;
         state.HasSelection = session.Selection != null;
         state.Task = task;
@@ -192,7 +195,7 @@ public sealed partial class MainWindow
 
     private bool ToolbarAiKey(KeyEventArgs e)
     {
-        if (!editorInToolbar || session == null || settings.CanvasOnly || !ToolbarState.Open) return false;
+        if (!editorInToolbar || session == null || settings.CanvasOnly || !aiToolsOpen) return false;
         if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control && aiFloatingPrompt.IsKeyboardFocusWithin)
         {
             if (aiFloatingGenerate?.IsEnabled == true && aiInlineRun?.Holding == false) _ = LaunchToolbarAi(1);
@@ -286,12 +289,13 @@ public sealed partial class MainWindow
         var menu = AiCommandMenu(PlacementMode.TopEdgeAlignedRight);
         var w = owner.Document.Width;
         var h = owner.Document.Height;
-        void Preset(string title, int width, int height)
+        bool CurrentDocument() => session == owner && owner.Document.Width == w && owner.Document.Height == h;
+        MenuItem Preset(string title, int width, int height)
         {
-            var item = new MenuItem { Header = Locale.T(title), Icon = Icons.Create(Icons.Crop, 16) };
+            var item = new MenuItem { Header = Locale.T(title) };
             item.Click += (_, _) =>
             {
-                if (session != owner || owner.Document.Width != w || owner.Document.Height != h) return;
+                if (!CurrentDocument()) return;
                 HideToolbarPrompt(true);
                 SelectTool(Tool.Crop);
                 if (width == 0) return;
@@ -299,23 +303,39 @@ public sealed partial class MainWindow
                 var top = (h - height) / 2;
                 canvas.PreviewExpansion(new SKRectI(left, top, left + width, top + height));
             };
-            menu.Items.Add(item);
+            return item;
         }
-        foreach (int percent in new[] { 10, 20 })
-            Preset("+" + percent + " %", w + 2 * Math.Max(1, w * percent / 100), h + 2 * Math.Max(1, h * percent / 100));
-        foreach (var (x, y) in new[] { (1, 1), (4, 5), (16, 9), (9, 16) })
+
+        menu.Items.Add(Preset("+20 %", w + 2 * Math.Max(1, w / 5), h + 2 * Math.Max(1, h / 5)));
+        menu.Items.Add(Preset(owner.ActiveArtboard == null ? "To canvas edges" : "To artboard edges", w, h));
+        menu.Items.Add(Preset("Set bounds manually", 0, 0));
+        menu.Items.Add(new Separator());
+        var more = new MenuItem { Header = Locale.T("Advanced settings") };
+        foreach (var (x, y) in new[] { (1, 1), (5, 4), (4, 3), (16, 9), (2, 1), (4, 5), (3, 4), (9, 16), (1, 2) })
         {
             int unit = Math.Max((w + x - 1) / x, (h + y - 1) / y);
-            if (unit * x != w || unit * y != h) Preset($"{x} ∶ {y}", unit * x, unit * y);
+            var item = Preset($"{x} ∶ {y}", unit * x, unit * y);
+            item.IsEnabled = unit * x != w || unit * y != h;
+            double scale = 16d / Math.Max(x, y);
+            item.Icon = new Border
+            {
+                Width = x * scale, Height = y * scale, CornerRadius = new CornerRadius(2.5),
+                BorderBrush = Palette.IconForeground, BorderThickness = new Thickness(1.4),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            more.Items.Add(item);
         }
-        Preset(owner.ActiveArtboard == null ? "To canvas edges" : "To artboard edges", w, h);
-        Preset("Set bounds manually", 0, 0);
         if (owner.Selection != null || CropExpands)
         {
             var run = new MenuItem { Header = Locale.T("Generative expand") };
-            run.Click += (_, _) => ChooseToolbarOperation(AiTaskKind.GenerativeExpand);
-            menu.Items.Add(run);
+            run.Click += (_, _) =>
+            {
+                if (CurrentDocument()) ChooseToolbarOperation(AiTaskKind.GenerativeExpand);
+            };
+            more.Items.Add(new Separator());
+            more.Items.Add(run);
         }
+        menu.Items.Add(more);
         menu.ShowAt(anchor);
     }
 
@@ -335,7 +355,7 @@ public sealed partial class MainWindow
 
         var state = ToolbarState;
         aiToggle.Background = ToolbarBusy ? Palette.Selected : Brushes.Transparent;
-        aiComposer.IsVisible = state.Open && state.Prompt;
+        aiComposer.IsVisible = aiToolsOpen && state.Prompt;
         aiBoxButton.IsVisible = RegionPrompt.Supports(EditorTask);
         aiBoxButton.Background = session!.Tool == Tool.PromptRegion ? Palette.Selected : Brushes.Transparent;
         if (toolbarTitle != (EditorTask, Locale.Language))
@@ -360,7 +380,7 @@ public sealed partial class MainWindow
         aiPropertyRegions.IsVisible = inspector && aiComposer.IsVisible && RegionPrompt.Supports(EditorTask)
             && session.Document.PromptRegions.Count > 0;
         aiPropertyRegions.Padding = new Thickness(8);
-        aiPropertyRegions.MaxHeight = Math.Clamp(inspectorHost.Bounds.Height * .45, 90, 240);
+        UpdateRegionListHeight();
         aiRegionHost.IsVisible = !inspector && RegionPrompt.Supports(EditorTask) && session.Document.PromptRegions.Count > 0;
         RefreshToolbarResults(inspector && !settings.AiResultsBelow);
         aiPropertiesHost.IsVisible = aiPropertyRegions.IsVisible || aiPropertyResults.IsVisible;
@@ -409,7 +429,7 @@ public sealed partial class MainWindow
         try
         {
             bool bottom = settings.ToolsPosition == "Bottom";
-            bool open = editorInToolbar && session != null && ToolbarState.Open && !settings.CanvasOnly && previewContext == null;
+            bool open = editorInToolbar && session != null && aiToolsOpen && !settings.CanvasOnly && previewContext == null;
             bool compact = bottom && !settings.AiToolbarLabels && canvas.Bounds.Width >= 380;
             aiQuick.IsVisible = open && compact;
             toolBridge.IsVisible = !bottom || canvas.Bounds.Width >= 180;
@@ -537,7 +557,7 @@ public sealed partial class MainWindow
         aiResultBar.Child = aiPropertyResults.Child = null;
         if (session?.AiVariantGroup is not { } group || group.Children.Count == 0) return;
         var state = ToolbarState;
-        if (!inspector && (!state.Open || state.Prompt || state.HideResults && state.Group == group.Id)) return;
+        if (!inspector && (!aiToolsOpen || state.Prompt || state.HideResults && state.Group == group.Id)) return;
         var selected = Math.Max(0, group.Children.FindIndex(layer => layer.Visible));
         var count = group.Children.Count;
         if (state.Group != group.Id) { state.Group = group.Id; state.First = 0; }

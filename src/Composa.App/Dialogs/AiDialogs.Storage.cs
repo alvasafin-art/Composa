@@ -16,10 +16,14 @@ public static partial class AiDialogs
         private readonly Dictionary<string, string> libraries;
         private string? address;
         internal Control View { get; }
+        internal bool StartWithComposa { get; set; }
+        internal bool UsesManaged => address == ManagedComfy.Endpoint &&
+            string.Equals(installation.Text?.Trim().Trim('"'), ManagedComfy.Folder, StringComparison.OrdinalIgnoreCase);
         internal event Action? Changed;
 
         internal LocalComfyFields(Window owner, Settings settings)
         {
+            StartWithComposa = settings.StartManagedComfy;
             installations = new(settings.ComfyLocalInstallations);
             libraries = new(settings.ComfyLocalLibraries);
             installation.TextChanged += (_, _) => Changed?.Invoke();
@@ -65,6 +69,7 @@ public static partial class AiDialogs
         internal void Save(Settings settings)
         {
             if (address != null) Store(address);
+            settings.StartManagedComfy = StartWithComposa;
             settings.ComfyLocalInstallations = installations;
             settings.ComfyLocalLibraries = libraries;
         }
@@ -83,7 +88,7 @@ public static partial class AiDialogs
         }
     }
 
-    private static Control ManagedComfyControls(TextBox url, LocalComfyFields fields, CancellationToken lifetime)
+    private static Control ManagedComfyControls(TextBox url, LocalComfyFields fields, CancellationToken lifetime, IReleaseSource releases)
     {
         var packages = ManagedComfy.Packages;
         if (packages.Length == 0) return new Border { IsVisible = false };
@@ -94,14 +99,93 @@ public static partial class AiDialogs
         variant.MaxWidth = 440;
         variant.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
         var install = Ui.TextButton("Install ComfyUI Portable", () => { });
-        var run = Ui.TextButton("Start local ComfyUI", () => { });
+        var run = Ui.TextButton("Start", () => { });
+        var update = Ui.TextButton("Update", () => { });
+        update.Name = "UpdateManagedComfy";
+        var check = Ui.TextButton("Check for updates", () => { });
+        check.Name = "CheckManagedComfy";
+        var startup = Ui.Switch("Start with Composa", fields.StartWithComposa, value => fields.StartWithComposa = value);
+        startup.Name = "StartManagedComfy";
         var status = Caption("");
+        var hint = Caption("");
+        var packageField = SetupField("ComfyUI Portable package", variant, install);
+        var actions = Ui.Row(8, run, update, check);
+        var heading = Heading("ComfyUI Portable", 17);
+        heading.Name = "ManagedComfyVersion";
+        var versionStatus = Caption("");
+        versionStatus.Name = "ManagedComfyUpdateStatus";
+        ReleaseVersion? current = null, latest = null;
+        bool viewed = false, attempted = false, checking = false;
+        bool HasUpdate() => latest is { } available && current is { } local && available.CompareTo(local) > 0;
+        var cpu = Ui.Switch("Start on CPU", ManagedComfy.CpuOnly, _ => { });
+        var title = Ui.Column(6, heading, versionStatus, hint);
+        var header = Columns("*,Auto", title, actions);
+        header.ColumnSpacing = 18;
+        var controls = SettingsGroup(Ui.Column(20, header, startup, Disclosure("Advanced settings", cpu, out _)));
+        async Task CheckVersion()
+        {
+            if (checking || lifetime.IsCancellationRequested || ManagedComfy.Installation is not { } installation) return;
+            attempted = checking = true;
+            current = ManagedComfy.InstalledVersion(installation.Root);
+            latest = null;
+            Refresh();
+            latest = await ManagedComfy.LatestStableAsync(releases, lifetime);
+            checking = false;
+            if (!lifetime.IsCancellationRequested) Refresh();
+        }
+        controls.EffectiveViewportChanged += async (_, e) =>
+        {
+            if (viewed || !controls.IsEffectivelyVisible || !e.EffectiveViewport.Intersects(new Avalonia.Rect(controls.Bounds.Size))) return;
+            viewed = true;
+            if (UpdateCheck.DisabledByEnvironment && releases is GitHubReleaseSource)
+            {
+                if (ManagedComfy.Installation is { } installation) current = ManagedComfy.InstalledVersion(installation.Root);
+                Refresh();
+                return;
+            }
+            await CheckVersion();
+        };
+        check.Click += async (_, _) => await CheckVersion();
         void Refresh()
         {
-            install.IsEnabled = ManagedComfy.Installation == null;
-            run.IsEnabled = ManagedComfy.Installation != null;
-            run.Content = Locale.T(ManagedComfy.IsRunning ? "Stop local ComfyUI" : "Start local ComfyUI");
+            var installed = ManagedComfy.Installation != null;
+            packageField.IsVisible = !installed;
+            install.IsEnabled = !SettingsTransfer.IsBusy;
+            controls.IsVisible = installed;
+            var running = ManagedComfy.IsRunning;
+            run.IsEnabled = installed && !SettingsTransfer.IsBusy;
+            run.Content = Locale.T(running ? "Stop" : "Start");
+            cpu.IsEnabled = !running;
+            var available = HasUpdate();
+            heading.Text = current == null ? "ComfyUI Portable" : $"ComfyUI Portable {current}";
+            versionStatus.Text = checking ? Locale.T("Checking for updates…") :
+                !attempted ? "" :
+                latest == null ? Locale.T("Could not check for updates.") :
+                current == null ? string.Format(Locale.T("Installed version unknown. Latest stable version: {0}."), latest) :
+                available ? string.Format(Locale.T("Version {0} is available"), latest) :
+                Locale.T("No updates available");
+            versionStatus.IsVisible = attempted;
+            versionStatus.Foreground = available ? Palette.SettingsSuccessText : Palette.Secondary;
+            update.IsVisible = available;
+            update.IsEnabled = installed && available && !running && !SettingsTransfer.IsBusy;
+            check.IsVisible = !available;
+            check.IsEnabled = !checking && !SettingsTransfer.IsBusy;
+            startup.IsEnabled = fields.UsesManaged;
+            hint.Text = running && available ? Locale.T("Stop local ComfyUI before updating.") :
+                !fields.UsesManaged ? Locale.T("Select this installation to enable automatic startup.") : "";
+            hint.IsVisible = hint.Text.Length > 0;
+            status.IsVisible = !string.IsNullOrWhiteSpace(status.Text);
         }
+        fields.Changed += Refresh;
+        SettingsTransfer.Changed += Refresh;
+        lifetime.Register(() => SettingsTransfer.Changed -= Refresh);
+        update.Click += async (_, _) =>
+        {
+            if (!HasUpdate() || ManagedComfy.IsRunning || SettingsTransfer.IsBusy) return;
+            status.Text = "";
+            if (await SettingsTransfer.Run("Updating ComfyUI Portable…", (_, token) => ManagedComfy.UpdateAsync(token)))
+                await CheckVersion();
+        };
         void SelectManaged()
         {
             url.Text = ManagedComfy.Endpoint;
@@ -113,7 +197,7 @@ public static partial class AiDialogs
             if (AiSetupWizard.Package(selected) is not { } package) return;
             if (await SettingsTransfer.Run("Installing ComfyUI Portable…", (progress, token) => Task.Run(() =>
                 ManagedComfy.InstallAsync(package, progress, token), token)) && !lifetime.IsCancellationRequested)
-                { ManagedComfy.SetProcessor(selected == 3); SelectManaged(); }
+                { cpu.IsChecked = selected == 3; ManagedComfy.SetProcessor(selected == 3); SelectManaged(); }
             Refresh();
         };
         run.Click += async (_, _) =>
@@ -122,6 +206,7 @@ public static partial class AiDialogs
             {
                 if (ManagedComfy.IsRunning) { ManagedComfy.Stop(); status.Text = ""; return; }
                 if (SettingsTransfer.IsBusy) return;
+                run.IsEnabled = false;
                 using var client = new ComfyClient(ManagedComfy.Endpoint) { ConnectionTimeout = TimeSpan.FromSeconds(1) };
                 try
                 {
@@ -130,7 +215,8 @@ public static partial class AiDialogs
                     return;
                 }
                 catch (Exception error) when (error is HttpRequestException or OperationCanceledException && !lifetime.IsCancellationRequested) { }
-                ManagedComfy.Start(selected == 3);
+                if (lifetime.IsCancellationRequested || SettingsTransfer.IsBusy) return;
+                ManagedComfy.Start(cpu.IsChecked == true);
                 SelectManaged();
                 status.Text = Locale.T("ComfyUI is starting. Test the connection when it is ready.");
             }
@@ -140,7 +226,7 @@ public static partial class AiDialogs
             finally { Refresh(); }
         };
         Refresh();
-        return Ui.Column(8, SetupField("ComfyUI Portable package", variant, install), run, status, SettingsTransfer.View(lifetime));
+        return Ui.Column(8, packageField, controls, status, SettingsTransfer.View(lifetime));
     }
 
     private static Button BrowseFolder(Window owner, TextBox field)

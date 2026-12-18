@@ -216,6 +216,19 @@ public class AiInfrastructureTests
         Assert.Equal(SKColors.White, decoded.GetPixel(2, 1));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Upscale_target_controls_canvas_resize(bool layerOnly)
+    {
+        var session = EditorSession.NewCanvas(20, 16, SKColors.White);
+        var upscaled = Pixels.NewColor(40, 32);
+        AiTaskService.Insert(new EditorCommandService(session), AiTaskKind.Upscale, AiOutputMode.NewLayer,
+            [upscaled], new SKRectI(0, 0, 20, 16), upscaleLayerOnly: layerOnly);
+        Assert.Equal(layerOnly ? (20, 16) : (40, 32), (session.Document.Width, session.Document.Height));
+        Assert.Equal((40d, 32d), (session.ActiveLayer!.Transform.Width, session.ActiveLayer.Transform.Height));
+    }
+
     [Fact]
     public void Upscale_selection_keeps_canvas_size_and_inserts_a_fitted_masked_patch()
     {

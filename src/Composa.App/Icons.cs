@@ -26,6 +26,13 @@ public static partial class Icons
     public static readonly Icon MarqueeEllipse = Packed("marquee-ellipse");
     public static readonly Icon Lasso = Packed("lasso");
     public static readonly Icon PolygonLasso = Packed("polygon-lasso");
+    internal static readonly Icon CloudService = new(null,
+        "M6.5 19C3.45 19 1 16.65 1 13.75C1 11.2 2.85 9 5.3 8.65C6.2 5.85 8.7 4 11.7 4" +
+        "C15.1 4 17.95 6.54 18.45 9.75C21.03 9.9 23 11.92 23 14.37C23 16.92 20.92 19 18.3 19Z");
+    internal static readonly Icon Terminal = new(null,
+        "F0 M5 3.5H19Q23 3.5 23 7.5V16.5Q23 20.5 19 20.5H5Q1 20.5 1 16.5V7.5Q1 3.5 5 3.5Z " +
+        "M5.7 9.7A1 1 0 0 1 7.1 8.3L10.5 11.3Q11.25 12 10.5 12.7L7.1 15.7A1 1 0 0 1 5.7 14.3L8.3 12Z " +
+        "M13 14H17.5A1 1 0 0 1 17.5 16H13A1 1 0 0 1 13 14Z");
     public static readonly Icon Wand = Packed("wand");
     public static readonly Icon Crop = Packed("crop");
     public static readonly Icon Artboard = new("M4 8h16 M4 16h16 M8 4v16 M16 4v16");
@@ -63,6 +70,7 @@ public static partial class Icons
     internal static readonly Icon Upscale = Packed("upscale");
     internal static readonly Icon Harmonize = Packed("harmonize");
     internal static readonly Icon RemoveBackground = Packed("remove-background");
+    internal static readonly Icon Models = Packed("models");
     internal static readonly Icon CreateImage = Packed("create-image");
     internal static readonly Icon AiEdit = Packed("image-edit");
     internal static readonly Icon MinimizePrompt = new("M5 12H19");

@@ -90,7 +90,14 @@ internal sealed class ConnectionModelCatalog
         catch (FormatException) { }
         fetch = compactSetup ? SetupLink("Get available models", () => { }) : Ui.TextButton("Get available models", () => { });
         fetch.Name = images ? "FetchImageApiModels" : "FetchTextApiModels";
-        add = Ui.TextButton("Add model", () => { if (current != null) { Entries().Add(new("", "")); Render(); } });
+        void AddEntry()
+        {
+            if (current == null) return;
+            Entries().Add(new("", ""));
+            Render();
+        }
+        add = compactSetup ? Ui.TextButton("Add model", AddEntry) : AddModelById(AddEntry);
+        add.Name = images ? "AddImageApiModel" : "AddTextApiModel";
         reset = SetupLink("Reset catalog", () =>
         {
             if (current == null) return;
@@ -109,7 +116,7 @@ internal sealed class ConnectionModelCatalog
             }
         };
         fetch.Classes.Add("flat");
-        add.HorizontalAlignment = HorizontalAlignment.Stretch;
+        if (compactSetup) add.HorizontalAlignment = HorizontalAlignment.Stretch;
         var toolbar = new WrapPanel { ItemSpacing = 5, LineSpacing = 4, Children = { reset, fetch } };
         if (compactSetup)
         {
@@ -136,9 +143,7 @@ internal sealed class ConnectionModelCatalog
         {
             View = new Border
             {
-                BorderBrush = Palette.SettingsLine, BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(0, 8, 0, 0),
-                Margin = new Thickness(0, 16, 0, 0),
+                Margin = new Thickness(0, 10, 0, 0),
                 Child = Ui.Column(7, Columns("*,Auto", Heading(images
                     ? Locale.Language == "ru" ? "Модели для изображений" : "Image models"
                     : Locale.Language == "ru" ? "Языковые модели" : "Language models", 15), toolbar), status, new ScrollViewer { MaxHeight = 240, Content = rows }, add)

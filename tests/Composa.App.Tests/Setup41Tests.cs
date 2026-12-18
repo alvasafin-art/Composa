@@ -104,19 +104,100 @@ public class Setup41Tests
         {
             Dispatcher.UIThread.RunJobs();
             Press(dialog, "Start_none");
-            foreach (var id in new[] { "Siax", "Fog", "Light", "Geometry" })
-                Assert.True(Find<ToggleSwitch>(dialog, id).IsChecked);
-            Find<ToggleSwitch>(dialog, "Siax").IsChecked = false;
-            Assert.Equal(SiaxUpscaler.Model, Assert.Single(wizard.RemovalPlan()));
-            Find<ToggleSwitch>(dialog, "Siax").IsChecked = true;
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "4x NMKD Siax 200k");
+            Press(dialog, "LocalDetail");
             Assert.Empty(wizard.RemovalPlan());
-            Find<ToggleSwitch>(dialog, "Light").IsChecked = false;
-            Assert.DoesNotContain(RelativeSceneDepth.Model, wizard.RemovalPlan());
-            Press(dialog, "Back");
-            Press(dialog, "Skip");
+            Press(dialog, "LocalFast");
+            Assert.Contains(wizard.SelectedGroups, g => g.Files.Contains(RelativeSceneDepth.Model));
             Assert.Empty(wizard.RemovalPlan());
         }
         finally { dialog.Close(); }
+    }
+
+    private sealed class PortableReleases : IReleaseSource
+    {
+        internal string? Tag = "v0.49.0";
+        public Task<ReleaseInfo?> Latest(CancellationToken cancel) => Task.FromResult(Tag == null ? null :
+            new ReleaseInfo(Tag, "https://example.com", false));
+    }
+
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1220, true)]
+    [InlineData("en", EditorTheme.LightNeutral, 920, false)]
+    [InlineData("ru", EditorTheme.DarkNeutral, 920, false)]
+    public async Task Portable_startup_changes_only_on_save(string language, EditorTheme theme, int width, bool save)
+    {
+        if (ManagedComfy.Packages.Length == 0) return;
+        var app = (App)Application.Current!;
+        var previous = (Locale.Language, app.CurrentTheme, AiStorage.Root, OnnxModels.UserDirectory);
+        var temp = Directory.CreateTempSubdirectory("composa-portable-test-");
+        var owner = new Window();
+        try
+        {
+            var settings = new Settings { AiStorageDirectory = temp.FullName, Theme = theme };
+            settings.ComfyLocalInstallations[ManagedComfy.Endpoint] = ".";
+            AiStorage.Initialize(settings);
+            var root = Directory.CreateDirectory(Path.Combine(ManagedComfy.Folder, "ComfyUI")).FullName;
+            File.WriteAllText(Path.Combine(ManagedComfy.Folder, ManagedComfy.OwnerMarker), "test");
+            File.WriteAllText(Path.Combine(root, "main.py"), "");
+            File.WriteAllText(Path.Combine(root, "folder_paths.py"), "");
+            var versionFile = Path.Combine(root, "comfyui_version.py");
+            File.WriteAllText(versionFile, "__version__ = \"0.48.0\"");
+            var releases = new PortableReleases { Tag = save ? null : "v0.49.0" };
+            Assert.NotNull(ManagedComfy.Installation);
+            Locale.Language = language;
+            app.ApplyTheme(theme);
+            owner.Show();
+            var service = new AiTaskService(() => settings.ComfyServerUrl, Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+            var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 0, comfyReleases: releases);
+            var dialog = Assert.Single(owner.OwnedWindows);
+            dialog.Width = width;
+            dialog.Height = 840;
+            Dispatcher.UIThread.RunJobs();
+            var startup = Find<CheckBox>(dialog, "StartManagedComfy");
+            Assert.True(startup.IsChecked);
+            Assert.True(startup.IsEffectivelyVisible && startup.IsEnabled);
+            var update = Find<Button>(dialog, "UpdateManagedComfy");
+            var label = Find<TextBlock>(dialog, "ManagedComfyVersion");
+            var status = Find<TextBlock>(dialog, "ManagedComfyUpdateStatus");
+            if (save)
+            {
+                Screenshots.WaitForCanvas(dialog);
+                Assert.Contains("0.48.0", label.Text);
+                Assert.False(update.IsVisible);
+                Assert.Equal(Locale.T("Could not check for updates."), status.Text);
+                Assert.True(Screenshots.Save(dialog, "comfy-check-offline"));
+                releases.Tag = "v0.48.0";
+                Press(dialog, "CheckManagedComfy");
+                Assert.Equal(Locale.T("No updates available"), status.Text);
+                Assert.False(update.IsVisible);
+                Assert.True(Screenshots.Save(dialog, "comfy-up-to-date"));
+                releases.Tag = "v0.49.0";
+                Press(dialog, "CheckManagedComfy");
+            }
+            Assert.True(Screenshots.Save(dialog, $"comfy-portable-{language}-{width}"));
+            Assert.Contains("0.48.0", label.Text);
+            Assert.Contains("0.49.0", status.Text);
+            Assert.True(update.IsEffectivelyVisible && update.IsEnabled);
+            startup.IsChecked = false;
+            Assert.True(settings.StartManagedComfy);
+            if (save)
+                dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Locale.T("Save settings")))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            else dialog.Close();
+            Assert.Equal(save, await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(!save, settings.StartManagedComfy);
+            Assert.True(ManagedComfy.OwnsEndpoint(settings));
+        }
+        finally
+        {
+            owner.Close();
+            app.ApplyTheme(previous.CurrentTheme);
+            Locale.Language = previous.Language;
+            AiStorage.Initialize(new Settings { AiStorageDirectory = previous.Root });
+            OnnxModels.UserDirectory = previous.UserDirectory;
+            temp.Delete(true);
+        }
     }
 
     [AvaloniaFact]
@@ -146,6 +227,9 @@ public class Setup41Tests
     }
 
     [Theory]
+    [InlineData("bria-selection", AiTaskKind.ObjectSelection)]
+    [InlineData("topaz-wonder-4", AiTaskKind.Upscale)]
+    [InlineData("topaz-reimagine", AiTaskKind.Upscale)]
     [InlineData("recraft-selection", AiTaskKind.ObjectSelection)]
     [InlineData("recraft-upscale", AiTaskKind.Upscale)]
     public void Partner_tools_are_only_offered_with_credit_access_and_nodes(string id, AiTaskKind task)
@@ -156,6 +240,14 @@ public class Setup41Tests
         Assert.Equal(id, engine.Id);
         var graph = service.Engines.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, task));
         Assert.True(ComfyClient.UsesApiCredits(graph));
+        if (engine.ApiModel == PartnerNodes.Topaz)
+        {
+            WorkflowExecution.Upscale(graph, 2, 300, 400);
+            var inputs = graph["upscale"]!["inputs"]!;
+            Assert.Equal(600, inputs["output_width"]!.GetValue<int>());
+            Assert.Equal(800, inputs["output_height"]!.GetValue<int>());
+            Assert.Equal(engine.ModelName, "Topaz " + inputs["model"]!.GetValue<string>());
+        }
         var catalog = new ComfyServerCapabilities { NodeTypes = engine.RequiredNodeTypes.ToHashSet() };
         service.SetConnectedForTests(catalog);
         bool Offered(bool credits) => ImageOperationModels.Choices(service, task, null, new Dictionary<string, string>(),

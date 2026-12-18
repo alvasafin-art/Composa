@@ -38,7 +38,8 @@ public sealed class EngineCatalog
 
     internal ImageModelChoice ModelFor(EngineProfile engine, AiTaskKind task, IReadOnlyDictionary<string, string> choices)
     {
-        string? asset = engine.ApiModel;
+        // Topaz exposes multiple independently selectable models through the same API node.
+        string? asset = engine.ApiModel == PartnerNodes.Topaz ? engine.Id : engine.ApiModel;
         var title = engine.ModelName;
         WorkflowModelSlot? fileSlot = null;
         var binding = engine.Binding(task);

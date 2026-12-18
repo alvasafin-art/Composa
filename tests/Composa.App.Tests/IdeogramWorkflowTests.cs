@@ -121,6 +121,23 @@ public class IdeogramWorkflowTests
         Assert.Equal(IdeogramWorkflow.MagicPromptLora, graph["magicPromptLora"]!["inputs"]!["lora_name"]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void Optional_magic_prompt_uses_the_picked_loader_file(bool enabled, bool scene)
+    {
+        var graph = Graph();
+        var slot = IdeogramWorkflow.MagicPromptSlot;
+        const string selected = "studio/custom-magic.safetensors";
+        var choices = new Dictionary<string, string> { [slot.Key] = selected };
+        IdeogramWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "input.png" },
+            "Blue vase", 17, 512, 512, scene: scene, magicPrompt: enabled, modelFiles: choices);
+        var slots = WorkflowModels.Slots(graph, IdeogramWorkflow.EngineId);
+        if (enabled) Assert.Contains(slot with { Default = selected }, slots);
+        else Assert.DoesNotContain(slots, item => item.NodeId == slot.NodeId);
+    }
+
     [Fact]
     public void Restored_guides_leave_the_new_content_and_unmarked_edges_intact()
     {

@@ -104,25 +104,27 @@ internal sealed class QwenImageInputs : IDisposable
                     if (!string.IsNullOrWhiteSpace(request.AdditionalPrompt))
                     prompt += "\n" + request.AdditionalPrompt.Trim();
             }
+            var referenceKeys = request.ReferenceKeys.Take(inputs.ReferenceImages.Count).ToArray();
             if (request.EngineId == IdeogramWorkflow.EngineId && request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates)
                 prompt = IdeogramWorkflow.Regions(prompt, request, Bounds, ContentSize, PaddedSize, ContentBounds.Location);
             else if (request.Task == AiTaskKind.GenerativeFill)
                 prompt = RegionPrompt.MaskedPrompt(prompt, request, Bounds, ContentBounds,
-                    new SKSizeI(PaddedSize.Width, PaddedSize.Height), fluxCaption: request.EngineId == Flux3Workflow.EngineId);
+                    new SKSizeI(PaddedSize.Width, PaddedSize.Height), fluxCaption: request.EngineId == Flux3Workflow.EngineId, referenceKeys: referenceKeys);
             else if (request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates)
                 prompt = RegionPrompt.Coordinates(prompt, request.Regions, Bounds, ContentSize.Width / (double)PaddedSize.Width,
                     ContentSize.Height / (double)PaddedSize.Height, !generate, request.EngineId == Flux3Workflow.EngineId,
-                    (double)ContentBounds.Left / PaddedSize.Width, (double)ContentBounds.Top / PaddedSize.Height);
+                    (double)ContentBounds.Left / PaddedSize.Width, (double)ContentBounds.Top / PaddedSize.Height, referenceKeys);
             for (var index = 0; index < inputs.ReferenceImages.Count; index++) Images["referenceImage" + (index + 1)] = inputs.ReferenceImages[index];
         }
         catch { Dispose(); throw; }
     }
 
-    internal JsonObject Bind(JsonObject graph, IReadOnlyDictionary<string, string> files, long seed, bool flux3 = false)
+    internal JsonObject Bind(JsonObject graph, IReadOnlyDictionary<string, string> files, long seed, bool flux3 = false,
+        IReadOnlyDictionary<string, string>? modelFiles = null)
     {
         var result = (JsonObject)graph.DeepClone();
         if (request.EngineId == IdeogramWorkflow.EngineId)
-            IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height, magicPrompt: request.Settings.IdeogramMagicPrompt, snapback: pixelFrame == null);
+            IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height, magicPrompt: request.Settings.IdeogramMagicPrompt, snapback: pixelFrame == null, modelFiles: modelFiles);
         else if (flux3) Flux3Workflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         else QwenImageWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         if (files.ContainsKey("latentSource"))

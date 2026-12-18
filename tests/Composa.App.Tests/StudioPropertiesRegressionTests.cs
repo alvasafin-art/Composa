@@ -204,7 +204,7 @@ public sealed class StudioPropertiesRegressionTests
             Assert.Equal(secondColor.ToAvalonia(), SourceColor(Assert.IsType<ComboBoxItem>(sources.ContainerFromIndex(1))));
             Assert.True(Screenshots.Save(window, "scene-light-source-list"));
             sources.IsDropDownOpen = false;
-            Click(window, "DepthCancelProperties");
+            Click(window, "DepthCancel");
         }
         finally { Close(window, session); Locale.Language = previous; }
     }

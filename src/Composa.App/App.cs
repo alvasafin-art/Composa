@@ -36,11 +36,15 @@ public sealed class App : Application
     private FluentTheme fluent = null!;
     internal EditorTheme CurrentTheme { get; private set; } = (EditorTheme)(-1);
 
-    internal void ApplyTheme(EditorTheme selection)
+    internal string CurrentAccent { get; private set; } = "neutral";
+    internal void ApplyTheme(EditorTheme selection, string? accent = null)
     {
-        if (selection == CurrentTheme) return;
+        accent ??= CurrentAccent;
+        if (selection == CurrentTheme && accent == CurrentAccent) return;
+        CurrentAccent = accent;
         CurrentTheme = selection;
         Palette.Use(selection);
+        Palette.ApplyAccent(selection, CurrentAccent);
         var variant = selection == EditorTheme.LightNeutral ? ThemeVariant.Light : ThemeVariant.Dark;
         fluent.Palettes[variant].Accent = Palette.Accent.Color;
         // Use a neutral fill for selected controls while keeping focus rings and links legible.
@@ -54,6 +58,9 @@ public sealed class App : Application
             State("CheckBoxCheckBackgroundStrokeChecked" + state, Palette.Edge);
             State("CheckBoxCheckGlyphForegroundChecked" + state, Palette.OnActive);
             State("AccentButtonForeground" + state, Palette.OnActive);
+            State("ToggleSwitchFillOn" + state, fill);
+            State("ToggleSwitchKnobFillOn" + state, Palette.OnActive);
+            State("ToggleSwitchKnobFillOff" + state, Palette.Foreground);
         }
         RequestedThemeVariant = variant;
     }

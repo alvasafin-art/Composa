@@ -14,27 +14,49 @@ internal sealed partial class AiSetupWizard
         AiTaskKind.GenerativeExpand, AiTaskKind.ChangeBackground, AiTaskKind.Harmonize];
 
     internal static Control OperationLayout(Func<AiTaskKind, string, Control> row, StackPanel advanced,
-        Action promptSettings, bool expanded = false, Action<bool>? remember = null, Button? resetEdits = null)
+        Action promptSettings, bool expanded = false, Action<bool>? remember = null, Button? resetEdits = null, bool unavailable = false, bool hasSpecificModels = true)
     {
-        advanced.IsVisible = expanded;
-        var expand = SetupLink(T("Выбрать модели для отдельных операций", "Choose models per operation"), () =>
+        Button expand = null!;
+        expand = SettingsAction("", () =>
         {
-            advanced.IsVisible = !advanced.IsVisible;
-            remember?.Invoke(advanced.IsVisible);
-        }, 13);
+            expanded = !expanded;
+            remember?.Invoke(expanded);
+            Update();
+        });
         expand.Name = "Advanced";
-        expand.HorizontalAlignment = HorizontalAlignment.Left;
         expand.VerticalAlignment = VerticalAlignment.Center;
+        void Update()
+        {
+            advanced.IsVisible = expanded && hasSpecificModels;
+            var text = expanded ? T("Свернуть", "Collapse") : T("Выбрать модели вручную", "Choose models manually");
+            expand.Content = Ui.Row(10, Heading(text, 13), Chevron(expanded ? Icons.ChevronUp : Icons.ChevronDown));
+            Avalonia.Automation.AutomationProperties.SetName(expand, text);
+            if (resetEdits != null) resetEdits.IsVisible = expanded && resetEdits.IsEnabled;
+        }
+        Update();
         Control editActions = resetEdits == null ? expand : Columns("2*,3*", expand, resetEdits);
-        return Ui.Column(16, Heading(T("Модели по умолчанию", "Default models"), 16),
-            Card(Ui.Column(13, row(AiTaskKind.GenerateImage, T("Создание изображений", "Image generation")),
-                row(AiTaskKind.ImageEdit, T("Редактирование изображений", "Image editing")),
-                editActions, advanced), 18),
-            Heading(T("Другие инструменты", "Other tools"), 16),
-            Card(Ui.Column(13, row(AiTaskKind.ObjectSelection, T("Выделение и отделение от фона", "Selection and background removal")),
-                row(AiTaskKind.Upscale, T("Апскейл", "Upscale"))), 18),
-            Columns("*,Auto", Heading("Prompt enhancer", 15), ActionButton("PromptSettings", T("Настроить", "Configure"), promptSettings)));
+        editActions.IsVisible = hasSpecificModels;
+        editActions.Margin = new Thickness(0, 8, 0, 8);
+        if (resetEdits != null)
+        {
+            resetEdits.Content = T("Для всех — модель редактирования", "Use editing model for all");
+            resetEdits.VerticalAlignment = VerticalAlignment.Center;
+            resetEdits.MinHeight = 34;
+        }
+        var create = T("Создание изображений", "Image generation");
+        var edit = unavailable ? T("Создание и редактирование изображений", "Image generation and editing")
+            : T("Редактирование изображений", "Image editing");
+        var assignments = Ui.Column(18, row(AiTaskKind.GenerateImage, create), row(AiTaskKind.ImageEdit, edit));
+        var defaults = Ui.Column(16, SettingsTitle(T("Генеративные модели", "Generative models")),
+            SettingsGroup(Ui.Column(18, assignments, editActions, advanced)));
+        var tools = Ui.Column(16, SettingsTitle(T("Другие инструменты", "Other tools")),
+            SettingsGroup(Ui.Column(18, row(AiTaskKind.ObjectSelection, T("Выделение и отделение от фона", "Selection and background removal")),
+                row(AiTaskKind.Upscale, T("Апскейл", "Upscale")))));
+        return Ui.Column(28, defaults, tools,
+            Columns("*,Auto", SettingsTitle("Prompt enhancer"),
+                ActionButton("PromptSettings", T("Настроить", "Configure"), promptSettings)));
     }
+
     internal static Control CategoryColumns(StackPanel nav, StackPanel rows)
     {
         if (rows.Children.Count == 0) return nav;

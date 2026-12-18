@@ -115,6 +115,35 @@ public static class Palette
         }
     }
 
+    internal static Color AccentColor(EditorTheme theme, string accent)
+    {
+        var light = theme == EditorTheme.LightNeutral;
+        return Color.Parse(accent switch
+        {
+            "blue" => light ? "#225FC2" : "#96C1FF",
+            "mint" => light ? "#086B58" : "#7ADDC1",
+            "terracotta" => light ? "#A44830" : "#F2A78F",
+            "lilac" => light ? "#7150B3" : "#C9AFFF",
+            _ => light ? "#46484A" : "#E0E2E3"
+        });
+    }
+
+    internal static void ApplyAccent(EditorTheme theme, string accent)
+    {
+        if (accent is not ("blue" or "mint" or "lilac" or "terracotta")) return;
+        var color = AccentColor(theme, accent);
+        Primary.Color = Accent.Color = ActiveIndicator.Color = Active.Color = Action.Color = color;
+        var dark = theme != EditorTheme.LightNeutral;
+        Color Shade(double amount)
+        {
+            byte Blend(byte channel) => (byte)(channel + ((amount > 0 ? 255 : 0) - channel) * Math.Abs(amount));
+            return Color.FromRgb(Blend(color.R), Blend(color.G), Blend(color.B));
+        }
+        PrimaryHover.Color = ActionHover.Color = ActiveHover.Color = Shade(dark ? .16 : -.12);
+        PrimaryPressed.Color = ActivePressed.Color = Shade(dark ? -.12 : -.24);
+        OnActive.Color = ActionText.Color = OnPrimary.Color = dark ? Color.Parse("#17191D") : Colors.White;
+    }
+
     internal static void Use(EditorTheme theme)
     {
         foreach (var color in colors)

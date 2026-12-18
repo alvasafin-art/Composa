@@ -537,6 +537,112 @@ public class QwenImageTests
     }
 
     [AvaloniaFact]
+    public async Task Studio_preferences_screen_review()
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var original = (Locale.Language, app.CurrentTheme, app.CurrentAccent);
+        Locale.Language = "ru";
+        app.ApplyTheme(EditorTheme.Classic, "neutral");
+        var settings = new Settings { Language = "ru", EnhancerProvider = "codex", ComfyServerUrl = "http://localhost:8188" };
+        var connection = new Connection { MissingHelper = true };
+        var service = new AiTaskService(() => settings.ComfyServerUrl, Engines, _ => connection);
+        var owner = new Window { Width = 1220, Height = 840 };
+        owner.Show();
+        try
+        {
+            var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 6);
+            if (pending.IsFaulted) await pending;
+            var dialog = Assert.Single(owner.OwnedWindows);
+            dialog.Width = 1220;
+            dialog.Height = 840;
+            void Pump() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); }
+            Pump();
+            var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
+            void Click(string name)
+            {
+                var button = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name);
+                button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Pump();
+            }
+            void Shot(string id, int? page = null)
+            {
+                if (page.HasValue) Click("PreferencesPage_" + page.Value);
+                Pump();
+                if (pages.Content is ScrollViewer scroller) scroller.ScrollToHome();
+                Pump();
+                Assert.True(Screenshots.Save(dialog, "prefs-" + id));
+            }
+            Shot("operations");
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "Advanced" && b.IsEffectivelyVisible);
+            Shot("models", 1);
+            Click("Details_ideogram-4.6-dev");
+            Shot("details");
+            Click("Details_ideogram-4.6-dev");
+            Click("Files_ideogram-4.6-dev");
+            Shot("files");
+            Click("ModelCategory1");
+            Shot("upscale");
+            Click("ModelCategory2");
+            Shot("selection");
+            Click("Tab_Composa");
+            Shot("local");
+            Shot("connections", 0);
+            Click("ConfigureConnection0");
+            Shot("server");
+            Click("Tab_10");
+            Shot("cloud");
+            Click("Tab_5");
+            Shot("api");
+            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.IsEffectivelyVisible && field.Text == "OpenAI Chat Completions");
+            var addModel = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AddImageApiModel");
+            Assert.Equal("+ Добавить модель по ID", addModel.Content);
+            Assert.DoesNotContain("flat", addModel.Classes);
+            Assert.True(addModel.IsEffectivelyVisible && addModel.Bounds.Height >= 34);
+            Assert.False(addModel.IsEnabled);
+            Assert.Contains(addModel.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>(),
+                presenter => presenter.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color.A > 0);
+            Click("Tab_11");
+            Shot("codex");
+            Shot("generation", AiDialogs.GenerationsPageIndex);
+            Shot("prompt", 2);
+            Click("CustomizeInstructions");
+            Shot("instructions");
+            Click("Tab_EditPrompt");
+            Shot("instructions-edit");
+            Shot("editor", 3);
+            Shot("performance", 7);
+            var diagnostics = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => b.Name == "DeviceDiagnostics");
+            diagnostics.IsChecked = true;
+            Pump();
+            if (pages.Content is ScrollViewer scroll) scroll.ScrollToEnd();
+            Pump();
+            Assert.True(Screenshots.Save(dialog, "prefs-diagnostics"));
+            Click("PreferencesPage_3");
+            Click("Accent_terracotta");
+            Assert.Equal("terracotta", app.CurrentAccent);
+            Shot("editor-accent");
+            dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == "EditorThemePicker").SelectedIndex = 1;
+            Shot("light");
+            Assert.Equal(EditorTheme.LightNeutral, app.CurrentTheme);
+            dialog.Width = 820;
+            dialog.Height = 640;
+            Shot("connections-light", 0);
+            Shot("operations-light", 6);
+            dialog.Close(false);
+            Assert.False(await pending);
+            Assert.Equal(EditorTheme.Classic, app.CurrentTheme);
+            Assert.Equal("neutral", app.CurrentAccent);
+            Assert.Empty(connection.Graphs);
+        }
+        finally
+        {
+            owner.Close();
+            Locale.Language = original.Language;
+            app.ApplyTheme(original.CurrentTheme, original.CurrentAccent);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Settings_navigation_keeps_the_operation_and_checks_the_helper_without_a_prompt()
     {
         var previousLanguage = Locale.Language;
@@ -557,14 +663,11 @@ public class QwenImageTests
             var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Run parameters ›")));
             var labels = dialog.GetVisualDescendants().OfType<TextBlock>().Where(label => label.IsEffectivelyVisible).ToArray();
-            Assert.Single(labels, label => label.Text == "Модели по умолчанию");
-            Assert.Single(labels, label => label.Text == "Создание изображений");
-            Assert.Single(labels, label => label.Text == "Редактирование изображений");
+            Assert.Single(labels, label => label.Text == "Генеративные модели");
+            Assert.Single(labels, label => label.Text == "Создание и редактирование изображений");
             Assert.DoesNotContain(labels, label => label.Text == Locale.T("Overview"));
             Assert.True(Screenshots.Save(dialog, "studio-settings-01-operations-ru"));
-            ClickByName("Advanced");
-            Assert.Equal(6, pages.SelectedIndex);
-            Assert.True(Screenshots.Save(dialog, "studio-settings-01-operations-expanded-ru"));
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "Advanced" && b.IsEffectivelyVisible);
             Assert.Contains(dialog.GetVisualDescendants().OfType<Control>(), field => field.Name is "DefaultModelImageEdit" or "LibraryForImageEdit" && field.IsEffectivelyVisible);
             ClickText("Models");
             Assert.Equal(1, pages.SelectedIndex);
@@ -613,12 +716,15 @@ public class QwenImageTests
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Test prompt")));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text ==
                 Locale.T("Instructions apply to the selected image model and operation."));
+            ClickByName("CustomizeInstructions");
             var instructionEditors = dialog.GetVisualDescendants().OfType<TextBox>()
                 .Where(box => box.Name is "EnhancerInstructions" or "EnhancerEditInstructions").ToArray();
             Assert.Equal(2, instructionEditors.Length);
-            Assert.All(instructionEditors, box => Assert.Equal(360, box.Bounds.Height, precision: 2));
-            Assert.Equal(instructionEditors[0].TranslatePoint(default, dialog)!.Value.Y,
-                instructionEditors[1].TranslatePoint(default, dialog)!.Value.Y, precision: 2);
+            Assert.Equal("EnhancerInstructions", Assert.Single(instructionEditors, box => box.IsEffectivelyVisible).Name);
+            ClickByName("Tab_EditPrompt");
+            Assert.Equal("EnhancerEditInstructions", Assert.Single(instructionEditors, box => box.IsEffectivelyVisible).Name);
+            Assert.Equal(360, instructionEditors.Single(box => box.IsEffectivelyVisible).Bounds.Height, precision: 2);
+            ClickByName("Tab_GeneratePrompt");
             Click("Refresh models");
             var warning = dialog.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "AvsPromptHelperWarning" && border.IsVisible);
             Assert.True(warning.IsVisible);
@@ -765,12 +871,14 @@ public class QwenImageTests
         finally { Locale.Language = previousLanguage; owner.Close(); }
     }
 
-    [AvaloniaFact]
-    public async Task First_run_uses_the_servers_models_without_running_a_workflow()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task First_run_uses_the_servers_models_without_running_a_workflow(bool renamedVae)
     {
         var settings = new Settings { ComfyServerUrl = "http://localhost:8188" };
         // Keep the optional remote CLI discovery out of this in-memory server test.
-        var connection = new Connection { MissingHelper = true };
+        var connection = new Connection { MissingHelper = true, RenamedVae = renamedVae };
         var service = new AiTaskService(() => settings.ComfyServerUrl, Engines, _ => connection);
         var owner = new Window();
         owner.Show();
@@ -792,17 +900,42 @@ public class QwenImageTests
             await setup.PendingStep.WaitAsync(TimeSpan.FromSeconds(5));
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            var toggles = wizard.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
-            Assert.True(toggles.Any(t => t.Name == "Select_" + QwenImageWorkflow.EngineId && t.IsChecked == true),
-                string.Join(" / ", wizard.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text)));
-            Assert.DoesNotContain(toggles, t => t.Name == "Select_" + IdeogramWorkflow.EngineId);
+            if (renamedVae)
+            {
+                Assert.Contains(wizard.GetVisualDescendants().OfType<Button>(), b => b.Name == "MatchFiles" && b.IsVisible);
+                Click("MatchFiles");
+            }
+            else
+            {
+                Click("ManualModels");
+                var toggles = wizard.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
+                Assert.Contains(toggles, t => t.Name == "Select_" + QwenImageWorkflow.EngineId && t.IsChecked == true);
+                Assert.DoesNotContain(toggles, t => t.Name == "Select_" + IdeogramWorkflow.EngineId);
+                Click("Match_" + QwenImageWorkflow.EngineId);
+            }
+            var dialog = Assert.Single(wizard.OwnedWindows);
+            if (renamedVae)
+            {
+                var model = service.Engines.Find(QwenImageWorkflow.EngineId)!.ModelName;
+                dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Items.Contains(model)).SelectedItem = model;
+                Dispatcher.UIThread.RunJobs();
+            }
+            var picker = dialog.GetVisualDescendants().OfType<ComfyModelPicker>().Single();
+            var vae = service.Engines.ModelSlots(service.Engines.Find(QwenImageWorkflow.EngineId)!)
+                .First(slot => slot.Kind == EngineAssetKind.Vae);
+            picker.UseFile(vae, "shared/qwen-vae.safetensors");
+            dialog.Close(true);
+            await Task.Yield();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(settings.ComfyModelsFor(settings.ComfyServerUrl));
             Assert.Empty(settings.AiTaskEngineIds);
             Click("Next");
-            if (!wizard.GetVisualDescendants().OfType<ToggleSwitch>().Any(t => t.Name == "Light")) Click("Next");
+            if (wizard.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "ExtraFast")) Click("Next");
             Click("Next");
             Click("Finish");
             Assert.True(await result.WaitAsync(TimeSpan.FromSeconds(3)));
             Assert.Equal(QwenImageWorkflow.EngineId, settings.AiEngineId);
+            Assert.Equal("shared/qwen-vae.safetensors", settings.ComfyModelsFor(settings.ComfyServerUrl)[vae.Key]);
             Assert.Equal(ComfyConnectionState.Connected, service.ConnectionState);
             Assert.Empty(connection.Graphs);
         }
@@ -815,7 +948,7 @@ public class QwenImageTests
         public TimeSpan ConnectionTimeout { get; set; }
         internal List<string> Uploads { get; } = [];
         internal List<JsonObject> Graphs { get; } = [];
-        internal bool MissingAlignment, MissingHelper, Offline; internal int FailAt;
+        internal bool MissingAlignment, MissingHelper, Offline, RenamedVae; internal int FailAt;
         internal Action? OnExecute;
         internal bool DrawEdit { get; init; }
         internal string EngineId { get; init; } = QwenImageWorkflow.EngineId;
@@ -827,7 +960,10 @@ public class QwenImageTests
             var nodes = engine.RequiredNodeTypes.ToHashSet(); if (MissingAlignment) nodes.Remove("PixelDriftFix");
             nodes.UnionWith(["AVSPromptHelper", "OpenAIChatNode", "OpenAIChatConfig", "PreviewAny"]);
             if (MissingHelper) nodes.Remove("AVSPromptHelper");
-            var choices=catalog.ModelSlots(engine).ToDictionary(slot=>slot.LoaderKey,slot=>new HashSet<string> {slot.Default,"shared/qwen-vae.safetensors"});
+            var choices = catalog.ModelSlots(engine).ToDictionary(slot => slot.LoaderKey, slot =>
+                slot.Kind != EngineAssetKind.Vae ? new HashSet<string> { slot.Default } :
+                RenamedVae ? new HashSet<string> { "shared/qwen-vae.safetensors" } :
+                    new HashSet<string> { slot.Default, "shared/qwen-vae.safetensors" });
             return Task.FromResult((new ComfyServerInfo("0.43.0", "test", "test", ["NVIDIA test"]), new ComfyServerCapabilities { NodeTypes = nodes,ModelChoices=choices, NodeDefinitions = new() { ["OpenAIChatNode"] = JsonNode.Parse("""{"input":{"required":{"model":["COMBO",{"options":["gpt-6-luna"]}]}}}""")!.AsObject() } }));
         }
         public Task<string> UploadPngAsync(string semantic, SKBitmap image, CancellationToken token = default)

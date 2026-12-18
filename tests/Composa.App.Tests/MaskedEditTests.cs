@@ -125,6 +125,9 @@ public class MaskedEditTests
             var asking = AiDialogs.SettingsDialog(window, settings, service, 2); Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(window.OwnedWindows);
             Dispatcher.UIThread.RunJobs();
+            var customize = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CustomizeInstructions");
+            customize.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
             var generation = dialog.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "EnhancerInstructions");
             var editing = dialog.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "EnhancerEditInstructions");
             var labels = dialog.GetVisualDescendants().OfType<TextBlock>().Select(label => label.Text).ToArray();

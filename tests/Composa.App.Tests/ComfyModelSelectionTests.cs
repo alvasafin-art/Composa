@@ -717,6 +717,33 @@ public class ComfyModelSelectionTests
     }
 
     [AvaloniaFact]
+    public async Task Ideogram_picker_maps_the_optional_loader_without_requiring_it_for_base_installation()
+    {
+        using var handler = new Server();
+        handler.Objects["LoraLoader"] = JsonNode.Parse("""{"input":{"required":{"lora_name":[["studio/custom-magic.safetensors"],{}]}}}""");
+        using var http = new HttpClient(handler);
+        var service = Service(http);
+        await service.TestConnectionAsync(TestContext.Current.CancellationToken);
+        var engine = service.Engines.Find(IdeogramWorkflow.EngineId)!;
+        var settings = new Settings();
+        var picker = new ComfyModelPicker(settings, service, () => Lan) { WizardLayout = true };
+        picker.ShowFilesFor(engine, null);
+        Assert.DoesNotContain(IdeogramWorkflow.MagicPromptSlot, ComfyModelPicker.FileSlots(service.Engines, engine, null));
+        var combo = Assert.Single(picker.GetLogicalDescendants().OfType<ComboBox>(),
+            c => AutomationProperties.GetName(c) == Locale.T("LoRA · only for Magic Prompt"));
+        Assert.StartsWith(Locale.T("Unavailable"), combo.SelectedItem?.ToString());
+        Assert.True(combo.IsEnabled);
+        const string file = "studio/custom-magic.safetensors";
+        combo.SelectedItem = Assert.Single(combo.Items, item => item?.ToString() == file);
+        picker.Save();
+        var choices = settings.ComfyModelsFor(Lan);
+        Assert.Equal(file, choices[IdeogramWorkflow.MagicPromptSlot.Key]);
+        var graph = service.Engines.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, AiTaskKind.GenerateImage));
+        IdeogramWorkflow.Bind(graph, new Dictionary<string, string>(), "Orchids", 1, 512, 512, magicPrompt: true, modelFiles: choices);
+        Assert.Equal(file, graph["magicPromptLora"]!["inputs"]!["lora_name"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact]
     public async Task Picker_saves_only_on_accept_and_never_shows_another_servers_model_list()
     {
         using var handler = new Server();

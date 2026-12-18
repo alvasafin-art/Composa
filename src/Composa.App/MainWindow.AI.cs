@@ -373,7 +373,7 @@ public sealed partial class MainWindow
     private void RefreshAiContextBounds()
     {
         if (previewContext is { } preview) { canvas.AiContextBounds = preview; return; }
-        if (editorInToolbar && session != null && !ToolbarState.Open && session.Tool != Tool.RemoveObject)
+        if (editorInToolbar && session != null && !aiToolsOpen && session.Tool != Tool.RemoveObject)
         {
             canvas.AiContextBounds = null;
             return;
@@ -699,7 +699,8 @@ public sealed partial class MainWindow
             aiEngineCombo.IsEnabled = !busy && aiEngineCombo.ItemCount > 0;
         }
         var incomplete = editorInToolbar && RegionPrompt.Supports(task) &&
-            listedRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt));
+            listedRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt) &&
+                !(r.Flux?.Role == FluxRegionRole.Source && RegionRoleEngine() == Flux3Workflow.EngineId));
         var canStart = hasModels && !busy && !incomplete && AiAvailability(task).Available &&
             (!(DockEditorVisible || editorInToolbar) || task != AiTaskKind.GenerateImage ||
             !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
@@ -1258,11 +1259,19 @@ public sealed partial class MainWindow
             var cropAtStart = ReferenceEquals(session, targetSession) && targetSession.Tool == Tool.Crop ? canvas.CropRect : null;
             var referenceImages = aiTasks.SupportsReferenceImages(task, engine, useAssigned)
                 ? references.Select(item => item.Pixels).ToArray() : [];
+            var delivery = settings.RegionMode(direct == null ? engine?.Id ?? "" : ImageOperationModels.DirectChoice(direct).SelectionKey);
+            var regions = RegionPrompt.Supports(task) ? targetSession.Document.PromptRegions.Where(r => r.Enabled).ToArray() : [];
+            // A blank canvas needs coordinates even in overlay mode. Do not revive hidden native roles.
+            if (collectVariants && task == AiTaskKind.GenerateImage && delivery == RegionDelivery.Overlay)
+            {
+                delivery = RegionDelivery.Coordinates;
+                regions = regions.Select(r => r with { IsText = false, Flux = null }).ToArray();
+            }
             var request = new AiTaskRequest
             {
                 Task = task, CollectVariants = collectVariants, AppendToVariants = appendTo, VariantSourceLayer = sourceLayer,
-                Regions = RegionPrompt.Supports(task) ? targetSession.Document.PromptRegions.Where(r => r.Enabled).ToArray() : [],
-                RegionDelivery = collectVariants && task == AiTaskKind.GenerateImage ? RegionDelivery.Coordinates : settings.RegionMode(direct == null ? engine?.Id ?? "" : ImageOperationModels.DirectChoice(direct).SelectionKey),
+                Regions = regions,
+                RegionDelivery = delivery,
                 Scene=profile.Scene.Normalized(),
                 AlignMaskedEdits = !AiGenerationControls.SupportsAlignment(task) || settings.AiAlignMaskedEdits,
                 EngineId = engine?.Id,
@@ -1275,6 +1284,7 @@ public sealed partial class MainWindow
                 ExpansionMode = profile.ExpansionMode,
                 ExpansionMinimumSide = profile.ExpansionMode == AiExpansionMode.WholeImage ? profile.WholeExpansionMinimumSide : profile.ExpansionMinimumSide,
                 ReferenceImages = referenceImages,
+                ReferenceKeys = references.Select(item => item.Key).ToArray(),
                 ReferenceMegapixels = settings.AiReferenceMegapixels,
                 ExpansionBounds = task == AiTaskKind.GenerativeExpand && cropAtStart is { } crop
                     ? new SKRectI((int)Math.Floor(crop.Left), (int)Math.Floor(crop.Top), (int)Math.Ceiling(crop.Right), (int)Math.Ceiling(crop.Bottom)) : null,
@@ -1284,6 +1294,7 @@ public sealed partial class MainWindow
                     Variants = Math.Clamp(options.Variants, 1, 3), VariantMode = settings.AiVariantMode,
                     Loras = profile.ActiveLoras(engine),
                     IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
+                    UpscaleLayerOnly = profile.UpscaleLayerOnly,
                     UpscaleFactor = profile.UpscaleFactor == 4 ? 4 : 2,
                     Values = values
                 }
