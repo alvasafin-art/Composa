@@ -25,13 +25,23 @@ public sealed partial class MainWindow
     private bool UseExactAnyAngle(CameraWorkspace camera) => UsesPanorama(camera.Draft.Settings) && settings.ExternalModelsEnabled && PanoramaAnyAngle.Available(aiTasks) &&
         (camera.RepairModelKey ?? settings.SceneCameraRepairModelKey) is null or ExactAnyAngle;
 
+    internal static bool AcceptsCameraImagePair(AiTaskService service, ImageModelChoice choice)
+    {
+        if (choice.Direct is { } direct)
+            return direct.Availability(AiTaskKind.ImageEdit, references: 1) == null;
+        var workflow = service.ActiveWorkflow(AiTaskKind.ImageEdit, choice.Engine, choice.AssignedWorkflow);
+        return workflow != null ? workflow.Bindings.ContainsKey("referenceImage1")
+            : service.SupportsReferenceImages(AiTaskKind.ImageEdit, choice.Engine, choice.AssignedWorkflow);
+    }
+
     private ImageModelChoice? CameraRepairModel(CameraWorkspace camera, IReadOnlyList<ImageModelChoice> choices)
     {
         if (UseExactAnyAngle(camera)) return null;
+        var compatible = choices.Where(choice => AcceptsCameraImagePair(aiTasks, choice)).ToArray();
         var key = camera.RepairModelKey ?? settings.SceneCameraRepairModelKey;
-        if (key != null && key != ExactAnyAngle) return choices.FirstOrDefault(choice => choice.SelectionKey == key);
+        if (key != null && key != ExactAnyAngle) return compatible.FirstOrDefault(choice => choice.SelectionKey == key);
         var imageEditingDefault = PanelChoice(AiTaskKind.ImageEdit)?.SelectionKey;
-        return choices.FirstOrDefault(choice => choice.SelectionKey == imageEditingDefault) ?? choices.FirstOrDefault();
+        return compatible.FirstOrDefault(choice => choice.SelectionKey == imageEditingDefault) ?? compatible.FirstOrDefault();
     }
 
     private (Control Control, Action Sync) BuildCameraRepair(CameraWorkspace camera)
@@ -65,7 +75,7 @@ public sealed partial class MainWindow
         {
             if (menu.IsOpen) { menu.Hide(); return; }
             menu.Items.Clear();
-            var choices = PanelModels(AiTaskKind.ImageEdit).Where(c => c.Available).ToArray();
+            var choices = PanelModels(AiTaskKind.ImageEdit).Where(c => c.Available && AcceptsCameraImagePair(aiTasks, c)).ToArray();
             var defaultModel = CameraRepairModel(camera, choices);
             var useDefault = new MenuItem { Header = Locale.T("Use default restoration model"), IsEnabled = camera.RepairModelKey != null };
             useDefault.Click += (_, _) => Choose(null);
@@ -116,6 +126,11 @@ public sealed partial class MainWindow
         "Actively fix and redraw any 3D projection artifacts on objects and surfaces: correct warped, stretched, squashed, or bent geometry, straighten wavy edges and structural lines, restore natural 3D proportions, symmetry, and volume, and cleanly rebuild newly exposed side faces and contours. " +
         "Remove smeared textures, depth-map stair-stepping, jagged silhouettes, projection seams, and doubled edges, and seamlessly inpaint uncovered or disoccluded background regions. " +
         "Keep the new camera perspective, overall scene composition, subject identity, readable text, lighting direction, and color palette consistent with the rest of the photo.";
+
+    private const string PanoramaRepairPrompt =
+        "Render the scene from the new camera viewpoint shown in the first image. " +
+        "Use the second image, the original photograph, as a reference for subject identity, textures, lighting and details. " +
+        "Reconstruct missing areas and correct distortions in the first image while preserving its camera perspective.";
 
     internal static string RepairPrompt(SceneCameraSettings settings, bool hasReference)
     {
@@ -192,19 +207,13 @@ public sealed partial class MainWindow
             if (choice == null) return;
             var workflow = choice.Direct == null
                 ? aiTasks.ActiveWorkflow(AiTaskKind.ImageEdit, choice.Engine, choice.AssignedWorkflow) : null;
-            var supportsReference = choice.Direct is { } connection
-                ? connection.Availability(AiTaskKind.ImageEdit, references: 1) == null
-                : workflow != null ? workflow.Bindings.ContainsKey("referenceImage1")
-                : aiTasks.SupportsReferenceImages(AiTaskKind.ImageEdit, choice.Engine, choice.AssignedWorkflow);
-            if (panorama && !supportsReference)
-                throw new InvalidOperationException(Locale.T("This model must accept both Panorama Stickers images."));
-            using var reference = supportsReference
-                ? await Task.Run(() => DocumentRenderer.Flatten(source), repair.Token) : null;
+            var qwenPanorama = panorama && workflow == null && choice.Direct == null && choice.Engine.Id == QwenImageWorkflow.EngineId;
+            using var originalFrame = await Task.Run(() => DocumentRenderer.Flatten(source), repair.Token);
             if (!Current()) return;
             var (image, repairMask) = await Task.Run(() =>
             {
                 if (panorama)
-                    return (Pixels.Clone(reference!), (SKBitmap?)null);
+                    return (Shoot(originalFrame), (SKBitmap?)null);
                 using var plan = SceneCameraRenderer.Prepare(source, effect, interactive: false, repair.Token);
                 using var frame = plan.RenderForRepair(effect.Settings, effect.Fill, repair.Token);
                 var image = previous == null ? DocumentRenderer.Flatten(plan.Presentation(frame)) : Pixels.Clone(previous);
@@ -216,18 +225,16 @@ public sealed partial class MainWindow
             }, repair.Token);
             using var input = image;
             using var mask = repairMask;
-            using var panoramaShot = panorama
-                ? await Task.Run(() => Shoot(input), repair.Token)
-                : null;
             if (!Current()) return;
-            var working = new Document(source.Width, source.Height) { Depth = source.WorkingDepth, Profile = source.Profile, Resolution = source.Resolution };
-            var layer = Layer.Raster("Transformed frame", input);
+            var primary = qwenPanorama ? originalFrame : input;
+            var working = new Document(primary.Width, primary.Height) { Depth = source.WorkingDepth, Profile = source.Profile, Resolution = source.Resolution };
+            var layer = Layer.Raster("Transformed frame", primary);
             working.Layers.Add(layer);
             working.ActiveLayerId = layer.Id;
             var editor = new EditorCommandService(new EditorSession(working));
             var profile = AiOptions(AiTaskKind.ImageEdit, choice.Engine);
-            var (width, height) = panoramaShot is { } shotForEngine
-                ? (shotForEngine.Width, shotForEngine.Height)
+            var (width, height) = panorama
+                ? (input.Width, input.Height)
                 : AiDimensions.OriginalGenerationSize(source.Width, source.Height);
             var values = new Dictionary<string, object?>
             {
@@ -242,10 +249,11 @@ public sealed partial class MainWindow
                 EngineId = choice.Engine.Id,
                 UseAssignedWorkflow = choice.AssignedWorkflow,
                 ModelFileOverrides = choice.FileSlot is { } slot ? new Dictionary<string, string> { [slot.Key] = choice.Identifier } : null,
-                Prompt = panorama ? PanoramaExperiment.Prompt : RepairPrompt(effect.Settings, reference != null),
+                Prompt = panorama ? (qwenPanorama ? PanoramaExperiment.Prompt : PanoramaRepairPrompt)
+                    : RepairPrompt(effect.Settings, hasReference: true),
                 UseDefaultAdditionalPrompt = !panorama,
                 ReferenceMegapixels = panorama ? null : settings.AiReferenceMegapixels,
-                ReferenceImages = panoramaShot != null ? [panoramaShot] : reference == null ? [] : [reference],
+                ReferenceImages = [qwenPanorama ? input : originalFrame],
                 Settings = new AiGenerationSettings
                 {
                     Width = width, Height = height, Seed = panorama ? 1234 : Random.Shared.Next(), Variants = 1,

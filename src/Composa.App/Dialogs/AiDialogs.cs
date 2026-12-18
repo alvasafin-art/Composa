@@ -1646,7 +1646,7 @@ public static partial class AiDialogs
                 if (OperationChoices(task, OperationDefault(task)).Length != 0)
                     advanced.Children.Add(Row(task, Locale.T(task.DisplayName())));
             var repairOptions = OperationChoices(AiTaskKind.ImageEdit, OperationDefault(AiTaskKind.ImageEdit))
-                .Where(choice => choice.Available).ToArray();
+                .Where(choice => choice.Available && MainWindow.AcceptsCameraImagePair(service, choice)).ToArray();
             var repairs = repairOptions.Select(choice => (Name: $"{Locale.T(choice.Name)} · {Locale.T(choice.ConnectionLabel)}",
                 Key: choice.SelectionKey)).ToList();
             if (ServerMatchesDraft() && PanoramaAnyAngle.Available(service))
