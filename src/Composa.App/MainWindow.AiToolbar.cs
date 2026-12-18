@@ -733,7 +733,7 @@ public sealed partial class MainWindow
         {
             state.HideResults = false;
             state.LastRun = new(group.Id, task, count, prompt, model, references, regions, mask, owner.History.CurrentId, owner.ActiveArtboard?.Id, source, profile);
-            if (state.Open && (settings.AiResultsBelow || !settings.AiKeepPrompt || !dock.Presents(dock.Section("Properties"))))
+            if (aiToolsOpen && (settings.AiResultsBelow || !settings.AiKeepPrompt || !dock.Presents(dock.Section("Properties"))))
                 state.Prompt = false;
         }
         if (session == owner) RefreshAiUi();

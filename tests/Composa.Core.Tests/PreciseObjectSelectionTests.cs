@@ -92,7 +92,7 @@ public class PreciseObjectSelectionTests
         var crop = PromptSegmentation.SearchArea(session.Document.Bounds, box);
         Assert.NotEqual(session.Document.Bounds, crop);
         Assert.True(crop.Left < box.Left && crop.Right > box.Right);
-        await session.SelectPromptObjectAsync(PromptModels.EfficientSamS, null, box, SelectionMode.Replace, preciseEdges: true);
+        await session.SelectLocalObjectAsync(null, box, ObjectSelectionProfile.Normal, SelectionMode.Replace);
         var selection = Assert.IsType<SKBitmap>(session.Selection);
         Assert.Equal(255, selection.GetPixel(1190, 275).Alpha);
         Assert.Equal(0, selection.GetPixel(1290, 275).Alpha);
@@ -125,7 +125,7 @@ public class PreciseObjectSelectionTests
         session.AddMask(layer,hideAll:true);var oldMask=layer.Mask!;var maskBytes=oldMask.Bytes;
         var pixels=layer.Pixels!;var bytes=pixels.Bytes;
         session.SelectRect(new(0,0,85,120));var initial=session.Selection!;var state=session.History.CurrentId;var steps=session.History.Count;
-        await session.SelectPromptObjectAsync(PromptModels.EfficientSamS,null,new(30,10,130,110),mode,preciseEdges:true);
+        await session.SelectLocalObjectAsync(null, new(30, 10, 130, 110), ObjectSelectionProfile.Normal, mode);
         var selection=Assert.IsType<SKBitmap>(session.Selection);
         Assert.Equal(SKColorType.Alpha8,selection.ColorType);Assert.Equal(steps+1,session.History.Count);
         Assert.Equal(mode is SelectionMode.Add or SelectionMode.Subtract?255:0,selection.GetPixel(5,5).Alpha);
@@ -143,7 +143,7 @@ public class PreciseObjectSelectionTests
     [InlineData("edit")]
     [InlineData("layer")]
     [InlineData("tab")]
-    public async Task Cancelling_or_changing_the_source_between_SAM_and_matting_does_not_apply_a_partial_selection(string change)
+    public async Task Cancelling_or_changing_the_source_between_selection_and_matting_does_not_apply_a_partial_selection(string change)
     {
         var session=Scene();session.AddBlankLayer();var other=session.ActiveLayer!;session.SelectLayer(session.Document.Layers[0].Id);
         session.SelectRect(new(0,0,15,15));var original=session.Selection!;
@@ -154,8 +154,8 @@ public class PreciseObjectSelectionTests
             if(message!="Refining object edges…")return;
             ready.Set();if(!resume.Wait(TimeSpan.FromSeconds(20)))throw new TimeoutException("The test did not resume matting.");
         });
-        var pending=session.SelectPromptObjectAsync(PromptModels.EfficientSamS,null,new(30,10,130,110),SelectionMode.Replace,
-            cancellation.Token,preciseEdges:true,progress:progress,canApply:()=>apply);
+        var pending = session.SelectLocalObjectAsync(null, new(30, 10, 130, 110), ObjectSelectionProfile.Normal,
+            SelectionMode.Replace, cancellation.Token, progress: progress, canApply: () => apply);
         try
         {
             Assert.True(await Task.Run(()=>ready.Wait(TimeSpan.FromSeconds(20))));

@@ -67,7 +67,7 @@ public class WorkspaceRailTests
                 var colors = Assert.IsType<StackPanel>(rail.Children[^1]);
                 var more = rail.Children.OfType<Button>().Single(b => b.Name == "MoreTools");
                 var tools = rail.Children.OfType<ToolButton>().Where(b => b != window.RailButton(Tool.RemoveObject)
-                    && b != window.RailButton(Tool.PromptRegion)).ToArray();
+                    && b != window.RailButton(Tool.PromptRegion) && b != window.RailButton(Tool.Artboard)).ToArray();
                 void Fit(int width)
                 {
                     window.Width = width;

@@ -132,7 +132,7 @@ public class SelectionMaskPipelineTests
     }
 
     [Fact]
-    public async Task Local_SAM_adds_a_color_preserving_mask_after_precise_edges()
+    public async Task Local_selection_adds_a_color_preserving_mask_after_edge_refinement()
     {
         using var source = Pixels.NewColor(160, 120);
         source.Erase(SKColors.ForestGreen);
@@ -140,8 +140,8 @@ public class SelectionMaskPipelineTests
         using (var paint = new SKPaint { Color = SKColors.Bisque, IsAntialias = true })
             canvas.DrawOval(new(39.5f, 19.5f, 120.5f, 100.5f), paint);
         var session = Scene(source);
-        Assert.True(await session.SelectPromptObjectAsync(PromptModels.EfficientSamS, null, new(30, 10, 130, 110),
-            SelectionMode.Replace, TestContext.Current.CancellationToken, preciseEdges: true));
+        Assert.True(await session.SelectLocalObjectAsync(null, new(30, 10, 130, 110), ObjectSelectionProfile.Normal,
+            SelectionMode.Replace, TestContext.Current.CancellationToken));
         Assert.True(session.HasForegroundSelection);
         Assert.Equal(255, session.Selection!.GetPixel(80, 60).Alpha);
         AssertPlainMask(session);

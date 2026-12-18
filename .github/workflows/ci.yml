@@ -29,9 +29,26 @@ jobs:
         with:
           global-json-file: global.json
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Fetch and verify subject models
         shell: bash
-        run: bash scripts/models/fetch.sh
+        run: bash scripts/models/fetch.sh --selection
+
+      - name: Install the local selection runtime for tests
+        shell: bash
+        run: |
+          runtime="$RUNNER_TEMP/composa-selection-runtime"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            runtime="$(cygpath -u "$runtime")"
+            selection_python="$(cygpath -w "$runtime/Scripts/python.exe")"
+          else
+            selection_python="$runtime/bin/python"
+          fi
+          python scripts/selection/setup.py "$runtime"
+          echo "COMPOSA_SELECTION_PYTHON=$selection_python" >> "$GITHUB_ENV"
 
       - name: Build
         run: dotnet build --configuration Release
@@ -64,9 +81,26 @@ jobs:
         with:
           global-json-file: global.json
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Fetch and verify subject models
         shell: bash
-        run: bash scripts/models/fetch.sh
+        run: bash scripts/models/fetch.sh --selection
+
+      - name: Install the local selection runtime for tests
+        shell: bash
+        run: |
+          runtime="$RUNNER_TEMP/composa-selection-runtime"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            runtime="$(cygpath -u "$runtime")"
+            selection_python="$(cygpath -w "$runtime/Scripts/python.exe")"
+          else
+            selection_python="$runtime/bin/python"
+          fi
+          python scripts/selection/setup.py "$runtime"
+          echo "COMPOSA_SELECTION_PYTHON=$selection_python" >> "$GITHUB_ENV"
 
       - name: Build
         run: dotnet build --configuration Release

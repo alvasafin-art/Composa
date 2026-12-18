@@ -325,7 +325,7 @@ internal sealed partial class AiSetupWizard
         if (source == "api") Row("api", apiName, string.Join(" · ", entries.Select(e => e.Name)) +
             (TextConfigured ? T(" · Промпты — ", " · Prompts — ") + textModel : ""));
         if (source == "cli") Row("cli", "Codex CLI", T("На этом компьютере", "On this computer"));
-        var selected = new List<string> { T("Выделение объектов", "Object selection") };
+        var selected = new List<string> { T("Выделение объектов и удаление фона", "Object selection and background removal") };
         if (tools.Contains("4x NMKD Siax 200k")) selected.Add(T("Апскейл", "Upscale"));
         if (tools.Contains("Depth Anything V2 Small") || tools.Contains(Light)) selected.Add(T("Туман и размытие", "Fog and blur"));
         if (tools.Contains(Light)) selected.Add(T("Изменение освещения", "Change lighting"));

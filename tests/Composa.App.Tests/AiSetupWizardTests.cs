@@ -28,8 +28,10 @@ public class AiSetupWizardTests
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
     }
 
-    [AvaloniaFact]
-    public void First_run_screens_use_real_empty_inventory()
+    [AvaloniaTheory]
+    [InlineData("ru", 900)]
+    [InlineData("en", 820)]
+    public void First_run_screens_use_real_empty_inventory(string language, int width)
     {
         var app = (App)Application.Current!;
         var previous = (Locale.Language, app.CurrentTheme);
@@ -37,13 +39,14 @@ public class AiSetupWizardTests
         {
             foreach (var theme in new[] { EditorTheme.Classic, EditorTheme.LightNeutral })
             {
-                Locale.Language = "ru";
+                Locale.Language = language;
                 app.ApplyTheme(theme);
                 var setup = Wizard(new Settings());
                 setup.LoadInventory([]);
                 var window = setup.CreateWindow();
+                window.Width = width;
                 window.Show();
-                void Capture(string step) => Assert.True(Screenshots.Save(window, $"first-{theme}-{step}"));
+                void Capture(string step) => Assert.True(Screenshots.Save(window, $"first-{language}-{theme}-{step}"));
                 try
                 {
                     Capture("start");
@@ -59,6 +62,13 @@ public class AiSetupWizardTests
                     Capture("detail");
                     Find<ToggleButton>(window, "PackageDetails").IsChecked = true;
                     window.Height = 920;
+                    var detail = Find<ToggleButton>(window, "PackageDetails");
+                    detail.BringIntoView();
+                    Dispatcher.UIThread.RunJobs();
+                    var terms = window.GetVisualDescendants().OfType<Button>().Select(button => ToolTip.GetTip(button)?.ToString()).ToArray();
+                    Assert.Contains(terms, tip => tip?.Contains("/mediapipe/issues/6400") == true);
+                    Assert.Contains(terms, tip => tip?.EndsWith("/BiRefNet_lite-matting") == true);
+                    Assert.Contains(terms, tip => tip?.EndsWith("/BiRefNet-V2_lite-DIS5K#license") == true);
                     Capture("licences");
                     window.Height = 566;
                     Press(window, "LocalFast");
@@ -112,6 +122,13 @@ public class AiSetupWizardTests
             Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>()).SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
             Press(dialog, "Tab_Composa");
+            var selection = Find<Border>(dialog, "LocalSelectionModels");
+            selection.BringIntoView();
+            Dispatcher.UIThread.RunJobs();
+            var labels = selection.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToArray();
+            foreach (var name in new[] { "MagicTouch V2 INT8", "BiRefNet V1 Lite Matting", "BiRefNet V2 Lite DIS5K" })
+                Assert.Contains(labels, label => label?.StartsWith(name, StringComparison.Ordinal) == true);
+            Assert.True(Screenshots.Save(dialog, "studio-narrow-selection-" + language + "-" + theme));
             var weightTerms = Find<StackPanel>(dialog, "MoGeWeightTerms");
             var copy = Assert.Single(weightTerms.Children.OfType<TextBlock>()).Text!;
             Assert.Contains("CC BY-NC-SA 4.0", copy);
@@ -261,6 +278,9 @@ public class AiSetupWizardTests
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "MoGe-3 ViT-L FP16");
             Assert.DoesNotContain(wizard.SelectedGroups, g => g.Name.StartsWith("Metric3D"));
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "4x NMKD Siax 200k");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "MagicTouch V2 INT8");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "BiRefNet V1 Lite Matting");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "BiRefNet V2 Lite DIS5K");
             Assert.Empty(wizard.RemovalPlan());
             Press(dialog, "Back");
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "Skip");

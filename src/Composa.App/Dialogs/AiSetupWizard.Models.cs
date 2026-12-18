@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Composa.AI;
 using Composa.App.AI;
+using Composa.Vision;
 using static Composa.App.Dialogs.StudioSettingsLayout;
 
 namespace Composa.App.Dialogs;
@@ -228,6 +229,7 @@ internal sealed partial class AiSetupWizard
             if (!await owner.Launcher.LaunchUriAsync(new Uri(url))) status.Text = url;
         }, 12);
         link.HorizontalAlignment = HorizontalAlignment.Left;
+        ToolTip.SetTip(link, url);
         return link;
     }
 
@@ -449,7 +451,7 @@ internal sealed partial class AiSetupWizard
         Populate();
         return rows;
     }
-    private static readonly string[] Selection = ["MagicTouch V2 INT8", "BiRefNet V1 Lite Matting", "U²-Net lite", "MODNet"];
+    private static readonly string[] Selection = [LocalSelectionModels.MagicTouch.Name, LocalSelectionModels.Matting.Name, LocalSelectionModels.Openings.Name];
     internal static bool IsBaseSelection(string name) => Selection.Contains(name);
     private static long Bytes(IEnumerable<string> names) => BuiltInModels.Groups.Where(g => names.Contains(g.Name))
         .SelectMany(g => g.Files).DistinctBy(f => f.Sha256).Sum(f => f.Bytes);
@@ -486,12 +488,13 @@ internal sealed partial class AiSetupWizard
             files.Children.Add(Columns("*,Auto", Note(name, Palette.Foreground), Note(MissingBytes([name]) == 0 ?
                 T("Установлено", "Installed") : Size(MissingBytes([name])))));
         var links = Ui.Column(0,
+            LicenseLink("MagicTouch V2 · Apache 2.0", LocalSelectionModels.MagicTouch.Source, wizard, status),
+            LicenseLink("BiRefNet V1 Lite · MIT", LocalSelectionModels.Matting.Source, wizard, status),
+            LicenseLink("BiRefNet V2 Lite · MIT + DINOv3", LocalSelectionModels.Openings.Source + "#license", wizard, status),
             LicenseLink(lightChoice == 0 ? "Metric3Dv2 · BSD-2" : "Marigold · Open RAIL++-M",
                 lightChoice == 0 ? "https://github.com/YvanYin/Metric3D/blob/main/LICENSE" :
                 "https://github.com/alvasafin-art/Composa/blob/main/scripts/panorama/marigold/LICENSE-Marigold.txt", wizard, status),
-            LicenseLink("NMKD Siax · WTFPL", "https://openmodeldb.info/models/4x-NMKD-Siax-CX", wizard, status),
-            LicenseLink(T("Остальные модели · Apache 2.0", "Other models · Apache 2.0"),
-                "https://github.com/alvasafin-art/Composa/blob/main/packaging/THIRD-PARTY-NOTICES.txt", wizard, status));
+            LicenseLink("NMKD Siax · WTFPL", "https://openmodeldb.info/models/4x-NMKD-Siax-CX", wizard, status));
         foreach (var link in links.Children.OfType<Button>()) link.MinHeight = 24;
         var licences = Ui.Column(15, Heading(T("Условия использования", "Terms of use"), 15),
             AiDialogs.MoGeWeightTerms(wizard, DepthChoice), links);
@@ -501,8 +504,8 @@ internal sealed partial class AiSetupWizard
             Background = Palette.Panel, CornerRadius = Palette.SettingsCardRadius };
         var disclosure = Disclosure(T("Состав и лицензии", "Models and licences"), details, out var toggle);
         toggle.Name = "PackageDetails";
-        return Ui.Column(12, Note(T("Веса MoGe разрешены только для некоммерческого использования. Для MoGe действуют условия Waymo.",
-            "MoGe weights are for non-commercial use only. Waymo terms apply to MoGe."), size: 12), disclosure);
+        return Ui.Column(12, Note(T("BiRefNet V2 использует веса DINOv3. Веса MoGe разрешены только для некоммерческого использования.",
+            "BiRefNet V2 uses DINOv3 weights. MoGe weights are for non-commercial use only."), size: 12), disclosure);
     }
 
     private bool? detailedLocal;
@@ -542,8 +545,8 @@ internal sealed partial class AiSetupWizard
             status.Text = T("К загрузке · ", "Download · ") + Size(MissingBytes(Selection.Concat(tools)));
         }
         rows.Children.Add(examples);
-        rows.Children.Add(Note(T("Оба пакета включают выделение объектов. Для смены ракурса нужна ещё и генеративная модель.",
-            "Both include object selection. Changing the viewpoint also requires a generative model.")));
+        rows.Children.Add(Note(T("Оба пакета включают выделение объектов и удаление фона. Для выделения установите среду Python 3.12 в разделе «Модели».",
+            "Both packs include object selection and background removal. For object selection, install the Python 3.12 runtime in Models.")));
         rows.Children.Add(options);
         Select(detailedLocal ?? (lightChoice == 2 && geometryChoice == 1));
         return rows;

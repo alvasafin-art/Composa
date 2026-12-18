@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fetches pinned local vision models into src/Composa.Core/Models for development and CI.
 # Set COMPOSA_MODELS_DIR to that path when testing model-dependent functions.
-#   usage: scripts/models/fetch.sh [--all]
-# --all also verifies legacy development fixtures.
+#   usage: scripts/models/fetch.sh [--all|--selection]
+# --all checks legacy fixtures. --selection fetches the active selection weights for CI.
 
 # The subject pins are the community ONNX conversions Lolly uses, hashed on 2026-10-01 against Lolly's pins:
 #   u2netp.onnx  is in git (4.6 MB), from rembg's release page; upstream xuebinqin/U-2-Net, Apache-2.0.
@@ -33,6 +33,18 @@ fetch() {
   mv "$path.part" "$path"
   echo "fetch.sh: $file verified"
 }
+
+if [ "${1:-}" = "--selection" ]; then
+  fetch magictouch-v2.task \
+    "https://storage.googleapis.com/mediapipe-models/interactive_segmenter_v2/magic_touch/int8/1/interactive_segmentation.task" \
+    38431bc66b883404e8397f74c3579404315b9b52b04a46c6346fe906a7309b03 30525312
+  fetch birefnet-v1-lite-matting.safetensors \
+    "https://huggingface.co/ZhengPeng7/BiRefNet_lite-matting/resolve/99c3341/model.safetensors" \
+    ce8bcfc045e336322c0424a5863dcfb7e9ce8fed0a5fd4d1b2b20adf12d97243 88965896
+  fetch birefnet-v2-lite-dis5k.onnx \
+    "https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K/resolve/main/onnx/model.onnx" \
+    76ab71c2558d9cc77f53b63724edcd2bf7a42da8eeda48abc41b3332d42e8a52 143916968
+fi
 
 if [ "${1:-}" = "--all" ]; then
 fetch modnet.onnx \

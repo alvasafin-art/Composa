@@ -30,6 +30,7 @@ public static partial class AiDialogs
     {
         var rows = Ui.Column(12);
         var inventory = Ui.Column(0);
+        var selection = Ui.Column(14, Heading(Locale.T("Selection and background removal"), 15));
         string L(string ru, string en) => Locale.Language == "ru" ? ru : en;
         var refreshRows = new List<Action>();
         var actions = new Dictionary<BuiltInModels.Group, Control>();
@@ -83,8 +84,8 @@ public static partial class AiDialogs
                 state.Text = checking ? Locale.T("Checking installed models…") :
                     missing == 0 ? Locale.T(runtimeMissing ? "Model downloaded" : "Installed") :
                     Locale.Message($"{missing / 1_000_000d:F0} MB");
-                action.IsVisible = checking || missing > 0 || runtimeMissing ||
-                    (version.HasValue || light.HasValue) && (!selected || marigold && !settings.AcceptedMarigoldTerms);
+                action.IsVisible = !checking && (missing > 0 || runtimeMissing ||
+                    (version.HasValue || light.HasValue) && (!selected || marigold && !settings.AcceptedMarigoldTerms));
                 action.IsEnabled = !checking && !SettingsTransfer.IsBusy &&
                     (!NeedsRuntime(version) && !marigold || LocalGeometryRuntime.IsSupported);
                 action.Content = Locale.T(missing == 0 && !runtimeMissing ? "Use model" : "Install");
@@ -195,7 +196,7 @@ public static partial class AiDialogs
             {
                 remove.IsVisible = !checking && Removable().Length > 0;
                 remove.IsEnabled = !SettingsTransfer.IsBusy;
-                state.IsVisible = checking || !group.MissingFiles(installed).Any();
+                state.IsVisible = checking ? !AiSetupWizard.IsBaseSelection(group.Name) : !group.MissingFiles(installed).Any();
             });
             actions.Add(group, Ui.Row(8, state, button));
             var locked = AiSetupWizard.IsBaseSelection(group.Name);
@@ -212,6 +213,8 @@ public static partial class AiDialogs
         {
             var file = group.Files[0];
             if (DepthVersion(group) is { } depth) return MoGeWeightTerms(owner, depth);
+            if (file == LocalSelectionModels.Openings)
+                return AiSetupWizard.LicenseLink(Locale.T("MIT + DINOv3 · conditions apply"), file.Source + "#license", owner, status);
             var text = file.Licence switch
             {
                 "CreativeML Open RAIL++-M" => Locale.T("Commercial use subject to conditions"),
@@ -226,9 +229,7 @@ public static partial class AiDialogs
             _ when DepthVersion(group).HasValue => "Scene geometry",
             _ when LightVersion(group).HasValue => "Scene lighting",
             "Depth Anything V2 Small" => "Fog and depth blur",
-            "MagicTouch V2 INT8" => "Object Selection",
-            "BiRefNet V1 Lite Matting" => "Refine edges",
-            "BiRefNet V2 Lite DIS5K" => "Refine openings",
+            _ when AiSetupWizard.IsBaseSelection(group.Name) => group.Usage,
             "MODNet" => "Person selection",
             "U²-Net lite" => "Subject selection",
             _ => "Upscale"
@@ -243,6 +244,15 @@ public static partial class AiDialogs
             return group.Name + (profile.Length == 0 ? "" : " · " + Locale.T(profile))
                 + " · " + string.Format(Locale.T("{0:N0} MB"), group.Files.Sum(file => file.Bytes) / 1e6);
         }
+        var selectionScan = Caption("Checking installed models…");
+        selection.Children.Add(selectionScan);
+        refreshRows.Add(() => selectionScan.IsVisible = checking);
+        foreach (var group in BuiltInModels.Groups.Where(g => AiSetupWizard.IsBaseSelection(g.Name)))
+        {
+            var label = Ui.Column(3, Caption(Label(group)), Caption(Locale.T(group.Usage)), LocalWeightTerms(group));
+            selection.Children.Add(Columns("*,Auto", label, actions[group]));
+        }
+
         foreach (var section in BuiltInModels.Groups.Where(g => !AiSetupWizard.IsBaseSelection(g.Name))
             .GroupBy(Operation).OrderBy(g => g.Key switch { "Upscale" => 0, "Fog and depth blur" => 1, "Scene lighting" => 2, _ => 3 }))
         {
@@ -258,7 +268,7 @@ public static partial class AiDialogs
                 "Scene geometry" => L("Смарт-мокап и изменение ракурса", "Smart Mockup and viewpoint"),
                 "Scene lighting" => L("Изменение освещения", "Change lighting"),
                 "Fog and depth blur" => L("Туман и размытие", "Fog and depth blur"),
-                _ => L("Апскейл", "Upscale")
+                _ => Locale.T(section.Key)
             };
             picker.Name = "LocalModel-" + variants[0].Files[0].Id;
             var terms = new ContentControl { Content = LocalWeightTerms(chosen) };
@@ -310,8 +320,13 @@ public static partial class AiDialogs
             await SettingsTransfer.Run("Installing local selection runtime…", (_, cancel) => LocalSelectionRuntime.InstallAsync(cancel));
             Sync();
         };
+        selection.Children.Add(Ui.Column(6, Caption("MagicTouch and BiRefNet V1 require Python 3.12."),
+            runtimeButton));
+        var selectionCard = SettingsGroup(selection, 18);
+        selectionCard.Name = "LocalSelectionModels";
+        rows.Children.Insert(0, selectionCard);
+        refreshRows.Add(() => runtimeButton.IsEnabled = !SettingsTransfer.IsBusy);
         var panel = Ui.Column(14, rows, SettingsTransfer.View(token), status, installedTitle, inventoryCard,
-            Ui.Row(8, runtimeButton, Caption("MagicTouch and BiRefNet use a local Python 3.12 runtime.")),
             Disclosure(L("Импорт и движки моделей", "Import and model runtimes"),
                 Ui.Column(10, import, runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime)), out _));
         var scanRevision = 0;

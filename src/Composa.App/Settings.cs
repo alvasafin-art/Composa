@@ -8,7 +8,7 @@ namespace Composa.App;
 
 public enum EditorTheme { Classic, DarkNeutral, LightNeutral }
 
-public enum ObjectSelectionSource { AnySubject, Person, PlainBackdrop, ComfyUI, MobileSam = 5, EfficientSamTi = 6, EfficientSamS = 7 }
+public enum ObjectSelectionSource { AnySubject, Person, PlainBackdrop, ComfyUI, MobileSam = 5, EfficientSamTi = 6, Local = 7 }
 
 /// <summary>Preferences remembered between launches, stored in the platform's config directory (<see cref="AppPaths.Config"/>).</summary>
 public sealed class Settings
@@ -55,7 +55,7 @@ public sealed class Settings
     public bool AutoUpdateLinkedSources { get; set; } = true;
     public DisplayColorMode DisplayColorMode { get; set; } = DisplayColorMode.Automatic;
     public string? DisplayProfilePath { get; set; }
-    public ObjectSelectionSource ObjectSelectionModel { get; set; } = ObjectSelectionSource.EfficientSamS;
+    public ObjectSelectionSource ObjectSelectionModel { get; set; } = ObjectSelectionSource.Local;
     public bool ObjectSelectionQuickOutline { get; set; }
     public ObjectSelectionProfile LocalSelectionProfile { get; set; }
     public string ToolsPosition { get; set; } = "Left";
@@ -413,10 +413,10 @@ public sealed class Settings
             value.AiTaskModelKeys[task] = "server:" + selectedFile.Replace('\\', '/');
         }
         // Keep the saved ComfyUI choice and migrate older local routes.
-        if (value.ObjectSelectionModel is not (ObjectSelectionSource.EfficientSamS or ObjectSelectionSource.ComfyUI)
+        if (value.ObjectSelectionModel is not (ObjectSelectionSource.Local or ObjectSelectionSource.ComfyUI)
             || value.ObjectSelectionModel == ObjectSelectionSource.ComfyUI && value.ObjectSelectionComfyModel is { } model
                 && !model.Contains("birefnet", StringComparison.OrdinalIgnoreCase))
-            value.ObjectSelectionModel = ObjectSelectionSource.EfficientSamS;
+            value.ObjectSelectionModel = ObjectSelectionSource.Local;
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = PreferencesJson.MaxDepth });
         if (!document.RootElement.TryGetProperty(nameof(BrushSpacingDefaultsUpdated), out _))
         {
@@ -445,7 +445,7 @@ public sealed class Settings
         if (!document.RootElement.TryGetProperty(nameof(PromptSelectionRevision), out _))
         {
             if (value.ObjectSelectionModel is ObjectSelectionSource.MobileSam or ObjectSelectionSource.EfficientSamTi)
-                value.ObjectSelectionModel = ObjectSelectionSource.EfficientSamS;
+                value.ObjectSelectionModel = ObjectSelectionSource.Local;
             value.PromptSelectionRevision = 1;
         }
         if (!document.RootElement.TryGetProperty(nameof(AiDefaultsRevision), out _))

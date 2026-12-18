@@ -1108,7 +1108,7 @@ Offset X	Смещение X
 Offset Y	Смещение Y
 Constrain Crop	Обрезать пустые края
 Positive values tighten the detected outline inward; negative values loosen it outward	Положительные значения сдвигают контур внутрь, отрицательные — наружу
-Precise edges requires the bundled AI Matting model. Reinstall the complete Composa package.	Для точных краёв нужна модель AI Matting из комплекта Composa. Переустановите полный пакет.
+Precise edges requires BiRefNet V1 Lite Matting and the local selection runtime. Install them in AI Settings → Models.	Для точных краёв установите BiRefNet V1 Lite Matting и среду выделения в разделе «Настройки ИИ → Модели».
 Preferences could not be read. Using defaults.	Не удалось прочитать настройки. Использованы значения по умолчанию.
 Preferences could not be saved: {0}	Не удалось сохранить настройки. {0}
 Preferences restored from the last backup.	Настройки восстановлены из резервной копии.
@@ -1313,7 +1313,7 @@ Select at least one RGB channel.	Выберите хотя бы один кан�
 Select everything except those colors, such as all but a green screen	Выделить всё, кроме заданных цветов, например всё вокруг зелёного фона
 Select layers to convert to a smart object.	Выберите слои для преобразования в смарт-объект.
 Select that workspace to replace it, or enter a new name.	Выберите рабочую область для замены или введите новое имя.
-Select the subject first, or install SAM Quality to find it automatically.	Выделите объект или установите SAM Quality для автоматического поиска.
+Select the subject first, or install BiRefNet V1 Lite Matting to find it automatically.	Выделите объект или установите BiRefNet V1 Lite Matting для автоматического поиска.
 Select with a marquee or lasso, then drag the selected area to a clean donor · Esc cancels	Обведите область рамкой или лассо и перетащите её на чистый участок для образца · Esc отменяет операцию
 Selection	Выделение
 Send	Отправить
@@ -3666,9 +3666,6 @@ The object exceeds the workspace limits.	Объект выходит за пре
 MoGe weights are for non-commercial use. CC BY-NC-SA 4.0 and Waymo terms apply.	Веса MoGe предназначены для некоммерческого использования. Действуют CC BY-NC-SA 4.0 и условия Waymo.
 MoGe weight license	Лицензия весов MoGe
 Waymo terms	Условия Waymo
-ViTMatte weights are for non-commercial use only.	Веса ViTMatte предназначены только для некоммерческого использования.
-Adobe model terms	Условия Adobe для модели
-Automatic uses ViTMatte when installed. Its weights are for non-commercial use only.	Автоматический режим использует ViTMatte, если модель установлена. Её веса предназначены только для некоммерческого использования.
 Configure connections	Настроить подключения
 Use the default editing model for all	Назначить модель редактирования всем операциям
 Commercial use allowed	Разрешено коммерческое использование
@@ -3708,5 +3705,11 @@ Selecting with MagicTouch…	Выделение через MagicTouch…
 Click an object or drag a box around it. Use Alt for corrections.	Нажмите на объект или обведите его рамкой. Для уточнения используйте Alt.
 Install local selection runtime…	Установить среду выделения…
 Installing local selection runtime…	Установка среды выделения…
-MagicTouch and BiRefNet use a local Python 3.12 runtime.	MagicTouch и BiRefNet используют локальную среду Python 3.12.
 Install BiRefNet V2 Lite DIS5K in AI Settings → Models.	Установите BiRefNet V2 Lite DIS5K в настройках ИИ на странице «Модели».
+Selection and background removal	Выделение и удаление фона
+Background removal and opening refinement	Удаление фона и уточнение просветов
+MagicTouch and BiRefNet V1 require Python 3.12.	Для MagicTouch и BiRefNet V1 нужен Python 3.12.
+Refine edges	Уточнение краёв
+Subject selection	Выделение объектов
+Object selection	Выделение объектов
+MIT + DINOv3 · conditions apply	MIT + DINOv3 · с ограничениями

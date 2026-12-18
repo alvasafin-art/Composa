@@ -304,7 +304,7 @@ internal sealed partial class AiSetupWizard
             })) yield return new("api:" + e.Id, e.Name, "API · " + apiName);
         if (hasCli && task is AiTaskKind.GenerateImage or AiTaskKind.ImageEdit) yield return new("cli", CodexLabel, "Codex CLI");
         if (task == AiTaskKind.Upscale && installed.Contains("4x NMKD Siax 200k") && tools.Contains("4x NMKD Siax 200k")) yield return new("siax", "NMKD Siax", "Composa");
-        if (task == AiTaskKind.ObjectSelection && installed.Contains("MODNet")) yield return new("base", "U²-Net lite / MODNet", "Composa");
+        if (task == AiTaskKind.ObjectSelection) yield return new("base", "MagicTouch V2 + BiRefNet V1", "Composa");
     }
 
     private static ComboBox GroupedPicker(AiTaskKind task, Choice[] choices, string? selected, Action<string> update)

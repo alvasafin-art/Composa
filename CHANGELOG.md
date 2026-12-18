@@ -4,6 +4,21 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.3.0-preview.4.studio.17.47] - 2026-12-18
+
+- Choose a local model package on first run. Settings use the same model names, show download sizes and link to the applicable weight licences.
+- Select objects with MagicTouch V2 INT8 and refine edges with BiRefNet V1 Lite Matting. BiRefNet V2 Lite DIS5K powers one-step Remove Background and the separate Refine openings action.
+- Open and save editable Photoshop PSD artboards with layer trees, placement and background settings.
+- Use Nano Banana 3 for SVG, layer decomposition and upscaling with the supported ComfyUI and Gemini connections. Provider checks run before submitting an operation.
+- Use the brush and eraser on short strokes with denser default spacing. Work with light masks in Properties and repeat AI generation after undoing to its original inputs.
+- Recover Windows updates across skipped releases by downloading a verified full package when necessary.
+
+## [1.3.0-preview.4.studio.17.46] - 2026-12-18
+
+- Open AI tools from the tool rail. Menus, settings and dialogs use shared Studio styling.
+- Choose language models and reasoning effort separately for text enhancement and image generation. Use Nano Banana 3 upscale through Comfy credits or Google Gemini API.
+- Open Image Export with Ctrl+Alt+Shift+W.
+
 ## [1.3.0-preview.4.studio.17.45] - 2026-12-17
 
 - Edit position, size, fill, stroke, text and stacked layer effects in the unified Properties inspector. Customize the layout and edit artboards directly, including objects in the surrounding workspace.

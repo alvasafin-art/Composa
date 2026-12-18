@@ -34,14 +34,14 @@ public sealed partial class MainWindow
     {
         var choices = new List<ObjectModelChoice>
         {
-            new(ObjectSelectionSource.EfficientSamS, Locale.T("Normal")),
-            new(ObjectSelectionSource.EfficientSamS, Locale.T("Hair and fur"), Profile: ObjectSelectionProfile.HairAndFur),
-            new(ObjectSelectionSource.EfficientSamS, Locale.T("Fine details and text"), Profile: ObjectSelectionProfile.FineDetailsAndText)
+            new(ObjectSelectionSource.Local, Locale.T("Normal")),
+            new(ObjectSelectionSource.Local, Locale.T("Hair and fur"), Profile: ObjectSelectionProfile.HairAndFur),
+            new(ObjectSelectionSource.Local, Locale.T("Fine details and text"), Profile: ObjectSelectionProfile.FineDetailsAndText)
         };
         const AiTaskKind task = AiTaskKind.ObjectSelection;
         foreach (var route in new[] { ImageGenerationRoute.LocalCodex, ImageGenerationRoute.DirectApi })
             if ((DirectImageGenerator.For(settings, task) with { Route = route }).Availability(task) == null)
-                choices.Add(new(ObjectSelectionSource.EfficientSamS, route == ImageGenerationRoute.LocalCodex ? "rembg · CLI" : "BiRefNet · fal API", Route: route));
+                choices.Add(new(ObjectSelectionSource.Local, route == ImageGenerationRoute.LocalCodex ? "rembg · CLI" : "BiRefNet · fal API", Route: route));
         var engine = ObjectSelectionEngine();
         if (engine != null && aiTasks.ServerCapabilities is { } server && aiTasks.ConnectionState == ComfyConnectionState.Connected)
         {

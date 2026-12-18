@@ -7,7 +7,7 @@ Click a subject, draw a box around it, or use **Find object** after marking an a
 - **Fine details and text** uses a narrow edge zone and the editor’s RGB text and graphic routines.
 - **Refine openings** is available once there is a selection. It applies BiRefNet V2 Lite DIS5K inside the selection and preserves the contour. It is a separate undoable action.
 
-Install the pinned weights and the local selection runtime in **AI Settings → Models**. For reuse of an existing Python environment, see the [runtime setup](../scripts/selection/README.md). [Model notices](../packaging/THIRD-PARTY-NOTICES.txt)
+**Filter → Remove Background** uses BiRefNet V2 Lite DIS5K in one step. It updates the alpha of the active raster layer in one undo step. Install the pinned weights in **Settings → Models → Composa**. For Object Selection and edge refinement, install Python 3.12 and choose **Install local selection runtime** on the same page. For reuse of an existing Python environment, see the [runtime setup](../scripts/selection/README.md). [Model notices](../packaging/THIRD-PARTY-NOTICES.txt)
 
 ## Moving a subject to another background
 

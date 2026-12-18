@@ -45,6 +45,7 @@ public class HighPrecisionAiInteropTests
         var source = Pixels.NewColor(32, 32, ColorDepth.Sixteen); source.Erase(SKColors.Red);
         session.AddImageLayer("Product", source, new(48, 30), fit: false);
         var bytes = source.Bytes;
+        session.SelectRect(new(32, 14, 64, 46));
         var request = new AiTaskRequest { Task = AiTaskKind.Harmonize };
         using var scene = SceneEditInput.Prepare(session.Document.Clone(), request);
         using var inputs = AiTaskService.SceneApiInputs(scene, request);

@@ -84,7 +84,7 @@ public class ProfessionalToolsUiTests
         window.Session!.WandMode = WandMode.Object; window.SelectTool(Tool.Wand); Dispatcher.UIThread.RunJobs();
         var choice = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ObjectSelectionModel");
         Assert.Equal("Normal", choice.SelectedItem);
-        Assert.Equal(ObjectSelectionSource.EfficientSamS, window.Settings.ObjectSelectionModel);
+        Assert.Equal(ObjectSelectionSource.Local, window.Settings.ObjectSelectionModel);
         Screenshots.Save(window, "professional-object-selection-models"); window.Close();
     }
     [AvaloniaFact]

@@ -31,7 +31,7 @@ public class SelectionAndShapeBarTests
     [AvaloniaFact]
     public async Task Tab_switches_the_magic_tool_to_object_mode_and_a_click_selects_the_object()
     {
-        window.Settings.ObjectSelectionModel = ObjectSelectionSource.EfficientSamS;
+        window.Settings.ObjectSelectionModel = ObjectSelectionSource.Local;
         session.AddImageLayer("box", Rendering.Pixels.NewColor(80, 60), new SKPoint(300, 200));
         session.ActiveLayer!.Pixels!.Erase(SKColors.Red);
         session.InvalidateAll();
@@ -47,8 +47,8 @@ public class SelectionAndShapeBarTests
         for (var i=0;i<1000 && session.Selection == null;i++) { await Task.Delay(20,TestContext.Current.CancellationToken); Dispatcher.UIThread.RunJobs(); }
         Assert.NotNull(session.Selection);
         var bounds=SelectionMask.Bounds(session.Selection,128);
-        Assert.InRange(bounds.Left,257,263); Assert.InRange(bounds.Top,167,173);
-        Assert.InRange(bounds.Right,337,343); Assert.InRange(bounds.Bottom,227,233);
+        Assert.InRange(bounds.Left, 252, 268); Assert.InRange(bounds.Top, 162, 178);
+        Assert.InRange(bounds.Right, 332, 348); Assert.InRange(bounds.Bottom, 222, 238);
 
         // Marquee and lasso retain the expanded selection controls.
         window.SelectTool(Tool.Lasso);

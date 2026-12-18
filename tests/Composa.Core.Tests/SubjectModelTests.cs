@@ -214,7 +214,7 @@ public class SubjectModelTests
     {
         if (!SubjectModels.ModNet.IsInstalled)
         {
-            if (ModelRunner.CanRun(PromptModels.EfficientSamS.Encoder) && ModelRunner.CanRun(PromptModels.EfficientSamS.Decoder))
+            if (LocalSelectionRuntime.CanMatte)
             {
                 Assert.Equal(SubjectDetect.Person,SubjectFinder.Resolve(SubjectDetect.Person));
                 Assert.Null(SubjectFinder.FallbackReason(SubjectDetect.Person));
