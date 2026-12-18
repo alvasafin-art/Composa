@@ -76,7 +76,7 @@ The selection tools take `mode`: replace (the default), add, subtract or interse
 
 **select_object**: selects the object under a point, the connected piece of everything that is not the plain backdrop. Parameters: `x` and `y`; `allLayers`; `mode`.
 
-**select_subject**: everything in the picture that is not the plain backdrop connected to its edges. Parameters: `mode`.
+**select_subject** uses the configured Object Selection route on the current selection bounds or the whole canvas. Pass `mode` to combine the result with an existing selection.
 
 **select_color_range**: every pixel near the given colors anywhere in the picture, as Select > Color Range does. Parameters: `colors`, a list of colors as `#RRGGBB` or names; `exclude`, colors to leave out; `fuzziness` from 0 to 200, 40 by default; `invert`, to select everything else; `mode`.
 

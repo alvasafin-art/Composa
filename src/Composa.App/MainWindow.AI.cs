@@ -160,28 +160,29 @@ public sealed partial class MainWindow
     private bool CanRunAi(AiTaskKind task) =>
         AiAvailability(task).Available && aiTasks.Operation?.Status is not (AiOperationStatus.Queued or AiOperationStatus.Running);
 
-    private AiTaskAvailability AiAvailability(AiTaskKind task)
+    private AiTaskAvailability AiAvailability(AiTaskKind task, EditorSession? target = null)
     {
+        target ??= session;
         if (!AiGenerationControls.IsOperationEnabled(task)) return new(task, false, "Unavailable");
         if (task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && PanelRoute(task) == ImageGenerationRoute.BuiltIn)
-            return new(task, session != null && !localSelectionBusy, session == null ? "Open a document first." : null);
+            return new(task, target != null && !localSelectionBusy, target == null ? "Open a document first." : null);
         if (DirectImageFor(task) is { } direct)
         {
             if (direct.Route == ImageGenerationRoute.DirectApi && task is not (AiTaskKind.GenerateImage or AiTaskKind.Upscale or AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
                 && ImageOperationModels.GenerationOnly(settings)?.Contains(direct.Model) == true)
                 return new(task, false, "This API model generates images only. Choose an image editing model.");
-            var reason = direct.Availability(task, aiReferences.Count);
-            return reason == null ? AiTaskAvailability.Resolve(session, direct.PromptProfile(), task, CropExpands)
+            var reason = direct.Availability(task, ReferencesFor(target)?.Count ?? 0);
+            return reason == null ? AiTaskAvailability.Resolve(target, direct.PromptProfile(), task, CropExpands)
                 : new(task, false, reason);
         }
         var engine = PanelEngine(task);
         if ((PanelUsesAssignedWorkflow(task) ?? !settings.Workflows.FactoryDefaults.Contains(task)) && settings.Workflows.Assignments.ContainsKey(task))
         {
-            if (session == null && task != AiTaskKind.GenerateImage) return new(task, false, "Open a document first.");
-            if (task.RequiresSelection() && session?.Selection == null) return new(task, false, "Make a selection first.");
+            if (target == null && task != AiTaskKind.GenerateImage) return new(task, false, "Open a document first.");
+            if (task.RequiresSelection() && target?.Selection == null) return new(task, false, "Make a selection first.");
             return new(task, true, null);
         }
-        return AiTaskAvailability.Resolve(session, engine, task, CropExpands);
+        return AiTaskAvailability.Resolve(target, engine, task, CropExpands);
     }
 
     private void ChooseAiOperation(AiTaskKind task, bool fromModelPanel = false)
@@ -1171,27 +1172,35 @@ public sealed partial class MainWindow
         if (await AiDialogs.LayerTags(this, layer, settings) is { } tags) session.SetLayerTags(layer, tags);
     }
 
-    private async Task RunAi(AiTaskKind task, string initialPrompt = "", bool useInlinePrompt = false, SKRectI? selectionRegion = null, SelectionMode selectionOperation = SelectionMode.Replace, int runCount = 1, SKPointI? selectionPoint = null, bool collectVariants = false, Guid? appendTo = null, Guid? sourceLayer = null)
+    private async Task RunAi(AiTaskKind task, string initialPrompt = "", bool useInlinePrompt = false, SKRectI? selectionRegion = null, SelectionMode selectionOperation = SelectionMode.Replace, int runCount = 1, SKPointI? selectionPoint = null, bool collectVariants = false, Guid? appendTo = null, Guid? sourceLayer = null,
+        EditorSession? assistantSelectionTarget = null, CancellationToken cancellation = default)
     {
         if (task == AiTaskKind.GenerativeExpand) initialPrompt = "";
         ClearAiWarning();
-        var target = session;
+        var target = assistantSelectionTarget ?? session;
         var references = ReferencesFor(target) ?? [];
         var modelTask = ImageOperationModels.ModelTask(task);
         var chosenModel = modelDrafts.GetValueOrDefault(modelTask);
         var panelEngine = PanelEngine(task);
         var useAssigned = PanelUsesAssignedWorkflow(task);
         var direct = DirectImageFor(task);
-        var availability = AiAvailability(task);
+        var availability = AiAvailability(task, target);
         if (!availability.Available)
         {
             var reason = availability.Reason ?? "This AI task is unavailable.";
+            if (assistantSelectionTarget != null) throw new InvalidOperationException(reason);
             AiFailed(reason);
             if (GeminiImageProfile.IsSpecialOperation(task))
                 await Prompts.Alert(this, "AI operation unavailable", reason);
             return;
         }
-        if (aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) { AiFailed("Another AI operation is already running."); return; }
+        if (aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running)
+        {
+            const string message = "Another AI operation is already running.";
+            if (assistantSelectionTarget != null) throw new InvalidOperationException(message);
+            AiFailed(message);
+            return;
+        }
         if (task == AiTaskKind.Upscale && session is { } upscaleSession)
         {
             var area = upscaleSession.Selection == null ? upscaleSession.Document.Bounds : SelectionMask.Bounds(upscaleSession.Selection);
@@ -1206,7 +1215,7 @@ public sealed partial class MainWindow
             useAssigned = selected.AssignedWorkflow;
             RefreshEditorModels();
         }
-        var aspect = AiAspect(task);
+        var aspect = assistantSelectionTarget is { } subject ? (subject.Document.Width, subject.Document.Height) : AiAspect(task);
         var profile = AiOptions(task, panelEngine);
         var localFrame = settings.AiAlignMaskedEdits && AiGenerationControls.SupportsAlignment(task)
             && PixelPerfectFrame.UsesLocalFrame(panelEngine?.Id);
@@ -1246,7 +1255,11 @@ public sealed partial class MainWindow
         }
         RefreshAiUi();
         if (options == null) return;
-        if (target != null && !sessions.Contains(target)) return;
+        if (target != null && !sessions.Contains(target))
+        {
+            if (assistantSelectionTarget != null) throw new OperationCanceledException("The selection document was closed.");
+            return;
+        }
         if (target == null)
         {
             if (task != AiTaskKind.GenerateImage) return;
@@ -1333,8 +1346,10 @@ public sealed partial class MainWindow
                 (targetSession.Tool == Tool.Crop && !IsDragging && canvas.CropRect == cropAtStart);
             var editor = new EditorCommandService(targetSession);
             var canvasExpanded = direct != null
-                ? await aiTasks.RunDirectImageAsync(editor, direct, request, TargetAvailable, expansionFrameUnchanged: ExpansionFrameUnchanged)
-                : await aiTasks.RunAsync(editor, request, TargetAvailable, expansionFrameUnchanged: ExpansionFrameUnchanged);
+                ? await aiTasks.RunDirectImageAsync(editor, direct, request, TargetAvailable, cancellation, ExpansionFrameUnchanged,
+                    allowTransaction: assistantSelectionTarget != null)
+                : await aiTasks.RunAsync(editor, request, TargetAvailable, cancellation, ExpansionFrameUnchanged,
+                    allowTransaction: assistantSelectionTarget != null);
             if (task == AiTaskKind.GenerateImage && direct == null && engine?.Binding(AiTaskKind.ImageEdit) != null &&
                 modelDrafts.ContainsKey(task) && !modelDrafts.ContainsKey(AiTaskKind.ImageEdit))
             {
@@ -1344,15 +1359,15 @@ public sealed partial class MainWindow
             if (canvasExpanded && ReferenceEquals(session, targetSession) && targetSession.Tool == Tool.Crop)
                 canvas.ResetCropToCanvas();
         }
-        catch (AiArtboardChangedException error) { if (target == session) AiFailed(error.Message); }
-        catch (OperationCanceledException) { }
-        catch (AiOperationUnavailableException error)
+        catch (AiArtboardChangedException error) when (assistantSelectionTarget == null) { if (target == session) AiFailed(error.Message); }
+        catch (OperationCanceledException) when (assistantSelectionTarget == null) { }
+        catch (AiOperationUnavailableException error) when (assistantSelectionTarget == null)
         {
             if (target != session) return;
             AiFailed(error.Message);
             await Prompts.Alert(this, "AI operation unavailable", error.Message);
         }
-        catch (Exception error) { if (target == session) AiFailed(error.Message); }
+        catch (Exception error) when (assistantSelectionTarget == null) { if (target == session) AiFailed(error.Message); }
     }
 
     private void AiFailed(string message)

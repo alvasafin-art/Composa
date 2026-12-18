@@ -19,6 +19,29 @@ namespace Composa.App.Tests;
 
 public partial class ArtboardsUiTests(ITestOutputHelper output)
 {
+    [Fact]
+    public void Webp_export_validates_every_artboard_before_writing_output()
+    {
+        var folder = Directory.CreateTempSubdirectory("composa-artboard-export-");
+        try
+        {
+            var boards = new Artboard[]
+            {
+                new(Guid.NewGuid(), "Small", 0, 0, new Document(16, 4)),
+                new(Guid.NewGuid(), "Wide", 0, 0, new Document(16384, 4))
+            };
+            var paths = MainWindow.ArtboardExportPaths(boards, folder.FullName, Composa.IO.ExportFormat.Webp);
+            var error = Assert.Throws<IOException>(() => MainWindow.WriteArtboards(boards, paths, Composa.IO.ExportFormat.Webp, 90,
+                TestContext.Current.CancellationToken));
+            Assert.Contains("Wide", error.Message);
+            Assert.Empty(folder.EnumerateFileSystemInfos());
+
+            MainWindow.WriteArtboards(boards[..1], paths[..1], Composa.IO.ExportFormat.Webp, 90, TestContext.Current.CancellationToken);
+            Assert.Equal(paths[0], Assert.Single(folder.EnumerateFiles()).FullName);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     private static void Pump()
     {
         Dispatcher.UIThread.RunJobs();

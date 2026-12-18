@@ -209,24 +209,47 @@ public sealed partial class MainWindow
         try
         {
             var paths = ArtboardExportPaths(selected, directory, format);
-            if (!await ExportStep("Exporting artboards…", cancellation =>
-            {
-                for (var i = 0; i < selected.Length; i++)
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    var board = selected[i].Contents;
-                    using var raster = DocumentRenderer.Flatten(board);
-                    var options = new RasterExportOptions(format, board.Width, board.Height, quality,
-                        format == ExportFormat.Jpeg || format == ExportFormat.Tiff && board.ColorMode == CanvasColorMode.CMYK
-                            ? ExportBackground.White : ExportBackground.Transparent, false, true);
-                    using var ready = options.Prepare(raster);
-                    ImageFiles.Save(ready ?? raster, paths[i], format, quality, board.Resolution, cancellation,
-                        options.OutputMode(board.ColorMode), overwrite: false);
-                }
-            })) return;
+            if (!await ExportStep("Exporting artboards…",
+                cancellation => WriteArtboards(selected, paths, format, quality, cancellation))) return;
             ShowNote(Locale.Message($"Exported {selected.Length} artboards."));
         }
         catch (Exception error) { await Prompts.Alert(this, "Couldn't export", error.Message); }
+    }
+
+    internal static void WriteArtboards(IReadOnlyList<Artboard> boards, IReadOnlyList<string> paths,
+        ExportFormat format, int quality, CancellationToken cancellation)
+    {
+        var options = boards.Select(artboard =>
+        {
+            var board = artboard.Contents;
+            var background = format == ExportFormat.Jpeg || format == ExportFormat.Tiff && board.ColorMode == CanvasColorMode.CMYK
+                ? ExportBackground.White : ExportBackground.Transparent;
+            var output = new RasterExportOptions(format, board.Width, board.Height, quality, background, false, true);
+            if (!output.Fits(board.WorkingDepth))
+                throw new IOException($"“{artboard.Name}” ({board.Width} × {board.Height}) exceeds the {format} export size limit.");
+            return output;
+        }).ToArray();
+
+        var staged = paths.Select(path => path + "." + Guid.NewGuid().ToString("N") + ".tmp").ToArray();
+        try
+        {
+            for (var i = 0; i < boards.Count; i++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var board = boards[i].Contents;
+                using var raster = DocumentRenderer.Flatten(board);
+                using var ready = options[i].Prepare(raster);
+                ImageFiles.Save(ready ?? raster, staged[i], format, quality, board.Resolution, cancellation,
+                    options[i].OutputMode(board.ColorMode), overwrite: false);
+            }
+
+            cancellation.ThrowIfCancellationRequested();
+            for (var i = 0; i < paths.Count; i++) File.Move(staged[i], paths[i]);
+        }
+        finally
+        {
+            foreach (var path in staged) File.Delete(path);
+        }
     }
 
     internal static string[] ArtboardExportPaths(IReadOnlyList<Artboard> boards, string directory, ExportFormat format)

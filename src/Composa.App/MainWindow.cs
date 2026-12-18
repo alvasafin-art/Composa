@@ -915,6 +915,7 @@ public sealed partial class MainWindow : StudioWindow
     {
         if (!sessions.Contains(item)) return true;
         if (item == session) finishColor?.Invoke(true);
+        canvas.CommitGradientForSave(item);
         if (item == session && finishFilterWorkspace is { } finish)
         {
             finish(false);
@@ -992,7 +993,7 @@ public sealed partial class MainWindow : StudioWindow
         return true;
     }
 
-    private bool closingConfirmed;
+    private bool closingConfirmed, finishingRecoveryClose;
 
     private void RememberWindow()
     {
@@ -1066,7 +1067,9 @@ public sealed partial class MainWindow : StudioWindow
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        if (finishingRecoveryClose) { e.Cancel = true; return; }
         finishColor?.Invoke(true);
+        if (session != null) canvas.CommitGradientForSave(session);
         if (finishFilterWorkspace is { } finish)
         {
             finish(false);
@@ -1087,6 +1090,7 @@ public sealed partial class MainWindow : StudioWindow
             try
             {
                 foreach (var model in modelWorkspaces.Values.ToArray()) if (!await ReviewSceneModelClose(model)) return;
+                restartForUpdate = applyUpdate;
                 Close();
             }
             finally { reviewingModel = false; }
@@ -1160,6 +1164,16 @@ public sealed partial class MainWindow : StudioWindow
         if (session?.IsEditingText == true) session.FinishText();
         if (closingConfirmed || (saving.Count == 0 && sessions.All(s => !s.IsModified)))
         {
+            if (recovery?.ForgetAll() is { IsCompleted: false } cleanup)
+            {
+                e.Cancel = true;
+                finishingRecoveryClose = true;
+                try { await cleanup; }
+                finally { finishingRecoveryClose = false; }
+                restartForUpdate = applyUpdate;
+                Close();
+                return;
+            }
             if (applyUpdate && preparedUpdate != null)
             {
                 try { deltaUpdates!.RestartForInstall(preparedUpdate, allowRetry: true); }

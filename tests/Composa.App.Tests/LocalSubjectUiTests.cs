@@ -57,6 +57,41 @@ public class LocalSubjectUiTests
         Screenshots.Save(window, "local-object-selection-model-menu"); window.Close();
     }
 
+    [AvaloniaFact]
+    public async Task Assistant_subject_uses_the_configured_route_inside_its_document_transaction()
+    {
+        var fake = new AiVariantsTests.Connection();
+        var window = new MainWindow(null, _ => fake);
+        window.Settings.CheckForUpdates = false;
+        window.Show();
+        var target = EditorSession.NewCanvas(64, 48, SKColors.White);
+        var active = EditorSession.NewCanvas(64, 48, SKColors.Blue);
+        try
+        {
+            window.AddSession(target);
+            window.AddSession(active);
+            window.Settings.ImageOperationRoutes[Composa.AI.AiTaskKind.ObjectSelection] = AI.ImageGenerationRoute.ComfyWorkflow;
+            window.AiTasks.SelectedEngine = window.AiTasks.Engines.Find("composa-selection");
+            var tools = new Mcp.ComposaTools(window, target);
+            var history = target.History.Count;
+            await target.RunTransactionAsync("Assistant edit", async _ =>
+            {
+                await tools.SelectSubject(document: 1, cancellationToken: TestContext.Current.CancellationToken);
+            });
+            Assert.Single(fake.Graphs);
+            Assert.NotNull(target.Selection);
+            Assert.Equal(history + 1, target.History.Count);
+            Assert.Null(active.Selection);
+            Assert.Same(active, window.Session);
+        }
+        finally
+        {
+            target.MarkEmbeddedSaved();
+            active.MarkEmbeddedSaved();
+            window.Close();
+        }
+    }
+
     public static bool HasMagicTouch => LocalSelectionRuntime.CanSelect;
 
     [AvaloniaTheory(SkipUnless = nameof(HasMagicTouch), Skip = "Install MagicTouch and the local selection runtime")]

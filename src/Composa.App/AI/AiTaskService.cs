@@ -221,9 +221,10 @@ public sealed partial class AiTaskService : IAiTaskRunner
         RunAsync(editor, request, null, cancellationToken);
 
     internal async Task<bool> RunAsync(IEditorCommandService editor, AiTaskRequest request,
-        Func<bool>? targetAvailable, CancellationToken cancellationToken = default, Func<bool>? expansionFrameUnchanged = null)
+        Func<bool>? targetAvailable, CancellationToken cancellationToken = default, Func<bool>? expansionFrameUnchanged = null,
+        bool allowTransaction = false)
     {
-        if (editor.Session.IsInteracting && (targetAvailable != null || !editor.Session.IsInTransaction))
+        if (editor.Session.IsInteracting && !((allowTransaction || targetAvailable == null) && editor.Session.IsInTransaction))
             throw new InvalidOperationException("Finish the current interaction before running AI.");
         var artboard = editor.Session.ActiveArtboard?.Id;
         var requestedTask = request.Task;
@@ -552,7 +553,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
                 var pixelPerfect = PixelPerfect.Enabled(request);
-                if (!pixelPerfect) await WaitForResultTargetAsync(editor.Session, targetAvailable, linked.Token, artboard);
+                if (!pixelPerfect) await WaitForResultTargetAsync(editor.Session, targetAvailable, linked.Token, artboard, allowTransaction);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI wait to apply", waitStart);
                 var applyStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -611,7 +612,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (targetAvailable?.Invoke() == false) throw new OperationCanceledException();
     }
 
-    private static async Task WaitForResultTargetAsync(EditorSession session, Func<bool>? targetAvailable, CancellationToken token, Guid? artboard)
+    private static async Task WaitForResultTargetAsync(EditorSession session, Func<bool>? targetAvailable, CancellationToken token, Guid? artboard,
+        bool allowTransaction = false)
     {
         void Check()
         {
@@ -621,7 +623,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         }
         Check();
         // Scripts may be awaiting AI inside their own transaction.
-        while (session.IsInteracting && (targetAvailable != null || !session.IsInTransaction))
+        while (session.IsInteracting && !((allowTransaction || targetAvailable == null) && session.IsInTransaction))
         {
             await Task.Delay(50, token);
             Check();
