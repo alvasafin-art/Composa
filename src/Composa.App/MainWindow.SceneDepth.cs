@@ -766,7 +766,8 @@ public sealed partial class MainWindow
             lightChoices.MinWidth = addLight.MinWidth;
             lightChoices.Padding = Palette.CompactCapsulePadding;
             lightChoices.FontSize = 11.5;
-            lightChoices.CornerRadius = Palette.Capsule;
+            addLight.CornerRadius = Palette.Capsule;
+            lightChoices.CornerRadius = addLight.CornerRadius;
             removeLight = SceneIcon(Icons.Trash, "Remove light", "SceneLightRemove", () =>
             {
                 var lights = Enumerable.Range(0, draft.Controls.LightCount).Select(draft.Controls.LightAt).ToList();
