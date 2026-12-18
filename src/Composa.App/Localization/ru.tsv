@@ -37,7 +37,6 @@ A smart object cannot contain itself.	Смарт-объект не может с
 A smart object has an invalid placement.	Недопустимое положение смарт-объекта.
 A stitched workflow must return the original canvas dimensions. Refusing to stretch a cropped result over the selection.	Рабочий процесс со сшивкой должен вернуть исходный размер холста. Обрезанный результат нельзя растянуть поверх выделения.
 A stroke needs 1–10,000 points.	Мазок должен содержать от 1 до 10 000 точек.
-A verified incremental update is unavailable. Try again later or open the release notes for installation options.	Проверенное инкрементное обновление недоступно. Повторите позже или откройте описание выпуска со способами установки.
 AI	ИИ
 AI Matting packing requires matching sRGB8 and Alpha8 inputs.	Для AI Matting нужны согласованные входные данные sRGB8 и Alpha8.
 AI Matting returned an invalid alpha value.	AI Matting вернул недопустимое значение альфа-канала.
@@ -410,7 +409,7 @@ Don't Save	Не сохранять
 Done	Готово
 Double-click to type	Дважды щёлкните для ввода
 Double-click, then Reset	Дважды щёлкните и нажмите «Сбросить»
-Download changes	Загрузить изменения
+Download update	Загрузить обновление
 Draft preview	Черновой предпросмотр
 Drag Warp nodes	Перетаскивайте узлы деформации
 Drag a box for paragraph text	Потяните для создания текстовой рамки
@@ -2895,8 +2894,6 @@ Use GPU for local AI models	Использовать видеокарту для
 Install GPU runtime	Установить компоненты для GPU
 Local geometry uses NVIDIA CUDA.	Локальная геометрия использует NVIDIA CUDA.
 Local geometry uses DirectML.	Локальная геометрия использует DirectML.
-The package for this installed version is missing. Restore its original installer or portable ZIP, then retry.	Не найден пакет установленной версии. Восстановите её из исходного установщика или ZIP-архива и повторите обновление.
-There is no incremental update to this release. See the release notes for installation options.	Для этого выпуска нет инкрементального обновления. Варианты установки указаны в примечаниях к выпуску.
 Local inference uses {0}.	Локальные модели используют {0}.
 Local geometry uses CPU until GPU components are installed.	До установки компонентов для GPU геометрия рассчитывается на процессоре.
 Surface texture	Фактура поверхности

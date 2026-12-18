@@ -1,4 +1,6 @@
+using Avalonia.Threading;
 using Composa.App.Dialogs;
+
 namespace Composa.App;
 
 /// <summary>
@@ -12,18 +14,11 @@ public sealed partial class MainWindow
     private readonly CancellationTokenSource updateLifetime = new();
     private UpdateCheck NewUpdateCheck() => new((IReleaseSource?)deltaUpdates ?? new GitHubReleaseSource(), settings);
 
-    /// <summary>
-    /// Started once the window is up, on a background task, and never awaited. A slow or
-    /// unreachable network must not hold up a single frame of startup, and an automatic check that
-    /// fails says nothing at all.
-    /// </summary>
-    private void StartUpdateCheck()
+    private void ConfigureUpdates()
     {
         if (!Settings.Persist) return; // Transient/headless windows do not make background network requests.
         deltaUpdates = DeltaUpdates.ForInstallation();
         Closed += (_, _) => updateLifetime.Cancel();
-        var check = NewUpdateCheck();
-
         updateNotice.OpenReleasePage += () => UpdateNotice.OpenInBrowser(pendingUpdateUrl ?? AppInfo.ReleasesUrl);
         updateNotice.Install += () => _ = InstallUpdate();
         updateNotice.Skip += () =>
@@ -33,17 +28,19 @@ public sealed partial class MainWindow
             settings.Save();
         };
 
-        // A staged package can be installed without contacting GitHub, even inside
-        // the daily automatic check interval or on an offline computer.
+        // A staged package is ready to install even while the computer is offline.
         if (deltaUpdates?.UpdatePendingRestart is { } staged
             && ReleaseVersion.TryParse(staged.Version.ToString(), out var version)
             && settings.SkippedVersion != version.ToString())
             OfferUpdate(new UpdateResult(UpdateOutcome.Available, version, AppInfo.ReleasesUrl + "/tag/v" + version));
 
-        if (check.RunsAutomatically) UpdateNotice.RunInBackground(check, result =>
-        {
-            if (result.ShouldNotify && !updateLifetime.IsCancellationRequested) OfferUpdate(result);
-        });
+        Opened += (_, _) => Dispatcher.UIThread.Post(() => _ = CheckForUpdatesAtStartup(), DispatcherPriority.Background);
+    }
+
+    private async Task CheckForUpdatesAtStartup()
+    {
+        var result = await NewUpdateCheck().Run(manual: false, updateLifetime.Token);
+        if (result.ShouldNotify && !updateLifetime.IsCancellationRequested) OfferUpdate(result);
     }
 
     private ReleaseVersion? pendingUpdateVersion;
@@ -104,7 +101,8 @@ public sealed partial class MainWindow
             return;
         }
 
-        var result = await NewUpdateCheck().Run(manual: true);
+        var result = await NewUpdateCheck().Run(manual: true, updateLifetime.Token);
+        if (updateLifetime.IsCancellationRequested) return;
         switch (result.Outcome)
         {
             case UpdateOutcome.Available:

@@ -221,7 +221,7 @@ public sealed partial class MainWindow : StudioWindow
         Content = root;
         aiFloatingLayer.IsVisible = !settings.CanvasOnly;
 
-        StartUpdateCheck();
+        ConfigureUpdates();
 
         canvas.ViewChanged += () => { UpdateZoomStatus(); RefreshAiFloatingPosition(); };
         canvas.CreateShapeRequested += at => _ = CreateShapeAt(at);

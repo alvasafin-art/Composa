@@ -72,8 +72,7 @@ public sealed class UpdateCheck(IReleaseSource source, Settings settings, Func<D
     private readonly Func<DateTime> now = now ?? (() => DateTime.UtcNow);
     private readonly string runningVersion = runningVersion ?? AppInfo.Version;
 
-    /// <summary>How long an automatic check waits before asking again. A manual check ignores it.</summary>
-    public static readonly TimeSpan Interval = TimeSpan.FromHours(24);
+    private static readonly TimeSpan FailureRetryInterval = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Set at build time by the packaging scripts. A .deb or .rpm is built as "managed", because
@@ -96,35 +95,41 @@ public sealed class UpdateCheck(IReleaseSource source, Settings settings, Func<D
 
     public async Task<UpdateResult> Run(bool manual, CancellationToken cancel = default)
     {
+        if (cancel.IsCancellationRequested) return new UpdateResult(UpdateOutcome.Disabled);
         if (!manual)
         {
             if (!RunsAutomatically) return new UpdateResult(UpdateOutcome.Disabled);
-            if (settings.LastUpdateCheck is { } last && now() - last < Interval)
+            var checkedAt = now();
+            if (settings.LastFailedUpdateCheck is { } last && last <= checkedAt &&
+                checkedAt - last < FailureRetryInterval)
                 return new UpdateResult(UpdateOutcome.TooSoon);
         }
 
-        // The attempt is recorded before anything can go wrong with it, so that a failure waits its
-        // turn like a success does. Otherwise someone offline, or rate limited by GitHub, would
-        // send another request on every single launch.
-        settings.LastUpdateCheck = now();
-        settings.Save();
-
-        ReleaseInfo? latest;
+        ReleaseInfo? latest = null;
         try { latest = await source.Latest(cancel); }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            // An automatic check says nothing at all; a manual one owes the person an answer.
-            return new UpdateResult(UpdateOutcome.Failed);
+            // Treat failed requests like malformed release metadata.
         }
 
+        if (cancel.IsCancellationRequested) return new UpdateResult(UpdateOutcome.Disabled);
         if (latest is null || !ReleaseVersion.TryParse(latest.Tag, out var available))
+        {
+            settings.LastFailedUpdateCheck = now();
+            settings.SaveInBackground();
             return new UpdateResult(UpdateOutcome.Failed);
+        }
+        if (settings.LastFailedUpdateCheck != null)
+        {
+            settings.LastFailedUpdateCheck = null;
+            settings.SaveInBackground();
+        }
         if (!ReleaseVersion.TryParse(this.runningVersion, out var running))
             return new UpdateResult(UpdateOutcome.Failed);
 
         // Someone on a stable build is not offered a pre-release: running 0.3.0 should never be
         // told that 0.4.0-beta.1 is "available". Someone already on a pre-release does get them.
-        if (available.IsPreRelease && !running.IsPreRelease) return new UpdateResult(UpdateOutcome.UpToDate);
+        if ((latest.PreRelease || available.IsPreRelease) && !running.IsPreRelease) return new UpdateResult(UpdateOutcome.UpToDate);
         if (available.CompareTo(running) <= 0) return new UpdateResult(UpdateOutcome.UpToDate);
 
         // A skip applies to that version only, so the next one is still announced.

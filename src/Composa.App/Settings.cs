@@ -302,8 +302,8 @@ public sealed class Settings
 
     /// <summary>Whether to look for a newer version at launch. The manual check in the Help menu ignores this.</summary>
     public bool CheckForUpdates { get; set; } = true;
-    /// <summary>When the last automatic check ran, so it happens at most once a day.</summary>
-    public DateTime? LastUpdateCheck { get; set; }
+    /// <summary>When the release lookup last failed, so rapid relaunches don't repeat a failing request.</summary>
+    public DateTime? LastFailedUpdateCheck { get; set; }
     /// <summary>A version the user dismissed. Only that one stays quiet; the next is announced.</summary>
     public string? SkippedVersion { get; set; }
 
