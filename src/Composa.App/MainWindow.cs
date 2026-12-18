@@ -121,6 +121,7 @@ public sealed partial class MainWindow : StudioWindow
         canvas.ShowPixelGrid = settings.ShowPixelGrid;
         canvas.ShowTransformControls = settings.ShowTransformControls;
         canvas.AutoSelect = settings.AutoSelect;
+        canvas.PickIndividualLayers = settings.PickIndividualLayers;
         jpegQuality = Math.Clamp(settings.JpegQuality, 1, 100);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://composa/Assets/icon.png")));
@@ -378,7 +379,11 @@ public sealed partial class MainWindow : StudioWindow
                     try
                     {
                         if (!settings.ExternalModelsEnabled) return;
-                        if (ManagedComfy.OwnsEndpoint(settings)) await ManagedComfy.EnsureReadyAsync(startup.Token);
+                        if (ManagedComfy.OwnsEndpoint(settings))
+                        {
+                            if (!settings.StartManagedComfy && !ManagedComfy.IsRunning) return;
+                            await ManagedComfy.EnsureReadyAsync(startup.Token);
+                        }
                         await aiTasks.TestConnectionAsync(startup.Token);
                     }
                     finally { Closed -= StopStartup; }
@@ -982,6 +987,7 @@ public sealed partial class MainWindow : StudioWindow
         settings.ShowPixelGrid = canvas.ShowPixelGrid;
         settings.ShowTransformControls = canvas.ShowTransformControls;
         settings.AutoSelect = canvas.AutoSelect;
+        settings.PickIndividualLayers = canvas.PickIndividualLayers;
         if (session != null)
         {
             settings.View = session.View; settings.Brush = session.PaintBrush; settings.EraserBrush = session.EraserBrush;

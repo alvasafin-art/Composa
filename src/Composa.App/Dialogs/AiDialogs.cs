@@ -770,9 +770,12 @@ public static partial class AiDialogs
         url.IsReadOnly = url.Text == ComfyServerAddress.Cloud;
         sessionKey.TextChanged += (_, _) => comfyCheck.Reset();
         var portable = ManagedComfyControls(url, localComfy, lifetime.Token);
-        var localOptions = firstRun ? Ui.Column(12, localComfy.View, portable) :
-            Ui.Column(18, SettingsGroup(Ui.Column(14, SettingsTitle(Locale.Language == "ru" ? "Локальная установка" : "Local installation"),
-                localComfy.View)), Disclosure(Locale.Language == "ru" ? "Установка и запуск ComfyUI Portable" : "Install and start ComfyUI Portable", portable, out _));
+        var localPaths = SettingsGroup(Ui.Column(14, SettingsTitle(Locale.Language == "ru" ? "Локальная установка" : "Local installation"),
+            localComfy.View));
+        var localOptions = ManagedComfy.Packages.Length == 0 ? Ui.Column(12, localPaths) :
+            firstRun ? Ui.Column(18, portable, localPaths) :
+            ManagedComfy.Installation != null ? Ui.Column(18, portable, Disclosure("Installation and model folders", localPaths, out _)) :
+            Ui.Column(18, localPaths, Disclosure("Install ComfyUI Portable", portable, out _));
         localOptions.Name = "LocalComfyOptions";
         var serverUrlField = SetupField("ComfyUI Server URL", SetupInput(url));
         var cloudInfo = Caption(Locale.Language == "ru" ? "Для Comfy Cloud нужны подписка и ключ API Comfy.org. Модели и вычисления находятся в облаке." :

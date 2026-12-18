@@ -8,6 +8,49 @@ namespace Composa.App.Tests;
 public sealed class AiStorageAndComfyInstallationTests
 {
     [Fact]
+    public async Task Portable_update_uses_only_owned_files_and_rechecks_dependencies_after_self_update()
+    {
+        var temp = Directory.CreateTempSubdirectory("composa portable ");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var folder = temp.FullName;
+            var root = temp.CreateSubdirectory("ComfyUI").FullName;
+            var update = temp.CreateSubdirectory("update").FullName;
+            var python = Path.Combine(temp.CreateSubdirectory("python_embeded").FullName, "python.exe");
+            var installation = new LocalComfyInstallation(root, Path.Combine(root, "models"), python);
+            File.WriteAllText(python, "");
+            File.WriteAllText(Path.Combine(root, "requirements.txt"), "example");
+            File.WriteAllText(Path.Combine(update, "update.py"), "old");
+            int calls = 0;
+            Task Run(System.Diagnostics.ProcessStartInfo start, CancellationToken cancel)
+            {
+                Assert.Equal(token, cancel);
+                Assert.Equal(python, start.FileName);
+                Assert.Equal(update, start.WorkingDirectory);
+                Assert.False(start.UseShellExecute);
+                Assert.True(start.CreateNoWindow);
+                Assert.Equal(new[] { "-s", Path.Combine(update, "update.py"), root, "--stable" }, start.ArgumentList.Take(4));
+                if (++calls == 1) File.WriteAllText(Path.Combine(update, "update_new.py"), "new");
+                else
+                {
+                    Assert.Contains("--skip_self_update", start.ArgumentList);
+                    Assert.Equal("new", File.ReadAllText(Path.Combine(update, "update.py")));
+                    File.WriteAllText(Path.Combine(update, "current_requirements.txt"), "example");
+                }
+                return Task.CompletedTask;
+            }
+            await Assert.ThrowsAsync<IOException>(() => ManagedComfy.UpdatePortableAsync(folder, installation, Run, token));
+            Assert.Equal(0, calls);
+            File.WriteAllText(Path.Combine(folder, ManagedComfy.OwnerMarker), "test");
+            await Assert.ThrowsAsync<IOException>(() => ManagedComfy.UpdatePortableAsync(folder, installation, (_, _) => Task.CompletedTask, token));
+            await ManagedComfy.UpdatePortableAsync(folder, installation, Run, token);
+            Assert.Equal(2, calls);
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
     public async Task Migration_keeps_old_files_until_verified_cleanup()
     {
         var token = TestContext.Current.CancellationToken;

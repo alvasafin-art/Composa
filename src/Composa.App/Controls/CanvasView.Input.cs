@@ -1392,10 +1392,22 @@ public sealed partial class CanvasView
         _ => StandardCursorType.Arrow
     };
 
+    internal bool PickIndividualLayers
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            moveGroupScope = moveHover = null;
+            InvalidateCanvas();
+        }
+    }
+
     internal void EnterSelectedLayerGroup(Guid layerId)
     {
         if (session?.Document.ActiveLayerId != layerId) return;
-        moveGroupScope = session.Document.ParentOf(layerId)?.Id;
+        moveGroupScope = PickIndividualLayers ? null : session.Document.ParentOf(layerId)?.Id;
         moveHover = null;
         InvalidateCanvas();
     }
@@ -1408,6 +1420,7 @@ public sealed partial class CanvasView
         if (session == null) return null;
         if (session.ActiveArtboard != null && !(point.X >= 0 && point.Y >= 0 &&
             point.X < session.Document.Width && point.Y < session.Document.Height)) return null;
+        pickChild |= PickIndividualLayers;
         return PickLayer(session.Document.Layers, point, (float)zoom, pickChild, [], pickChild ? null : MoveGroupScope, 0);
     }
 
@@ -1455,7 +1468,7 @@ public sealed partial class CanvasView
     private Layer? MoveTarget(SKPoint point, TransformHandle handle, bool direct, bool extend)
     {
         if (session == null) return null;
-        if (!direct && !extend && session.Document.SelectedLayerIds.Count == 1 &&
+        if (!PickIndividualLayers && !direct && !extend && session.Document.SelectedLayerIds.Count == 1 &&
             session.ActiveLayer is { IsGroup: true } group && group != MoveGroupScope &&
             (handle == TransformHandle.Move || group.AutoLayout != null && EditorSession.LayoutBounds(group).Contains(point)))
             return group;

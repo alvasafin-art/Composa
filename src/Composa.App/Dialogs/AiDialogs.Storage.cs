@@ -16,10 +16,14 @@ public static partial class AiDialogs
         private readonly Dictionary<string, string> libraries;
         private string? address;
         internal Control View { get; }
+        internal bool StartWithComposa { get; set; }
+        internal bool UsesManaged => address == ManagedComfy.Endpoint &&
+            string.Equals(installation.Text?.Trim().Trim('"'), ManagedComfy.Folder, StringComparison.OrdinalIgnoreCase);
         internal event Action? Changed;
 
         internal LocalComfyFields(Window owner, Settings settings)
         {
+            StartWithComposa = settings.StartManagedComfy;
             installations = new(settings.ComfyLocalInstallations);
             libraries = new(settings.ComfyLocalLibraries);
             installation.TextChanged += (_, _) => Changed?.Invoke();
@@ -65,6 +69,7 @@ public static partial class AiDialogs
         internal void Save(Settings settings)
         {
             if (address != null) Store(address);
+            settings.StartManagedComfy = StartWithComposa;
             settings.ComfyLocalInstallations = installations;
             settings.ComfyLocalLibraries = libraries;
         }
@@ -94,14 +99,45 @@ public static partial class AiDialogs
         variant.MaxWidth = 440;
         variant.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
         var install = Ui.TextButton("Install ComfyUI Portable", () => { });
-        var run = Ui.TextButton("Start local ComfyUI", () => { });
+        var run = Ui.TextButton("Start", () => { });
+        var update = Ui.TextButton("Update", () => { });
+        update.Name = "UpdateManagedComfy";
+        var startup = Ui.Switch("Start with Composa", fields.StartWithComposa, value => fields.StartWithComposa = value);
+        startup.Name = "StartManagedComfy";
         var status = Caption("");
+        var hint = Caption("");
+        var packageField = SetupField("ComfyUI Portable package", variant, install);
+        var actions = Ui.Row(8, run, update);
+        var cpu = Ui.Switch("Start on CPU", ManagedComfy.CpuOnly, _ => { });
+        var title = Ui.Column(6, SettingsTitle("ComfyUI Portable"), hint);
+        var header = Columns("*,Auto", title, actions);
+        header.ColumnSpacing = 18;
+        var controls = SettingsGroup(Ui.Column(20, header, startup, Disclosure("Advanced settings", cpu, out _)));
         void Refresh()
         {
-            install.IsEnabled = ManagedComfy.Installation == null;
-            run.IsEnabled = ManagedComfy.Installation != null;
-            run.Content = Locale.T(ManagedComfy.IsRunning ? "Stop local ComfyUI" : "Start local ComfyUI");
+            var installed = ManagedComfy.Installation != null;
+            packageField.IsVisible = !installed;
+            install.IsEnabled = !SettingsTransfer.IsBusy;
+            controls.IsVisible = installed;
+            var running = ManagedComfy.IsRunning;
+            run.IsEnabled = installed && !SettingsTransfer.IsBusy;
+            run.Content = Locale.T(running ? "Stop" : "Start");
+            cpu.IsEnabled = !running;
+            update.IsEnabled = installed && !running && !SettingsTransfer.IsBusy;
+            startup.IsEnabled = fields.UsesManaged;
+            hint.Text = !fields.UsesManaged ? Locale.T("Select this installation to enable automatic startup.") :
+                running ? Locale.T("Stop local ComfyUI before updating.") : Locale.T("Updates use the latest stable release.");
+            status.IsVisible = !string.IsNullOrWhiteSpace(status.Text);
         }
+        fields.Changed += Refresh;
+        SettingsTransfer.Changed += Refresh;
+        lifetime.Register(() => SettingsTransfer.Changed -= Refresh);
+        update.Click += async (_, _) =>
+        {
+            status.Text = "";
+            await SettingsTransfer.Run("Updating ComfyUI Portable…", (_, token) => ManagedComfy.UpdateAsync(token));
+            if (!lifetime.IsCancellationRequested) Refresh();
+        };
         void SelectManaged()
         {
             url.Text = ManagedComfy.Endpoint;
@@ -113,7 +149,7 @@ public static partial class AiDialogs
             if (AiSetupWizard.Package(selected) is not { } package) return;
             if (await SettingsTransfer.Run("Installing ComfyUI Portable…", (progress, token) => Task.Run(() =>
                 ManagedComfy.InstallAsync(package, progress, token), token)) && !lifetime.IsCancellationRequested)
-                { ManagedComfy.SetProcessor(selected == 3); SelectManaged(); }
+                { cpu.IsChecked = selected == 3; ManagedComfy.SetProcessor(selected == 3); SelectManaged(); }
             Refresh();
         };
         run.Click += async (_, _) =>
@@ -122,6 +158,7 @@ public static partial class AiDialogs
             {
                 if (ManagedComfy.IsRunning) { ManagedComfy.Stop(); status.Text = ""; return; }
                 if (SettingsTransfer.IsBusy) return;
+                run.IsEnabled = false;
                 using var client = new ComfyClient(ManagedComfy.Endpoint) { ConnectionTimeout = TimeSpan.FromSeconds(1) };
                 try
                 {
@@ -130,7 +167,8 @@ public static partial class AiDialogs
                     return;
                 }
                 catch (Exception error) when (error is HttpRequestException or OperationCanceledException && !lifetime.IsCancellationRequested) { }
-                ManagedComfy.Start(selected == 3);
+                if (lifetime.IsCancellationRequested || SettingsTransfer.IsBusy) return;
+                ManagedComfy.Start(cpu.IsChecked == true);
                 SelectManaged();
                 status.Text = Locale.T("ComfyUI is starting. Test the connection when it is ready.");
             }
@@ -140,7 +178,7 @@ public static partial class AiDialogs
             finally { Refresh(); }
         };
         Refresh();
-        return Ui.Column(8, SetupField("ComfyUI Portable package", variant, install), run, status, SettingsTransfer.View(lifetime));
+        return Ui.Column(8, packageField, controls, status, SettingsTransfer.View(lifetime));
     }
 
     private static Button BrowseFolder(Window owner, TextBox field)

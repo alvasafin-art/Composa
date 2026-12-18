@@ -396,12 +396,10 @@ public sealed partial class MainWindow
                     break;
                 }
                 Add(Title("Move"));
+                BuildMoveOptions(row);
                 if (s.IsEditingChannel) { BuildTransformFields(row); break; }
                 var geometry = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Classes = { "options" } };
                 BuildTransformFields(geometry);
-                // Auto Select and the transform handles belong to Move; numeric geometry belongs to its inspector.
-                foreach (var toggle in geometry.Children.OfType<CheckBox>().ToArray())
-                { geometry.Children.Remove(toggle); row.Children.Add(toggle); }
                 if (geometry.Children.Count == 5 && s.IndependentMaskTarget == null && s.ActiveLayer?.PlacedGradient == null &&
                     s.ActiveLayer?.IsAdjustment != true && (s.Document.SelectedLayerIds.Count == 1 || SupportsMixedGeometry(s)))
                     moveCoordinates = CoordinateGrid(geometry);
@@ -685,10 +683,11 @@ public sealed partial class MainWindow
                     action.VerticalContentAlignment = VerticalAlignment.Center;
                     action.Padding = new Thickness(9, 0);
                 }
+                static bool IsSwitchOption(Control option) => option is CheckBox || option.Name == "MoveSelectionTarget";
                 var boundary = previous != null && (previous.Classes.Contains("tool-title") ||
-                    (control is CheckBox) != (previous is CheckBox) ||
+                    IsSwitchOption(control) != IsSwitchOption(previous) ||
                     control.Name is "AlignmentReference" or "TransformActions" or "ToolTextAlignment" or "ToolTextLeading");
-                var gap = control is Controls.SliderField ? 16 : control is CheckBox ? 14 : 7;
+                var gap = control is Controls.SliderField ? 16 : IsSwitchOption(control) ? 14 : 7;
                 Control item = control;
                 Border? line = null;
                 if (boundary)
@@ -1457,20 +1456,34 @@ public sealed partial class MainWindow
         return button;
     }
 
+    private void BuildMoveOptions(StackPanel row)
+    {
+        var s = session!;
+        var target = Ui.Combo(new[] { false, true }, canvas.PickIndividualLayers,
+            layer => Locale.T(layer ? "Layer" : "Group"),
+            layer => { canvas.PickIndividualLayers = layer; RememberToolSettings(); }, 96);
+        target.Name = "MoveSelectionTarget";
+        target.IsEnabled = canvas.AutoSelect && !s.IsEditingChannel && s.IndependentMaskTarget == null;
+        Locale.Tip(target, "Select a group or pick a layer inside it with one click.");
+        var autoSelect = Ui.Switch("Auto Select", canvas.AutoSelect, enabled =>
+        {
+            canvas.AutoSelect = enabled;
+            target.IsEnabled = enabled && s.IndependentMaskTarget == null && !s.IsEditingChannel;
+            RememberToolSettings();
+        });
+        autoSelect.IsEnabled = !s.IsEditingChannel;
+        Locale.Tip(autoSelect, "Click a layer's pixels to select it. Off, a drag moves the current layer from anywhere; Ctrl-click still picks.");
+        row.Children.Add(autoSelect);
+        row.Children.Add(target);
+        row.Children.Add(Ui.Switch("Controls", canvas.ShowTransformControls, v => { canvas.ShowTransformControls = v; canvas.InvalidateCanvas(); RememberToolSettings(); }));
+        if (s.IndependentMaskTarget != null) row.Children.Add(Ui.Label(Locale.T("Mask"), Palette.Secondary));
+    }
+
     private void BuildTransformFields(StackPanel row, bool properties = false)
     {
         var s = session!;
         var target = transformTarget;
         var layer = s.IsEditingChannel ? s.ChannelControlLayer : s.ActiveLayer;
-        if (!properties)
-        {
-            var autoSelect = Ui.Switch("Auto Select", canvas.AutoSelect, v => { canvas.AutoSelect = v; RememberToolSettings(); });
-            autoSelect.IsEnabled = !s.IsEditingChannel;
-            Locale.Tip(autoSelect, "Click a layer's pixels to select it. Off, a drag moves the current layer from anywhere; Ctrl-click still picks.");
-            row.Children.Add(autoSelect);
-            row.Children.Add(Ui.Switch("Controls", canvas.ShowTransformControls, v => { canvas.ShowTransformControls = v; canvas.InvalidateCanvas(); RememberToolSettings(); }));
-            if (s.IndependentMaskTarget != null) row.Children.Add(Ui.Label(Locale.T("Mask"), Palette.Secondary));
-        }
         if (layer == null || layer.Pixels == null && s.IndependentMaskTarget != layer)
         {
             if (layer != null) row.Children.Add(Ui.Label(Locale.T(layer.IsGroup ? "Moves every layer in the folder" : "This layer has no pixels"), Palette.Secondary));

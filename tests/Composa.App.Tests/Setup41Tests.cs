@@ -114,6 +114,62 @@ public class Setup41Tests
         finally { dialog.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData("ru", EditorTheme.Classic, 1220, true)]
+    [InlineData("en", EditorTheme.LightNeutral, 920, false)]
+    [InlineData("ru", EditorTheme.DarkNeutral, 920, false)]
+    public async Task Portable_startup_changes_only_on_save(string language, EditorTheme theme, int width, bool save)
+    {
+        if (ManagedComfy.Packages.Length == 0) return;
+        var app = (App)Application.Current!;
+        var previous = (Locale.Language, app.CurrentTheme, AiStorage.Root, OnnxModels.UserDirectory);
+        var temp = Directory.CreateTempSubdirectory("composa-portable-test-");
+        var owner = new Window();
+        try
+        {
+            var settings = new Settings { AiStorageDirectory = temp.FullName, Theme = theme };
+            settings.ComfyLocalInstallations[ManagedComfy.Endpoint] = ".";
+            AiStorage.Initialize(settings);
+            var root = Directory.CreateDirectory(Path.Combine(ManagedComfy.Folder, "ComfyUI")).FullName;
+            File.WriteAllText(Path.Combine(ManagedComfy.Folder, ManagedComfy.OwnerMarker), "test");
+            File.WriteAllText(Path.Combine(root, "main.py"), "");
+            File.WriteAllText(Path.Combine(root, "folder_paths.py"), "");
+            Assert.NotNull(ManagedComfy.Installation);
+            Locale.Language = language;
+            app.ApplyTheme(theme);
+            owner.Show();
+            var service = new AiTaskService(() => settings.ComfyServerUrl, Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+            var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 0);
+            var dialog = Assert.Single(owner.OwnedWindows);
+            dialog.Width = width;
+            dialog.Height = 840;
+            Dispatcher.UIThread.RunJobs();
+            var startup = Find<CheckBox>(dialog, "StartManagedComfy");
+            Assert.True(startup.IsChecked);
+            Assert.True(startup.IsEffectivelyVisible && startup.IsEnabled);
+            Assert.True(Find<Button>(dialog, "UpdateManagedComfy").IsEnabled);
+            Assert.True(Screenshots.Save(dialog, $"comfy-portable-{language}-{width}"));
+            startup.IsChecked = false;
+            Assert.True(settings.StartManagedComfy);
+            if (save)
+                dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Locale.T("Save settings")))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            else dialog.Close();
+            Assert.Equal(save, await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(!save, settings.StartManagedComfy);
+            Assert.True(ManagedComfy.OwnsEndpoint(settings));
+        }
+        finally
+        {
+            owner.Close();
+            app.ApplyTheme(previous.CurrentTheme);
+            Locale.Language = previous.Language;
+            AiStorage.Initialize(new Settings { AiStorageDirectory = previous.Root });
+            OnnxModels.UserDirectory = previous.UserDirectory;
+            temp.Delete(true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task Cloud_does_not_offer_portable_and_offline_cloud_has_no_models()
     {

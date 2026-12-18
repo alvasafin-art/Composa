@@ -143,6 +143,7 @@ Attach…	Прикрепить…
 Auto	Авто
 Auto Levels	Автоуровни
 Auto Select	Автовыбор
+Select a group or pick a layer inside it with one click.	Выбирайте одним щелчком группу или отдельный слой внутри неё.
 Auto balances the average color; Custom follows Temperature and Tint. Click the thumbnail to set them from one pixel.	Авто балансирует средний цвет. В ручном режиме задайте температуру и оттенок или выберите пиксель на миниатюре.
 Auto performs edits. Script modes produce reusable code without executing it.	В авторежиме правки выполняются сразу. В режиме сценария создаётся код для повторного использования.
 Automatic light direction	Автоматическое направление света
@@ -3343,6 +3344,16 @@ Downloading ComfyUI Portable…	Скачивание ComfyUI Portable…
 Checking the ComfyUI archive…	Проверка архива ComfyUI…
 Extracting ComfyUI Portable…	Распаковка ComfyUI Portable…
 Start on CPU	Использовать CPU
+Installation and model folders	Папки установки и моделей
+Start with Composa	Запускать вместе с Composa
+Start	Запустить
+Updating ComfyUI Portable…	Обновление ComfyUI Portable…
+Stop local ComfyUI before updating.	Перед обновлением остановите локальный ComfyUI.
+Select this installation to enable automatic startup.	Для автозапуска выберите эту установку в качестве локального сервера.
+Updates use the latest stable release.	При обновлении устанавливается последняя стабильная версия.
+The ComfyUI Portable updater is missing.	Не найдена программа обновления ComfyUI Portable.
+ComfyUI dependencies were not updated. Check your connection and retry.	Не удалось обновить зависимости ComfyUI. Проверьте подключение к интернету и повторите попытку.
+ComfyUI update failed. Check the network and write access to the installation folder.	Не удалось обновить ComfyUI. Проверьте подключение к интернету и доступ к папке установки.
 Start local ComfyUI	Запустить локальный ComfyUI
 Stop local ComfyUI	Остановить локальный ComfyUI
 A ComfyUI server already uses the local port.	Локальный порт уже занят сервером ComfyUI.

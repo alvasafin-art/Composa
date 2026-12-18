@@ -147,6 +147,49 @@ public class ToolOptionsInteractionTests
     }
 
     [AvaloniaTheory]
+    [InlineData(1280, "ru", EditorTheme.Classic)]
+    [InlineData(560, "en", EditorTheme.LightNeutral)]
+    [InlineData(900, "ru", EditorTheme.DarkNeutral)]
+    public void Move_target_switches_between_nested_layers_and_groups(int width, string language, EditorTheme theme)
+    {
+        WithEditor((w, s) =>
+        {
+            if (width == 1280) w.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            var child = Layer.Raster("Sunset", Composa.Rendering.Pixels.NewColor(152, 108), 94, 56);
+            child.Pixels!.Erase(SKColors.Coral);
+            var group = Layer.Group("Poster");
+            var inside = Layer.Group("Art");
+            group.Children.Add(inside);
+            inside.Children.Add(child);
+            s.Document.Layers.Add(group);
+            s.SelectLayer(group.Id);
+            w.SelectTool(Tool.Move);
+            w.Canvas.Fit();
+            Pump();
+            ComboBox Target() => Find<ComboBox>(w, "MoveSelectionTarget");
+            Assert.Equal(Locale.T("Group"), Target().SelectedItem);
+            Target().SelectedIndex = 1;
+            Pump();
+            Assert.True(w.Settings.PickIndividualLayers);
+            Click(w, At(w, 148, 108));
+            Assert.Equal(child.Id, s.Document.ActiveLayerId);
+            Assert.Equal(Locale.T("Layer"), Target().SelectedItem);
+            if (width == 1280)
+            {
+                Target().IsDropDownOpen = true;
+                Pump();
+            }
+            Assert.True(Screenshots.Save(w, $"move-target-{language}-{width}"));
+            Target().IsDropDownOpen = false;
+            Target().SelectedIndex = 0;
+            Pump();
+            Click(w, At(w, 192, 123));
+            Assert.Equal(group.Id, s.Document.ActiveLayerId);
+            Assert.False(w.Settings.PickIndividualLayers);
+        }, width, language, theme);
+    }
+
+    [AvaloniaTheory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
