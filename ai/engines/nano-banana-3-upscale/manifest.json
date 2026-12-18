@@ -1,0 +1,44 @@
+{
+  "id": "nano-banana-3-upscale",
+  "modelName": "Nano Banana 3",
+  "displayName": "Nano Banana 3",
+  "manifestVersion": 1,
+  "minimumComfyVersion": "0.37.0",
+  "requiredNodeTypes": [
+    "LoadImage",
+    "GeminiNanoBanana3Upscale",
+    "SaveImage"
+  ],
+  "requiredAssets": [],
+  "workflows": [
+    {
+      "id": "upscale",
+      "version": 1,
+      "file": "workflows/upscale.json",
+      "outputNodes": [
+        "save"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "task": "upscale",
+      "version": 1,
+      "workflow": "upscale",
+      "outputMode": "newLayer",
+      "inputs": {
+        "sourceImage": {
+          "nodeId": "source",
+          "input": "image"
+        }
+      }
+    }
+  ],
+  "parameters": [],
+  "lora": {
+    "supported": false,
+    "maximum": 0
+  },
+  "paidApi": true,
+  "apiModel": "GeminiNanoBanana3Upscale"
+}

@@ -507,8 +507,8 @@ public sealed class ResourceLibraryUiTests
     private static async Task CloseProject(MainWindow window)
     {
         var tab = Assert.Single(window.GetVisualDescendants().OfType<Border>(), border => border.ContextMenu?.Items
-            .OfType<MenuItem>().Any(item => Equals(item.Header, "Close Others")) == true);
-        Click(Assert.Single(tab.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Close")));
+            .OfType<MenuItem>().Any(item => Equals(item.Header, Locale.T("Close Others"))) == true);
+        Click(Assert.Single(tab.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, Locale.T("Close"))));
         await Wait(window, () => window.Sessions.Count == 0);
     }
 

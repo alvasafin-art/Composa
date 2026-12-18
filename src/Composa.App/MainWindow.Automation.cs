@@ -76,7 +76,7 @@ public sealed partial class MainWindow
             var execution = RunAutomationScriptAsync(AutomationCatalog.ReadScript(command.File), command.Title, allowExport: command.AllowExport);
             if (!execution.IsCompleted && !OwnedWindows.OfType<DialogWindow>().Any(window => window.IsVisible))
             {
-                progress = new Window { Title = command.Title, Width = 440, Height = 140, MinWidth = 300, MinHeight = 140,
+                progress = new StudioWindow { Title = command.Title, Width = 440, Height = 178, MinWidth = 300, MinHeight = 178,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
                 progress.Content = new StackPanel { Margin = new Avalonia.Thickness(12), Spacing = 10, Children =
                 { Ui.Label(Locale.T("Running script / AI tasks…")), new ProgressBar { IsIndeterminate = true },

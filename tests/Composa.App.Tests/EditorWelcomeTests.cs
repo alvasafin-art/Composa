@@ -16,6 +16,40 @@ namespace Composa.App.Tests;
 public sealed class EditorWelcomeTests
 {
     [AvaloniaFact]
+    public void Returning_profiles_and_workspaces_cannot_restore_the_old_AI_panel()
+    {
+        var defaults = Settings.FromJson("""{"EditorWelcomeSeen":true,"AiToolbar":false,"Theme":1}""");
+        Assert.Equal(EditorTheme.Classic, defaults.Theme);
+        Assert.True(defaults.AiToolbar);
+        Assert.True(defaults.Dock["Layers"].Left);
+        Assert.False(defaults.Dock["Properties"].Left);
+        Assert.Equal("Bottom", defaults.ToolsPosition);
+        var old = Settings.FromJson("""
+            {"Theme":2,"AiToolbar":false,"AiFloatingCollapsed":true,"ToolsPosition":"Right",
+             "Dock":{"AI Generation":{"Visible":true,"IconOnly":true},"Layers":{"Left":false,"Height":373}}}
+            """);
+        Assert.Equal(EditorTheme.LightNeutral, old.Theme);
+        Assert.True(old.AiToolbar);
+        Assert.False(old.Dock["AI Generation"].Visible);
+        Assert.Equal(373, old.Dock["Layers"].Height);
+        Assert.Equal("Right", old.ToolsPosition);
+        var window = new MainWindow { Width = 1280, Height = 800 };
+        window.Show();
+        try
+        {
+            var legacy = MainWindow.BuiltinLayout(EditorLayoutPreset.Modern, sideAi: true);
+            window.ApplyWorkspace(legacy);
+            Pump();
+            Assert.True(legacy.Panels["AI Generation"].Visible);
+            Assert.False(window.Settings.Dock["AI Generation"].Visible);
+            Assert.Equal(AiPanelPlacement.Toolbar, window.ReadEditorSetup().AiPanel);
+            Assert.DoesNotContain(window.GetLogicalDescendants().OfType<MenuItem>(),
+                item => Equals(item.Header, Locale.T("AI Generation")));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task Welcome_back_retains_choices_and_setup_is_remembered_for_the_profile()
     {
         var app = Assert.IsType<App>(Application.Current);
@@ -36,7 +70,8 @@ public sealed class EditorWelcomeTests
             Choose(dialog, EditorWelcomeWindow.ToolPlacement.Side);
             Assert.NotSame(originalPreview, preview.Source);
             var theme = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "WelcomeTheme");
-            theme.SelectedIndex = (int)EditorTheme.LightNeutral;
+            Assert.Equal(2, theme.ItemCount);
+            theme.SelectedIndex = 1;
             Assert.True(Screenshots.Save(dialog, "studio-settings-02-welcome-ru"));
 
             foreach (var name in new[] { "WelcomeSkip", "WelcomeNext" })
@@ -104,7 +139,7 @@ public sealed class EditorWelcomeTests
     }
 
     [AvaloniaFact]
-    public async Task Editor_preferences_apply_sidebar_and_layout_changes_and_preserve_explicit_gpu_choices()
+    public async Task Editor_preferences_keep_AI_in_tools_and_preserve_explicit_gpu_choices()
     {
         var defaults = Settings.FromJson("{}");
         Assert.Equal(GpuAcceleration.CanEnable, defaults.UseEditorGpu);
@@ -126,20 +161,19 @@ public sealed class EditorWelcomeTests
             ComboBox Picker(string name) => pickers.Single(box => box.Name == name);
             double Left(string name) => Picker(name).TranslatePoint(default, dialog)!.Value.X;
             Assert.Equal(Left("EditorLanguagePicker"), Left("EditorLayoutPicker"), 1);
-            Assert.Equal(Left("EditorThemePicker"), Left("EditorAiPanelPicker"), 1);
+            Assert.DoesNotContain(pickers, box => box.Name == "EditorAiPanelPicker");
             Assert.True(Left("EditorIconStylePicker") > Left("EditorThemePicker"));
             Assert.Equal((int)IconStyle.Outline, Picker("EditorIconStylePicker").SelectedIndex);
             Assert.True(Screenshots.Save(dialog, "editor-icon-style-settings"));
             Picker("EditorIconStylePicker").SelectedIndex = (int)IconStyle.Filled;
             pickers.Single(box => box.Name == "EditorLayoutPicker").SelectedIndex = (int)EditorLayoutPreset.Modern;
-            pickers.Single(box => box.Name == "EditorAiPanelPicker").SelectedIndex = (int)AiPanelPlacement.Sidebar;
             dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, Locale.T("Save settings")))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(5)));
             Assert.Equal(EditorLayoutPreset.Modern, window.ReadEditorSetup().Layout);
             Assert.Equal(IconStyle.Filled, Settings.FromJson(JsonSerializer.Serialize(window.Settings)).IconStyle);
-            Assert.Equal(AiPanelPlacement.Sidebar, window.ReadEditorSetup().AiPanel);
-            Assert.False(window.Settings.Dock["AI Generation"].Left);
+            Assert.Equal(AiPanelPlacement.Toolbar, window.ReadEditorSetup().AiPanel);
+            Assert.False(window.Settings.Dock["AI Generation"].Visible);
             Assert.Equal(window.Settings.Dock["Layers"].TabGroup, window.Settings.Dock["Resources"].TabGroup);
         }
         finally

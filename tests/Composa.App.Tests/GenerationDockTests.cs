@@ -21,6 +21,18 @@ namespace Composa.App.Tests;
 
 public class GenerationDockTests
 {
+    internal static Border OpenEditPrompt(MainWindow window)
+    {
+        Pump();
+        foreach (var name in new[] { "AiToolsToggle", "AiPrimary" })
+        {
+            var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name && b.IsEffectivelyVisible);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+        }
+        return window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AiComposer" && b.IsEffectivelyVisible);
+    }
+
     [AvaloniaFact]
     public void The_last_AI_panel_interaction_routes_paste_and_hides_the_empty_prompt_hint()
     {
@@ -134,7 +146,7 @@ public class GenerationDockTests
         foreach (var task in new[] { AiTaskKind.GenerativeFill, AiTaskKind.ImageEdit })
             window.Settings.AiTaskEngineIds[task.ToString()] = $"chatgpt-image-{version}";
         var session = EditorSession.NewCanvas(240, 400, SKColors.White);
-        window.Show();
+        window.Settings.AiToolbar = false; window.Show();
         try
         {
             window.AddSession(session);
@@ -356,7 +368,7 @@ public class GenerationDockTests
                 Pump();
                 section.Content.GetVisualDescendants().OfType<TextBox>().Single(box => box.AcceptsReturn).Text = "A ceramic cube";
                 Pump();
-                Assert.Contains(section.Content.GetVisualDescendants().OfType<Button>(), button => button.Name == "AiActiveWorkflow" && button.IsEffectivelyVisible);
+                Assert.DoesNotContain(section.Content.GetVisualDescendants().OfType<Button>(), button => button.Name == "AiActiveWorkflow" && button.IsEffectivelyVisible);
                 var run = section.Content.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRun");
                 Assert.True(run.IsEffectivelyEnabled);
                 run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -381,7 +393,7 @@ public class GenerationDockTests
         var window = new MainWindow { Width = 1100, Height = 800 };
         window.Settings.AiTaskEngineIds[task.ToString()] = "chatgpt-image-2.5";
         window.AiTasks.ApiKey = () => "test-only";
-        window.Show();
+        window.Settings.AiToolbar = false; window.Show();
         try
         {
             var session = EditorSession.NewCanvas(160, 120, SKColors.White);
@@ -516,7 +528,7 @@ public class GenerationDockTests
     public async Task Prompt_drafts_are_separate_for_each_document_and_operation_and_can_be_turned_off()
     {
         var window = new MainWindow { Width = 1100, Height = 800 };
-        window.Show();
+        window.Settings.AiToolbar = false; window.Show();
         try
         {
             var first = EditorSession.NewCanvas(160, 120, SKColors.White);
@@ -632,7 +644,7 @@ public class GenerationDockTests
     public void Ai_choosers_show_only_operations_and_keep_the_run_icon()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
-        window.Show();
+        window.Settings.AiToolbar = false; window.Show();
         try
         {
             var session = EditorSession.NewCanvas(400, 300, SKColors.White);
@@ -999,7 +1011,7 @@ public class GenerationDockTests
         var previousLanguage = Locale.Language;
         Locale.Language = "ru";
         var window = new MainWindow { Width = 1280, Height = 900 };
-        window.Show();
+        window.Settings.AiToolbar = false; window.Show();
         var session = EditorSession.NewCanvas(480, 320, SKColors.Bisque);
         if (Environment.GetEnvironmentVariable("COMPOSA_REGION_IMAGE") is { } path)
         {
@@ -1202,7 +1214,7 @@ public class GenerationDockTests
     [AvaloniaFact]
     public void Floating_and_docked_editors_keep_the_same_prompt_and_ordered_reference_controls()
     {
-        var window = new MainWindow { Width = 1120, Height = 760 }; window.Show();
+        var window = new MainWindow { Width = 1120, Height = 760 }; window.Settings.AiToolbar = false; window.Show();
         var session = EditorSession.NewCanvas(600, 400, SKColors.LightSlateGray);
         window.AddSession(session);
         ConnectFixture(window);
@@ -1300,7 +1312,8 @@ public class GenerationDockTests
     }
 
     [AvaloniaTheory]
-    [InlineData(1280, "ru", 1, false)]
+    [InlineData(1280, "ru", 0, false)]
+    [InlineData(1440, "ru", 0, true)]
     [InlineData(980, "en", 2, true)]
     [InlineData(900, "ru", 0, true)]
     public void Toolbar_uses_the_shared_editor_and_the_right_completion_area(int width, string language, int theme, bool labels)
@@ -1326,15 +1339,51 @@ public class GenerationDockTests
             void Click(string name) { Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
             window.Canvas.Fit();
             var origin = window.Canvas.ToScreen(default);
+            var bridge = window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "ToolGroupBridge");
+            var surface = bridge.FindAncestorOfType<ScrollViewer>()!.FindAncestorOfType<Border>()!;
+            void CheckBridge()
+            {
+                var clip = Assert.IsType<Avalonia.Media.StreamGeometry>(surface.Clip);
+                var center = bridge.TranslatePoint(new Point(bridge.Bounds.Width / 2, bridge.Bounds.Height / 2), surface)!.Value;
+                Assert.True(clip.FillContains(center));
+                Assert.False(clip.FillContains(new Point(center.X, 3)));
+                Assert.True(clip.FillContains(new Point(center.X, 6)));
+                Assert.True(clip.FillContains(new Point(center.X, surface.Bounds.Height - 6)));
+                Assert.True(clip.FillContains(new Point(center.X - 20, 3)));
+                Assert.True(clip.FillContains(new Point(center.X + 20, 3)));
+            }
+            CheckBridge();
+            if (width == 1280) Assert.True(Screenshots.Save(window, "studio-tools-collapsed"));
             Click("AiToolsToggle");
+            CheckBridge();
             Assert.True(Find("AiPrimary").TranslatePoint(default, window)!.Value.X < Find("AiRegions").TranslatePoint(default, window)!.Value.X);
             Assert.False(window.RailButton(Tool.PromptRegion).IsEffectivelyVisible);
             Assert.False(window.RailButton(Tool.RemoveObject).IsEffectivelyVisible);
             Screenshots.Save(window, $"ai-toolbar-{width}");
+            if (!labels) Assert.Equal(19, Assert.IsType<Viewbox>(Find("AiPrimary").Content).Width);
+            if (!labels) Assert.True(Find("AiToolsToggle").TranslatePoint(default, window)!.Value.X > Find("AiMoreTools").TranslatePoint(default, window)!.Value.X);
+            Click("AiMoreTools");
+            void InspectMenu(string name)
+            {
+                var menu = Assert.Single(window.GetVisualDescendants().OfType<MenuFlyoutPresenter>());
+                MenuSurfaceTests.CheckSurface(menu.GetVisualDescendants().OfType<Border>().Single(b =>
+                    b.TemplatedParent == menu && b.Name == "LayoutRoot"));
+                var items = menu.Items.OfType<MenuItem>().ToList();
+                Assert.All(items, item => Assert.Empty(item.Items));
+                Assert.Contains(items, item => Equals(item.Header, Locale.T("Remove background")));
+                Assert.DoesNotContain(items, item => Equals(item.Header, Locale.T("ComfyUI Settings…")));
+                Assert.True(Screenshots.Save(window, $"ai-{name}-{width}"));
+                window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                Pump();
+            }
+            InspectMenu("more");
             Click("AiPrimary");
             var prompt = window.GetVisualDescendants().OfType<AiPromptField>().Single(t => t.IsEffectivelyVisible);
             prompt.Text = "Mori";
             Pump();
+            Click("AiOperationChoice");
+            InspectMenu("operations");
+            Screenshots.Save(window, $"ai-prompt-{width}");
             Assert.Equal(origin, window.Canvas.ToScreen(default));
             Click("AiPromptBoxes");
             Assert.Equal(Tool.PromptRegion, session.Tool);
@@ -1354,6 +1403,10 @@ public class GenerationDockTests
             Screenshots.Save(window, $"ai-regions-{width}");
             Click("AiRegionsDone");
             Assert.Equal(Tool.Move, session.Tool);
+            Click("AiToolsToggle");
+            Assert.False(prompt.IsEffectivelyVisible);
+            Click("AiToolsToggle");
+            Assert.True(prompt.IsEffectivelyVisible);
             window.ApplyEditorArrangement(null, AiPanelPlacement.Sidebar);
             Pump();
             Assert.Equal("Mori", prompt.Text);

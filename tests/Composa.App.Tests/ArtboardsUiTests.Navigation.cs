@@ -34,9 +34,9 @@ public partial class ArtboardsUiTests
         var editor = new EditorSession(document);
         editor.ConvertToArtboards("Artboard 1");
         for (var i = 1; i < count; i++) editor.DuplicateArtboard($"Artboard {i + 1}", i % 4 * 270, i / 4 * 270);
-        // Keep the same canvas height with the fixed tool strip. All three
+        // Keep the canvas height with the tool strip and in-window title bar. All three
         // rows of boards must fit at 1:1 to exercise pixel-aligned tile reuse.
-        var window = new MainWindow { Width = 1540, Height = 988 };
+        var window = new MainWindow { Width = 1540, Height = 988 + StudioWindow.CaptionHeight };
         var canvas = window.Canvas;
         var times = new List<double>();
         using var process = Process.GetCurrentProcess();

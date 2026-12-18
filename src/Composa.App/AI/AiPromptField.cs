@@ -45,8 +45,8 @@ internal sealed class AiPromptField : TextBox
         picker = new Popup
         {
             PlacementTarget = this, Placement = PlacementMode.BottomEdgeAlignedLeft, VerticalOffset = 4, ShouldUseOverlayLayer = true,
-            Child = new Border { Background = Palette.PanelRaised, BorderBrush = Palette.Edge, BorderThickness = new Thickness(1),
-                Padding = new Thickness(4), CornerRadius = new CornerRadius(5), Child = suggestions }
+            Child = new Border { Background = Palette.Panel, BoxShadow = Palette.PopupShadow,
+                Padding = Palette.MenuInset, CornerRadius = Palette.MenuRadius, Child = suggestions }
         };
         Template = new FuncControlTemplate<AiPromptField>((field, scope) =>
         {
@@ -176,7 +176,8 @@ internal sealed class AiPromptField : TextBox
                     foreach (var option in choices)
                     {
                         var button = new Button { Classes = { "flat" }, Focusable = false, HorizontalAlignment = HorizontalAlignment.Stretch,
-                            Padding = new Thickness(7, 4), Content = Ui.Label(option.Label, option.Color, 12) };
+                            Padding = new Thickness(8, 0), CornerRadius = Palette.FieldRadius, MinHeight = Palette.MenuRowHeight,
+                            Content = Ui.Label(option.Label, option.Color, 12.5) };
                         button.Click += (_, _) => Insert(option);
                         suggestions.Children.Add(button);
                     }

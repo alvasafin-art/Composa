@@ -157,13 +157,76 @@ public static class Palette
         Set(Brushes.Transparent, "TextControlBorderBrushPointerOver");
         Set(new Thickness(0), "TextControlBorderThemeThickness", "TextControlBorderThemeThicknessFocused");
         Set(Secondary, "TextControlPlaceholderForeground", "ComboBoxPlaceHolderForeground");
-        Set(PanelRaised, "ComboBoxDropDownBackground", "MenuFlyoutPresenterBackground", "FlyoutPresenterBackground");
+        Set(Panel, "ComboBoxDropDownBackground", "MenuFlyoutPresenterBackground", "FlyoutPresenterBackground");
         Set(Selected, "ComboBoxItemBackgroundSelected", "ComboBoxItemBackgroundSelectedPointerOver");
         Set(Panel, "ExpanderHeaderBackground", "ExpanderContentBackground");
         Set(new Thickness(0), "ExpanderHeaderBorderThickness", "ExpanderContentDownBorderThickness", "ExpanderContentUpBorderThickness",
             "ExpanderContentLeftBorderThickness", "ExpanderContentRightBorderThickness");
         Set(new Thickness(10, 5), "ExpanderHeaderPadding");
         Set(34d, "ExpanderMinHeight");
+    }
+
+    internal static readonly CornerRadius MenuRadius = new(12);
+    internal static readonly Thickness MenuInset = new(6);
+    internal const double MenuRowHeight = 32;
+
+    private static void AddMenuStyles(Styles styles)
+    {
+        // Fluent uses a different popup root for each host. Keep its focus, scrolling,
+        // submenu placement and keyboard handling, and only style the visible surface.
+        void Surface(Style style, bool commands = true, Thickness? margin = null)
+        {
+            style.Setters.Add(new Setter(Border.BackgroundProperty, Panel));
+            style.Setters.Add(new Setter(Border.BorderThicknessProperty, default(Thickness)));
+            style.Setters.Add(new Setter(Border.CornerRadiusProperty, MenuRadius));
+            style.Setters.Add(new Setter(Border.BoxShadowProperty, PopupShadow));
+            if (margin.HasValue) style.Setters.Add(new Setter(Layoutable.MarginProperty, margin.Value));
+            if (commands) style.Setters.Add(new Setter(Decorator.PaddingProperty, MenuInset));
+            styles.Add(style);
+        }
+        Surface(new Style(x => x.OfType<MenuFlyoutPresenter>().PropertyEquals(UpdatedControlsProperty, true).Template().OfType<Border>().Name("LayoutRoot")));
+        Surface(new Style(x => x.OfType<ContextMenu>().PropertyEquals(UpdatedControlsProperty, true).Template().OfType<Border>()));
+        // Reserve the same gap on either side when a submenu flips near a screen edge.
+        Surface(new Style(x => x.OfType<MenuItem>().Not(s => s.Class("command-heading"))
+            .Template().OfType<Popup>().Child().OfType<Border>()), margin: new Thickness(13, 4, 13, 8));
+        Surface(new Style(x => x.OfType<MenuItem>().Class("command-heading")
+            .Template().OfType<Popup>().Child().OfType<Border>()), margin: new Thickness(4, 4, 4, 8));
+        Surface(new Style(x => x.OfType<ComboBox>().PropertyEquals(UpdatedControlsProperty, true).Template().OfType<Border>().Name("PopupBorder")), margin: new Thickness(0, 4));
+        Surface(new Style(x => x.OfType<FlyoutPresenter>().PropertyEquals(UpdatedControlsProperty, true).Template().OfType<Border>().Name("LayoutRoot")), commands: false);
+        styles.Add(new Style(x => x.OfType<FlyoutPresenter>())
+        {
+            Setters = { new Setter(TemplatedControl.PaddingProperty, new Thickness(12)) }
+        });
+        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("ai-commands"))
+        {
+            Setters = { new Setter(Layoutable.MinWidthProperty, 240d) }
+        });
+
+        void Row(Style row)
+        {
+            row.Setters.Add(new Setter(TemplatedControl.FontSizeProperty, 12.5d));
+            row.Setters.Add(new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius));
+            row.Setters.Add(new Setter(TemplatedControl.PaddingProperty, new Thickness(8, 0)));
+            row.Setters.Add(new Setter(Layoutable.MinHeightProperty, MenuRowHeight));
+            styles.Add(row);
+        }
+        Row(new Style(x => x.OfType<MenuItem>()));
+        Row(new Style(x => x.OfType<ComboBoxItem>()));
+        styles.Add(new Style(x => x.OfType<ComboBoxItem>().PropertyEquals(UpdatedControlsProperty, true).Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Name("PART_ContentPresenter"))
+        {
+            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.CornerRadiusProperty, FieldRadius) }
+        });
+
+        void RuleStyle(Style rule)
+        {
+            rule.Setters.Add(new Setter(TemplatedControl.BackgroundProperty, Rule));
+            rule.Setters.Add(new Setter(Layoutable.HeightProperty, 1d));
+            rule.Setters.Add(new Setter(Layoutable.MarginProperty, new Thickness(4)));
+            styles.Add(rule);
+        }
+        RuleStyle(new Style(x => x.OfType<MenuItem>().Child().OfType<Separator>()));
+        RuleStyle(new Style(x => x.OfType<ContextMenu>().Child().OfType<Separator>()));
+        RuleStyle(new Style(x => x.OfType<MenuFlyoutPresenter>().Child().OfType<Separator>()));
     }
 
     public static Styles Styles()
@@ -187,35 +250,7 @@ public static class Palette
             }
         });
         styles.Add(new Style(x => x.OfType<TextBlock>()) { Setters = { new Setter(Layoutable.VerticalAlignmentProperty, VerticalAlignment.Center) } });
-        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("editor-context"))
-        {
-            Setters =
-            {
-                new Setter(TemplatedControl.BackgroundProperty, Panel),
-                new Setter(TemplatedControl.BorderBrushProperty, Edge),
-                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(7))
-            }
-        });
-        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("editor-context").Template().OfType<Border>().Name("LayoutRoot"))
-        { Setters = { new Setter(Decorator.PaddingProperty, new Thickness(4)) } });
-        styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>().Class("editor-context").Descendant().OfType<MenuItem>())
-        {
-            Setters =
-            {
-                new Setter(TemplatedControl.PaddingProperty, new Thickness(9, 5)),
-                new Setter(TemplatedControl.CornerRadiusProperty, FieldRadius)
-            }
-        });
-        styles.Add(new Style(x => x.OfType<FlyoutPresenter>().Class("editor-tool-context"))
-        {
-            Setters =
-            {
-                new Setter(TemplatedControl.BackgroundProperty, Panel),
-                new Setter(TemplatedControl.BorderBrushProperty, Edge),
-                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(7)),
-                new Setter(TemplatedControl.PaddingProperty, new Thickness(12))
-            }
-        });
+        AddMenuStyles(styles);
         // In-window tooltips let pointer events reach the control underneath.
         styles.Add(new Style(x => x.Is<Control>()) { Setters = { new Setter(ToolTip.ShouldUseOverlayLayerProperty, true) } });
         // Animate the existing content so the action remains recognizable throughout the request.

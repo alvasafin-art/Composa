@@ -19,7 +19,7 @@ public class AiUiTests
     [AvaloniaFact]
     public void Workflow_picker_and_variant_buttons_follow_the_selected_pack()
     {
-        var window = new MainWindow { Width = 1280, Height = 900 }; window.Settings.CheckForUpdates = false; window.Show();
+        var window = new MainWindow { Width = 1280, Height = 900 }; window.Settings.CheckForUpdates = false; window.Settings.AiToolbar = false; window.Show();
         var catalog = window.AiTasks.Engines;
         var nodeTypes = catalog.Profiles.SelectMany(pack => pack.Workflows.SelectMany(workflow => catalog.ReadWorkflow(pack, workflow)))
             .Select(pair => pair.Value?["class_type"]?.GetValue<string>()).OfType<string>().ToHashSet();
@@ -59,7 +59,7 @@ public class AiUiTests
     [AvaloniaFact]
     public void Floating_panel_anchors_below_selection_follows_zoom_and_can_be_dragged()
     {
-        var window = new MainWindow { Width = 1280, Height = 900 }; window.Show();
+        var window = new MainWindow { Width = 1280, Height = 900 }; window.Settings.AiToolbar = false; window.Show();
         window.AiTasks.SetConnectedForTests();
         var session = EditorSession.NewCanvas(640, 420, SKColors.White); window.AddSession(session);
         session.SelectRect(new SKRect(120, 60, 280, 130));
@@ -99,9 +99,9 @@ public class AiUiTests
         window.AiTasks.ApiKey = () => "test-only";
         window.AiTasks.SetConnectedForTests(PartnerImageTests.Capabilities());
         var session = EditorSession.NewCanvas(640, 420); window.AddSession(session); session.SelectRect(new SKRect(100, 60, 200, 130));
+        var panel = GenerationDockTests.OpenEditPrompt(window);
         var reference = new SKBitmap(80, 40); reference.Erase(SKColors.CornflowerBlue); window.AddAiReferenceForTests(reference);
         Assert.True(Screenshots.Save(window, "ai-reference-thumbnails"));
-        var panel = window.AiFloatingPanel;
         var add = Assert.Single(panel.GetVisualDescendants().OfType<Button>(), button => button.Name == "AiAddReference" && button.IsEffectivelyVisible);
         Assert.Equal(30, add.Width);
         Assert.Equal(28, add.Height);
@@ -122,7 +122,7 @@ public class AiUiTests
     public void Connected_floating_ai_and_compact_tool_bar_render()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
-        window.Show();
+        window.Settings.AiToolbar = false; window.Show();
         window.AiTasks.SelectedEngine = new EngineProfile
         {
             Id = "ui-test", DisplayName = "UI Test Engine",
@@ -151,7 +151,7 @@ public class AiUiTests
     }
 
     [AvaloniaFact]
-    public void Floating_ai_waits_for_selection_brush_and_reference_remove_button_works()
+    public void Selection_brush_keeps_floating_ai_hidden_and_reference_remove_button_works()
     {
         var window = new MainWindow { Width = 1280, Height = 800 };
         window.Show();
@@ -171,8 +171,9 @@ public class AiUiTests
         session.ContinueSelectionBrush(new SKPoint(180, 150));
         Assert.False(window.AiFloatingVisible);
         session.EndSelectionBrush();
-        Assert.True(window.AiFloatingVisible);
+        Assert.False(window.AiFloatingVisible);
 
+        var panel = GenerationDockTests.OpenEditPrompt(window);
         var reference = new SKBitmap(32, 24);
         reference.Erase(SKColors.CornflowerBlue);
         window.AddAiReferenceForTests(reference);
@@ -180,6 +181,7 @@ public class AiUiTests
         var remove = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => ToolTip.GetTip(button)?.ToString() == "Remove reference");
         remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(0, window.AiReferenceCount);
-        Assert.Contains(window.AiFloatingPanel.GetVisualDescendants().OfType<Button>(), button => ToolTip.GetTip(button)?.ToString()?.StartsWith("Add reference image") == true);
+        Assert.Contains(panel.GetVisualDescendants().OfType<Button>(), button => ToolTip.GetTip(button)?.ToString()?.StartsWith("Add reference image") == true);
+        window.Close();
     }
 }

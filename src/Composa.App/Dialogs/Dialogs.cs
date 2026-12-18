@@ -13,7 +13,7 @@ using SkiaSharp;
 namespace Composa.App.Dialogs;
 
 /// <summary>A modal window with a body and OK/Cancel. Enter accepts, Escape cancels.</summary>
-public class DialogWindow : Window
+public class DialogWindow : StudioWindow
 {
     private readonly Button ok;
     private AI.AiInlineRun? generationRun;
@@ -47,7 +47,7 @@ public class DialogWindow : Window
             Buttons.Children.Add(cancel);
         }
         Buttons.Children.Add(ok);
-        Content = new StackPanel { Margin = new Thickness(20), Children = { body, Buttons } };
+        Content = new StackPanel { Margin = new Thickness(18, 8, 18, 18), Children = { body, Buttons } };
     }
 
     public void SetCancelLabel(string label) => Buttons.Children.OfType<Button>().Single(b => b.IsCancel).Content = label;

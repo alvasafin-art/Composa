@@ -5,9 +5,11 @@ internal enum AiPanelPlacement { Sidebar, UnderSelection, Toolbar }
 
 internal readonly record struct EditorSetup(EditorTheme Theme, EditorLayoutPreset Layout, AiPanelPlacement AiPanel)
 {
+    // Keep the serialized enum values stable for profiles from previous versions.
+    internal static readonly EditorTheme[] Themes = [EditorTheme.Classic, EditorTheme.LightNeutral];
+
     internal static string ThemeLabel(EditorTheme theme) => theme switch
     {
-        EditorTheme.DarkNeutral => "Dark neutral",
         EditorTheme.LightNeutral => "Light neutral",
         _ => "Graphite"
     };
@@ -17,12 +19,5 @@ internal readonly record struct EditorSetup(EditorTheme Theme, EditorLayoutPrese
         EditorLayoutPreset.Modern => "Split layout",
         EditorLayoutPreset.Compact => "Compact layout",
         _ => "Classic layout"
-    };
-
-    internal static string AiPanelLabel(AiPanelPlacement placement) => placement switch
-    {
-        AiPanelPlacement.Toolbar => "Tools bar",
-        AiPanelPlacement.Sidebar => "Side panel",
-        _ => "Under selection"
     };
 }

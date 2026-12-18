@@ -105,7 +105,6 @@ public class GeminiImageTests
     [InlineData("ru", EditorTheme.DarkNeutral, 1120, ImageApiProvider.Gemini, "Google Gemini", Address)]
     [InlineData("en", EditorTheme.Classic, 900, ImageApiProvider.Gemini, "Google Gemini", Address)]
     [InlineData("en", EditorTheme.LightNeutral, 1024, ImageApiProvider.Gemini, "Google Gemini", Address)]
-    [InlineData("ru", EditorTheme.DarkNeutral, 1120, ImageApiProvider.Polza, "Polza AI", "https://polza.ai/api/v1")]
     [InlineData("ru", EditorTheme.DarkNeutral, 1120, ImageApiProvider.OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1")]
     public async Task Provider_and_family_are_selected_in_the_real_connection_settings(string language, EditorTheme theme, int width,
         ImageApiProvider providerSetting, string providerLabel, string address)
@@ -125,9 +124,15 @@ public class GeminiImageTests
             var pending = AiDialogs.SettingsDialog(owner, settings, engine, page: 5);
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(owner.OwnedWindows);
+            var disclosure = Assert.Single(dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(), item =>
+                Avalonia.Automation.AutomationProperties.GetName(item) == Locale.T("Provider and model profile") ||
+                Avalonia.Automation.AutomationProperties.GetName(item) == "Провайдер и профиль модели");
+            disclosure.IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
             var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
             var provider = Assert.Single(combos, field => field.Name == "ImageApiProvider");
             var family = Assert.Single(combos, field => field.Name == "ImageApiModelFamily");
+            Assert.DoesNotContain("Polza AI", provider.Items.Cast<object>());
             Assert.Equal(Locale.T("Auto"), provider.SelectedItem);
             Assert.Equal(Locale.T("Auto"), family.SelectedItem);
             provider.SelectedItem = providerLabel;
@@ -301,7 +306,7 @@ public class GeminiImageTests
             Dispatcher.UIThread.RunJobs();
             dialog = Assert.Single(window.OwnedWindows);
             var picker = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>());
-            Assert.Equal(new[] { Locale.T("Auto"), "2K", "4K", "8K" }, picker.Items.OfType<string>());
+            Assert.Equal(new[] { Locale.T("Auto"), "2K", "4K" }, picker.Items.OfType<string>());
             Assert.Equal(Locale.T("Auto"), picker.SelectedItem);
             if (language == "ru") Assert.True(Screenshots.Save(dialog, id + "-upscale"));
             picker.SelectedItem = "4K";

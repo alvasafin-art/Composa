@@ -157,8 +157,8 @@ public sealed partial class SideDock
         flyout.Header.Children.Add(controls);
         var card = new Border
         {
-            Name = "DockFlyout", Background = Palette.Panel, BorderBrush = Palette.Edge,
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Child = flyout,
+            Name = "DockFlyout", Background = Palette.Panel,
+            CornerRadius = Palette.MenuRadius, Child = flyout,
             ClipToBounds = true, BoxShadow = Palette.PopupShadow
         };
         card.KeyDown += (_, args) =>

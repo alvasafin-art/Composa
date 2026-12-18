@@ -22,7 +22,7 @@ using SkiaSharp;
 
 namespace Composa.App;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : StudioWindow
 {
     private readonly List<EditorSession> sessions = [];
     private EditorSession? session;
@@ -34,6 +34,7 @@ public sealed partial class MainWindow : Window
     /// <summary>The right-hand column: the Layers panel with the panels of the Window menu under it.</summary>
     private readonly SideDock dock;
     private readonly List<Control> canvasChrome = [];
+    private readonly Control documentBar;
     private readonly StackPanel tabs = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private Grid documentTabBar = null!;
     private ScrollViewer documentTabScroll = null!;
@@ -203,7 +204,8 @@ public sealed partial class MainWindow : Window
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*") };
         root.Children.Add(BuildCommandBar());
         AddRow(root, Chrome(updateNotice), 1);
-        AddRow(root, Chrome(BuildTabBar()), 2);
+        documentBar = BuildTabBar();
+        AddRow(root, Chrome(documentBar), 2);
         AddRow(root, Chrome(optionsHost), 3);
         AddRow(root, center, 4);
         Grid.SetRowSpan(inspectorOverlay, 5);
@@ -760,7 +762,7 @@ public sealed partial class MainWindow : Window
         if (tabTitles.TryGetValue(item, out var controls))
         {
             var (title, mode, folder) = controls;
-            title.Text = (item.FilePath == null && item.SuggestedName == null ? Locale.T("Untitled") : item.Title) + (item.IsModified ? " •" : "");
+            title.Text = DocumentCaption(item);
             mode.Text = $"(RGB/{(int)item.Document.WorkingDepth})";
             var profile = item.Document.Profile.Name;
             if (!Equals(ToolTip.GetTip(mode), profile)) ToolTip.SetTip(mode, profile);
@@ -779,8 +781,11 @@ public sealed partial class MainWindow : Window
     {
         UpdateDocumentInfo();
         var appTitle = "Composa";
-        Title = session == null ? appTitle : $"{session.Title}{(session.IsModified ? " •" : "")} - {appTitle}";
+        Title = session == null ? appTitle : $"{DocumentCaption(session)} - {appTitle}";
     }
+
+    private static string DocumentCaption(EditorSession item) =>
+        (item.FilePath == null && item.SuggestedName == null ? Locale.T("Untitled") : item.Title) + (item.IsModified ? " •" : "");
 
     private void RebuildTabs()
     {
@@ -840,7 +845,7 @@ public sealed partial class MainWindow : Window
     {
         MenuItem Entry(string header, Action run, bool enabled = true)
         {
-            var entry = new MenuItem { Header = header, IsEnabled = enabled };
+            var entry = new MenuItem { Header = Locale.T(header), IsEnabled = enabled };
             entry.Click += (_, _) => run();
             return entry;
         }

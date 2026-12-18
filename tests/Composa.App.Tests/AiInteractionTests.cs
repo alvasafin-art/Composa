@@ -31,6 +31,8 @@ public class AiInteractionTests
         {
             var editor = EditorSession.NewCanvas(401, 301, SKColors.White);
             window.AddSession(editor);
+            window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiToolsToggle")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             editor.Tool = Tool.SelectionBrush;
             editor.SelectionBrushSize = 32;
             window.Canvas.Fit();

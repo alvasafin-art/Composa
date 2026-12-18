@@ -162,8 +162,8 @@ public sealed partial class MainWindow
         panel.Children.Add(footer);
         var card = new Border
         {
-            Name = "ColorPickerCard", Background = Palette.PanelRaised, BorderBrush = Palette.Edge,
-            BorderThickness = new Thickness(1), Padding = new Thickness(12), CornerRadius = new CornerRadius(10),
+            Name = "ColorPickerCard", Background = Palette.Panel,
+            Padding = new Thickness(12), CornerRadius = Palette.MenuRadius,
             BoxShadow = Palette.PopupShadow, Width = width + 26, Child = panel, Focusable = true
         };
         KeyboardNavigation.SetTabNavigation(card, KeyboardNavigationMode.Cycle);
@@ -174,7 +174,8 @@ public sealed partial class MainWindow
                 Close(true);
                 return;
             }
-            var area = ClientSize;
+            var area = colorOverlay.Bounds.Size;
+            if (area.Width <= 0 || area.Height <= 0) return;
             card.MaxHeight = Math.Max(1, area.Height - 16);
             var w = card.Width;
             var h = card.Bounds.Height;

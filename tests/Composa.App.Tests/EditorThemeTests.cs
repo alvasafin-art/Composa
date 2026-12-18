@@ -33,7 +33,8 @@ public class EditorThemeTests
                 Dispatcher.UIThread.RunJobs();
                 var dialog = Assert.Single(window.OwnedWindows);
                 var picker = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "EditorThemePicker");
-                Assert.Equal((int)window.Settings.Theme, picker.SelectedIndex);
+                Assert.Equal(2, picker.ItemCount);
+                Assert.Equal(Array.IndexOf(EditorSetup.Themes, window.Settings.Theme), picker.SelectedIndex);
                 var language = dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "EditorLanguagePicker");
                 Assert.Equal("Русский", language.Items[1]);
                 language.SelectedIndex = 1;
@@ -45,7 +46,7 @@ public class EditorThemeTests
                 Assert.Equal("Composa — Settings", dialog.Title);
                 Assert.Contains(window.GetVisualDescendants().OfType<MenuItem>(), m => Equals(m.Header, "_File"));
                 language.SelectedIndex = 1;
-                picker.SelectedIndex = (int)theme;
+                picker.SelectedIndex = Array.IndexOf(EditorSetup.Themes, theme);
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(theme, app.CurrentTheme);
                 Assert.Equal(theme == EditorTheme.LightNeutral ? ThemeVariant.Light : ThemeVariant.Dark, dialog.ActualThemeVariant);
@@ -55,10 +56,11 @@ public class EditorThemeTests
                 Assert.Equal(save, await pending.WaitAsync(TimeSpan.FromSeconds(5)));
             }
             Assert.Equal(EditorTheme.Classic, Settings.FromJson("{}").Theme);
-            await Choose(EditorTheme.DarkNeutral, false);
+            Assert.Equal(EditorTheme.Classic, Settings.FromJson("{\"Theme\":1}").Theme);
+            await Choose(EditorTheme.LightNeutral, false);
             Assert.Equal(EditorTheme.Classic, app.CurrentTheme);
             Assert.Equal("en", window.Settings.Language);
-            foreach (var choice in new[] { EditorTheme.DarkNeutral, EditorTheme.LightNeutral, EditorTheme.Classic })
+            foreach (var choice in new[] { EditorTheme.LightNeutral, EditorTheme.Classic })
             {
                 await Choose(choice, true);
                 Assert.Same(panelBrush, Palette.Panel);

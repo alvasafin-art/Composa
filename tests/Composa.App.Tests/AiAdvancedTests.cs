@@ -60,17 +60,18 @@ public class AiAdvancedTests
         Assert.True(Screenshots.Save(paid, "ai-advanced-gpt")); paid.Close(); Assert.False(await pending);
         var session = EditorSession.NewCanvas(640, 420, SKColors.White); window.AddSession(session); session.SelectRect(new SKRect(100, 50, 250, 120));
         window.Settings.AiTaskEngineIds[nameof(AiTaskKind.GenerativeFill)] = "chatgpt-image-2.5";
+        var panel = GenerationDockTests.OpenEditPrompt(window);
         for (var i = 0; i < 6; i++) { var reference = new SKBitmap(32, 32); reference.Erase(new SKColor((byte)(i * 30), 120, 170)); window.AddAiReferenceForTests(reference); }
         Assert.True(Screenshots.Save(window, "ai-gpt-six-references"));
-        var badge = window.AiFloatingPanel.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
+        var badge = panel.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "AiCreditEstimate");
         Assert.True(badge.IsEffectivelyVisible);
         Assert.Contains(badge.Children.OfType<TextBlock>(), block => block.Text == "≈32");
         Assert.Contains(" cr / $", ToolTip.GetTip(badge)?.ToString());
-        var alternatives = window.AiFloatingPanel.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRunVariants");
+        var alternatives = panel.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AiRunVariants");
         var three = Assert.IsAssignableFrom<MenuFlyout>(alternatives.Flyout).Items.OfType<MenuItem>().Single(item => item.Name == "AiVariants3");
         Assert.Contains("≈96", ToolTip.GetTip(three)?.ToString());
-        Assert.DoesNotContain(window.AiFloatingPanel.GetVisualDescendants().OfType<TextBlock>(), block => block.Text?.Contains(" cr / $") == true);
-        Assert.DoesNotContain(window.AiFloatingPanel.GetVisualDescendants().OfType<Button>(), button => button.Content as string == "＋");
+        Assert.DoesNotContain(panel.GetVisualDescendants().OfType<TextBlock>(), block => block.Text?.Contains(" cr / $") == true);
+        Assert.DoesNotContain(panel.GetVisualDescendants().OfType<Button>(), button => button.Content as string == "＋");
         window.Width = 900; Assert.True(Screenshots.Save(window, "ai-gpt-narrow-panel")); window.Close();
     }
 }

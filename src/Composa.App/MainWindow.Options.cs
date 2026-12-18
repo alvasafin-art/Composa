@@ -224,23 +224,24 @@ public sealed partial class MainWindow
         if (expandedOptions != null) { CloseExtraOptions(); canvas.Focus(); return; }
         if (owner.More.TranslatePoint(new Point(owner.More.Bounds.Width, 0), optionOverlay) is not { } a) return;
         var y = optionsHost.TranslatePoint(new Point(0, optionsHost.Bounds.Height), optionOverlay)?.Y ?? a.Y + 36;
-        var width = Math.Min(472, ClientSize.Width - 16);
+        var area = ((Control)optionOverlay.Parent!).Bounds.Size;
+        var width = Math.Min(472, area.Width - 16);
         optionSheet = new WrapPanel { LineSpacing = 10, ItemSpacing = 6, Classes = { "options" } };
         var scroll = new ScrollViewer
         {
             Content = optionSheet, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(60, ClientSize.Height - y - 40)
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(1, area.Height - y - 40)
         };
         var card = new Border
         {
-            Name = "ExtraToolOptions", Padding = new Thickness(12), CornerRadius = new CornerRadius(8),
-            Background = Palette.PanelRaised, BorderBrush = Palette.Edge, BorderThickness = new Thickness(1),
+            Name = "ExtraToolOptions", Padding = new Thickness(12), CornerRadius = Palette.MenuRadius,
+            Background = Palette.Panel,
             BoxShadow = Palette.PopupShadow, Width = width, Child = scroll
         };
         expandedOptions = owner;
         owner.ShowExtra(optionSheet);
         optionOverlay.Children.Add(card);
-        Avalonia.Controls.Canvas.SetLeft(card, Math.Clamp(a.X - width, 8, Math.Max(8, ClientSize.Width - width - 8)));
+        Avalonia.Controls.Canvas.SetLeft(card, Math.Clamp(a.X - width, 8, Math.Max(8, area.Width - width - 8)));
         Avalonia.Controls.Canvas.SetTop(card, y + 3);
         optionOverlay.IsVisible = true;
     }
@@ -296,6 +297,7 @@ public sealed partial class MainWindow
         var s = session;
         StackPanel? inspector = null;
         var disabledFields = new HashSet<Control>();
+        var wrap = new Controls.ToolOptionsPanel(ToggleOptions) { Classes = { "options" } };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
         if (VisibleSceneModel is { } model)
@@ -609,8 +611,18 @@ public sealed partial class MainWindow
                 AddArtboardOptions(row, s);
                 break;
             case Tool.Crop:
-                Add(Title("Crop"));
-                var ratio = Ui.Combo(EditorSession.CropRatios, s.CropRatio, r => r, r => { s.CropRatio = r; canvas.ChangeCropRatio(); }, 100);
+                var cropTitle = Title("Crop");
+                var cropIcon = Icons.Create(Icons.Crop, 18);
+                cropIcon.IsVisible = false;
+                Locale.Tip(cropIcon, Locale.T("Crop"));
+                // Keep the ratio in the row when the title and confirmation actions compete for space.
+                wrap.SizeChanged += (_, e) =>
+                {
+                    cropIcon.IsVisible = e.NewSize.Width < 310;
+                    cropTitle.IsVisible = !cropIcon.IsVisible;
+                };
+                Add(new Grid { Classes = { "tool-title" }, Children = { cropTitle, cropIcon } });
+                var ratio = Ui.Combo(EditorSession.CropRatios, s.CropRatio, Locale.T, r => { s.CropRatio = r; canvas.ChangeCropRatio(); }, 116);
                 Locale.Tip(ratio, "The shape the crop box keeps while you drag it");
                 ratio.Name = "CropRatio";
                 Avalonia.Automation.AutomationProperties.SetName(ratio, Locale.T("Ratio"));
@@ -651,7 +663,6 @@ public sealed partial class MainWindow
         showProperties.Name = "ShowObjectProperties";
         toolActions.Children.Add(showProperties);
         RefreshPropertiesAccess();
-        var wrap = new Controls.ToolOptionsPanel(ToggleOptions) { Classes = { "options" } };
         foreach (var group in new[] { row, inspector })
         {
             if (group == null) continue;

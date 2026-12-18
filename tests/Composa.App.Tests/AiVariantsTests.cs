@@ -287,6 +287,33 @@ public class AiVariantsTests
     }
 
     [Fact]
+    public async Task Nano_Banana_credits_upscale_uses_native_output_and_requires_a_connection_key()
+    {
+        var fake = new Connection { DownloadImage = () => Pixels.NewColor(96, 64) };
+        var service = Service(fake);
+        await service.TestConnectionAsync(TestContext.Current.CancellationToken);
+        var settings = new Settings();
+        ImageModelChoice[] Models(bool credits) => ImageOperationModels.Choices(service, AiTaskKind.Upscale,
+            service.EngineFor(AiTaskKind.Upscale), new Dictionary<string, string>(), settings.Workflows, settings,
+            connected: true, hasCredits: credits, direct: [], current: null);
+        Assert.DoesNotContain(Models(false), model => model.Engine.ApiModel == PartnerNodes.NanoBananaUpscale);
+        Assert.Contains(Models(true), model => model.Engine.ApiModel == PartnerNodes.NanoBananaUpscale);
+        service.SessionApiKey = "test-credits";
+        Assert.Equal(PartnerNodes.NanoBananaUpscale, service.EngineFor(AiTaskKind.Upscale)?.ApiModel);
+        var session = EditorSession.NewCanvas(48, 32, SKColors.White);
+        await service.RunAsync(new EditorCommandService(session), new AiTaskRequest
+        {
+            Task = AiTaskKind.Upscale,
+            Settings = new AiGenerationSettings { Values = new() { ["apiQuality"] = "2K" } }
+        }, TestContext.Current.CancellationToken);
+        var graph = Assert.Single(fake.Graphs);
+        Assert.True(ComfyClient.UsesApiCredits(graph));
+        Assert.Equal("2K", graph["upscale"]?["inputs"]?["resolution"]?.GetValue<string>());
+        Assert.DoesNotContain("composa_upscale_size", graph.Select(node => node.Key));
+        Assert.Equal((96, 64), (session.Document.Width, session.Document.Height));
+    }
+
+    [Fact]
     public void Unsupported_batch_and_oversized_upscale_fail_before_execution()
     {
         var graph = JsonNode.Parse("""{"source":{"class_type":"VAEEncode","inputs":{}}}""")!.AsObject();
@@ -315,7 +342,7 @@ public class AiVariantsTests
         public Task<(ComfyServerInfo, ComfyServerCapabilities)> TestConnectionAsync(CancellationToken cancellationToken = default)
         {
             var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
-            var nodes = catalog.Profiles.Where(profile => profile.Id is "flux2-klein-intel-xpu" or "composa-selection" or "composa-upscale")
+            var nodes = catalog.Profiles.Where(profile => profile.Id is "flux2-klein-intel-xpu" or "composa-selection" or "composa-upscale" or "nano-banana-3-upscale")
                 .SelectMany(profile => profile.RequiredNodeTypes).Concat(new[] { "EmptyImage", "ImageCompositeMasked", "ImageFromBatch", "ImageBatch", "InpaintModelConditioning", "SetLatentNoiseMask", "ConditioningZeroOut", "RepeatLatentBatch", "GrowMask", "ThresholdMask", "ImageCrop", "ImageScale", "CropMask", "MaskToImage", "LoadImageMask", "ImageBlur", "ImagePadForOutpaint", "SolidMask", "MaskComposite", "LoraLoaderModelOnly" }).ToHashSet();
             return Task.FromResult((new ComfyServerInfo("1.0", "test", "test", []), new ComfyServerCapabilities
                 { Version = "1.0", NodeTypes = nodes, ModelChoices = ModelChoices }));

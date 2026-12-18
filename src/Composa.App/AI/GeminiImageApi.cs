@@ -21,6 +21,10 @@ internal static class GeminiImageProfile
     internal static readonly string[] UpscaleSizes = ["2K", "4K", "8K"];
     internal static readonly string[] MaskSizes = ["1K", "2K"];
 
+    internal static IReadOnlyList<string> AvailableUpscaleSizes(int width, int height) =>
+        Math.Max(width, height) >= 4096 || ((width + 31L) / 32) * ((height + 31L) / 32) > 2048
+            ? UpscaleSizes : UpscaleSizes[..2];
+
     internal static bool Matches(string address, string model) =>
         Uri.TryCreate(address, UriKind.Absolute, out var uri) && IsNativeAddress(uri) &&
         model == NanoBanana.Model3;
@@ -88,7 +92,7 @@ internal static class GeminiImageApi
             foreach (var reference in files.Images.Skip(1)) input.Add(Image(reference));
         }
 
-        var available = upscale ? GeminiImageProfile.UpscaleSizes : masked ? GeminiImageProfile.MaskSizes : null;
+        var available = upscale ? GeminiImageProfile.AvailableUpscaleSizes(width, height) : masked ? GeminiImageProfile.MaskSizes : null;
         if (available != null && !NanoBanana.IsAutoResolution(resolution) && !available.Contains(resolution))
             resolution = "2K";
         var output = new JsonObject

@@ -170,7 +170,7 @@ internal static class EditableWorkflows
             if (request.Settings.Values.TryGetValue(key, out var value) && value != null) values[key] = value;
         foreach (var source in binding.Inputs.Keys)
             if (source is not ("steps" or "sampler") && !values.ContainsKey(source))
-                throw new InvalidDataException($"Workflow \"{workflow.Name}\" needs {source}. Supply it or remove its binding in Settings → Workflows.");
+                throw new InvalidDataException($"Workflow \"{workflow.Name}\" needs {source}. Supply it or choose a different model in Settings → Operations.");
         return WorkflowBinder.Bind(workflow.Graph, binding, values, pruneOptionalInputs: false);
     }
 }

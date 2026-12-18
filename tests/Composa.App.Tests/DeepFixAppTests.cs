@@ -127,7 +127,7 @@ public class DeepFixAppTests
                 dialog.Height = 306;
                 Pump();
                 ComboBox Picker(string id) => Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), c => c.Name == id);
-                foreach (var id in new[] { "EditorLanguagePicker", "EditorThemePicker", "EditorIconStylePicker", "EditorLayoutPicker", "EditorAiPanelPicker" })
+                foreach (var id in new[] { "EditorLanguagePicker", "EditorThemePicker", "EditorIconStylePicker", "EditorLayoutPicker" })
                     Assert.True(Picker(id).Bounds.Width >= 189, $"{theme} {language} {id} width {Picker(id).Bounds.Width}");
                 var first = Picker("EditorLanguagePicker");
                 var second = Picker("EditorThemePicker");
@@ -136,7 +136,7 @@ public class DeepFixAppTests
                 if (theme == EditorTheme.Classic && language == "ru" &&
                     Environment.GetEnvironmentVariable("COMPOSA_DEEP_AUDIT") is { } folder)
                 {
-                    Picker("EditorAiPanelPicker").BringIntoView();
+                    Picker("EditorLayoutPicker").BringIntoView();
                     Pump();
                     Assert.True(Screenshots.Save(dialog, Path.Combine(folder, "settings-layout-ru")));
                 }

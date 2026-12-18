@@ -18,7 +18,7 @@ public class EditingFeedbackTests
     [AvaloniaFact]
     public void Collapsed_selection_panel_stays_collapsed_across_selections_and_tabs_until_clicked()
     {
-        var window = new MainWindow { Width = 1280, Height = 800 }; window.Show();
+        var window = new MainWindow { Width = 1280, Height = 800 }; window.Settings.AiToolbar = false; window.Show();
         window.AiTasks.SetConnectedForTests();
         var first = EditorSession.NewCanvas(600, 400, SKColors.White); window.AddSession(first);
         first.SelectRect(new SKRect(80, 80, 200, 200)); Dispatcher.UIThread.RunJobs();

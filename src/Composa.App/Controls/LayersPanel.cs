@@ -1002,12 +1002,7 @@ public sealed partial class LayersPanel : UserControl
     private MenuFlyout? openRowContext;
     internal bool IsRowContextOpen => openRowContext != null;
 
-    private static MenuFlyout RowMenu()
-    {
-        var menu = new MenuFlyout { OverlayDismissEventPassThrough = false };
-        menu.FlyoutPresenterClasses.Add("editor-context");
-        return menu;
-    }
+    private static MenuFlyout RowMenu() => new() { OverlayDismissEventPassThrough = false };
 
     private static void ConfigureLayerSubmenu(MenuItem item, bool openLeft)
     {

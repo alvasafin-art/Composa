@@ -34,7 +34,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal bool UsesConfiguredUpscaler => Task == AiTaskKind.Upscale && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
     internal bool IsGemini => Route == ImageGenerationRoute.DirectApi && NativeGeminiConnection &&
         GeminiImageProfile.Matches(ApiAddress, Model);
-    private bool NativeGeminiConnection => (ApiProvider is ImageApiProvider.Automatic or ImageApiProvider.Gemini) &&
+    internal bool NativeGeminiConnection => (ApiProvider is ImageApiProvider.Automatic or ImageApiProvider.Gemini) &&
         Uri.TryCreate(ApiAddress, UriKind.Absolute, out var address) && GeminiImageProfile.IsNativeAddress(address);
     internal bool HasGeminiProfile => IsGemini && ModelFamily != ImageModelFamily.Basic;
     internal DirectImageApi Api => DirectImageApi.Parse(ApiAddress, ApiProvider);
@@ -81,7 +81,9 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         Task = task,
         Route = settings.ImageRouteFor(task),
         ApiModel = settings.ImageOperationApiModels.GetValueOrDefault(task) ??
-            (ImageOperationModels.IsUtility(task) ? "" : settings.ImageGenerationApiModel),
+            (task == AiTaskKind.Upscale && settings.ImageRouteFor(task) == ImageGenerationRoute.DirectApi &&
+                From(settings).NativeGeminiConnection && settings.ImageModelFamily != ImageModelFamily.Basic
+                    ? NanoBanana.Model3 : ImageOperationModels.IsUtility(task) ? "" : settings.ImageGenerationApiModel),
         UtilityPath = task == AiTaskKind.Upscale ? settings.UpscaleCliPath : settings.SegmentationCliPath,
         UtilityModel = settings.SegmentationCliModel
     };

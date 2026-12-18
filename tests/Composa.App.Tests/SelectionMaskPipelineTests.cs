@@ -36,7 +36,7 @@ public class SelectionMaskPipelineTests
 
         var graph = Assert.Single(server.Graphs);
         Assert.Equal("MaskToImage", graph["image"]!["class_type"]!.GetValue<string>());
-        Assert.Equal("birefnet.safetensors", graph["model"]!["inputs"]!["bg_removal_name"]!.GetValue<string>());
+        Assert.Equal("birefnet_v2_lite_dis5k_bf16.safetensors", graph["model"]!["inputs"]!["bg_removal_name"]!.GetValue<string>());
         var mask = Assert.IsType<SKBitmap>(session.Selection);
         // The ced1ce8 decoder reduces an opaque grayscale PNG to luma with weights
         // 54, 183, 19. As those sum to 256, the input gray byte is the expected alpha.

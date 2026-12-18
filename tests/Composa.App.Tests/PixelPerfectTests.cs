@@ -33,8 +33,9 @@ public class PixelPerfectTests
             var session = EditorSession.NewCanvas(420, 320, SKColors.White);
             window.AddSession(session);
             session.SelectRect(new SKRect(50, 50, 160, 100));
+            var panel = GenerationDockTests.OpenEditPrompt(window);
             Screenshots.WaitForCanvas(window);
-            var toggle = Assert.Single(window.AiFloatingPanel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
+            var toggle = Assert.Single(panel.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(),
                 button => button.Name == "AiPixelAlignment");
             Assert.True(toggle.IsEffectivelyVisible);
             Assert.Equal("Pixel Perfect", AutomationProperties.GetName(toggle));

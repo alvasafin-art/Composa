@@ -32,7 +32,7 @@ public sealed partial class MainWindow
 
     internal const EditorLayoutPreset DefaultPreset = EditorLayoutPreset.Modern;
 
-    internal static WorkspaceLayout BuiltinLayout(EditorLayoutPreset layout, bool sideAi = true,
+    internal static WorkspaceLayout BuiltinLayout(EditorLayoutPreset layout, bool sideAi = false,
         Dictionary<string, DockPanelState>? existing = null)
     {
         bool modern = layout == EditorLayoutPreset.Modern;
@@ -63,6 +63,7 @@ public sealed partial class MainWindow
         dock.SetTabbed(layout.TabbedPanels);
         settings.TabbedPanels = layout.TabbedPanels;
         var panels = new Dictionary<string, DockPanelState>(layout.Panels ?? []);
+        if (settings.AiToolbar) panels.Remove("AI Generation");
         panels.TryAdd("AI Generation", new(false, false, 164));
         panels.TryAdd("Properties", new DockPanelState(Height: 232));
         panels.TryAdd("Layers", new DockPanelState(Height: 285));

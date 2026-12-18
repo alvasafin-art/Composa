@@ -101,7 +101,7 @@ public class ToolOptionsInteractionTests
             Assert.True(Screenshots.Save(w, "crop-bar-ru-small"));
             Click(w, bar.More);
             Assert.Contains(w.GetVisualDescendants().OfType<Button>(), c =>
-                c.IsEffectivelyVisible && Equals(c.Content, Locale.T("Generative expand")));
+                c.Name == "AiExpandConfirm" && c.IsEffectivelyVisible && Equals(c.Content, Locale.T("AI expand")));
         }, 560, "ru");
     }
     private static T Find<T>(Visual root, string name) where T : Control =>

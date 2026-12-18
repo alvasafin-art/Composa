@@ -7,7 +7,7 @@ using Composa.App.Dialogs;
 
 namespace Composa.App.Automation;
 
-public sealed class AutomationLibraryWindow : Window
+public sealed class AutomationLibraryWindow : StudioWindow
 {
     public AutomationLibraryWindow(AutomationCatalog catalog, Settings settings, Action changed,
         Action<AutomationCommand> run, Action<AutomationCommand> edit, Action create)

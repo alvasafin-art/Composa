@@ -123,6 +123,7 @@ public sealed partial class MainWindow
         editingFilterProperties = true;
         CloseExtraOptions();
         var optionsVisible = optionsHost.IsVisible;
+        var documentBarVisible = documentBar.IsVisible;
         var previousBar = optionsHost.Child;
         var rail = (ScrollViewer)toolSurface.Child!;
         var previousTools = (StackPanel)rail.Content!;
@@ -210,6 +211,8 @@ public sealed partial class MainWindow
         optionsHost.Child = bar;
         void FitPreview(object? sender, SizeChangedEventArgs? args)
         {
+            // In a very short window leave room for fields and actions while switching documents is locked.
+            documentBar.IsVisible = documentBarVisible && ClientSize.Height >= 340;
             optionsHost.IsVisible = optionsVisible && ClientSize.Height >= 380;
             if (!fullWorkspace) return;
             if (optionsHost.IsVisible && destination.Child == null)
@@ -242,6 +245,7 @@ public sealed partial class MainWindow
         {
             SizeChanged -= FitPreview;
             optionsHost.IsVisible = optionsVisible;
+            documentBar.IsVisible = documentBarVisible;
             finishFilterWorkspace = null;
             canvas.FilterWorkspaceActive = false;
             canvas.PreviewPan = false;
@@ -305,7 +309,9 @@ public sealed partial class MainWindow
             // viewport even when the header alone is taller than the entire inspector.
             inspector.SizeChanged += (_, size) =>
             {
-                var pin = size.NewSize.Height >= fixedHeader.DesiredSize.Height + 128;
+                var footerHeight = buttons.Parent == rows ? buttons.DesiredSize.Height : 0;
+                var pin = size.NewSize.Height >= fixedHeader.DesiredSize.Height + header.Padding.Top +
+                    header.Padding.Bottom + footerHeight + 64;
                 if (pin == (header.Child != null)) return;
                 if (pin)
                 {

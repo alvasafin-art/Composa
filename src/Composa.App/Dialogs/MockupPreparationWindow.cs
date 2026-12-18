@@ -7,9 +7,8 @@ using Composa.Editing;
 
 namespace Composa.App.Dialogs;
 
-internal sealed class MockupPreparationWindow : Window
+internal sealed class MockupPreparationWindow : StudioWindow
 {
-    private readonly TextBlock title;
     private readonly TextBlock status;
     private readonly ProgressBar progress;
     private readonly CheckBox[] steps;
@@ -25,14 +24,8 @@ internal sealed class MockupPreparationWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         ShowInTaskbar = false;
-        WindowDecorations = Avalonia.Controls.WindowDecorations.None;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Palette.Panel;
-        title = Ui.Label(Title, size: 17, weight: FontWeight.SemiBold);
-        var close = Ui.IconButton(Icons.Close, "Cancel", Close, 14);
-        close.IsCancel = true;
-        var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { title, close } };
-        Grid.SetColumn(close, 1);
+        KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; Close(); } };
         steps = new[] { "Loading model", calculation ?? "Estimating depth and surface normals", previewStage ?? "Preparing surface and lighting" }
             .Select(text => new CheckBox
             {
@@ -64,9 +57,8 @@ internal sealed class MockupPreparationWindow : Window
         progress = new ProgressBar { Minimum = 0, Maximum = 3, Value = 0 };
         Content = new Border
         {
-            Background = Palette.Panel, BorderBrush = Palette.Field, BorderThickness = new Thickness(1),
-            Padding = new Thickness(21), CornerRadius = new CornerRadius(9),
-            Child = Ui.Column(13, heading, stages, maps, status, progress)
+            Padding = new Thickness(18, 8, 18, 18),
+            Child = Ui.Column(13, stages, maps, status, progress)
         };
         Closing += (_, _) => { if (!finished) this.cancel(); };
         Closed += (_, _) =>
@@ -104,7 +96,7 @@ internal sealed class MockupPreparationWindow : Window
     {
         finished = true;
         CompleteStage(3);
-        title.Text = Locale.T("Photo ready");
+        Title = Locale.T("Photo ready");
     }
 
     public void Dismiss()

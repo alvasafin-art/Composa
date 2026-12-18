@@ -277,6 +277,10 @@ Clone Stamp	Штамп
 Clone Stamp (S) · Alt-click sets the source	Штамп (S) · Alt + щелчок задаёт образец
 Clone from a source point or drag a selection to a donor	Клонируйте из точки-образца или перетащите выделение на область-образец
 Close	Закрыть
+Close Others	Закрыть остальные
+Minimize window	Свернуть окно
+Maximize window	Развернуть окно
+Restore window	Восстановить окно
 Close Project	Закрыть проект
 Close preview	Закрыть предпросмотр
 Collapse panel	Свернуть панель
@@ -334,6 +338,7 @@ Convert Color Profile…	Преобразовать цветовой профи�
 Convert to Smart Object	Преобразовать в смарт-объект
 Cooler to warmer, and green to magenta, away from the camera's own white balance.	Изменяет баланс белого камеры по двум осям: холоднее или теплее, зеленее или пурпурнее.
 Copy	Копировать
+Copy Image	Копировать изображение
 Copy Merged	Скопировать совмещённые данные
 Copy script	Скопировать сценарий
 Corner radii	Радиусы углов
@@ -581,6 +586,7 @@ For automatic startup use http://localhost:port without a path or credentials.	�
 Foreground color	Основной цвет
 Foreground to transparent	От основного цвета к прозрачному
 Forget saved key	Удалить сохранённый ключ
+Free	Свободно
 Freeze / Reconstruct…	Заморозка и реконструкция…
 Full brush outline	Полный контур кисти
 Full-resolution preview	Предпросмотр в полном разрешении
@@ -856,7 +862,7 @@ Number position	Индекс
 Numbered list	Нумерованный список
 Numerals	Цифры
 OK	ОК
-Object Selection	Выделение объектов
+Object Selection	Выделение объекта
 Object selection failed: {0}	Не удалось выделить объект. {0}
 Old-style figures	Минускульные цифры
 Older steps are no longer kept	Более ранние шаги недоступны
@@ -872,6 +878,7 @@ Opacity at this stop	Непрозрачность в этой точке
 Opacity stops	Точки непрозрачности
 Opacity stops · positions in %	Точки непрозрачности · позиции в %
 Open	Открыть
+Open Containing Folder	Открыть папку с файлом
 Open Recent	Недавние документы
 Open a document before running a script.	Перед запуском сценария откройте документ.
 Open a document first.	Сначала откройте документ.
@@ -958,7 +965,7 @@ Add Noise	Добавление шума
 Bloom / Glow	Свечение
 Tonal Contrast	Тональный контраст
 Lens Correction	Коррекция объектива
-Remove Background	Удаление фона
+Remove Background	Отделить объект от фона
 Painterly	Живопись
 High Pass	Высокие частоты
 Radius	Радиус
@@ -2038,6 +2045,10 @@ Show variants instead of the prompt	Показывать варианты вме
 Keep prompt open after generation	Оставлять запрос после генерации
 Make room for the prompt on the canvas	Сдвигать холст при открытии запроса
 AI tools	Инструменты ИИ
+Swap colors	Поменять цвета местами
+Collapse AI tools	Свернуть инструменты ИИ
+Increase resolution	Увеличить разрешение
+Create SVG	Создать SVG
 Operation settings	Параметры операций
 AI edit	Изменить
 AI create	Создать
@@ -2363,7 +2374,7 @@ No compatible model is available on the configured connections.	В настро�
 No configurable model files	Нет настраиваемых файлов моделей
 Choose an upscaler in Operations.	Выберите апскейлер в разделе «Операции».
 Choose installed weights in Model files.	Выберите установленные веса в разделе «Файлы моделей».
-Unavailable file: {0} ({1})	Недоступен файл {0} ({1})
+Unavailable file: {0}	Недоступен файл {0}
 This API model generates images only. Choose an image editing model.	Эта модель API поддерживает только создание изображений. Выберите модель с поддержкой редактирования.
 Reset catalog	Сбросить каталог
 Compatible operations	Совместимые операции
@@ -3622,3 +3633,17 @@ Waymo terms	Условия Waymo
 ViTMatte weights are for non-commercial use only.	Веса ViTMatte предназначены только для некоммерческого использования.
 Adobe model terms	Условия Adobe для модели
 Automatic uses ViTMatte when installed. Its weights are for non-commercial use only.	Автоматический режим использует ViTMatte, если модель установлена. Её веса предназначены только для некоммерческого использования.
+Configure connections	Настроить подключения
+Use the default editing model for all	Назначить модель редактирования всем операциям
+Commercial use allowed	Разрешено коммерческое использование
+Commercial use subject to conditions	Коммерческое использование с ограничениями
+Commercial use depends on the model terms	Коммерческое использование зависит от лицензии модели
+Commercial use depends on the provider terms	Коммерческое использование по условиям сервиса
+Commercial use allowed · WTFPL	Разрешено коммерческое использование · WTFPL
+Commercial use allowed · Apache 2.0	Разрешено коммерческое использование · Apache 2.0
+Commercial use allowed · MIT	Разрешено коммерческое использование · MIT
+Non-commercial use only · CC BY-NC-SA 4.0	Только некоммерческое использование · CC BY-NC-SA 4.0
+Commercial use subject to conditions · DINOv3	Коммерческое использование с ограничениями · DINOv3
+Check the commercial-use terms for the installed file.	Уточните условия коммерческого использования для установленного файла.
+For upscale use Nano Banana 3 (gemini-nano-banana-3) via Google Gemini.	Для апскейла используйте Nano Banana 3 (gemini-nano-banana-3) через Google Gemini.
+Text enhancement	Улучшение текста

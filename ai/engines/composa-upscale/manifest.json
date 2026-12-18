@@ -1,7 +1,7 @@
 {
   "id": "composa-upscale",
-  "modelName": "4x-UltraSharpV2",
-  "displayName": "4x-UltraSharpV2",
+  "modelName": "4x NMKD Siax 200k",
+  "displayName": "4x NMKD Siax 200k",
   "manifestVersion": 1,
   "minimumComfyVersion": "0.37.0",
   "requiredNodeTypes": [
@@ -13,7 +13,7 @@
   "requiredAssets": [
     {
       "kind": "upscaler",
-      "name": "4x-UltraSharpV2.safetensors"
+      "name": "4x_NMKD-Siax_200k.pth"
     }
   ],
   "workflows": [
