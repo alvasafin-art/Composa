@@ -48,9 +48,9 @@ public static partial class AiDialogs
         var blur = AddDevice("Shadow and glow blur (OpenCL)", "LayerBlurDevice");
         var stroke = AddDevice("Layer strokes (OpenCL)", "LayerStrokeDevice");
         var rgb16 = AddDevice("Large RGB16 blur filters", "Rgb16BlurDevice");
-        var sam = AddDevice("EfficientSAM S", "SelectionModelDevice");
+        var sam = AddDevice("MagicTouch V2 INT8", "SelectionModelDevice");
         var scene = AddDevice("Scene depth model", "SceneDepthDevice");
-        var matte = AddDevice("ViTMatte Small", "MattingModelDevice");
+        var matte = AddDevice("BiRefNet V1 Lite Matting", "MattingModelDevice");
 
         TextBlock AddDevice(string module, string name)
         {
@@ -84,8 +84,8 @@ public static partial class AiDialogs
             SetOpenCl(stroke, editorEnabled, openCl.LayerStroke);
             SetOpenCl(rgb16, filtersEnabled, openCl.Rgb16Blur);
             var selectionEnabled = PanoramaSetup.UseOnnxGpu(settings);
-            SetDevice(sam, selectionEnabled ? ModelRunner.DeviceFor(models[0]) ?? ModelRunner.DeviceFor(models[1]) : "CPU");
-            SetDevice(matte, selectionEnabled ? ModelRunner.DeviceFor(models[2]) : "CPU");
+            SetDevice(sam, LocalSelectionRuntime.CanSelect ? "CPU" : null);
+            SetDevice(matte, LocalSelectionRuntime.MattingDevice);
             var local = PanoramaSetup.Runtime(settings);
             SetDevice(scene, MoGeDepth.RequiresGeometryRuntime(settings.DepthModel)
                 ? local.IsAvailable ? LocalGeometryRuntime.DeviceName(local.ComputeDevice) : null

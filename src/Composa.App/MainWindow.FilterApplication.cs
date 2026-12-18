@@ -10,10 +10,31 @@ public sealed partial class MainWindow
 {
     private FilterApplication? activeFilter;
     private bool lastFilterSmart;
+    private bool removingBackground;
+    private bool CanRemoveBackground() => !removingBackground && session?.CanRemoveBackground == true;
+
+    private async Task RunRemoveBackground()
+    {
+        if (!CanRemoveBackground() || session is not { } target) return;
+        removingBackground = true;
+        try
+        {
+            if (await ProgressWindow.Run(this, "Removing background…",
+                    token => target.RemoveBackgroundAsync(token, () => session == target && sessions.Contains(target))))
+            {
+                lastFilter = FilterSettings.Defaults(FilterKind.RemoveBackground, 0);
+                lastFilterSmart = false;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowProblem(error.Message); }
+        finally { removingBackground = false; RefreshAiUi(); }
+    }
 
     private async Task RepeatFilter()
     {
         if (lastFilter is not { } previous || session is not { } target) return;
+        if (previous.Kind == FilterKind.RemoveBackground && !lastFilterSmart) { await RunRemoveBackground(); return; }
         if (!lastFilterSmart) { await RunFilter(previous.Kind, previous); return; }
         if (!target.CanSmartFilter || target.ActiveLayer is not { } layer) return;
         var revision = target.Revision;

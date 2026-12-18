@@ -802,12 +802,12 @@ public class ComfyModelSelectionTests
         Assert.Contains("birefnet.safetensors · ComfyUI", Menu().Items.Cast<string>());
         Assert.Contains("shared/birefnet-hr.safetensors · ComfyUI", Menu().Items.Cast<string>());
         Assert.Contains("birefnet-matting.safetensors · ComfyUI", Menu().Items.Cast<string>());
-        Assert.Equal("Automatic · Local", Menu().SelectedItem);
-        Assert.Contains("Quick outline · Local", Menu().Items.Cast<string>());
+        Assert.Equal("Normal", Menu().SelectedItem);
+        Assert.Contains("Fine details and text", Menu().Items.Cast<string>());
         Assert.DoesNotContain("rembg · CLI", Menu().Items.Cast<string>());
         Assert.DoesNotContain("BiRefNet · fal API", Menu().Items.Cast<string>());
         Assert.Contains("isnet-general.safetensors · ComfyUI", Menu().Items.Cast<string>());
-        Assert.Equal(6, Menu().Items.Count);
+        Assert.Equal(7, Menu().Items.Count);
         Assert.DoesNotContain("ComfyUI", Menu().Items.Cast<string>());
         Menu().SelectedItem = "shared/birefnet-hr.safetensors · ComfyUI";
         Assert.Equal(ObjectSelectionSource.ComfyUI, window.Settings.ObjectSelectionModel);
@@ -815,7 +815,7 @@ public class ComfyModelSelectionTests
         var graph = window.AiTasks.Engines.ReadWorkflow(engine, engine.Workflow(engine.Binding(AiTaskKind.ObjectSelection)!.Workflow));
         WorkflowModels.ApplyChoices(graph, engine.Id, window.Settings.ComfyModelsFor(Lan));
         Assert.Equal("shared/birefnet-hr.safetensors", graph["model"]!["inputs"]!["bg_removal_name"]!.GetValue<string>());
-        Menu().SelectedItem = "Automatic · Local";
+        Menu().SelectedItem = "Normal";
         Assert.Equal(ImageGenerationRoute.BuiltIn, window.Settings.ImageRouteFor(AiTaskKind.SelectSubject));
         Assert.Equal("shared/birefnet-hr.safetensors", window.Settings.ObjectSelectionComfyModel);
         Menu().SelectedItem = "shared/birefnet-hr.safetensors · ComfyUI";

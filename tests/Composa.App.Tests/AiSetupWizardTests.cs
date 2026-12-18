@@ -214,10 +214,10 @@ public class AiSetupWizardTests
             Press(dialog, "Start_none");
             Press(dialog, "LocalDetail");
             Find<ToggleButton>(dialog, "PackageDetails").IsChecked = true;
-            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
+            Assert.True(Find<StackPanel>(dialog, "MoGeWeightTerms").IsEffectivelyVisible);
             Press(dialog, "Next");
             Find<ToggleButton>(dialog, "PackageDetails").IsChecked = true;
-            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
+            Assert.True(Find<StackPanel>(dialog, "MoGeWeightTerms").IsEffectivelyVisible);
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(),
                 block => block.Text?.Contains("outside this estimate") == true);
         }

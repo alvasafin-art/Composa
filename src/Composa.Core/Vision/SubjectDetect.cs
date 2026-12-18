@@ -16,7 +16,7 @@ public enum SubjectDetect
 }
 
 /// <summary>
-/// Turns a legacy Detect choice into a matte. Missing legacy weights use bundled SAM Quality;
+/// Turns a legacy Detect choice into a matte. Missing legacy weights can use BiRefNet;
 /// the plain backdrop remains available when no installed model can run.
 /// </summary>
 public static class SubjectFinder
@@ -36,7 +36,7 @@ public static class SubjectFinder
     };
 
     /// <summary>Whether the choice can be honoured here. The backdrop method always can.</summary>
-    private static bool QualityAvailable => ModelRunner.CanRun(PromptModels.EfficientSamS.Encoder) && ModelRunner.CanRun(PromptModels.EfficientSamS.Decoder);
+    private static bool QualityAvailable => LocalSelectionRuntime.CanMatte;
     public static bool IsAvailable(SubjectDetect detect) => ModelFor(detect) is not { } model || ModelRunner.CanRun(model) || QualityAvailable;
 
     /// <summary>The choice that will actually run: the one asked for, or the backdrop when its model is not available.</summary>
@@ -70,11 +70,7 @@ public static class SubjectFinder
 
     private static SKBitmap QualityMatte(SKBitmap source, CancellationToken cancellation)
     {
-        using var hint = ObjectSelection.Subject(source);
-        SKRectI? bounds = hint == null ? null : SelectionMask.Bounds(hint, 128);
-        using var decoded = PromptSegmentation.Decode(PromptSegmentation.Encode(source, PromptModels.EfficientSamS, cancellation),
-            PromptModels.EfficientSamS, source.Width, source.Height, new SKPoint(source.Width / 2f, source.Height / 2f), bounds, cancellation);
-        var matte = PromptSegmentation.Refine(decoded, source, cancellation);
+        var matte = LocalSelectionRuntime.Matte(source, cancellation);
         try
         {
             for (var y = 0; y < source.Height; y++)

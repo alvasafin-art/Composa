@@ -11,32 +11,27 @@ public static class SceneBackgroundSubject
     public static void EnsureAvailable(CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        ModelRunner.Prepare(PromptModels.EfficientSamS.Encoder, token);
-        token.ThrowIfCancellationRequested();
-        ModelRunner.Prepare(PromptModels.EfficientSamS.Decoder, token);
-        token.ThrowIfCancellationRequested();
+        if (!LocalSelectionRuntime.CanSelect)
+            throw new InvalidOperationException("Install MagicTouch and the local selection runtime in AI Settings.");
     }
 
     public static SKBitmap Locate(SceneEditInput input, SKBitmap layout, CancellationToken token = default)
     {
         if (layout.Width != input.ObjectAlpha.Width || layout.Height != input.ObjectAlpha.Height)
             throw new InvalidDataException("The background layout and subject mask have different dimensions.");
-        var model = PromptModels.EfficientSamS;
-        var encoded = PromptSegmentation.Encode(layout, model, token);
-        var sx = encoded.Width / (double)layout.Width; var sy = encoded.Height / (double)layout.Height;
+        EnsureAvailable(token);
         var bounds = input.SubjectBounds;
-        // A tight original box forces SAM to select only the part still inside the old PNG.
-        // Give it room to follow changed pose/scale, then reject unrelated components by the original alpha.
-        var box = new SKRectI(Math.Max(0, (int)Math.Floor((bounds.Left - bounds.Width * .4) * sx)),
-            Math.Max(0, (int)Math.Floor((bounds.Top - bounds.Height * .4) * sy)),
-            Math.Min(encoded.Width, (int)Math.Ceiling((bounds.Right + bounds.Width * .4) * sx)),
-            Math.Min(encoded.Height, (int)Math.Ceiling((bounds.Bottom + bounds.Height * .4) * sy)));
-        using var decoded = PromptSegmentation.Decode(encoded, model, encoded.Width, encoded.Height, null, box, token);
-        using var original = Pixels.NewMask(encoded.Width, encoded.Height);
-        using (var draw = new SKCanvas(original)) draw.DrawImage(Pixels.ImageOf(input.ObjectAlpha), SKRect.Create(original.Width, original.Height), new SKSamplingOptions(SKFilterMode.Nearest));
-        Pixels.Invalidate(original);
+        // Give the generated subject room to change pose or scale, then reject unrelated components by original alpha.
+        var box = new SKRectI(Math.Max(0, (int)Math.Floor(bounds.Left - bounds.Width * .4)),
+            Math.Max(0, (int)Math.Floor(bounds.Top - bounds.Height * .4)),
+            Math.Min(layout.Width, (int)Math.Ceiling(bounds.Right + bounds.Width * .4)),
+            Math.Min(layout.Height, (int)Math.Ceiling(bounds.Bottom + bounds.Height * .4)));
+        using var decoded = LocalSelectionRuntime.Segment(layout, null, box, token);
+        using var matte = LocalSelectionRuntime.CanMatte ? TrimapMatting.Refine(layout, decoded, 8, cancellation: token) : null;
+        var original = input.ObjectAlpha;
         var supportThreshold = Math.Max((byte)1, Math.Min((byte)128, input.SupportAlpha));
-        using var anchored = Anchored(decoded, original, supportThreshold, token);
+        using var anchored = Anchored(matte != null && LocalSelectionGeometry.Agrees(decoded, matte, token) ? matte : decoded,
+            original, supportThreshold, token);
         long area = 0, originalArea = 0, overlap = 0;
         for (var y = 0; y < original.Height; y++)
         {
@@ -49,13 +44,8 @@ public static class SceneBackgroundSubject
         }
         if (originalArea == 0 || overlap < originalArea * .15 || area > Math.Min(originalArea * 5, original.Width * (double)original.Height * .98))
             throw new InvalidOperationException("The temporary subject could not be isolated reliably. No background was applied; try a clearer scene or another seed.");
-        var result = Pixels.NewMask(layout.Width, layout.Height);
-        try
-        {
-            using (var draw = new SKCanvas(result)) draw.DrawImage(Pixels.ImageOf(anchored), SKRect.Create(result.Width, result.Height), new SKSamplingOptions(SKFilterMode.Linear));
-            Pixels.Invalidate(result); token.ThrowIfCancellationRequested(); return result;
-        }
-        catch { result.Dispose(); throw; }
+        token.ThrowIfCancellationRequested();
+        return Pixels.Clone(anchored);
     }
 
     internal static SKBitmap Anchored(SKBitmap candidate, SKBitmap original, byte threshold, CancellationToken token)

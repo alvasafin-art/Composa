@@ -215,6 +215,9 @@ public sealed partial class MainWindow
         {
             object Entry(FilterKind kind)
             {
+                if (kind == FilterKind.RemoveBackground)
+                    return Item("Remove Background", () => _ = RunRemoveBackground(), enabled: CanRemoveBackground,
+                        id: "Remove Background…", unavailableReason: "Select an unlocked pixel layer.");
                 var label = FilterSettings.DisplayName(kind) + "…";
                 // Keep existing shortcut IDs, including custom bindings from older workspaces.
                 commands.Add(new Shortcut("Smart Filter: " + kind, "Smart Filter: " + FilterSettings.DisplayName(kind),
@@ -229,7 +232,8 @@ public sealed partial class MainWindow
 
         Top("F_ilter",
             [Item("Last Filter", () => _ = RepeatFilter(),
-                Key.F, ctrl, () => lastFilter != null && (lastFilterSmart ? session!.CanSmartFilter : session!.CanEditPixels)), Line(), .. FilterItems(),
+                Key.F, ctrl, () => lastFilter != null && (lastFilter.Kind == FilterKind.RemoveBackground && !lastFilterSmart
+                    ? CanRemoveBackground() : lastFilterSmart ? session!.CanSmartFilter : session!.CanEditPixels)), Line(), .. FilterItems(),
                 Item("Focus Blur by Depth…", () => StartSceneDepth(SceneDepthKind.FocusBlur), enabled: () => CanStartDepth(SceneDepthKind.FocusBlur), viewOnly: true),
                 Item("Distance Fog…", () => StartSceneDepth(SceneDepthKind.Fog), enabled: () => CanStartDepth(SceneDepthKind.Fog), viewOnly: true),
                 Item("Add Scene Light…", () => StartSceneDepth(SceneDepthKind.SceneLight, newLight: true), enabled: () => CanStartDepth(SceneDepthKind.SceneLight), viewOnly: true),

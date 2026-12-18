@@ -4,12 +4,11 @@ using SkiaSharp;
 
 namespace Composa.Vision;
 
-/// <summary>ViTMatte's pinned RGB + trimap tensor contract. Model pixels are sRGB8; document colors are untouched.</summary>
+/// <summary>Local BiRefNet matting, constrained by the original foreground and background marks.</summary>
 public static unsafe class TrimapMatting
 {
     public const int WorkSide = 1024;
-    private static readonly SemaphoreSlim inferenceGate = new(1, 1);
-    public static bool IsAvailable => ModelRunner.CanRun(RefinementModels.VitMatte);
+    public static bool IsAvailable => LocalSelectionRuntime.CanMatte;
 
     public static SKBitmap Refine(SKBitmap image, SKBitmap mask, int radius = 8, SKBitmap? marks = null, CancellationToken cancellation = default,
         bool fineDetail = false, IProgress<(int Done, int Total)>? progress = null)
@@ -99,12 +98,10 @@ public static unsafe class TrimapMatting
 
     private static SKBitmap Infer(SKBitmap image, SKBitmap trimap, CancellationToken cancellation)
     {
-        var (input, paddedWidth, paddedHeight) = Pack(image, trimap);
-        var (output, outputWidth, outputHeight) = Run(input, paddedWidth, paddedHeight, cancellation);
-        if (outputWidth != paddedWidth || outputHeight != paddedHeight || output.Length != outputWidth * outputHeight)
-            throw new InvalidDataException("AI Matting returned an unexpected output grid.");
+        using var raw = LocalSelectionRuntime.Matte(image, cancellation);
         var width = image.Width; var height = image.Height; var coarse = Pixels.NewMask(width, height);
         var dst = (byte*)coarse.GetPixels(); var stride = coarse.RowBytes; var certain = (byte*)trimap.GetPixels(); var certainStride = trimap.RowBytes;
+        var output = (byte*)raw.GetPixels();
         try
         {
             for (var y = 0; y < height; y++)
@@ -112,11 +109,11 @@ public static unsafe class TrimapMatting
                 cancellation.ThrowIfCancellationRequested();
                 for (var x = 0; x < width; x++)
                 {
-                    var value = output[y * outputWidth + x]; if (!float.IsFinite(value)) throw new InvalidDataException("AI Matting returned an invalid alpha value.");
                     var known = certain[y * certainStride + x];
-                    dst[y * stride + x] = known == 128 ? (byte)Math.Clamp((int)MathF.Round(value * 255), 0, 255) : known;
+                    dst[y * stride + x] = known == 128 ? output[y * raw.RowBytes + x] : known;
                 }
             }
+            Pixels.Invalidate(coarse);
             return coarse;
         }
         catch { coarse.Dispose(); throw; }
@@ -178,29 +175,6 @@ public static unsafe class TrimapMatting
             for (var x = 0; x < width; x++) if (weights[y * width + x] > 0) guide[y * guideStride + x] = (byte)Math.Clamp((int)MathF.Round(sum[y * width + x] / (float)weights[y * width + x]), 0, 255);
         }
         Pixels.Invalidate(result);
-    }
-
-    private static (float[], int, int) Run(float[] input, int width, int height, CancellationToken cancellation)
-    {
-        inferenceGate.Wait(cancellation);
-        try { return ModelRunner.RunImage(RefinementModels.VitMatte, input, width, height, cancellation); }
-        finally { inferenceGate.Release(); }
-    }
-
-    internal static (float[] Input, int Width, int Height) Pack(SKBitmap srgb, SKBitmap trimap)
-    {
-        if (!Pixels.IsSrgb8(srgb) || trimap.ColorType != SKColorType.Alpha8 || srgb.Width != trimap.Width || srgb.Height != trimap.Height)
-            throw new ArgumentException("AI Matting packing requires matching sRGB8 and Alpha8 inputs.");
-        var width = (srgb.Width + 31) / 32 * 32; var height = (srgb.Height + 31) / 32 * 32; var area = width * height;
-        var result = new float[area * 4]; var pixels = new PixelBuffer(srgb); var mask = (byte*)trimap.GetPixels(); var stride = trimap.RowBytes;
-        for (var y = 0; y < pixels.Height; y++) for (var x = 0; x < pixels.Width; x++)
-        {
-            var p = pixels.Read(x, y).Straight; var i = y * width + x;
-            result[i] = p.R * 2 - 1; result[area + i] = p.G * 2 - 1; result[2 * area + i] = p.B * 2 - 1;
-            result[3 * area + i] = mask[(long)y * stride + x] / 255f;
-        }
-        // Padding is zero AFTER normalization, on the right and bottom, as the pinned processor specifies.
-        return (result, width, height);
     }
 
     private static SKBitmap ReduceTrimap(SKBitmap trimap, int width, int height, CancellationToken cancellation)

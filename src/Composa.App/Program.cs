@@ -45,8 +45,8 @@ internal static class Program
 #if BUNDLED_IMAGEMAGICK
         IO.ImageMagick.Bundled = BundledImageMagick.TryLoad;
 #endif
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
-        return 0;
+        try { return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }
+        finally { Vision.LocalSelectionRuntime.Shutdown(); }
     }
 
     public static AppBuilder BuildAvaloniaApp() =>

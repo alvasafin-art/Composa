@@ -1,16 +1,17 @@
 # Object Selection
 
-**Automatic · Local** is the default. Click a subject, drag a box around it, or choose **Find object** after marking an area with the marquee, lasso or Selection Brush. The bounds of the marked area guide recognition. A small object can be encoded with surrounding context at higher resolution. On a coloured backdrop, a box inside a thumbnail can target the subject inside that photograph.
+Click a subject, draw a box around it, or use **Find object** after marking an area. The box guides MagicTouch V2 INT8. **Sample all layers** selects between the active layer and the visible composition. An interrupted or stale result is discarded. A completed selection is one undo step.
 
-EfficientSAM finds the object. ViTMatte estimates partial coverage along its boundary. Both are available in **Settings → Models → Built-in models**. Composa reuses compatible weights from earlier installations. Local foreground and background colour samples help resolve gaps in hair or fur. **Quick outline · Local** produces a crisp selection. The original active-layer RGB or the visible composition is sampled according to **Sample all layers**. An interrupted or stale result is discarded. Each completed selection is one undo step.
+- **Normal** keeps the object shape from MagicTouch and uses BiRefNet V1 Lite Matting locally at the edge.
+- **Hair and fur** uses a wider refinement zone and preserves partial coverage around hair and fur.
+- **Fine details and text** uses a narrow edge zone and the editor’s RGB text and graphic routines.
+- **Refine openings** is available once there is a selection. It applies BiRefNet V2 Lite DIS5K inside the selection and preserves the contour. It is a separate undoable action.
 
-The ViTMatte Small Composition-1k weights are for non-commercial use only under the [Adobe Deep Image Matting Dataset terms](https://github.com/adobe-research/Deep_Image_Matting_Dataset/blob/main/LICENSE.md). The attribution is included in [Third-Party Notices](../packaging/THIRD-PARTY-NOTICES.txt).
-
-On Windows, EfficientSAM and ViTMatte use the GPU through DirectML by default. If the driver cannot load or run a model, Composa retries that model on the CPU. Turn off GPU acceleration in **Settings → Editor** to force CPU processing. On other platforms both models use the CPU.
+Install the pinned weights and the local selection runtime in **AI Settings → Models**. For reuse of an existing Python environment, see the [runtime setup](../scripts/selection/README.md). [Model notices](../packaging/THIRD-PARTY-NOTICES.txt)
 
 ## Moving a subject to another background
 
-After **Automatic · Local** object selection, **Layer via Copy** (Ctrl+J), **Copy** and **Copy Merged** recover foreground colour where the photograph mixed the subject with the old backdrop. The new cutout carries the recovered RGB and the selection alpha. Already translucent input pixels keep their existing colour.
+After local object selection, **Layer via Copy** (Ctrl+J), **Copy** and **Copy Merged** recover foreground colour where the photograph mixed the subject with the old backdrop. The new cutout carries the recovered RGB and the selection alpha. Already translucent input pixels keep their existing colour.
 
 **Add Layer Mask** uses the selection as coverage and preserves the layer's original RGB, alpha and profile. To remove colour from the original backdrop in a separate cutout, open **Select and Mask** and raise **Decontaminate**. This selects **New layer with mask** and preserves the original pixels on their own layer. Use **Keep edge** to retain the current selection coverage when cleaning the colours.
 

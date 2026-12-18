@@ -26,19 +26,6 @@ public static partial class AiDialogs
         return terms;
     }
 
-    internal const string VitMatteNonCommercialNotice = "ViTMatte weights are for non-commercial use only.";
-
-    internal static Control VitMatteWeightTerms(Window owner)
-    {
-        var adobe = new Uri(RefinementModels.VitMatteAdobeTerms);
-        var details = SetupLink("Adobe model terms", async () => await owner.Launcher.LaunchUriAsync(adobe));
-        details.HorizontalAlignment = HorizontalAlignment.Left;
-        ToolTip.SetTip(details, adobe.AbsoluteUri);
-        var terms = Ui.Column(4, Caption(VitMatteNonCommercialNotice), details);
-        terms.Name = "VitMatteWeightTerms";
-        return terms;
-    }
-
     private static Control BuiltInModelDownloads(Window owner, Settings settings, CancellationToken token)
     {
         var rows = Ui.Column(12);
@@ -213,10 +200,7 @@ public static partial class AiDialogs
             actions.Add(group, Ui.Row(8, state, button));
             var locked = AiSetupWizard.IsBaseSelection(group.Name);
             var modelName = Caption(group.Name);
-            Control label = locked
-                ? Ui.Column(4, modelName, group.Files.Contains(RefinementModels.VitMatte)
-                    ? VitMatteWeightTerms(owner) : LocalWeightTerms(group))
-                : modelName;
+            Control label = locked ? Ui.Column(4, modelName, LocalWeightTerms(group)) : modelName;
             var entry = InsetRow(Columns("*,Auto,Auto", label,
                 Caption(string.Format(Locale.T("{0:N0} MB"), group.Files.Sum(f => f.Bytes) / 1e6)),
                 locked ? new Border() : remove), vertical: 10);
@@ -242,8 +226,9 @@ public static partial class AiDialogs
             _ when DepthVersion(group).HasValue => "Scene geometry",
             _ when LightVersion(group).HasValue => "Scene lighting",
             "Depth Anything V2 Small" => "Fog and depth blur",
-            "EfficientSAM S" => "Object Selection",
-            "ViTMatte" => "Refine edges",
+            "MagicTouch V2 INT8" => "Object Selection",
+            "BiRefNet V1 Lite Matting" => "Refine edges",
+            "BiRefNet V2 Lite DIS5K" => "Refine openings",
             "MODNet" => "Person selection",
             "U²-Net lite" => "Subject selection",
             _ => "Upscale"
@@ -318,7 +303,15 @@ public static partial class AiDialogs
         var inventoryCard = Card(inventory, 0);
         var installedTitle = Heading(L("Установленные модели", "Installed models"), 16);
         refreshRows.Add(() => inventoryCard.IsVisible = installedTitle.IsVisible = inventory.Children.Any(item => item.IsVisible));
+        var runtimeButton = Ui.TextButton("Install local selection runtime…", () => { });
+        runtimeButton.Name = "InstallSelectionRuntime";
+        runtimeButton.Click += async (_, _) =>
+        {
+            await SettingsTransfer.Run("Installing local selection runtime…", (_, cancel) => LocalSelectionRuntime.InstallAsync(cancel));
+            Sync();
+        };
         var panel = Ui.Column(14, rows, SettingsTransfer.View(token), status, installedTitle, inventoryCard,
+            Ui.Row(8, runtimeButton, Caption("MagicTouch and BiRefNet use a local Python 3.12 runtime.")),
             Disclosure(L("Импорт и движки моделей", "Import and model runtimes"),
                 Ui.Column(10, import, runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime)), out _));
         var scanRevision = 0;

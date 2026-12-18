@@ -86,10 +86,9 @@ public sealed class SceneEditInput : IDisposable
             else if(document.Selection!=null) SubjectMask=Own(Pixels.Clone(document.Selection));
             else
             {
-                if(!ModelRunner.CanRun(PromptModels.EfficientSamS.Encoder) || !ModelRunner.CanRun(PromptModels.EfficientSamS.Decoder))
-                    throw new InvalidOperationException("Select the subject first, or install SAM Quality to find it automatically.");
-                SubjectMask=Own(SubjectFinder.Matte(Before,SubjectDetect.Any,token)
-                    ?? throw new InvalidOperationException("No subject found. Make a selection or use a transparent PNG."));
+                if (!LocalSelectionRuntime.CanMatte)
+                    throw new InvalidOperationException("Select the subject first, or install BiRefNet V1 Lite Matting to find it automatically.");
+                SubjectMask=Own(LocalSelectionRuntime.Matte(Before,token));
             }
             ObjectAlpha=SubjectMask;
         }

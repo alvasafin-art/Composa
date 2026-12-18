@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Composa.App.AI;
 using Composa.App.Dialogs;
 using Composa.AI;
+using Composa.Editing;
 using Composa.Selections;
 using Composa.Vision;
 using SkiaSharp;
@@ -20,7 +21,7 @@ public sealed partial class MainWindow
     };
 
     private sealed record ObjectModelChoice(ObjectSelectionSource Source, string Label, string? ServerModel = null, string? SlotKey = null,
-        bool QuickOutline = false, ImageGenerationRoute Route = ImageGenerationRoute.BuiltIn);
+        ObjectSelectionProfile Profile = ObjectSelectionProfile.Normal, ImageGenerationRoute Route = ImageGenerationRoute.BuiltIn);
     private ComboBox? objectModelsCombo;
     private string? objectModelChoicesStamp;
     private bool refreshingObjectModels;
@@ -33,8 +34,9 @@ public sealed partial class MainWindow
     {
         var choices = new List<ObjectModelChoice>
         {
-            new(ObjectSelectionSource.EfficientSamS, "Automatic · Local"),
-            new(ObjectSelectionSource.EfficientSamS, "Quick outline · Local", QuickOutline: true)
+            new(ObjectSelectionSource.EfficientSamS, Locale.T("Normal")),
+            new(ObjectSelectionSource.EfficientSamS, Locale.T("Hair and fur"), Profile: ObjectSelectionProfile.HairAndFur),
+            new(ObjectSelectionSource.EfficientSamS, Locale.T("Fine details and text"), Profile: ObjectSelectionProfile.FineDetailsAndText)
         };
         const AiTaskKind task = AiTaskKind.ObjectSelection;
         foreach (var route in new[] { ImageGenerationRoute.LocalCodex, ImageGenerationRoute.DirectApi })
@@ -61,13 +63,13 @@ public sealed partial class MainWindow
         var route = PanelRoute(AiTaskKind.ObjectSelection);
         var selectedWeight = PanelChoice(AiTaskKind.ObjectSelection)?.Identifier ?? settings.ObjectSelectionComfyModel;
         var choices = AvailableObjectModels();
-        var stamp = string.Join("\n", choices.Select(c => c.Label + c.SlotKey)) + route + selectedWeight + settings.ObjectSelectionQuickOutline;
+        var stamp = string.Join("\n", choices.Select(c => c.Label + c.SlotKey)) + route + selectedWeight + settings.LocalSelectionProfile;
         if (objectModelChoicesStamp == stamp) return;
         objectModelChoicesStamp = stamp; objectModelChoices = choices;
         refreshingObjectModels = true;
         objectModelsCombo.ItemsSource = choices.Select(c => c.Label).ToArray();
         objectModelsCombo.SelectedIndex = choices.FindIndex(c => c.Route == route && (route == ImageGenerationRoute.ComfyWorkflow
-            ? c.ServerModel == selectedWeight : route != ImageGenerationRoute.BuiltIn || c.QuickOutline == settings.ObjectSelectionQuickOutline));
+            ? c.ServerModel == selectedWeight : route != ImageGenerationRoute.BuiltIn || c.Profile == settings.LocalSelectionProfile));
         if (objectModelsCombo.SelectedIndex < 0 && route == ImageGenerationRoute.ComfyWorkflow)
             objectModelsCombo.SelectedIndex = choices.FindIndex(c => c.Route == route);
         objectModelsCombo.PlaceholderText = route == ImageGenerationRoute.ComfyWorkflow
@@ -87,7 +89,7 @@ public sealed partial class MainWindow
             if (choice.Route == ImageGenerationRoute.BuiltIn)
             {
                 settings.ObjectSelectionModel = choice.Source;
-                settings.ObjectSelectionQuickOutline = choice.QuickOutline;
+                settings.LocalSelectionProfile = choice.Profile;
             }
             if (choice.SlotKey != null && choice.ServerModel != null)
             {
@@ -108,8 +110,7 @@ public sealed partial class MainWindow
             RefreshAiUi();
         };
         RefreshObjectModelChoices();
-        Locale.Tip(combo, "Click an object or drag a box around it. Automatic refines hair and soft edges locally. Quick outline makes a crisp selection.\n"
-            + "Automatic uses ViTMatte when installed. Its weights are for non-commercial use only.");
+        Locale.Tip(combo, "Click an object or drag a box around it. Use Alt for corrections.");
         return combo;
     }
 
@@ -124,20 +125,17 @@ public sealed partial class MainWindow
             await RunAi(AiTaskKind.ObjectSelection, useInlinePrompt: true, selectionRegion: region ?? target.Document.Bounds, selectionOperation: mode, selectionPoint: point);
             return;
         }
-        if (route == ImageGenerationRoute.BuiltIn && settings.ObjectSelectionModel is
-            ObjectSelectionSource.MobileSam or ObjectSelectionSource.EfficientSamTi or ObjectSelectionSource.EfficientSamS or ObjectSelectionSource.ComfyUI)
+        if (route == ImageGenerationRoute.BuiltIn)
         {
             localSelectionBusy = true;
+            RefreshOpeningsButton();
             refreshOptions?.Invoke();
             try
             {
-                var model = settings.ObjectSelectionModel switch { ObjectSelectionSource.MobileSam => PromptModels.MobileSam,
-                    _ => PromptModels.EfficientSamS };
-                var precise = !settings.ObjectSelectionQuickOutline && TrimapMatting.IsAvailable;
-                var found = await ProgressWindow.Run(this, "Selecting with " + model.Name + "…", async (c, progress) =>
+                var found = await ProgressWindow.Run(this, "Selecting with MagicTouch…", async (c, progress) =>
                 {
-                    return await target.SelectPromptObjectAsync(model, point, region ?? (point == null ? target.Document.Bounds : null), mode, c,
-                        preciseEdges: precise, progress: progress, canApply: () => session == target && sessions.Contains(target));
+                    return await target.SelectLocalObjectAsync(point, region ?? (point == null ? target.Document.Bounds : null),
+                        settings.LocalSelectionProfile, mode, c, progress, canApply: () => session == target && sessions.Contains(target));
                 });
                 if (found == false && session == target)
                     ShowNote(target.SampleAllLayers ? "No object found. Try a tighter box or click inside the object."
@@ -145,13 +143,12 @@ public sealed partial class MainWindow
             }
             catch (OperationCanceledException) { }
             catch (Exception error) { ShowProblem("Object selection failed: " + error.Message); }
-            finally { localSelectionBusy = false; refreshOptions?.Invoke(); }
-            return;
-        }
-        if (route == ImageGenerationRoute.BuiltIn && settings.ObjectSelectionModel == ObjectSelectionSource.PlainBackdrop && region == null)
-        {
-            if (point is { } p) target.SelectObject(p.X, p.Y, mode);
-            else if (!target.SelectSubject(mode)) ShowNote("No subject stands out from the plain backdrop.");
+            finally
+            {
+                localSelectionBusy = false;
+                RefreshOpeningsButton();
+                refreshOptions?.Invoke();
+            }
             return;
         }
         if (route == ImageGenerationRoute.ComfyWorkflow)
@@ -165,23 +162,43 @@ public sealed partial class MainWindow
             await RunAi(AiTaskKind.ObjectSelection, useInlinePrompt: true, selectionRegion: region ?? target.Document.Bounds, selectionOperation: mode, selectionPoint: point);
             return;
         }
-        target.Detect = LocalDetect;
-        var detect = target.Detect;
-        var fallback = SubjectFinder.FallbackReason(detect);
+    }
+
+    private bool CanRefineObjectOpenings => !localSelectionBusy && session is { IsInteracting: false, Selection: { } selected }
+        && !SelectionMask.IsEmpty(selected);
+
+    internal async Task RefineObjectOpenings()
+    {
+        if (!CanRefineObjectOpenings || session is not { } target || canvas.IsDragging) return;
+        if (!ModelRunner.CanRun(LocalSelectionModels.Openings))
+        {
+            ShowProblem("Install BiRefNet V2 Lite DIS5K in AI Settings → Models.");
+            return;
+        }
         localSelectionBusy = true;
+        RefreshOpeningsButton();
         try
         {
-            var found = await ProgressWindow.Run(this, "Selecting object…", async cancellation =>
-            {
-                if (region is { } box) { await target.SelectObjectInBoxAsync(box, mode, cancellation); return true; }
-                if (point is { } p) { await target.SelectObjectAsync(p.X, p.Y, mode, cancellation); return true; }
-                return await target.SelectSubjectAsync(mode, cancellation);
-            });
-            if (session != target) return;
-            if (fallback != null) ShowNote(fallback);
-            else if (!found) ShowNote("No subject found, the operation was cancelled, or the picture changed while selecting.");
+            var applied = await ProgressWindow.Run(this, "Refining openings…", cancellation =>
+                target.RefineSelectionOpeningsAsync(cancellation, () => session == target && sessions.Contains(target)));
+            if (applied == false && session == target) ShowNote("No openings changed.");
         }
-        catch (Exception error) { ShowProblem("Object selection failed: " + error.Message); }
-        finally { localSelectionBusy = false; }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowProblem("Could not refine openings: " + error.Message); }
+        finally { localSelectionBusy = false; RefreshOpeningsButton(); }
+    }
+
+    private Button? openingsButton;
+    private void RefreshOpeningsButton()
+    {
+        if (openingsButton != null) openingsButton.IsEnabled = CanRefineObjectOpenings;
+    }
+
+    private Control ObjectOpeningsButton()
+    {
+        var button = openingsButton = Flat("Refine openings", () => _ = RefineObjectOpenings());
+        button.Name = "RefineObjectOpenings";
+        RefreshOpeningsButton();
+        return button;
     }
 }

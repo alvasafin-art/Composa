@@ -59,7 +59,7 @@ internal static class ImageOperationModels
             ObjectSelectionSource.MobileSam => "MobileSAM",
             ObjectSelectionSource.Person => "Person",
             ObjectSelectionSource.PlainBackdrop => "Plain backdrop",
-            _ => "EfficientSAM S"
+            _ => "MagicTouch V2 INT8"
         };
         return new(name, name, new EngineProfile { Id = "built-in-selection", DisplayName = name }, Connection: "Built-in", BuiltIn: true);
     }

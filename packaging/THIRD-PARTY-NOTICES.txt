@@ -33,25 +33,17 @@ https://github.com/bblanchon/pdfium-binaries
 
 On-device subject selection
 
-Release packages include ONNX Runtime and licence texts in model-licenses/. The optional SAM Quality (EfficientSAM S encoder/decoder) and ViTMatte Small models run locally. The user can download their pinned weights in Settings > Models.
+Release packages include ONNX Runtime and license texts in model-licenses/.
+MagicTouch V2 INT8, Google LLC, Apache-2.0. Google confirms the license for the pinned weights:
+https://github.com/google-ai-edge/mediapipe/issues/6400
+BiRefNet V1 Lite Matting, Zheng Peng and authors, MIT. Local model implementation from
+https://huggingface.co/ZhengPeng7/BiRefNet_lite-matting/tree/99c3341
+BiRefNet V2 Lite DIS5K, Zheng Peng and authors, MIT; embedded DINOv3 is subject to the Meta DINOv3 License.
+https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K
+See BiRefNet-MIT.txt and BiRefNet-V2-DINOv3.txt in model-licenses/.
+These optional weights are verified and installed separately in Settings > Models.
 
-models/vitmatte_small.onnx: ViTMatte Small Composition-1k, Hust Vision Lab.
-Model card: Apache-2.0, https://huggingface.co/hustvl/vitmatte-small-composition-1k
-Composition-1k training data: Adobe Deep Image Matting Dataset. The Adobe terms limit use and distribution of these weights to non-commercial purposes and prohibit sale.
-Adobe terms: https://github.com/adobe-research/Deep_Image_Matting_Dataset/blob/main/LICENSE.md
-Packaged terms: model-licenses/Adobe-Deep-Image-Matting-Dataset-License.txt
-Dataset attribution: Ning Xu, Brian Price, Scott Cohen, and Thomas Huang. Deep Image Matting. Proceedings of the Conference on Computer Vision and Pattern Recognition, 2017.
-ViTMatte authors: Jingfeng Yao, Xinggang Wang, Shusheng Yang, and Baoyuan Wang.
-Original implementation: Copyright (c) 2023 Hust Vision Lab, MIT.
-Source: https://github.com/hustvl/ViTMatte
-ONNX export: Xenova / Hugging Face, revision 6bc1297f6140f055a227b6d2cfe8c093281f35d2.
-103,885,865 bytes; SHA-256 bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225
-Composa uses the weights through ONNX Runtime; no upstream Python implementation is bundled.
-
-ONNX Runtime 1.30.0, Copyright (c) Microsoft Corporation, MIT licence.
-Source: https://github.com/microsoft/onnxruntime
-
-Local scene geometry uses optional MoGe-2 ViT-S Normal weights for depth, normals and camera calibration. See model-licenses/MoGe-2-model.txt for the ONNX exports and their provenance. The MIT and Apache-2.0 notices for the MoGe source code and its dependencies are included in model-licenses/. The scene-depth trimap also uses U²-Net and EfficientSAM S. EfficientSAM Ti is a development fixture. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
+Local scene geometry uses optional MoGe-2 ViT-S Normal weights for depth, normals and camera calibration. See model-licenses/MoGe-2-model.txt for the ONNX exports and their provenance. The MIT and Apache-2.0 notices for the MoGe source code and its dependencies are included in model-licenses/. The scene-depth trimap can use U²-Net, MagicTouch and BiRefNet V1. EfficientSAM Ti is a development fixture. MODNet is an optional person-selection download. MobileSAM remains a development fixture.
 
 Distance Fog and Focus Blur use Depth Anything V2 Small (Apache-2.0), Lihe Yang et al.; ONNX conversion by onnx-community.
 Optional model: depth_anything_v2_small.onnx, 99,060,839 bytes.
@@ -91,7 +83,7 @@ Both encoder/decoder adapters are independently implemented in C# from the publi
 
 The optional SAM Quality download uses the following encoder/decoder weights.
 
-EfficientSAM S, Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
+EfficientSAM S (development test fixture), Copyright (c) 2023 Meta Platforms, Inc. and affiliates, Apache-2.0.
 Source: https://github.com/yformer/EfficientSAM
 ONNX conversion by Kentaro Wada: https://github.com/wkentaro/efficient-sam/releases/tag/onnx-models-20231225
 models/efficient_sam_vits_encoder.onnx: 89,558,337 bytes; SHA-256 4cacbb23c6903b1acf87f1d77ed806b840800c5fcd4ac8f650cbffed474b8896

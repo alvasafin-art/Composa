@@ -449,7 +449,7 @@ internal sealed partial class AiSetupWizard
         Populate();
         return rows;
     }
-    private static readonly string[] Selection = ["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"];
+    private static readonly string[] Selection = ["MagicTouch V2 INT8", "BiRefNet V1 Lite Matting", "U²-Net lite", "MODNet"];
     internal static bool IsBaseSelection(string name) => Selection.Contains(name);
     private static long Bytes(IEnumerable<string> names) => BuiltInModels.Groups.Where(g => names.Contains(g.Name))
         .SelectMany(g => g.Files).DistinctBy(f => f.Sha256).Sum(f => f.Bytes);
@@ -494,15 +494,15 @@ internal sealed partial class AiSetupWizard
                 "https://github.com/alvasafin-art/Composa/blob/main/packaging/THIRD-PARTY-NOTICES.txt", wizard, status));
         foreach (var link in links.Children.OfType<Button>()) link.MinHeight = 24;
         var licences = Ui.Column(15, Heading(T("Условия использования", "Terms of use"), 15),
-            AiDialogs.VitMatteWeightTerms(wizard), AiDialogs.MoGeWeightTerms(wizard, DepthChoice), links);
+            AiDialogs.MoGeWeightTerms(wizard, DepthChoice), links);
         var columns = Columns("0.91*,1.09*", files, licences);
         columns.ColumnSpacing = 44;
         var details = new Border { Child = columns, Padding = new Thickness(22, 20),
             Background = Palette.Panel, CornerRadius = Palette.SettingsCardRadius };
         var disclosure = Disclosure(T("Состав и лицензии", "Models and licences"), details, out var toggle);
         toggle.Name = "PackageDetails";
-        return Ui.Column(12, Note(T("Веса ViTMatte и MoGe разрешены только для некоммерческого использования. Для MoGe действуют условия Waymo.",
-            "ViTMatte and MoGe weights are for non-commercial use only. Waymo terms apply to MoGe."), size: 12), disclosure);
+        return Ui.Column(12, Note(T("Веса MoGe разрешены только для некоммерческого использования. Для MoGe действуют условия Waymo.",
+            "MoGe weights are for non-commercial use only. Waymo terms apply to MoGe."), size: 12), disclosure);
     }
 
     private bool? detailedLocal;

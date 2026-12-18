@@ -57,6 +57,7 @@ public sealed class Settings
     public string? DisplayProfilePath { get; set; }
     public ObjectSelectionSource ObjectSelectionModel { get; set; } = ObjectSelectionSource.EfficientSamS;
     public bool ObjectSelectionQuickOutline { get; set; }
+    public ObjectSelectionProfile LocalSelectionProfile { get; set; }
     public string ToolsPosition { get; set; } = "Left";
     public ToolPaletteSettings? ToolPalette { get; set; }
     public int PromptSelectionRevision { get; set; } = 1;
@@ -411,7 +412,7 @@ public sealed class Settings
             var selectedFile = value.ComfyModelsFor(value.ComfyServerUrl).GetValueOrDefault(slot.Key) ?? slot.Default;
             value.AiTaskModelKeys[task] = "server:" + selectedFile.Replace('\\', '/');
         }
-        // Only SAM Quality and installed BiRefNet models are offered now.
+        // Keep the saved ComfyUI choice and migrate older local routes.
         if (value.ObjectSelectionModel is not (ObjectSelectionSource.EfficientSamS or ObjectSelectionSource.ComfyUI)
             || value.ObjectSelectionModel == ObjectSelectionSource.ComfyUI && value.ObjectSelectionComfyModel is { } model
                 && !model.Contains("birefnet", StringComparison.OrdinalIgnoreCase))

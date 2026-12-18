@@ -23,7 +23,7 @@ Open a photograph with **Ctrl+O** or create a canvas with **Ctrl+N**. Drag anoth
 2. Press **Ctrl+J** to copy the selection to a new layer. Hide the original layer and place a contrasting color beneath the cutout to inspect openings in lettering and gaps between strands of hair.
 3. Open **Select and Mask** for finer control. Use the preview to adjust edge softness and reduce color picked up from the original background.
 
-EfficientSAM finds the subject and ViTMatte refines opacity along its edges. On Windows, both use a supported GPU through DirectML by default. If the driver cannot run a model, Composa retries it on the CPU. To force CPU processing, turn off GPU acceleration in **Settings → Editor**. On Linux, both models run on the CPU. [Object selection guide](https://github.com/alvasafin-art/Composa/blob/main/docs/object-selection-models.md)
+MagicTouch V2 INT8 finds the subject. The local tool offers **Normal**, **Hair and fur**, and **Fine details and text** with BiRefNet V1 Lite Matting. **Refine openings** can apply BiRefNet V2 Lite DIS5K after a selection. [Object selection guide](https://github.com/alvasafin-art/Composa/blob/main/docs/object-selection-models.md)
 
 **Calligraphy.** Both cutouts below started with the same click on a white stroke of the Cyrillic letter *Б*. The burgundy background shows where Studio 17.3 preserved the openings inside its loops.
 

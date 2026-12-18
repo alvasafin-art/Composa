@@ -7,12 +7,8 @@
 # The subject pins are the community ONNX conversions Lolly uses, hashed on 2026-10-01 against Lolly's pins:
 #   u2netp.onnx  is in git (4.6 MB), from rembg's release page; upstream xuebinqin/U-2-Net, Apache-2.0.
 #   modnet.onnx  26 MB, from Xenova/modnet on Hugging Face; upstream ZHKKKe/MODNet, Apache-2.0.
-# ViTMatte is pinned separately in Vision/RefinementModels.cs. Real-ESRGAN is not bundled.
-# MobileSAM remains a development fixture. The scene-depth trimap uses U-2-Net and EfficientSAM S.
-# EfficientSAM S and ViTMatte are fetched with fixed hashes. Provenance and licenses travel with the application.
-# A new model goes here, into its Vision catalog and packaging/THIRD-PARTY-NOTICES.txt in one change,
-# and only with weights under a permissive licence (Apache-2.0, MIT or BSD): BRIA's RMBG models are
-# non-commercial and never ship.
+# EfficientSAM is fetched only for development comparison tests.
+# Optional MagicTouch and BiRefNet weights are installed under Settings > Models.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -50,10 +46,6 @@ fetch efficient_sam_vits_encoder.onnx \
 fetch efficient_sam_vits_decoder.onnx \
   "https://github.com/wkentaro/efficient-sam/releases/download/onnx-models-20231225/efficient_sam_vits_decoder.onnx" \
   4727baf23dacfb51d4c16795b2ac382c403505556d0284e84c6ff3d4e8e36f22 16565728
-
-fetch vitmatte_small.onnx \
-  "https://huggingface.co/Xenova/vitmatte-small-composition-1k/resolve/6bc1297f6140f055a227b6d2cfe8c093281f35d2/onnx/model.onnx" \
-  bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225 103885865
 
 fetch depth_anything_v2_small.onnx \
   "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx" \
