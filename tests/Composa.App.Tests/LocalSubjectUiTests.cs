@@ -80,6 +80,7 @@ public class LocalSubjectUiTests
         await Pump(window.RunObjectSelection(new SKRectI(60, 20, 260, 200), SelectionMode.Replace));
         Assert.True(session.Selection!.GetPixel(160, 100).Alpha > 200);
         Assert.Equal(0, session.Selection.GetPixel(10, 10).Alpha);
+        Assert.True(window.GetVisualDescendants().OfType<Button>().Single(c => c.Name == "RefineObjectOpenings").IsEnabled);
         Assert.Equal(history + 1, session.History.Count);
         session.Undo(); Assert.Null(session.Selection);
         window.Close();

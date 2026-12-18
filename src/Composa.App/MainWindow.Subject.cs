@@ -128,6 +128,7 @@ public sealed partial class MainWindow
         if (route == ImageGenerationRoute.BuiltIn)
         {
             localSelectionBusy = true;
+            RefreshOpeningsButton();
             refreshOptions?.Invoke();
             try
             {
@@ -142,7 +143,12 @@ public sealed partial class MainWindow
             }
             catch (OperationCanceledException) { }
             catch (Exception error) { ShowProblem("Object selection failed: " + error.Message); }
-            finally { localSelectionBusy = false; refreshOptions?.Invoke(); }
+            finally
+            {
+                localSelectionBusy = false;
+                RefreshOpeningsButton();
+                refreshOptions?.Invoke();
+            }
             return;
         }
         if (route == ImageGenerationRoute.ComfyWorkflow)

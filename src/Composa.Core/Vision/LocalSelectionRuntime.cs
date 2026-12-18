@@ -14,8 +14,9 @@ public static class LocalSelectionRuntime
     private static (string Python, string Script, bool Gpu)? workerSettings;
     private static string? device;
     public static string? MattingDevice => Volatile.Read(ref device);
-    public static bool CanSelect => Python != null && LocalSelectionModels.MagicTouch.IsInstalled;
-    public static bool CanMatte => Python != null && LocalSelectionModels.Matting.IsInstalled;
+    private static bool IsAvailable => Python != null && File.Exists(Script);
+    public static bool CanSelect => IsAvailable && LocalSelectionModels.MagicTouch.IsInstalled;
+    public static bool CanMatte => IsAvailable && LocalSelectionModels.Matting.IsInstalled;
 
     public static string InstallDirectory => Path.Combine(Path.GetDirectoryName(OnnxModels.Directory) ?? OnnxModels.Directory, "selection-runtime");
     private static string Script => Path.Combine(AppContext.BaseDirectory, "scripts", "selection", "worker.py");
