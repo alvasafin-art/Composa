@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Composa.AI;
+using Composa.Editing;
+using Composa.Painting;
 using Composa.Vision;
 
 namespace Composa.App;
@@ -57,7 +59,8 @@ public sealed class Settings
     public int PromptSelectionRevision { get; set; } = 1;
     public string? ObjectSelectionComfyModel { get; set; }
     public Composa.Editing.ViewOptions View { get; set; } = new();
-    public Composa.Painting.BrushSettings Brush { get; set; } = new();
+    public BrushSettings Brush { get; set; } = BrushSettings.PaintDefaults;
+    public bool BrushSpacingDefaultsUpdated { get; init; } = true;
     public bool SelectionSampleAllLayers { get; set; }
     public bool RetouchSampleAllLayers { get; set; }
     public Composa.Painting.BrushSettings? EraserBrush { get; set; }
@@ -405,6 +408,18 @@ public sealed class Settings
                 && !model.Contains("birefnet", StringComparison.OrdinalIgnoreCase))
             value.ObjectSelectionModel = ObjectSelectionSource.EfficientSamS;
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = PreferencesJson.MaxDepth });
+        if (!document.RootElement.TryGetProperty(nameof(BrushSpacingDefaultsUpdated), out _))
+        {
+            // The old settings writer stored the factory spacing alongside the customized tip values.
+            static BrushSettings UpdateSpacing(BrushSettings brush) => brush.Spacing == BrushSettings.DefaultStampSpacing
+                ? brush with { Spacing = BrushSettings.DefaultPaintSpacing } : brush;
+
+            value.Brush = UpdateSpacing(value.Brush);
+            if (value.EraserBrush is { } eraser) value.EraserBrush = UpdateSpacing(eraser);
+            foreach (var tool in new[] { nameof(Tool.Brush), nameof(Tool.Eraser) })
+                if (value.ToolBrushes.TryGetValue(tool, out var brush))
+                    value.ToolBrushes[tool] = UpdateSpacing(brush);
+        }
         // Older releases recorded the build version when the welcome dialog closed.
         if (document.RootElement.TryGetProperty("SeenWelcomeVersions", out var seenVersions)
             && seenVersions.ValueKind == JsonValueKind.Array

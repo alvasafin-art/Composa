@@ -16,6 +16,7 @@ using Composa.AI;
 using Composa.Editing;
 using Composa.IO;
 using Composa.Model;
+using Composa.Painting;
 using Composa.Rendering;
 using Composa.Vision;
 using SkiaSharp;
@@ -522,13 +523,15 @@ public sealed partial class MainWindow : StudioWindow
             added.HealingBrushHardness = settings.HealingBrushHardness;
             added.SampleAllLayers = settings.SelectionSampleAllLayers;
             added.RetouchSampleAllLayersByTool = new(settings.RetouchSampleAllLayersByTool);
+            // Retouch dabs have their own buildup and source sampling cadence.
+            var retouchBrush = settings.Brush.ForEditor() with { Spacing = BrushSettings.DefaultStampSpacing };
             foreach (var brushTool in new[] { Tool.SpotHealing, Tool.CloneStamp, Tool.HealingBrush, Tool.RemoveObject })
             {
                 added.RetouchSampleAllLayersByTool.TryAdd(brushTool, settings.RetouchSampleAllLayers);
-                added.ToolBrushes.TryAdd(brushTool.ToString(), settings.Brush.ForEditor());
+                added.ToolBrushes.TryAdd(brushTool.ToString(), retouchBrush);
             }
             foreach (var mode in Enum.GetValues<SmearMode>())
-                added.ToolBrushes[$"{Tool.Smear}.{mode}"] = settings.Brush.ForEditor();
+                added.ToolBrushes[$"{Tool.Smear}.{mode}"] = retouchBrush;
             foreach (var (key, brush) in settings.ToolBrushes) added.ToolBrushes[key] = brush.ForEditor();
             added.CloneAlignedByTool = new(settings.CloneAlignedByTool);
             added.FeatherByTool = new(settings.FeatherByTool);

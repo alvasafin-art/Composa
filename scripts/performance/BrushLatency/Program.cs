@@ -89,7 +89,7 @@ internal static partial class BrushLatency
         window.SelectTool(Tool.Brush);
         session.Foreground = new SKColor(165, 32, 44);
         var fullOutline = Environment.GetEnvironmentVariable("COMPOSA_PERF_FULL_OUTLINE") == "1";
-        session.Brush = new BrushSettings { Size = size, Hardness = .42, Flow = .62, Opacity = .85, FullCursor = fullOutline };
+        session.Brush = session.Brush with { Size = size, Hardness = .42, Flow = .62, Opacity = .85, FullCursor = fullOutline };
         window.Canvas.Fit();
         if (actualSize) window.Canvas.ZoomTo(1);
         var hwnd = window.TryGetPlatformHandle()!.Handle;

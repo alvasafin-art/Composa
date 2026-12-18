@@ -37,6 +37,7 @@ public class ProfessionalToolsUiTests
         var flyout = Assert.IsType<Flyout>(advanced.Flyout);
         flyout.ShowAt(advanced);
         var spacing = Assert.IsType<StackPanel>(flyout.Content).Children.OfType<SliderField>().Single(field => field.Label == "Spacing");
+        Assert.Equal(1, spacing.Value);
         spacing.Nudge(1);
         Assert.Equal(spacing.Value / 100, session.Brush.Spacing, 4);
         flyout.Hide();

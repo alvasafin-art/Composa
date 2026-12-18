@@ -30,6 +30,33 @@ public class BrushPresetUiTests
         Assert.Equal(0, settings.EraserPresets["Hard"].TipAngle);
     }
 
+    [Fact]
+    public void Updating_the_factory_spacing_preserves_presets_and_explicit_spacing_choices()
+    {
+        var settings = Settings.FromJson("""
+            {
+              "Brush": { "Spacing": 0.08, "Size": 600 },
+              "EraserBrush": { "Spacing": 0.20 },
+              "ToolBrushes": {
+                "Brush": { "Spacing": 0.08, "Size": 600 },
+                "Eraser": { "Spacing": 0.20 },
+                "CloneStamp": { "Spacing": 0.08 }
+              },
+              "BrushPresets": { "Coarse": { "Spacing": 0.08 } }
+            }
+            """);
+        Assert.Equal(.01, settings.Brush.Spacing);
+        Assert.Equal(600, settings.ToolBrushes["Brush"].Size);
+        Assert.Equal(.01, settings.ToolBrushes["Brush"].Spacing);
+        Assert.Equal(.20, settings.EraserBrush!.Spacing);
+        Assert.Equal(.20, settings.ToolBrushes["Eraser"].Spacing);
+        Assert.Equal(.08, settings.ToolBrushes["CloneStamp"].Spacing);
+        Assert.Equal(.08, settings.BrushPresets["Coarse"].Spacing);
+
+        settings.Brush = settings.Brush with { Spacing = .08 };
+        Assert.Equal(.08, settings.CopyPreferences().Brush.Spacing);
+    }
+
     [AvaloniaTheory]
     [InlineData(Tool.Brush)]
     [InlineData(Tool.Eraser)]

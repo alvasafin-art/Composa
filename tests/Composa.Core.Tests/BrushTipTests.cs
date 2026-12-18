@@ -9,11 +9,11 @@ namespace Composa.Core.Tests;
 public class BrushTipTests
 {
     [Fact]
-    public void Factory_presets_use_the_same_defaults_except_hardness()
+    public void Factory_presets_use_the_paint_defaults_except_hardness()
     {
         Assert.Collection(BrushPresets.All,
-            soft => Assert.Equal(new BrushPreset("Soft", new BrushSettings { Hardness = 0, Flow = 1 }), soft),
-            hard => Assert.Equal(new BrushPreset("Hard", new BrushSettings { Hardness = 1, Flow = 1 }), hard));
+            soft => Assert.Equal(new BrushPreset("Soft", BrushSettings.PaintDefaults with { Hardness = 0 }), soft),
+            hard => Assert.Equal(new BrushPreset("Hard", BrushSettings.PaintDefaults with { Hardness = 1 }), hard));
     }
 
     [Theory]

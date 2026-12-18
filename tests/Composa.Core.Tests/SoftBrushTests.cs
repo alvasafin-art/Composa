@@ -7,6 +7,31 @@ namespace Composa.Core.Tests;
 
 public class SoftBrushTests
 {
+    [Theory]
+    [InlineData(Editing.Tool.Brush)]
+    [InlineData(Editing.Tool.Eraser)]
+    public void Large_factory_brush_responds_to_short_moves_during_the_stroke(Editing.Tool tool)
+    {
+        var erasing = tool == Editing.Tool.Eraser;
+        var session = Editing.EditorSession.NewCanvas(760, 740, erasing ? SKColors.Black : SKColors.Transparent);
+        session.Tool = tool;
+        session.Foreground = SKColors.Black;
+        session.Brush = session.Brush with { Size = 600 };
+        Assert.True(session.BeginStroke(new(360, 360), out var problem), problem);
+
+        var probe = new SKPointI(637, 360);
+        var pixels = session.ActiveLayer!.Pixels!;
+        var before = pixels.GetPixel(probe.X, probe.Y).Alpha;
+        session.ContinueStroke(new(367, 360));
+        var after = pixels.GetPixel(probe.X, probe.Y).Alpha;
+        Assert.True(erasing ? after < before : after > before);
+        session.ContinueStroke(new(374, 360));
+        var latest = pixels.GetPixel(probe.X, probe.Y).Alpha;
+        Assert.True(erasing ? latest < after : latest > after);
+        session.EndStroke();
+        Assert.Equal(latest, session.ActiveLayer!.Pixels!.GetPixel(probe.X, probe.Y).Alpha);
+    }
+
     [Fact]
     public void Flow_builds_up_without_exceeding_opacity_and_does_not_change_source()
     {
