@@ -10,7 +10,7 @@ namespace Composa.Core.Tests;
 public class TrimapMattingTests
 {
     public sealed class NativeMattingFactAttribute : FactAttribute
-    { public NativeMattingFactAttribute() { if (!TrimapMatting.IsAvailable) Skip = "Install BiRefNet V1 Lite Matting and the local selection runtime."; } }
+    { public NativeMattingFactAttribute() { if (!TrimapMatting.IsAvailable) Skip = "Install BiRefNet V1 Lite Matting."; } }
 
     [NativeMattingFact]
     public void Pinned_native_model_accepts_rectangular_input_and_preserves_all_hard_local_constraints()

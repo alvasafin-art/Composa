@@ -17,7 +17,6 @@
     <PackageReference Include="Microsoft.AI.DirectML" Version="1.15.4" GeneratePathProperty="true" ExcludeAssets="build" Condition="'$(UseDirectML)' == 'true'" />
     <Content Include="Models/depth-trimap" Link="depth-processing/depth-trimap" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../packaging/model-licenses/*" Link="model-licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="../../scripts/selection/**/*" Exclude="../../scripts/selection/**/__pycache__/**" Link="scripts/selection/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../packaging/scene-depth-model-licenses/*" Link="model-licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Composa.Core.Tests" />
     <EmbeddedResource Include="IO/Psd/sRGB2014.icc" />
@@ -33,5 +32,17 @@
     <Content Include="$(PkgMicrosoft_AI_DirectML)/bin/$(DirectMLArch)-win/DirectML.dll" Link="DirectML.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(PkgMicrosoft_AI_DirectML)/LICENSE.txt" Link="DirectML-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(PkgMicrosoft_AI_DirectML)/ThirdPartyNotices.txt" Link="DirectML-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <PropertyGroup>
+    <MediaPipeRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</MediaPipeRid>
+    <MediaPipeRid Condition="'$(MediaPipeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</MediaPipeRid>
+    <MediaPipeDirectory>../../artifacts/native-selection/mediapipe/$(MediaPipeRid)</MediaPipeDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(MediaPipeDirectory)/libmediapipe.*"
+      Condition="Exists('$(MediaPipeDirectory)/libmediapipe.so') Or Exists('$(MediaPipeDirectory)/libmediapipe.dll')"
+      Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="$(MediaPipeDirectory)/MediaPipe-LICENSE.txt" Condition="Exists('$(MediaPipeDirectory)/MediaPipe-LICENSE.txt')"
+      Link="model-licenses/MediaPipe-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 </Project>

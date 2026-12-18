@@ -14,4 +14,7 @@ src/Composa.Core/Models/efficient_sam_vits_decoder.onnx
 src/Composa.Core/Models/vitmatte_small.onnx
 src/Composa.Core/Models/depth_anything_v2_small.onnx
 src/Composa.Core/Models/moge2_vits_normal.onnx
+src/Composa.Core/Models/magictouch-v2.task
+src/Composa.Core/Models/birefnet-v1-lite-matting.onnx
+src/Composa.Core/Models/birefnet-v2-lite-dis5k-fp16.onnx
 .tools/

@@ -1108,7 +1108,7 @@ Offset X	Смещение X
 Offset Y	Смещение Y
 Constrain Crop	Обрезать пустые края
 Positive values tighten the detected outline inward; negative values loosen it outward	Положительные значения сдвигают контур внутрь, отрицательные — наружу
-Precise edges requires BiRefNet V1 Lite Matting and the local selection runtime. Install them in AI Settings → Models.	Для точных краёв установите BiRefNet V1 Lite Matting и среду выделения в разделе «Настройки ИИ → Модели».
+Install BiRefNet V1 Lite Matting for precise edges in AI Settings → Models.	Для точных краёв установите BiRefNet V1 Lite Matting в разделе «Настройки ИИ → Модели».
 Preferences could not be read. Using defaults.	Не удалось прочитать настройки. Использованы значения по умолчанию.
 Preferences could not be saved: {0}	Не удалось сохранить настройки. {0}
 Preferences restored from the last backup.	Настройки восстановлены из резервной копии.
@@ -3702,15 +3702,14 @@ Refine openings	Уточнить просветы
 Refining openings…	Уточнение просветов…
 No openings changed.	Маска просветов не изменилась.
 Selecting with MagicTouch…	Выделение через MagicTouch…
+The MediaPipe library is missing or could not load.	Не удалось загрузить библиотеку MediaPipe. Проверьте установку Composa.
+Install MagicTouch V2 INT8 in AI Settings → Models.	Установите MagicTouch V2 INT8 в разделе «Настройки ИИ → Модели».
+MagicTouch V2 INT8 failed its checksum. Reinstall it in AI Settings → Models.	Контрольная сумма MagicTouch V2 INT8 не совпала. Переустановите модель в разделе «Настройки ИИ → Модели».
 Click an object or drag a box around it. Use Alt for corrections.	Нажмите на объект или обведите его рамкой. Для уточнения используйте Alt.
-Install local selection runtime…	Установить среду выделения…
-Installing local selection runtime…	Установка среды выделения…
-Install BiRefNet V2 Lite DIS5K in AI Settings → Models.	Установите BiRefNet V2 Lite DIS5K в настройках ИИ на странице «Модели».
+Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.	Установите BiRefNet V2 Lite DIS5K FP16 в настройках ИИ на странице «Модели».
 Selection and background removal	Выделение и удаление фона
 Background removal and opening refinement	Удаление фона и уточнение просветов
-MagicTouch and BiRefNet V1 require Python 3.12.	Для MagicTouch и BiRefNet V1 нужен Python 3.12.
 Refine edges	Уточнение краёв
 Subject selection	Выделение объектов
 Object selection	Выделение объектов
 MIT + DINOv3 · conditions apply	MIT + DINOv3 · с ограничениями
-Local selection setup failed. Check Python 3.12, the system EGL and OpenGL libraries, and the package downloads.	Не удалось установить среду выделения. Проверьте Python 3.12, библиотеки EGL и OpenGL и загрузку пакетов.

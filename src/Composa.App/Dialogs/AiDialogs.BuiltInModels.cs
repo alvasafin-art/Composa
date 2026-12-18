@@ -313,19 +313,9 @@ public static partial class AiDialogs
         var inventoryCard = Card(inventory, 0);
         var installedTitle = Heading(L("Установленные модели", "Installed models"), 16);
         refreshRows.Add(() => inventoryCard.IsVisible = installedTitle.IsVisible = inventory.Children.Any(item => item.IsVisible));
-        var runtimeButton = Ui.TextButton("Install local selection runtime…", () => { });
-        runtimeButton.Name = "InstallSelectionRuntime";
-        runtimeButton.Click += async (_, _) =>
-        {
-            await SettingsTransfer.Run("Installing local selection runtime…", (_, cancel) => LocalSelectionRuntime.InstallAsync(cancel));
-            Sync();
-        };
-        selection.Children.Add(Ui.Column(6, Caption("MagicTouch and BiRefNet V1 require Python 3.12."),
-            runtimeButton));
         var selectionCard = SettingsGroup(selection, 18);
         selectionCard.Name = "LocalSelectionModels";
         rows.Children.Insert(0, selectionCard);
-        refreshRows.Add(() => runtimeButton.IsEnabled = !SettingsTransfer.IsBusy);
         var panel = Ui.Column(14, rows, SettingsTransfer.View(token), status, installedTitle, inventoryCard,
             Disclosure(L("Импорт и движки моделей", "Import and model runtimes"),
                 Ui.Column(10, import, runtimeState, Columns("Auto,Auto", cpuRuntime, gpuRuntime)), out _));

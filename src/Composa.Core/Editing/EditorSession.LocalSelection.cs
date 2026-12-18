@@ -16,7 +16,7 @@ public sealed partial class EditorSession
     {
         if (!CanRemoveBackground || ActiveLayer is not { Pixels: { } source } layer) return false;
         if (!ModelRunner.CanRun(LocalSelectionModels.Openings))
-            throw new InvalidOperationException("Install BiRefNet V2 Lite DIS5K in AI Settings → Models.");
+            throw new InvalidOperationException("Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.");
         var revision = Revision;
         var history = History.CurrentId;
         using var cutout = await Task.Run(() =>

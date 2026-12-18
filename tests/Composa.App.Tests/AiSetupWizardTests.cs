@@ -67,7 +67,7 @@ public class AiSetupWizardTests
                     Dispatcher.UIThread.RunJobs();
                     var terms = window.GetVisualDescendants().OfType<Button>().Select(button => ToolTip.GetTip(button)?.ToString()).ToArray();
                     Assert.Contains(terms, tip => tip?.Contains("/mediapipe/issues/6400") == true);
-                    Assert.Contains(terms, tip => tip?.EndsWith("/BiRefNet_lite-matting") == true);
+                    Assert.Contains(terms, tip => tip?.EndsWith("/LICENSE-BiRefNet-MIT.txt") == true);
                     Assert.Contains(terms, tip => tip?.EndsWith("/BiRefNet-V2_lite-DIS5K#license") == true);
                     Capture("licences");
                     window.Height = 566;
@@ -126,7 +126,7 @@ public class AiSetupWizardTests
             selection.BringIntoView();
             Dispatcher.UIThread.RunJobs();
             var labels = selection.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToArray();
-            foreach (var name in new[] { "MagicTouch V2 INT8", "BiRefNet V1 Lite Matting", "BiRefNet V2 Lite DIS5K" })
+            foreach (var name in new[] { "MagicTouch V2 INT8", "BiRefNet V1 Lite Matting", "BiRefNet V2 Lite DIS5K FP16" })
                 Assert.Contains(labels, label => label?.StartsWith(name, StringComparison.Ordinal) == true);
             Assert.True(Screenshots.Save(dialog, "studio-narrow-selection-" + language + "-" + theme));
             var weightTerms = Find<StackPanel>(dialog, "MoGeWeightTerms");
@@ -280,7 +280,7 @@ public class AiSetupWizardTests
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "4x NMKD Siax 200k");
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "MagicTouch V2 INT8");
             Assert.Contains(wizard.SelectedGroups, g => g.Name == "BiRefNet V1 Lite Matting");
-            Assert.Contains(wizard.SelectedGroups, g => g.Name == "BiRefNet V2 Lite DIS5K");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "BiRefNet V2 Lite DIS5K FP16");
             Assert.Empty(wizard.RemovalPlan());
             Press(dialog, "Back");
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "Skip");

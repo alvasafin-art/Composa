@@ -220,7 +220,7 @@ public sealed partial class ComposaTools
         Filter(document, layer, new FilterSettings { Kind = FilterKind.LensCorrection, Distortion = Math.Clamp(distortion, -100, 100) });
 
     [McpServerTool(Name = "filter_remove_background")]
-    [Description("Remove Background using the local BiRefNet V2 Lite DIS5K model.")]
+    [Description("Remove Background using the local BiRefNet V2 Lite DIS5K FP16 model.")]
     public Task<string> FilterRemoveBackground([Description(TargetLayer)] string? layer = null, int? document = null, CancellationToken cancellationToken = default) =>
         OnUi(async () =>
         {

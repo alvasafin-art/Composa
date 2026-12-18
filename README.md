@@ -23,7 +23,7 @@ Open a photograph with **Ctrl+O** or create a canvas with **Ctrl+N**. Drag anoth
 2. Press **Ctrl+J** to copy the selection to a new layer. Hide the original layer and place a contrasting color beneath the cutout to inspect openings in lettering and gaps between strands of hair.
 3. Open **Select and Mask** for finer control. Use the preview to adjust edge softness and reduce color picked up from the original background.
 
-MagicTouch V2 INT8 finds the subject. The local tool offers **Normal**, **Hair and fur**, and **Fine details and text** with BiRefNet V1 Lite Matting. **Remove Background** and **Refine openings** use BiRefNet V2 Lite DIS5K. [Object selection guide](https://github.com/alvasafin-art/Composa/blob/main/docs/object-selection-models.md)
+MagicTouch V2 INT8 finds the subject with MediaPipe. The local tool offers **Normal**, **Hair and fur**, and **Fine details and text** with BiRefNet V1 Lite Matting. **Remove Background** and **Refine openings** use BiRefNet V2 Lite DIS5K FP16. Both BiRefNet models run in ONNX Runtime. Install the weights in **Settings → Models** or choose a model pack on first launch. [Object selection guide](https://github.com/alvasafin-art/Composa/blob/main/docs/object-selection-models.md)
 
 **Calligraphy.** Both cutouts below started with the same click on a white stroke of the Cyrillic letter *Б*. The burgundy background shows where Studio 17.3 preserved the openings inside its loops.
 

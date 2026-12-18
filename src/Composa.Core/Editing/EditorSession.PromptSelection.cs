@@ -33,7 +33,7 @@ public sealed partial class EditorSession
         }
         cancellation.ThrowIfCancellationRequested();
         if (preciseEdges && !TrimapMatting.IsAvailable)
-            throw new InvalidOperationException("Precise edges requires BiRefNet V1 Lite Matting and the local selection runtime. Install them in AI Settings → Models.");
+            throw new InvalidOperationException("Install BiRefNet V1 Lite Matting for precise edges in AI Settings → Models.");
         var state = History.CurrentId; var revision = Revision; var layerId = document.ActiveLayerId;
         var sampleAll = SampleAllLayers; var edgeOffset = ObjectEdgeOffset;
         // Matting reads the immutable original RGB, before the active layer's old masks/styles.

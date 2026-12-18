@@ -10,6 +10,24 @@ namespace Composa.Core.Tests;
 
 public class LocalSelectionGeometryTests
 {
+    public sealed class NativeSelectionCiFactAttribute : FactAttribute
+    {
+        public NativeSelectionCiFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("COMPOSA_TEST_NATIVE_SELECTION") != "1")
+                Skip = "Requires the staged native MediaPipe library and pinned selection models.";
+        }
+    }
+
+    [NativeSelectionCiFact]
+    public void Native_selection_models_are_available_in_the_ci_build()
+    {
+        Assert.True(MediaPipeSelection.IsAvailable, "Native MediaPipe could not load.");
+        Assert.True(LocalSelectionRuntime.CanSelect, "The MagicTouch weights are missing.");
+        Assert.True(LocalSelectionRuntime.CanMatte, "The BiRefNet V1 ONNX weights are missing.");
+        Assert.True(ModelRunner.CanRun(LocalSelectionModels.Openings), "The BiRefNet V2 FP16 ONNX weights are missing.");
+    }
+
     [Fact]
     public void Background_removal_multiplies_existing_alpha_without_altering_rgb_or_profile()
     {
@@ -51,7 +69,7 @@ public class LocalSelectionGeometryTests
     {
         public OpeningsModelFactAttribute()
         {
-            if (!ModelRunner.CanRun(LocalSelectionModels.Openings)) Skip = "Install BiRefNet V2 Lite DIS5K.";
+            if (!ModelRunner.CanRun(LocalSelectionModels.Openings)) Skip = "Install BiRefNet V2 Lite DIS5K FP16.";
         }
     }
 

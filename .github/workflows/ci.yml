@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       COMPOSA_MODELS_DIR: ${{ github.workspace }}/src/Composa.Core/Models
+      COMPOSA_TEST_NATIVE_SELECTION: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,10 +30,6 @@ jobs:
         with:
           global-json-file: global.json
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - name: Fetch and verify subject models
         shell: bash
         run: bash scripts/models/fetch.sh --selection
@@ -40,18 +37,8 @@ jobs:
       - name: Install Linux libraries for MediaPipe
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgles2 libgl1
 
-      - name: Install the local selection runtime for tests
-        shell: bash
-        run: |
-          runtime="$RUNNER_TEMP/composa-selection-runtime"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            runtime="$(cygpath -u "$runtime")"
-            selection_python="$(cygpath -w "$runtime/Scripts/python.exe")"
-          else
-            selection_python="$runtime/bin/python"
-          fi
-          python scripts/selection/setup.py "$runtime"
-          echo "COMPOSA_SELECTION_PYTHON=$selection_python" >> "$GITHUB_ENV"
+      - name: Fetch native MediaPipe
+        run: bash scripts/models/fetch-mediapipe.sh linux-x64
 
       - name: Build
         run: dotnet build --configuration Release
@@ -75,6 +62,7 @@ jobs:
     runs-on: windows-latest
     env:
       COMPOSA_MODELS_DIR: ${{ github.workspace }}/src/Composa.Core/Models
+      COMPOSA_TEST_NATIVE_SELECTION: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,26 +72,13 @@ jobs:
         with:
           global-json-file: global.json
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - name: Fetch and verify subject models
         shell: bash
         run: bash scripts/models/fetch.sh --selection
 
-      - name: Install the local selection runtime for tests
+      - name: Fetch native MediaPipe
         shell: bash
-        run: |
-          runtime="$RUNNER_TEMP/composa-selection-runtime"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            runtime="$(cygpath -u "$runtime")"
-            selection_python="$(cygpath -w "$runtime/Scripts/python.exe")"
-          else
-            selection_python="$runtime/bin/python"
-          fi
-          python scripts/selection/setup.py "$runtime"
-          echo "COMPOSA_SELECTION_PYTHON=$selection_python" >> "$GITHUB_ENV"
+        run: bash scripts/models/fetch-mediapipe.sh win-x64
 
       - name: Build
         run: dotnet build --configuration Release

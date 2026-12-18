@@ -25,7 +25,7 @@ public class MaskRefinementUiTests
 {
     public static bool HasModel => TrimapMatting.IsAvailable;
 
-    [AvaloniaFact(SkipUnless = nameof(HasModel), Skip = "Requires BiRefNet V1 Lite Matting and the local selection runtime")]
+    [AvaloniaFact(SkipUnless = nameof(HasModel), Skip = "Requires BiRefNet V1 Lite Matting")]
     public async Task Agent_refinement_refuses_a_stale_result_after_the_person_edits_the_document()
     {
         var window = new MainWindow { Width = 1280, Height = 900 }; window.Show();

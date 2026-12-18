@@ -490,7 +490,7 @@ internal sealed partial class AiSetupWizard
         var links = Ui.Column(0,
             LicenseLink("MagicTouch V2 · Apache 2.0", LocalSelectionModels.MagicTouch.Source, wizard, status),
             LicenseLink("BiRefNet V1 Lite · MIT", LocalSelectionModels.Matting.Source, wizard, status),
-            LicenseLink("BiRefNet V2 Lite · MIT + DINOv3", LocalSelectionModels.Openings.Source + "#license", wizard, status),
+            LicenseLink("BiRefNet V2 Lite FP16 · MIT + DINOv3", LocalSelectionModels.Openings.Source + "#license", wizard, status),
             LicenseLink(lightChoice == 0 ? "Metric3Dv2 · BSD-2" : "Marigold · Open RAIL++-M",
                 lightChoice == 0 ? "https://github.com/YvanYin/Metric3D/blob/main/LICENSE" :
                 "https://github.com/alvasafin-art/Composa/blob/main/scripts/panorama/marigold/LICENSE-Marigold.txt", wizard, status),
@@ -545,8 +545,8 @@ internal sealed partial class AiSetupWizard
             status.Text = T("К загрузке · ", "Download · ") + Size(MissingBytes(Selection.Concat(tools)));
         }
         rows.Children.Add(examples);
-        rows.Children.Add(Note(T("Оба пакета включают выделение объектов и удаление фона. Для выделения установите среду Python 3.12 в разделе «Модели».",
-            "Both packs include object selection and background removal. For object selection, install the Python 3.12 runtime in Models.")));
+        rows.Children.Add(Note(T("Оба пакета включают выделение объектов и удаление фона.",
+            "Both packs include object selection and background removal.")));
         rows.Children.Add(options);
         Select(detailedLocal ?? (lightChoice == 2 && geometryChoice == 1));
         return rows;

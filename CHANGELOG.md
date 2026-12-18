@@ -4,6 +4,9 @@ All notable changes to Composa are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+- Run MagicTouch V2 object selection with bundled MediaPipe and BiRefNet V1 Lite Matting with ONNX Runtime. Local selection and edge refinement no longer require Python or a separate environment.
+- Download BiRefNet V2 Lite DIS5K FP16 for background removal and opening refinement, reducing the download from 144 MB to 72 MB.
+
 ## [1.3.0-preview.4.studio.17.47] - 2026-12-18
 
 - Choose a local model package on first run. Settings use the same model names, show download sizes and link to the applicable weight licences.
