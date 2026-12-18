@@ -240,13 +240,15 @@ public sealed class SceneCameraUiTests
         public void Dispose() { }
     }
 
-    [AvaloniaFact]
-    public async Task Alternate_model_uses_the_Panorama_pair_and_waits_for_apply()
+    [AvaloniaTheory]
+    [InlineData(SceneCameraTarget.Scene)]
+    [InlineData(SceneCameraTarget.Background)]
+    public async Task Alternate_model_uses_the_viewpoint_pair_and_waits_for_apply(SceneCameraTarget target)
     {
-        var uploaded = new TaskCompletionSource<(int Width, int Height)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var uploaded = new List<SKColor>();
         var server = new PartnerImageTests.Connection
         {
-            InspectUpload = image => uploaded.TrySetResult((image.Width, image.Height))
+            InspectUpload = image => uploaded.Add(image.GetPixel(image.Width / 2, image.Height / 2))
         };
         var window = new MainWindow(null, _ => server) { Width = 1280, Height = 820 };
         var owner = EditorSession.NewCanvas(160, 120, SKColors.White);
@@ -272,7 +274,7 @@ public sealed class SceneCameraUiTests
                 new float[160 * 120 * 3]), null, null));
             var history = owner.History.CurrentId;
             Press(window, "CameraMoveMode");
-            draft.SetPose(SceneCameraTarget.Scene, new SceneCameraPose { X = .23f });
+            draft.SetPose(target, new SceneCameraPose { X = .23f });
             Press(window, "CameraOrbitMode");
             var run = FindButton(window, "CameraRestoreAi");
             Press(window, "CameraRestoreAi");
@@ -284,19 +286,23 @@ public sealed class SceneCameraUiTests
             }
             Assert.True(window.AiTasks.Operation?.Status == AiOperationStatus.Completed, window.AiTasks.Operation?.Error);
             Assert.Equal(new[] { "apiSource", "referenceImage1" }, server.Uploads);
-            Assert.True(uploaded.Task.IsCompletedSuccessfully);
-            var (width, height) = await uploaded.Task;
-            Assert.InRange(width / (double)height, 1.30, 1.37);
+            Assert.Equal(2, uploaded.Count);
+            Assert.Equal(SKColors.White, uploaded[1]);
+            if (target == SceneCameraTarget.Scene) Assert.Equal(SKColors.DarkOrange, uploaded[0]);
             var prompt = server.Graphs.Single()["gpt"]!["inputs"]!["prompt"]!.GetValue<string>();
-            Assert.Equal(PanoramaExperiment.Prompt, prompt);
+            Assert.Contains("first image", prompt);
+            Assert.Contains("second image, the original photograph, as", prompt);
             Assert.Equal(history, owner.History.CurrentId);
             Press(window, "CameraApply");
             Assert.True(owner.ActiveLayer!.IsCameraRestoration);
             Assert.Equal("Restore Viewpoint with AI", owner.History.UndoName);
             Assert.NotEqual(history, owner.History.CurrentId);
-            using var restored = owner.Flatten();
-            Assert.Equal(SKColors.CornflowerBlue, restored.GetPixel(80, 60));
-            Assert.Equal(SKColors.CornflowerBlue, restored.GetPixel(159, 60));
+            if (target == SceneCameraTarget.Scene)
+            {
+                using var restored = owner.Flatten();
+                Assert.Equal(SKColors.CornflowerBlue, restored.GetPixel(80, 60));
+                Assert.Equal(SKColors.CornflowerBlue, restored.GetPixel(159, 60));
+            }
         }
         finally
         {
