@@ -69,6 +69,7 @@ public sealed record AiTaskRequest
     public SKBitmap? ReferenceImage { get; init; }
     /// <summary>User-supplied visual references, in UI order. Engine Packs bind them as referenceImage1…referenceImage6.</summary>
     public IReadOnlyList<SKBitmap> ReferenceImages { get; init; } = [];
+    public Guid[] ReferenceKeys { get; init; } = [];
     /// <summary>Pixel budget for each reference, or null to preserve its original dimensions.</summary>
     public double? ReferenceMegapixels { get; init; } = 1;
 }

@@ -702,10 +702,10 @@ public sealed partial class MainWindow
             aiEngineCombo.IsEnabled = !busy && aiEngineCombo.ItemCount > 0;
         }
         var incomplete = editorInToolbar && RegionPrompt.Supports(task) &&
-            listedRegions.Any(r => r.Enabled && string.IsNullOrWhiteSpace(r.Prompt));
+            listedRegions.Any(r => r.Enabled && !RegionReady(r));
         var canStart = hasModels && !busy && !incomplete && AiAvailability(task).Available &&
             (!(DockEditorVisible || editorInToolbar) || task != AiTaskKind.GenerateImage ||
-            !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Prompt)));
+            !string.IsNullOrWhiteSpace(aiFloatingPrompt.Text) || listedRegions.Any(r => r.Enabled && RegionReady(r)));
         if (editorInToolbar) UpdateToolbarAvailability(incomplete, busy);
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
@@ -1262,11 +1262,14 @@ public sealed partial class MainWindow
             var cropAtStart = ReferenceEquals(session, targetSession) && targetSession.Tool == Tool.Crop ? canvas.CropRect : null;
             var referenceImages = aiTasks.SupportsReferenceImages(task, engine, useAssigned)
                 ? references.Select(item => item.Pixels).ToArray() : [];
+            var regionMode = settings.RegionMode(direct == null ? engine?.Id ?? "" : ImageOperationModels.DirectChoice(direct).SelectionKey);
+            var regions = RegionPrompt.Supports(task) ? targetSession.Document.PromptRegions.Where(r => r.Enabled)
+                .Select(r => regionMode == RegionDelivery.Coordinates ? r : r with { IsText = false, Transfer = false }).ToArray() : [];
             var request = new AiTaskRequest
             {
                 Task = task, CollectVariants = collectVariants, AppendToVariants = appendTo, VariantSourceLayer = sourceLayer,
-                Regions = RegionPrompt.Supports(task) ? targetSession.Document.PromptRegions.Where(r => r.Enabled).ToArray() : [],
-                RegionDelivery = collectVariants && task == AiTaskKind.GenerateImage ? RegionDelivery.Coordinates : settings.RegionMode(direct == null ? engine?.Id ?? "" : ImageOperationModels.DirectChoice(direct).SelectionKey),
+                Regions = regions,
+                RegionDelivery = collectVariants && task == AiTaskKind.GenerateImage ? RegionDelivery.Coordinates : regionMode,
                 Scene=profile.Scene.Normalized(),
                 AlignMaskedEdits = !AiGenerationControls.SupportsAlignment(task) || settings.AiAlignMaskedEdits,
                 EngineId = engine?.Id,
@@ -1279,6 +1282,7 @@ public sealed partial class MainWindow
                 ExpansionMode = profile.ExpansionMode,
                 ExpansionMinimumSide = profile.ExpansionMode == AiExpansionMode.WholeImage ? profile.WholeExpansionMinimumSide : profile.ExpansionMinimumSide,
                 ReferenceImages = referenceImages,
+                ReferenceKeys = references.Take(referenceImages.Length).Select(item => item.Key).ToArray(),
                 ReferenceMegapixels = settings.AiReferenceMegapixels,
                 ExpansionBounds = task == AiTaskKind.GenerativeExpand && cropAtStart is { } crop
                     ? new SKRectI((int)Math.Floor(crop.Left), (int)Math.Floor(crop.Top), (int)Math.Ceiling(crop.Right), (int)Math.Ceiling(crop.Bottom)) : null,

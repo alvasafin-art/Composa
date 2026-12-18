@@ -24,7 +24,8 @@ public static class RegionPrompt
     // The editor's mask remains in document coordinates. A model may see only its
     // context crop, letterboxed or padded into a larger conditioning frame.
     public static string MaskedPrompt(string prompt, AiTaskRequest request, SKRectI bounds,
-        SKRectI content, SKSizeI modelSize, bool fluxCaption = false, SKRectI? annotationBounds = null)
+        SKRectI content, SKSizeI modelSize, bool fluxCaption = false, SKRectI? annotationBounds = null,
+        Func<PromptRegionSource, (int Index, int[] Box)>? fluxSource = null)
     {
         if (request.Task != AiTaskKind.GenerativeFill || request.Regions.Length == 0) return prompt;
         var overlay = request.RegionDelivery == RegionDelivery.Overlay;
@@ -33,7 +34,8 @@ public static class RegionPrompt
         if (overlay) return prompt + "\n" + OverlayInstructions(request with { Regions = visible });
         return Coordinates(prompt, visible, bounds, (double)content.Width / modelSize.Width,
             (double)content.Height / modelSize.Height, editing: true, fluxCaption: fluxCaption,
-            leftFraction: (double)content.Left / modelSize.Width, topFraction: (double)content.Top / modelSize.Height);
+            leftFraction: (double)content.Left / modelSize.Width, topFraction: (double)content.Top / modelSize.Height,
+            fluxSource: fluxSource);
     }
 
     public static void Draw(SKBitmap source, IEnumerable<PromptRegion> regions)
@@ -73,7 +75,8 @@ public static class RegionPrompt
     // BFL's final caption (after the upsampler) uses integer YXYX coordinates on a 1000-unit grid.
     public static string Coordinates(string prompt, PromptRegion[] regions, SKRectI frame,
         double widthFraction, double heightFraction, bool editing, bool fluxCaption = true,
-        double leftFraction = 0, double topFraction = 0)
+        double leftFraction = 0, double topFraction = 0,
+        Func<PromptRegionSource, (int Index, int[] Box)>? fluxSource = null)
     {
         var items = new List<object>();
         var phrases = new List<string> { prompt.Trim() };
@@ -91,7 +94,13 @@ public static class RegionPrompt
             }
             var id = $"object_{region.Number}";
             phrases.Add($"<{id}>: {region.Prompt.Trim()}");
-            if (editing) items.Add(new { id, from = "ref_image_0", src_bbox = box, tgt_bbox = box, desc = region.Prompt });
+            if (editing)
+            {
+                var source = fluxSource != null && region.Transfer
+                    ? fluxSource(region.Source ?? throw new InvalidOperationException($"Draw the source box for AI region {region.Number}."))
+                    : (Index: 0, Box: box);
+                items.Add(new { id, from = $"ref_image_{source.Index}", src_bbox = source.Box, tgt_bbox = box, desc = region.Prompt });
+            }
             else items.Add(new { id, bbox = box, desc = region.Prompt });
         }
         if (!fluxCaption) phrases.Add("Apply each instruction inside its bbox. Coordinates are [top, left, bottom, right] on a 0–1000 grid, measured from the top left.");

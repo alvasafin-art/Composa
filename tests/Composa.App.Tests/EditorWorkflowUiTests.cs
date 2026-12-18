@@ -512,6 +512,113 @@ public sealed class EditorWorkflowUiTests
         }));
     }
 
+    [AvaloniaTheory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Region_roles_are_editable_only_in_coordinate_mode(bool flux, bool light)
+    {
+        var language = Locale.Language;
+        var app = Assert.IsType<App>(Application.Current);
+        var previousTheme = app.CurrentTheme;
+        app.ApplyTheme(light ? EditorTheme.LightNeutral : EditorTheme.Classic);
+        Locale.Language = light ? "en" : "ru";
+        var suffix = light ? "-light-en" : "";
+        var s = EditorSession.NewCanvas(480, 320, new SKColor(241, 231, 218));
+        if (!flux) s.AddText(new(50, 28), new TextStyle { Text = "Горный кофе", FontFamily = "Arial", Size = 30 });
+        var region = s.AddPromptRegion(new(110, 102, 360, 202))!;
+        s.ChangePromptRegion(region with { Prompt = flux ? "Поставь чашку сюда" : "Золотые буквы на этикетке" });
+        var w = Open(s);
+        try
+        {
+            var task = flux ? AiTaskKind.ImageEdit : AiTaskKind.GenerateImage;
+            var id = flux ? Flux3Workflow.EngineId : IdeogramWorkflow.EngineId;
+            w.Settings.ImageOperationRoutes[task] = ImageGenerationRoute.ComfyWorkflow;
+            w.Settings.AiTaskEngineIds[task.ToString()] = id;
+            var engine = w.AiTasks.Engines.Find(id)!;
+            var graph = w.AiTasks.Engines.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, task));
+            w.AiTasks.SetConnectedForTests(new()
+            {
+                NodeTypes = graph.Select(node => node.Value?["class_type"]?.GetValue<string>()).OfType<string>()
+                    .Concat(engine.RequiredNodeTypes).ToHashSet(),
+                ModelChoices = WorkflowModels.Slots(graph, id).GroupBy(slot => slot.LoaderKey)
+                    .ToDictionary(group => group.Key, group => group.Select(slot => slot.Default).ToHashSet()),
+                Assets = engine.RequiredAssets.GroupBy(item => item.Kind)
+                    .ToDictionary(group => group.Key, group => group.Select(item => item.Name).ToHashSet())
+            });
+            var dock = w.GetVisualDescendants().OfType<SideDock>().Single();
+            dock.SetVisible(dock.Section("History"), false);
+            dock.SetVisible(dock.Section("AI Generation"), true);
+            if (light) w.Width = 900;
+            w.Height = 900;
+            Pump();
+            typeof(MainWindow).GetMethod("ChooseAiOperation", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(w, [task, false]);
+            Pump();
+            var role = Find<ComboBox>(w, "RegionRole1");
+            Assert.True(role.IsEffectivelyEnabled);
+            role.SelectedIndex = 1;
+            Pump();
+            var changed = Assert.Single(s.Document.PromptRegions);
+            if (flux)
+            {
+                Assert.True(changed.Transfer);
+                using var reference = Pixels.NewColor(420, 270);
+                using (var scene = new SKCanvas(reference))
+                using (var paint = new SKPaint { IsAntialias = true, Color = new SKColor(37, 105, 104) })
+                {
+                    scene.Clear(new SKColor(232, 226, 215));
+                    scene.DrawRoundRect(new SKRect(125, 78, 266, 210), 20, 20, paint);
+                    paint.Style = SKPaintStyle.Stroke;
+                    paint.StrokeWidth = 15;
+                    scene.DrawOval(new SKRect(235, 100, 321, 173), paint);
+                }
+                w.AddAiReferenceForTests(Pixels.Clone(reference));
+                Pump();
+                ClickButton(Find<Button>(w, "RegionSource1"));
+                var dialog = Assert.Single(w.OwnedWindows);
+                var sources = Find<ComboBox>(dialog, "RegionSourceImage");
+                sources.SelectedIndex = 1;
+                Pump();
+                var preview = Find<Grid>(dialog, "RegionSourcePreview");
+                var from = preview.TranslatePoint(new Point(preview.Bounds.Width * .27, preview.Bounds.Height * .24), dialog)!.Value;
+                var to = preview.TranslatePoint(new Point(preview.Bounds.Width * .81, preview.Bounds.Height * .83), dialog)!.Value;
+                dialog.MouseDown(from, MouseButton.Left);
+                dialog.MouseMove(to, RawInputModifiers.LeftMouseButton);
+                dialog.MouseUp(to, MouseButton.Left);
+                Pump();
+                Assert.True(Screenshots.Save(dialog, "bbox-flux-source-picker" + suffix));
+                ClickButton(Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.IsDefault));
+                await Wait(() => Assert.Single(s.Document.PromptRegions).Source != null);
+                Assert.NotNull(Assert.Single(s.Document.PromptRegions).Source?.Reference);
+            }
+            else
+            {
+                Assert.True(changed.IsText);
+                var lettering = Find<TextBox>(w, "RegionLettering1");
+                lettering.Focus();
+                lettering.Text = "ГОРНЫЙ КОФЕ";
+                w.Canvas.Focus();
+                Pump();
+                Assert.Equal("ГОРНЫЙ КОФЕ", Assert.Single(s.Document.PromptRegions).Lettering);
+            }
+            Save(w, (flux ? "bbox-flux-source" : "bbox-ideogram-text") + suffix);
+            if (!flux)
+            {
+                typeof(MainWindow).GetMethod("OpenRegionPrompt", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(w, [Assert.Single(s.Document.PromptRegions), w.Canvas.ToScreen(new SKPoint(110, 102))]);
+                Save(w, "bbox-ideogram-popup" + suffix);
+                Click(w, At(w, 20, 220));
+            }
+            w.Settings.RegionModes[id] = RegionDelivery.Overlay;
+            typeof(MainWindow).GetMethod("RefreshAiUi", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(w, []);
+            Pump();
+            Assert.DoesNotContain(w.GetVisualDescendants().OfType<ComboBox>(), box => box.Name == "RegionRole1");
+        }
+        finally { Close(w); Locale.Language = language; app.ApplyTheme(previousTheme); }
+    }
+
     [AvaloniaFact]
     public void A_new_prompt_box_is_visible_even_when_other_frames_are_hidden()
     {

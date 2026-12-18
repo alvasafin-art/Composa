@@ -127,12 +127,14 @@ internal static class IdeogramWorkflow
 
         int X(int x) => (int)Math.Round(1000d * (offset.X + (double)(x - frame.Left) / frame.Width * content.Width) / padded.Width);
         int Y(int y) => (int)Math.Round(1000d * (offset.Y + (double)(y - frame.Top) / frame.Height * content.Height) / padded.Height);
-        var elements = regions.Select(region => new
-        {
-            type = "obj",
-            bbox = new[] { Y(region.Top), X(region.Left), Y(region.Bottom), X(region.Right) },
-            desc = region.Prompt.Trim()
-        }).ToArray();
+        int[] Box(PromptRegion region) => [Y(region.Top), X(region.Left), Y(region.Bottom), X(region.Right)];
+        string Description(PromptRegion region) => region.IsText
+            ? $"Render the exact text \"{region.Lettering}\". {region.Prompt.Trim()}".Trim()
+            : region.Prompt.Trim();
+        object Element(PromptRegion region) => region.IsText
+            ? new { type = "text", bbox = Box(region), text = region.Lettering, desc = Description(region) }
+            : new { type = "obj", bbox = Box(region), desc = Description(region) };
+        var elements = regions.Select(Element).ToArray();
 
         if (request.Task == AiTaskKind.GenerateImage)
             return JsonSerializer.Serialize(new { high_level_description = prompt,
@@ -160,12 +162,12 @@ internal static class IdeogramWorkflow
         }
 
         var lines = new List<string> { prompt };
-        foreach (var element in elements)
+        foreach (var region in regions)
         {
-            var bbox = element.bbox;
+            var bbox = Box(region);
             var horizontal = (bbox[1] + bbox[3]) switch { < 667 => "left", > 1333 => "right", _ => "center" };
             var vertical = (bbox[0] + bbox[2]) switch { < 667 => "upper", > 1333 => "lower", _ => "middle" };
-            lines.Add(FormattableString.Invariant($"In the {vertical} {horizontal} of image 1, within {bbox[1]/10.0:0.#}–{bbox[3]/10.0:0.#}% from the left and {bbox[0]/10.0:0.#}–{bbox[2]/10.0:0.#}% from the top, {element.desc}"));
+            lines.Add(FormattableString.Invariant($"In the {vertical} {horizontal} of image 1, within {bbox[1]/10.0:0.#}–{bbox[3]/10.0:0.#}% from the left and {bbox[0]/10.0:0.#}–{bbox[2]/10.0:0.#}% from the top, {Description(region)}"));
         }
         return string.Join("\n", lines);
     }

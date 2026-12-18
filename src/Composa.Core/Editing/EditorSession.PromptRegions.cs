@@ -9,14 +9,28 @@ public sealed partial class EditorSession
 
     private void MapPromptRegions(SKMatrix matrix, SKRectI bounds)
     {
+        SKRectI Map(SKRect rect)
+        {
+            var mapped = matrix.MapRect(rect);
+            return SKRectI.Intersect(bounds, new((int)Math.Round(mapped.Left), (int)Math.Round(mapped.Top),
+                (int)Math.Round(mapped.Right), (int)Math.Round(mapped.Bottom)));
+        }
         for (var i = document.PromptRegions.Count - 1; i >= 0; i--)
         {
             var r = document.PromptRegions[i];
-            var mapped = matrix.MapRect(r.Bounds);
-            var clipped = SKRectI.Intersect(bounds, new((int)Math.Round(mapped.Left), (int)Math.Round(mapped.Top),
-                (int)Math.Round(mapped.Right), (int)Math.Round(mapped.Bottom)));
-            if (clipped.IsEmpty) document.PromptRegions.RemoveAt(i);
-            else document.PromptRegions[i] = r with { Left = clipped.Left, Top = clipped.Top, Right = clipped.Right, Bottom = clipped.Bottom };
+            var clipped = Map(r.Bounds);
+            if (clipped.IsEmpty) { document.PromptRegions.RemoveAt(i); continue; }
+            var source = r.Source;
+            if (source is { Reference: null })
+            {
+                var box = Map(new SKRect(source.Left * document.Width / 1000f, source.Top * document.Height / 1000f,
+                    source.Right * document.Width / 1000f, source.Bottom * document.Height / 1000f));
+                int X(int x) => (int)Math.Round(1000d * (x - bounds.Left) / bounds.Width);
+                int Y(int y) => (int)Math.Round(1000d * (y - bounds.Top) / bounds.Height);
+                source = new(null, X(box.Left), Y(box.Top), X(box.Right), Y(box.Bottom));
+                if (!source.Valid) source = null;
+            }
+            document.PromptRegions[i] = r with { Left = clipped.Left, Top = clipped.Top, Right = clipped.Right, Bottom = clipped.Bottom, Source = source };
         }
     }
 

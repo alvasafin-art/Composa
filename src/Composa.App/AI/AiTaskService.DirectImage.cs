@@ -41,6 +41,7 @@ public sealed partial class AiTaskService
         var artboard = target.ActiveArtboard?.Id;
         if (target.IsInteracting) throw new InvalidOperationException("Finish the current interaction before running AI.");
         request = PrepareRequest(target, request);
+        ValidateRegionInstructions(request, ideogram: false);
         var pixelPerfect = PixelPerfect.Enabled(request);
         if (!pixelPerfect) request = PrepareGenericCoordinates(target, request);
         var initialState = target.History.CurrentId;

@@ -254,6 +254,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             active == preferences.Assignments.GetValueOrDefault(requestedTask))
             engine = preferences.AssignedEngine(Engines, requestedTask, engine);
         var saved = preferences.Active(requestedTask, engine?.Id, request.UseAssignedWorkflow);
+        ValidateRegionInstructions(request, saved == null && engine?.Id == IdeogramWorkflow.EngineId);
         if (saved != null)
         {
             EditableWorkflows.Validate(saved, requestedTask);
@@ -628,8 +629,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         {
             if (!RegionPrompt.Supports(request.Task))
                 throw new InvalidOperationException("AI regions require Generate Image, Image Edit or Generative Fill.");
-            if (request.Regions.Any(r => !r.Valid || string.IsNullOrWhiteSpace(r.Prompt) || !session.Document.Bounds.Contains(r.Bounds)))
-                throw new InvalidOperationException("Each enabled AI region needs a prompt and must fit inside the canvas.");
+            if (request.Regions.Any(r => !r.Valid || !session.Document.Bounds.Contains(r.Bounds)))
+                throw new InvalidOperationException("Each enabled AI region must fit inside the canvas.");
             if (request.RegionDelivery == RegionDelivery.Overlay)
             {
                 if (request.Task == AiTaskKind.GenerateImage)
@@ -648,6 +649,13 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (request.Task != AiTaskKind.GenerativeExpand || request.ExpansionBounds != null || session.Selection == null) return request;
         return request with { Task = AiTaskKind.GenerativeFill, Prompt = AiPromptDefaults.Expand, BlackEditRegion = true, AlignMaskedEdits = false, ExpansionMode = AiExpansionMode.MaskedRegion,
             Settings = request.Settings with { Values = new(request.Settings.Values) { ["imageOriginalSize"] = request.ExpansionMinimumSide == 0 } } };
+    }
+
+    private static void ValidateRegionInstructions(AiTaskRequest request, bool ideogram)
+    {
+        if (request.Regions.Any(region => string.IsNullOrWhiteSpace(
+            ideogram && request.RegionDelivery == RegionDelivery.Coordinates && region.IsText ? region.Lettering : region.Prompt)))
+            throw new InvalidOperationException("Enter a prompt or the required lettering for each AI region.");
     }
 
     private static AiTaskRequest PrepareGenericCoordinates(EditorSession session, AiTaskRequest request)

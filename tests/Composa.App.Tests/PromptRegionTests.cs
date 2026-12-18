@@ -12,6 +12,33 @@ namespace Composa.App.Tests;
 public class PromptRegionTests
 {
     [Fact]
+    public void Flux_transfer_uses_the_chosen_reference_and_a_separate_destination()
+    {
+        using var reference = Pixels.NewColor(144, 96);
+        var key = Guid.NewGuid();
+        var request = new AiTaskRequest
+        {
+            Task = AiTaskKind.ImageEdit, EngineId = Flux3Workflow.EngineId, RegionDelivery = RegionDelivery.Coordinates,
+            ReferenceImages = [reference], ReferenceKeys = [key],
+            Regions = [new PromptRegion(1, 128, 128, 256, 256, "Move the cup here")
+                { Transfer = true, Source = new(key, 80, 130, 480, 640) }]
+        };
+        var session = EditorSession.NewCanvas(512, 512, SKColors.White);
+        using var inputs = AiTaskInputPreparer.Prepare(session, request);
+        using var edit = new QwenImageInputs(inputs, request);
+        var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+        var engine = catalog.Find(Flux3Workflow.EngineId)!;
+        var graph = edit.Bind(catalog.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, request.Task)),
+            new Dictionary<string, string> { ["sourceImage"] = "source.png", ["referenceImage1"] = "reference.png" }, 73, flux3: true);
+        var prompt = graph["prompt"]!["inputs"]!["text"]!.GetValue<string>();
+        Assert.Contains("\"from\":\"ref_image_1\"", prompt);
+        Assert.Contains("\"src_bbox\":[130,80,640,480]", prompt);
+        Assert.Contains("\"tgt_bbox\":[250,250,500,500]", prompt);
+        using var missingInputs = AiTaskInputPreparer.Prepare(session, request);
+        Assert.Throws<InvalidOperationException>(() => new QwenImageInputs(missingInputs, request with { ReferenceKeys = [] }));
+    }
+
+    [Fact]
     public void Coordinates_follow_the_model_frame_including_padding()
     {
         var prompt = RegionPrompt.Coordinates("Edit", [new(1, 60, 20, 100, 50, "Blue")], new(10, 10, 110, 60), 0.8, 0.5, true);
