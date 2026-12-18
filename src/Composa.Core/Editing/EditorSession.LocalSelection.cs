@@ -9,6 +9,44 @@ public enum ObjectSelectionProfile { Normal, HairAndFur, FineDetailsAndText }
 
 public sealed partial class EditorSession
 {
+    public bool CanRemoveBackground => CanEditPixels && !IsEditingMask && !IsEditingChannel && !IsInteracting &&
+        ActiveLayer is { Pixels: not null } layer && !EffectiveLocks(layer).HasFlag(Composa.Model.LayerLocks.Transparency);
+
+    public async Task<bool> RemoveBackgroundAsync(CancellationToken cancellation = default, Func<bool>? canApply = null)
+    {
+        if (!CanRemoveBackground || ActiveLayer is not { Pixels: { } source } layer) return false;
+        if (!ModelRunner.CanRun(LocalSelectionModels.Openings))
+            throw new InvalidOperationException("Install BiRefNet V2 Lite DIS5K in AI Settings → Models.");
+        var revision = Revision;
+        var history = History.CurrentId;
+        using var cutout = await Task.Run(() =>
+        {
+            using var alpha = LocalSelectionGeometry.PredictForeground(source, cancellation);
+            return ApplyForegroundAlpha(source, alpha);
+        }, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (Revision != revision || History.CurrentId != history || ActiveLayer != layer ||
+            layer.Pixels != source || !CanRemoveBackground || canApply?.Invoke() == false) return false;
+        if (!BeginPreview("Remove Background")) return false;
+        try
+        {
+            Preview(_ => (Pixels.Clone(cutout), 0, 0));
+            CommitPreview();
+            return true;
+        }
+        catch { CancelPreview(); throw; }
+    }
+
+    internal static SKBitmap ApplyForegroundAlpha(SKBitmap source, SKBitmap alpha)
+    {
+        var cutout = Pixels.Clone(source);
+        using (var canvas = new SKCanvas(cutout))
+        using (var paint = new SKPaint { BlendMode = SKBlendMode.DstIn })
+            canvas.DrawBitmap(alpha, 0, 0, paint);
+        Pixels.Invalidate(cutout);
+        return cutout;
+    }
+
     public async Task<bool?> SelectLocalObjectAsync(SKPointI? point, SKRectI? box, ObjectSelectionProfile profile,
         SelectionMode mode, CancellationToken cancellation = default, IProgress<string>? progress = null, Func<bool>? canApply = null)
     {

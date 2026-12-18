@@ -22,7 +22,7 @@ internal static class BuiltInModels
         new("Marigold v1.1 INT8", "Scene Light · 8-bit UNet and FP16 VAE", SceneLightModels.Files(SceneLightNormalModel.MarigoldInt8)),
         new("MagicTouch V2 INT8", "Object selection and depth hints", [LocalSelectionModels.MagicTouch]),
         new("BiRefNet V1 Lite Matting", "Refine selection and remove backgrounds", [LocalSelectionModels.Matting]),
-        new("BiRefNet V2 Lite DIS5K", "Refine openings", [LocalSelectionModels.Openings]),
+        new("BiRefNet V2 Lite DIS5K", "Remove Background and Refine openings", [LocalSelectionModels.Openings]),
         new("U²-Net lite", "Subject selection and depth edges", [SubjectModels.U2NetP]),
         new("4x NMKD Siax 200k", "Upscale", [SiaxUpscaler.Model]),
         new("MODNet", "Person selection", [SubjectModels.ModNet])

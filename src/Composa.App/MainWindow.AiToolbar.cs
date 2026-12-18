@@ -269,7 +269,7 @@ public sealed partial class MainWindow
         if (image)
         {
             Divide();
-            Add("Remove background", Icons.RemoveBackground, () => _ = StartFilter(FilterKind.RemoveBackground), CanStartFilter());
+            Add("Remove background", Icons.RemoveBackground, () => _ = RunRemoveBackground(), CanRemoveBackground());
             Operation(AiTaskKind.ChangeBackground, Icons.Layers, "Change Background");
             Operation(AiTaskKind.Upscale, Icons.Upscale, "Increase resolution");
             Divide();

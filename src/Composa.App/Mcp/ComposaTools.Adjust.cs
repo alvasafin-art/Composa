@@ -220,9 +220,30 @@ public sealed partial class ComposaTools
         Filter(document, layer, new FilterSettings { Kind = FilterKind.LensCorrection, Distortion = Math.Clamp(distortion, -100, 100) });
 
     [McpServerTool(Name = "filter_remove_background")]
-    [Description("Remove Background: makes the plain backdrop connected to the layer's edges transparent. Tolerance 0 to 100 says how different a pixel may be from the backdrop and still go.")]
-    public Task<string> FilterRemoveBackground(double tolerance = 20, [Description(TargetLayer)] string? layer = null, int? document = null) =>
-        Filter(document, layer, new FilterSettings { Kind = FilterKind.RemoveBackground, Amount = Math.Clamp(tolerance, 0, 100) });
+    [Description("Remove Background using the local BiRefNet V2 Lite DIS5K model.")]
+    public Task<string> FilterRemoveBackground([Description(TargetLayer)] string? layer = null, int? document = null, CancellationToken cancellationToken = default) =>
+        OnUi(async () =>
+        {
+            var s = Editable(document);
+            var active = s.ActiveLayer;
+            using var scope = UsePaintTarget(s, "pixels");
+            var target = Target(s, layer);
+            if (!s.CanRemoveBackground) throw new McpException("Select an unlocked pixel layer.");
+            try
+            {
+                if (!await s.RemoveBackgroundAsync(cancellationToken, () => window.Sessions.Contains(s)))
+                    throw new McpException("The target changed while removing the background.");
+                return $"Removed the background from \"{target.Name}\".";
+            }
+            finally
+            {
+                if (layer != null && s.ActiveLayer == target)
+                {
+                    if (active == null) s.ClearLayerSelection();
+                    else if (active != target) s.SelectLayer(active.Id);
+                }
+            }
+        });
 
     [McpServerTool(Name = "filter_painterly")]
     [Description("Painterly: repaints the layer in brush strokes that follow the picture's edges, the largest brush first and each smaller one only where the picture still differs, so a photo becomes a painting that is still recognizably the same picture. Style impressionist (faithful), expressionist (long bending strokes, colors drift), colorist_wash (thin overlapping washes) or pointillist (dots). brushSize is the largest brush's diameter in pixels, 0 fits it to the picture; passes is how many brushes, each half the size, 1 to 4; detail 0 to 100 says how closely to follow the picture. Gaps between strokes stay transparent, so a paper-colored layer below gives a painting on paper. The same seed paints the same strokes; 0 picks one.")]

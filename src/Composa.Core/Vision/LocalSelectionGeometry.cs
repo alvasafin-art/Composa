@@ -56,14 +56,20 @@ internal static class LocalSelectionGeometry
         var bounds = SelectionMask.Bounds(selection, 128);
         if (bounds.IsEmpty) return null;
         using var result = Pixels.Clone(selection);
-        const int side = 1024;
         var pad = Math.Max(12, (int)Math.Round(.08 * Math.Max(bounds.Width, bounds.Height)));
         var area = SKRectI.Intersect(new SKRectI(bounds.Left - pad, bounds.Top - pad, bounds.Right + pad, bounds.Bottom + pad), source.Info.Rect);
         using var cropped = Pixels.Subset(source, area);
-        using var display = Pixels.IsSrgb8(cropped) ? null : Pixels.DisplayCopy(cropped);
+        using var alpha = PredictForeground(cropped, cancellation);
+        return TransferInside(selection, result, alpha, area, cancellation) ? Pixels.Clone(result) : null;
+    }
+
+    internal static SKBitmap PredictForeground(SKBitmap source, CancellationToken cancellation)
+    {
+        const int side = 1024;
+        using var display = Pixels.IsSrgb8(source) ? null : Pixels.DisplayCopy(source);
         using var scaled = Pixels.NewColor(side, side);
         using (var canvas = new SKCanvas(scaled))
-            canvas.DrawImage(Pixels.ImageOf(display ?? cropped), SKRect.Create(side, side), new SKSamplingOptions(SKFilterMode.Linear));
+            canvas.DrawImage(Pixels.ImageOf(display ?? source), SKRect.Create(side, side), new SKSamplingOptions(SKFilterMode.Linear));
         var rgb = new PixelBuffer(scaled);
         var plane = side * side;
         var values = new float[3 * plane];
@@ -91,10 +97,12 @@ internal static class LocalSelectionGeometry
             if (!float.IsFinite(logit)) throw new InvalidDataException("BiRefNet V2 returned an invalid alpha value.");
             pixels[y * modelAlpha.RowBytes + x] = (byte)MathF.Round(255 / (1 + MathF.Exp(-logit)));
         }
-        using var alpha = Pixels.NewMask(area.Width, area.Height);
+        Pixels.Invalidate(modelAlpha);
+        var alpha = Pixels.NewMask(source.Width, source.Height);
         using (var canvas = new SKCanvas(alpha))
-            canvas.DrawImage(Pixels.ImageOf(modelAlpha), SKRect.Create(area.Width, area.Height), new SKSamplingOptions(SKFilterMode.Linear));
-        return TransferInside(selection, result, alpha, area, cancellation) ? Pixels.Clone(result) : null;
+            canvas.DrawImage(Pixels.ImageOf(modelAlpha), SKRect.Create(source.Width, source.Height), new SKSamplingOptions(SKFilterMode.Linear));
+        Pixels.Invalidate(alpha);
+        return alpha;
     }
 
     internal static bool TransferInside(SKBitmap selection, SKBitmap result, SKBitmap alpha, SKRectI area, CancellationToken cancellation)
