@@ -22,7 +22,7 @@ public class NanoBananaOperationsTests
     [InlineData(AiTaskKind.GenerateSvg, PartnerNodes.NanoBananaSvg)]
     [InlineData(AiTaskKind.DecomposeImage, NanoBanana.Node3)]
     [InlineData(AiTaskKind.Upscale, PartnerNodes.NanoBananaUpscale)]
-    public async Task Comfy_checks_the_current_server_before_uploading_and_applies_the_native_output(AiTaskKind task, string neededNode)
+    public async Task Comfy_reuses_cached_capabilities_and_applies_the_native_output(AiTaskKind task, string neededNode)
     {
         var connection = new ComfyConnection(task);
         var service = new AiTaskService(() => "http://localhost:8188",
@@ -34,8 +34,8 @@ public class NanoBananaOperationsTests
             Settings = new AiGenerationSettings { Values = new() { ["apiQuality"] = "2K" } }
         };
         var token = TestContext.Current.CancellationToken;
-        await service.TestConnectionAsync(token);
         connection.Nodes.Remove(neededNode);
+        await service.TestConnectionAsync(token);
         var editor = new EditorCommandService(session);
         var failure = await Assert.ThrowsAsync<AiOperationUnavailableException>(() => service.RunAsync(editor, request, token));
         Assert.Contains(neededNode, failure.Message);
@@ -43,8 +43,11 @@ public class NanoBananaOperationsTests
         Assert.Null(connection.Graph);
         Assert.Equal(0, session.History.Count);
 
+        Assert.Equal(1, connection.Probes);
         connection.Nodes.Add(neededNode);
+        await service.TestConnectionAsync(token);
         await service.RunAsync(editor, request, token);
+        Assert.Equal(2, connection.Probes);
         Assert.NotNull(connection.Graph);
         Assert.Equal(1, connection.Uploads);
         Assert.Equal(1, session.History.Count);
@@ -67,32 +70,142 @@ public class NanoBananaOperationsTests
     }
 
     [Fact]
-    public async Task Direct_preflight_queries_the_selected_model_and_never_posts_a_generation()
+    public async Task Direct_preflight_reuses_the_selected_models_cache_across_app_launches()
     {
         using var handler = new CapabilityHandler();
         using var client = new HttpClient(handler);
         var token = TestContext.Current.CancellationToken;
         var google = DirectImageApi.Parse("https://generativelanguage.googleapis.com");
-        foreach (var task in new[] { AiTaskKind.GenerateSvg, AiTaskKind.DecomposeImage, AiTaskKind.Upscale })
-            await NanoBananaApiCapabilities.VerifyAsync(google, NanoBanana.Model3, task, "fixture", token, client);
-        Assert.Equal("/v1beta/models/gemini-nano-banana-3", handler.Path);
-        Assert.Equal("fixture", handler.Key);
-        handler.Body = """{"name":"models/another-model"}""";
-        await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
-            NanoBananaApiCapabilities.VerifyAsync(google, NanoBanana.Model3, AiTaskKind.GenerateSvg, "fixture", token, client));
+        var folder = Directory.CreateTempSubdirectory("composa-nb3-cache-");
+        try
+        {
+            var providerKey = NanoBananaCapabilityCache.Key("Gemini", google.CredentialEndpoint.AbsoluteUri, NanoBanana.Model3, "fixture");
+            async Task<NanoBananaCapabilities> Probe(CancellationToken check) =>
+                new(default, await NanoBananaApiCapabilities.ReadAsync(google, NanoBanana.Model3, "fixture", check, client));
+            var cache = new NanoBananaCapabilityCache(folder.FullName);
+            Assert.True((await cache.GetAsync(providerKey, Probe, token)).Available);
+            Assert.Equal("/v1beta/models/gemini-nano-banana-3", handler.Path);
+            Assert.Equal("fixture", handler.Key);
+            Assert.Equal(1, handler.Requests);
+
+            var restored = new NanoBananaCapabilityCache(folder.FullName);
+            Assert.True((await restored.GetAsync(providerKey, Probe, token)).Available);
+            Assert.Equal(1, handler.Requests);
+            handler.Body = """{"name":"models/another-model"}""";
+            Assert.False((await restored.RefreshAsync(providerKey, Probe)).Available);
+            Assert.False((await restored.GetAsync(providerKey, Probe, token)).Available);
+            Assert.Equal(2, handler.Requests);
+
+            var otherKey = NanoBananaCapabilityCache.Key("Gemini", google.CredentialEndpoint.AbsoluteUri, NanoBanana.Model3, "different-key");
+            Assert.False((await restored.GetAsync(otherKey, Probe, token)).Available);
+            Assert.Equal(3, handler.Requests);
+            Assert.All(folder.GetFiles(), file => Assert.DoesNotContain("fixture", File.ReadAllText(file.FullName)));
+        }
+        finally { folder.Delete(recursive: true); }
 
         handler.Body = """{"id":"google/gemini-nano-banana-3","endpoints":[{"supported_parameters":{"resolution":{"values":["1K","8K"]}}}]}""";
         var openRouter = DirectImageApi.Parse("https://openrouter.ai/api/v1");
-        await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
-            NanoBananaApiCapabilities.VerifyAsync(openRouter, GeminiImageProfile.GatewayModel, AiTaskKind.Upscale, "fixture", token, client));
+        Assert.False(await NanoBananaApiCapabilities.ReadAsync(openRouter, GeminiImageProfile.GatewayModel, "fixture", token, client));
         Assert.Equal("/api/v1/images/models/google/gemini-nano-banana-3/endpoints", handler.Path);
         Assert.Equal("fixture", handler.Key);
     }
 
+    [Fact]
+    public async Task Expired_cache_entries_recheck_and_concurrent_starts_share_the_probe()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var clock = new TestClock();
+        var cache = new NanoBananaCapabilityCache(clock: clock);
+        var ready = new TaskCompletionSource<NanoBananaCapabilities>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probes = 0;
+        Task<NanoBananaCapabilities> Probe(CancellationToken _)
+        {
+            Interlocked.Increment(ref probes);
+            return ready.Task;
+        }
+        using var cancelled = new CancellationTokenSource();
+        var abandoned = cache.GetAsync("model", Probe, cancelled.Token);
+        var waiter = cache.GetAsync("model", Probe, token);
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+        ready.SetResult(new(default, true));
+        Assert.True((await waiter).Available);
+        Assert.True((await cache.GetAsync("model", Probe, token)).Available);
+        Assert.Equal(1, probes);
+
+        clock.Now += TimeSpan.FromHours(25);
+        Assert.True((await cache.GetAsync("model", Probe, token)).Available);
+        Assert.Equal(2, probes);
+    }
+
+    [Fact]
+    public async Task Gemini_rejection_refreshes_the_connection_without_reposting()
+    {
+        var token = TestContext.Current.CancellationToken;
+        const string keyName = "COMPOSA_IMAGE_API_KEY";
+        var previous = Environment.GetEnvironmentVariable(keyName);
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        using var handler = new RejectingGeminiHandler();
+        using var client = new HttpClient(handler);
+        try
+        {
+            var service = new AiTaskService(() => "http://localhost:8188",
+                Path.Combine(AppContext.BaseDirectory, "ai", "engines")) { NanoBananaTransport = client };
+            var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "",
+                "https://generativelanguage.googleapis.com", NanoBanana.Model3) { Task = AiTaskKind.GenerateSvg };
+            var request = new AiTaskRequest { Task = AiTaskKind.GenerateSvg, Prompt = "A red square" };
+            var session = EditorSession.NewCanvas(48, 32, SKColors.White);
+            var editor = new EditorCommandService(session);
+
+            await service.WarmNanoBananaConnectionsAsync([generator], comfy: false);
+            Assert.Equal(1, handler.Checks);
+            var rejection = await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
+                service.RunDirectImageAsync(editor, generator, request, () => true, token));
+            Assert.Contains("SVG endpoint unavailable", rejection.Message);
+
+            // The next launch joins the refresh, sees the revoked model and never posts again.
+            await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
+                service.RunDirectImageAsync(editor, generator, request, () => true, token));
+            Assert.Equal(2, handler.Checks);
+            Assert.Equal(1, handler.Submissions);
+            Assert.Equal(0, session.History.Count);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, previous); }
+    }
+
+    private sealed class RejectingGeminiHandler : HttpMessageHandler
+    {
+        internal int Checks { get; private set; }
+        internal int Submissions { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("fixture", Assert.Single(request.Headers.GetValues("x-goog-api-key")));
+            if (request.Method == HttpMethod.Post)
+            {
+                Submissions++;
+                return Response(HttpStatusCode.Forbidden, """{"error":{"message":"SVG endpoint unavailable"}}""");
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Checks++;
+            return Submissions == 0
+                ? Response(HttpStatusCode.OK, """{"name":"models/gemini-nano-banana-3"}""")
+                : Response(HttpStatusCode.NotFound, "{}");
+        }
+
+        private static Task<HttpResponseMessage> Response(HttpStatusCode status, string body) =>
+            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        internal DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
     [AvaloniaTheory]
     [InlineData("en", "AI operation unavailable")]
     [InlineData("ru", "Операция ИИ недоступна")]
-    public async Task Launch_shows_the_standard_warning_when_the_selected_server_loses_svg(string language, string title)
+    public async Task Rejection_shows_the_standard_warning_then_refreshes_the_server_cache(string language, string title)
     {
         var previousLanguage = Locale.Language;
         Locale.Language = language;
@@ -119,9 +232,17 @@ public class NanoBananaOperationsTests
             Assert.Contains(warning.GetVisualDescendants().OfType<TextBlock>(), text =>
                 text.Text?.Contains(PartnerNodes.NanoBananaSvg, StringComparison.Ordinal) == true);
             Assert.Null(connection.Graph);
-            Assert.Equal(0, connection.Uploads);
+            Assert.Equal(1, connection.Uploads);
             warning.Close();
             await launch;
+
+            var retry = window.RunAiForTests(AiTaskKind.GenerateSvg, "A red square");
+            for (var attempt = 0; !window.OwnedWindows.Any() && !retry.IsCompleted && attempt < 60; attempt++)
+                await Task.Delay(15, token);
+            Assert.Single(window.OwnedWindows).Close();
+            await retry;
+            Assert.Equal(1, connection.Uploads);
+            Assert.Equal(2, connection.Probes);
         }
         finally
         {
@@ -134,11 +255,13 @@ public class NanoBananaOperationsTests
     private sealed class CapabilityHandler : HttpMessageHandler
     {
         internal string Body { get; set; } = """{"name":"models/gemini-nano-banana-3"}""";
+        internal int Requests { get; private set; }
         internal string? Path { get; private set; }
         internal string? Key { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Requests++;
             Assert.Equal(HttpMethod.Get, request.Method);
             Path = request.RequestUri!.AbsolutePath;
             Key = request.Headers.Authorization?.Parameter ??
@@ -156,11 +279,15 @@ public class NanoBananaOperationsTests
             PartnerNodes.NanoBananaSvg, NanoBanana.Node3, PartnerNodes.NanoBananaUpscale];
         internal JsonObject? Graph { get; private set; }
         internal int Uploads { get; private set; }
+        internal int Probes { get; private set; }
         public ComfyServerAddress Address { get; } = ComfyServerAddress.Parse("http://localhost:8188");
         public TimeSpan ConnectionTimeout { get; set; }
 
-        public Task<(ComfyServerInfo, ComfyServerCapabilities)> TestConnectionAsync(CancellationToken cancellationToken) =>
-            Task.FromResult((new ComfyServerInfo("0.50.0", "Windows", null, []), Schema()));
+        public Task<(ComfyServerInfo, ComfyServerCapabilities)> TestConnectionAsync(CancellationToken cancellationToken)
+        {
+            Probes++;
+            return Task.FromResult((new ComfyServerInfo("0.50.0", "Windows", null, []), Schema()));
+        }
 
         private ComfyServerCapabilities Schema()
         {
@@ -179,6 +306,8 @@ public class NanoBananaOperationsTests
 
         public Task<ComfyExecutionResult> ExecuteAsync(JsonObject workflow, IProgress<AiOperationState>? progress, CancellationToken cancellationToken)
         {
+            var missing = workflow.Select(node => node.Value!["class_type"]!.GetValue<string>()).FirstOrDefault(type => !Nodes.Contains(type));
+            if (missing != null) throw new InvalidOperationException("The ComfyUI server rejected the workflow. Missing " + missing);
             Graph = workflow;
             IReadOnlyList<ComfyImageReference> files = task switch
             {

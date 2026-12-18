@@ -182,21 +182,6 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         { return "Composa could not read the saved image API key."; }
     }
 
-    internal async Task VerifyNanoBananaOperationAsync(AiTaskKind task, CancellationToken token)
-    {
-        if (!IsNanoBanana3 || !GeminiImageProfile.IsSpecialOperation(task)) return;
-        var api = Api;
-        var key = ReadKey(api.CredentialEndpoint)
-            ?? throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
-        try { await NanoBananaApiCapabilities.VerifyAsync(api, Model, task, key, token); }
-        catch (Exception error) when (!token.IsCancellationRequested &&
-            error is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
-        {
-            throw new AiOperationUnavailableException(string.Format(Locale.T("Could not check {0} on {1}. Check the connection and try again."),
-                Locale.T(task.DisplayName()), api.Protocol));
-        }
-    }
-
     internal async Task<SKBitmap> GenerateAsync(string prompt, int width, int height, CancellationToken token,
         string? draftKey = null, DirectImageFiles? files = null, Action<ImageApiRate>? onCharge = null, bool edit = false,
         IProgress<Composa.IO.TransferProgress>? progress = null, IReadOnlyDictionary<string, object?>? settings = null)
@@ -236,11 +221,11 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
 
     internal Task<GeminiImageResult> RunGeminiAsync(AiTaskKind task, string prompt, int width, int height,
         DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings, CancellationToken token,
-        IProgress<Composa.IO.TransferProgress>? progress = null, string? draftKey = null)
+        IProgress<Composa.IO.TransferProgress>? progress = null, string? draftKey = null, HttpClient? transport = null)
     {
         var key = draftKey ?? ReadKey(GeminiImageApi.Endpoint);
         if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
-        return GeminiImageApi.SendAsync(key, Model, task, prompt, width, height, files, settings, token, progress);
+        return GeminiImageApi.SendAsync(key, Model, task, prompt, width, height, files, settings, token, progress, transport);
     }
 
     internal static SKBitmap Decode(Stream file, bool pngOnly = true, int maximumBytes = DirectImageApi.MaximumResponseBytes)

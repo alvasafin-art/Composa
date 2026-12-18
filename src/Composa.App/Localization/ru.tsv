@@ -3653,6 +3653,6 @@ Downloading SVG…	Загрузка SVG…
 Nano Banana 3 cannot run {0} on this ComfyUI server. Missing nodes — {1}. Update ComfyUI or choose a different connection.	Nano Banana 3 не может выполнить операцию «{0}» на этом сервере ComfyUI. Отсутствуют узлы {1}. Обновите ComfyUI или выберите другое подключение.
 {0} does not offer {1} for {2} on this connection. Choose a different model or connection.	{0} не поддерживает операцию «{1}» для модели {2} в этом подключении. Выберите другую модель или другое подключение.
 {0} refused the capability check. Check the API key and model access.	{0} отклонил проверку возможностей. Проверьте ключ API и доступ к модели.
-Could not verify {0} on {1} (HTTP {2}).	Не удалось проверить операцию «{0}» у провайдера {1} (HTTP {2}).
+Could not check provider support on {0} (HTTP {1}).	Не удалось проверить возможности провайдера {0} (HTTP {1}).
 Could not check Nano Banana 3 on ComfyUI. Check the connection and try again.	Не удалось проверить Nano Banana 3 на ComfyUI. Проверьте подключение и повторите попытку.
 Could not check {0} on {1}. Check the connection and try again.	Не удалось проверить операцию «{0}» у провайдера {1}. Проверьте подключение и повторите попытку.

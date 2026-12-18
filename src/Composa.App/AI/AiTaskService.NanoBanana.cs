@@ -2,10 +2,11 @@ using Composa.AI;
 using Composa.Editing;
 using Composa.IO;
 using Composa.Model;
-
 using SkiaSharp;
 
 namespace Composa.App.AI;
+
+internal sealed class AiProviderRejectedException(string message) : InvalidOperationException(message);
 
 internal sealed class AiOperationUnavailableException(string message) : InvalidOperationException(message)
 {
@@ -20,9 +21,66 @@ internal sealed class AiOperationUnavailableException(string message) : InvalidO
 
 public sealed partial class AiTaskService
 {
-    private static async Task<ComfyServerCapabilities> ReadNanoBananaComfyCapabilities(IComfyConnection client, CancellationToken token)
+    internal NanoBananaCapabilityCache NanoBananaCache { get; init; } = NanoBananaCapabilityCache.ForApp();
+    internal HttpClient? NanoBananaTransport { get; init; }
+
+    private static readonly string[] NanoBananaComfyNodes =
+        ["LoadImage", "SaveImage", "SaveSVGNode", NanoBanana.Node3, PartnerNodes.NanoBananaSvg, PartnerNodes.NanoBananaUpscale];
+
+    private sealed record ComfyCapabilityRoute(ComfyServerAddress Address, string? Credential)
     {
-        try { return await client.ReadCapabilitiesAsync(token); }
+        internal string Key => NanoBananaCapabilityCache.Key("ComfyUI", Address.ToString(), NanoBanana.Model3, Credential);
+    }
+
+    private sealed record DirectCapabilityRoute(DirectImageApi Api, string Model, string Credential, HttpClient? Transport)
+    {
+        internal string Name => Api.Provider == ImageApiProvider.Gemini ? "Google Gemini" :
+            Api.Provider == ImageApiProvider.OpenRouter ? "OpenRouter" : Api.Protocol;
+        internal string Key => NanoBananaCapabilityCache.Key(Api.Provider.ToString(), Api.CredentialEndpoint.AbsoluteUri, Model, Credential);
+        internal async Task<NanoBananaCapabilities> Probe(CancellationToken token) =>
+            new(default, await NanoBananaApiCapabilities.ReadAsync(Api, Model, Credential, token, Transport));
+    }
+
+    private ComfyCapabilityRoute ComfyCapabilityConnection(ComfyServerAddress address) =>
+        new(address, address.IsCloud ? Credential : null);
+
+    private DirectCapabilityRoute? DirectCapabilityConnection(DirectImageGenerator generator)
+    {
+        if (!generator.IsNanoBanana3) return null;
+        var api = generator.Api;
+        var key = DirectImageGenerator.ReadKey(api.CredentialEndpoint);
+        return string.IsNullOrWhiteSpace(key) ? null : new(api, generator.Model, key.Trim(), NanoBananaTransport);
+    }
+
+    private static NanoBananaCapabilities NanoBananaComfySnapshot(ComfyServerCapabilities capabilities)
+    {
+        var nodes = capabilities.NodeTypes.Where(NanoBananaComfyNodes.Contains).ToHashSet(StringComparer.Ordinal);
+        var snapshot = new ComfyServerCapabilities
+        {
+            Version = capabilities.Version,
+            NodeTypes = nodes,
+            NodeDefinitions = capabilities.NodeDefinitions.Where(entry => nodes.Contains(entry.Key))
+                .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal),
+            ModelChoices = capabilities.ModelChoices.Where(entry => nodes.Contains(entry.Key.Split('.')[0]))
+                .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal)
+        };
+        return new(default, NanoBananaComfyNodes.All(nodes.Contains), snapshot);
+    }
+
+    private async Task<NanoBananaCapabilities> ProbeNanoBananaComfy(ComfyCapabilityRoute route, CancellationToken token)
+    {
+        using var client = Client(route.Address.ToString());
+        if (client is ComfyClient transport) transport.Credential = () => route.Credential;
+        return NanoBananaComfySnapshot(await client.ReadCapabilitiesAsync(token).ConfigureAwait(false));
+    }
+
+    private async Task<ComfyServerCapabilities> ReadNanoBananaComfyCapabilities(ComfyCapabilityRoute route, CancellationToken token)
+    {
+        try
+        {
+            return (await NanoBananaCache.GetAsync(route.Key, deadline => ProbeNanoBananaComfy(route, deadline), token)).Comfy
+                ?? throw new InvalidDataException("The cached ComfyUI capability catalog is missing.");
+        }
         catch (Exception error) when (!token.IsCancellationRequested &&
             error is HttpRequestException or IOException or System.Text.Json.JsonException or OperationCanceledException)
         {
@@ -30,6 +88,50 @@ public sealed partial class AiTaskService
         }
     }
 
+    private async Task VerifyNanoBananaDirect(DirectCapabilityRoute route, AiTaskKind task, CancellationToken token)
+    {
+        try
+        {
+            if (!(await NanoBananaCache.GetAsync(route.Key, route.Probe, token)).Available)
+                throw AiOperationUnavailableException.Provider(route.Name, route.Model, task);
+        }
+        catch (Exception error) when (!token.IsCancellationRequested &&
+            error is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+        {
+            throw new AiOperationUnavailableException(string.Format(Locale.T("Could not check {0} on {1}. Check the connection and try again."),
+                Locale.T(task.DisplayName()), route.Name));
+        }
+    }
+
+    internal async Task WarmNanoBananaConnectionsAsync(IEnumerable<DirectImageGenerator> direct, bool comfy)
+    {
+        var checks = new List<Task>();
+        if (comfy)
+            checks.Add(ObserveNanoBananaCheck(async () =>
+            {
+                var route = ComfyCapabilityConnection(ComfyServerAddress.Parse(serverUrl()));
+                if (!route.Address.IsCloud || !string.IsNullOrWhiteSpace(route.Credential))
+                    await NanoBananaCache.GetAsync(route.Key, token => ProbeNanoBananaComfy(route, token)).ConfigureAwait(false);
+            }));
+        foreach (var generator in direct)
+            checks.Add(ObserveNanoBananaCheck(async () =>
+            {
+                if (DirectCapabilityConnection(generator) is { } route)
+                    await NanoBananaCache.GetAsync(route.Key, route.Probe).ConfigureAwait(false);
+            }));
+        await Task.WhenAll(checks).ConfigureAwait(false);
+    }
+
+    private static async Task ObserveNanoBananaCheck(Func<Task> check)
+    {
+        try { await check().ConfigureAwait(false); }
+        catch (Exception error) when (error is InvalidOperationException or HttpRequestException or IOException or
+            UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception or
+            System.Text.Json.JsonException or OperationCanceledException)
+        {
+            // A launch will report the current failure if no cached result is available.
+        }
+    }
     private static async Task ApplyNanoBananaSvg(EditorSession target, byte[] svg, List<SKBitmap> previews,
         Func<bool>? targetAvailable, Guid? artboard, CancellationToken token)
     {

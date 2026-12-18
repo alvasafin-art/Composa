@@ -133,9 +133,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
         try
         {
             using var client = Client(overrideUrl);
+            var nanoRoute = ComfyCapabilityConnection(client.Address);
             var (info, capabilities) = await client.TestConnectionAsync(cancellationToken);
             if (revision != Volatile.Read(ref connectionRevision)) return null;
             (ServerInfo, ServerCapabilities) = (info, capabilities);
+            if (!nanoRoute.Address.IsCloud || !string.IsNullOrWhiteSpace(nanoRoute.Credential))
+                NanoBananaCache.Remember(nanoRoute.Key, NanoBananaComfySnapshot(capabilities));
             ConnectedServerUrl = client.Address.ToString();
             ConnectionState = ComfyConnectionState.Connected;
             StateChanged?.Invoke();
@@ -329,7 +332,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
             using var client = Client();
             if (!nanoUtility && (ConnectedServerUrl != client.Address.ToString() || ServerCapabilities == null || ConnectionState != ComfyConnectionState.Connected))
                 await TestConnectionAsync(linked.Token, client.Address.ToString());
-            var capabilities = nanoUtility ? await ReadNanoBananaComfyCapabilities(client, linked.Token)
+            var nanoRoute = nanoUtility ? ComfyCapabilityConnection(client.Address) : null;
+            var capabilities = nanoRoute != null ? await ReadNanoBananaComfyCapabilities(nanoRoute, linked.Token)
                 : ConnectedServerUrl == client.Address.ToString() ? ServerCapabilities : null;
             if (capabilities == null)
                 throw new InvalidOperationException("The ComfyUI connection changed during this request. Retry after connecting to the desired server.");
@@ -469,7 +473,15 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     CanvasPerformanceTrace.StageCompleted("AI bind workflow", bindStart);
                     var executeStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                    var result = await client.ExecuteAsync(bound, progress, linked.Token);
+                    ComfyExecutionResult result;
+                    try { result = await client.ExecuteAsync(bound, progress, linked.Token); }
+                    catch (Exception error) when (nanoRoute != null && !linked.IsCancellationRequested &&
+                        error is InvalidOperationException or IOException or HttpRequestException { StatusCode: not null })
+                    {
+                        _ = ObserveNanoBananaCheck(() => NanoBananaCache.RefreshAsync(nanoRoute.Key,
+                            token => ProbeNanoBananaComfy(nanoRoute, token)));
+                        throw new AiOperationUnavailableException(error.Message);
+                    }
 #if CANVAS_PERFORMANCE
                     CanvasPerformanceTrace.StageCompleted("AI provider execute and queue", executeStart);
 #endif

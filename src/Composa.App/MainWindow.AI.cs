@@ -1102,6 +1102,16 @@ public sealed partial class MainWindow
         }
     }
 
+    private void WarmNanoBananaConnections(bool comfy)
+    {
+        if (!settings.ExternalModelsEnabled) return;
+        var configured = DirectImageGenerator.From(settings) with { Route = ImageGenerationRoute.DirectApi };
+        var generators = DirectImageGenerator.Operations.Where(GeminiImageProfile.IsSpecialOperation)
+            .Select(task => DirectImageGenerator.For(settings, task)).Append(configured)
+            .Where(generator => generator.IsNanoBanana3).DistinctBy(generator => generator.Model).ToArray();
+        _ = aiTasks.WarmNanoBananaConnectionsAsync(generators, comfy);
+    }
+
     internal async Task ShowAiSettings(int page = 6, string? field = null, AiTaskKind? operation = null,
         bool firstRun = false, Action? firstRunBack = null)
     {
@@ -1125,8 +1135,10 @@ public sealed partial class MainWindow
             RefreshEditorModels();
             RefreshAiUi();
             RefreshObjectModelChoices();
-            if (Settings.Persist && previousServer != settings.ComfyServerUrl &&
-                aiTasks.ConnectionState == ComfyConnectionState.Disconnected)
+            var discoverComfy = Settings.Persist && previousServer != settings.ComfyServerUrl &&
+                aiTasks.ConnectionState == ComfyConnectionState.Disconnected;
+            WarmNanoBananaConnections(comfy: !discoverComfy);
+            if (discoverComfy)
             {
                 try { await aiTasks.TestConnectionAsync(); }
                 catch (Exception error) when (error is InvalidOperationException or FormatException) { }

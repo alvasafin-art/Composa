@@ -59,6 +59,7 @@ public sealed partial class AiTaskService
         byte[]? svgSource = null;
         SKRectI decompositionContent = default;
         SKSizeI decompositionFrame = default;
+        DirectCapabilityRoute? nanoRoute = null;
         try
         {
             if (request.Task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground)
@@ -68,9 +69,15 @@ public sealed partial class AiTaskService
             }
             if (generator.IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(request.Task))
             {
-                Operation = new() { Status = AiOperationStatus.Queued, Stage = "Checking provider support…" };
-                StateChanged?.Invoke();
-                await generator.VerifyNanoBananaOperationAsync(request.Task, linked.Token);
+                nanoRoute = DirectCapabilityConnection(generator)
+                    ?? throw new AiOperationUnavailableException(Locale.T("Add the image API key in AI Settings → Image generation."));
+                var verification = VerifyNanoBananaDirect(nanoRoute, request.Task, linked.Token);
+                if (!verification.IsCompleted)
+                {
+                    Operation = new() { Status = AiOperationStatus.Queued, Stage = "Checking provider support…" };
+                    StateChanged?.Invoke();
+                }
+                await verification;
                 EnsureTargetAvailable(targetAvailable, linked.Token);
             }
             var expand = request.Task == AiTaskKind.GenerativeExpand;
@@ -164,7 +171,8 @@ public sealed partial class AiTaskService
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                     timeout.CancelAfter(TimeSpan.FromMinutes(6));
                     using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
-                        width, height, files, generator.HasGeminiProfile || GeminiImageProfile.IsSpecialOperation(request.Task) ? generationSettings : null, timeout.Token, progress));
+                        width, height, files, generator.HasGeminiProfile || nanoRoute != null ? generationSettings : null,
+                        timeout.Token, progress, draftKey: nanoRoute?.Credential, transport: nanoRoute?.Transport));
                     svgSource = output.Svg;
                     if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
                     while (output.Images.Count != 0)
@@ -256,6 +264,13 @@ public sealed partial class AiTaskService
             Operation = new() { Status = AiOperationStatus.Cancelled, Stage = "Cancelled" };
             StateChanged?.Invoke();
             throw;
+        }
+        catch (AiProviderRejectedException error) when (nanoRoute != null)
+        {
+            _ = ObserveNanoBananaCheck(() => NanoBananaCache.RefreshAsync(nanoRoute.Key, nanoRoute.Probe));
+            Operation = new() { Status = AiOperationStatus.Failed, Stage = "Failed", Error = error.Message };
+            StateChanged?.Invoke();
+            throw new AiOperationUnavailableException(error.Message);
         }
         catch (Exception error)
         {
