@@ -591,7 +591,7 @@ public class QwenImageTests
                 Dispatcher.UIThread.RunJobs();
             }
             ClickByName("Tab_Composa");
-            Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "LocalObjectSelection" && b.IsEffectivelyVisible);
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "LocalObjectSelection" && b.IsEffectivelyVisible);
             Assert.True(Screenshots.Save(dialog, "studio-settings-built-in-ru"));
             ClickByName("Tab_ComfyUI");
             ClickText("Connections");
@@ -602,7 +602,9 @@ public class QwenImageTests
             Assert.True(Screenshots.Save(dialog, "studio-settings-api-ru"));
             ClickByName("ConfigureConnection11");
             Assert.Equal(11, pages.SelectedIndex);
+            dialog.Height = 930;
             Assert.True(Screenshots.Save(dialog, "studio-settings-cli-ru"));
+            dialog.Height = 720;
             ClickText("Operations");
             Assert.Equal(6, pages.SelectedIndex);
             ClickByName("PromptSettings");

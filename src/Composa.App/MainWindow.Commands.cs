@@ -102,7 +102,7 @@ public sealed partial class MainWindow
             Line(),
             Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.Artboards.Count > 0),
             Item("Export PNG…", () => _ = ExportImage(true, PickExportPath), Key.E, ctrl | shift, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true),
-            Item("Export…", () => _ = ExportImage(false, PickExportPath), Key.S, ctrl | shift | alt, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true,
+            Item("Export…", () => _ = ExportImage(false, PickExportPath), Key.W, ctrl | shift | alt, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true,
                 searchTerms: "PNG JPEG JPG WebP TIFF TIF"),
             Line(),
             Item("Close Project", () => _ = CloseSession(session!), Key.W, ctrl),

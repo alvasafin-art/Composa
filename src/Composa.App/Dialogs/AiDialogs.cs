@@ -186,7 +186,7 @@ public static partial class AiDialogs
         static bool SupportsPromptInstructions(EngineProfile? pack) => pack?.Tasks.Any(binding =>
             !ImageOperationModels.IsUtility(binding.Task) && binding.Task != AiTaskKind.SelectSubject) == true;
         EngineProfile[] PromptProfiles() => service.Engines.Profiles.Concat(imageConnection.PromptProfiles())
-            .Where(SupportsPromptInstructions).ToArray();
+            .Where(pack => (!pack.PaidApi || HasCredits()) && SupportsPromptInstructions(pack)).ToArray();
         var operationEngine = initialOperation is { } openingTask ? settings.EngineForTask(openingTask) : null;
         var promptPack = directGenerator.Route == ImageGenerationRoute.ComfyWorkflow
             ? service.Engines.Profiles.FirstOrDefault(pack => pack.Id == operationEngine) ?? service.SelectedEngine
@@ -221,6 +221,7 @@ public static partial class AiDialogs
         var remoteCli = AiTaskService.IsRemoteCli(selectedProvider) ? selectedProvider : settings.EnhancerRemoteCli;
         if (!AiTaskService.IsRemoteCli(remoteCli)) remoteCli = "codex";
         var localCodex = new CodexConnectionFields(settings.EnhancerCodexPath, settings.EnhancerCodexModel, showModel: false, firstRun: firstRun);
+        var shareCliExecutable = false;
         var serverModel = new TextBox { PlaceholderText = Locale.T("Model ID"), Text = serverModels.GetValueOrDefault(selectedProvider) };
         var serverUrl = new TextBox { Text = settings.EnhancerServerApiUrl };
         var serverHelp = Ui.Label("", Palette.Secondary);
@@ -376,14 +377,7 @@ public static partial class AiDialogs
             }
             var adapter = selectedProvider;
             var address = url.Text ?? "";
-            var probe = live.SettingsPreview(() => address);
-            probe.ConnectionTimeoutSeconds = (int)(timeout.Value ?? 5);
-            try { await probe.TestConnectionAsync(token); }
-            catch (Exception error) when (AiTaskService.IsAuthorizationError(error))
-            { throw new InvalidOperationException("ComfyUI refused authorization.", error); }
-            catch (InvalidOperationException error) when (!token.IsCancellationRequested)
-            { throw new InvalidOperationException("The ComfyUI server is unavailable.", error); }
-            token.ThrowIfCancellationRequested();
+            var probe = await ProbeTextServer(address, token);
             if (adapter == "comfy")
             {
                 comfyEfforts = probe.ChatReasoningEfforts;
@@ -393,12 +387,28 @@ public static partial class AiDialogs
                 model.PlaceholderText = Locale.T("Choose a model");
                 return probe.ChatModels.Count == 0 ? "The server reported no models." : "Server responded. Models loaded.";
             }
-            if (probe.ServerCapabilities?.NodeTypes.Contains("AVSPromptHelper") != true)
-                throw new AiTaskService.PromptHelperMissingException();
+            EnsurePromptHelper(probe);
             var remote = await AiTaskService.DiscoverServerModels(address, adapter, serverUrl.Text ?? "", token);
             token.ThrowIfCancellationRequested();
             PresentTextCatalog(remote, serverModel.Text, null);
             return remote.Length == 0 ? "The server reported no models." : "Server responded. Models loaded.";
+        }
+        async Task<AiTaskService> ProbeTextServer(string address, CancellationToken token)
+        {
+            var probe = live.SettingsPreview(() => address);
+            probe.ConnectionTimeoutSeconds = (int)(timeout.Value ?? 5);
+            try { await probe.TestConnectionAsync(token); }
+            catch (Exception error) when (AiTaskService.IsAuthorizationError(error))
+            { throw new InvalidOperationException("ComfyUI refused authorization.", error); }
+            catch (InvalidOperationException error) when (!token.IsCancellationRequested)
+            { throw new InvalidOperationException("The ComfyUI server is unavailable.", error); }
+            token.ThrowIfCancellationRequested();
+            return probe;
+        }
+        static void EnsurePromptHelper(AiTaskService probe)
+        {
+            if (probe.ServerCapabilities?.NodeTypes.Contains(RemoteCodexImage.Node) != true)
+                throw new AiTaskService.PromptHelperMissingException();
         }
         foreach (var input in new[] { url, directKey, apiUrl, serverUrl, localCodex.Path, sessionKey, keyEnvironment })
             input.TextChanged += (_, _) => textConnectionCheck.Reset();
@@ -700,9 +710,8 @@ public static partial class AiDialogs
 #endif
             var scope = AiTaskService.InstructionScope(preferred);
             var match = profiles.FirstOrDefault(pack => AiTaskService.InstructionScope(pack) == scope);
-            if (match == null && preferred != null) profiles = [.. profiles, preferred];
             promptPicker.ItemsSource = profiles;
-            promptPicker.SelectedItem = match ?? preferred ?? profiles.FirstOrDefault();
+            promptPicker.SelectedItem = match ?? profiles.FirstOrDefault();
             promptModelList.Children.Clear();
             static string Source(EngineProfile pack) => pack.Id switch
             {
@@ -794,7 +803,8 @@ public static partial class AiDialogs
             target.EnhancerServerApiUrl = serverUrl.Text?.Trim() ?? "";
             target.EnhancerProvider = selectedProvider;
             target.EnhancerRemoteCli = remoteCli;
-            target.EnhancerCodexPath = localCodex.Path.Text?.Trim() ?? "";
+            target.EnhancerCodexPath = (shareCliExecutable && string.IsNullOrWhiteSpace(localCodex.Path.Text)
+                ? imageConnection.CliExecutable.Text : localCodex.Path.Text)?.Trim() ?? "";
             target.EnhancerCodexModel = localCodex.Model.Text?.Trim() ?? "";
             target.EnhancerUseCompatibleApi = selectedProvider == "direct";
             target.EnhancerApiUrl = apiUrl.Text?.Trim() ?? "";
@@ -886,8 +896,6 @@ public static partial class AiDialogs
         var updates = new Controls.EditorSwitch { Content = Locale.T("Check for updates on startup"), IsChecked = settings.CheckForUpdates };
         var workflowDraft = settings.Workflows.Copy();
         service.WorkflowSettings = () => workflowDraft;
-        var selectedWorkflow = focusField?.StartsWith("workflow:", StringComparison.Ordinal) == true ? focusField[9..] : null;
-        var workflows = new WorkflowSettingsPage(workflowDraft, service.Engines, CurrentFiles, () => service.ServerCapabilities, selectedWorkflow);
         Action<int>? openRelated = null;
         Action<EngineProfile?, AiTaskKind?>? openPrompt = null;
         var directPromptHost = new Border { Child = firstRun ? null : apiFields };
@@ -923,15 +931,11 @@ public static partial class AiDialogs
         textCatalog.CheckChanged += RefreshPromptLight;
         textConnectionCheck.Changed += RefreshPromptLight;
         RefreshPromptLight();
-        var promptEnabled = Ui.Switch(Locale.Language == "ru" ? "Улучшение промптов" : "Prompt enhancement",
-            settings.PromptEnhancementEnabled, enabled => promptConfiguration.IsEnabled = enabled);
-        promptConfiguration.IsEnabled = settings.PromptEnhancementEnabled;
         var promptPage = firstRun ? new ContentControl() : PageWithAction("Prompt enhancer", refreshTextModels,
-            Card(Ui.Column(12, promptEnabled, Columns("*,19", Heading("Language model", 15), promptLight), promptConfiguration, textConnectionCheck.View)),
+            Card(Ui.Column(12, Columns("*,19", Heading("Language model", 15), promptLight), promptConfiguration, textConnectionCheck.View)),
             MasterDetail(promptList, Card(promptInstructions), 250));
         cloudMode.IsVisible = firstRun;
-        var serverPanel = Ui.Column(12, connection, credentials,
-            SetupLink(Locale.T("Workflows"), () => openRelated?.Invoke(4), 13));
+        var serverPanel = Ui.Column(12, connection, credentials);
         var connectionLights = new Dictionary<int, List<Border>>();
         var activate = Ui.TextButton("Connect", () => { });
         var inactive = Ui.Column(8, Caption(""), activate);
@@ -951,7 +955,6 @@ public static partial class AiDialogs
             credentials.Header = cloud ? "Comfy Cloud API" : Locale.T("Comfy credits");
             credentials.IsExpanded = cloud || focusField == "key";
             keyNote.IsVisible = !cloud;
-            serverPanel.Children[2].IsVisible = !cloud;
             if (connectionLights.TryGetValue(cloud ? 0 : 10, out var lights))
                 foreach (var slot in lights) slot.Child = null;
         };
@@ -1047,11 +1050,10 @@ public static partial class AiDialogs
         var modelTabs = new Border();
         var builtInLibrary = new Border();
         var externalLibrary = new Border();
-        var manageConnection = SetupLink(Locale.Language == "ru" ? "Добавить модели" : "Add models",
+        var manageConnection = SetupLink(Locale.T("Configure connections"),
             () => openRelated?.Invoke(library == "API" ? 5 : library == "CLI" ? 11 : 0), 13);
         manageConnection.HorizontalAlignment = HorizontalAlignment.Left;
-        var objectRoute = new ContentControl();
-        var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token, objectRoute);
+        var localModels = BuiltInModelDownloads(owner, settings, lifetime.Token);
         var aiStorage = AiStorageSettings(owner, settings, () => localComfy.Resolve(ComfyServerAddress.Parse(url.Text ?? "").ToString()),
             lifetime.Token, out var saveAiStorage);
         if (!firstRun && !preview) builtInLibrary.Child = Ui.Column(16, localModels, aiStorage);
@@ -1092,95 +1094,104 @@ public static partial class AiDialogs
             initialOperation == null && settings.ImageRouteFor(AiTaskKind.GenerateImage) == ImageGenerationRoute.RemoteCodex ? "remote" : "local",
             value => Locale.T(value == "local" ? "This computer" : "ComfyUI server"), _ => { }, double.NaN));
         if (preview) cliLocation.Name = "PreviewCliLocation";
-        var cliTextLight = new Border();
+        cliLocation.Name ??= "CodexCliLocation";
         var cliImageLight = new Border();
-        var cliLocalText = new Border();
-        var cliRemoteText = Ui.Column(10);
+        var cliTextLight = new Border();
+        var cliTextModel = SetupInput(new ComboBox
+        {
+            Name = "CliTextModel", IsEnabled = false, PlaceholderText = Locale.T("Connect Codex CLI to load models."),
+            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<LocalCodex.TextModel>((item, _) =>
+                Caption(item?.Title ?? ""))
+        });
+        cliTextModel.SelectionBoxItemTemplate = cliTextModel.ItemTemplate;
+        var cliTextEffort = SetupInput(new ComboBox
+        {
+            Name = "CliTextReasoningEffort", IsEnabled = false, ItemTemplate = effort.ItemTemplate,
+            SelectionBoxItemTemplate = effort.ItemTemplate
+        });
+        bool fillingCliText = false;
+        string CliTextProvider() => CliIsRemote() ? "codex" : "local-codex";
+        string? CliTextModelId() => CliIsRemote() ? serverModel.Text : localCodex.Model.Text;
+        void PresentCliTextEfforts(LocalCodex.TextModel? entry)
+        {
+            var choices = (entry?.Efforts ?? []).Prepend("default").Distinct(StringComparer.Ordinal).ToArray();
+            cliTextEffort.ItemsSource = choices;
+            cliTextEffort.SelectedItem = selectedProvider == CliTextProvider() && choices.Contains(preferredEffort)
+                ? preferredEffort : "default";
+            cliTextEffort.IsEnabled = choices.Length > 1;
+        }
+        void PresentCliTextModels(IReadOnlyList<LocalCodex.TextModel> entries)
+        {
+            fillingCliText = true;
+            cliTextModel.ItemsSource = entries;
+            cliTextModel.IsEnabled = entries.Count != 0;
+            var id = CliTextModelId();
+            var chosen = selectedProvider == CliTextProvider() ? entries.FirstOrDefault(item => item.Id == id) : null;
+            cliTextModel.SelectedItem = chosen;
+            PresentCliTextEfforts(chosen);
+            fillingCliText = false;
+            cliTextModel.PlaceholderText = Locale.T(entries.Count == 0 ? "Connect Codex CLI to load models." : "Choose a model");
+        }
+        cliTextModel.SelectionChanged += (_, _) =>
+        {
+            if (fillingCliText || cliTextModel.SelectedItem is not LocalCodex.TextModel selected) return;
+            if (selectedProvider != CliTextProvider()) preferredEffort = "default";
+            if (CliIsRemote())
+            {
+                remotePicker.SelectedIndex = 0;
+                provider.SelectedIndex = routes.IndexOf("remote");
+                serverModel.Text = selected.Id;
+                serverModels["codex"] = selected.Id;
+            }
+            else
+            {
+                provider.SelectedIndex = routes.IndexOf("local-codex");
+                localCodex.Model.Text = selected.Id;
+                shareCliExecutable = true;
+            }
+            catalogue = cliTextModel.Items.OfType<LocalCodex.TextModel>()
+                .Select(item => new AiTaskService.ServerTextModel(item.Id, item.Efforts)).ToArray();
+            fillingCliText = true;
+            PresentCliTextEfforts(selected);
+            fillingCliText = false;
+            preferredEffort = (string)cliTextEffort.SelectedItem!;
+            UpdateEfforts();
+        };
+        cliTextEffort.SelectionChanged += (_, _) =>
+        {
+            if (fillingCliText || selectedProvider != CliTextProvider() || cliTextEffort.SelectedItem is not string selected) return;
+            preferredEffort = selected;
+            UpdateEfforts();
+        };
+        var cliTextCheck = new ConnectionCheck(checkToken, async token =>
+        {
+            if (CliIsRemote())
+            {
+                var address = url.Text ?? "";
+                EnsurePromptHelper(await ProbeTextServer(address, token));
+                var entries = await AiTaskService.DiscoverServerModels(address, "codex", "", token);
+                token.ThrowIfCancellationRequested();
+                PresentCliTextModels(entries.Select(item => new LocalCodex.TextModel(item.Id, item.Id, item.Efforts ?? [], false)).ToArray());
+                return entries.Length == 0 ? "The server reported no models." : "Server responded. Models loaded.";
+            }
+            var path = string.IsNullOrWhiteSpace(localCodex.Path.Text) ? imageConnection.CliExecutable.Text : localCodex.Path.Text;
+            var local = await LocalCodex.DiscoverModelsAsync(path ?? "", token);
+            token.ThrowIfCancellationRequested();
+            PresentCliTextModels(local);
+            return local.Count == 0 ? "The CLI reported no models." : "Codex CLI is signed in. Models loaded.";
+        }, "", showHelperWarning: true, buttonText: "Check connection");
+        cliTextCheck.ActionButton.Name = "CheckCliTextConnection";
         var cliLocalImage = Ui.Column(10, imageConnection.CliSettings);
         var cliRemoteImage = imageConnection.RemoteCliSettings;
-        var cliAdapter = SetupInput(Ui.Combo(remoteAdapters, remoteCli, CliLabel, _ => { }, double.NaN));
-        var cliModels = settings.EnhancerCliModels.ToDictionary(pair => pair.Key, pair => pair.Value.ToList());
-        var discoveredCliModels = new Dictionary<string, string[]>();
-        string CliProvider() => CliIsRemote() ? remoteAdapters[Math.Max(0, cliAdapter.SelectedIndex)] : "local-codex";
-        var cliModel = SetupInput(new ComboBox { PlaceholderText = Locale.T("Choose a model") });
-        var cliModelId = SetupInput(new TextBox { PlaceholderText = Locale.T("Model ID") });
-        bool fillingCliModels = false;
-        void RefreshCliModels()
-        {
-            var adapter = CliProvider();
-            var current = adapter == "local-codex" ? localCodex.Model.Text :
-                adapter == selectedProvider ? serverModel.Text : serverModels.GetValueOrDefault(adapter);
-            fillingCliModels = true;
-            cliModel.ItemsSource = (discoveredCliModels.GetValueOrDefault(adapter) ?? []).Concat(cliModels.GetValueOrDefault(adapter) ?? [])
-                .Append(current ?? "").Where(id => id.Length > 0).Distinct().ToArray();
-            cliModel.SelectedItem = current;
-            fillingCliModels = false;
-        }
-        cliModel.SelectionChanged += (_, _) =>
-        {
-            if (fillingCliModels || cliModel.SelectedItem is not string id) return;
-            var adapter = CliProvider();
-            if (adapter == "local-codex") localCodex.Model.Text = id;
-            else if (adapter == selectedProvider) serverModel.Text = id;
-            else serverModels[adapter] = id;
-        };
-        var addCliModel = Ui.TextButton("Add model", () =>
-        {
-            var id = cliModelId.Text?.Trim();
-            if (string.IsNullOrEmpty(id)) return;
-            var adapter = CliProvider();
-            if (!cliModels.TryGetValue(adapter, out var ids)) cliModels[adapter] = ids = [];
-            if (!ids.Contains(id)) ids.Add(id);
-            RefreshCliModels();
-            cliModel.SelectedItem = id;
-            cliModelId.Text = "";
-        });
-        cliRemoteText.Children.Add(Columns("*,*", SetupField("CLI", cliAdapter),
-            SetupField("ComfyUI server", SetupInput(new TextBox { IsReadOnly = true, [!TextBox.TextProperty] = url[!TextBox.TextProperty] }))));
-        var cliCheck = new ConnectionCheck(checkToken, CheckCliConnection, "", showHelperWarning: true, automatic: true);
-        Control CliGroup(string label, Control fields, Border light) => preview
-            ? Ui.Column(10, Columns("*,19", Heading(label, 14), light), fields)
-            : ConnectionCard(label, fields, light);
         var cliLocationRow = Columns("*,*", SetupField("Run CLI on", cliLocation));
         var cliDetails = firstRun ? null : Ui.Column(16,
             preview ? cliLocationRow : Card(cliLocationRow),
-            CliGroup("Language model", Ui.Column(12, cliLocalText, cliRemoteText, SetupField("Selected model", cliModel),
-                Columns("*,Auto", cliModelId, addCliModel), cliCheck.View), cliTextLight),
-            CliGroup("Image operations", Ui.Column(12, cliLocalImage, cliRemoteImage), cliImageLight));
+            ConnectionCard("Image operations", Ui.Column(12, cliLocalImage, cliRemoteImage), cliImageLight),
+            ConnectionCard("Text enhancement", Ui.Column(12,
+                SetupColumns(SetupField("Model", cliTextModel), SetupField("Reasoning effort", cliTextEffort)),
+                cliTextCheck.View), cliTextLight));
         Control cliConnectionPage = preview || cliDetails == null ? new ContentControl() : ConnectionPage(11, cliDetails);
         bool CliIsRemote() => cliLocation.SelectedIndex == 1;
-        async Task<string> CheckCliConnection(CancellationToken token)
-        {
-            if (!CliIsRemote())
-            {
-                var matches = await LocalCodex.DiscoverModelsAsync(localCodex.Path.Text ?? "", token);
-                token.ThrowIfCancellationRequested();
-                discoveredCliModels["local-codex"] = matches.Select(item => item.Id).ToArray();
-                if (selectedProvider == "local-codex")
-                {
-                    listedNames.Clear();
-                    foreach (var item in matches) listedNames[item.Id] = item.Title;
-                    PresentTextCatalog(matches.Select(item => new AiTaskService.ServerTextModel(item.Id, item.Efforts)).ToArray(),
-                        localCodex.Model.Text, matches.FirstOrDefault(item => item.IsDefault)?.Id);
-                }
-                RefreshCliModels();
-                return matches.Count == 0 ? "The CLI reported no models." : "Codex CLI is signed in. Models loaded.";
-            }
-            var adapter = CliProvider();
-            var address = url.Text ?? "";
-            var preview = live.SettingsPreview(() => address);
-            preview.ConnectionTimeoutSeconds = (int)(timeout.Value ?? 5);
-            await preview.TestConnectionAsync(token);
-            token.ThrowIfCancellationRequested();
-            if (preview.ServerCapabilities?.NodeTypes.Contains("AVSPromptHelper") != true)
-                throw new AiTaskService.PromptHelperMissingException();
-            var modelsOnServer = await AiTaskService.DiscoverServerModels(address, adapter, "", token);
-            token.ThrowIfCancellationRequested();
-            discoveredCliModels[adapter] = modelsOnServer.Select(item => item.Id).ToArray();
-            if (selectedProvider == adapter) PresentTextCatalog(modelsOnServer, serverModel.Text, null);
-            RefreshCliModels();
-            return modelsOnServer.Length == 0 ? "The server reported no models." : "Server responded. Models loaded.";
-        }
         var setupServer = Disclosure("ComfyUI server", firstRun ? serverPanel : new Border(), out var setupServerToggle);
         var setupTextIndicator = new Border();
         Control setupPage = new ContentControl();
@@ -1203,11 +1214,10 @@ public static partial class AiDialogs
             content.MaxWidth = 1090;
             setupPage = Scroll(content);
         }
-        var workflowPage = Page("Workflows", Card(workflows.Content));
         var body = new StudioSettingsPages(
-            [serverConnectionPage, modelPage, promptPage, editorPage, workflowPage, imagePage, operationsPage, performancePage,
+            [serverConnectionPage, modelPage, promptPage, editorPage, new ContentControl(), imagePage, operationsPage, performancePage,
                 previewFiles, setupPage, new ContentControl(), cliConnectionPage, generationsPage],
-            firstRun ? 9 : page == GenerationsPageIndex ? GenerationsPageIndex : page == 10 ? 5 : page == 11 ? 11 : page == 8 ? 6 : Math.Clamp(page, 0, 7));
+            firstRun ? 9 : page == GenerationsPageIndex ? GenerationsPageIndex : page == 10 ? 5 : page == 11 ? 11 : page is 4 or 8 ? 6 : Math.Clamp(page, 0, 7));
         void ScheduleComfyCheck() => comfyCheck.Schedule(() => !preview && body.SelectedIndex is 0 or 1 or 6 && !url.IsFocused && !string.IsNullOrWhiteSpace(url.Text));
         void ScheduleTextCheck()
         {
@@ -1222,28 +1232,33 @@ public static partial class AiDialogs
         void RefreshCliLocation()
         {
             var remote = CliIsRemote();
-            cliLocalText.IsVisible = cliLocalImage.IsVisible = !remote;
-            cliRemoteText.IsVisible = remote;
+            cliLocalImage.IsVisible = !remote;
             if (!firstRun) cliRemoteImage.IsVisible = remote;
             if (remote) imageConnection.CliCheck.Reset();
             if (body.SelectedIndex == 11)
             {
-                cliCheck.Schedule(() => body.SelectedIndex == 11 && (!remote || !url.IsFocused));
+                if (cliTextCheck.Passed) PresentCliTextModels(cliTextModel.Items.OfType<LocalCodex.TextModel>().ToArray());
+                else cliTextCheck.Schedule(() => body.SelectedIndex == 11 &&
+                    (!CliIsRemote() || !url.IsFocused && !string.IsNullOrWhiteSpace(url.Text)));
                 if (!remote) imageConnection.CliCheck.Schedule(() => body.SelectedIndex == 11 && !CliIsRemote());
                 else if (!imageConnection.RemoteCliCheck.Passed) imageConnection.RemoteCliCheck.Schedule(
                     () => body.SelectedIndex == 11 && CliIsRemote() && !url.IsFocused && !string.IsNullOrWhiteSpace(url.Text));
             }
-            RefreshCliModels();
             RefreshCliLights();
+        }
+        void ResetCliText()
+        {
+            cliTextCheck.Reset();
+            PresentCliTextModels([]);
         }
         void RefreshCliLights()
         {
-            cliTextLight.Child = cliCheck.Light();
+            cliTextLight.Child = cliTextCheck.Light();
             cliImageLight.Child = CliIsRemote()
                 ? imageConnection.RemoteCliCheck.Light()
                 : imageConnection.CliCheck.Light();
-            RefreshConnectionLights(11, () => CliIsRemote() && imageConnection.RemoteCliCheck.Failed
-                ? imageConnection.RemoteCliCheck.Light() : cliCheck.Light());
+            RefreshConnectionLights(11, () => CliIsRemote()
+                ? imageConnection.RemoteCliCheck.Light() : imageConnection.CliCheck.Light());
         }
         void RefreshApiLights()
         {
@@ -1262,28 +1277,26 @@ public static partial class AiDialogs
                 status.IsVisible = !comfyCheck.Failed;
                 RefreshConnectionLights(0, comfyCheck.Light);
             };
-            cliCheck.Changed += RefreshCliLights;
             imageConnection.CliCheck.Changed += RefreshCliLights;
             imageConnection.RemoteCliCheck.Changed += RefreshCliLights;
-            cliLocation.SelectionChanged += (_, _) => { cliCheck.Reset(); RefreshCliLocation(); };
-            cliAdapter.SelectionChanged += (_, _) =>
-            {
-                if (cliAdapter.SelectedIndex < 0) return;
-                remotePicker.SelectedIndex = cliAdapter.SelectedIndex;
-                SelectRemoteAdapter(remoteAdapters[cliAdapter.SelectedIndex]);
-                cliCheck.Reset();
-                RefreshCliLocation();
-            };
-            remotePicker.SelectionChanged += (_, _) => { if (remotePicker.SelectedIndex >= 0) cliAdapter.SelectedIndex = remotePicker.SelectedIndex; };
+            cliTextCheck.Changed += RefreshCliLights;
+            cliLocation.SelectionChanged += (_, _) => { ResetCliText(); RefreshCliLocation(); };
+            localCodex.Path.TextChanged += (_, _) => { if (!CliIsRemote()) ResetCliText(); };
+            imageConnection.CliExecutable.TextChanged += (_, _) => { if (!CliIsRemote()) { ResetCliText(); RefreshCliLocation(); } };
             provider.SelectionChanged += (_, _) => ScheduleTextCheck();
             remotePicker.SelectionChanged += (_, _) => ScheduleTextCheck();
             foreach (var input in new[] { url, sessionKey, keyEnvironment, serverUrl, localCodex.Path })
                 input.TextChanged += (_, _) => ScheduleTextCheck();
-            localCodex.Path.TextChanged += (_, _) => { cliCheck.Reset(); if (body.SelectedIndex == 11) RefreshCliLocation(); };
+            var cliTextServer = url.Text?.Trim();
             url.TextChanged += (_, _) =>
             {
+                var address = url.Text?.Trim();
+                if (address != cliTextServer)
+                {
+                    cliTextServer = address;
+                    if (CliIsRemote()) ResetCliText();
+                }
                 if (!url.IsFocused) ScheduleComfyCheck();
-                if (CliIsRemote()) cliCheck.Reset();
             };
             url.LostFocus += (_, _) => { ScheduleComfyCheck(); ScheduleTextCheck(); if (CliIsRemote()) RefreshCliLocation(); };
             timeout.ValueChanged += (_, _) => { comfyCheck.Reset(); ScheduleComfyCheck(); };
@@ -1311,7 +1324,6 @@ public static partial class AiDialogs
             ("Connection timeout", "seconds", 0, timeout, null, null),
             ("Comfy credits API key", "ключ токен авторизация", 0, sessionKey, credentials, null),
             ("Operations", "назначение модель default", 6, operationTable, null, null),
-            ("Workflows", "graph JSON prompt binding граф привязки импорт", 4, workflows.Content, null, null),
             ("Models", "checkpoint vae encoder файлы веса", 1, models, null, null),
             ("Show AI context bounds", "output selection выделение контекст", 3, showContext, null, null),
             (contextPaddingLabel, "generations margin area выделение контекст отступ генерация", GenerationsPageIndex, contextPercent, null, null),
@@ -1335,8 +1347,12 @@ public static partial class AiDialogs
             ("Automatically refresh linked files", "обновление связь", 3, linkedSources, null, null),
             ("Check for updates", "обновления", 3, updates, null, null)
         };
+        var creditAnchors = new HashSet<int>();
         foreach (var pack in fileProfiles)
+        {
+            if (pack.Engine.PaidApi) creditAnchors.Add(anchors.Count);
             anchors.Add((pack.Name, pack.Engine.Id + " model модель", 1, models, null, () => SelectFileProfile(pack)));
+        }
         var history = new Stack<int>();
         void OpenMatch()
         {
@@ -1358,6 +1374,7 @@ public static partial class AiDialogs
             for (int i = 0; i < anchors.Count; i++)
             {
                 var entry = anchors[i];
+                if (creditAnchors.Contains(i) && !HasCredits()) continue;
                 if (words.All(word => (Locale.T(entry.Title) + " " + entry.Title + " " + entry.Keywords).Contains(word, StringComparison.OrdinalIgnoreCase)))
                     matches.Items.Add(new ListBoxItem { Content = Locale.T(entry.Title), Tag = i, Padding = new Thickness(8, 4) });
             }
@@ -1415,9 +1432,13 @@ public static partial class AiDialogs
                     .FirstOrDefault(choice => choice.ModelKey == savedKey);
                 if (matching != null) return matching.Engine;
             }
+            if (assigned == null && id == null && task == AiTaskKind.Upscale && ServerMatchesDraft() && HasCredits() &&
+                service.ServerCapabilities?.NodeTypes.Contains(PartnerNodes.NanoBananaUpscale) == true)
+                return service.Engines.Find("nano-banana-3-upscale");
             var preferred = service.Engines.Find(defaultEngineId);
             return assigned ?? (preferred != null && ImageOperationModels.Supports(preferred, task) ? preferred :
-                service.Engines.Profiles.FirstOrDefault(pack => ImageOperationModels.Supports(pack, task)));
+                service.Engines.Profiles.FirstOrDefault(pack => !pack.PaidApi && ImageOperationModels.Supports(pack, task))
+                ?? service.Engines.Profiles.FirstOrDefault(pack => ImageOperationModels.Supports(pack, task)));
         }
 
         ImageModelChoice? OperationDefault(AiTaskKind task)
@@ -1515,6 +1536,23 @@ public static partial class AiDialogs
                 return Columns("2*,3*", text, field);
             }
 
+            var commonEdit = OperationDefault(AiTaskKind.ImageEdit);
+            var resetEdits = Ui.TextButton("Use the default editing model for all", () =>
+            {
+                var chosen = OperationDefault(AiTaskKind.ImageEdit);
+                if (chosen == null) return;
+                foreach (var edit in AiSetupWizard.EditTasks)
+                {
+                    var compatible = OperationChoices(edit, OperationDefault(edit))
+                        .FirstOrDefault(option => option.SelectionKey == chosen.SelectionKey);
+                    if (compatible != null) Assign(edit, compatible);
+                }
+                RenderOperations();
+            });
+            resetEdits.Name = "ResetEditingModels";
+            resetEdits.HorizontalAlignment = HorizontalAlignment.Left;
+            resetEdits.IsEnabled = commonEdit != null &&
+                OperationChoices(AiTaskKind.ImageEdit, commonEdit).Any(option => option.SelectionKey == commonEdit.SelectionKey);
             var advanced = Ui.Column(12);
             foreach (var task in AiSetupWizard.EditTasks)
                 advanced.Children.Add(Row(task, Locale.T(task.DisplayName())));
@@ -1540,7 +1578,7 @@ public static partial class AiDialogs
             };
             advanced.Children.Add(Columns("2*,3*", Ui.Label(Locale.T("Restore Viewpoint with AI")), SetupInput(repairPicker)));
             operationTable.Child = AiSetupWizard.OperationLayout(Row, advanced, () => openPrompt?.Invoke(null, null),
-                advancedOpen, value => advancedOpen = value);
+                advancedOpen, value => advancedOpen = value, resetEdits);
         }
 
         void RenderModels()
@@ -1557,7 +1595,7 @@ public static partial class AiDialogs
             var directProfiles = AiGenerationControls.VisibleOperations.Where(AiGenerationControls.IsOperationEnabled)
                 .SelectMany(imageConnection.ModelOptions)
                 .Where(choice => choice.Direct != null).DistinctBy(choice => (choice.SelectionKey,
-                    ImageOperationModels.IsUtility(choice.Direct!.Task)))
+                    Role: ImageOperationModels.IsUtility(choice.Direct!.Task) ? (AiTaskKind?)choice.Direct.Task : null))
                 .Select(choice => new ModelFileProfile(choice.Engine,
                     ImageOperationModels.IsUtility(choice.Direct!.Task) ? choice.Direct.Task : null,
                     choice.Name + " · " + Locale.T(choice.ConnectionLabel), DeliveryKey: choice.SelectionKey));
@@ -1617,7 +1655,7 @@ public static partial class AiDialogs
                     }
                     Section(0, "Создание и правка", "Create and edit", Icons.Image);
                     Section(1, "Апскейл", "Upscale", Icons.ZoomIn);
-                    Section(2, "Удаление фона", "Background removal", Icons.Mask);
+                    Section(2, "Выделение и отделение от фона", "Selection and background removal", Icons.Mask);
                     profiles = profiles.Where(p => Category(p) == category).ToArray();
                 }
             }
@@ -1778,7 +1816,7 @@ public static partial class AiDialogs
                         string role = pack.Tool switch
                         {
                             AiTaskKind.Upscale => L("Апскейл", "Upscale"),
-                            AiTaskKind.ObjectSelection => L("Удаление фона", "Background removal"),
+                            AiTaskKind.ObjectSelection => L("Выделение и отделение от фона", "Selection and background removal"),
                             _ => engine.Binding(AiTaskKind.ImageEdit) == null ? L("Создание", "Generation") : L("Создание и правка", "Create and edit")
                         };
                         var size = library == "Cloud" ? "" : engine.PaidApi ? "ComfyUI credits" : pack.Tool == null && pack.DeliveryKey == null ? AiSetupWizard.ModelSize(engine.Id) : "";
@@ -1803,7 +1841,15 @@ public static partial class AiDialogs
                             row.Children.Add(links);
                             row.Children.Add(more);
                         }
-                        else row.Children.Add(links);
+                        else
+                        {
+                            row.Children.Add(links);
+                            if (pack.Tool is { } utility)
+                                row.Children.Add(AiSetupWizard.UtilityLicense(engine, pack.File?.Identifier ??
+                                    service.Engines.ModelFor(engine, utility, files).Identifier, settingsDialog ?? owner, status));
+                            else if (pack.DeliveryKey != null)
+                                row.Children.Add(Caption("Commercial use depends on the provider terms"));
+                        }
                         if (library != "Cloud" && (!engine.PaidApi && pack.DeliveryKey == null || pack.Tool == null))
                             links.Children.Add(SetupLink(showing ? L("Закрыть параметры", "Close settings") :
                                 pack.DeliveryKey != null || engine.PaidApi ? L("Области", "Regions") :
@@ -1855,9 +1901,7 @@ public static partial class AiDialogs
         imageConnection.ApiCheckChanged += QueueRefresh;
         imageConnection.CliCheck.Changed += QueueRefresh;
         imageConnection.RemoteCliCheck.Changed += QueueRefresh;
-        cliCheck.Changed += QueueRefresh;
         comfyCheck.Changed += QueueRefresh;
-        workflows.Changed += QueueRefresh;
         models.ChoicesChanged += QueueRefresh;
 
         var navigation = Ui.Column(4, Heading("Settings", 21), search, matches);
@@ -1939,27 +1983,14 @@ public static partial class AiDialogs
                 apiFields.IsVisible = selectedProvider == "direct";
                 directPromptHost.Child = apiFields;
             }
-            if (!firstRun && (current == 11 || preview && current == 0))
-            {
-                cliPromptHost.Child = null;
-                localCodex.View.IsVisible = true;
-                cliLocalText.Child = localCodex.View;
-            }
-            else if (cliLocalText.Child != null)
-            {
-                cliLocalText.Child = null;
-                localCodex.View.IsVisible = selectedProvider == "local-codex";
-                cliPromptHost.Child = localCodex.View;
-            }
             foreach (var (destination, button) in destinations)
             {
                 var selected = current == destination ||
-                    destination == 1 && current is 4 or 8 || destination == 0 && current is 5 or 11;
+                    destination == 1 && current == 8 || destination == 0 && current is 5 or 11;
                 button.Background = selected ? Palette.SettingsSelection : Avalonia.Media.Brushes.Transparent;
             }
             scope.Text = Locale.T(current switch
             {
-                4 => "Save settings to apply workflow changes.",
                 7 => "Save settings to apply acceleration changes.",
                 0 or 5 or 11 => "Connection fields apply to operations using this connection.",
                 9 => "You can finish setup later in Settings.",
@@ -2055,17 +2086,12 @@ public static partial class AiDialogs
             {
                 var address = ComfyServerAddress.Parse(url.Text ?? "");
                 Uri? directEndpoint = null;
-                if (selectedProvider == "direct" || forgetDirect || !string.IsNullOrWhiteSpace(directKey.Text) ||
+                if (selectedProvider == "direct" && !string.IsNullOrWhiteSpace(apiModel.Text) ||
+                    forgetDirect || !string.IsNullOrWhiteSpace(directKey.Text) ||
                     apiUrl.Text != settings.EnhancerApiUrl)
                 {
                     tab = body.SelectedIndex == 5 ? 5 : 2; field = apiUrl;
                     directEndpoint = Assistant.ChatCompletionAssistantProvider.Endpoint(apiUrl.Text ?? "");
-                    if (promptEnabled.IsChecked == true && selectedProvider == "direct" && string.IsNullOrWhiteSpace(apiModel.Text))
-                    {
-                        tab = 2;
-                        field = textModelField.Child ?? apiModel;
-                        throw new FormatException("Choose the language model in Prompt enhancer.");
-                    }
                 }
                 if (selectedProvider == "compatible")
                 {
@@ -2168,10 +2194,8 @@ public static partial class AiDialogs
         settings.AiResultsBelow = resultsBelow.IsChecked == true;
         settings.AiKeepPrompt = keepPrompt.IsChecked == true;
         settings.AiShiftCanvas = shiftCanvas.IsChecked == true;
-        settings.PromptEnhancementEnabled = promptEnabled.IsChecked == true;
         ReadEnhancer(settings);
         settings.EnhancerApiCatalogs = textCatalog.Save();
-        settings.EnhancerCliModels = cliModels;
         imageConnection.Save(settings);
 
         models.Save();
@@ -2212,8 +2236,8 @@ public static partial class AiDialogs
             ?? models.FirstOrDefault() ?? current;
         AiOperationSettings Profile() => settings.OperationFor(model?.Engine.Id, AiTaskKind.Upscale, model?.Engine.PaidApi == true);
         var profile = Profile();
-        bool IsGemini() => model?.Engine.Id == GeminiImageProfile.EngineId;
-        string[] upscaleResolutions = [NanoBanana.AutoResolution, ..GeminiImageProfile.UpscaleSizes];
+        bool UsesResolution() => model?.Engine.Id == GeminiImageProfile.EngineId || model?.Engine.ApiModel == PartnerNodes.NanoBananaUpscale;
+        string[] upscaleResolutions = [NanoBanana.AutoResolution, ..GeminiImageProfile.AvailableUpscaleSizes(width, height)];
         var quality = upscaleResolutions.Contains(profile.ApiQuality) ? profile.ApiQuality : NanoBanana.AutoResolution;
         var resolution = Ui.Combo(upscaleResolutions, quality, Locale.T, value => quality = value, 100);
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
@@ -2225,7 +2249,7 @@ public static partial class AiDialogs
         var output = new Border();
         void RefreshOutput()
         {
-            var gemini = IsGemini();
+            var gemini = UsesResolution();
             dimensions.IsVisible = !gemini;
             output.Child = gemini ? resolutionForm : scaleForm;
             Refresh();
@@ -2242,6 +2266,11 @@ public static partial class AiDialogs
                 if (picker.SelectedItem is ImageModelChoice selected)
                 {
                     model = selected;
+                    var selectedProfile = Profile();
+                    quality = upscaleResolutions.Contains(selectedProfile.ApiQuality) ? selectedProfile.ApiQuality : NanoBanana.AutoResolution;
+                    resolution.SelectedIndex = Array.IndexOf(upscaleResolutions, quality);
+                    factor = selectedProfile.UpscaleFactor == 4 ? 4 : 2;
+                    scale.SelectedIndex = factor == 4 ? 1 : 0;
                     RefreshOutput();
                 }
             };
@@ -2251,7 +2280,7 @@ public static partial class AiDialogs
             CanvasDialogs.Form(("Model", modelField)), output, dimensions), "Upscale")
         { CanAccept = model?.Available == true };
         if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
-        settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, IsGemini() ? Profile() with { ApiQuality = quality } : Profile() with { UpscaleFactor = factor });
+        settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, UsesResolution() ? Profile() with { ApiQuality = quality } : Profile() with { UpscaleFactor = factor });
         settings.Save();
         return model;
     }

@@ -47,6 +47,16 @@ public sealed partial class AiTaskService : IAiTaskRunner
             return id != null && engine != null && ImageOperationModels.Supports(engine, savedOperation) ? engine : null;
         }
         var operation = ImageOperationModels.ModelTask(task);
+        if (id == null && operation == AiTaskKind.Upscale &&
+            ServerCapabilities?.NodeTypes.Contains(PartnerNodes.NanoBananaUpscale) == true)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(Credential))
+                    return Engines.Profiles.FirstOrDefault(pack => pack.ApiModel == PartnerNodes.NanoBananaUpscale) ?? engine;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
+        }
         if (overrideId == null && operation is AiTaskKind.ObjectSelection or AiTaskKind.Upscale && engine?.Binding(operation) == null)
             engine = Engines.Profiles.FirstOrDefault(pack => !pack.PaidApi && pack.Binding(operation) != null);
         return engine;
@@ -369,7 +379,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 }
                 var compatibility = EngineCompatibility.CheckWorkflow(boundGraph, capabilities);
                 if (!compatibility.IsCompatible) throw new InvalidOperationException(saved != null
-                    ? $"Workflow \"{saved.Name}\" needs {string.Join(", ", compatibility.Missing)}. Install these on the server or edit the graph in Settings → Workflows."
+                    ? $"Workflow \"{saved.Name}\" needs {string.Join(", ", compatibility.Missing)}. Install these on the server or choose a different model in Settings → Operations."
                     : CompatibilityMessage(engine, compatibility) + "\nChoose the missing models or refresh the server list in AI → ComfyUI Settings.");
                 return boundGraph;
             }
@@ -521,7 +531,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     Insert(editor, request.Task, binding.OutputMode, images, inputs.TargetBounds, inputs, binding.OutputIsComposited,
                         variants: collectVariants, appendTo: request.AppendToVariants,
                         localOutputMask: localOutputMask, preserveBiRefNetMatte: preserveBiRefNetMatte,
-                        layerOnly: layerOnly);
+                        layerOnly: layerOnly, preserveUpscalePixels: engine.ApiModel == PartnerNodes.NanoBananaUpscale);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI apply document", applyStart);
 #endif
@@ -704,7 +714,19 @@ public sealed partial class AiTaskService : IAiTaskRunner
             WorkflowExecution.NativeFluxSchedule(boundGraph);
             WorkflowMemory.Apply(boundGraph, ServerInfo, capabilities);
         }
-        if (request.Task == AiTaskKind.Upscale)
+        if (engine.ApiModel == PartnerNodes.NanoBananaUpscale)
+        {
+            var offered = PartnerPricing.Choices(capabilities, PartnerNodes.NanoBananaUpscale, "resolution");
+            var allowed = GeminiImageProfile.AvailableUpscaleSizes(inputs.SourceImage.Width, inputs.SourceImage.Height);
+            var tiers = offered.Count == 0 ? allowed : offered.Where(allowed.Contains).ToArray();
+            if (tiers.Count == 0) throw new InvalidOperationException("No compatible upscaler resolution is available.");
+            var target = request.Settings.Values.GetValueOrDefault("apiQuality") as string;
+            if (NanoBanana.IsAutoResolution(target))
+                target = request.Settings.UpscaleFactor == 4 ? "4K" : "2K";
+            boundGraph["upscale"]!["inputs"]!["resolution"] = NanoBanana.Resolution(target, NanoBanana.Model3,
+                available: tiers);
+        }
+        else if (request.Task == AiTaskKind.Upscale)
             WorkflowExecution.Upscale(boundGraph, request.Settings.UpscaleFactor, inputs.SourceImage.Width, inputs.SourceImage.Height);
         if (engine.Id.StartsWith("seedvr2", StringComparison.Ordinal))
         {

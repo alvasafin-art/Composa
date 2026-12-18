@@ -109,7 +109,7 @@ internal sealed partial class AiSetupWizard
         editingEntry = false;
         var models = Ui.Column(8);
         var roles = new[] { T("Создание и редактирование", "Generate and edit"), T("Только создание", "Generate only"),
-            T("Апскейл", "Upscale"), T("Удаление фона", "Background removal") };
+            T("Апскейл", "Upscale"), T("Выделение и отделение от фона", "Selection and background removal") };
         var id = Input(demo ? "studio/image-v2" : "", "provider/model-id", _ => {});
         var alias = Input(demo ? T("Моя модель", "My model") : "", T("Название в Composa", "Name in Composa"), _ => {});
         var role = Pick(roles, 0, _ => {});

@@ -1,7 +1,7 @@
 {
   "id": "composa-selection",
-  "modelName": "BiRefNet",
-  "displayName": "BiRefNet",
+  "modelName": "BiRefNet v2 Lite",
+  "displayName": "BiRefNet v2 Lite",
   "manifestVersion": 1,
   "minimumComfyVersion": "0.37.0",
   "requiredNodeTypes": [
@@ -14,7 +14,7 @@
   "requiredAssets": [
     {
       "kind": "backgroundRemoval",
-      "name": "birefnet.safetensors"
+      "name": "birefnet_v2_lite_dis5k_bf16.safetensors"
     }
   ],
   "workflows": [

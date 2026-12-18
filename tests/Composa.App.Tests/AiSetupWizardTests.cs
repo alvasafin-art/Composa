@@ -80,18 +80,7 @@ public class AiSetupWizardTests
             Assert.True(weightTerms.Bounds.Width > 0);
             Assert.InRange(weightTerms.TranslatePoint(default, dialog)!.Value.X + weightTerms.Bounds.Width, 0, dialog.Width);
             Assert.True(Screenshots.Save(dialog, "studio-narrow-moge-terms-" + theme));
-            Find<ToggleButton>(dialog, "LocalObjectSelection").IsChecked = true;
-            Dispatcher.UIThread.RunJobs();
-            var vitMatteTerms = Find<StackPanel>(dialog, "VitMatteWeightTerms");
-            Assert.Contains(language == "ru" ? "только для некоммерческого использования" : "for non-commercial use only",
-                Assert.Single(vitMatteTerms.Children.OfType<TextBlock>()).Text!);
-            var adobe = Assert.Single(vitMatteTerms.Children.OfType<Button>());
-            Assert.Contains("adobe-research/Deep_Image_Matting_Dataset", ToolTip.GetTip(adobe)?.ToString());
-            vitMatteTerms.BringIntoView();
-            Dispatcher.UIThread.RunJobs();
-            Assert.True(vitMatteTerms.IsEffectivelyVisible);
-            Assert.InRange(vitMatteTerms.TranslatePoint(default, dialog)!.Value.X + vitMatteTerms.Bounds.Width, 0, dialog.Width);
-            Assert.True(Screenshots.Save(dialog, "studio-narrow-vitmatte-terms-" + theme));
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<ToggleButton>(), button => button.Name == "LocalObjectSelection");
             dialog.Close(true);
             Assert.True(await pending);
             Assert.Single(settings.HiddenImageModels);

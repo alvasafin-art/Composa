@@ -168,6 +168,112 @@ public sealed class ImageConnectionTests
     }
 
     [AvaloniaFact]
+    public async Task Codex_connection_configures_text_model_and_reasoning_independently_of_images()
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var address = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}";
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var host = ServeCodexCatalogs(server, requests, deadline.Token);
+        var settings = new Settings
+        {
+            ComfyServerUrl = address, ImageGenerationRoute = ImageGenerationRoute.RemoteCodex,
+            ImageRemoteCodexModel = "image-catalog", ImageRemoteCodexEffort = "medium",
+            EnhancerProvider = "direct", EnhancerApiModel = "previous-api-model"
+        };
+        var service = new AiTaskService(() => address, Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+        var previousLanguage = Locale.Language;
+        Locale.Language = "ru";
+        var owner = new Window { Width = 1280, Height = 940 };
+        owner.Show();
+        try
+        {
+            Assert.NotEmpty((await RemoteCodexImage.DiscoverAsync(address, deadline.Token)).Models);
+            Assert.NotEmpty(await AiTaskService.DiscoverServerModels(address, "codex", "", deadline.Token));
+            var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 11);
+            if (pending.IsFaulted) await pending;
+            var dialog = Assert.Single(owner.OwnedWindows);
+            dialog.Height = 1000;
+            ComboBox Field(string name) => Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), box => box.Name == name);
+            var textModel = Field("CliTextModel");
+            var textEffort = Field("CliTextReasoningEffort");
+            var imageModel = Field("RemoteImageCodexLanguageModel");
+            var imageEffort = Field("RemoteImageCodexReasoningEffort");
+            var checks = dialog.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible &&
+                Equals(button.Content, Locale.T("Check connection"))).ToArray();
+            Assert.Equal(2, checks.Length);
+            foreach (var check in checks) check.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            for (var i = 0; i < 200 && (textModel.ItemCount == 0 || imageModel.ItemCount == 0); i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(25, deadline.Token);
+            }
+            Assert.True(textModel.ItemCount > 0 && imageModel.ItemCount > 0,
+                string.Join(" | ", requests) + " :: " + string.Join(" | ", dialog.GetVisualDescendants().OfType<TextBlock>().Where(item => item.IsEffectivelyVisible).Select(item => item.Text)));
+            Assert.Null(textModel.SelectedItem);
+            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "Улучшение текста");
+            textModel.SelectedItem = Assert.Single(textModel.Items.OfType<LocalCodex.TextModel>());
+            Assert.Equal(new[] { "default", "low", "high" }, textEffort.Items.OfType<string>());
+            Assert.Equal(new[] { "default", "medium" }, imageEffort.Items.OfType<string>());
+            textEffort.SelectedItem = "low";
+            Assert.Equal("image-catalog", Assert.IsType<RemoteCodexImage.Model>(imageModel.SelectedItem).Id);
+            Assert.Equal("medium", imageEffort.SelectedItem);
+            Assert.Equal(textModel.TranslatePoint(default, dialog)!.Value.X, imageModel.TranslatePoint(default, dialog)!.Value.X, precision: 1);
+            Assert.Equal(textEffort.TranslatePoint(default, dialog)!.Value.X, imageEffort.TranslatePoint(default, dialog)!.Value.X, precision: 1);
+            Assert.True(Screenshots.Save(dialog, "studio-settings-cli-text-and-image-ru"));
+            dialog.Close(true);
+            Assert.True(await pending);
+            Assert.Equal("codex", settings.EffectiveEnhancerProvider());
+            Assert.Equal("text-catalog", settings.EnhancerServerModels["codex"]);
+            Assert.Equal("low", settings.EnhancerEffort);
+            Assert.Equal("previous-api-model", settings.EnhancerApiModel);
+            Assert.Equal("image-catalog", settings.ImageRemoteCodexModel);
+            Assert.Equal("medium", settings.ImageRemoteCodexEffort);
+        }
+        finally
+        {
+            owner.Close();
+            Locale.Language = previousLanguage;
+            deadline.Cancel();
+            await host;
+        }
+    }
+
+    private static async Task ServeCodexCatalogs(TcpListener server, System.Collections.Concurrent.ConcurrentQueue<string> requests, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                using var client = await server.AcceptTcpClientAsync(token).ConfigureAwait(false);
+                await using var stream = client.GetStream();
+                using var reader = new StreamReader(stream, leaveOpen: true);
+                var request = await reader.ReadLineAsync(token).ConfigureAwait(false);
+                if (request == null) continue;
+                requests.Enqueue(request);
+                int length = 0;
+                while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { Length: > 0 } header)
+                    if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                        length = int.Parse(header["Content-Length:".Length..], System.Globalization.CultureInfo.InvariantCulture);
+                if (length > 0) await reader.ReadBlockAsync(new char[length], token).ConfigureAwait(false);
+                var payload = request.Split(' ')[1] switch
+                {
+                    "/system_stats" => """{"system":{"comfyui_version":"1.0"},"devices":[]}""",
+                    "/object_info" => """{"AVSPromptHelper":{"input":{"required":{}}}}""",
+                    "/avs-prompt/image-cli" => """{"protocol":1,"version":"0.4.3","adapter":"codex","models":[{"id":"image-catalog","name":"Image model","reasoning":["medium"],"is_default":true}]}""",
+                    "/avs-prompt/test" => """{"models":[{"id":"text-catalog","reasoning":["low","high"]}]}""",
+                    _ => throw new InvalidOperationException($"Unexpected catalogue request: {request}")
+                };
+                var response = Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(payload)}\r\n\r\n{payload}");
+                await stream.WriteAsync(response, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    [AvaloniaFact]
     public async Task Connection_page_fetches_api_catalogs_only_on_request_and_updates_both_status_lights()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
