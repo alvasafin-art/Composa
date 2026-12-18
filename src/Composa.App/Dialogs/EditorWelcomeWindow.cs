@@ -10,7 +10,7 @@ namespace Composa.App.Dialogs;
 internal sealed class EditorWelcomeWindow : StudioWindow
 {
     internal enum ToolPlacement { Bottom, Side }
-    internal sealed record Choice(EditorTheme Theme, string Language, ToolPlacement Tools);
+    internal sealed record Choice(EditorTheme Theme, string Language, ToolPlacement Tools, string Accent = "neutral");
 
     private readonly Image preview = new() { Stretch = Stretch.Uniform, Name = "WelcomePreview", Width = 174, Height = 118 };
     private readonly Viewbox workspacePreview = new() { Stretch = Stretch.Uniform, MaxHeight = 270 };
@@ -27,7 +27,7 @@ internal sealed class EditorWelcomeWindow : StudioWindow
         var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
         var scale = screen?.Scaling ?? 1;
         Width = Math.Min(920, (screen?.WorkingArea.Width ?? 1280) / scale - 24);
-        Height = Math.Min(464, (screen?.WorkingArea.Height ?? 800) / scale - 54);
+        Height = Math.Min(550, (screen?.WorkingArea.Height ?? 800) / scale - 54);
         MinWidth = Math.Min(780, Width);
         MinHeight = Math.Min(390, Height);
 
@@ -64,13 +64,13 @@ internal sealed class EditorWelcomeWindow : StudioWindow
             return item;
         }).ToArray());
         var choices = Ui.Column(20, Ui.Column(7, Heading("Language", 14), languages),
-            Ui.Column(7, Heading("Interface theme", 14), themes), ToolOptions());
+            Ui.Column(7, Heading("Interface theme", 14), themes), AccentOptions(), ToolOptions());
         choices.MaxWidth = 520;
         choices.VerticalAlignment = VerticalAlignment.Center;
         var previewCard = new Border { Child = workspacePreview, ClipToBounds = true, CornerRadius = Palette.SettingsCardRadius };
         previewCard.MaxWidth = 456;
         previewCard.HorizontalAlignment = HorizontalAlignment.Left;
-        previewCard.VerticalAlignment = VerticalAlignment.Top;
+        previewCard.VerticalAlignment = VerticalAlignment.Center;
         var setup = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("0.94*,1.06*"),
@@ -98,6 +98,38 @@ internal sealed class EditorWelcomeWindow : StudioWindow
         dock.Children.Add(Scroll(content));
         Content = dock;
         RefreshPreview();
+    }
+
+    private Control AccentOptions()
+    {
+        var swatches = Ui.Row(14);
+        var buttons = new List<Button>();
+        foreach (var key in new[] { "neutral", "blue", "mint", "lilac" })
+        {
+            var button = Ui.TextButton("", () =>
+            {
+                selection = selection with { Accent = key };
+                (Application.Current as App)?.ApplyTheme(selection.Theme, key);
+                foreach (var item in buttons) item.BorderThickness = new Thickness(item.Tag as string == key ? 2 : 0);
+                RefreshPreview();
+            });
+            button.Name = "Accent_" + key;
+            button.Tag = key;
+            button.Content = new Border { Background = new SolidColorBrush(Palette.AccentColor(EditorTheme.Classic, key)),
+                Width = 21, Height = 21, CornerRadius = Palette.Capsule };
+            button.Width = button.Height = 32;
+            button.MinWidth = button.MinHeight = 0;
+            button.Padding = default;
+            button.Background = Brushes.Transparent;
+            button.BorderBrush = Palette.Foreground;
+            button.BorderThickness = new Thickness(selection.Accent == key ? 2 : 0);
+            var label = Locale.T(key switch { "blue" => "Blue", "mint" => "Mint", "lilac" => "Lilac", _ => "Neutral" });
+            Avalonia.Automation.AutomationProperties.SetName(button, label);
+            ToolTip.SetTip(button, label);
+            buttons.Add(button);
+            swatches.Children.Add(button);
+        }
+        return Ui.Column(7, Heading("Accent color", 14), swatches);
     }
 
     private Control ToolOptions()
@@ -138,11 +170,13 @@ internal sealed class EditorWelcomeWindow : StudioWindow
         var canvas = new Grid { Background = Palette.Pasteboard, Children = { preview } };
         var tools = new StackPanel
         {
-            Spacing = 12, Orientation = side ? Orientation.Vertical : Orientation.Horizontal,
+            Spacing = 7, Orientation = side ? Orientation.Vertical : Orientation.Horizontal,
             Children =
             {
                 Icons.Create(Icons.Move, 16, Palette.Accent), Icons.Create(Icons.Brush, 16),
-                Icons.Create(Icons.Pen, 16), Icons.Create(Icons.Text, 16), Icons.Create(Icons.Zoom, 16)
+                Icons.Create(Icons.Pen, 16), Icons.Create(Icons.Text, 16), Icons.Create(Icons.Zoom, 16),
+                new Border { Background = Palette.SettingsFieldLine, Width = side ? 16 : 1, Height = side ? 1 : 16 },
+                Icons.Create(Icons.Image, 16), Icons.Create(Icons.AiEdit, 16), Icons.Create(Icons.ChevronRight, 14)
             }
         };
         var strip = new Border
@@ -163,14 +197,9 @@ internal sealed class EditorWelcomeWindow : StudioWindow
         }
         var fields = Ui.Column(9, Heading("Properties", 13), Caption("Size"), Caption("Fill"), Caption("Stroke"));
         fields.Margin = new Thickness(7);
-        var rail = new Border
-        {
-            Background = Palette.Panel, BorderBrush = Palette.Divider, BorderThickness = new Thickness(0, 0, 1, 0),
-            Padding = new Thickness(6, 10), Child = Ui.Column(0, Icons.Create(Icons.AiMark, 16))
-        };
         var sample = side
-            ? Columns("34,100,*,28,100", strip, layers, canvas, rail, fields)
-            : Columns("106,*,28,106", layers, canvas, rail, fields);
+            ? Columns("34,100,*,100", strip, layers, canvas, fields)
+            : Columns("106,*,106", layers, canvas, fields);
         sample.Width = 480;
         sample.Height = 270;
         sample.ColumnSpacing = 0;

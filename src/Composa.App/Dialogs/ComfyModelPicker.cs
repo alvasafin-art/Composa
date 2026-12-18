@@ -21,6 +21,7 @@ public sealed class ComfyModelPicker : StackPanel
     public event Action? ChoicesChanged;
     internal Func<string, string>? InstallLabel { get; set; }
     internal Func<string, WorkflowModelSlot, string, Task>? Install { get; set; }
+    internal bool WizardLayout { get; set; }
     internal bool InstallationBusy { get; set; }
     private AiTaskKind? tool;
     private sealed record Option(string? Name, string Label) { public override string ToString() => Label; }
@@ -152,7 +153,7 @@ public sealed class ComfyModelPicker : StackPanel
                 var selected = (combo.SelectedItem as Option)?.Name ?? workflowValue ?? slot.Default;
                 var resolved = available == null ? null : WorkflowModels.ResolveSlot(slot, selected, available);
 #if DEBUG
-                if (PreviewFiles) { warning.IsVisible = false; return; }
+                if (PreviewFiles) { install.IsVisible = warning.IsVisible = false; return; }
 #endif
                 hint.Text = Locale.Message(!connected ? "Not connected to this server." : !backendAvailable ? "This SeedVR2 backend is not installed on the server." : available == null
                     ? (service.ServerCapabilities!.NodeTypes.Contains(slot.NodeType) ? "This loader does not report a model list." : "Missing node: " + slot.NodeType)
@@ -179,7 +180,11 @@ public sealed class ComfyModelPicker : StackPanel
                 (slots.Count(other => other.Kind == slot.Kind && (other.LoaderKey != slot.LoaderKey || other.Default != slot.Default)) > 0
                     ? " · " + slot.NodeId : ""), combo), install, warning));
         }
-        foreach (var row in fields.Chunk(2)) Children.Add(StudioSettingsLayout.SetupColumns(row));
+        if (WizardLayout)
+        {
+            foreach (var field in fields.Skip(1)) Children.Add(field);
+        }
+        else foreach (var row in fields.Chunk(2)) Children.Add(StudioSettingsLayout.SetupColumns(row));
     }
 
     private static TextBlock Note(string text) => new() { Text = text, MaxWidth = 430, TextWrapping = TextWrapping.Wrap, Foreground = Palette.Secondary };

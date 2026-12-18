@@ -107,7 +107,7 @@ internal sealed partial class AiSetupWizard
     private Control ApiForm()
     {
         editingEntry = false;
-        var models = Ui.Column(8);
+        var models = Ui.Column(22);
         var roles = new[] { T("Создание и редактирование", "Generate and edit"), T("Только создание", "Generate only"),
             T("Апскейл", "Upscale"), T("Выделение и отделение от фона", "Selection and background removal") };
         var id = Input(demo ? "studio/image-v2" : "", "provider/model-id", _ => {});
@@ -119,7 +119,7 @@ internal sealed partial class AiSetupWizard
         id.Name = "ApiId";
         role.Name = "ApiRole";
         Entry? editing = null;
-        var add = Ui.Column(11);
+        var add = Ui.Column(16);
         add.IsVisible = false;
         add.PropertyChanged += (_, e) => { if (e.Property == Control.IsVisibleProperty) editingEntry = add.IsVisible; };
         Button apply = null!;
@@ -164,9 +164,11 @@ internal sealed partial class AiSetupWizard
                     entries.Remove(entry);
                     Refresh();
                 });
-                models.Children.Add(InsetRow(Columns("*,Auto,Auto", Ui.Column(4, Heading(entry.Name, 14),
+                var row = Columns("*,Auto,Auto", Ui.Column(6, Heading(entry.Name, 14),
                     Note(entry.Id + "   ·   " + roles[entry.Role] + (NativeGemini(entry) && entry.Role == 0
-                        ? T("   ·   Прозрачный фон, разделение на слои, SVG и апскейл", "   ·   Transparency, layer separation, SVG and upscale") : ""), size: 12)), edit, remove), vertical: 10));
+                        ? T("   ·   Прозрачный фон, разделение на слои, SVG и апскейл", "   ·   Transparency, layer separation, SVG and upscale") : ""), size: 12)), edit, remove);
+                row.ColumnSpacing = 20;
+                models.Children.Add(row);
             }
         }
         Refresh();
@@ -256,13 +258,26 @@ internal sealed partial class AiSetupWizard
         var keyInput = Input(apiKey, !demo && ReusingApi ? T("Сохранённый ключ можно оставить", "Keep the saved key or enter a new one") : "sk-…", v => apiKey = v, true);
         keyInput.Name = "ImageServiceKey";
         var keyField = Field(T("Ключ API", "API key"), keyInput);
-        var catalog = Ui.Column(10, Heading(T("Модели для изображений", "Image models"), 15), models, open, add);
         var connection = Ui.Column(16, SetupColumns(name, format), SetupColumns(url, keyField));
-        if (inSettings) return Ui.Column(36, connection, catalog, textService);
-        catalog.Children.Insert(1, Note(T(
-            "Для создания и правки рекомендуем Nano Banana 3 или GPT Image. Доступные модели и операции зависят от поставщика API.",
-            "Try Nano Banana 3 or GPT Image for generation and editing. Models and supported operations depend on your API provider.")));
-        return Ui.Column(20, connection, catalog, textService);
+        if (inSettings) return Ui.Column(36, connection,
+            Ui.Column(10, Heading(T("Модели для изображений", "Image models"), 15), models, open, add), textService);
+        var advice = Note(T("Для создания и правки рекомендуем Nano Banana 3. Доступные операции зависят от поставщика API.",
+            "We recommend Nano Banana 3 for creation and editing. Supported operations depend on your API provider."));
+        var modelHeader = Ui.Column(7, Heading(T("Модели для изображений", "Image models"), 17), advice);
+        var editor = new Border { Background = Palette.Panel, CornerRadius = Palette.SettingsCardRadius,
+            Padding = new Thickness(20, 18), Child = add, IsVisible = add.IsVisible };
+        var section = Ui.Column(22, modelHeader, models, open, editor);
+        void ShowEditor()
+        {
+            editor.IsVisible = add.IsVisible;
+            models.IsVisible = !add.IsVisible && entries.Count > 0;
+            textService.IsVisible = !add.IsVisible;
+            actions.IsEnabled = !add.IsVisible;
+        }
+        add.PropertyChanged += (_, e) => { if (e.Property == Control.IsVisibleProperty) ShowEditor(); };
+        models.Children.CollectionChanged += (_, _) => models.IsVisible = !add.IsVisible && entries.Count > 0;
+        ShowEditor();
+        return Ui.Column(36, connection, section, textService);
     }
     private string DownloadLabel()
     {
@@ -301,8 +316,8 @@ internal sealed partial class AiSetupWizard
             Row("models", T("Создание и редактирование", "Create and edit"),
                 models.Length > 0 ? string.Join(" · ", models) : T("Модели не выбраны", "No models selected"), DownloadLabel());
             if (!demo && HasTools) Row("tools", T("Дополнительные инструменты", "Additional tools"),
-                skipExtras ? T("Только платные инструменты", "Paid tools only") : selectedTools.Count + extra.Count > 0 ? string.Join(" · ", selectedTools.Values.Select(c => c.Name)
-                    .Concat(Additional.Select(t => t.Title))) : T("Не выбраны", "None selected"), comfy == "install" ? ExtraSize() : "");
+                selectedTools.Count + extra.Count > 0 ? string.Join(" · ", selectedTools.Values.Select(c => c.Name)
+                    .Concat(Additional.Select(t => t.Title))) : T("Не выбраны", "None selected"), comfy == "install" && extra.Count > 0 ? ExtraSize() : "");
             if (demo && comfy != "cloud") Row("tools", T("Дополнительные инструменты", "Additional tools"),
                 extra.Count > 0 ? string.Join(" · ", Additional.Select(t => t.Title)) : T("Не выбраны", "None selected"),
                 extra.Count == 0 ? "" : ExtraSize());

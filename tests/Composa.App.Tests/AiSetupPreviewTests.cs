@@ -56,7 +56,7 @@ public sealed class AiSetupPreviewTests
         void Shot(string name)
         {
             Pump();
-            if (full || name is "01-start" or "02-address" or "03-install" or "28-cli" or "07-upscale" or "18-settings-api" or "04-models" or "09-tools" or "14-library" or "19-api")
+            if (full || name is "suggestion" or "expanded-model" or "api-catalog" or "01-start" or "02-address" or "03-install" or "28-cli" or "07-upscale" or "18-settings-api" or "04-models" or "09-tools" or "14-library" or "19-api")
                 Assert.True(Screenshots.Save(view, "native-" + (full ? "" : variant + "-") + name));
         }
         try
@@ -64,6 +64,20 @@ public sealed class AiSetupPreviewTests
             Shot("01-start");
             Click("Start_comfy");
             Shot("02-address");
+            if (full)
+            {
+                Click("Next");
+                Shot("suggestion-server");
+                Click("ManualModels");
+                Find<ToggleButton>("Expand_ideogram-4.6-dev").IsChecked = true;
+                Shot("server-expanded");
+                Click("Match_ideogram-4.6-dev");
+                var dialog = Assert.Single(wizard.OwnedWindows);
+                Assert.True(Screenshots.Save(dialog, "native-match"));
+                dialog.Close(false);
+                Pump();
+                Click("Back");
+            }
             Click("Tab_install");
             Shot("03-install");
             foreach (var vendor in new[] { "AMD", "Intel", "CPU", "NVIDIA" })
@@ -72,7 +86,12 @@ public sealed class AiSetupPreviewTests
                 Assert.Equal(1.5, Find<Button>("Device_" + vendor).BorderThickness.Left);
             }
             Click("Next");
+            Shot("suggestion");
+            Click("ManualModels");
             Shot("04-models");
+            Find<ToggleButton>("Expand_ideogram-4.6-dev").IsChecked = true;
+            Shot("expanded-model");
+            Find<ToggleButton>("Expand_ideogram-4.6-dev").IsChecked = false;
             Assert.True(Find<ToggleButton>("Select_ideogram-4.6-dev").IsChecked);
             Find<Button>("License_ideogram-4.6-dev");
             Find<ToggleButton>("Select_flux3-image-klein").IsChecked = true;
@@ -108,12 +127,10 @@ public sealed class AiSetupPreviewTests
             wizard.Height = 650;
             Shot("extra-licences");
             wizard.Height = priorHeight;
-            Find<CheckBox>("SkipExtras").IsChecked = true;
-            Assert.False(Find<Button>("ExtraFast").IsEffectivelyEnabled);
+            Click("SkipExtras");
             Assert.DoesNotContain("birefnet-matting.safetensors", Files());
             Assert.DoesNotContain("seedvr2_7b_int8_convrot.safetensors", Files());
-            Shot("extra-paid");
-            Find<CheckBox>("SkipExtras").IsChecked = false;
+            Click("Back");
             Click("ExtraFast");
             Click("Next");
             Shot("08-local");
@@ -358,6 +375,7 @@ public sealed class AiSetupPreviewTests
             Find<ComboBox>("ApiFormat").SelectedIndex = 1;
             Shot("46-gpt");
             Find<ComboBox>("ApiFormat").SelectedIndex = 0;
+            Shot("api-catalog");
             Click("AddById");
             Shot("19-api");
             Find<TextBox>("ApiId").Text = "studio/image-v2";

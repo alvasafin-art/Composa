@@ -37,6 +37,7 @@ public sealed class Settings
     public double WindowHeight { get; set; } = 820;
     public bool Maximized { get; set; }
     public string Language { get; set; } = "en";
+    public string InterfaceAccent { get; set; } = "neutral";
     public EditorTheme Theme { get; set; } = EditorTheme.Classic;
     public IconStyle IconStyle { get; set; }
     public bool EditorWelcomeSeen { get; set; }

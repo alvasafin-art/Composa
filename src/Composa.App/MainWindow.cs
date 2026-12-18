@@ -77,7 +77,7 @@ public sealed partial class MainWindow : StudioWindow
         string? installationScripts = null)
     {
         if (Settings.Persist) settings.AiStorageDirectory ??= AiStorage.Preference(AiStorage.Root);
-        (Application.Current as App)?.ApplyTheme(settings.Theme);
+        (Application.Current as App)?.ApplyTheme(settings.Theme, settings.InterfaceAccent);
         selectionTool = settings.ToolPalette?.SelectionTool is Tool.SelectionBrush ? Tool.SelectionBrush : Tool.Wand;
         stampUsesPatch = settings.ToolPalette?.Patch ?? false;
         stampGroupTool = SavedStampTool(settings.ToolPalette);

@@ -765,12 +765,14 @@ public class QwenImageTests
         finally { Locale.Language = previousLanguage; owner.Close(); }
     }
 
-    [AvaloniaFact]
-    public async Task First_run_uses_the_servers_models_without_running_a_workflow()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task First_run_uses_the_servers_models_without_running_a_workflow(bool renamedVae)
     {
         var settings = new Settings { ComfyServerUrl = "http://localhost:8188" };
         // Keep the optional remote CLI discovery out of this in-memory server test.
-        var connection = new Connection { MissingHelper = true };
+        var connection = new Connection { MissingHelper = true, RenamedVae = renamedVae };
         var service = new AiTaskService(() => settings.ComfyServerUrl, Engines, _ => connection);
         var owner = new Window();
         owner.Show();
@@ -792,10 +794,34 @@ public class QwenImageTests
             await setup.PendingStep.WaitAsync(TimeSpan.FromSeconds(5));
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            var toggles = wizard.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
-            Assert.True(toggles.Any(t => t.Name == "Select_" + QwenImageWorkflow.EngineId && t.IsChecked == true),
-                string.Join(" / ", wizard.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text)));
-            Assert.DoesNotContain(toggles, t => t.Name == "Select_" + IdeogramWorkflow.EngineId);
+            if (renamedVae)
+            {
+                Assert.Contains(wizard.GetVisualDescendants().OfType<Button>(), b => b.Name == "MatchFiles" && b.IsVisible);
+                Click("MatchFiles");
+            }
+            else
+            {
+                Click("ManualModels");
+                var toggles = wizard.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
+                Assert.Contains(toggles, t => t.Name == "Select_" + QwenImageWorkflow.EngineId && t.IsChecked == true);
+                Assert.DoesNotContain(toggles, t => t.Name == "Select_" + IdeogramWorkflow.EngineId);
+                Click("Match_" + QwenImageWorkflow.EngineId);
+            }
+            var dialog = Assert.Single(wizard.OwnedWindows);
+            if (renamedVae)
+            {
+                var model = service.Engines.Find(QwenImageWorkflow.EngineId)!.ModelName;
+                dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Items.Contains(model)).SelectedItem = model;
+                Dispatcher.UIThread.RunJobs();
+            }
+            var picker = dialog.GetVisualDescendants().OfType<ComfyModelPicker>().Single();
+            var vae = service.Engines.ModelSlots(service.Engines.Find(QwenImageWorkflow.EngineId)!)
+                .First(slot => slot.Kind == EngineAssetKind.Vae);
+            picker.UseFile(vae, "shared/qwen-vae.safetensors");
+            dialog.Close(true);
+            await Task.Yield();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(settings.ComfyModelsFor(settings.ComfyServerUrl));
             Assert.Empty(settings.AiTaskEngineIds);
             Click("Next");
             if (wizard.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "ExtraFast")) Click("Next");
@@ -803,6 +829,7 @@ public class QwenImageTests
             Click("Finish");
             Assert.True(await result.WaitAsync(TimeSpan.FromSeconds(3)));
             Assert.Equal(QwenImageWorkflow.EngineId, settings.AiEngineId);
+            Assert.Equal("shared/qwen-vae.safetensors", settings.ComfyModelsFor(settings.ComfyServerUrl)[vae.Key]);
             Assert.Equal(ComfyConnectionState.Connected, service.ConnectionState);
             Assert.Empty(connection.Graphs);
         }
@@ -815,7 +842,7 @@ public class QwenImageTests
         public TimeSpan ConnectionTimeout { get; set; }
         internal List<string> Uploads { get; } = [];
         internal List<JsonObject> Graphs { get; } = [];
-        internal bool MissingAlignment, MissingHelper, Offline; internal int FailAt;
+        internal bool MissingAlignment, MissingHelper, Offline, RenamedVae; internal int FailAt;
         internal Action? OnExecute;
         internal bool DrawEdit { get; init; }
         internal string EngineId { get; init; } = QwenImageWorkflow.EngineId;
@@ -827,7 +854,10 @@ public class QwenImageTests
             var nodes = engine.RequiredNodeTypes.ToHashSet(); if (MissingAlignment) nodes.Remove("PixelDriftFix");
             nodes.UnionWith(["AVSPromptHelper", "OpenAIChatNode", "OpenAIChatConfig", "PreviewAny"]);
             if (MissingHelper) nodes.Remove("AVSPromptHelper");
-            var choices=catalog.ModelSlots(engine).ToDictionary(slot=>slot.LoaderKey,slot=>new HashSet<string> {slot.Default,"shared/qwen-vae.safetensors"});
+            var choices = catalog.ModelSlots(engine).ToDictionary(slot => slot.LoaderKey, slot =>
+                slot.Kind != EngineAssetKind.Vae ? new HashSet<string> { slot.Default } :
+                RenamedVae ? new HashSet<string> { "shared/qwen-vae.safetensors" } :
+                    new HashSet<string> { slot.Default, "shared/qwen-vae.safetensors" });
             return Task.FromResult((new ComfyServerInfo("0.43.0", "test", "test", ["NVIDIA test"]), new ComfyServerCapabilities { NodeTypes = nodes,ModelChoices=choices, NodeDefinitions = new() { ["OpenAIChatNode"] = JsonNode.Parse("""{"input":{"required":{"model":["COMBO",{"options":["gpt-6-luna"]}]}}}""")!.AsObject() } }));
         }
         public Task<string> UploadPngAsync(string semantic, SKBitmap image, CancellationToken token = default)

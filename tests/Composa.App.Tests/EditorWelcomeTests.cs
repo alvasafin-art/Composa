@@ -50,6 +50,38 @@ public sealed class EditorWelcomeTests
     }
 
     [AvaloniaFact]
+    public void Accent_options_preview_the_combined_toolbar()
+    {
+        var app = (App)Avalonia.Application.Current!;
+        var original = (Locale.Language, app.CurrentTheme, app.CurrentAccent);
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            Locale.Language = "en";
+            foreach (var theme in EditorSetup.Themes)
+            {
+                app.ApplyTheme(theme, "neutral");
+                var dialog = new EditorWelcomeWindow(owner, new(theme, "en", EditorWelcomeWindow.ToolPlacement.Bottom));
+                dialog.Show();
+                foreach (var key in new[] { "neutral", "blue", "mint", "lilac" })
+                {
+                    Press(dialog, "Accent_" + key);
+                    Assert.Equal(key, app.CurrentAccent);
+                    Assert.True(Screenshots.Save(dialog, $"welcome-{theme}-{key}"));
+                }
+                dialog.Close();
+            }
+        }
+        finally
+        {
+            Locale.Language = original.Language;
+            app.ApplyTheme(original.CurrentTheme, original.CurrentAccent);
+            owner.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Welcome_back_retains_choices_and_setup_is_remembered_for_the_profile()
     {
         var app = Assert.IsType<App>(Application.Current);

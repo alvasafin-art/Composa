@@ -36,11 +36,15 @@ public sealed class App : Application
     private FluentTheme fluent = null!;
     internal EditorTheme CurrentTheme { get; private set; } = (EditorTheme)(-1);
 
-    internal void ApplyTheme(EditorTheme selection)
+    internal string CurrentAccent { get; private set; } = "neutral";
+    internal void ApplyTheme(EditorTheme selection, string? accent = null)
     {
-        if (selection == CurrentTheme) return;
+        accent ??= CurrentAccent;
+        if (selection == CurrentTheme && accent == CurrentAccent) return;
+        CurrentAccent = accent;
         CurrentTheme = selection;
         Palette.Use(selection);
+        Palette.ApplyAccent(selection, CurrentAccent);
         var variant = selection == EditorTheme.LightNeutral ? ThemeVariant.Light : ThemeVariant.Dark;
         fluent.Palettes[variant].Accent = Palette.Accent.Color;
         // Use a neutral fill for selected controls while keeping focus rings and links legible.

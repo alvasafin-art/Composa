@@ -11,10 +11,11 @@ public sealed partial class MainWindow
 
         var originalTheme = settings.Theme;
         var originalLanguage = Locale.Language;
+        var originalAccent = settings.InterfaceAccent;
         bool firstArrangement = settings.Dock.Count == 0;
         var originalTools = firstArrangement || settings.ToolsPosition == "Bottom"
             ? ToolPlacement.Bottom : ToolPlacement.Side;
-        var choice = new EditorWelcomeWindow.Choice(originalTheme, originalLanguage, originalTools);
+        var choice = new EditorWelcomeWindow.Choice(originalTheme, originalLanguage, originalTools, originalAccent);
 
         void ApplyTools(ToolPlacement placement)
         {
@@ -38,14 +39,16 @@ public sealed partial class MainWindow
             if (chosen == null)
             {
                 settings.Language = originalLanguage;
+                settings.InterfaceAccent = originalAccent;
                 settings.Theme = originalTheme;
                 Locale.Apply(originalLanguage, this, null);
-                (Avalonia.Application.Current as App)?.ApplyTheme(originalTheme);
+                (Avalonia.Application.Current as App)?.ApplyTheme(originalTheme, originalAccent);
                 ApplyTools(originalTools);
                 break;
             }
             choice = chosen;
             settings.Language = choice.Language;
+            settings.InterfaceAccent = choice.Accent;
             settings.Theme = choice.Theme;
             var back = false;
             await ShowAiSettings(firstRun: true, firstRunBack: () => back = true);

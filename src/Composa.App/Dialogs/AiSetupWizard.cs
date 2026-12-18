@@ -248,17 +248,19 @@ internal sealed partial class AiSetupWizard
     private void Render()
     {
         var footer = actions.Children;
+        actions.IsEnabled = true;
         left.Child = null;
         var height = step switch
         {
             "start" => demo || live.ConnectionState == ComfyConnectionState.Connected ? 470 : 412,
             "comfy" => comfy == "install" ? 560 : 492,
-            "models" => 720,
-            "api" => !demo && entries.Count == 0 && !enhancePrompts ? 538 : 760,
+            "models" => !manualModels && chosen.Count == 1 && !paid && comfy != "cloud" ? 552 : 788,
+            "api" => !demo && entries.Count == 0 && !enhancePrompts ? 580 : 810,
             "local" => 566,
-            "tools" => 490,
+            "tools" => 522,
             "review" => source == "none" ? 420 : 630,
-            _ => 388
+            "cli" => 472,
+            _ => 400
         };
         if (lastHeight == 0 || Math.Abs(wizard.Height - lastHeight) < 2 && wizard.WindowState == WindowState.Normal)
         {
@@ -269,6 +271,7 @@ internal sealed partial class AiSetupWizard
                 wizard.Position = new PixelPoint(wizard.Position.X, screen.WorkingArea.Y + Math.Max(0, (screen.WorkingArea.Height - (int)((lastHeight + 35) * screen.Scaling)) / 2));
         }
         footer.Clear();
+        actions.Width = 248;
         actions.InvalidateMeasure();
         var pos = steps.IndexOf(step);
         var content = Ui.Column(12);
@@ -385,13 +388,33 @@ internal sealed partial class AiSetupWizard
             return;
         }
         var nextLabel = reviewing ? T("К сводке", "Review") : step == "comfy" ? T("Выбрать модели", "Choose models") : T("Продолжить", "Continue");
-        footer.Add(ActionButton("Next", nextLabel, () =>
+        if (step == "tools")
+        {
+            actions.Width = 340;
+            var skip = ActionButton("SkipExtras", T("Пропустить", "Skip"), () =>
+            {
+                extra.Clear();
+                selectedTools.Clear();
+                var next = reviewing ? "review" : steps[pos + 1];
+                reviewing = false;
+                Go(next);
+            });
+            skip.Classes.Add("flat");
+            footer.Add(Ui.Row(14, skip, ActionButton("Next", nextLabel, Continue, true)));
+            ((Control)footer[0]).HorizontalAlignment = HorizontalAlignment.Right;
+        }
+        else
+        {
+            actions.Width = 248;
+            footer.Add(ActionButton("Next", nextLabel, Continue, true));
+        }
+        void Continue()
         {
             if (!demo) { PendingStep = Advance(); return; }
             var next = reviewing ? "review" : steps[pos + 1];
             reviewing = false;
             Go(next);
-        }, true));
+        }
     }
 
     private string cloudKey = "";
@@ -408,6 +431,7 @@ internal sealed partial class AiSetupWizard
                     address = previousAddress;
                     previousAddress = null;
                 }
+                if (id != comfy) manualModels = false;
                 if (!demo && id != comfy) cloudKey = "";
                 comfy = id;
                 paid = id == "cloud";
@@ -453,11 +477,11 @@ internal sealed partial class AiSetupWizard
         return row;
     }
 
-    private Control CliForm() => Ui.Column(18,
+    private Control CliForm() => Ui.Column(36,
         Note(T("Для создания и редактирования изображений войдите в Codex на этом компьютере.",
             "Sign in to Codex on this computer to create and edit images."), size: 14),
         AiDialogs.SetupExecutable(draft),
-        Heading(T("Лимиты и скорость", "Limits and speed"), 15),
+        Ui.Column(9, Heading(T("Лимиты и скорость", "Limits and speed"), 16),
         Note(T("Запросы расходуют лимиты ChatGPT. В Codex доступно меньше операций, а обработка может занять больше времени.",
-            "Requests count toward your ChatGPT limits. Codex supports fewer operations and processing can take longer.")));
+            "Requests count toward your ChatGPT limits. Codex supports fewer operations and processing can take longer."))));
 }
