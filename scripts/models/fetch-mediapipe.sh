@@ -18,13 +18,21 @@ cd "$DEST"
 if [[ -f "$hash.sha256" ]] && sha256sum --status -c "$hash.sha256"; then
   exit 0
 fi
+if command -v unzip >/dev/null; then
+  extract() { unzip -p "$1" "$2"; }
+elif command -v 7z >/dev/null; then
+  extract() { 7z x -tzip -so "$1" "$2"; }
+else
+  echo 'MediaPipe extraction requires unzip or 7-Zip.' >&2
+  exit 1
+fi
 tmp="$(mktemp -d)"
 trap 'rm -f "$tmp/wheel" "$tmp"/libmediapipe.* "$tmp/MediaPipe-LICENSE.txt" "$tmp/sums"; rmdir "$tmp"' EXIT
 curl -fsSL --retry 3 "https://files.pythonhosted.org/packages/$path/mediapipe-1.4.0-py3-none-$platform.whl" -o "$tmp/wheel"
 echo "$hash *$tmp/wheel" | sha256sum --status -c -
-unzip -p "$tmp/wheel" "mediapipe/tasks/c/$library" > "$tmp/$library"
+extract "$tmp/wheel" "mediapipe/tasks/c/$library" > "$tmp/$library"
 test -s "$tmp/$library"
-unzip -p "$tmp/wheel" "mediapipe-1.4.0.dist-info/licenses/LICENSE" > "$tmp/MediaPipe-LICENSE.txt"
+extract "$tmp/wheel" "mediapipe-1.4.0.dist-info/licenses/LICENSE" > "$tmp/MediaPipe-LICENSE.txt"
 (
   cd "$tmp"
   sha256sum "$library" MediaPipe-LICENSE.txt > sums

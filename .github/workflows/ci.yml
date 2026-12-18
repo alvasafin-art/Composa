@@ -149,6 +149,8 @@ jobs:
           tar -xf dist/*linux-x64.tar.gz -C "$unpack"
           PREFIX="$unpack/prefix" bash "$unpack"/composa-*/install.sh
           test -x "$unpack/prefix/bin/composa"
+          test -s "$unpack/prefix/lib/composa/libmediapipe.so"
+          test -s "$unpack/prefix/lib/composa/model-licenses/MediaPipe-LICENSE.txt"
           runtime="$unpack/prefix/lib/composa/scripts/panorama"
           for file in standalone.py onnx_gpu.py requirements-linux-cuda-x86_64.lock requirements-linux-rocm-x86_64.lock requirements-linux-xpu-x86_64.lock; do
             test -s "$runtime/$file"
