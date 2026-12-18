@@ -168,6 +168,11 @@ public sealed class Settings
                 || route == AI.ImageGenerationRoute.RemoteCodex && !AI.ImageOperationModels.IsUtility(task))) return route;
         if (task == Composa.AI.AiTaskKind.ObjectSelection)
             return ObjectSelectionModel == ObjectSelectionSource.ComfyUI ? AI.ImageGenerationRoute.ComfyWorkflow : AI.ImageGenerationRoute.BuiltIn;
+        if (AI.GeminiImageProfile.IsSpecialOperation(task) &&
+            ImageRouteFor(Composa.AI.AiTaskKind.ImageEdit) == AI.ImageGenerationRoute.DirectApi &&
+            (ImageOperationApiModels.GetValueOrDefault(Composa.AI.AiTaskKind.ImageEdit) ?? ImageGenerationApiModel)
+                is AI.NanoBanana.Model3 or AI.GeminiImageProfile.GatewayModel)
+            return AI.ImageGenerationRoute.DirectApi;
         return task is Composa.AI.AiTaskKind.GenerateImage or Composa.AI.AiTaskKind.ImageEdit or Composa.AI.AiTaskKind.GenerativeFill
             ? ImageGenerationRoute : AI.ImageGenerationRoute.ComfyWorkflow;
     }
@@ -224,6 +229,7 @@ public sealed class Settings
         return task switch
         {
             Composa.AI.AiTaskKind.GenerateImage => "chatgpt-image-2.5",
+            Composa.AI.AiTaskKind.GenerateSvg or Composa.AI.AiTaskKind.DecomposeImage => "nano-banana-3",
             Composa.AI.AiTaskKind.Upscale => "composa-upscale",
             Composa.AI.AiTaskKind.ObjectSelection or Composa.AI.AiTaskKind.SelectSubject => "composa-selection",
             _ => "flux2-klein-intel-xpu"

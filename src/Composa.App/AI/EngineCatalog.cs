@@ -38,7 +38,7 @@ public sealed class EngineCatalog
 
     internal ImageModelChoice ModelFor(EngineProfile engine, AiTaskKind task, IReadOnlyDictionary<string, string> choices)
     {
-        string? asset = engine.ApiModel;
+        string? asset = PartnerNodes.IsNanoBananaUpscale(engine, task) ? PartnerNodes.NanoBananaUpscale : engine.ApiModel;
         var title = engine.ModelName;
         WorkflowModelSlot? fileSlot = null;
         var binding = engine.Binding(task);

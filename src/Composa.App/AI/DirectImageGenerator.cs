@@ -37,6 +37,8 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal bool NativeGeminiConnection => (ApiProvider is ImageApiProvider.Automatic or ImageApiProvider.Gemini) &&
         Uri.TryCreate(ApiAddress, UriKind.Absolute, out var address) && GeminiImageProfile.IsNativeAddress(address);
     internal bool HasGeminiProfile => IsGemini && ModelFamily != ImageModelFamily.Basic;
+    internal bool IsNanoBanana3 => Route == ImageGenerationRoute.DirectApi &&
+        Model is NanoBanana.Model3 or GeminiImageProfile.GatewayModel;
     internal DirectImageApi Api => DirectImageApi.Parse(ApiAddress, ApiProvider);
     internal string? GatewayProfileId
     {
@@ -80,20 +82,30 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     {
         Task = task,
         Route = settings.ImageRouteFor(task),
-        ApiModel = settings.ImageOperationApiModels.GetValueOrDefault(task) ??
-            (task == AiTaskKind.Upscale && settings.ImageRouteFor(task) == ImageGenerationRoute.DirectApi &&
-                From(settings).NativeGeminiConnection && settings.ImageModelFamily != ImageModelFamily.Basic
-                    ? NanoBanana.Model3 : ImageOperationModels.IsUtility(task) ? "" : settings.ImageGenerationApiModel),
+        ApiModel = settings.ImageOperationApiModels.GetValueOrDefault(task) ?? DefaultApiModel(settings, task),
         UtilityPath = task == AiTaskKind.Upscale ? settings.UpscaleCliPath : settings.SegmentationCliPath,
         UtilityModel = settings.SegmentationCliModel
     };
+
+    private static string DefaultApiModel(Settings settings, AiTaskKind task)
+    {
+        var editingModel = settings.ImageOperationApiModels.GetValueOrDefault(AiTaskKind.ImageEdit) ?? settings.ImageGenerationApiModel;
+        if (GeminiImageProfile.IsSpecialOperation(task) && settings.ImageRouteFor(task) == ImageGenerationRoute.DirectApi)
+        {
+            if (editingModel is NanoBanana.Model3 or GeminiImageProfile.GatewayModel) return editingModel;
+            if (task == AiTaskKind.Upscale && From(settings).NativeGeminiConnection && settings.ImageModelFamily != ImageModelFamily.Basic)
+                return NanoBanana.Model3;
+        }
+        return ImageOperationModels.IsUtility(task) ? "" : settings.ImageGenerationApiModel;
+    }
 
     internal EngineProfile PromptProfile() => new()
     {
         Id = Id, DisplayName = IsGemini ? "Nano Banana 3" : GatewayProfileId != null ? "Nano Banana 3 · " + Api.Protocol : Label,
         ModelName = Model, ApiModel = Model,
-        Tasks = Operations.Where(task => HasGeminiProfile || !GeminiImageProfile.IsLayered(task))
-            .Select(task => new EngineTaskBinding { Task = task }).ToList()
+        Tasks = Operations.Where(task => IsNanoBanana3 || !GeminiImageProfile.IsLayered(task))
+            .Select(task => new EngineTaskBinding { Task = task,
+                SupportsReferenceImages = task is not (AiTaskKind.DecomposeImage or AiTaskKind.Upscale) }).ToList()
     };
 
     internal static string RouteLabel(ImageGenerationRoute route) => route switch
@@ -140,7 +152,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
 
     internal string? Availability(AiTaskKind task, int references = 0)
     {
-        if (GeminiImageProfile.IsLayered(task) && !HasGeminiProfile)
+        if (GeminiImageProfile.IsLayered(task) && !IsNanoBanana3)
             return "Connect Nano Banana 3 through the Google Gemini API.";
         if (Route == ImageGenerationRoute.RemoteCodex)
         {
@@ -159,10 +171,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         if (string.IsNullOrWhiteSpace(ApiModel)) return "Choose the image model in AI Settings → Image generation.";
         if (NativeGeminiConnection && !IsGemini)
             return "Choose Nano Banana 3 for the Google Gemini image connection.";
-        if (IsGemini && task == AiTaskKind.Upscale && !HasGeminiProfile)
-            return "Select the Nano Banana 3 model family to use Gemini upscale.";
-        if (task == AiTaskKind.Upscale && GatewayProfileId != null)
-            return "This API provider offers Nano Banana 3 for generation and editing.";
+        // The provider's live model check runs when the operation starts.
         try
         {
             return string.IsNullOrWhiteSpace(ReadKey(Api.CredentialEndpoint))
@@ -171,6 +180,21 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         catch (FormatException error) { return error.Message; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         { return "Composa could not read the saved image API key."; }
+    }
+
+    internal async Task VerifyNanoBananaOperationAsync(AiTaskKind task, CancellationToken token)
+    {
+        if (!IsNanoBanana3 || !GeminiImageProfile.IsSpecialOperation(task)) return;
+        var api = Api;
+        var key = ReadKey(api.CredentialEndpoint)
+            ?? throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
+        try { await NanoBananaApiCapabilities.VerifyAsync(api, Model, task, key, token); }
+        catch (Exception error) when (!token.IsCancellationRequested &&
+            error is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+        {
+            throw new AiOperationUnavailableException(string.Format(Locale.T("Could not check {0} on {1}. Check the connection and try again."),
+                Locale.T(task.DisplayName()), api.Protocol));
+        }
     }
 
     internal async Task<SKBitmap> GenerateAsync(string prompt, int width, int height, CancellationToken token,

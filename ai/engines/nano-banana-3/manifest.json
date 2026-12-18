@@ -18,9 +18,15 @@
       "outputNodes": [
         "save"
       ]
-    }
+    },
+    { "id": "svg", "file": "workflows/svg.json", "outputNodes": ["save", "saveSvg"] },
+    { "id": "upscale", "file": "workflows/upscale.json", "outputNodes": ["save"] }
   ],
   "tasks": [
+    { "task": "GenerateSvg", "workflow": "svg", "outputMode": "newLayer" },
+    { "task": "DecomposeImage", "workflow": "image", "outputMode": "layerGroup", "supportsReferenceImages": false },
+    { "task": "Upscale", "workflow": "upscale", "outputMode": "newLayer",
+      "inputs": { "sourceImage": { "nodeId": "source", "input": "image" } } },
     {
       "task": "GenerateImage",
       "workflow": "image",

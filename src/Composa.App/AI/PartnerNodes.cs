@@ -12,6 +12,13 @@ internal static class PartnerNodes
     internal const string RemoveBackground = "RecraftRemoveBackgroundNode";
     internal const string Upscale = "RecraftCrispUpscaleNode";
     internal const string NanoBananaUpscale = "GeminiNanoBanana3Upscale";
+    internal const string NanoBananaSvg = "GeminiNanoBanana3SVG";
+
+    internal static bool IsNanoBananaUpscale(EngineProfile engine, AiTaskKind task) =>
+        task == AiTaskKind.Upscale && engine.ApiModel is NanoBanana.Model3 or NanoBananaUpscale;
+
+    internal static bool IsNanoBananaUtility(EngineProfile engine, AiTaskKind task) =>
+        IsNanoBananaUpscale(engine, task) || engine.ApiModel == NanoBanana.Model3 && GeminiImageProfile.IsLayered(task);
     internal static bool IsTool(string? model) => model is RemoveBackground or Upscale or NanoBananaUpscale;
 
     public static string NodeFor(string model) => model switch

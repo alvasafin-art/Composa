@@ -72,6 +72,10 @@ internal sealed class DirectImageApi
         return new(new Uri(uri.GetLeftPart(UriPartial.Authority) + (path.Length == 0 ? "/v1" : path)), format);
     }
 
+    internal Uri OpenRouterImageEndpoints(string model) =>
+        new(baseAddress.AbsoluteUri.TrimEnd('/') + "/images/models/" +
+            string.Join("/", model.Split('/').Select(Uri.EscapeDataString)) + "/endpoints");
+
     internal Uri Endpoint(bool edit)
     {
         var prefix = baseAddress.AbsoluteUri.TrimEnd('/');

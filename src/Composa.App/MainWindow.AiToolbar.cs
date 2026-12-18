@@ -219,7 +219,8 @@ public sealed partial class MainWindow
             OpenToolbarPrompt(task);
             return;
         }
-        if (!CanRunAi(task)) { _ = ShowAiSettings(0, operation: task); return; }
+        if (!CanRunAi(task) && !GeminiImageProfile.IsSpecialOperation(task))
+        { _ = ShowAiSettings(0, operation: task); return; }
         if (task == AiTaskKind.RemoveObject && session.Selection == null)
         {
             HideToolbarPrompt(true);

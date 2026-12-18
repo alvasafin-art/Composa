@@ -212,7 +212,7 @@ public sealed partial class ComfyClient : IComfyConnection
     }
 
     internal static bool UsesApiCredits(JsonObject workflow) =>
-        workflow.Any(node => node.Value?["class_type"]?.GetValue<string>() is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or "OpenAIChatNode" or PartnerNodes.SeedreamNode or PartnerNodes.RemoveBackground or PartnerNodes.Upscale or PartnerNodes.NanoBananaUpscale);
+        workflow.Any(node => node.Value?["class_type"]?.GetValue<string>() is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or PartnerNodes.NanoBananaSvg or "OpenAIChatNode" or PartnerNodes.SeedreamNode or PartnerNodes.RemoveBackground or PartnerNodes.Upscale or PartnerNodes.NanoBananaUpscale);
 
     public async Task<string> SubmitAsync(JsonObject workflow, Guid clientId, CancellationToken cancellationToken = default)
     {
@@ -412,9 +412,26 @@ public sealed partial class ComfyClient : IComfyConnection
 
     public Task<JsonDocument> HistoryAsync(string promptId, CancellationToken cancellationToken = default) => GetJson("history/" + Uri.EscapeDataString(promptId), cancellationToken);
 
+    private static string ResultPath(ComfyImageReference image) =>
+        $"view?filename={Uri.EscapeDataString(image.Filename)}&subfolder={Uri.EscapeDataString(image.Subfolder)}&type={Uri.EscapeDataString(image.Type)}";
+
+    public async Task<byte[]> DownloadSvgAsync(ComfyImageReference image, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(http.Timeout);
+        var token = deadline.Token;
+        using var response = await Send(ResultPath(image), null, token, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        await EnsureSuccess(response, token).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var output = new MemoryStream();
+        await TransferProgress.CopyAsync(stream, output, "Downloading SVG…", response.Content.Headers.ContentLength,
+            Transfer, token, Composa.Model.SmartObjectSource.MaxOriginalSvgBytes).ConfigureAwait(false);
+        return output.ToArray();
+    }
+
     public async Task<SKBitmap> DownloadAsync(ComfyImageReference image, CancellationToken cancellationToken = default)
     {
-        var query = $"view?filename={Uri.EscapeDataString(image.Filename)}&subfolder={Uri.EscapeDataString(image.Subfolder)}&type={Uri.EscapeDataString(image.Type)}";
+        var query = ResultPath(image);
         var progress = Transfer;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(http.Timeout);
@@ -425,6 +442,14 @@ public sealed partial class ComfyClient : IComfyConnection
         await using var stream = await MeasuredHttpContent.ReadResultAsync(response.Content, progress,
             http.MaxResponseContentBufferSize, token).ConfigureAwait(false);
         return ImageFiles.Load(stream, image.Filename, Composa.Model.ColorDepth.Eight);
+    }
+
+    public async Task<ComfyServerCapabilities> ReadCapabilitiesAsync(CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(ConnectionTimeout);
+        using var objects = await GetJson("object_info", timeout.Token).ConfigureAwait(false);
+        return ParseCapabilities(objects.RootElement);
     }
 
     private async Task<JsonDocument> GetJson(string path, CancellationToken cancellationToken)
@@ -487,7 +512,7 @@ public sealed partial class ComfyClient : IComfyConnection
         {
             if (node.Value.ValueKind != JsonValueKind.Object) throw new JsonException(InvalidNodes);
             nodes.Add(node.Name);
-            if ((node.Name is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or "OpenAIChatNode" or "OpenAIChatConfig" or PartnerNodes.SeedreamNode || node.Name.StartsWith("SeedVR2", StringComparison.Ordinal))
+            if ((node.Name is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or PartnerNodes.NanoBananaSvg or "OpenAIChatNode" or "OpenAIChatConfig" or PartnerNodes.SeedreamNode || node.Name.StartsWith("SeedVR2", StringComparison.Ordinal))
                 && JsonNode.Parse(node.Value.GetRawText()) is JsonObject definition) definitions[node.Name] = definition;
             if (!node.Value.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object) continue;
             foreach (var sectionName in new[] { "required", "optional" })

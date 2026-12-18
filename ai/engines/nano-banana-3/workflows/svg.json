@@ -1,0 +1,5 @@
+{
+  "gpt": {"class_type":"GeminiNanoBanana3SVG","inputs":{"prompt":"","resolution":"2K","thinking_level":"MINIMAL","seed":0}},
+  "saveSvg": {"class_type":"SaveSVGNode","inputs":{"svg":["gpt",0],"filename_prefix":"Composa/nano-banana-3"}},
+  "save": {"class_type":"SaveImage","inputs":{"images":["gpt",1],"filename_prefix":"Composa/nano-banana-3-svg-preview"}}
+}
