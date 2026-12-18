@@ -22,8 +22,7 @@ internal sealed partial class AiSetupWizard
         service = new(() => "", Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
         draft = new()
         {
-            EnhancerCodexModel = "gpt-5.4", ImageCodexLanguageModel = "gpt-5.4", ImageCodexDisplayName = "GPT Image",
-            EnhancerCliModels = new() { ["local-codex"] = ["gpt-5.4", "gpt-5.4-mini"] }
+            EnhancerCodexModel = "gpt-5.4", ImageCodexLanguageModel = "gpt-5.4", ImageCodexDisplayName = "GPT Image"
         };
         chosen.Add("ideogram-4.6-dev");
         apiName = Samples[0].Provider;

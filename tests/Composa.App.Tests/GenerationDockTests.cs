@@ -1514,6 +1514,16 @@ public class GenerationDockTests
             await Run("AiRun");
             Screenshots.Save(window, "ai-toolbar-done");
             Assert.Single(session.AiVariantGroup!.Children);
+            var resultId = session.AiVariantGroup!.Id;
+            session.Apply("Move AI result", () =>
+            {
+                var layer = session.AiVariantGroup!.Children[0];
+                layer.Transform = layer.Transform with { X = layer.Transform.X + 12 };
+            });
+            session.Undo();
+            var restoredVariant = session.Document.Find(resultId)!.Children[0];
+            session.SetVisible(restoredVariant, false);
+            session.SetVisible(restoredVariant, true);
             prompt.Text = "Сохрани фактуру керамики и тёплые оттенки";
             await Run("AiRepeat");
             Assert.Equal(2, session.AiVariantGroup!.Children.Count);

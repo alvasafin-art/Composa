@@ -14,7 +14,7 @@ namespace Composa.Model;
 public sealed class History
 {
     /// <summary>An undo entry holds the state before its step; a redo entry holds the state after it. Either way <c>Id</c> names the state after the step.</summary>
-    private sealed record Entry(string Name, Document State, long Id);
+    private sealed record Entry(string Name, Document State, long Id, Guid? VariantVisibility);
 
     /// <summary>One row of the History panel: a state, named after the step that led to it.</summary>
     public readonly record struct Step(string Name, long Id);
@@ -67,8 +67,20 @@ public sealed class History
 
     public int CurrentIndex => undo.Count;
 
+    /// <summary>Tests whether only visibility of the given result group changed after a known state.</summary>
+    public bool MatchesAiInputs(long state, Guid group)
+    {
+        for (var i = undo.Count - 1; i >= 0; i--)
+        {
+            var entry = undo[i];
+            if (entry.Id == state) return true;
+            if (entry.VariantVisibility != group) return false;
+        }
+        return baseId == state;
+    }
+
     /// <summary>Records the state as it was before an edit named <paramref name="name"/>.</summary>
-    public void Push(string name, Document before)
+    public void Push(string name, Document before, Guid? variantVisibility = null)
     {
         if (bitmapUses == null)
         {
@@ -78,7 +90,7 @@ public sealed class History
             foreach (var entry in undo) CountBitmaps(entry.State, adding: true);
         }
         CountBitmaps(before, adding: true);
-        undo.Add(new Entry(name, before, nextId++));
+        undo.Add(new Entry(name, before, nextId++, variantVisibility));
         redo.Clear();
         Trim();
     }
@@ -127,10 +139,11 @@ public sealed class History
     {
         if (undo.Count < 2) return;
         var before = undo[^2].State;
-        var after = undo[^1].Id;
+        var after = undo[^1];
+        var visibility = undo[^2].VariantVisibility == after.VariantVisibility ? after.VariantVisibility : null;
         CountBitmaps(undo[^1].State, adding: false);
         undo.RemoveRange(undo.Count - 2, 2);
-        undo.Add(new Entry(name, before, after));
+        undo.Add(new Entry(name, before, after.Id, visibility));
     }
 
     /// <summary>Drops the newest undo entry without applying it, for edits that turned out to change nothing.</summary>

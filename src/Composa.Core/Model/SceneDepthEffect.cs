@@ -124,7 +124,7 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
 
     public float Sample(SKPoint documentPoint) => Sampler().Depth(documentPoint.X, documentPoint.Y);
 
-    public SceneDepthEffect Paint(SKPoint start, SKPoint end, float radius, bool reveal)
+    public SceneDepthEffect Paint(SKPoint start, SKPoint end, float radius, bool reveal, float hardness = 1)
     {
         var width = Registration.CanvasWidth;
         var height = Registration.CanvasHeight;
@@ -139,10 +139,39 @@ public sealed record SceneDepthEffect(SceneDepthKind Kind, SceneDepthControls Co
         {
             if (Brush == null) canvas.Clear(Kind == SceneDepthKind.SceneLight && Controls.Light?.Directional == true
                 ? reveal ? SKColors.Black : SKColors.White : SKColors.Transparent);
-            canvas.SetMatrix(inverse);
-            if (start == end) canvas.DrawCircle(start, radius, paint);
-            else canvas.DrawLine(start, end, paint);
+            if (hardness >= 1)
+            {
+                canvas.SetMatrix(inverse);
+                if (start == end) canvas.DrawCircle(start, radius, paint);
+                else canvas.DrawLine(start, end, paint);
+            }
             canvas.Flush();
+        }
+        if (hardness < 1 && inverse.TryInvert(out var toDocument))
+        {
+            var area = SKRect.Create(Math.Min(start.X, end.X) - radius, Math.Min(start.Y, end.Y) - radius,
+                Math.Abs(end.X - start.X) + radius * 2, Math.Abs(end.Y - start.Y) + radius * 2);
+            var bounds = SKRectI.Intersect(SKRectI.Ceiling(inverse.MapRect(area)), brush.Info.Rect);
+            if (bounds.IsEmpty) { brush.Dispose(); return this; }
+            var delta = end - start;
+            var lengthSquared = delta.X * delta.X + delta.Y * delta.Y;
+            var inner = radius * Math.Clamp(hardness, 0, 1);
+            var color = reveal ? 1f : 0f;
+            var pixels = new PixelBuffer(brush);
+            for (int y = bounds.Top; y < bounds.Bottom; y++)
+            for (int x = bounds.Left; x < bounds.Right; x++)
+            {
+                var point = toDocument.MapPoint(new SKPoint(x + .5f, y + .5f)) - start;
+                var t = lengthSquared == 0 ? 0 : Math.Clamp((point.X * delta.X + point.Y * delta.Y) / lengthSquared, 0, 1);
+                var distance = SKPoint.Distance(point, new SKPoint(delta.X * t, delta.Y * t));
+                if (distance >= radius) continue;
+                var coverage = 1 - SceneDepthSampler.Smooth(inner, radius, distance);
+                var previous = pixels.Read(x, y);
+                pixels.Write(x, y, new(previous.R * (1 - coverage) + color * coverage,
+                    previous.G * (1 - coverage) + color * coverage, previous.B * (1 - coverage) + color * coverage,
+                    previous.A * (1 - coverage) + coverage));
+            }
+            Pixels.Invalidate(brush);
         }
         return this with { Brush = brush, BrushPlacement = placement };
     }

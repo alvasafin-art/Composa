@@ -155,6 +155,20 @@ public sealed class ImageConnectionTests
             Assert.Equal(selected.Efforts.Prepend("default").Distinct(StringComparer.Ordinal), reasoning.Items.OfType<string>());
             var effort = selected.Efforts.Last();
             reasoning.SelectedItem = effort;
+            var executable = Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Name == "ImageCodexExecutable");
+            var originalPath = executable.Text;
+            executable.Text = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "codex.exe");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(models.Items);
+            Assert.False(models.IsEnabled);
+            executable.Text = originalPath;
+            while (models.ItemCount == 0)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(30, deadline.Token);
+            }
+            Assert.Equal(selected.Id, Assert.IsType<LocalCodex.TextModel>(models.SelectedItem).Id);
+            Assert.Equal(effort, reasoning.SelectedItem);
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Text is "saved-esrgan" or "saved-rembg" or "saved-mask");
             Assert.True(Screenshots.Save(dialog, "studio-settings-cli-image-model"));
             dialog.Close(true);

@@ -431,6 +431,7 @@ public static partial class AiDialogs
             modelFamily = settings.ImageModelFamily;
             var codex = new CodexConnectionFields(settings.ImageGenerationCodexPath, "gpt-image-2", showModel: false, firstRun: firstRun);
             path = codex.Path;
+            path.Name = "ImageCodexExecutable";
             url = new TextBox { Text = settings.ImageGenerationApiUrl, Name = "ImageGenerationApiUrl" };
             var model = new TextBox { Text = settings.ImageGenerationApiModel };
             displayName = new TextBox { Text = settings.ImageApiDisplayName, PlaceholderText = Locale.T("Direct image API") };
@@ -665,7 +666,7 @@ public static partial class AiDialogs
 
             async Task<string> DiscoverImageModels(CancellationToken token)
             {
-                await LocalCodex.CheckInstallationAsync(path.Text, token);
+                PresentModels([]);
                 var models = await LocalCodex.DiscoverModelsAsync(path.Text ?? "", token, forImageGeneration: true);
                 token.ThrowIfCancellationRequested();
                 PresentModels(models);
@@ -686,7 +687,8 @@ public static partial class AiDialogs
                 var count = await catalog.FetchAsync(token, import: false);
                 return count > 0 ? "Connected" : "The API reported no models.";
             }, "", buttonText: "Check connection");
-            CliCheck = new ConnectionCheck(lifetime, DiscoverImageModels, "", automatic: true);
+            CliCheck = new ConnectionCheck(lifetime, DiscoverImageModels, "", buttonText: "Check connection");
+            CliCheck.Changed += () => { if (!CliCheck.Passed) PresentModels([]); };
             void RefreshIndicator() => SetupIndicator.Child = route == ImageGenerationRoute.DirectApi
                 ? catalog.CheckStatus : CheckStatus(check);
             void Refresh()

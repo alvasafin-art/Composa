@@ -69,6 +69,8 @@ public sealed partial class MainWindow : StudioWindow
     private readonly Recovery? recovery = Settings.Persist ? new Recovery() : null;
     // The status bar shows a problem in orange, or a note in the hint's color, in place of the tool hint until the next command.
     private string? problem, note;
+    private string? aiWarning;
+    private IDisposable? aiWarningTimer;
 
     public MainWindow(string? automationDirectory = null)
         : this(automationDirectory, url => new ComfyClient(url)) { }
@@ -362,6 +364,7 @@ public sealed partial class MainWindow : StudioWindow
         Closing += OnClosing;
         Closed += (_, _) =>
         {
+            ClearAiWarning();
             CancelProjectOpening();
             automationCancellation?.Cancel(); assistantServer.Dispose(); aiControl?.Dispose(); imageExchange?.Dispose();
             foreach (var references in documentAiReferences.Values) DisposeAiReferences(references);
@@ -681,6 +684,7 @@ public sealed partial class MainWindow : StudioWindow
             if (HarmonizeFor(next) != shadow) shadow.Analysis?.Cancel();
         }
         if (session != next && CameraFor(session) is { } previousCamera) StopCameraWork(previousCamera);
+        if (session != next) ClearAiWarning();
         session = next;
         TrackAiEditorInput(null);
         libraryPanel.TrackInput(null);
@@ -1543,7 +1547,7 @@ public sealed partial class MainWindow : StudioWindow
 
     private void UpdateStatus()
     {
-        var warning = problem ?? recovery?.Warning ?? TextFrameWarning();
+        var warning = problem ?? aiWarning ?? recovery?.Warning ?? TextFrameWarning();
         warningText.Text = Locale.Message(warning ?? "");
         canvasWarning.IsVisible = !string.IsNullOrEmpty(warningText.Text);
         hintText.Text = Locale.Message((saving.Count > 0

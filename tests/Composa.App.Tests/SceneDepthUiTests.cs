@@ -330,10 +330,17 @@ public sealed class SceneDepthUiTests
         finally { Close(window, owner, project); }
     }
 
-    [AvaloniaFact]
-    public async Task Directional_lights_are_separate_layers_with_independent_masks()
+    [AvaloniaTheory]
+    [InlineData(EditorTheme.Classic, "ru", 1340)]
+    [InlineData(EditorTheme.LightNeutral, "en", 900)]
+    public async Task Directional_lights_are_separate_layers_with_independent_masks(EditorTheme theme, string language, int width)
     {
-        var window = new MainWindow { Width = 1340, Height = 840 };
+        var app = Assert.IsType<App>(Application.Current);
+        var previousTheme = app.CurrentTheme;
+        var previousLanguage = Locale.Language;
+        Locale.Language = language;
+        var window = new MainWindow { Width = width, Height = 840 };
+        app.ApplyTheme(theme);
         var owner = EditorSession.NewCanvas(320, 220, new SKColor(77, 77, 77));
         window.Show();
         window.AddSession(owner);
@@ -347,7 +354,31 @@ public sealed class SceneDepthUiTests
             Assert.True(first.Adopt(first.CaptureInput(), map));
             Assert.True(await window.WaitSceneLight());
             Assert.NotNull(window.GetVisualDescendants().OfType<Composa.App.Controls.LightDirectionPad>().SingleOrDefault());
-            first.Paint(new SKPoint(60, 90), new SKPoint(70, 90), 20, reveal: true);
+            Button FindButton(string name) => window.GetVisualDescendants().OfType<Button>().Single(button => button.Name == name);
+            var addLight = FindButton("SceneLightAdd");
+            Assert.IsType<Viewbox>(addLight.Content);
+            Assert.Equal(Locale.T("Add light"), Avalonia.Automation.AutomationProperties.GetName(addLight));
+            var maskControls = window.GetVisualDescendants().OfType<Expander>().Single(control => control.Name == "DepthRayObstacles");
+            maskControls.IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
+            var hardness = window.GetVisualDescendants().OfType<Composa.App.Controls.SliderField>().Single(control => control.Name == "DepthBrushHardness");
+            Assert.Equal(100, hardness.Value);
+            Press(window, "DepthPaintAdd");
+            var paint = FindButton("DepthPaintAdd");
+            var remove = FindButton("DepthClearBrush");
+            window.UpdateLayout();
+            Assert.Equal(paint.TranslatePoint(default, window)!.Value.X, remove.TranslatePoint(default, window)!.Value.X, 1);
+            Assert.Equal(0, remove.Padding.Left);
+            Assert.Same(Palette.OnPrimary, Assert.Single(paint.GetVisualDescendants().OfType<TextBlock>()).Foreground);
+            window.MouseMove(Screen(window, new SKPoint(65, 90)));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Screenshots.Save(window, $"scene-light-mask-{theme}"));
+            Tap(window, new SKPoint(65, 90));
+            Assert.NotNull(first.Effect!.Brush);
+            Press(window, "DepthClearBrush");
+            Assert.Null(first.Effect.Brush);
+            Tap(window, new SKPoint(65, 90));
+            Assert.True(await window.WaitSceneLight());
             Press(window, "DepthApplyProperties");
             var firstLayer = Assert.Single(owner.Document.AllLayers().Where(layer => layer.SceneDepth?.Kind == SceneDepthKind.SceneLight));
             Assert.NotNull(firstLayer.SceneDepth!.Brush);
@@ -369,7 +400,12 @@ public sealed class SceneDepthUiTests
             Assert.Equal(firstRender.GetPixel(65, 90), both.GetPixel(65, 90));
             Assert.True(both.GetPixel(265, 90).Red > 77);
         }
-        finally { window.Close(); }
+        finally
+        {
+            window.Close();
+            app.ApplyTheme(previousTheme);
+            Locale.Language = previousLanguage;
+        }
     }
 
     [AvaloniaFact]

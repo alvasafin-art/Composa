@@ -559,14 +559,7 @@ public sealed partial class MainWindow
             AddAt(row, content, 1);
             return row;
         }
-        var originalColor = SceneButton("Original", () =>
-        {
-            if (draft.SetInkColor(null)) RepaintSmartMockup(state);
-        }, "MockupOriginalColor");
-        var foregroundColor = SceneButton("Main color", () =>
-        {
-            if (draft.SetInkColor((uint)draft.Parent.Foreground)) RepaintSmartMockup(state);
-        }, "MockupForegroundColor");
+
         var fixedScreen = SceneButton("Fixed size", () =>
         {
             if (draft.SetFixedScreenSize(true)) RepaintSmartMockup(state);
@@ -682,7 +675,7 @@ public sealed partial class MainWindow
         SetPropertiesHeading("Smart Mockup", Ui.Row(4, before, reset));
         body.Children.AddRange([preview, outline, choose, message, progress,
             size, angle, opacity, light, texture,
-            ChoiceRow("Color", Ui.Segments(originalColor, foregroundColor)), ChoiceRow("Shape", modes),
+            ChoiceRow("Shape", modes),
             ChoiceRow("Sizing", Ui.Segments(fixedScreen, distanceScaled)),
             join, bend, arc, rim, maskRow, maskColor, maskDistance, maskOrientation, footer]);
 
@@ -695,8 +688,6 @@ public sealed partial class MainWindow
             SelectSceneButton(buttons[0], surface == MockupSurfaceKind.Flat && state.Tool != MockupTool.Plane);
             SelectSceneButton(buttons[1], state.Tool == MockupTool.Plane);
             SelectSceneButton(buttons[2], surface is MockupSurfaceKind.PhotoSurface or MockupSurfaceKind.Fabric);
-            SelectSceneButton(originalColor, draft.Current.InkColor == null);
-            SelectSceneButton(foregroundColor, draft.Current.InkColor != null);
             SelectSceneButton(fixedScreen, draft.Current.FixedScreenSize);
             SelectSceneButton(distanceScaled, !draft.Current.FixedScreenSize);
             choose.IsVisible = draft.Current.Content == null;

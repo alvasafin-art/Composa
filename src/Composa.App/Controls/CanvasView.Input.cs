@@ -298,9 +298,9 @@ public sealed partial class CanvasView
             return;
         Focus();
         if (session == null || drag != Drag.None && !(drag == Drag.Lasso && session.LassoKind == LassoKind.Polygonal)) return;
-        if (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.RemoveObject && AiToolsAvailable?.Invoke() != true)
+        if (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && depthDraft == null && session.Tool == Tool.RemoveObject && AiToolsAvailable?.Invoke() != true)
         { Problem?.Invoke(Locale.T("Check the Remove Object connection in AI Settings and wait for the current operation to finish.")); return; }
-        if (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Wand && session.WandMode == WandMode.Object
+        if (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && depthDraft == null && session.Tool == Tool.Wand && session.WandMode == WandMode.Object
             && ObjectSelectionAvailable?.Invoke() == false)
         { Problem?.Invoke(Locale.T("Wait for selection to finish or check the Object Selection connection in AI Settings.")); return; }
         brushCursorPointer = e.Pointer.Type;
@@ -313,7 +313,7 @@ public sealed partial class CanvasView
         e.Pointer.Capture(this);
 
         if (point.Properties.IsMiddleButtonPressed || spaceDown ||
-            FilterWorkspaceActive && previewPan && !filterPicker && point.Properties.IsLeftButtonPressed || (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && session.Tool == Tool.Hand && point.Properties.IsLeftButtonPressed))
+            FilterWorkspaceActive && previewPan && !filterPicker && point.Properties.IsLeftButtonPressed || (!FilterWorkspaceActive && sceneModelDraft == null && geometryHarmonize == null && cameraPose == null && depthDraft == null && session.Tool == Tool.Hand && point.Properties.IsLeftButtonPressed))
         {
             drag = Drag.Pan;
             UpdateCursor();
@@ -673,7 +673,18 @@ public sealed partial class CanvasView
         }
         if (drag == Drag.SceneModel) { ContinueModelPointer(currentDocument); e.Handled = true; return; }
         if (drag == Drag.SceneDepth && depthDraft?.Kind == Composa.Model.SceneDepthKind.SceneLight)
-        { ContinueDepthPointer(currentDocument); e.Handled = true; return; }
+        {
+            ContinueDepthPointer(currentDocument);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+        if (DepthBrushActive && drag == Drag.None)
+        {
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
         if (drag == Drag.SmartMockup && mockup?.Current.Shape != null)
         { UpdateMockupPointer(currentDocument, e.KeyModifiers.HasFlag(KeyModifiers.Shift)); e.Handled = true; return; }
         if (drag == Drag.Harmonize) { ContinueHarmonizePointer(currentDocument); e.Handled = true; return; }
@@ -1059,6 +1070,7 @@ public sealed partial class CanvasView
         brushPreparationRequested = false;
         session?.DiscardPreparedBrushDab();
         PointerAt?.Invoke(null);
+        if (DepthBrushActive) InvalidateVisual();
         if (IsBrushTool) InvalidateBrushCursor();
         else if (layoutGapIndex >= 0)
         {

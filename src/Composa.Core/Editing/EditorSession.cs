@@ -296,7 +296,9 @@ public sealed partial class EditorSession
     /// <summary>Automation owns the open edit and awaits its AI work with the document locked.</summary>
     public bool IsInTransaction => transactionDepth > 0;
 
-    public void Commit()
+    public void Commit() => Commit(null);
+
+    private void Commit(Guid? variantVisibility)
     {
         if (transactionDepth > 0) return;
         if (pendingBefore == null) return;
@@ -306,7 +308,7 @@ public sealed partial class EditorSession
             try { RouteCanvasObjects(); }
             catch (InvalidOperationException error) { Cancel(); Problem?.Invoke(error.Message); return; }
         }
-        History.Push(pendingName, pendingBefore);
+        History.Push(pendingName, pendingBefore, variantVisibility);
         pendingBefore = null;
         canvasPropertyEdit = false;
         Revision++;
@@ -324,13 +326,15 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Runs a complete, undoable edit.</summary>
-    public void Apply(string name, Action edit)
+    public void Apply(string name, Action edit) => Apply(name, edit, null);
+
+    private void Apply(string name, Action edit, Guid? variantVisibility)
     {
         if (transactionDepth > 0) { edit(); return; }
         Begin(name);
         try { edit(); }
         catch { Cancel(); throw; }
-        Commit();
+        Commit(variantVisibility);
     }
 
     /// <summary>Runs multiple ordinary editor commands as one history entry for automation, scripts and assistants.</summary>

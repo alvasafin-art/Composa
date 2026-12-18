@@ -549,10 +549,7 @@ public sealed partial class MainWindow
         void Select(int index)
         {
             if (session?.AiVariantGroup != group || ToolbarBusy) return;
-            var previous = state.LastRun;
-            var unchanged = previous != null && previous.Group == group.Id && previous.Revision == session.Revision;
             session.SelectAiVariant(group, index);
-            if (unchanged) state.LastRun = previous! with { Revision = session.Revision };
         }
         if (count > 3)
         {
@@ -673,7 +670,7 @@ public sealed partial class MainWindow
     // Retain identifiers, not pixel buffers. Never silently repeat a paid request
     // against a different model, set of references, mask or document.
     private sealed record ToolbarRun(Guid Group, AiTaskKind Task, int Count, string Text, string? Model,
-        Guid[] References, PromptRegion[] Regions, WeakReference<SKBitmap>? Selection, long Revision, Guid? Source, string Profile);
+        Guid[] References, PromptRegion[] Regions, WeakReference<SKBitmap>? Selection, long HistoryState, Guid? Artboard, Guid? Source, string Profile);
 
     private async Task LaunchToolbarAi(int count, ToolbarRun? repeat = null)
     {
@@ -697,7 +694,8 @@ public sealed partial class MainWindow
         if (repeat != null && (owner.AiVariantGroup?.Id != repeat.Group || repeat.Model != model ||
             !repeat.References.SequenceEqual(references) || !repeat.Regions.SequenceEqual(regions) ||
             (repeat.Selection == null ? owner.Selection != null : !repeat.Selection.TryGetTarget(out var saved) || owner.Selection != saved) ||
-            repeat.Revision != owner.Revision || repeat.Profile != profile))
+            owner.IsInteracting || repeat.Artboard != owner.ActiveArtboard?.Id ||
+            !owner.History.MatchesAiInputs(repeat.HistoryState, repeat.Group) || repeat.Profile != profile))
         {
             ShowNote("Inputs changed. Review the prompt before running again.");
             OpenToolbarPrompt(task);
@@ -713,7 +711,7 @@ public sealed partial class MainWindow
         if (owner.AiVariantGroup is { } group && (group.Id != oldGroup || repeat != null))
         {
             state.HideResults = false;
-            state.LastRun = new(group.Id, task, count, prompt, model, references, regions, mask, owner.Revision, source, profile);
+            state.LastRun = new(group.Id, task, count, prompt, model, references, regions, mask, owner.History.CurrentId, owner.ActiveArtboard?.Id, source, profile);
             if (state.Open && (settings.AiResultsBelow || !settings.AiKeepPrompt || !dock.Presents(dock.Section("Properties"))))
                 state.Prompt = false;
         }
