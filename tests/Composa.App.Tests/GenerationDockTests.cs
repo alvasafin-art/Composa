@@ -806,8 +806,9 @@ public class GenerationDockTests
                     "Harmonize", "Relight", "Upscale", "Object Selection", "Decompose into layers", "Generate editable SVG" },
                     items.Select(item => item.Header?.ToString()));
                 Assert.False(Assert.Single(items, item => Equals(item.Header, "Relight")).IsEnabled);
-                Assert.False(Assert.Single(items, item => Equals(item.Header, "Decompose into layers")).IsEnabled);
-                Assert.False(Assert.Single(items, item => Equals(item.Header, "Generate editable SVG")).IsEnabled);
+                // NB3 operations stay actionable so launch can check the selected server and explain missing support.
+                Assert.True(Assert.Single(items, item => Equals(item.Header, "Decompose into layers")).IsEnabled);
+                Assert.True(Assert.Single(items, item => Equals(item.Header, "Generate editable SVG")).IsEnabled);
                 menu.Hide();
                 Pump();
             }

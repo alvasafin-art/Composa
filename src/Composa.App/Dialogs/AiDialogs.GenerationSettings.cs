@@ -49,6 +49,7 @@ public static partial class AiDialogs
 
     private static IReadOnlyList<string> ResolutionTiers(EngineProfile? engine, AiTaskKind task, AiTaskService? service)
     {
+        if (task == AiTaskKind.GenerateSvg && engine?.ApiModel == NanoBanana.Model3) return GeminiImageProfile.MaskSizes;
         if (engine?.Id == GeminiImageProfile.EngineId && task == AiTaskKind.Upscale) return GeminiImageProfile.UpscaleSizes;
         if (engine?.Id == GeminiImageProfile.EngineId && task == AiTaskKind.GenerativeFill) return GeminiImageProfile.MaskSizes;
         if (GeminiImageProfile.IsGatewayEngine(engine?.Id)) return NanoBanana.Resolutions(NanoBanana.Model3);

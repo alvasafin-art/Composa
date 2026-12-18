@@ -59,12 +59,26 @@ public sealed partial class AiTaskService
         byte[]? svgSource = null;
         SKRectI decompositionContent = default;
         SKSizeI decompositionFrame = default;
+        DirectCapabilityRoute? nanoRoute = null;
         try
         {
             if (request.Task is AiTaskKind.MatchToScene or AiTaskKind.Harmonize or AiTaskKind.Relight or AiTaskKind.ChangeBackground)
             {
                 await RunDirectSceneAsync(editor, generator, request, targetAvailable, initialState, initialLayer, linked, ReportCharge);
                 return false;
+            }
+            if (generator.IsNanoBanana3 && GeminiImageProfile.IsSpecialOperation(request.Task))
+            {
+                nanoRoute = DirectCapabilityConnection(generator)
+                    ?? throw new AiOperationUnavailableException(Locale.T("Add the image API key in AI Settings → Image generation."));
+                var verification = VerifyNanoBananaDirect(nanoRoute, request.Task, linked.Token);
+                if (!verification.IsCompleted)
+                {
+                    Operation = new() { Status = AiOperationStatus.Queued, Stage = "Checking provider support…" };
+                    StateChanged?.Invoke();
+                }
+                await verification;
+                EnsureTargetAvailable(targetAvailable, linked.Token);
             }
             var expand = request.Task == AiTaskKind.GenerativeExpand;
             var remove = request.Task == AiTaskKind.RemoveObject;
@@ -76,8 +90,8 @@ public sealed partial class AiTaskService
             var hasReferences = request.ReferenceImages.Count > 0 || request.ReferenceImage != null;
             Operation = new() { Status = AiOperationStatus.Queued, Stage = "Preparing inputs" };
             StateChanged?.Invoke();
-            var inputRequest = decompose ? request with { Task = AiTaskKind.ImageEdit } : request;
-            using var prepared = edit || utility || hasReferences || decompose
+            var inputRequest = decompose || svg ? request with { Task = AiTaskKind.ImageEdit } : request;
+            using var prepared = edit || utility || hasReferences || decompose || svg
                 ? await PrepareInputsAsync(target, inputRequest, generator.ReferenceLimit(request.Task), linked.Token) : null;
             if (expand && request.ExpansionMode == AiExpansionMode.MaskedRegion && SelectionMask.IsEmpty(prepared!.PreprocessedMask!))
                 throw new InvalidOperationException("No empty canvas in the target area. Extend Crop, expose transparent space, or choose Whole image.");
@@ -115,11 +129,19 @@ public sealed partial class AiTaskService
                     decompositionFrame = new(padded.Width, padded.Height);
                     return DirectImageEdit.EncodePng(padded);
                 }, linked.Token)]);
-                prompt = "Decompose this image into 3 to 6 separate full-canvas PNG layers. Return the reconstructed background first, then isolated foreground elements on transparent layers in stacking order. Preserve the position, scale and framing of every element. " + request.Prompt;
+                prompt = GeminiImageProfile.DecompositionPrompt(request.Prompt);
+            }
+            if (svg)
+            {
+                var images = files?.Images.ToList() ?? [];
+                if (prepared!.SourceImage.GetPixelSpan().IndexOfAnyExcept((byte)0) >= 0)
+                    images.Insert(0, await Task.Run(() => DirectImageEdit.EncodePng(prepared.SourceImage), linked.Token));
+                files = new(images);
+                prompt = request.Prompt;
             }
             var generationSettings = editInputs?.ResolutionSettings(generator, request.Settings.Values, files?.Mask != null)
                 ?? request.Settings.Values;
-            if (upscale && generator.HasGeminiProfile &&
+            if (upscale && generator.IsGemini &&
                 NanoBanana.IsAutoResolution(generationSettings.GetValueOrDefault("apiQuality") as string))
                 generationSettings = new Dictionary<string, object?>(generationSettings)
                 {
@@ -149,7 +171,8 @@ public sealed partial class AiTaskService
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                     timeout.CancelAfter(TimeSpan.FromMinutes(6));
                     using var output = await TrackTransfer(linked, progress => generator.RunGeminiAsync(request.Task, prompt,
-                        width, height, files, generator.HasGeminiProfile ? generationSettings : null, timeout.Token, progress));
+                        width, height, files, generator.HasGeminiProfile || nanoRoute != null ? generationSettings : null,
+                        timeout.Token, progress, draftKey: nanoRoute?.Credential, transport: nanoRoute?.Transport));
                     svgSource = output.Svg;
                     if (svg && svgSource == null) throw new InvalidDataException("Gemini returned no editable SVG.");
                     while (output.Images.Count != 0)
@@ -214,45 +237,9 @@ public sealed partial class AiTaskService
             var hasExpansionFrame = expand && prepared?.ExpansionBounds != null;
             layerOnly |= hasExpansionFrame && expansionFrameUnchanged?.Invoke() == false;
             if (svg)
-            {
-                using var source = new MemoryStream(svgSource!, writable: false);
-                var budget = DocumentLimits.DocumentPixelBudget - target.Document.RasterPixels();
-                var content = await Task.Run(() => SvgImporter.ReadVectors(source, budget), linked.Token);
-                if (content == null)
-                {
-                    if (remaining.Count == 0) throw new InvalidDataException("Gemini returned an SVG without a usable preview.");
-                    var preview = remaining[0];
-                    content = new Document(preview.Width, preview.Height);
-                    content.Layers.Add(Layer.Raster("SVG preview", preview));
-                }
-                else
-                {
-                    foreach (var image in remaining) image.Dispose();
-                    remaining.Clear();
-                }
-                try
-                {
-                    await WaitForResultTargetAsync(target, targetAvailable, linked.Token, artboard);
-                    target.PlaceSmartObject(content, "Nano Banana 3 SVG", originalSvg: svgSource);
-                }
-                catch
-                {
-                    if (remaining.Count == 0)
-                        foreach (var pixels in content.AllLayers().Select(layer => layer.Pixels).OfType<SKBitmap>()) pixels.Dispose();
-                    throw;
-                }
-                remaining.Clear();
-            }
+                await ApplyNanoBananaSvg(target, svgSource!, remaining, targetAvailable, artboard, linked.Token);
             else if (decompose)
-            {
-                var frame = Fit(remaining[0], bounds);
-                var layerBounds = new SKRect(frame.Left, frame.Top, frame.Right, frame.Bottom);
-                if (remaining.Any(image => image.Width != remaining[0].Width || image.Height != remaining[0].Height))
-                    throw new InvalidDataException("Gemini returned layers with different canvas sizes.");
-                target.InsertAiOutput(request.Task, remaining.Select((image, index) =>
-                    new AiOutput(index == 0 ? "Background" : $"Layer {index}", image, Bounds: layerBounds)).ToList(), group: true);
-                remaining.Clear();
-            }
+                InsertNanoBananaLayers(target, remaining, bounds);
             else if (pixelPerfect)
             {
                 await ApplyPixelPerfectLayersAsync(target, request.Task, mode, remaining, prepared!, outputIsComposited: false,
@@ -277,6 +264,14 @@ public sealed partial class AiTaskService
             Operation = new() { Status = AiOperationStatus.Cancelled, Stage = "Cancelled" };
             StateChanged?.Invoke();
             throw;
+        }
+        catch (AiProviderRejectedException error) when (nanoRoute != null)
+        {
+            if (error.CapabilityUnavailable)
+                _ = ObserveNanoBananaCheck(() => NanoBananaCache.RefreshAfterRejectionAsync(nanoRoute.Key, request.Task, nanoRoute.Probe));
+            Operation = new() { Status = AiOperationStatus.Failed, Stage = "Failed", Error = error.Message };
+            StateChanged?.Invoke();
+            throw new AiOperationUnavailableException(error.Message);
         }
         catch (Exception error)
         {

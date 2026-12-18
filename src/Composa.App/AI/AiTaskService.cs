@@ -133,9 +133,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
         try
         {
             using var client = Client(overrideUrl);
+            var nanoRoute = ComfyCapabilityConnection(client.Address);
             var (info, capabilities) = await client.TestConnectionAsync(cancellationToken);
             if (revision != Volatile.Read(ref connectionRevision)) return null;
             (ServerInfo, ServerCapabilities) = (info, capabilities);
+            if (!nanoRoute.Address.IsCloud || !string.IsNullOrWhiteSpace(nanoRoute.Credential))
+                NanoBananaCache.Remember(nanoRoute.Key, NanoBananaComfySnapshot(capabilities));
             ConnectedServerUrl = client.Address.ToString();
             ConnectionState = ComfyConnectionState.Connected;
             StateChanged?.Invoke();
@@ -278,7 +281,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
         var workflow = saved == null ? engine.Workflow(binding.Workflow) : new EngineWorkflow();
         var graph = saved != null ? (JsonObject)saved.Graph.DeepClone() : Engines.ReadWorkflow(engine, workflow);
         var qwen = saved == null && engine.Id == QwenImageWorkflow.EngineId;
-        var paid = saved == null && engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel);
+        var nanoUtility = saved == null && PartnerNodes.IsNanoBananaUtility(engine, request.Task);
+        var nanoUpscale = nanoUtility && request.Task == AiTaskKind.Upscale;
+        var svg = nanoUtility && request.Task == AiTaskKind.GenerateSvg;
+        var decompose = nanoUtility && request.Task == AiTaskKind.DecomposeImage;
+        var paid = saved == null && engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel) && !nanoUpscale;
         var referenceCount = request.ReferenceImages.Count > 0 ? request.ReferenceImages.Count : request.ReferenceImage == null ? 0 : 1;
         if (paid && NanoBanana.IsModel(engine.ApiModel) && referenceCount + NanoBanana.ImageSlots(engine.ApiModel, request.Task) > 14)
             throw new InvalidOperationException("Nano Banana accepts up to 14 input images, including the source and any mask.");
@@ -287,7 +294,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
             throw new InvalidOperationException("Seedream accepts up to ten input images, including the source.");
         if((NanoBanana.IsModel(engine.ApiModel) || engine.ApiModel == PartnerNodes.Seedream || engine.Id is Flux3Workflow.EngineId or IdeogramWorkflow.EngineId || qwen) && request.Settings.VariantMode==AiVariantMode.Batch)
             request=request with { Settings=request.Settings with { VariantMode=AiVariantMode.List } };
-        var variants = binding.OutputMode == AiOutputMode.Selection || request.Task == AiTaskKind.Upscale ? 1 : request.Settings.Variants;
+        var variants = binding.OutputMode == AiOutputMode.Selection || GeminiImageProfile.IsSpecialOperation(request.Task)
+            ? 1 : request.Settings.Variants;
         if (variants is < 1 or > 3) throw new ArgumentException("Choose one, two or three variants.");
         var initialState = editor.Session.History.CurrentId;
         var initialLayer = editor.Session.Document.ActiveLayerId;
@@ -322,10 +330,19 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 throw new InvalidOperationException("No empty canvas in the target area. Extend Crop, expose transparent space, or choose Whole image.");
             var seed = inputs.Seed < 0 ? Random.Shared.NextInt64(long.MaxValue) : inputs.Seed;
             using var client = Client();
-            if (ConnectedServerUrl != client.Address.ToString() || ServerCapabilities == null || ConnectionState != ComfyConnectionState.Connected)
+            if (!nanoUtility && (ConnectedServerUrl != client.Address.ToString() || ServerCapabilities == null || ConnectionState != ComfyConnectionState.Connected))
                 await TestConnectionAsync(linked.Token, client.Address.ToString());
-            if (ConnectedServerUrl != client.Address.ToString() || ServerCapabilities is not { } capabilities)
+            var nanoRoute = nanoUtility ? ComfyCapabilityConnection(client.Address) : null;
+            var capabilities = nanoRoute != null ? await ReadNanoBananaComfyCapabilities(nanoRoute, request.Task, linked.Token)
+                : ConnectedServerUrl == client.Address.ToString() ? ServerCapabilities : null;
+            if (capabilities == null)
                 throw new InvalidOperationException("The ComfyUI connection changed during this request. Retry after connecting to the desired server.");
+            if (nanoUtility)
+            {
+                var required = EngineCompatibility.CheckWorkflow(graph, capabilities);
+                if (!required.IsCompatible)
+                    throw AiOperationUnavailableException.Comfy(request.Task, required.Missing);
+            }
             if (paid || ComfyClient.UsesApiCredits(graph))
             {
                 if (string.IsNullOrWhiteSpace(Credential) && RequestApiKey != null)
@@ -335,7 +352,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     SessionApiKey = key.Trim();
                 }
                 if (string.IsNullOrWhiteSpace(Credential)) throw new InvalidOperationException("Add a Comfy.org API key in AI → ComfyUI Settings. Browser login alone is not enough.");
-                if (paid && (engine.ApiModel == null || !PartnerPricing.SupportsModel(capabilities, engine.ApiModel)))
+                if (paid && !svg && (engine.ApiModel == null || !PartnerPricing.SupportsModel(capabilities, engine.ApiModel)))
                     throw new InvalidOperationException($"The connected ComfyUI does not offer {engine.ApiModel}. Update ComfyUI and refresh its models.");
                 if (paid && !NanoBanana.IsModel(engine.ApiModel) && !PartnerPricing.Choices(capabilities, engine.ApiModel!, engine.ApiModel == PartnerNodes.Seedream ? "size_preset" : "size").Contains("Custom"))
                     throw new InvalidOperationException("Update ComfyUI: this model needs Custom dimensions to preserve image/mask proportions.");
@@ -343,7 +360,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 if (paid && engine.ApiModel != PartnerNodes.Seedream && !NanoBanana.IsModel(engine.ApiModel) &&
                     !PartnerPricing.Choices(capabilities, engine.ApiModel!, "quality").Contains(quality))
                     throw new InvalidOperationException("The connected server does not support this image quality or resolution. Choose an available value in Advanced.");
-                if (paid && engine.ApiModel == NanoBanana.Model3 && !PartnerPricing.Choices(capabilities, NanoBanana.Model3, "thinking_level")
+                if (paid && !svg && engine.ApiModel == NanoBanana.Model3 && !PartnerPricing.Choices(capabilities, NanoBanana.Model3, "thinking_level")
                     .Contains(NanoBanana.ThinkingLevel(request.Settings.Values.GetValueOrDefault(NanoBanana.ThinkingSetting)?.ToString())))
                     throw new InvalidOperationException("The connected server does not support this thinking level. Choose an available value in Advanced.");
             }
@@ -378,6 +395,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     else request = request with { Settings = request.Settings with { VariantMode = AiVariantMode.List } };
                 }
                 var compatibility = EngineCompatibility.CheckWorkflow(boundGraph, capabilities);
+                if (!compatibility.IsCompatible && nanoUtility)
+                    throw AiOperationUnavailableException.Comfy(request.Task, compatibility.Missing);
                 if (!compatibility.IsCompatible) throw new InvalidOperationException(saved != null
                     ? $"Workflow \"{saved.Name}\" needs {string.Join(", ", compatibility.Missing)}. Install these on the server or choose a different model in Settings → Operations."
                     : CompatibilityMessage(engine, compatibility) + "\nChoose the missing models or refresh the server list in AI → ComfyUI Settings.");
@@ -422,6 +441,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
 #endif
             }
             var images = new List<SKBitmap>();
+            byte[]? svgSource = null;
             var applied = false;
             double? reportedCredits = null;
             try
@@ -453,7 +473,16 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     CanvasPerformanceTrace.StageCompleted("AI bind workflow", bindStart);
                     var executeStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                    var result = await client.ExecuteAsync(bound, progress, linked.Token);
+                    ComfyExecutionResult result;
+                    try { result = await client.ExecuteAsync(bound, progress, linked.Token); }
+                    catch (Exception error) when (nanoRoute != null && !linked.IsCancellationRequested &&
+                        error is InvalidOperationException or IOException or HttpRequestException { StatusCode: not null })
+                    {
+                        if (NanoBananaProviderErrors.ComfyCapabilityUnavailable(error))
+                            _ = ObserveNanoBananaCheck(() => NanoBananaCache.RefreshAfterRejectionAsync(nanoRoute.Key,
+                                request.Task, token => ProbeNanoBananaComfy(nanoRoute, token)));
+                        throw new AiOperationUnavailableException(error.Message);
+                    }
 #if CANVAS_PERFORMANCE
                     CanvasPerformanceTrace.StageCompleted("AI provider execute and queue", executeStart);
 #endif
@@ -461,8 +490,16 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     {
                         if (result.CreditsUsed is { } cost) reportedCredits = (reportedCredits ?? 0) + cost;
                         var references = workflow.OutputNodes.Count == 0 ? result.Images : result.Images.Where(image => image.NodeId != null && workflow.OutputNodes.Contains(image.NodeId)).ToList();
+                        if (svg)
+                        {
+                            var svgResult = references.FirstOrDefault(reference => reference.NodeId == "saveSvg" &&
+                                Path.GetExtension(reference.Filename).Equals(".svg", StringComparison.OrdinalIgnoreCase))
+                                ?? throw new InvalidDataException("ComfyUI returned no editable SVG.");
+                            svgSource = await client.DownloadSvgAsync(svgResult, linked.Token);
+                            references = references.Where(reference => reference.NodeId == "save").Take(1).ToArray();
+                        }
                         var expected = runs == 1 ? variants : 1;
-                        if (references.Count == 0 || variants > 1 && references.Count != expected)
+                        if ((!svg && references.Count == 0) || variants > 1 && references.Count != expected)
                             throw new InvalidDataException($"ComfyUI returned {references.Count} images; expected {expected}. No result was applied. Try List mode if this workflow does not support Batch.");
                         foreach (var reference in references)
                         {
@@ -476,7 +513,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
                             // CPU finishing reads immutable snapshots; keep the editor responsive.
                             if (editFrame is { } frame)
                                 image = await Task.Run(() => frame.Restore(image, inputs.ContextImage, inputs.ContextImage.Info.Rect, linked.Token));
-                            else if (apiInputs != null) image = await Task.Run(() => apiInputs.FinishUnmasked(image, linked.Token));
+                            else if (apiInputs != null && !svg && !decompose) image = await Task.Run(() => apiInputs.FinishUnmasked(image, linked.Token));
+                            else if (decompose) image = apiInputs!.UnpadNanoBanana(image);
                             else if (qwenInputs != null) image = await Task.Run(() => qwenInputs.Finish(image, linked.Token));
                             else if (editable != null) image = await Task.Run(() => editable.Finish(image, linked.Token));
                             else if (request.Task == AiTaskKind.GenerativeExpand)
@@ -523,7 +561,11 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var hasExpansionFrame = request.Task == AiTaskKind.GenerativeExpand && inputs.ExpansionBounds != null;
                 layerOnly |= hasExpansionFrame && expansionFrameUnchanged?.Invoke() == false;
                 var collectVariants = variants > 1 || request.CollectVariants;
-                if (pixelPerfect)
+                if (svg)
+                    await ApplyNanoBananaSvg(editor.Session, svgSource!, images, targetAvailable, artboard, linked.Token);
+                else if (decompose)
+                    InsertNanoBananaLayers(editor.Session, images, inputs.TargetBounds);
+                else if (pixelPerfect)
                     await ApplyPixelPerfectLayersAsync(editor.Session, request.Task, binding.OutputMode, images, inputs,
                         binding.OutputIsComposited, collectVariants, layerOnly ? null : request.AppendToVariants,
                         localOutputMask, targetAvailable, artboard, linked.Token);
@@ -531,7 +573,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     Insert(editor, request.Task, binding.OutputMode, images, inputs.TargetBounds, inputs, binding.OutputIsComposited,
                         variants: collectVariants, appendTo: request.AppendToVariants,
                         localOutputMask: localOutputMask, preserveBiRefNetMatte: preserveBiRefNetMatte,
-                        upscaleLayerOnly: request.Settings.UpscaleLayerOnly, layerOnly: layerOnly, preserveUpscalePixels: engine.ApiModel == PartnerNodes.NanoBananaUpscale);
+                        upscaleLayerOnly: request.Settings.UpscaleLayerOnly, layerOnly: layerOnly, preserveUpscalePixels: nanoUpscale);
 #if CANVAS_PERFORMANCE
                 CanvasPerformanceTrace.StageCompleted("AI apply document", applyStart);
 #endif
@@ -703,6 +745,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (editable == null && request.Task is (AiTaskKind.GenerativeFill or AiTaskKind.GenerativeExpand)) values["maskGrow"] = 0;
         var boundGraph = qwenInputs != null ? qwenInputs.Bind(graph, files, seed, engine.Id == Flux3Workflow.EngineId, modelFiles)
             : apiInputs == null ? WorkflowBinder.Bind(graph, binding, values) : apiInputs.Bind(graph, engine, files, seed,
+                request.Task == AiTaskKind.GenerateSvg ? GeminiImageProfile.MaskSizes :
                 NanoBanana.IsModel(engine.ApiModel) ? PartnerPricing.Choices(capabilities, engine.ApiModel!, "resolution") : null);
         if (request.Task == AiTaskKind.GenerativeExpand && !engine.PaidApi && qwenInputs == null && request.ExpansionMode == AiExpansionMode.MaskedRegion)
         {
@@ -720,7 +763,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             WorkflowExecution.NativeFluxSchedule(boundGraph);
             WorkflowMemory.Apply(boundGraph, ServerInfo, capabilities);
         }
-        if (engine.ApiModel == PartnerNodes.NanoBananaUpscale)
+        if (PartnerNodes.IsNanoBananaUpscale(engine, request.Task))
         {
             var offered = PartnerPricing.Choices(capabilities, PartnerNodes.NanoBananaUpscale, "resolution");
             var allowed = GeminiImageProfile.AvailableUpscaleSizes(inputs.SourceImage.Width, inputs.SourceImage.Height);
@@ -770,6 +813,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         WorkflowModels.ApplyChoices(graph, engine.Id, choices);
         var missing = new List<string>();
         var nano = NanoBanana.IsModel(engine.ApiModel);
+        if (PartnerNodes.IsNanoBananaUtility(engine, operation))
+            return EngineCompatibility.CheckWorkflow(graph, capabilities);
         if (engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel))
         {
             if (engine.ApiModel == null || !PartnerPricing.SupportsModel(capabilities, engine.ApiModel))

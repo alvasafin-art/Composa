@@ -14,6 +14,13 @@ internal static class PartnerNodes
     internal const string NanoBananaUpscale = "GeminiNanoBanana3Upscale";
     internal const string Topaz = "TopazImageEnhanceV2";
     internal const string Bria = "BriaRemoveImageBackground";
+    internal const string NanoBananaSvg = "GeminiNanoBanana3SVG";
+
+    internal static bool IsNanoBananaUpscale(EngineProfile engine, AiTaskKind task) =>
+        task == AiTaskKind.Upscale && engine.ApiModel is NanoBanana.Model3 or NanoBananaUpscale;
+
+    internal static bool IsNanoBananaUtility(EngineProfile engine, AiTaskKind task) =>
+        IsNanoBananaUpscale(engine, task) || engine.ApiModel == NanoBanana.Model3 && GeminiImageProfile.IsLayered(task);
     internal static bool IsTool(string? model) => model is RemoveBackground or Upscale or NanoBananaUpscale or Topaz or Bria;
 
     public static string NodeFor(string model) => model switch

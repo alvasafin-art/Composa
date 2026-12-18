@@ -2378,7 +2378,7 @@ public static partial class AiDialogs
             ?? models.FirstOrDefault() ?? current;
         AiOperationSettings Profile() => settings.OperationFor(model?.Engine.Id, AiTaskKind.Upscale, model?.Engine.PaidApi == true);
         var profile = Profile();
-        bool UsesResolution() => model?.Engine.Id == GeminiImageProfile.EngineId || model?.Engine.ApiModel == PartnerNodes.NanoBananaUpscale;
+        bool UsesResolution() => model?.Engine.Id == GeminiImageProfile.EngineId || model?.Engine.PaidApi == true && PartnerNodes.IsNanoBananaUpscale(model.Engine, AiTaskKind.Upscale);
         string[] upscaleResolutions = [NanoBanana.AutoResolution, ..GeminiImageProfile.AvailableUpscaleSizes(width, height)];
         var quality = upscaleResolutions.Contains(profile.ApiQuality) ? profile.ApiQuality : NanoBanana.AutoResolution;
         var resolution = Ui.Combo(upscaleResolutions, quality, Locale.T, value => quality = value, 100);

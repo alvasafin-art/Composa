@@ -33,6 +33,11 @@ internal static class GeminiImageProfile
     internal static bool IsNativeAddress(Uri uri) => IsHost(uri) &&
         !uri.AbsolutePath.Split('/').Contains("openai", StringComparer.OrdinalIgnoreCase);
 
+    internal static string DecompositionPrompt(string prompt) =>
+        "Decompose this image into 3 to 6 separate full-canvas PNG layers. Return the reconstructed background first, then isolated foreground elements on transparent layers in stacking order. Preserve the position, scale and framing of every element. " + prompt;
+
+    internal static bool IsSpecialOperation(AiTaskKind task) => task == AiTaskKind.Upscale || IsLayered(task);
+
     internal static bool IsLayered(AiTaskKind task) =>
         task is AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg;
 
@@ -92,7 +97,8 @@ internal static class GeminiImageApi
             foreach (var reference in files.Images.Skip(1)) input.Add(Image(reference));
         }
 
-        var available = upscale ? GeminiImageProfile.AvailableUpscaleSizes(width, height) : masked ? GeminiImageProfile.MaskSizes : null;
+        var available = upscale ? GeminiImageProfile.AvailableUpscaleSizes(width, height) :
+            masked || svg ? GeminiImageProfile.MaskSizes : null;
         if (available != null && !NanoBanana.IsAutoResolution(resolution) && !available.Contains(resolution))
             resolution = "2K";
         var output = new JsonObject
@@ -138,7 +144,7 @@ internal static class GeminiImageApi
 
     internal static async Task<GeminiImageResult> SendAsync(string key, string model, AiTaskKind task, string prompt,
         int width, int height, DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings,
-        CancellationToken token, IProgress<TransferProgress>? progress = null)
+        CancellationToken token, IProgress<TransferProgress>? progress = null, HttpClient? transport = null)
     {
         var body = JsonContent.Create(CreateRequest(model, task, prompt, width, height, files, settings));
         using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
@@ -147,14 +153,25 @@ internal static class GeminiImageApi
         };
         request.Headers.Add("x-goog-api-key", key);
         request.Headers.Add("Api-Revision", "2026-05-20");
-        using var response = await Client.SendAsync(request, token);
-        using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
+        using var response = await (transport ?? Client).SendAsync(request, token);
         if (!response.IsSuccessStatusCode)
         {
-            var detail = json?.RootElement.TryGetProperty("error", out var error) == true &&
-                error.TryGetProperty("message", out var message) ? message.GetString() : null;
-            throw new InvalidOperationException($"Gemini API ({(int)response.StatusCode}): {detail ?? response.ReasonPhrase}");
+            string? detail = null;
+            try
+            {
+                using var failure = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
+                if (failure?.RootElement.ValueKind == JsonValueKind.Object &&
+                    failure.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+                    error.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String)
+                    detail = message.GetString()?.Replace(key, "[redacted]", StringComparison.Ordinal);
+            }
+            catch (JsonException) { }
+            var reason = $"Gemini API ({(int)response.StatusCode}): {detail ?? response.ReasonPhrase}";
+            if (GeminiImageProfile.IsSpecialOperation(task))
+                throw new AiProviderRejectedException(reason, NanoBananaProviderErrors.GeminiCapabilityUnavailable(response.StatusCode, detail));
+            throw new InvalidOperationException(reason);
         }
+        using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
         return ReadResult(json?.RootElement ?? default);
     }
 

@@ -382,6 +382,8 @@ public sealed partial class MainWindow : StudioWindow
                     try
                     {
                         if (!settings.ExternalModelsEnabled) return;
+                        WarmNanoBananaConnections(comfy: false);
+                        // Normal ComfyUI discovery also refreshes the NB3 cache.
                         if (ManagedComfy.OwnsEndpoint(settings))
                         {
                             if (!settings.StartManagedComfy && !ManagedComfy.IsRunning) return;

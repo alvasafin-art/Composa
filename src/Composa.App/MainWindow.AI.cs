@@ -589,12 +589,17 @@ public sealed partial class MainWindow
         var connected = comfyConfigured && aiTasks.ConnectionState == ComfyConnectionState.Connected && aiTasks.ServerCapabilities != null &&
             (aiTasks.ConnectedServerUrl == null || aiTasks.ConnectedServerUrl == ComfyServerAddress.Parse(settings.ComfyServerUrl).ToString());
         var localPath = ImageOperationModels.IsUtility(task) ? direct.UtilityPath : direct.CodexPath;
-        return panelModelChoices[task] = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
+        var choices = ImageOperationModels.Choices(aiTasks, task, aiTasks.EngineFor(task), settings.ComfyModelsFor(settings.ComfyServerUrl),
             settings.Workflows, settings, connected, credits,
             ImageOperationModels.DirectChoices(direct, ImageOperationModels.ApiCatalog(settings).Select(pair => (pair.Key, pair.Value)),
                 settings.ImageApiDisplayName, apiEnabled, ImageOperationModels.GenerationOnly(settings), ImageOperationModels.ApiUpscalers(settings),
                 localConfigured: !string.IsNullOrWhiteSpace(localPath) || settings.ImageRouteFor(task) == ImageGenerationRoute.LocalCodex,
                 remoteReady: connected && ImageOperationModels.RemoteReady(direct, aiTasks.RemoteImageCatalog), cutouts: ImageOperationModels.ApiCutouts(settings)), selected);
+        // Keep the selected NB3 route actionable so launch can report the live provider check.
+        if (selected != null && ChecksNanoBananaAtLaunch(task, selected) &&
+            !choices.Any(choice => choice.SelectionKey == selected.SelectionKey))
+            choices = [selected, ..choices];
+        return panelModelChoices[task] = choices;
     }
 
     private MenuFlyout BuildAiFloatingTaskMenu()
@@ -619,6 +624,11 @@ public sealed partial class MainWindow
         }
         return flyout;
     }
+
+    private static bool ChecksNanoBananaAtLaunch(AiTaskKind task, ImageModelChoice? choice) =>
+        choice != null && GeminiImageProfile.IsSpecialOperation(task) &&
+        (choice.Direct?.IsNanoBanana3 == true || choice.Direct == null && !choice.AssignedWorkflow &&
+            PartnerNodes.IsNanoBananaUtility(choice.Engine, task));
 
     private bool CanChooseAiOperation(AiTaskKind task)
     {
@@ -1089,6 +1099,16 @@ public sealed partial class MainWindow
         }
     }
 
+    private void WarmNanoBananaConnections(bool comfy)
+    {
+        if (!settings.ExternalModelsEnabled) return;
+        var configured = DirectImageGenerator.From(settings) with { Route = ImageGenerationRoute.DirectApi };
+        var generators = DirectImageGenerator.Operations.Where(GeminiImageProfile.IsSpecialOperation)
+            .Select(task => DirectImageGenerator.For(settings, task)).Append(configured)
+            .Where(generator => generator.IsNanoBanana3).DistinctBy(generator => generator.Model).ToArray();
+        _ = aiTasks.WarmNanoBananaConnectionsAsync(generators, comfy);
+    }
+
     internal async Task ShowAiSettings(int page = 6, string? field = null, AiTaskKind? operation = null,
         bool firstRun = false, Action? firstRunBack = null)
     {
@@ -1112,8 +1132,10 @@ public sealed partial class MainWindow
             RefreshEditorModels();
             RefreshAiUi();
             RefreshObjectModelChoices();
-            if (Settings.Persist && previousServer != settings.ComfyServerUrl &&
-                aiTasks.ConnectionState == ComfyConnectionState.Disconnected)
+            var discoverComfy = Settings.Persist && previousServer != settings.ComfyServerUrl &&
+                aiTasks.ConnectionState == ComfyConnectionState.Disconnected;
+            WarmNanoBananaConnections(comfy: !discoverComfy);
+            if (discoverComfy)
             {
                 try { await aiTasks.TestConnectionAsync(); }
                 catch (Exception error) when (error is InvalidOperationException or FormatException) { }
@@ -1161,7 +1183,14 @@ public sealed partial class MainWindow
         var useAssigned = PanelUsesAssignedWorkflow(task);
         var direct = DirectImageFor(task);
         var availability = AiAvailability(task);
-        if (!availability.Available) { AiFailed(availability.Reason ?? "This AI task is unavailable."); return; }
+        if (!availability.Available)
+        {
+            var reason = availability.Reason ?? "This AI task is unavailable.";
+            AiFailed(reason);
+            if (GeminiImageProfile.IsSpecialOperation(task))
+                await Prompts.Alert(this, "AI operation unavailable", reason);
+            return;
+        }
         if (aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) { AiFailed("Another AI operation is already running."); return; }
         if (task == AiTaskKind.Upscale && session is { } upscaleSession)
         {
@@ -1317,6 +1346,12 @@ public sealed partial class MainWindow
         }
         catch (AiArtboardChangedException error) { if (target == session) AiFailed(error.Message); }
         catch (OperationCanceledException) { }
+        catch (AiOperationUnavailableException error)
+        {
+            if (target != session) return;
+            AiFailed(error.Message);
+            await Prompts.Alert(this, "AI operation unavailable", error.Message);
+        }
         catch (Exception error) { if (target == session) AiFailed(error.Message); }
     }
 

@@ -63,7 +63,9 @@ internal sealed class PartnerImageInputs : IDisposable
         modelBounds = fullMaskInput && mask != null ||
             nanoMask != null && Equals(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting), NanoBanana.FullImage)
             ? source.Info.Rect : crop;
-        if (request.Task != AiTaskKind.GenerateImage) Images["apiSource"] = Own(Crop(source, modelBounds));
+        if (request.Task != AiTaskKind.GenerateImage &&
+            (request.Task != AiTaskKind.GenerateSvg || source.GetPixelSpan().IndexOfAnyExcept((byte)0) >= 0))
+            Images["apiSource"] = Own(Crop(source, modelBounds));
         for (var i = 0; i < inputs.ReferenceImages.Count; i++) Images[$"referenceImage{i + 1}"] = inputs.ReferenceImages[i];
         var desired = (Width: crop.Width, Height: crop.Height);
         if (request.Task == AiTaskKind.GenerateImage) desired = (inputs.CanvasWidth, inputs.CanvasHeight);
@@ -130,12 +132,19 @@ internal sealed class PartnerImageInputs : IDisposable
             var aspect = NanoBanana.Aspect(nanoPadded.Width, nanoPadded.Height);
             if (nano3)
             {
-                node["resolution"] = resolution;
-                node["resolution.aspect_ratio"] = aspect;
                 node["thinking_level"] = NanoBanana.ThinkingLevel(request.Settings.Values.GetValueOrDefault(NanoBanana.ThinkingSetting)?.ToString());
-                var background = request.Settings.Values.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) as string;
-                node["background"] = GeminiImageProfile.Backgrounds.Contains(background)
-                    ? background : request.Task == AiTaskKind.GenerateImage ? "auto" : "opaque";
+                if (request.Task == AiTaskKind.GenerateSvg)
+                    node["resolution"] = NanoBanana.Resolution(request.Settings.Values.GetValueOrDefault("apiQuality")?.ToString(),
+                        NanoBanana.Model3, nanoPadded.Width, nanoPadded.Height, availableResolutions ?? GeminiImageProfile.MaskSizes);
+                else
+                {
+                    node["resolution"] = resolution;
+                    node["resolution.aspect_ratio"] = aspect;
+                    var background = request.Settings.Values.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) as string;
+                    node["background"] = request.Task == AiTaskKind.DecomposeImage ? "auto" :
+                        GeminiImageProfile.Backgrounds.Contains(background) ? background :
+                        request.Task == AiTaskKind.GenerateImage ? "auto" : "opaque";
+                }
             }
             else
             {
@@ -189,6 +198,7 @@ internal sealed class PartnerImageInputs : IDisposable
             AiTaskKind.Harmonize when blendMask != null => $"Harmonize the object in image 1 with its surrounding scene while preserving identity, silhouette, geometry, pose and important texture. Match scene lighting direction, exposure, white balance, color, contrast, focus and grain. Guidance: {guidance}",
             AiTaskKind.Relight when blendMask != null => $"Relight image 1. Preserve identity, geometry, pose, materials and texture. Apply coherent light direction, shadow softness, exposure and color spill. Lighting request: {guidance}",
             AiTaskKind.GenerativeExpand => AiPromptDefaults.Expand,
+            AiTaskKind.DecomposeImage => GeminiImageProfile.DecompositionPrompt(guidance),
             _ => null
         };
         var prompt = instruction == null ? original.Prompt
@@ -226,9 +236,11 @@ internal sealed class PartnerImageInputs : IDisposable
         return blendMask == null ? null : Pixels.Clone(blendMask);
     }
 
+    internal SKBitmap UnpadNanoBanana(SKBitmap generated) => NanoBanana.Unpad(generated, nanoContent, nanoPadded);
+
     internal SKBitmap FinishUnmasked(SKBitmap generated, CancellationToken token = default)
     {
-        if(nano) generated=NanoBanana.Unpad(generated,nanoContent,nanoPadded);
+        if (nano) generated = UnpadNanoBanana(generated);
         if (request.Task == AiTaskKind.GenerateImage)
         {
             if (nano3) return generated;

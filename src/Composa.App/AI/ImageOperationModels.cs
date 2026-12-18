@@ -208,7 +208,8 @@ internal static class ImageOperationModels
         bool Compatible(EngineProfile engine, bool useAssigned, IReadOnlyDictionary<string, string> selectedFiles,
             ComfyServerCapabilities capabilities)
         {
-            if (engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel) && !useAssigned)
+            if (engine.PaidApi && !PartnerNodes.IsTool(engine.ApiModel) &&
+                !PartnerNodes.IsNanoBananaUtility(engine, task) && !useAssigned)
                 return engine.ApiModel is { } apiModel && PartnerPricing.SupportsModel(capabilities, apiModel);
             try
             {
