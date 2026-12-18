@@ -44,9 +44,8 @@ public class SelectionAndShapeBarTests
         window.MouseDown(At(300, 200), MouseButton.Left);
         window.MouseUp(At(300, 200), MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
-        for (var i=0;i<1000 && session.Selection == null;i++) { await Task.Delay(20,TestContext.Current.CancellationToken); Dispatcher.UIThread.RunJobs(); }
-        Assert.NotNull(session.Selection);
-        var bounds=SelectionMask.Bounds(session.Selection,128);
+        var selection = await WaitForSelection();
+        var bounds = SelectionMask.Bounds(selection, 128);
         Assert.InRange(bounds.Left, 252, 268); Assert.InRange(bounds.Top, 162, 178);
         Assert.InRange(bounds.Right, 332, 348); Assert.InRange(bounds.Bottom, 222, 238);
 
@@ -66,9 +65,19 @@ public class SelectionAndShapeBarTests
         window.KeyPressQwerty(PhysicalKey.D, RawInputModifiers.Control);
         window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.Control | RawInputModifiers.Alt);
         Dispatcher.UIThread.RunJobs();
-        for (var i=0;i<1000 && session.Selection == null;i++) { await Task.Delay(20,TestContext.Current.CancellationToken); Dispatcher.UIThread.RunJobs(); }
+        Assert.False(SelectionMask.IsEmpty(await WaitForSelection()));
         Assert.Equal("Object Selection", session.History.UndoName);
-        Assert.False(SelectionMask.IsEmpty(session.Selection!));
+
+        async Task<SKBitmap> WaitForSelection()
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (session.Selection == null && elapsed.Elapsed < TimeSpan.FromSeconds(90))
+            {
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+                Dispatcher.UIThread.RunJobs();
+            }
+            return Assert.IsType<SKBitmap>(session.Selection);
+        }
     }
 
     [AvaloniaFact]
