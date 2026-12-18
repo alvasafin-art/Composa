@@ -3,12 +3,25 @@ using SkiaSharp;
 
 namespace Composa.Model;
 
+// Coordinates are normalized to the source image, independently of the target region.
+public sealed record PromptRegionSource(Guid? Reference, int Left, int Top, int Right, int Bottom)
+{
+    [JsonIgnore]
+    public bool Valid => Left >= 0 && Top >= 0 && Right <= 1000 && Bottom <= 1000 && Left < Right && Top < Bottom;
+}
+
 public sealed record PromptRegion(int Number, int Left, int Top, int Right, int Bottom, string Prompt = "", bool Enabled = true)
 {
+    public bool IsText { get; init; }
+    public string Lettering { get; init; } = "";
+    public bool Transfer { get; init; }
+    public PromptRegionSource? Source { get; init; }
+
     [JsonIgnore]
     public SKRectI Bounds => new(Left, Top, Right, Bottom);
     [JsonIgnore]
-    public bool Valid => Number > 0 && Left < Right && Top < Bottom && Prompt is { Length: <= 8192 };
+    public bool Valid => Number > 0 && Left < Right && Top < Bottom && Prompt is { Length: <= 8192 }
+        && Lettering is { Length: <= 8192 } && (Source == null || Source.Valid);
     public static readonly (string Name, SKColor Color)[] Palette =
     [
         ("blue", new(25,79,212)), ("yellow", new(255,228,0)), ("magenta", new(232,16,156)),

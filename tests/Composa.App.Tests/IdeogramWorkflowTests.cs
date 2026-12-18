@@ -9,6 +9,21 @@ namespace Composa.App.Tests;
 
 public class IdeogramWorkflowTests
 {
+    [Fact]
+    public void Text_regions_send_literal_lettering_in_the_structured_caption()
+    {
+        var region = new Composa.Model.PromptRegion(1, 20, 30, 120, 80, "Blue serif")
+            { IsText = true, Lettering = "Горный кофе" };
+        var request = new AiTaskRequest { Task = AiTaskKind.GenerateImage, Regions = [region] };
+        var caption = IdeogramWorkflow.Regions("A label", request, new(0, 0, 200, 100), (200, 100), (200, 100));
+        var element = JsonNode.Parse(caption)!["compositional_deconstruction"]!["elements"]![0]!;
+        Assert.Equal(new[] { "type", "bbox", "text", "desc" }, element.AsObject().Select(field => field.Key));
+        Assert.Equal("text", element["type"]!.GetValue<string>());
+        Assert.Equal("Горный кофе", element["text"]!.GetValue<string>());
+        Assert.Equal("[300,100,800,600]", element["bbox"]!.ToJsonString());
+        Assert.Contains("Blue serif", element["desc"]!.GetValue<string>());
+    }
+
     private static JsonObject Graph()
     {
         var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));

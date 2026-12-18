@@ -108,14 +108,41 @@ internal sealed class QwenImageInputs : IDisposable
                 prompt = IdeogramWorkflow.Regions(prompt, request, Bounds, ContentSize, PaddedSize, ContentBounds.Location);
             else if (request.Task == AiTaskKind.GenerativeFill)
                 prompt = RegionPrompt.MaskedPrompt(prompt, request, Bounds, ContentBounds,
-                    new SKSizeI(PaddedSize.Width, PaddedSize.Height), fluxCaption: request.EngineId == Flux3Workflow.EngineId);
+                    new SKSizeI(PaddedSize.Width, PaddedSize.Height), fluxCaption: request.EngineId == Flux3Workflow.EngineId,
+                    fluxSource: request.EngineId == Flux3Workflow.EngineId ? FluxSource : null);
             else if (request.Regions.Length > 0 && request.RegionDelivery == RegionDelivery.Coordinates)
                 prompt = RegionPrompt.Coordinates(prompt, request.Regions, Bounds, ContentSize.Width / (double)PaddedSize.Width,
                     ContentSize.Height / (double)PaddedSize.Height, !generate, request.EngineId == Flux3Workflow.EngineId,
-                    (double)ContentBounds.Left / PaddedSize.Width, (double)ContentBounds.Top / PaddedSize.Height);
+                    (double)ContentBounds.Left / PaddedSize.Width, (double)ContentBounds.Top / PaddedSize.Height,
+                    request.EngineId == Flux3Workflow.EngineId ? FluxSource : null);
             for (var index = 0; index < inputs.ReferenceImages.Count; index++) Images["referenceImage" + (index + 1)] = inputs.ReferenceImages[index];
         }
         catch { Dispose(); throw; }
+    }
+
+    private (int Index, int[] Box) FluxSource(PromptRegionSource source)
+    {
+        if (!source.Valid) throw new InvalidOperationException("Draw a valid source box.");
+        if (source.Reference is { } key)
+        {
+            var index = Array.IndexOf(request.ReferenceKeys, key);
+            if (index < 0 || index >= Math.Min(6, inputs.ReferenceImages.Count))
+                throw new InvalidOperationException("Choose an available reference for the source box.");
+            return (index + 1, [source.Top, source.Left, source.Bottom, source.Right]);
+        }
+
+        // The canvas source is cropped and padded before FLUX sees it.
+        var full = inputs.ContextImage.Info.Rect;
+        int Pixel(int fraction, int length) => (int)Math.Round(fraction * length / 1000d);
+        var box = new SKRectI(Pixel(source.Left, full.Width), Pixel(source.Top, full.Height),
+            Pixel(source.Right, full.Width), Pixel(source.Bottom, full.Height));
+        if (box.IsEmpty || !Bounds.Contains(box))
+            throw new InvalidOperationException("The source box is outside the input frame. Enlarge the selection context or use Image Edit.");
+        int Map(int value, int start, int length, int offset, int content, int padded) =>
+            (int)Math.Round(1000d * (offset + (value - start) * (double)content / length) / padded);
+        int X(int x) => Map(x, Bounds.Left, Bounds.Width, ContentBounds.Left, ContentBounds.Width, PaddedSize.Width);
+        int Y(int y) => Map(y, Bounds.Top, Bounds.Height, ContentBounds.Top, ContentBounds.Height, PaddedSize.Height);
+        return (0, [Y(box.Top), X(box.Left), Y(box.Bottom), X(box.Right)]);
     }
 
     internal JsonObject Bind(JsonObject graph, IReadOnlyDictionary<string, string> files, long seed, bool flux3 = false)
