@@ -80,11 +80,12 @@ public sealed partial class ComposaTools
     });
 
     [McpServerTool(Name = "select_subject")]
-    [Description("Select > Subject: everything in the picture that is not the plain backdrop connected to its edges. Busy backgrounds defeat it.")]
-    public Task<string> SelectSubject([Description(Mode)] string mode = "replace", int? document = null) => OnUi(() =>
+    [Description("Select > Subject using the configured Object Selection route. Uses the existing selection bounds or the whole canvas. The configured cloud provider may charge for this operation.")]
+    public Task<string> SelectSubject([Description(Mode)] string mode = "replace", int? document = null,
+        CancellationToken cancellationToken = default) => OnUi(async () =>
     {
         var s = Editable(document);
-        if (!s.SelectSubject(ParseMode(mode))) throw new McpException("No subject stands out from the backdrop.");
+        await window.SelectSubjectForAssistant(s, ParseMode(mode), cancellationToken);
         return Selected(s);
     });
 

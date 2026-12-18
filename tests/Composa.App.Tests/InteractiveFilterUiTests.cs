@@ -371,6 +371,11 @@ public sealed class InteractiveFilterUiTests
             mixer.GetVisualDescendants().OfType<CheckBox>().Single(control => Equals(control.Content, "Sample Point Color")).IsChecked = true;
             Assert.False(eyedropper.IsChecked);
             Click(new(50, 90));
+            await Await(() =>
+            {
+                using var shown = RenderCanvas(session);
+                return shown.GetPixel(50, 90) != SKColors.Magenta && shown.GetPixel(150, 90) != SKColors.Lime;
+            });
             using var beforeRange = RenderCanvas(session);
             var chosenColor = beforeRange.GetPixel(50, 90);
             var unrelatedColor = beforeRange.GetPixel(250, 90);

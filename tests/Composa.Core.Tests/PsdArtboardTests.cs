@@ -59,6 +59,25 @@ public class PsdArtboardTests
     }
 
     [Fact]
+    public void Artboard_background_round_trip_keeps_high_precision_color_samples()
+    {
+        var session = EditorSession.NewCanvas(8, 8, null, ColorDepth.Sixteen, "Board");
+        session.SetArtboard("Board", SKRectI.Create(0, 0, 8, 8), new SKColor(130, 50, 230));
+        session.ConvertColorProfile(Composa.ColorManagement.RgbProfile.DisplayP3, flatten: false);
+        var source = session.CaptureProject();
+
+        using var encoded = new MemoryStream();
+        PsdExport.Write(source, encoded);
+        var reopened = PsdImport.Load(encoded.ToArray(), DocumentLimits.DocumentPixelBudget, preserveProfile: true).ToDocument();
+        using var before = DocumentRenderer.Flatten(source.Artboards[0].Contents);
+        using var after = DocumentRenderer.Flatten(reopened.Artboards[0].Contents);
+        var expected = new PixelBuffer(before).Read(4, 4);
+        var actual = new PixelBuffer(after).Read(4, 4);
+        for (var channel = 0; channel < 4; channel++)
+            Assert.InRange(Math.Abs(expected[channel] - actual[channel]), 0, 1f / ushort.MaxValue);
+    }
+
+    [Fact]
     public void Psd_artboards_reject_mixed_depth_instead_of_silently_reducing_precision()
     {
         var session = new EditorSession(new Document(16, 16));

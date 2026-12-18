@@ -134,8 +134,7 @@ public sealed partial class MainWindow
             {
                 var found = await ProgressWindow.Run(this, "Selecting with MagicTouch…", async (c, progress) =>
                 {
-                    return await target.SelectLocalObjectAsync(point, region ?? (point == null ? target.Document.Bounds : null),
-                        settings.LocalSelectionProfile, mode, c, progress, canApply: () => session == target && sessions.Contains(target));
+                    return await SelectLocalObject(target, region, point, mode, c, progress);
                 });
                 if (found == false && session == target)
                     ShowNote(target.SampleAllLayers ? "No object found. Try a tighter box or click inside the object."
@@ -162,6 +161,40 @@ public sealed partial class MainWindow
             await RunAi(AiTaskKind.ObjectSelection, useInlinePrompt: true, selectionRegion: region ?? target.Document.Bounds, selectionOperation: mode, selectionPoint: point);
             return;
         }
+    }
+
+    private Task<bool?> SelectLocalObject(EditorSession target, SKRectI? region, SKPointI? point,
+        SelectionMode mode, CancellationToken cancellation, IProgress<string>? progress = null, bool assistant = false) =>
+        target.SelectLocalObjectAsync(point, region ?? (point == null ? target.Document.Bounds : null),
+            settings.LocalSelectionProfile, mode, cancellation, progress,
+            canApply: () => sessions.Contains(target) && (assistant || session == target), allowTransaction: assistant);
+
+    internal async Task SelectSubjectForAssistant(EditorSession target, SelectionMode mode, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (!sessions.Contains(target) || localSelectionBusy || IsDragging || (target.IsInteracting && !target.IsInTransaction))
+            throw new InvalidOperationException("Finish the current interaction before selecting a subject.");
+        var region = target.Selection is { } selection ? SelectionMask.Bounds(selection) : target.Document.Bounds;
+        if (PanelRoute(AiTaskKind.ObjectSelection) == ImageGenerationRoute.BuiltIn)
+        {
+            localSelectionBusy = true;
+            try
+            {
+                var found = await SelectLocalObject(target, region, null, mode, cancellation, assistant: true);
+                if (found == null) throw new InvalidOperationException("The document changed during object selection.");
+                if (found == false) throw new InvalidOperationException("No object found. Try a tighter selection or enable Sample all layers.");
+            }
+            finally
+            {
+                localSelectionBusy = false;
+                RefreshOpeningsButton();
+                refreshOptions?.Invoke();
+            }
+            return;
+        }
+
+        await RunAi(AiTaskKind.ObjectSelection, useInlinePrompt: true, selectionRegion: region, selectionOperation: mode,
+            assistantSelectionTarget: target, cancellation: cancellation);
     }
 
     private bool CanRefineObjectOpenings => !localSelectionBusy && session is { IsInteracting: false, Selection: { } selected }

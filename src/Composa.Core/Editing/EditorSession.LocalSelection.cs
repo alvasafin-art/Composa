@@ -48,7 +48,8 @@ public sealed partial class EditorSession
     }
 
     public async Task<bool?> SelectLocalObjectAsync(SKPointI? point, SKRectI? box, ObjectSelectionProfile profile,
-        SelectionMode mode, CancellationToken cancellation = default, IProgress<string>? progress = null, Func<bool>? canApply = null)
+        SelectionMode mode, CancellationToken cancellation = default, IProgress<string>? progress = null, Func<bool>? canApply = null,
+        bool allowTransaction = false)
     {
         var bounds = document.Bounds;
         if (point is { } hit && !bounds.Contains(hit.X, hit.Y)) return null;
@@ -63,7 +64,7 @@ public sealed partial class EditorSession
         using var result = await Task.Run(() => BuildLocalSelection(snapshot, point, box, profile, progress, cancellation), cancellation);
         cancellation.ThrowIfCancellationRequested();
         if (revision != Revision || historyId != History.CurrentId || document.ActiveLayerId != layer ||
-            SampleAllLayers != sampleAll || IsInteracting || canApply?.Invoke() == false) return null;
+            SampleAllLayers != sampleAll || IsInteracting && !(allowTransaction && IsInTransaction) || canApply?.Invoke() == false) return null;
         if (result == null || SelectionMask.IsEmpty(result)) return false;
         using var adjusted = offset > 0 ? SelectionMask.Contract(result, offset) :
             offset < 0 ? SelectionMask.Expand(result, -offset) : null;

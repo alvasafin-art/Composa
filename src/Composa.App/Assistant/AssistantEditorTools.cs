@@ -191,7 +191,7 @@ internal sealed class AssistantEditorTools(MainWindow owner, EditorSession sessi
                 return JsonSerializer.Serialize(new { name = attachmentContents[fileIndex].Name, offset = fileOffset,
                     totalLength = fileText.Length, hasMore = fileOffset+fileCount < fileText.Length, text = fileText.Substring(fileOffset,fileCount) });
             case "editor_operation":
-                return await InvokeAsync(Text(args, "name"), args.GetProperty("arguments"));
+                return await InvokeAsync(Text(args, "name"), args.GetProperty("arguments"), token);
             case "execute_script":
                 var result = await runtime.ExecuteAsync(session, Text(args, "code"), ai, settings, "Assistant edit", token, attachments, allowExport, dialogs);
                 return (result.ExportedPath == null ? "Script executed. Inspect get_document / sample_color to verify changes." : "Exported: " + result.ExportedPath)
@@ -210,23 +210,25 @@ internal sealed class AssistantEditorTools(MainWindow owner, EditorSession sessi
                     ? $"ai.{task}({options});" : $"ai.{task}({JsonSerializer.Serialize(prompt)},{options});";
                 await runtime.ExecuteAsync(session, code, ai, settings, "Assistant AI", token, allowExport: false);
                 return "AI task completed. " + JavaScriptRuntime.Describe(session);
-            default: return await InvokeAsync(call.Name, args);
+            default: return await InvokeAsync(call.Name, args, token);
         }
     }
 
     private MethodInfo Operation(string name) => OperationNames.Contains(name) ? catalog.Method(name) : throw new ArgumentException("Unknown editor operation: " + name);
     private static string Text(JsonElement args, string name) => args.GetProperty(name).GetString() ?? throw new ArgumentException(name + " is required.");
     private static int Number(JsonElement args, string name, int fallback) => args.TryGetProperty(name, out var value) ? value.GetInt32() : fallback;
-    private async Task<string> InvokeAsync(string name, JsonElement args)
+    private async Task<string> InvokeAsync(string name, JsonElement args, CancellationToken token)
     {
         var method = Operation(name);
         if (args.ValueKind != JsonValueKind.Object) throw new ArgumentException("arguments must be an object.");
         var parameters = method.GetParameters();
         foreach (var property in args.EnumerateObject())
-            if (!parameters.Any(parameter => parameter.Name == property.Name)) throw new ArgumentException("Unknown parameter: " + property.Name + ". Read list_operations for " + name);
-        var values = parameters.Select(parameter => args.TryGetProperty(parameter.Name!, out var value)
-            ? JsonSerializer.Deserialize(value.GetRawText(), parameter.ParameterType, Json)
-            : parameter.HasDefaultValue ? parameter.DefaultValue : throw new ArgumentException("Missing parameter: " + parameter.Name)).ToArray();
+            if (!parameters.Any(parameter => parameter.Name == property.Name && parameter.ParameterType != typeof(CancellationToken)))
+                throw new ArgumentException("Unknown parameter: " + property.Name + ". Read list_operations for " + name);
+        var values = parameters.Select(parameter => parameter.ParameterType == typeof(CancellationToken) ? (object)token
+            : args.TryGetProperty(parameter.Name!, out var value)
+                ? JsonSerializer.Deserialize(value.GetRawText(), parameter.ParameterType, Json)
+                : parameter.HasDefaultValue ? parameter.DefaultValue : throw new ArgumentException("Missing parameter: " + parameter.Name)).ToArray();
         try
         {
             var task = (Task)method.Invoke(native, values)!; await task;

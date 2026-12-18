@@ -97,8 +97,20 @@ public static partial class PsdExport
             layer.VectorMask != null || layer.HasWarp || layer.FilterSource != null ||
             layer.Effects is { IsEmpty: false } || layer.Bounds != new SKRect(0, 0, board.Contents.Width, board.Contents.Height))
             return null;
+        if (layer.Pixels is { ColorType: SKColorType.RgbaF32 } pixels)
+        {
+            var sample = new PixelBuffer(pixels).Read(0, 0);
+            // Keep the editable raster whenever the native 8-bit descriptor would change a PSD sample.
+            if (ToPsdChannel16(sample.R) != color.Red * 257 ||
+                ToPsdChannel16(sample.G) != color.Green * 257 ||
+                ToPsdChannel16(sample.B) != color.Blue * 257 || ToPsdChannel16(sample.A) != ushort.MaxValue)
+                return null;
+        }
         return color;
     }
+
+    private static ushort ToPsdChannel16(float value) =>
+        (ushort)Math.Clamp(Math.Round(value * ushort.MaxValue), 0, ushort.MaxValue);
 
     private static D ArtboardColor(SKColor color) => new D("RGBC")
         .Double("Rd  ", color.Red).Double("Grn ", color.Green).Double("Bl  ", color.Blue);

@@ -44,14 +44,15 @@ public sealed class Recovery
         var work = new List<(Copy State, int Revision, Document Snapshot, string Path, Info Info)>();
         foreach (var session in sessions)
         {
-            if (!session.IsModified || session.IsInteracting) continue;
+            if (session.IsInteracting) continue;
+            if (!session.IsModified) { Forget(session); continue; }
             if (!saved.TryGetValue(session, out var state)) saved[session] = state = new Copy(Guid.NewGuid());
             if (state.Revision == session.Revision) continue;
             work.Add((state, session.Revision, session.CaptureProject(), Path.Combine(directory, state.Id + ProjectFile.Extension),
                 new Info(session.Title, session.FilePath, DateTime.Now, Environment.ProcessId)));
         }
-        if (work.Count == 0) return Task.CompletedTask;
-        return running = Task.Run(() =>
+        if (work.Count == 0) return running;
+        return running = running.ContinueWith(_ =>
         {
             Warning = null;
             foreach (var (state, revision, snapshot, path, info) in work)
@@ -84,7 +85,14 @@ public sealed class Recovery
     {
         if (!saved.Remove(session, out var state)) return;
         var path = Path.Combine(directory, state.Id + ProjectFile.Extension);
-        running = running.ContinueWith(_ => Delete(path));
+        if (running.IsCompleted) Delete(path);
+        else running = running.ContinueWith(_ => Delete(path));
+    }
+
+    internal Task ForgetAll()
+    {
+        foreach (var session in saved.Keys.ToArray()) Forget(session);
+        return running;
     }
 
     /// <summary>Recovery copies left behind by an instance that is no longer running.</summary>
