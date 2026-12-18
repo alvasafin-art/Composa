@@ -522,7 +522,7 @@ public sealed class EditorWorkflowUiTests
         var language = Locale.Language;
         var app = Assert.IsType<App>(Application.Current);
         var previousTheme = app.CurrentTheme;
-        app.ApplyTheme(light ? EditorTheme.LightNeutral : EditorTheme.Classic);
+        var theme = light ? EditorTheme.LightNeutral : EditorTheme.Classic;
         Locale.Language = light ? "en" : "ru";
         var suffix = light ? "-light-en" : "";
         var s = EditorSession.NewCanvas(480, 320, new SKColor(241, 231, 218));
@@ -532,6 +532,10 @@ public sealed class EditorWorkflowUiTests
         var w = Open(s);
         try
         {
+            w.Settings.Theme = theme;
+            app.ApplyTheme(theme);
+            Pump();
+            Assert.Equal(light ? Avalonia.Styling.ThemeVariant.Light : Avalonia.Styling.ThemeVariant.Dark, w.ActualThemeVariant);
             var task = flux ? AiTaskKind.ImageEdit : AiTaskKind.GenerateImage;
             var id = flux ? Flux3Workflow.EngineId : IdeogramWorkflow.EngineId;
             w.Settings.ImageOperationRoutes[task] = ImageGenerationRoute.ComfyWorkflow;
