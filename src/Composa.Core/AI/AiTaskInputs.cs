@@ -20,6 +20,7 @@ public sealed record AiGenerationSettings
 {
     public int Variants { get; init; } = 1;
     public AiVariantMode VariantMode { get; init; } = AiVariantMode.List;
+    public bool UpscaleLayerOnly { get; init; }
     public int UpscaleFactor { get; init; } = 4;
     public int Width { get; init; }
     public int Height { get; init; }

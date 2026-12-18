@@ -798,7 +798,7 @@ public class QwenImageTests
             Assert.DoesNotContain(toggles, t => t.Name == "Select_" + IdeogramWorkflow.EngineId);
             Assert.Empty(settings.AiTaskEngineIds);
             Click("Next");
-            if (!wizard.GetVisualDescendants().OfType<ToggleSwitch>().Any(t => t.Name == "Light")) Click("Next");
+            if (wizard.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "ExtraFast")) Click("Next");
             Click("Next");
             Click("Finish");
             Assert.True(await result.WaitAsync(TimeSpan.FromSeconds(3)));

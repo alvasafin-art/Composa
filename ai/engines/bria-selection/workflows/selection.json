@@ -1,0 +1,32 @@
+{
+  "source": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "placeholder.png"
+    }
+  },
+  "mask": {
+    "class_type": "BriaRemoveImageBackground",
+    "inputs": {
+      "image": [
+        "source",
+        0
+      ],
+      "moderation": "true",
+      "moderation.visual_input_moderation": true,
+      "moderation.visual_output_moderation": true,
+      "seed": 0,
+      "model": "RMBG2"
+    }
+  },
+  "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "Composa/selection",
+      "images": [
+        "mask",
+        0
+      ]
+    }
+  }
+}

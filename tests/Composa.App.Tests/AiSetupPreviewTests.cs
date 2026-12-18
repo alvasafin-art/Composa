@@ -39,7 +39,8 @@ public sealed class AiSetupPreviewTests
 
     private static void Run(bool full, string variant)
     {
-        var wizard = new AiSetupWizard().CreateWindow();
+        var setup = new AiSetupWizard();
+        var wizard = setup.CreateWindow();
         if (!full) { wizard.Width = 820; wizard.Height = 650; }
         wizard.Show();
         Window view = wizard;
@@ -93,28 +94,33 @@ public sealed class AiSetupPreviewTests
             }
             StaticExample("cut");
             StaticExample("Siax");
-            scroll = wizard.GetVisualDescendants().OfType<ScrollViewer>().First();
-            scroll.ScrollToEnd();
-            Find<ToggleButton>("SeedVR2").IsChecked = true;
+            string[] Files() => setup.PortablePlan.Select(item => item.File).ToArray();
+            Assert.Contains("4x_NMKD-Siax_200k.pth", Files());
+            Assert.Contains("birefnet_v2_lite_dis5k_bf16.safetensors", Files());
+            Click("ExtraDetail");
+            Assert.Contains("birefnet-matting.safetensors", Files());
+            Assert.Contains("birefnet_v2_dis5k_bf16.safetensors", Files());
+            Assert.Contains("seedvr2_7b_int8_convrot.safetensors", Files());
+            Assert.DoesNotContain("4x_NMKD-Siax_200k.pth", Files());
             Shot("36-upscalers");
-            Find<ToggleButton>("SeedVR2").IsChecked = false;
-            Find<ToggleButton>("NMKD").IsChecked = true;
-            Find<ToggleButton>("BiRefNet").IsChecked = true;
+            Find<ToggleButton>("ExtraDetails").IsChecked = true;
+            var priorHeight = wizard.Height;
+            wizard.Height = 650;
+            Shot("extra-licences");
+            wizard.Height = priorHeight;
+            Find<CheckBox>("SkipExtras").IsChecked = true;
+            Assert.False(Find<Button>("ExtraFast").IsEffectivelyEnabled);
+            Assert.DoesNotContain("birefnet-matting.safetensors", Files());
+            Assert.DoesNotContain("seedvr2_7b_int8_convrot.safetensors", Files());
+            Shot("extra-paid");
+            Find<CheckBox>("SkipExtras").IsChecked = false;
+            Click("ExtraFast");
             Click("Next");
             Shot("08-local");
             foreach (var id in new[] { "Siax", "Fog", "Light", "Geometry" }) StaticExample(id);
-            Find<ToggleButton>("Light").IsChecked = true;
-            Pump();
-            Assert.True(Find<ToggleButton>("Fog").IsChecked);
-            Assert.False(Find<ToggleButton>("Fog").IsEnabled);
+            Click("LocalDetail");
             Shot("09-tools");
-            Find<ToggleButton>("Light").IsChecked = false;
-            Assert.False(Find<ToggleButton>("Fog").IsChecked);
-            Find<ToggleButton>("Fog").IsChecked = true;
-            Find<ToggleButton>("Light").IsChecked = true;
-            Find<ToggleButton>("Light").IsChecked = false;
-            Assert.True(Find<ToggleButton>("Fog").IsChecked);
-            Find<ToggleButton>("Light").IsChecked = true;
+            Click("LocalFast");
             Click("Next");
             Shot("10-review");
             var start = Find<Button>("Settings");
@@ -210,7 +216,7 @@ public sealed class AiSetupPreviewTests
             light.SelectedIndex = 1;
             Pump();
             Click("Install_Light");
-            Find<ComboBox>("BuiltIn_Geometry").SelectedIndex = 2;
+            Find<ComboBox>("BuiltIn_Geometry").SelectedIndex = 1;
             Click("Install_Geometry");
             Pump();
             Assert.True(Find<ToggleButton>("Geometry").IsChecked);
@@ -257,7 +263,7 @@ public sealed class AiSetupPreviewTests
             pages.SelectedIndex = 1;
             Pump();
             Assert.Equal(1, Find<ComboBox>("BuiltIn_Light").SelectedIndex);
-            Assert.Equal(2, Find<ComboBox>("BuiltIn_Geometry").SelectedIndex);
+            Assert.Equal(1, Find<ComboBox>("BuiltIn_Geometry").SelectedIndex);
             Click("Tab_CLI");
             Shot("29-cli-library");
             Click("CliSettings");
@@ -365,7 +371,8 @@ public sealed class AiSetupPreviewTests
             Click("Tab_cloud");
             Shot("21-cloud");
             Click("Back");
-            Click("Skip");
+            Click("Start_none");
+            Click("Next");
             Shot("22-no-ai");
             Click("Edit_local");
             Click("Next");

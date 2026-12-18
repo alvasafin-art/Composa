@@ -63,7 +63,7 @@ internal sealed partial class AiSetupWizard
 
     private Control Models()
     {
-        var rows = Ui.Column(10);
+        var rows = Ui.Column(8);
         void Populate()
         {
             rows.Children.Clear();
@@ -95,6 +95,7 @@ internal sealed partial class AiSetupWizard
                     SetupLink(T("Универсальный · Ideogram", "General · Ideogram"), () => SelectPreset("ideogram-4.6-dev")),
                     SetupLink(T("Без токена · Qwen", "No token · Qwen"), () => SelectPreset("qwen-image-2.1-turbo"))));
             }
+            if (paid) rows.Children.Add(LicenseLink(T("Условия Comfy", "Comfy terms"), "https://www.comfy.org/terms-of-service", wizard, status));
             foreach (var p in Generators.Where(p => p.PaidApi == paid)) rows.Children.Add(ModelCard(p));
             if (!demo && !Generators.Any(p => p.PaidApi == paid))
                 rows.Children.Add(Note(T("На этом сервере нет совместимых моделей в этой категории.", "No compatible models in this category on this server.")));
@@ -108,7 +109,7 @@ internal sealed partial class AiSetupWizard
     internal static string ModelSize(string id) => Units(Describe(id).Size);
     internal static int ModelOrder(string id) => id == "nano-banana-3" ? -1 : Array.IndexOf(Order, id) is >= 0 and var i ? i : 100;
 
-    internal static StackPanel ModelInfo(EngineProfile p, IEnumerable<AiTaskKind> tasks, Window wizard, TextBlock status)
+    internal static StackPanel ModelInfo(EngineProfile p, IEnumerable<AiTaskKind> tasks, Window wizard, TextBlock status, bool includeLicense = true)
     {
         var info = Describe(p.Id);
         var operations = tasks.Where(t => t is not (AiTaskKind.GenerateImage or AiTaskKind.ImageEdit))
@@ -119,7 +120,7 @@ internal sealed partial class AiSetupWizard
         foreach (var operation in operations) details.Children.Add(Note(operation, size: 12));
         var more = Ui.Column(10, Note(info.Summary, Palette.Foreground));
         if (operations.Count > 0) more.Children.Add(details);
-        more.Children.Add(License(p, info, wizard, status));
+        if (includeLicense) more.Children.Add(License(p, info, wizard, status));
         return more;
     }
 
@@ -186,13 +187,10 @@ internal sealed partial class AiSetupWizard
     private Control ModelCard(EngineProfile p, bool compact = false, Action? changed = null)
     {
         var info = Describe(p.Id);
-        var badges = new WrapPanel { ItemSpacing = 6, LineSpacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        if (Tasks(p).Contains(AiTaskKind.GenerateImage)) badges.Children.Add(Tag(T("Создание изображений", "Image generation")));
-        if (Tasks(p).Contains(AiTaskKind.ImageEdit)) badges.Children.Add(Tag(T("Редактирование изображений", "Image editing")));
-        var more = ModelInfo(p, Tasks(p), wizard, status);
-        more.IsVisible = !compact;
+        var more = ModelInfo(p, Tasks(p), wizard, status, includeLicense: compact);
+
         bool recommended = p.Id is "ideogram-4.6-dev" or "nano-banana-3";
-        var name = Heading(p.ModelName!, compact ? 14 : 16);
+        var name = Heading(p.ModelName!, 15);
         name.VerticalAlignment = VerticalAlignment.Center;
         var toggle = Toggle("Select_" + p.Id, p.ModelName!, chosen.Contains(p.Id), v => Set(chosen, p.Id, v));
 #if DEBUG
@@ -216,11 +214,13 @@ internal sealed partial class AiSetupWizard
                 changed!, p.PaidApi, Ui.Row(15, help, files), more);
         }
 #endif
-        var title = Ui.Column(3, name);
+
+        var title = Ui.Row(10, name);
         if (recommended) title.Children.Add(Note(T("Рекомендуем", "Recommended"), Palette.SettingsSuccessText, 12));
         title.VerticalAlignment = VerticalAlignment.Center;
         var already = demo ? comfy == "address" && p.Id == "ideogram-4.6-dev" : comfy == "address" && !p.PaidApi;
         var size = Note(already ? T("Уже есть", "Installed") : p.PaidApi ? "ComfyUI credits" : comfy == "cloud" ? "Comfy Cloud" : !demo && comfy == "install" ? Size(DownloadBytes(Plan(p))) : info.Size.Length == 0 ? T("Уточняется", "Pending") : Units(info.Size), already ? Palette.SettingsSuccessText : Palette.Secondary, 12);
+        Control? gatedAccess = null;
         if (!demo && comfy == "install" && !p.PaidApi && Plan(p).Any(item => ComfyModelInstallation.Weights[item.File].Gated))
         {
             var access = Ui.Column(8, SetupLink(T("Принять условия на Hugging Face ↗", "Accept the terms on Hugging Face ↗"),
@@ -235,46 +235,24 @@ internal sealed partial class AiSetupWizard
             var check = (Avalonia.Controls.Primitives.ToggleButton)toggle;
             access.IsVisible = check.IsChecked == true;
             check.IsCheckedChanged += (_, _) => access.IsVisible = check.IsChecked == true;
-            more.Children.Add(access);
+            gatedAccess = access;
         }
-        var header = Columns("*,Auto,Auto,Auto", title, badges, size, toggle);
-        header.ColumnSpacing = 14;
-        var row = Card(Ui.Column(9, header, more), 15);
-        MarkSelection(row, (Avalonia.Controls.Primitives.ToggleButton)toggle);
+        var header = Columns("*,Auto,Auto", title, p.PaidApi ? new Border() : size, toggle);
+        header.ColumnSpacing = 16;
+        var details = Disclosure(Tasks(p).Contains(AiTaskKind.ImageEdit) ? T("Создание и правка", "Generate and edit") : T("Только создание", "Generate only"), more, out _);
+        var body = Ui.Column(2, header);
+        if (!p.PaidApi) body.Children.Add(License(p, info, wizard, status));
+        body.Children.Add(details);
+        var selection = (Avalonia.Controls.Primitives.ToggleButton)toggle;
+        if (gatedAccess != null) body.Children.Add(gatedAccess);
+        var row = new Border { Child = body, BorderBrush = Palette.SettingsLine,
+            BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 6, 0, 10) };
+        void UpdateCount() => status.Text = T($"Выбрано моделей · {SelectedProfiles.Count()}", $"Selected models · {SelectedProfiles.Count()}") + "     " + DownloadLabel();
+        selection.IsCheckedChanged += (_, _) => UpdateCount();
+        UpdateCount();
         return row;
     }
 
-    private void MarkSelection(Border row, Avalonia.Controls.Primitives.ToggleButton toggle)
-    {
-        void Update()
-        {
-            var active = toggle.IsEnabled && toggle.IsChecked == true;
-            row.Background = active ? Palette.Selected : Palette.Panel;
-            row.BorderBrush = active ? Palette.Accent : Palette.SettingsFieldLine;
-            if (step == "models" && !inSettings)
-                status.Text = T($"Выбрано моделей · {SelectedProfiles.Count()}", $"Selected models · {SelectedProfiles.Count()}") + "     " + DownloadLabel();
-        }
-        Update();
-        toggle.IsCheckedChanged += (_, _) => Update();
-    }
-    private Control ToolRow(string id, string title, string description, string size, bool selected, Action<bool> change,
-        bool locked = false, Control? picker = null)
-    {
-        var toggle = Toggle(id, title, selected, change, locked);
-        var copy = Ui.Column(6, Heading(title, 15), Note(description));
-        if (id == "BiRefNet") copy.Children.Insert(1, Note(T("Рекомендуем", "Recommended"), Palette.SettingsSuccessText, 12));
-        var data = Ui.Column(8, copy);
-        data.VerticalAlignment = VerticalAlignment.Center;
-        if (picker != null) data.Children.Add(picker);
-        var amount = Note(size, locked ? Palette.Secondary : Palette.Foreground, 12);
-        var grid = id is "Siax" or "Fog" or "Light" or "Geometry"
-            ? Columns("Auto,*,Auto,Auto", Example(id, title, 162), data, amount, toggle)
-            : Columns("*,Auto,Auto", data, amount, toggle);
-        grid.ColumnSpacing = 14;
-        var card = Card(grid, 13);
-        if (!inSettings) MarkSelection(card, (Avalonia.Controls.Primitives.ToggleButton)toggle);
-        return card;
-    }
     private sealed record Tool(string Key, string Title, string About, int Mb, string File)
     {
         public bool Background => Key.StartsWith("BiRefNet", StringComparison.Ordinal);
@@ -282,6 +260,8 @@ internal sealed partial class AiSetupWizard
     private static Tool[] Equipment => [
         new("BiRefNet", "BiRefNet v2 · DIS5K", T("Для большинства фотографий. Сохраняет тонкие края, волосы и провода при удалении фона.",
             "General background removal that preserves thin edges, hair and wires."), 625, "birefnet_v2_dis5k_bf16.safetensors"),
+        new("BiRefNetMatting", "BiRefNet · Matting", T("Тонкие края и полупрозрачные объекты.",
+            "Soft edges and translucent objects."), 885, "birefnet-matting.safetensors"),
         new("BiRefNetLite", "BiRefNet v2 · Lite", T("Для быстрых вырезок на слабом компьютере. Может пропустить мелкие детали.",
             "Faster cutouts on smaller devices. Fine detail may be lost."), 71, "birefnet_v2_lite_dis5k_bf16.safetensors"),
         new("BiRefNetHR", "BiRefNet v2 · HRSOD", T("Отделяет главный объект на снимках высокого разрешения.",
@@ -299,84 +279,78 @@ internal sealed partial class AiSetupWizard
     private IEnumerable<Tool> Additional => Equipment.Where(t => extra.Contains(t.Key));
     private string ExtraSize() => Additional.Where(t => !Found(t.Key)).Sum(t => t.Mb) is > 0 and var mb
         ? Size(mb * 1000000L) : T("Без загрузки", "No download");
-    private Control InstalledTools()
-    {
-        var column = Ui.Column(28);
-        foreach (var task in new[] { AiTaskKind.ObjectSelection, AiTaskKind.Upscale })
-        {
-            var available = Available(task).OrderBy(c => c.Engine.PaidApi).ToArray();
-            if (available.Length == 0) continue;
-            bool cut = task == AiTaskKind.ObjectSelection;
-            var title = cut ? T("Выделение и отделение от фона", "Selection and background removal") : T("Апскейл", "Upscale");
-            var picture = Example(cut ? "cut" : "Siax", title, 222);
-            picture.VerticalAlignment = VerticalAlignment.Top;
-            var options = Ui.Column(8);
-            void Populate()
-            {
-                options.Children.Clear();
-                foreach (var choice in available)
-                {
-                    var info = Equipment.FirstOrDefault(t => choice.Identifier.EndsWith(t.File, StringComparison.OrdinalIgnoreCase));
-                    options.Children.Add(ToolRow("Tool_" + task + "_" + options.Children.Count, info?.Title ?? choice.Name,
-                        info?.About ?? (choice.Engine.PaidApi ? T("Каждый запуск расходует кредиты.", "Each run uses credits.") : choice.Identifier),
-                        choice.Engine.PaidApi ? "ComfyUI credits" : comfy == "cloud" ? "Comfy Cloud" : T("Уже есть", "Installed"),
-                        selectedTools.GetValueOrDefault(task)?.SelectionKey == choice.SelectionKey, value =>
-                        {
-                            if (value) selectedTools[task] = choice;
-                            else selectedTools.Remove(task);
-                            Populate();
-                        }));
-                }
-            }
-            Populate();
-            var row = Columns("Auto,*", picture, options);
-            row.ColumnSpacing = 18;
-            column.Children.Add(Ui.Column(10, Heading(title, 16), row));
-        }
-        if (comfy != "cloud" && choices.Values.SelectMany(list => list).Any(c => c.Engine.PaidApi && PartnerNodes.IsTool(c.Engine.ApiModel)))
-            column.Children.Add(Field(T("Ключ Comfy.org для платных операций", "Comfy.org key for paid tools"), Input(cloudKey, "comfy-…", v => cloudKey = v, true)));
-        return column;
-    }
-
+    private bool detailedExtras, skipExtras;
     private Control Utilities()
     {
-        if (!demo && comfy != "install") return InstalledTools();
-        var column = Ui.Column(28);
-        void Total() => status.Text = ExtraSize();
-        foreach (var group in Equipment.GroupBy(t => t.Background))
+        var rows = Ui.Column(16);
+        var canInstall = demo || comfy == "install";
+        var catalog = Equipment;
+        Tool[] Pack(bool detailed) => catalog.Where(t => detailed
+            ? t.Key is "BiRefNet" or "BiRefNetMatting" or "SeedVR2"
+            : t.Key is "BiRefNetLite" or "NMKD").ToArray();
+        static AiTaskKind TaskFor(Tool tool) => tool.Background ? AiTaskKind.ObjectSelection : AiTaskKind.Upscale;
+        ImageModelChoice? Match(Tool tool) => Available(TaskFor(tool)).FirstOrDefault(c => !c.Engine.PaidApi &&
+            (c.Identifier.Replace('\\', '/').Split('/').Last().Equals(tool.File, StringComparison.OrdinalIgnoreCase)
+             || tool.Key == "SeedVR2" && c.Engine.Id == "seedvr2-native"));
+        bool AvailablePack(bool detailed) => canInstall || Pack(detailed).Any(t => Match(t) != null);
+        if (!AvailablePack(detailedExtras) && AvailablePack(!detailedExtras)) detailedExtras = !detailedExtras;
+        void Populate()
         {
-            var title = group.Key ? T("Выделение и отделение от фона", "Selection and background removal") : T("Апскейл", "Upscale");
-            var example = Example(group.Key ? "cut" : "Siax", title, 222);
-            var side = Ui.Column(10, Heading(title, 16));
-            var options = Ui.Column(8);
-            var section = Columns("Auto,*", example, options);
-            example.VerticalAlignment = VerticalAlignment.Top;
-            section.ColumnSpacing = 18;
-            side.Children.Add(section);
-            column.Children.Add(side);
-            foreach (var tool in group)
-                options.Children.Add(ToolRow(tool.Key, tool.Title, tool.About,
-                    Found(tool.Key) ? T("Уже есть", "Installed") : Size(tool.Mb * 1000000L),
-                    extra.Contains(tool.Key), v => { Set(extra, tool.Key, v); Total(); }));
-            if (!demo)
-            {
-                var task = group.Key ? AiTaskKind.ObjectSelection : AiTaskKind.Upscale;
-                foreach (var choice in Available(task).Where(c => PartnerNodes.IsTool(c.Engine.ApiModel)))
+            rows.Children.Clear();
+            extra.Clear();
+            selectedTools.Clear();
+            var selected = Pack(detailedExtras);
+            if (!skipExtras)
+                foreach (var tool in selected)
                 {
-                    options.Children.Add(ToolRow("Credits_" + choice.Engine.Id, choice.Name,
-                        T("Работает через Comfy.org. Каждый запуск расходует кредиты.", "Uses Comfy.org credits per run."),
-                        "ComfyUI credits", selectedTools.ContainsKey(task), value =>
-                        {
-                            if (value) selectedTools[task] = choice;
-                            else selectedTools.Remove(task);
-                        }));
+                    if (canInstall) extra.Add(tool.Key);
+                    else if (Match(tool) is { } model) selectedTools.TryAdd(TaskFor(tool), model);
                 }
+            var features = Columns("Auto,*,Auto,*", Example("cut", T("Удаление фона", "Background removal"), 108),
+                Ui.Column(4, Heading(T("Удаление фона", "Background removal")), Note(T("Отделяйте объекты от фона.", "Isolate subjects."))),
+                Example("Siax", T("Апскейл", "Upscale"), 108), Ui.Column(4, Heading(T("Апскейл", "Upscale")), Note(T("Увеличивайте детализацию.", "Enhance detail."))));
+            features.ColumnSpacing = 16;
+            rows.Children.Add(features);
+            var packs = SetupColumns(
+                PackageButton("ExtraFast", !detailedExtras && !skipExtras, false,
+                    T("Быстрая вырезка и увеличение чётких снимков. Подходит для слабых компьютеров.",
+                        "Fast cutouts and upscaling of sharp photos. Suits smaller computers."), () => { detailedExtras = false; Populate(); }, AvailablePack(false)),
+                PackageButton("ExtraDetail", detailedExtras && !skipExtras, true,
+                    T("Тонкие края и восстановление деталей. Рекомендуем от 16 ГБ видеопамяти.",
+                        "Fine edges and detail reconstruction. We suggest 16 GB of VRAM."), () => { detailedExtras = true; Populate(); }, AvailablePack(true)));
+            packs.IsEnabled = !skipExtras;
+            packs.Opacity = skipExtras ? .5 : 1;
+            rows.Children.Add(packs);
+            var skip = new CheckBox { Name = "SkipExtras", IsChecked = skipExtras,
+                Content = T("Только платные инструменты Comfy · не устанавливать дополнительные модели",
+                    "Use paid Comfy tools only · skip additional model downloads") };
+            skip.IsCheckedChanged += (_, _) => { skipExtras = skip.IsChecked == true; Populate(); };
+            rows.Children.Add(skip);
+            if (skipExtras)
+            {
+                if (!demo && comfy != "cloud")
+                    rows.Children.Add(Field(T("Ключ Comfy.org", "Comfy.org key"), Input(cloudKey, "comfy-…", v => cloudKey = v, true)));
+                rows.Children.Add(Note(T("Платные инструменты доступны в редакторе при наличии подключения. Каждый запуск расходует кредиты.",
+                    "Paid tools appear in the editor when connected. Each run costs credits.")));
             }
+            else
+            {
+                var details = Ui.Column(8);
+                foreach (var tool in selected)
+                    details.Children.Add(Columns("*,Auto", Note(tool.Title), UtilityLicense(ToolEngine(tool), tool.File, wizard, status)));
+                if (!canInstall && selected.Any(t => Match(t) == null))
+                    rows.Children.Add(Note(T("Нет на сервере · ", "Missing on server · ") +
+                        string.Join(", ", selected.Where(t => Match(t) == null).Select(t => t.Title)), Palette.SettingsWarningText));
+                var disclosure = Disclosure(T("Модели и лицензии", "Models and licences"), details, out var toggle);
+                toggle.Name = "ExtraDetails";
+                rows.Children.Add(disclosure);
+            }
+            status.Text = skipExtras ? T("Без загрузки", "No download") :
+                canInstall ? T("К загрузке · ", "Download · ") + ExtraSize() :
+                T("Используются модели сервера", "Using server models");
         }
-        if (!demo) column.Children.Add(Field(T("Ключ Comfy.org для платных операций", "Comfy.org key for paid tools"),
-            Input(cloudKey, "comfy-…", v => cloudKey = v, true)));
-        Total();
-        return column;
+        Populate();
+        return rows;
     }
     private static readonly string[] Selection = ["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"];
     internal static bool IsBaseSelection(string name) => Selection.Contains(name);
@@ -387,73 +361,89 @@ internal sealed partial class AiSetupWizard
     private int lightChoice, geometryChoice;
     private string Light => LightModels[lightChoice];
     private string Geometry => GeometryModels[geometryChoice];
+    private static string PackageName(bool detailed) => detailed ? T("Высокая точность", "High precision") : T("Лёгкий пакет", "Lightweight");
+
+    private static Button PackageButton(string id, bool active, bool detailed, string text, Action select, bool enabled = true)
+    {
+        var title = PackageName(detailed);
+        var button = ActionButton(id, title, select);
+        AutomationProperties.SetName(button, title + ". " + text);
+        button.IsEnabled = enabled;
+        button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.VerticalAlignment = VerticalAlignment.Stretch;
+        button.VerticalContentAlignment = VerticalAlignment.Top;
+        button.CornerRadius = Palette.SettingsCardRadius;
+        button.Padding = new Thickness(18, 16);
+        button.Background = active ? Palette.Selected : Palette.Panel;
+        button.BorderThickness = new Thickness(0);
+        var mark = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8),
+            BorderBrush = active ? Palette.Accent : Palette.Secondary, BorderThickness = new Thickness(active ? 5 : 1) };
+        button.Content = Ui.Column(8, Columns("*,Auto", Heading(title, 16), mark), Note(text));
+        return button;
+    }
+
+    private Control LocalDetails()
+    {
+        var details = Ui.Column(7);
+        foreach (var name in Selection.Concat(tools))
+            details.Children.Add(Columns("*,Auto", Note(name), Note(MissingBytes([name]) == 0 ?
+                T("Установлено", "Installed") : Size(MissingBytes([name])))));
+        details.Children.Add(AiDialogs.VitMatteWeightTerms(wizard));
+        details.Children.Add(AiDialogs.MoGeWeightTerms(wizard, DepthChoice));
+        details.Children.Add(Ui.Row(16,
+            LicenseLink(lightChoice == 0 ? "Metric3Dv2 · BSD-2" : "Marigold · Open RAIL++-M",
+                lightChoice == 0 ? "https://github.com/YvanYin/Metric3D/blob/main/LICENSE" :
+                "https://github.com/alvasafin-art/Composa/blob/main/scripts/panorama/marigold/LICENSE-Marigold.txt", wizard, status),
+            LicenseLink("NMKD Siax · WTFPL", "https://openmodeldb.info/models/4x-NMKD-Siax-CX", wizard, status)));
+        details.Children.Add(LicenseLink("EfficientSAM, U²-Net, MODNet, Depth Anything V2 Small · Apache 2.0",
+            "https://github.com/alvasafin-art/Composa/blob/main/packaging/THIRD-PARTY-NOTICES.txt", wizard, status));
+        var disclosure = Disclosure(T("Состав и лицензии", "Models and licences"), details, out var toggle);
+        toggle.Name = "PackageDetails";
+        return Ui.Column(4, Note(T("Веса ViTMatte и MoGe разрешены только для некоммерческого использования. Для MoGe действуют условия Waymo.",
+            "ViTMatte and MoGe weights are for non-commercial use only. Waymo terms apply to MoGe."), size: 12), disclosure);
+    }
+
+    private bool? detailedLocal;
     private Control LocalTools()
     {
-        var rows = Ui.Column(12);
-        var total = Note("", size: 12);
-        void Total()
+        var rows = Ui.Column(18);
+        var examples = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), ColumnSpacing = 12 };
+        void Feature(string id, string title)
         {
-            total.Text = T("К загрузке", "Download") + "  ·  " + Size(MissingBytes(Selection.Concat(tools)));
-            status.Text = total.Text;
+            var picture = new Viewbox { Child = Example(id, title, 198), Stretch = Stretch.Uniform };
+            var sample = Ui.Column(7, picture, Heading(title, 13));
+            Grid.SetColumn(sample, examples.Children.Count);
+            examples.Children.Add(sample);
         }
-        void Add(string id, string name, string label, string description)
+        Feature("Siax", T("Апскейл", "Upscaling"));
+        Feature("Fog", T("Туман и размытие", "Fog and blur"));
+        Feature("Light", T("Освещение", "Lighting"));
+        Feature("Geometry", T("Смарт-мокапы", "Smart mockups"));
+        var options = Ui.Column(16);
+        void Select(bool detailed)
         {
-            var locked = id == "Fog" && tools.Contains(Light);
-            var options = id == "Light" ? LightModels : id == "Geometry" ? GeometryModels : null;
-            Control? choice = null;
-            if (options != null)
-            {
-                var box = Pick(options, Array.IndexOf(options, name), i =>
-                {
-                    if (id == "Light") lightChoice = i; else geometryChoice = i;
-                    tools.Remove(name);
-                    tools.Add(options[i]);
-                    removals.Remove(options[i]);
-                    Populate();
-                });
-                box.Name = "BuiltIn_" + id;
-                box.MaxWidth = 258;
-                box.HorizontalAlignment = HorizontalAlignment.Left;
-                choice = box;
-            }
-            var size = locked ? T("В составе освещения", "Included with lighting") :
-                existingTools.Contains(name) ? T("Установлено", "Installed") : Size(MissingBytes([name]));
-            rows.Children.Add(ToolRow(id, label, description, size, locked || tools.Contains(name), v =>
-            {
-                Set(tools, name, v);
-                if (existingTools.Contains(name)) Set(removals, name, !v);
-                if (tools.Contains(Light)) removals.Remove("Depth Anything V2 Small");
-                Populate();
-            }, locked, choice));
+            detailedLocal = detailed;
+            lightChoice = detailed ? 2 : 0;
+            geometryChoice = detailed ? 1 : 0;
+            tools.Clear();
+            tools.UnionWith(["4x NMKD Siax 200k", Light, Geometry]);
+            removals.Clear();
+            options.Children.Clear();
+            options.Children.Add(SetupColumns(
+                PackageButton("LocalFast", !detailed, false,
+                    T("Меньше места на диске, быстрее обработка. Работает без видеокарты, иногда теряет мелкие детали.",
+                        "Smaller downloads and faster processing. Works without a GPU but can miss fine details."), () => Select(false)),
+                PackageButton("LocalDetail", detailed, true,
+                    T("Точнее передаёт форму и глубину. Занимает больше места и работает медленнее. Рекомендуем видеокарту.",
+                        "More precise shape and depth. Larger downloads and slower processing. GPU recommended."), () => Select(true))));
+            options.Children.Add(LocalDetails());
+            status.Text = T("К загрузке · ", "Download · ") + Size(MissingBytes(Selection.Concat(tools)));
         }
-        void Populate()
-        {
-            rows.Children.Clear();
-            rows.Children.Add(Note(T("Выделение объектов уже входит в редактор.",
-                "Object selection is included.")));
-            rows.Children.Add(AiDialogs.VitMatteWeightTerms(wizard));
-            Add("Siax", "4x NMKD Siax 200k", T("Апскейл", "Upscale"), T("Увеличьте разрешение и детализацию изображения.",
-                "Increase image resolution and detail."));
-            Add("Fog", "Depth Anything V2 Small", T("Туман и размытие", "Fog and depth blur"),
-                T("Размойте любой план или добавьте туман, который становится гуще по мере удаления от камеры.",
-                    "Blur any depth range or add fog that thickens with distance from the camera."));
-            Add("Light", Light, T("Изменение освещения", "Change lighting"),
-                T("Добавьте источники света, задайте их цвет и направление. В набор входят туман и размытие по глубине.",
-                    "Add light sources and set their colour and direction. Includes fog and depth blur."));
-            Add("Geometry", Geometry, T("Смарт-мокап и изменение ракурса сцены", "Smart Mockup and Viewpoint"),
-                T("Нанесите логотип или принт на предмет. Изображение повторит рельеф и ракурс поверхности. Для смены ракурса сцены дополнительно нужна генеративная модель через ComfyUI, API или CLI.",
-                    "Place a logo or print on an object. It follows the surface and perspective. Changing the camera angle also requires a generative model via ComfyUI, API or CLI."));
-            rows.Children.Add(AiDialogs.MoGeWeightTerms(wizard, DepthChoice));
-            Total();
-            foreach (var pending in removals)
-                rows.Children.Add(Note(T("После подтверждения будет удалена модель ", "Will be removed after confirmation · ") + pending, Palette.Accent));
-            if (tools.Contains(Geometry) && geometryChoice != 0 || tools.Contains(Light) && lightChoice != 0)
-                rows.Children.Add(Note(T("Для выбранной модели может потребоваться дополнительный движок. Выбор движка доступен в «Производительности».",
-                    "You may need an additional runtime. Choose the runtime in Performance."), size: 12));
-            rows.Children.Add(Disclosure(T("Состав загрузки", "Download details"), Ui.Column(5, Selection.Concat(tools.Where(n => n != "Depth Anything V2 Small" || !tools.Contains(Light))).Select(name =>
-                Columns("*,Auto", Note(name, size: 12), Note(MissingBytes([name]) == 0 ? T("Установлено", "Installed") : Size(MissingBytes([name])), size: 12))).ToArray()), out _));
-        }
-        Populate();
+        rows.Children.Add(examples);
+        rows.Children.Add(Note(T("Оба пакета включают выделение объектов. Для смены ракурса нужна ещё и генеративная модель.",
+            "Both include object selection. Changing the viewpoint also requires a generative model.")));
+        rows.Children.Add(options);
+        Select(detailedLocal ?? (lightChoice == 2 && geometryChoice == 1));
         return rows;
     }
 }

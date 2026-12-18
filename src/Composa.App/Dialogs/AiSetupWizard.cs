@@ -23,7 +23,6 @@ internal sealed partial class AiSetupWizard
         draft = new()
         {
             EnhancerCodexModel = "gpt-5.4", ImageCodexLanguageModel = "gpt-5.4", ImageCodexDisplayName = "GPT Image",
-            EnhancerCliModels = new() { ["local-codex"] = ["gpt-5.4", "gpt-5.4-mini"] }
         };
         chosen.Add("ideogram-4.6-dev");
         apiName = Samples[0].Provider;
@@ -117,14 +116,14 @@ internal sealed partial class AiSetupWizard
     private static string T(string ru, string en) => Locale.Language == "ru" ? ru : en;
     private static TextBlock Note(string text, IBrush? brush = null, double size = 13) => new()
     {
-        Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap, Foreground = brush ?? Palette.Secondary,
+        Text = text, FontWeight = FontWeight.Normal, FontSize = size, TextWrapping = TextWrapping.Wrap, Foreground = brush ?? Palette.Secondary,
         VerticalAlignment = VerticalAlignment.Center
     };
     private static Button ActionButton(string id, string text, Action click, bool primary = false)
     {
         var b = Ui.TextButton(text, click, primary, translate: false);
         b.Name = id;
-        if (id is "Next" or "Skip" or "Settings") b.HorizontalAlignment = HorizontalAlignment.Right;
+        if (id is "Next" or "Finish" or "Settings") b.HorizontalAlignment = HorizontalAlignment.Right;
         b.MinHeight = primary ? 40 : 34;
         b.Padding = new Thickness(primary ? 24 : 16, 6);
         b.FontSize = 14;
@@ -194,9 +193,11 @@ internal sealed partial class AiSetupWizard
         wizard = new StudioSettingsWindow(owner, new Border(), new TextBlock(), new TextBlock(), true)
         {
             Title = "Composa · " + (demo ? T("Предпросмотр настройки ИИ", "AI setup preview") : T("Настройка ИИ", "AI setup")),
-            CanAccept = false, DataContext = demo ? this : null, Width = 956,
+            CanAccept = false, DataContext = demo ? this : null,
             WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner
         };
+        wizard.Width = Math.Min(900, wizard.Width);
+        wizard.MinHeight = Math.Min(360, wizard.MinHeight);
         actions.HorizontalAlignment = HorizontalAlignment.Right;
         actions.Width = 248;
         actions.Orientation = Orientation.Vertical;
@@ -223,22 +224,19 @@ internal sealed partial class AiSetupWizard
 #endif
             assignments.Clear();
         }
-        if (route == "skip") { tools.Clear(); removals.Clear(); }
-        else if (source == "skip" && !demo) LoadInventory(presentFiles);
         if (demo && route == "comfy" && source != route && chosen.Count == 0) chosen.Add("ideogram-4.6-dev");
         source = route;
         reviewing = false;
         steps.Clear();
         steps.Add("start");
-        if (route is not ("none" or "skip")) steps.Add(route);
+        if (route != "none") steps.Add(route);
         if (route == "comfy") steps.AddRange(["models", "tools"]);
-        if (route != "skip") steps.Add("local");
+        steps.Add("local");
         steps.Add("review");
         Go(steps[1]);
     }
     private void Go(string next)
     {
-        if (next == "local" && !steps.Contains(next)) steps.Insert(steps.IndexOf("review"), next);
         if (source == "comfy")
         {
             steps.Remove("tools");
@@ -251,8 +249,17 @@ internal sealed partial class AiSetupWizard
     {
         var footer = actions.Children;
         left.Child = null;
-        var height = step switch { "start" => 584, "comfy" => 520, "models" => 850, "api" => entries.Count > 1 ? 860 : 796,
-            "local" => 858, "tools" => 925, "review" => source is "skip" or "none" ? 464 : 614, _ => 556 };
+        var height = step switch
+        {
+            "start" => demo || live.ConnectionState == ComfyConnectionState.Connected ? 470 : 412,
+            "comfy" => comfy == "install" ? 560 : 492,
+            "models" => 720,
+            "api" => !demo && entries.Count == 0 && !enhancePrompts ? 538 : 760,
+            "local" => 566,
+            "tools" => 490,
+            "review" => source == "none" ? 420 : 630,
+            _ => 388
+        };
         if (lastHeight == 0 || Math.Abs(wizard.Height - lastHeight) < 2 && wizard.WindowState == WindowState.Normal)
         {
             var screen = wizard.Screens.Primary;
@@ -285,10 +292,10 @@ internal sealed partial class AiSetupWizard
             for (int i = 0; i < steps.Count; i++)
                 progress.Children.Add(new Border { Width = 24, Height = 4, CornerRadius = new CornerRadius(2),
                     Background = i <= pos ? Palette.Accent : Palette.SettingsLine });
-        var bar = Columns("*,Auto", Ui.Row(10, Art("logo"), Heading("Composa", 15)), progress);
-        bar.Margin = new Thickness(-9, 0, -9, 11);
+        progress.VerticalAlignment = VerticalAlignment.Center;
+        var bar = Columns("*,Auto", Heading(title, 24), progress);
+        bar.Margin = new Thickness(0, 8, 0, 6);
         content.Children.Add(bar);
-        content.Children.Add(Heading(title, 25));
         status.Text = "";
         if (step == "start")
         {
@@ -299,13 +306,10 @@ internal sealed partial class AiSetupWizard
                 b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
                 b.Padding = new Thickness(11);
                 b.CornerRadius = Palette.SettingsCardRadius;
-                b.BorderThickness = new Thickness(1);
+                b.BorderThickness = new Thickness(0);
                 b.BorderBrush = Palette.SettingsFieldLine;
                 b.Background = Palette.Panel;
-                var availability = id == "none"
-                    ? Note(T("Без генеративного ИИ", "Without generative AI"), Palette.SettingsWarningText, 12)
-                    : Note(T("С генеративным ИИ", "With generative AI"), Palette.SettingsSuccessText, 12);
-                var copy = Ui.Column(5, Heading(name, 16), availability, Note(about));
+                var copy = Ui.Column(6, Heading(name, 16), Note(about));
                 copy.VerticalAlignment = VerticalAlignment.Center;
                 var row = Columns("Auto,*,Auto", Art(id, true), copy, Chevron(Icons.ChevronRight));
                 row.ColumnSpacing = 14;
@@ -314,11 +318,11 @@ internal sealed partial class AiSetupWizard
                 return b;
             }
             content.Children.Add(SetupColumns(
-                Route("comfy", "ComfyUI", !demo ? T("Подключите ComfyUI по адресу или выберите локальную установку в Windows.", "Connect to ComfyUI by URL or install it locally on Windows.") : T("Генерация и обработка на своём ПК, сервере или в Comfy Cloud.", "Run models on your PC, a server or Comfy Cloud.")),
+                Route("comfy", "ComfyUI", !demo ? T("Подключите сервер или установите ComfyUI на этот компьютер.", "Connect to ComfyUI by URL or install it locally on Windows.") : T("Генерация и обработка на своём ПК, сервере или в Comfy Cloud.", "Run models on your PC, a server or Comfy Cloud.")),
                 Route("api", T("Через API", "API"), T("Подключите по ключу модели для работы с изображениями и улучшения промптов.", "Use an API key for image models and prompt enhancement."))));
             content.Children.Add(SetupColumns(
                 Route("cli", T("Через Codex", "Codex"), T("По подписке с доступом к Codex. Меньше операций, возможны задержки.", "Use your Codex subscription. Fewer operations and longer waits.")),
-                Route("none", T("Только встроенные инструменты", "Built-in tools only"), T("Апскейл, свет, глубина и смарт-мокапы на ПК без внешних сервисов.", "Upscale, lighting, depth and mockups without external services."))));
+                Route("none", T("Встроенные инструменты", "Built-in tools only"), T("Выделение, апскейл, свет и мокапы. Без генерации изображений.", "Selection, upscaling, lighting and mockups. No image generation."))));
             if (!demo && live.ConnectionState == ComfyConnectionState.Connected && live.ConnectedServerUrl == address && comfy != "cloud")
                 content.Children.Add(Columns("*,Auto", Note(T("Найден ComfyUI · ", "ComfyUI found · ") + address, Palette.SettingsSuccessText),
                     ActionButton("Quick", T("Подключить ComfyUI", "Connect ComfyUI"), () =>
@@ -328,7 +332,11 @@ internal sealed partial class AiSetupWizard
                         PendingStep = Advance();
                     }, true)));
             if (!demo)
-                left.Child = ActionButton("Back", T("Назад", "Back"), () => { back?.Invoke(); wizard.Close(false); });
+            {
+                var previous = ActionButton("Back", T("Назад", "Back"), () => { back?.Invoke(); wizard.Close(false); });
+                previous.Classes.Add("flat");
+                left.Child = previous;
+            }
 #if DEBUG
             if (demo)
             {
@@ -348,11 +356,9 @@ internal sealed partial class AiSetupWizard
                 content.Children.Add(found);
             }
 #endif
-            footer.Add(ActionButton("Skip", T("Без внешних сервисов", "Continue without external services"), () => Start("skip")));
             return;
         }
-        if (step == "comfy") content.Children.Add(Note(T("Обычный ComfyUI подключается по адресу. Для Comfy Cloud нужен ключ.",
-            "Use a URL for ComfyUI or a key for Comfy Cloud."), size: 14));
+
         content.Children.Add(step switch
         {
             "comfy" => ComfyForm(Render), "api" => ApiForm(), "cli" => CliForm(),
@@ -369,7 +375,7 @@ internal sealed partial class AiSetupWizard
         {
             if (!demo)
             {
-                footer.Add(ActionButton("Finish", T("Установить и продолжить", "Install and continue"), Finish, true));
+                footer.Add(ActionButton("Finish", RequiredBytes == 0 && !MayNeedExtraRuntime ? T("Готово", "Done") : T("Установить и продолжить", "Install and continue"), Finish, true));
                 return;
             }
 #if DEBUG
@@ -410,7 +416,7 @@ internal sealed partial class AiSetupWizard
             b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
             b.Background = on ? Palette.Selected : Palette.Panel;
             b.BorderBrush = on ? Palette.Accent : Palette.SettingsFieldLine;
-            b.BorderThickness = new Thickness(on ? 1.5 : 1);
+            b.BorderThickness = settings ? new Thickness(on ? 1.5 : 1) : default;
             b.CornerRadius = Palette.SettingsCardRadius;
             b.Padding = new Thickness(15,14);
             b.MinHeight = 77;
@@ -440,17 +446,18 @@ internal sealed partial class AiSetupWizard
                 Note(T("Укажите адрес работающего ComfyUI. Модели останутся там, где запущен сервер.", "Use the running server URL. Models stay on the server.")),
                 Disclosure(T("Указать папку установки", "Set installation folder"), Input(folder, @"D:\ComfyUI", v => folder = v), out _))
         };
-        var card = Card(data, 15);
+        var card = settings ? Card(data, 15) : new Border { Child = data, Padding = new Thickness(0, 8) };
         card.VerticalAlignment = VerticalAlignment.Top;
         var row = Columns("11*,9*", choices, card);
         row.ColumnSpacing = 20;
         return row;
     }
 
-    private Control CliForm() => Ui.Column(12, Card(Ui.Column(12, Heading("Codex CLI", 16),
+    private Control CliForm() => Ui.Column(18,
+        Note(T("Для создания и редактирования изображений войдите в Codex на этом компьютере.",
+            "Sign in to Codex on this computer to create and edit images."), size: 14),
         AiDialogs.SetupExecutable(draft),
-        Note(T("Используется вход в Codex на этом компьютере. Запросы расходуют лимиты подписки ChatGPT.", "Uses your local Codex sign-in and ChatGPT subscription limits."))), 18),
-        Card(Ui.Column(8, Heading(T("Создание и редактирование", "Generate and edit")),
-        Note(T("Можно создавать изображения и править готовые. Через CLI это может занять больше времени, чем через API или ComfyUI. Доступно меньше операций и параметров, поэтому качество результата может отличаться.",
-            "Create and edit images. CLI may take longer than API or ComfyUI. Fewer operations and controls are available, which can affect quality.")))));
+        Heading(T("Лимиты и скорость", "Limits and speed"), 15),
+        Note(T("Запросы расходуют лимиты ChatGPT. В Codex доступно меньше операций, а обработка может занять больше времени.",
+            "Requests count toward your ChatGPT limits. Codex supports fewer operations and processing can take longer.")));
 }

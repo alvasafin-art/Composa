@@ -567,6 +567,7 @@ public sealed record AiOperationSettings
     public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
     public string NanoBananaMaskMode { get; init; } = "contextCrop";
+    public bool UpscaleLayerOnly { get; init; }
     public int UpscaleFactor { get; init; } = 2;
     public Composa.AI.AiExpansionMode ExpansionMode { get; init; } = Composa.AI.AiExpansionMode.MaskedRegion;
     public int ExpansionMinimumSide { get; init; } = 1024;

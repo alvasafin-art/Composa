@@ -27,6 +27,36 @@ public class UnifiedInspectorTests
     }
 
     [AvaloniaFact]
+    public void Draft_text_uses_geometry_inside_text_undo_step()
+    {
+        var window = new MainWindow { Width = 1280, Height = 820 };
+        window.Show();
+        var s = EditorSession.NewCanvas(720, 480, SKColors.White);
+        window.AddSession(s);
+        try
+        {
+            window.SelectTool(Tool.Text);
+            var history = s.History.CurrentId;
+            var editor = s.BeginText(new SKPoint(80, 140));
+            editor.Insert("Composa");
+            Dispatcher.UIThread.RunJobs();
+            var geometry = Named<StackPanel>(window, "InspectorGeometry");
+            var x = Named<NumericUpDown>(geometry, "ObjectTransformX");
+            var before = s.ActiveLayer!.Transform.X;
+            x.Value += 24;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(before + 24, s.ActiveLayer.Transform.X, 2);
+            Assert.Same(editor, s.TextEdit);
+            Assert.Equal(history, s.History.CurrentId);
+            Assert.True(Screenshots.Save(window, "draft-text-geometry"));
+            s.FinishText();
+            s.Undo();
+            Assert.Equal(history, s.History.CurrentId);
+        }
+        finally { s.FinishText(); Close(window, s); }
+    }
+
+    [AvaloniaFact]
     public void Property_search_focuses_visible_geometry_and_layer_actions_resolve_the_current_target()
     {
         var window = new MainWindow { Width = 1280, Height = 720 };

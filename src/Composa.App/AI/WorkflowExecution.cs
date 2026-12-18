@@ -153,6 +153,13 @@ internal static class WorkflowExecution
         var w = (long)width * factor; var h = (long)height * factor;
         if (!DocumentLimits.FitsSurface(w, h))
             throw new InvalidOperationException($"The upscaled image exceeds the {DocumentLimits.MaxSide} px / {DocumentLimits.MaxSurfaceMegapixels} MP limit.");
+        if (graph["upscale"]?["class_type"]?.GetValue<string>() == PartnerNodes.Topaz)
+        {
+            if (w > 32000 || h > 32000) throw new InvalidOperationException("Topaz · 32 000 px");
+            var inputs = graph["upscale"]!["inputs"]!;
+            inputs["output_width"] = (int)w;
+            inputs["output_height"] = (int)h;
+        }
         // Do not shrink the input to a fixed-scale model: that destroys fine source detail.
         // The stock upscaler tiles inference. Resize its intermediate (normally CPU) output,
         // before encoding/transferring it, so a ×2 request never downloads the entire ×4 image.

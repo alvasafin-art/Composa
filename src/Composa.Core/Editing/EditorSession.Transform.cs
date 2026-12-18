@@ -894,7 +894,16 @@ public sealed partial class EditorSession
     {
         if (IsEditingChannel && (layer == ChannelControlLayer || layer == ActiveLayer)) { SetChannelControlTransform(control); return; }
         if (IndependentMaskTarget == layer) { SetMaskTransform(layer, control); return; }
-        SetTransform(layer, MapInspectorFrame(layer, control));
+        var mapped = MapInspectorFrame(layer, control);
+        if (IsEditingText && layer == textLayer)
+        {
+            // Keep placement changes inside the open text transaction. Typing retains its scale.
+            if (PositionLocked(layer) || TransformEdit.Same(mapped, layer.Transform)) return;
+            layer.Transform = mapped;
+            InvalidateAll();
+            return;
+        }
+        SetTransform(layer, mapped);
     }
 
     private static LayerTransform MapInspectorFrame(Layer layer, LayerTransform control)

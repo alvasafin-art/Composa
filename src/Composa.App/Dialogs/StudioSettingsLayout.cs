@@ -111,6 +111,12 @@ internal static class StudioSettingsLayout
             HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 4),
             Background = Brushes.Transparent, BorderThickness = new Thickness(0)
         };
+        // Keep the disclosure label legible when the platform theme checks the toggle.
+        toggle.Styles.Add(new Style(s => s.OfType<ToggleButton>().Class(":checked")
+            .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Brushes.Transparent) }
+        });
         var header = toggle;
         Avalonia.Automation.AutomationProperties.SetName(header, Locale.T(label));
         details.IsVisible = false;

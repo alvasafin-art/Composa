@@ -212,7 +212,7 @@ public sealed partial class ComfyClient : IComfyConnection
     }
 
     internal static bool UsesApiCredits(JsonObject workflow) =>
-        workflow.Any(node => node.Value?["class_type"]?.GetValue<string>() is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or "OpenAIChatNode" or PartnerNodes.SeedreamNode or PartnerNodes.RemoveBackground or PartnerNodes.Upscale or PartnerNodes.NanoBananaUpscale);
+        workflow.Any(node => node.Value?["class_type"]?.GetValue<string>() is "OpenAIGPTImageNodeV2" or "GeminiNanoBanana2V2" or NanoBanana.Node3 or "OpenAIChatNode" or PartnerNodes.SeedreamNode or PartnerNodes.RemoveBackground or PartnerNodes.Upscale or PartnerNodes.NanoBananaUpscale or PartnerNodes.Topaz or PartnerNodes.Bria);
 
     public async Task<string> SubmitAsync(JsonObject workflow, Guid clientId, CancellationToken cancellationToken = default)
     {

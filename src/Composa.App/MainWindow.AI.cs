@@ -1288,6 +1288,7 @@ public sealed partial class MainWindow
                     Variants = Math.Clamp(options.Variants, 1, 3), VariantMode = settings.AiVariantMode,
                     Loras = profile.ActiveLoras(engine),
                     IdeogramMagicPrompt = profile.IdeogramMagicPrompt,
+                    UpscaleLayerOnly = profile.UpscaleLayerOnly,
                     UpscaleFactor = profile.UpscaleFactor == 4 ? 4 : 2,
                     Values = values
                 }

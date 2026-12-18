@@ -104,16 +104,11 @@ public class Setup41Tests
         {
             Dispatcher.UIThread.RunJobs();
             Press(dialog, "Start_none");
-            foreach (var id in new[] { "Siax", "Fog", "Light", "Geometry" })
-                Assert.True(Find<ToggleSwitch>(dialog, id).IsChecked);
-            Find<ToggleSwitch>(dialog, "Siax").IsChecked = false;
-            Assert.Equal(SiaxUpscaler.Model, Assert.Single(wizard.RemovalPlan()));
-            Find<ToggleSwitch>(dialog, "Siax").IsChecked = true;
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "4x NMKD Siax 200k");
+            Press(dialog, "LocalDetail");
             Assert.Empty(wizard.RemovalPlan());
-            Find<ToggleSwitch>(dialog, "Light").IsChecked = false;
-            Assert.DoesNotContain(RelativeSceneDepth.Model, wizard.RemovalPlan());
-            Press(dialog, "Back");
-            Press(dialog, "Skip");
+            Press(dialog, "LocalFast");
+            Assert.Contains(wizard.SelectedGroups, g => g.Files.Contains(RelativeSceneDepth.Model));
             Assert.Empty(wizard.RemovalPlan());
         }
         finally { dialog.Close(); }
@@ -146,6 +141,9 @@ public class Setup41Tests
     }
 
     [Theory]
+    [InlineData("bria-selection", AiTaskKind.ObjectSelection)]
+    [InlineData("topaz-wonder-4", AiTaskKind.Upscale)]
+    [InlineData("topaz-reimagine", AiTaskKind.Upscale)]
     [InlineData("recraft-selection", AiTaskKind.ObjectSelection)]
     [InlineData("recraft-upscale", AiTaskKind.Upscale)]
     public void Partner_tools_are_only_offered_with_credit_access_and_nodes(string id, AiTaskKind task)
@@ -156,6 +154,14 @@ public class Setup41Tests
         Assert.Equal(id, engine.Id);
         var graph = service.Engines.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, task));
         Assert.True(ComfyClient.UsesApiCredits(graph));
+        if (engine.ApiModel == PartnerNodes.Topaz)
+        {
+            WorkflowExecution.Upscale(graph, 2, 300, 400);
+            var inputs = graph["upscale"]!["inputs"]!;
+            Assert.Equal(600, inputs["output_width"]!.GetValue<int>());
+            Assert.Equal(800, inputs["output_height"]!.GetValue<int>());
+            Assert.Equal(engine.ModelName, "Topaz " + inputs["model"]!.GetValue<string>());
+        }
         var catalog = new ComfyServerCapabilities { NodeTypes = engine.RequiredNodeTypes.ToHashSet() };
         service.SetConnectedForTests(catalog);
         bool Offered(bool credits) => ImageOperationModels.Choices(service, task, null, new Dictionary<string, string>(),

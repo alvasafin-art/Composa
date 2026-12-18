@@ -1,0 +1,39 @@
+{
+  "source": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "placeholder.png"
+    }
+  },
+  "upscale": {
+    "class_type": "TopazImageEnhanceV2",
+    "inputs": {
+      "image": [
+        "source",
+        0
+      ],
+      "model": "Reimagine",
+      "output_width": 0,
+      "output_height": 0,
+      "model.prompt": "",
+      "model.creativity": 3,
+      "model.subject_detection": "All",
+      "model.face_enhancement": true,
+      "model.face_enhancement_creativity": 0.0,
+      "model.face_enhancement_strength": 1.0,
+      "model.face_preservation": true,
+      "model.color_preservation": true,
+      "model.crop_to_fill": false
+    }
+  },
+  "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "Composa/upscale",
+      "images": [
+        "upscale",
+        0
+      ]
+    }
+  }
+}

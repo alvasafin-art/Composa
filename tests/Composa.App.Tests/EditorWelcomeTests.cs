@@ -69,9 +69,9 @@ public sealed class EditorWelcomeTests
             Assert.True(Screenshots.Save(dialog, "studio-settings-welcome-bottom-ru"));
             Choose(dialog, EditorWelcomeWindow.ToolPlacement.Side);
             Assert.NotSame(originalPreview, preview.Source);
-            var theme = dialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "WelcomeTheme");
-            Assert.Equal(2, theme.ItemCount);
-            theme.SelectedIndex = 1;
+            var themes = dialog.GetVisualDescendants().OfType<RadioButton>().Where(b => b.Tag is EditorTheme).ToArray();
+            Assert.Equal(2, themes.Length);
+            themes.Single(b => Equals(b.Tag, EditorTheme.LightNeutral)).IsChecked = true;
             Assert.True(Screenshots.Save(dialog, "studio-settings-02-welcome-ru"));
 
             foreach (var name in new[] { "WelcomeSkip", "WelcomeNext" })
@@ -84,8 +84,10 @@ public sealed class EditorWelcomeTests
             Press(connections, "Start_comfy");
             Assert.Equal(AiSetupWizard.CanInstall, connections.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "Tab_install"));
             Press(connections, "Back");
-            Press(connections, "Skip");
+            Press(connections, "Start_none");
+            Press(connections, "Next");
             Assert.Contains(connections.GetVisualDescendants().OfType<Button>(), b => b.Name == "Finish");
+            Press(connections, "Back");
             Press(connections, "Back");
             Press(connections, "Back");
             dialog = Assert.Single(window.OwnedWindows.OfType<EditorWelcomeWindow>());
@@ -273,7 +275,7 @@ public sealed class EditorWelcomeTests
         finally { window.Close(); }
     }
 
-    private static RadioButton[] Options(Window dialog) => dialog.GetVisualDescendants().OfType<RadioButton>().ToArray();
+    private static RadioButton[] Options(Window dialog) => dialog.GetVisualDescendants().OfType<RadioButton>().Where(b => b.Tag is EditorWelcomeWindow.ToolPlacement).ToArray();
     private static void Choose(Window dialog, object choice) => Options(dialog).Single(radio => Equals(radio.Tag, choice)).IsChecked = true;
     private static void Press(Window dialog, string name)
     {
@@ -304,7 +306,7 @@ public sealed class EditorWelcomeTests
                 var wizard = Assert.Single(window.OwnedWindows);
                 Assert.NotSame(dialog, wizard);
                 Assert.Equal(4, wizard.GetVisualDescendants().OfType<Button>().Count(b => b.Name?.StartsWith("Start_") == true));
-                Assert.Contains(wizard.GetVisualDescendants().OfType<Button>(), b => b.Name == "Skip");
+                Assert.DoesNotContain(wizard.GetVisualDescendants().OfType<Button>(), b => b.Name == "Skip");
                 if (attempt == 0) Assert.True(Screenshots.Save(wizard, "studio-settings-reopened-setup"));
                 wizard.Close(false);
                 Assert.True(await pending);

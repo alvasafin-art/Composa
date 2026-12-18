@@ -77,10 +77,12 @@ public class SmartObjectUiTests
         Assert.Equal(new[] { "×2", "×4" }, scale.Items.Cast<string>());
         picker.SelectedItem = second;
         scale.SelectedIndex = 1;
+        dialog.GetVisualDescendants().OfType<RadioButton>().Single(b => b.Name == "UpscaleLayerOnly").IsChecked = true;
         Assert.True(Screenshots.Save(dialog, "ai-upscale-two-factors"));
         dialog.Close(true);
         Assert.Same(second, await upscaling);
         Assert.Equal(4, settings.OperationFor(second.Engine.Id, AiTaskKind.Upscale).UpscaleFactor);
+        Assert.True(settings.OperationFor(second.Engine.Id, AiTaskKind.Upscale).UpscaleLayerOnly);
         Assert.Equal(2, settings.OperationFor(first.Engine.Id, AiTaskKind.Upscale).UpscaleFactor);
         window.Close();
     }

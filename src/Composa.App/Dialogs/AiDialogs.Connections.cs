@@ -117,11 +117,11 @@ public static partial class AiDialogs
                     Locale.T("Codex CLI was not found. Install Codex or select its executable.");
                 status.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
                 Locale.Tip(status, executable ?? "");
-                detectedPath.Text = executable ?? Path.Text;
+                detectedPath.Text = found ? System.IO.Path.GetFileName(executable) : Path.Text;
                 executableLabel.Text = Locale.T(found && string.IsNullOrWhiteSpace(Path.Text)
                     ? "Executable · detected automatically" : "Executable");
                 pathBadge.Child = StudioSettingsLayout.Status(status.Text, found, !found);
-                Locale.Tip(detectedPath, detectedPath.Text);
+                Locale.Tip(detectedPath, executable ?? detectedPath.Text);
             }
             Path.TextChanged += (_, _) => CheckPath();
             CheckPath();

@@ -27,7 +27,7 @@ internal sealed class EditorWelcomeWindow : StudioWindow
         var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
         var scale = screen?.Scaling ?? 1;
         Width = Math.Min(920, (screen?.WorkingArea.Width ?? 1280) / scale - 24);
-        Height = Math.Min(417, (screen?.WorkingArea.Height ?? 800) / scale - 54);
+        Height = Math.Min(464, (screen?.WorkingArea.Height ?? 800) / scale - 54);
         MinWidth = Math.Min(780, Width);
         MinHeight = Math.Min(390, Height);
 
@@ -37,21 +37,37 @@ internal sealed class EditorWelcomeWindow : StudioWindow
             Locale.Apply(code, owner, this);
             RefreshPreview();
         }, double.NaN);
-        var themes = Ui.Combo(EditorSetup.Themes, selection.Theme, theme => Locale.T(EditorSetup.ThemeLabel(theme)), theme =>
-        {
-            selection = selection with { Theme = theme };
-            (Application.Current as App)?.ApplyTheme(theme);
-            RefreshPreview();
-        }, double.NaN);
         languages.Name = "WelcomeLanguage";
-        themes.Name = "WelcomeTheme";
-        var languageAndTheme = Columns("*,*", Field("Language", languages), Field("Interface theme", themes));
-        languageAndTheme.ColumnSpacing = 12;
-        var choices = Ui.Column(15, languageAndTheme,
-            ToolOptions());
+        languages.MinHeight = 32;
+        languages.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var themes = Ui.Segments(EditorSetup.Themes.Select(theme =>
+        {
+            var label = EditorSetup.ThemeLabel(theme);
+            var item = new RadioButton
+            {
+                Tag = theme, GroupName = "WelcomeTheme", IsChecked = theme == selection.Theme,
+                Content = Ui.Row(8, new Border
+                {
+                    Width = 14, Height = 14, CornerRadius = new CornerRadius(7),
+                    BorderThickness = new Thickness(1), BorderBrush = Palette.Secondary,
+                    Background = new SolidColorBrush(Color.Parse(theme == EditorTheme.Classic ? "#202122" : "#E7E8E9"))
+                }, Ui.Label(Locale.T(label)))
+            };
+            Avalonia.Automation.AutomationProperties.SetName(item, Locale.T(label));
+            item.IsCheckedChanged += (_, _) =>
+            {
+                if (item.IsChecked != true) return;
+                selection = selection with { Theme = theme };
+                (Application.Current as App)?.ApplyTheme(theme);
+                RefreshPreview();
+            };
+            return item;
+        }).ToArray());
+        var choices = Ui.Column(20, Ui.Column(7, Heading("Language", 14), languages),
+            Ui.Column(7, Heading("Interface theme", 14), themes), ToolOptions());
         choices.MaxWidth = 520;
-        choices.HorizontalAlignment = HorizontalAlignment.Left;
-        var previewCard = Card(workspacePreview, 7);
+        choices.VerticalAlignment = VerticalAlignment.Center;
+        var previewCard = new Border { Child = workspacePreview, ClipToBounds = true, CornerRadius = Palette.SettingsCardRadius };
         previewCard.MaxWidth = 456;
         previewCard.HorizontalAlignment = HorizontalAlignment.Left;
         previewCard.VerticalAlignment = VerticalAlignment.Top;
@@ -61,10 +77,11 @@ internal sealed class EditorWelcomeWindow : StudioWindow
             ColumnSpacing = 24, Children = { choices, previewCard }
         };
         Grid.SetColumn(previewCard, 1);
-        var content = Ui.Column(18, Heading("Set up your interface", 25), setup);
+        var content = Ui.Column(25, Heading("Set up your interface", 25), setup);
         content.Margin = new Thickness(34, 25, 34, 20);
         var skip = Ui.TextButton("Skip setup", () => Close(null));
         skip.Name = "WelcomeSkip";
+        skip.Classes.Add("flat");
         var next = Ui.TextButton("Continue", () => Close(selection), accent: true);
         next.Name = "WelcomeNext";
         next.IsDefault = true;
@@ -86,24 +103,13 @@ internal sealed class EditorWelcomeWindow : StudioWindow
     private Control ToolOptions()
     {
         var choices = new List<RadioButton>();
-        var descriptions = new List<Control>();
         foreach (var value in Enum.GetValues<ToolPlacement>())
         {
             bool bottom = value == ToolPlacement.Bottom;
             var item = new RadioButton
             {
-                Content = Locale.T(bottom ? "Bottom edge" : "Side"), Tag = value,
+                Content = Locale.T(bottom ? "Below the canvas" : "At the left edge"), Tag = value,
                 GroupName = "Tool placement", IsChecked = value == selection.Tools
-            };
-            var caption = Caption(bottom ? "Below the canvas" : "At the left edge");
-            caption.TextWrapping = TextWrapping.Wrap;
-            caption.TextAlignment = TextAlignment.Center;
-            caption.VerticalAlignment = VerticalAlignment.Top;
-            caption.Foreground = Palette.Secondary;
-            caption.Margin = new Thickness(8, 2);
-            caption.PointerPressed += (_, args) =>
-            {
-                if (args.GetCurrentPoint(caption).Properties.IsLeftButtonPressed) item.IsChecked = true;
             };
             item.IsCheckedChanged += (_, _) =>
             {
@@ -112,10 +118,8 @@ internal sealed class EditorWelcomeWindow : StudioWindow
                 RefreshPreview();
             };
             choices.Add(item);
-            descriptions.Add(caption);
         }
-        return Ui.Column(7, Heading("Tool placement", 14), Ui.Segments(choices.ToArray()),
-            Columns("*,*", descriptions.ToArray()));
+        return Ui.Column(7, Heading("Tool placement", 14), Ui.Segments(choices.ToArray()));
     }
 
     private void RefreshPreview()

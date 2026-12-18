@@ -28,7 +28,7 @@ internal sealed partial class AiSetupWizard
 
     private Control Art(string mode, bool square = false)
     {
-        var size = mode == "logo" ? 23 : square ? 88 : 180;
+        var size = mode == "logo" ? 23 : square ? 66 : 180;
         return new Border
         {
             ClipToBounds = true, CornerRadius = new CornerRadius(mode == "logo" ? 5 : square ? 16 : 9),

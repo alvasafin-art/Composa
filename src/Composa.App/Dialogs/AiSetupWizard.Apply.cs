@@ -27,6 +27,8 @@ internal sealed partial class AiSetupWizard
             if (!Available(task).Any(c => c.SelectionKey == selected.SelectionKey)) selectedTools.Remove(task);
     }
 
+    private bool UsesCredits => comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi) ||
+        (steps.Contains("tools") && skipExtras && !string.IsNullOrWhiteSpace(cloudKey));
     private bool HasTools => comfy == "install" || new[] { AiTaskKind.Upscale, AiTaskKind.ObjectSelection }
         .Any(task => Available(task).Any());
     internal static bool CanInstall => ManagedComfy.Packages.Length > 0 && !Directory.Exists(ManagedComfy.Folder);
@@ -161,6 +163,7 @@ internal sealed partial class AiSetupWizard
                 if (address != checkedServer)
                 {
                     chosen.Clear();
+                    extra.Clear();
                     selectedTools.Clear();
                     if (comfy != "cloud") cloudKey = "";
                     paid = comfy == "cloud";
@@ -181,7 +184,7 @@ internal sealed partial class AiSetupWizard
             }
             if (step == "models" && comfy == "install" && PortablePlan.Any(item => ComfyModelInstallation.Weights[item.File].Gated) && string.IsNullOrWhiteSpace(readToken))
                 throw new FormatException(T("Введите токен чтения Hugging Face или выберите другую модель.", "Enter a Hugging Face read token or select a different model."));
-            if (step == "tools" && (selectedTools.Values.Any(c => c.Engine.PaidApi) || SelectedProfiles.Any(p => p.PaidApi)) && string.IsNullOrWhiteSpace(cloudKey))
+            if (step == "tools" && (skipExtras || SelectedProfiles.Any(p => p.PaidApi)) && string.IsNullOrWhiteSpace(cloudKey))
                 throw new FormatException(T("Укажите ключ Comfy.org для платных моделей.", "Enter a Comfy.org key for paid models."));
             if (step == "models" && SelectedProfiles.Any(p => p.PaidApi) && string.IsNullOrWhiteSpace(cloudKey))
             {
@@ -293,7 +296,7 @@ internal sealed partial class AiSetupWizard
                 destination.AcceptedMarigoldTerms = true;
             }
             var changes = source == "api" ? ValidateApi() : new Dictionary<string, string?>();
-            if (source == "comfy" && (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi) || selectedTools.Values.Any(c => c.Engine.PaidApi)))
+            if (source == "comfy" && UsesCredits)
                 changes[UserApiKeys.Target("Comfy", ComfyServerAddress.Parse(address).HttpBase)] = cloudKey.Trim();
             AcceptChoices(changes, source == "comfy" && comfy == "install");
             wizard.Close(true);
@@ -316,7 +319,7 @@ internal sealed partial class AiSetupWizard
     private void ApplyChoices()
     {
         var s = destination;
-        s.ExternalModelsEnabled = source is not ("none" or "skip");
+        s.ExternalModelsEnabled = source != "none";
         if (!s.ExternalModelsEnabled)
         {
             s.ImageOperationRoutes[AiTaskKind.ObjectSelection] = ImageGenerationRoute.BuiltIn;
@@ -414,7 +417,7 @@ internal sealed partial class AiSetupWizard
             s.SetComfyModels(address, files);
             service.SelectedEngine = service.Engines.Find(s.AiEngineId);
             live.AcceptSettingsPreview(service, address);
-            if (comfy == "cloud" || SelectedProfiles.Any(p => p.PaidApi) || selectedTools.Values.Any(c => c.Engine.PaidApi)) live.SessionApiKey = cloudKey.Trim();
+            if (UsesCredits) live.SessionApiKey = cloudKey.Trim();
         }
         if (tools.Contains(Geometry)) s.DepthModel = DepthChoice;
         if (tools.Contains(Light)) s.SceneLightModel = LightChoice;

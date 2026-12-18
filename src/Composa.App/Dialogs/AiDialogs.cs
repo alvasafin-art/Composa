@@ -2242,10 +2242,14 @@ public static partial class AiDialogs
         var resolution = Ui.Combo(upscaleResolutions, quality, Locale.T, value => quality = value, 100);
         var factor = profile.UpscaleFactor == 4 ? 4 : 2;
         var dimensions = Ui.Label("", Palette.Secondary);
-        void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px" + (selection ? " · fitted back into your selection" : " · resizes the canvas"));
+        void Refresh() => dimensions.Text = Locale.Message($"{width * (long)factor} × {height * (long)factor} px");
         var scale = Ui.Combo(new[] { 2, 4 }, factor, value => "×" + value, value => { factor = value; Refresh(); }, 100);
         var resolutionForm = CanvasDialogs.Form(("Resolution", resolution));
-        var scaleForm = CanvasDialogs.Form(("Scale", scale));
+        var scaleForm = CanvasDialogs.Form(("Scale", Ui.Row(14, scale, dimensions)));
+        var canvas = new RadioButton { Content = Locale.T("Canvas Size"), IsChecked = !profile.UpscaleLayerOnly, GroupName = "UpscaleTarget" };
+        var layer = new RadioButton { Name = "UpscaleLayerOnly", Content = Locale.T("Layer size"), IsChecked = profile.UpscaleLayerOnly, GroupName = "UpscaleTarget" };
+        var destination = Ui.Segments(canvas, layer);
+        Locale.Tip(layer, "Keep the canvas size and add the enlarged result as a new layer.");
         var output = new Border();
         void RefreshOutput()
         {
@@ -2277,10 +2281,15 @@ public static partial class AiDialogs
             modelField = picker;
         }
         var dialog = new DialogWindow("AI Upscale", Ui.Column(12,
-            CanvasDialogs.Form(("Model", modelField)), output, dimensions), "Upscale")
+            CanvasDialogs.Form(("Model", modelField)), output, selection ? Ui.Label(Locale.T("fitted back into your selection"), Palette.Secondary) : destination), "Upscale")
         { CanAccept = model?.Available == true };
         if (!await dialog.Ask(owner) || model is not { Available: true }) return null;
-        settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, UsesResolution() ? Profile() with { ApiQuality = quality } : Profile() with { UpscaleFactor = factor });
+        settings.SetOperation(model.Engine.Id, AiTaskKind.Upscale, Profile() with
+        {
+            ApiQuality = UsesResolution() ? quality : Profile().ApiQuality,
+            UpscaleFactor = UsesResolution() ? Profile().UpscaleFactor : factor,
+            UpscaleLayerOnly = selection ? Profile().UpscaleLayerOnly : layer.IsChecked == true
+        });
         settings.Save();
         return model;
     }

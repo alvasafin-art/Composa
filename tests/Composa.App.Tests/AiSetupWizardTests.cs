@@ -28,6 +28,49 @@ public class AiSetupWizardTests
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
     }
 
+    [AvaloniaFact]
+    public void First_run_screens_use_real_empty_inventory()
+    {
+        var app = (App)Application.Current!;
+        var previous = (Locale.Language, app.CurrentTheme);
+        try
+        {
+            foreach (var theme in new[] { EditorTheme.Classic, EditorTheme.LightNeutral })
+            {
+                Locale.Language = "ru";
+                app.ApplyTheme(theme);
+                var setup = Wizard(new Settings());
+                setup.LoadInventory([]);
+                var window = setup.CreateWindow();
+                window.Show();
+                void Capture(string step) => Assert.True(Screenshots.Save(window, $"first-{theme}-{step}"));
+                try
+                {
+                    Capture("start");
+                    foreach (var route in new[] { "api", "cli", "comfy" })
+                    {
+                        Press(window, "Start_" + route);
+                        Capture(route);
+                        Press(window, "Back");
+                    }
+                    Press(window, "Start_none");
+                    Capture("local");
+                    Press(window, "LocalDetail");
+                    Capture("detail");
+                    Find<ToggleButton>(window, "PackageDetails").IsChecked = true;
+                    window.Height = 920;
+                    Capture("licences");
+                    window.Height = 566;
+                    Press(window, "LocalFast");
+                    Press(window, "Next");
+                    Capture("review");
+                }
+                finally { window.Close(); }
+            }
+        }
+        finally { Locale.Language = previous.Language; app.ApplyTheme(previous.CurrentTheme); }
+    }
+
     [AvaloniaTheory]
     [InlineData("ru", EditorTheme.LightNeutral)]
     [InlineData("ru", EditorTheme.DarkNeutral)]
@@ -169,9 +212,11 @@ public class AiSetupWizardTests
         try
         {
             Press(dialog, "Start_none");
-            Find<ComboBox>(dialog, "BuiltIn_Light").SelectedIndex = 1;
+            Press(dialog, "LocalDetail");
+            Find<ToggleButton>(dialog, "PackageDetails").IsChecked = true;
             Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
             Press(dialog, "Next");
+            Find<ToggleButton>(dialog, "PackageDetails").IsChecked = true;
             Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(),
                 block => block.Text?.Contains("outside this estimate") == true);
@@ -187,7 +232,8 @@ public class AiSetupWizardTests
         try
         {
             Press(dialog, "Start_none");
-            Find<ComboBox>(dialog, "BuiltIn_Geometry").SelectedIndex = 1;
+            Press(dialog, "LocalDetail");
+            Find<ToggleButton>(dialog, "PackageDetails").IsChecked = true;
             var terms = Find<StackPanel>(dialog, "MoGeWeightTerms");
             Assert.Contains(terms.GetVisualDescendants().OfType<Button>(),
                 link => ToolTip.GetTip(link)?.ToString()?.Contains("/microsoft/moge-3-vitl") == true);
@@ -198,7 +244,7 @@ public class AiSetupWizardTests
     }
 
     [AvaloniaFact]
-    public void Skip_keeps_only_base_selection_and_cancelling_leaves_profile_untouched()
+    public void Package_switch_keeps_core_tools_and_cancelling_leaves_profile_untouched()
     {
         var settings = new Settings();
         var wizard = Wizard(settings);
@@ -208,14 +254,16 @@ public class AiSetupWizardTests
         {
             Dispatcher.UIThread.RunJobs();
             Press(dialog, "Start_none");
-            Find<ToggleSwitch>(dialog, "Light").IsChecked = true;
-            Assert.Contains(wizard.SelectedGroups, group => group.Name.StartsWith("Metric3D"));
-            Assert.False(Find<ToggleSwitch>(dialog, "Fog").IsEnabled);
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "Metric3Dv2 ViT-Small");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "MoGe-2 ViT-S");
+            Press(dialog, "LocalDetail");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "Marigold v1.1 INT8");
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "MoGe-3 ViT-L FP16");
+            Assert.DoesNotContain(wizard.SelectedGroups, g => g.Name.StartsWith("Metric3D"));
+            Assert.Contains(wizard.SelectedGroups, g => g.Name == "4x NMKD Siax 200k");
+            Assert.Empty(wizard.RemovalPlan());
             Press(dialog, "Back");
-            Assert.Contains("external services", Find<Button>(dialog, "Skip").Content?.ToString());
-            Press(dialog, "Skip");
-            Assert.True(Find<StackPanel>(dialog, "VitMatteWeightTerms").IsEffectivelyVisible);
-            Assert.Equal(["EfficientSAM S", "ViTMatte", "U²-Net lite", "MODNet"], wizard.SelectedGroups.Select(g => g.Name));
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "Skip");
             Assert.False(SettingsTransfer.IsBusy);
         }
         finally { dialog.Close(); }
