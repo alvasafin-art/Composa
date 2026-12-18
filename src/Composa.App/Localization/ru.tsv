@@ -2460,6 +2460,22 @@ Miter angle	Предел угла
 AI region	AI-область
 AI regions	AI-области
 Region prompt	Промпт области
+Role	Роль
+Edit in place	На месте
+New object	Новый объект
+Source	Источник
+From region {0}	Из области {0}
+From image {0}	Из снимка {0}
+Select source	Выбрать источник
+Object to move (optional)	Что перенести (необязательно)
+Describe the result	Опишите результат
+Exact text to display	Текст надписи
+Draw a destination box and select this region there.	В новой рамке выберите эту область как источник.
+Drag to select · Click to reset	Выделите объект · Клик для сброса
+Select an enabled source region for the transfer.	Выберите активную область-источник для переноса.
+Select an attached reference image for the region.	Выберите для области один из добавленных референсов.
+Choose the source region in a destination box.	В рамке назначения выберите область, из которой нужно перенести объект.
+Extend the edit context to include both the source and destination regions.	Расширьте область контекста так, чтобы в неё попали обе рамки переноса.
 Disable region	Исключить область
 Enable region	Включить область
 Delete region	Удалить область

@@ -7,6 +7,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Composa.AI;
+using Composa.App.AI;
 using Composa.Editing;
 using Composa.Model;
 
@@ -18,7 +20,7 @@ public sealed partial class MainWindow
     private EditorSession? regionOwner;
     private PromptRegion[] listedRegions = [];
     private readonly Dictionary<int, TextBlock> regionPromptLabels = [];
-    private TextBox? dockRegionInput;
+    private RegionEditor? dockRegionEditor, canvasRegionEditor;
     private Action<bool>? finishDockRegionEdit;
     private Button? allRegionsVisibility;
     private readonly Canvas regionCardLayer = new() { ClipToBounds = true };
@@ -95,37 +97,33 @@ public sealed partial class MainWindow
             {
                 if (group.Children.Count > 1 || Current() is not { } current) return;
                 finishDockRegionEdit?.Invoke(true);
-                var input = RegionTextBox(current);
-                input.Margin = new Thickness(0, 0, 5, 3);
+                var editor = new RegionEditor(this, current, floating: false);
+                dockRegionEditor = editor;
+                UpdateRegionListHeight();
+                var input = editor.Input;
                 input.MinHeight = 48;
                 input.MaxHeight = 88;
                 input.Background = Palette.FieldEditing;
+                editor.Body.Margin = new Thickness(0, 0, 5, 3);
                 card.Background = Palette.Field;
-                group.Children.Add(input);
-                dockRegionInput = input;
+                group.Children.Add(editor.Body);
                 bool settled = false;
                 void Finish(bool save)
                 {
                     if (settled) return;
                     settled = true;
-                    dockRegionInput = null;
+                    dockRegionEditor = null;
+                    UpdateRegionListHeight();
                     finishDockRegionEdit = null;
-                    group.Children.Remove(input);
+                    group.Children.Remove(editor.Body);
                     card.Background = Brushes.Transparent;
-                    if (save) SaveRegionPrompt(owner, current, input.Text);
+                    if (save) SaveRegionPrompt(owner, editor.Value);
                 }
                 finishDockRegionEdit = Finish;
-                input.KeyDown += (_, key) =>
-                {
-                    if (key.Key is not (Key.Enter or Key.Escape)) return;
-                    key.Handled = true;
-                    Finish(key.Key == Key.Enter);
-                    canvas.Focus();
-                };
-                input.LostFocus += (_, _) => Finish(true);
+                editor.Watch(Finish);
                 input.Focus();
                 input.SelectAll();
-                input.BringIntoView();
+                editor.Body.BringIntoView();
             };
             row.Children.Add(cell);
             AddAt(row, Ui.Row(2, eye, RegionAction(Icons.Trash, "Delete region", () => owner.DeletePromptRegion(region.Number))), 1);
@@ -138,8 +136,8 @@ public sealed partial class MainWindow
 
     private void CommitRegionPromptOutside(Visual? source)
     {
-        if (dockRegionInput is { } input && source?.GetSelfAndVisualAncestors().Contains(input) != true)
-            finishDockRegionEdit?.Invoke(true);
+        if (dockRegionEditor is { } dockEditor && !dockEditor.Contains(source)) finishDockRegionEdit?.Invoke(true);
+        if (canvasRegionEditor is { } cardEditor && !cardEditor.Contains(source)) finishRegionCard?.Invoke(true);
     }
 
     private static TextBox RegionTextBox(PromptRegion r) => new()
@@ -177,26 +175,32 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(button, label);
     }
 
-    private void SaveRegionPrompt(EditorSession owner, PromptRegion original, string? value)
+    private void SaveRegionPrompt(EditorSession owner, PromptRegion original)
     {
         if (ReferenceEquals(owner, session) && owner.Document.PromptRegions.FirstOrDefault(r => r.Number == original.Number) is { } current)
-            owner.ChangePromptRegion(current with { Prompt = value?.Trim() ?? "" });
+            owner.ChangePromptRegion(current with { Prompt = original.Prompt, IsText = original.IsText, Flux = original.Flux });
     }
 
     private void OpenRegionPrompt(PromptRegion region, Point point)
     {
         if (session is not { } owner) return;
         finishRegionCard?.Invoke(true);
-        var input = RegionTextBox(region);
-        var body = Ui.Column(6, Ui.Row(7, RegionNumber(region), Ui.Label(Locale.T("Region prompt"), weight: FontWeight.SemiBold)), input,
-            Ui.Label(Locale.T("Enter to save · Esc to cancel"), Palette.Secondary, 11));
+        var editor = new RegionEditor(this, region, floating: true);
+        canvasRegionEditor = editor;
+        var input = editor.Input;
+        var body = Ui.Column(7, Ui.Row(7, RegionNumber(region), Ui.Label(Locale.T("Region prompt"), weight: FontWeight.SemiBold)), editor.Body);
         var card = new Border { Background = Palette.Panel, BorderBrush = Palette.Edge, BorderThickness = new(1),
-            CornerRadius = new(5), Width = Math.Min(310, canvas.Bounds.Width), Padding = new(10), Child = body };
-        card.Measure(new Size(card.Width, double.PositiveInfinity));
-        var size = card.DesiredSize;
-        Avalonia.Controls.Canvas.SetLeft(card, Math.Clamp(point.X, 0, Math.Max(0, canvas.Bounds.Width - size.Width)));
-        var top = point.Y + size.Height + 5 <= canvas.Bounds.Height ? point.Y + 5 : point.Y - size.Height - 5;
-        Avalonia.Controls.Canvas.SetTop(card, Math.Clamp(top, 0, Math.Max(0, canvas.Bounds.Height - size.Height)));
+            CornerRadius = new(8), Width = Math.Min(344, canvas.Bounds.Width), Padding = new(12, 10, 12, 8), Child = body };
+        void Position()
+        {
+            card.Measure(new Size(card.Width, double.PositiveInfinity));
+            var size = card.DesiredSize;
+            Avalonia.Controls.Canvas.SetLeft(card, Math.Clamp(point.X, 0, Math.Max(0, canvas.Bounds.Width - size.Width)));
+            var top = point.Y + size.Height + 5 <= canvas.Bounds.Height ? point.Y + 5 : point.Y - size.Height - 5;
+            Avalonia.Controls.Canvas.SetTop(card, Math.Clamp(top, 0, Math.Max(0, canvas.Bounds.Height - size.Height)));
+        }
+        Position();
+        card.SizeChanged += (_, _) => Position();
         regionCardLayer.Children.Add(card);
 
         bool closed = false;
@@ -205,18 +209,12 @@ public sealed partial class MainWindow
             if (closed) return;
             closed = true;
             finishRegionCard = null;
+            canvasRegionEditor = null;
             regionCardLayer.Children.Remove(card);
-            if (save) SaveRegionPrompt(owner, region, input.Text);
+            if (save) SaveRegionPrompt(owner, editor.Value);
         }
         finishRegionCard = Finish;
-        input.LostFocus += (_, _) => Finish(true);
-        input.KeyDown += (_, e) =>
-        {
-            if (e.Key is not (Key.Enter or Key.Escape)) return;
-            e.Handled = true;
-            Finish(e.Key == Key.Enter);
-            canvas.Focus();
-        };
+        editor.Watch(Finish);
         Dispatcher.UIThread.Post(() => { if (!closed) { input.Focus(); input.SelectAll(); } });
     }
 }

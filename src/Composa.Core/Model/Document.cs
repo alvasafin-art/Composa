@@ -36,6 +36,14 @@ public sealed class Document
     public Dictionary<string, SKBitmap> AlphaChannels { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>User-placed alignment lines. Saved with the project; undo covers them.</summary>
     public List<PromptRegion> PromptRegions { get; } = [];
+    public int NextRegionNumber()
+    {
+        // Never silently redirect a deleted source's destinations to a new box.
+        var reserved = PromptRegions.Select(r => r.Number).ToHashSet();
+        foreach (var region in PromptRegions)
+            if (region.Flux is { Role: FluxRegionRole.Move } move) reserved.Add(move.SourceNumber);
+        return Enumerable.Range(1, reserved.Count + 1).First(n => !reserved.Contains(n));
+    }
     public List<Guide> Guides { get; init; } = [];
 
     public SceneCameraEffect? SceneCamera { get; set; }

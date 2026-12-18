@@ -628,7 +628,12 @@ public sealed partial class AiTaskService : IAiTaskRunner
         {
             if (!RegionPrompt.Supports(request.Task))
                 throw new InvalidOperationException("AI regions require Generate Image, Image Edit or Generative Fill.");
-            if (request.Regions.Any(r => !r.Valid || string.IsNullOrWhiteSpace(r.Prompt) || !session.Document.Bounds.Contains(r.Bounds)))
+            var fluxTransfer = request.RegionDelivery == RegionDelivery.Coordinates &&
+                request.Task is AiTaskKind.ImageEdit or AiTaskKind.GenerativeFill &&
+                EngineFor(request.Task, request.EngineId) is { Id: Flux3Workflow.EngineId } engine &&
+                ActiveWorkflow(request.Task, engine, request.UseAssignedWorkflow) == null;
+            if (request.Regions.Any(r => !r.Valid || !session.Document.Bounds.Contains(r.Bounds) ||
+                string.IsNullOrWhiteSpace(r.Prompt) && !(fluxTransfer && r.Flux?.Role == FluxRegionRole.Source)))
                 throw new InvalidOperationException("Each enabled AI region needs a prompt and must fit inside the canvas.");
             if (request.RegionDelivery == RegionDelivery.Overlay)
             {

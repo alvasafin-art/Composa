@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Composa.AI;
 using Composa.App.AI;
 using Composa.Editing;
@@ -97,16 +98,109 @@ public class PromptRegionTests
         Assert.Equal("masked", graph["sample"]!["inputs"]!["latent_image"]![0]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData(AiTaskKind.GenerateImage)]
+    [InlineData(AiTaskKind.ImageEdit)]
+    [InlineData(AiTaskKind.GenerativeFill)]
+    public void Ideogram_distinguishes_literal_lettering_from_objects(AiTaskKind task)
+    {
+        var request = new AiTaskRequest
+        {
+            Task = task, Prompt = "Poster", Regions = [
+                new(1, 10, 20, 40, 50, "Cup"),
+                new(2, 20, 30, 80, 70, "Кофе «А»") { IsText = true }]
+        };
+        var json = JsonNode.Parse(IdeogramWorkflow.Regions(request.Prompt, request, new(0, 0, 100, 100), (100, 100), (100, 100)))!;
+        var items = task == AiTaskKind.GenerateImage ? json["compositional_deconstruction"]!["elements"]!
+            : json["instruction_caption"]!["content_change_instructions"]!;
+        Assert.Equal("obj", (string?)items[0]!["type"]);
+        Assert.Null(items[0]!["text"]);
+        Assert.Equal("text", (string?)items[1]!["type"]);
+        Assert.Equal("Кофе «А»", (string?)items[1]!["text"]);
+        Assert.Equal("[300,200,700,800]", items[1]!["bbox"]!.ToJsonString());
+    }
+
+    [Fact]
+    public void Flux_pairs_canvas_boxes_and_uses_reference_coordinates_without_canvas_padding()
+    {
+        var key = Guid.NewGuid();
+        PromptRegion[] regions = [
+            new(1, 20, 10, 40, 30, "Cup") { Flux = new(FluxRegionRole.Source) },
+            new(2, 60, 20, 100, 50, "Larger") { Flux = new(FluxRegionRole.Move, 1) },
+            new(3, 15, 15, 90, 50, "Logo") { Flux = new(FluxRegionRole.Reference, ReferenceKey: key, Crop: new(10, 50, 780, 990)) },
+            new(4, 10, 10, 20, 20, "Milk") { Flux = new(FluxRegionRole.Add) },
+            new(5, 50, 30, 60, 40, "Spoon") { Flux = new(FluxRegionRole.Remove) }];
+        var prompt = RegionPrompt.Coordinates("Edit", regions, new(10, 10, 110, 60), .8, .5, true,
+            leftFraction: .1, topFraction: .2, referenceKeys: [Guid.NewGuid(), key]);
+        var rows = JsonNode.Parse(prompt[prompt.IndexOf('[')..])!.AsArray();
+        Assert.Equal(4, rows.Count);
+        Assert.Equal("ref_image_0", (string?)rows[0]!["from"]);
+        Assert.Equal("[200,180,400,340]", rows[0]!["src_bbox"]!.ToJsonString());
+        Assert.Equal("[300,500,600,820]", rows[0]!["tgt_bbox"]!.ToJsonString());
+        Assert.Equal("ref_image_2", (string?)rows[1]!["from"]);
+        Assert.Equal("[50,10,990,780]", rows[1]!["src_bbox"]!.ToJsonString());
+        Assert.Equal("target", (string?)rows[2]!["from"]);
+        Assert.Null(rows[2]!["src_bbox"]);
+        Assert.Null(rows[3]!["tgt_bbox"]);
+        Assert.Throws<InvalidOperationException>(() => RegionPrompt.Coordinates("", regions, new(0, 0, 110, 60), 1, 1, true));
+        Assert.Throws<InvalidOperationException>(() => RegionPrompt.Coordinates("", [regions[1]], new(0, 0, 110, 60), 1, 1, true));
+        var fill = new AiTaskRequest { Task = AiTaskKind.GenerativeFill, Regions = regions[..2] };
+        Assert.Throws<InvalidOperationException>(() => RegionPrompt.MaskedPrompt("", fill, new(50, 0, 110, 60),
+            new(0, 0, 60, 60), new(60, 60), fluxCaption: true));
+        Assert.DoesNotContain("src_bbox", RegionPrompt.Coordinates("", regions, new(0, 0, 110, 60), 1, 1, true, false));
+    }
+
+    [Fact]
+    public void Flux_reference_follows_the_attached_image_and_its_own_crop_in_the_bound_graph()
+    {
+        var session = EditorSession.NewCanvas(256, 192, SKColors.White);
+        var key = Guid.NewGuid();
+        using var reference = Pixels.NewColor(80, 120);
+        reference.Erase(SKColors.Green);
+        var request = new AiTaskRequest
+        {
+            Task = AiTaskKind.ImageEdit, EngineId = Flux3Workflow.EngineId,
+            ReferenceImages = [reference], ReferenceKeys = [key], RegionDelivery = RegionDelivery.Coordinates,
+            Regions = [new(1, 40, 60, 90, 110, "Flower") { Flux = new(FluxRegionRole.Reference,
+                ReferenceKey: key, Crop: new(120, 250, 820, 965)) }]
+        };
+        using var prepared = AiTaskInputPreparer.Prepare(session, request);
+        using var native = new QwenImageInputs(prepared, request);
+        var catalog = new EngineCatalog(Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
+        var engine = catalog.Find(Flux3Workflow.EngineId)!;
+        var graph = native.Bind(catalog.ReadWorkflow(engine, EngineCatalog.WorkflowFor(engine, request.Task)),
+            native.Images.Keys.ToDictionary(k => k, k => k + ".png"), 42, flux3: true);
+        Assert.Equal("sourceImage.png", (string?)graph["reference0"]!["inputs"]!["image"]);
+        Assert.Equal("referenceImage1.png", (string?)graph["reference1"]!["inputs"]!["image"]);
+        var prompt = graph["prompt"]!["inputs"]!["text"]!.GetValue<string>();
+        Assert.Contains("<ref_image_1>", prompt);
+        Assert.Contains("\"src_bbox\":[250,120,965,820]", prompt);
+    }
+
+    [Fact]
+    public void A_deleted_source_number_cannot_be_reused_while_a_destination_still_points_to_it()
+    {
+        var session = EditorSession.NewCanvas(100, 100);
+        var source = session.AddPromptRegion(new(0, 0, 30, 30))!;
+        var target = session.AddPromptRegion(new(40, 40, 70, 70))!;
+        session.ChangePromptRegion(source with { Flux = new(FluxRegionRole.Source) });
+        session.ChangePromptRegion(target with { Flux = new(FluxRegionRole.Move, source.Number) });
+        session.DeletePromptRegion(source.Number);
+        Assert.NotEqual(source.Number, session.AddPromptRegion(source.Bounds)!.Number);
+    }
+
     [Fact]
     public void Document_regions_round_trip_and_undo()
     {
         var session = EditorSession.NewCanvas(160, 100);
         var region = session.AddPromptRegion(new(10, 15, 90, 50))!;
-        session.ChangePromptRegion(region with { Prompt = "Blue" });
+        var edited = region with { Prompt = "Blue", IsText = true, Flux = new(FluxRegionRole.Reference,
+            ReferenceKey: Guid.NewGuid(), Crop: new(32, 40, 820, 900)) };
+        session.ChangePromptRegion(edited);
         using var stream = new MemoryStream();
         ProjectFile.Write(session.Document, stream);
         stream.Position = 0;
-        Assert.Equal("Blue", ProjectFile.Read(stream).PromptRegions.Single().Prompt);
+        Assert.Equal(edited, ProjectFile.Read(stream).PromptRegions.Single());
         session.Undo();
         Assert.Equal("", session.Document.PromptRegions.Single().Prompt);
     }

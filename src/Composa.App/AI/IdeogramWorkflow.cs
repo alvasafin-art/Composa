@@ -135,20 +135,26 @@ internal static class IdeogramWorkflow
         int Y(int y) => (int)Math.Round(1000d * (offset.Y + (double)(y - frame.Top) / frame.Height * content.Height) / padded.Height);
         var elements = regions.Select(region => new
         {
-            type = "obj",
+            type = region.IsText ? "text" : "obj",
             bbox = new[] { Y(region.Top), X(region.Left), Y(region.Bottom), X(region.Right) },
-            desc = region.Prompt.Trim()
+            text = region.IsText ? region.Prompt.Trim() : null,
+            desc = region.IsText ? $"Render the exact text \"{region.Prompt.Trim()}\"." : region.Prompt.Trim()
         }).ToArray();
 
+        var options = new JsonSerializerOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        };
         if (request.Task == AiTaskKind.GenerateImage)
             return JsonSerializer.Serialize(new { high_level_description = prompt,
                 compositional_deconstruction = new { background = "", elements } },
-                new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+                options);
 
-        if (request.Task == AiTaskKind.ImageEdit)
+        if (request.Task == AiTaskKind.ImageEdit || elements.Any(e => e.text != null))
         {
             // The local ComfyUI encoder accepts the same per-instruction bbox extension as KJ's edit builder.
-            var preserveAppearance = request.AdditionalPrompt.Trim() == AiPromptDefaults.PreserveAppearance;
+            var preserveAppearance = request.Task == AiTaskKind.ImageEdit && request.AdditionalPrompt.Trim() == AiPromptDefaults.PreserveAppearance;
             var instruction = preserveAppearance ? request.Prompt.Trim() : prompt;
             return JsonSerializer.Serialize(new
             {
@@ -162,7 +168,7 @@ internal static class IdeogramWorkflow
                         ? new[] { new { type = "style", desc = AiPromptDefaults.PreserveAppearance } }
                         : []
                 }
-            }, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+            }, options);
         }
 
         var lines = new List<string> { prompt };

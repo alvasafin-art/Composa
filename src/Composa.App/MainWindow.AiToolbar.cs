@@ -380,7 +380,7 @@ public sealed partial class MainWindow
         aiPropertyRegions.IsVisible = inspector && aiComposer.IsVisible && RegionPrompt.Supports(EditorTask)
             && session.Document.PromptRegions.Count > 0;
         aiPropertyRegions.Padding = new Thickness(8);
-        aiPropertyRegions.MaxHeight = Math.Clamp(inspectorHost.Bounds.Height * .45, 90, 240);
+        UpdateRegionListHeight();
         aiRegionHost.IsVisible = !inspector && RegionPrompt.Supports(EditorTask) && session.Document.PromptRegions.Count > 0;
         RefreshToolbarResults(inspector && !settings.AiResultsBelow);
         aiPropertiesHost.IsVisible = aiPropertyRegions.IsVisible || aiPropertyResults.IsVisible;

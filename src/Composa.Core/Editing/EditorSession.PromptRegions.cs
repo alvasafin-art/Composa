@@ -24,7 +24,7 @@ public sealed partial class EditorSession
     {
         bounds = SKRectI.Intersect(bounds, document.Bounds);
         if (bounds.IsEmpty || document.PromptRegions.Count >= 1000) return null;
-        var number = Enumerable.Range(1, 1001).First(n => document.PromptRegions.All(r => r.Number != n));
+        var number = document.NextRegionNumber();
         var region = new PromptRegion(number, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
         Apply("New AI region", () => document.PromptRegions.Add(region));
         PromptRegionsChanged?.Invoke();

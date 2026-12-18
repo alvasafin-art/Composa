@@ -3,8 +3,24 @@ using SkiaSharp;
 
 namespace Composa.Model;
 
+public enum FluxRegionRole { InPlace, Add, Remove, Source, Move, Reference }
+
+// Reference crops use their own image's 0–1000 grid, independent of document transforms.
+public sealed record ReferenceCrop(int Left, int Top, int Right, int Bottom)
+{
+    [JsonIgnore]
+    public bool Valid => Left >= 0 && Top >= 0 && Left < Right && Top < Bottom && Right <= 1000 && Bottom <= 1000;
+}
+
+public sealed record FluxRegion(FluxRegionRole Role, int SourceNumber = 0, Guid ReferenceKey = default, ReferenceCrop? Crop = null);
+
 public sealed record PromptRegion(int Number, int Left, int Top, int Right, int Bottom, string Prompt = "", bool Enabled = true)
 {
+    // Keep the native choices independent when the user switches models.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsText { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FluxRegion? Flux { get; init; }
     [JsonIgnore]
     public SKRectI Bounds => new(Left, Top, Right, Bottom);
     [JsonIgnore]

@@ -1713,6 +1713,145 @@ public class GenerationDockTests
         finally { owner.MarkSaved("blank.cmps"); window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(IdeogramWorkflow.EngineId, "ru", EditorTheme.Classic)]
+    [InlineData(Flux3Workflow.EngineId, "ru", EditorTheme.DarkNeutral)]
+    [InlineData(Flux3Workflow.EngineId, "en", EditorTheme.LightNeutral)]
+    public void Region_roles_are_native_coordinate_only_and_commit_with_the_prompt(string engine, string language, EditorTheme theme)
+    {
+        var app = (App)Application.Current!;
+        var old = (app.CurrentTheme, Locale.Language);
+        Locale.Language = language;
+        var window = new MainWindow { Width = 1280, Height = 860 };
+        app.ApplyTheme(theme);
+        window.Settings.AiShiftCanvas = false;
+        window.Settings.AiTaskEngineIds[AiTaskKind.ImageEdit.ToString()] = engine;
+        window.Settings.AiTaskEngineIds[AiTaskKind.GenerateImage.ToString()] = engine;
+        window.Settings.AiTaskModelKeys.Clear();
+        window.Show();
+        var session = EditorSession.NewCanvas(480, 320, SKColors.White);
+        DrawCoffee(session.ActiveLayer!.Pixels!);
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Toolbar);
+            var catalog = window.AiTasks.Engines;
+            var pack = catalog.Find(engine)!;
+            window.AiTasks.SetConnectedForTests(new ComfyServerCapabilities
+            {
+                NodeTypes = pack.RequiredNodeTypes.ToHashSet(),
+                ModelChoices = catalog.ModelSlots(pack).GroupBy(s => s.LoaderKey)
+                    .ToDictionary(g => g.Key, g => g.Select(s => s.Default).ToHashSet()),
+                Assets = pack.RequiredAssets.GroupBy(s => s.Kind)
+                    .ToDictionary(g => g.Key, g => g.Select(s => s.Name).ToHashSet())
+            });
+            Pump();
+            window.Canvas.Fit();
+            ClickToolbar(window, "AiToolsToggle");
+            ClickToolbar(window, "AiRegions");
+            Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x,y)), window)!.Value;
+            void Draw(int x, int y, int w, int h)
+            {
+                window.MouseDown(At(x, y), MouseButton.Left);
+                window.MouseMove(At(x + w, y + h), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(At(x + w, y + h), MouseButton.Left);
+                Pump();
+            }
+            void Save(string name) => Assert.True(Screenshots.Save(window, $"roles-{engine}-{language}-{name}"));
+            Button? Role() => window.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Name == "RegionRole" && b.IsEffectivelyVisible);
+            void Select(string option)
+            {
+                var button = Assert.IsType<Button>(Role());
+                var point = button.TranslatePoint(new Point(6, 8), window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                Pump();
+                var menu = Assert.IsType<MenuFlyout>(button.Flyout);
+                Assert.True(menu.IsOpen);
+                if (option is "Text" or "Reference1") Save("menu");
+                var item = menu.Items.OfType<MenuItem>().Single(i => i.Name == "RegionRole" + option);
+                var pos = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(pos);
+                window.MouseDown(pos, MouseButton.Left);
+                window.MouseUp(pos, MouseButton.Left);
+                window.MouseMove(new Point(420, 280));
+                Pump();
+                Assert.NotNull(Role());
+            }
+            void Key(PhysicalKey key) { window.KeyPressQwerty(key, RawInputModifiers.None); Pump(); }
+            bool flux = engine == Flux3Workflow.EngineId;
+            Draw(90, 40, 190, 80);
+            void HoverRole(string shot)
+            {
+                var role = Assert.IsType<Button>(Role());
+                window.MouseMove(role.TranslatePoint(new Point(12, 10), window)!.Value);
+                Pump();
+                Assert.True(role.IsPointerOver);
+                Save(shot);
+            }
+            HoverRole("initial");
+            Select(flux ? "Source" : "Text");
+            window.KeyTextInput(flux ? "Paper filter" : "Кофе");
+            Pump();
+            Save("canvas");
+            Key(PhysicalKey.Enter);
+            Assert.Null(Role());
+            var first = Assert.Single(session.Document.PromptRegions);
+            Assert.Equal(!flux, first.IsText);
+            Assert.Equal(flux ? "Paper filter" : "Кофе", first.Prompt);
+            if (flux)
+            {
+                Assert.Equal(FluxRegionRole.Source, first.Flux!.Role);
+                Draw(315, 135, 120, 100);
+                Select("Move1");
+                window.KeyTextInput("Move to the right");
+                Key(PhysicalKey.Enter);
+                Assert.Equal(1, session.Document.PromptRegions[1].Flux!.SourceNumber);
+                window.AddAiReferenceForTests(Composa.Rendering.Pixels.Clone(session.ActiveLayer!.Pixels!));
+                Pump();
+            }
+            var name = flux ? "RegionPrompt2" : "RegionPrompt1";
+            ClickToolbar(window, name);
+            HoverRole("dock");
+            if (flux)
+            {
+                Select("Reference1");
+                var preview = window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "RegionReferencePreview");
+                Point OnRef(double x, double y) => preview.TranslatePoint(new Point(preview.Bounds.Width / 2 + x, y), window)!.Value;
+                Assert.Same(preview, window.InputHitTest(OnRef(-44, 18)));
+                window.MouseDown(OnRef(-44, 18), MouseButton.Left);
+                window.MouseMove(OnRef(30, 85), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(OnRef(30, 85), MouseButton.Left);
+                Pump();
+                Save("reference");
+                Key(PhysicalKey.Enter);
+                Assert.True(session.Document.PromptRegions[1].Flux!.Crop?.Valid);
+                session.Undo();
+                Pump();
+                ClickToolbar(window, name);
+            }
+            Select(flux ? "Add" : "Object");
+            Key(PhysicalKey.Escape);
+            Assert.Null(Role());
+            Assert.Equal(first, session.Document.PromptRegions[0]);
+            if (flux) Assert.Equal(FluxRegionRole.Move, session.Document.PromptRegions[1].Flux!.Role);
+            window.Settings.RegionModes[engine] = RegionDelivery.Overlay;
+            Draw(40, 250, 94, 32);
+            Assert.Null(Role());
+            Key(PhysicalKey.Escape);
+            ClickToolbar(window, name);
+            Assert.Null(Role());
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBox>(), t => t.Name == "RegionPromptInput");
+        }
+        finally
+        {
+            session.MarkEmbeddedSaved();
+            window.Close();
+            app.ApplyTheme(old.CurrentTheme);
+            Locale.Language = old.Language;
+        }
+    }
+
     private static void ConnectFixture(MainWindow window)
     {
         window.AiTasks.ApiKey = () => "test-only";
