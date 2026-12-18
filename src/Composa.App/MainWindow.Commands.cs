@@ -98,7 +98,7 @@ public sealed partial class MainWindow
             Line(),
             Item("Save", () => _ = Save(session!, false, resumeTyping: true), Key.S, ctrl),
             Item("Save As…", () => _ = Save(session!, true), Key.S, ctrl | shift),
-            Item("Save as PSD…", () => _ = Save(session!, true, photoshop: true), enabled: () => session?.ActiveArtboard == null),
+            Item("Save as PSD…", () => _ = Save(session!, true, photoshop: true)),
             Line(),
             Item("Export Artboards…", () => _ = ExportArtboards(), enabled: () => session?.Artboards.Count > 0),
             Item("Export PNG…", () => _ = ExportImage(true, PickExportPath), Key.E, ctrl | shift, enabled: () => session != null && session.ActiveArtboard?.IsPasteboard != true),
@@ -1248,16 +1248,13 @@ public sealed partial class MainWindow
             catch (Exception updateError) { await Prompts.Alert(this, "Couldn't update smart object", updateError.Message); return false; }
         }
         var path = target.FilePath;
-        if (target.ActiveArtboard != null && path?.EndsWith(PsdExport.Extension, StringComparison.OrdinalIgnoreCase) == true)
-            saveAs = true;
-
         if (saveAs || path == null)
         {
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = photoshop ? Locale.T("Save as PSD") : Locale.T("Save Document"), SuggestedFileName = target.Title + (photoshop ? PsdExport.Extension : ProjectFile.Extension),
                 DefaultExtension = (photoshop ? PsdExport.Extension : ProjectFile.Extension).TrimStart('.'),
-                FileTypeChoices = target.ActiveArtboard != null ? [ProjectType] : photoshop ? [PhotoshopType] : [ProjectType, PhotoshopType]
+                FileTypeChoices = photoshop ? [PhotoshopType] : [ProjectType, PhotoshopType]
             });
             path = file?.TryGetLocalPath();
             if (path == null) return false;
@@ -1267,7 +1264,7 @@ public sealed partial class MainWindow
         var copy = false;
         if (Path.GetExtension(path).Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase))
         {
-            var conversions = PsdExport.Conversions(target.Document);
+            var conversions = PsdExport.Conversions(target.CaptureProject());
             if (conversions.Count > 0 && !await PsdConversionDialog.Confirm(this, Path.GetFileName(path), conversions, exporting: true, saveCopy: () => copy = true)) return false;
         }
         if (await SaveTo(target, path, copy, resumeTyping) is not { } error) return true;
@@ -1389,8 +1386,6 @@ public sealed partial class MainWindow
         var textId = target.TextEditLayer?.Id;
         target.FinishText();
         var photoshop = extension.Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase);
-        if (photoshop && target.ActiveArtboard != null)
-            return new IOException("Export artboards to images or save the project as .cmps.");
         var snapshot = target.CaptureProject();
         var state = target.History.CurrentId;
         // Resume only the same live text. Escape now restores the saved checkpoint.

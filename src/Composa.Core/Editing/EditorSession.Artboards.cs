@@ -228,7 +228,7 @@ public sealed partial class EditorSession
                 if (background is { } color && color.Alpha != 0)
                 {
                     var pixel = Pixels.NewLayerColor(1, 1, document.Depth, document.Profile);
-                    pixel.Erase(color);
+                    Pixels.FillWorking(pixel, color);
                     backgroundLayer = Layer.Raster("Background", pixel);
                     backgroundLayer.Locks = LayerLocks.All;
                     document.Layers.Insert(0, backgroundLayer);

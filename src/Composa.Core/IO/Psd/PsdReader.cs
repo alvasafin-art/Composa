@@ -146,12 +146,23 @@ internal static class PsdReader
                     layerCount = countCursor.I16();
                     if (!mergedOnly) ReadLayers(ref cursor, file, pixelBudget);
                 }
-                else if (!mergedOnly && (key is "lnkD" or "lnk2" or "lnk3" or "lnkE" || key == "Txt2" && length <= 8_000_000))
+                else if (!mergedOnly && (key is "lnkD" or "lnk2" or "lnk3" or "lnkE" || (key is "Txt2" or "artd" or "abdd") && length <= 8_000_000))
                     file.Extra[key] = cursor.Bytes(length).ToArray();
                 if (key == (depth == 16 ? "Mt16" : "Mtrn")) mergedTransparencyTag = true;
                 if (cursor.Offset > blockEnd) throw PsdException.Truncated();
                 cursor.Seek(blockEnd);
                 if (length % 2 != 0) cursor.Skip(1);
+                // Photoshop pads some document-wide blocks to four bytes. Older writers
+                // also use two-byte padding, so check for the next signature before skipping.
+                if (length % 4 is 1 or 2 && cursor.Offset + 14 <= sectionEnd)
+                {
+                    var next = cursor;
+                    if (next.Ascii(4) is not ("8BIM" or "8B64"))
+                    {
+                        next = cursor;
+                        if (next.U16() == 0 && next.Ascii(4) is "8BIM" or "8B64") cursor.Skip(2);
+                    }
+                }
             }
         }
         cursor.Seek(sectionEnd);

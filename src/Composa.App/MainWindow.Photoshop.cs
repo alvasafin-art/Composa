@@ -27,7 +27,7 @@ public sealed partial class MainWindow
             cancellation.ThrowIfCancellationRequested();
             if (layers)
             {
-                var snapshot = target.Document.Clone();
+                var snapshot = target.CaptureProject();
                 var conversions = PsdExport.Conversions(snapshot);
                 await Task.Run(() => PsdExport.Save(snapshot, image, cancellation.ThrowIfCancellationRequested), cancellation);
                 if (conversions.Count > 0) ShowNote("PSD appearance conversion: " + string.Join("; ", conversions.Select(c => c.LayerName + ": " + c.Message)));

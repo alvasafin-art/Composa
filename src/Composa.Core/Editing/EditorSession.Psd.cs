@@ -20,7 +20,7 @@ public sealed partial class EditorSession
         var incoming = import.Layers;
         if (!import.Profile.Equals(document.Profile))
         {
-            var contents = new EditorSession(import.ToDocument());
+            var contents = new EditorSession(import.ToLayerDocument());
             contents.ConvertColorProfile(document.Profile, flatten: false); incoming = contents.Document.Layers;
             if (document.RasterPixels() + contents.Document.RasterPixels() > DocumentLimits.DocumentPixelBudget) throw PsdException.TooLarge();
         }

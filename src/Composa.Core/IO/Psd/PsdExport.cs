@@ -24,6 +24,21 @@ public static partial class PsdExport
     public static IReadOnlyList<PsdConversion> Conversions(Document document)
     {
         var notes = new List<PsdConversion>();
+        if (document.Artboards.Count > 0)
+        {
+            foreach (var board in document.Surfaces)
+            {
+                notes.AddRange(Conversions(board.Contents)
+                    .Select(note => new PsdConversion(board.Name + " / " + note.LayerName, note.Message)));
+                if (board.Contents.Guides.Count > 0 || board.Contents.Layout.HasGuides)
+                    notes.Add(new(board.Name, "Artboard guides and layout grids stay in the Composa project."));
+                if (board.BackgroundLayerId != null && NativeBackground(board) == null)
+                    notes.Add(new(board.Name, "The modified artboard background is saved as an editable layer."));
+            }
+            if (document.Surfaces.Any(board => board.Contents.Resolution != document.Artboards[0].Contents.Resolution))
+                notes.Add(new("Document", "Photoshop uses the first artboard's print resolution for the entire file."));
+            return notes;
+        }
         if (document.Styles.Count > 0) notes.Add(new("Document", "PSD preserves the current appearance. Shared style links stay in the Composa project."));
         if (document.AlphaChannels.Count > 0) notes.Add(new("Saved selections", "Saved alpha channels stay in the Composa project and are not exported to PSD yet."));
         if (DepthBackdropCount(document) > 0) notes.Add(new("Depth effects", "Depth effects and their backdrop are exported in a separate raster layer. The affected source layers are kept in a hidden folder."));
@@ -83,6 +98,11 @@ public static partial class PsdExport
 
     private sealed record Record(Layer Layer, SKRectI Bounds, int Section = 0, bool Appearance = false, int DepthBackdrop = 0)
     {
+        public Document? Surface { get; init; }
+        public SKPointI Offset { get; init; }
+        public Layer? PlacedLayer { get; init; }
+        public Layer OutputLayer => PlacedLayer ?? Layer;
+        public PsdArtboard? Artboard { get; init; }
         public bool HasEffects => Layer.HasWarp || Layer.Effects?.Visible() is { IsEmpty: false } || Layer.VectorMask != null && Layer.VectorMaskEnabled;
         public bool HasMask => !Layer.HasWarp && Layer.Mask != null && !(HasEffects && Layer.MaskEnabled);
         public bool NativeMaskProperties => Layer.MaskTransform != null ? LayerTransform.FromMatrix(Layer.MaskMatrix, Layer.Mask!.Width, Layer.Mask.Height).IsPureTranslation(Layer.Mask.Width, Layer.Mask.Height)
@@ -94,14 +114,14 @@ public static partial class PsdExport
             : (byte)Math.Clamp(Math.Round(255 - (255 - Layer.MaskDefault) * Math.Clamp(Layer.MaskDensity, 0, 1)), 0, 255);
     }
 
-    private static List<Record> Records(Document document)
+    private static List<Record> Records(Document document, Guid? omittedLayer = null, bool ensureNonempty = true)
     {
         var records = new List<Record>();
         void Add(IEnumerable<Layer> layers)
         {
             foreach (var layer in layers)
             {
-                if (layer.IsAdjustment) continue;
+                if (layer.IsAdjustment || layer.Id == omittedLayer) continue;
                 if (layer.IsGroup)
                 {
                     records.Add(new(Layer.Group("</Layer group>"), SKRectI.Empty, 3));
@@ -138,10 +158,15 @@ public static partial class PsdExport
             records.Add(new(folder, SKRectI.Empty, 2));
         }
         // A negative layer count advertises the merged transparency, including an entirely empty canvas.
-        if (records.Count == 0) records.Add(new(Layer.Group(AppearanceLayer), document.Bounds, Appearance: true));
+        if (ensureNonempty && records.Count == 0) records.Add(new(Layer.Group(AppearanceLayer), document.Bounds, Appearance: true));
+        ValidateRecords(records);
+        return records;
+    }
+
+    private static void ValidateRecords(List<Record> records)
+    {
         if (records.Count > PsdReader.MaxLayers) throw new PsdException($"Photoshop export supports at most {PsdReader.MaxLayers:N0} layer records, including folder dividers.");
         foreach (var record in records.Where(r => r.HasMask)) Validate(record.MaskBounds);
-        return records;
     }
 
     private static void Validate(SKRectI bounds)
@@ -154,16 +179,16 @@ public static partial class PsdExport
 
     private static void Write(Document document, Stream stream, bool largeDocument)
     {
-        if (document.Artboards.Count > 0)
-            throw new InvalidDataException("Export artboards to images or save the project as .cmps.");
         if (!stream.CanWrite || !stream.CanSeek) throw new ArgumentException("Photoshop export needs a writable, seekable stream.", nameof(stream));
+        var artboards = document.Artboards.Count > 0 ? new ArtboardExport(document) : null;
+        document = artboards?.Canvas ?? document;
         if (!DocumentLimits.FitsSurface(document.Width, document.Height)) throw PsdException.TooLarge();
-        var records = Records(document);
+        var records = artboards?.Records() ?? Records(document);
         var depth = (int)document.WorkingDepth;
         if ((long)document.Width * document.Height * (depth == 16 ? 16 : 4) > DocumentLimits.MaxSurfaceBytes) throw PsdException.TooLarge();
         if (records.Any(r => (long)r.Bounds.Width * r.Bounds.Height * (depth == 16 ? 16 : 4) > DocumentLimits.MaxSurfaceBytes)) throw PsdException.TooLarge();
         var output = new Output(stream, largeDocument);
-        using var merged = new MergedImage(document);
+        using var merged = new MergedImage(document, artboards);
         output.Id("8BPS"); output.U16(largeDocument ? (ushort)2 : (ushort)1); output.Zeros(6); output.U16(4);
         output.I32(document.Height); output.I32(document.Width); output.U16((ushort)depth); output.U16(3); output.U32(0);
         output.Block(() => Resources(output, document));
@@ -171,7 +196,8 @@ public static partial class PsdExport
         void LayerInfo()
         {
             output.U16(unchecked((ushort)-records.Count));
-            foreach (var record in records) WriteRecord(output, record, document, type);
+            for (var i = 0; i < records.Count; i++)
+                WriteRecord(output, records[i], document, type, artboards == null ? 0 : i + 1);
             foreach (var record in records)
             {
                 using var prepared = Prepare(document, record, merged);
@@ -192,6 +218,7 @@ public static partial class PsdExport
             else output.Block(LayerInfo, even: true, wide: largeDocument);
             output.U32(0); // global layer mask
             if (depth == 16) output.Additional("Lr16", LayerInfo);
+            artboards?.WriteMetadata(output);
             type.Write(output);
             WriteEmbeddedSmartObjects(output, records);
         }, wide: largeDocument);
@@ -231,10 +258,12 @@ public static partial class PsdExport
         });
     }
 
-    private static void WriteRecord(Output output, Record record, Document document, NativeTypeTable type)
+    private static void WriteRecord(Output output, Record record, Document document, NativeTypeTable type, int layerId)
     {
-        var layer = record.Layer;
-        output.Rect(record.Bounds);
+        var layer = record.OutputLayer;
+        var bounds = record.Bounds;
+        if (!bounds.IsEmpty) bounds.Offset(record.Offset.X, record.Offset.Y);
+        output.Rect(bounds);
         var ids = record.Section != 0 ? Array.Empty<short>() : new short[] { -1, 0, 1, 2 };
         output.U16((ushort)(ids.Length + (record.HasMask ? 1 : 0)));
         foreach (var id in ids.Concat(record.HasMask ? new short[] { -2 } : []))
@@ -253,12 +282,14 @@ public static partial class PsdExport
                 var properties = record.NativeMaskProperties && (layer.MaskDensity < 1 || layer.MaskFeather > 0);
                 output.Block(() =>
                 {
-                    output.Rect(record.MaskBounds); output.U8(record.MaskDefault);
+                    var maskBounds = record.MaskBounds;
+                    maskBounds.Offset(record.Offset.X, record.Offset.Y);
+                    output.Rect(maskBounds); output.U8(record.MaskDefault);
                     output.U8((byte)((layer.MaskEnabled ? 0 : 2) | (layer.MaskLinked ? 0 : 1) | (properties ? 16 : 0)));
                     if (properties)
                     {
                         output.U8(3); output.U8((byte)Math.Clamp(Math.Round(layer.MaskDensity * 255), 0, 255)); output.F64(layer.MaskFeather);
-                        output.U8((byte)((layer.MaskEnabled ? 0 : 2) | (layer.MaskLinked ? 0 : 1))); output.U8(record.MaskDefault); output.Rect(record.MaskBounds);
+                        output.U8((byte)((layer.MaskEnabled ? 0 : 2) | (layer.MaskLinked ? 0 : 1))); output.U8(record.MaskDefault); output.Rect(maskBounds);
                     }
                     else output.U16(0);
                 });
@@ -276,13 +307,16 @@ public static partial class PsdExport
             var name = Encoding.Latin1.GetBytes(layer.Name[..Math.Min(255, layer.Name.Length)]);
             output.U8((byte)name.Length); output.Bytes(name); output.Zeros((4 - (name.Length + 1) % 4) % 4);
             output.Additional("luni", () => output.Unicode(layer.Name));
+            if (layerId != 0) output.Additional("lyid", () => output.I32(layerId));
             if (record.Section == 0 && !record.Appearance && HasNativeContent(layer, document)) WriteNative(output, layer, document, type.Index(layer));
             if (record.Section == 0 && !record.Appearance && CanEmbedSmartObject(layer)) WriteSmartObjectPlacement(output, layer);
             if (record.Section != 0) output.Additional("lsct", () =>
             {
                 output.U32((uint)record.Section);
                 if (record.Section is 1 or 2) { output.Id("8BIM"); output.Id(blend); }
+                if (record.Artboard != null) output.U32(0);
             });
+            if (record.Artboard is { } board) WriteArtboard(output, board);
         });
     }
 
@@ -293,15 +327,16 @@ public static partial class PsdExport
         public void Dispose() { if (OwnImage) Image?.Dispose(); if (OwnMask) Mask?.Dispose(); }
     }
 
-    private sealed class MergedImage(Document document) : IDisposable
+    private sealed class MergedImage(Document document, ArtboardExport? artboards) : IDisposable
     {
         private SKBitmap? image;
-        public SKBitmap Image => image ??= DocumentRenderer.Flatten(document);
+        public SKBitmap Image => image ??= artboards?.Flatten() ?? DocumentRenderer.Flatten(document);
         public void Dispose() => image?.Dispose();
     }
 
     private static Prepared Prepare(Document document, Record record, MergedImage merged)
     {
+        document = record.Surface ?? document;
         var layer = record.Layer;
         var result = new Prepared();
         try
@@ -310,8 +345,8 @@ public static partial class PsdExport
             {
                 result.Image = record.DepthBackdrop > 0
                     ? DocumentRenderer.RenderLayers(document, document.Layers.Take(record.DepthBackdrop), record.Bounds)
-                    : merged.Image;
-                result.OwnImage = record.DepthBackdrop > 0;
+                    : record.Surface != null ? DocumentRenderer.Flatten(document) : merged.Image;
+                result.OwnImage = record.DepthBackdrop > 0 || record.Surface != null;
                 return result;
             }
             if (record.HasMask && layer.MaskTransform != null)

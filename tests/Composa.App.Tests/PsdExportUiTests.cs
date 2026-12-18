@@ -16,6 +16,48 @@ namespace Composa.App.Tests;
 public class PsdExportUiTests
 {
     [AvaloniaFact]
+    public async Task Artboard_psd_can_be_saved_opened_and_saved_again_in_the_editor()
+    {
+        var window = new MainWindow { Width = 1000, Height = 700 };
+        window.Show();
+        var reopeningWindow = new MainWindow { Width = 1000, Height = 700 };
+        var path = Path.Combine(AppContext.BaseDirectory, "artboards-window-round-trip-" + Guid.NewGuid().ToString("N") + ".psd");
+        var session = EditorSession.NewCanvas(96, 64, SKColors.White);
+        window.AddSession(session);
+        try
+        {
+            session.ConvertToArtboards("First", -12, 14);
+            session.AddArtboard("Second", SKRectI.Create(118, 6, 80, 54));
+            session.SetArtboard("Second", SKRectI.Create(118, 6, 80, 54), SKColors.Coral);
+            var save = window.SaveTo(session, path);
+            await Pump(save);
+            Assert.Null(await save);
+            reopeningWindow.Show();
+            var open = reopeningWindow.OpenPath(path);
+            await Pump(open);
+            var opened = Assert.IsType<EditorSession>(await open);
+            Assert.Equal(path, opened.FilePath);
+            Assert.Equal(new[] { "First", "Second" }, opened.Artboards.Select(board => board.Name));
+            Assert.Equal(SKRectI.Create(-12, 14, 96, 64), opened.Artboards[0].Bounds);
+            var changed = SKRectI.Create(124, 12, 82, 55);
+            opened.SetArtboard("Second", changed, SKColors.Teal);
+            Assert.NotSame(session, opened);
+            var update = reopeningWindow.SaveTo(opened, path);
+            await Pump(update);
+            Assert.Null(await update);
+            var updated = PsdImport.Load(path).ToDocument().Artboards[1];
+            Assert.Equal(changed, updated.Bounds);
+            Assert.Equal(SKColors.Teal, updated.Background);
+        }
+        finally
+        {
+            reopeningWindow.Close();
+            window.Close();
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Native_text_and_shapes_save_and_open_through_the_window_without_conversion_dialogs()
     {
         var window = new MainWindow { Width = 1000, Height = 700 }; window.Show();
