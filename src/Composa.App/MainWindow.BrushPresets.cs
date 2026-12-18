@@ -25,7 +25,7 @@ public sealed partial class MainWindow
         flyout.Opening += (_, _) =>
         {
             var spacing = Ui.SliderField("Spacing", target.Brush.Spacing * 100, 1, 100,
-                v => target.Brush = target.Brush with { Spacing = v / 100 }, width: 260);
+                v => target.Brush = target.Brush with { Spacing = v / 100 }, width: 260, reset: BrushSettings.DefaultPaintSpacing * 100);
             var smoothing = Ui.SliderField("Smoothing", target.Brush.Smoothing, 0, 100,
                 v => target.Brush = target.Brush with { Smoothing = v }, width: 260);
             spacing.Width = smoothing.Width = double.NaN;

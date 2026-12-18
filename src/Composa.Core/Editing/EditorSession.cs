@@ -140,7 +140,12 @@ public sealed partial class EditorSession
 
     private string BrushKey => Tool == Tool.Smear ? $"{Tool.Smear}.{SmearMode}" : Tool.ToString();
     private BrushSettings BrushFor(string key) => ToolBrushes.TryGetValue(key, out var brush) ? brush :
-        key == nameof(Tool.HealingBrush) ? DefaultHealingBrush : DefaultBrush;
+        key switch
+        {
+            nameof(Tool.Brush) or nameof(Tool.Eraser) => BrushSettings.PaintDefaults,
+            nameof(Tool.HealingBrush) => DefaultHealingBrush,
+            _ => DefaultBrush
+        };
     public BrushSettings Brush { get => BrushFor(BrushKey); set => ToolBrushes[BrushKey] = value; }
     private bool eraserMode;
     public bool EraserMode

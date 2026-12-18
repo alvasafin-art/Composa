@@ -36,8 +36,12 @@ public sealed record BrushSettings
     public double PressureRadius(double pressure) => PressureSize ? 0.15 + 0.85 * Math.Clamp(pressure, 0, 1) : 1;
     public double CursorRadius(double pressure = 1) => Size / 2 * PressureRadius(pressure) *
         (FullCursor ? 1 : (1 + Math.Clamp(Hardness, 0, 1)) / 2);
+    public const double DefaultStampSpacing = 0.08;
+    public const double DefaultPaintSpacing = 0.01;
     /// <summary>Distance between dabs as a fraction of the diameter.</summary>
-    public double Spacing { get; init; } = 0.08;
+    public double Spacing { get; init; } = DefaultStampSpacing;
+
+    public static BrushSettings PaintDefaults { get; } = new() { Spacing = DefaultPaintSpacing };
     /// <summary>
     /// 0…100. The brush trails the pointer on a string of this length (in screen points) and only moves once the
     /// pointer pulls it taut, so a shaky hand still draws a smooth line. 0 follows the pointer exactly.
@@ -406,6 +410,8 @@ public sealed unsafe partial class BrushStroke : IDisposable
                 if (tip == null && closest * closest + dy * dy >= outer * outer) continue;
 
                 var row = coverage.WritableRowSegment(left, y, end - left);
+                // Dense dabs revisit already opaque rows. Skip the falloff and blend for the whole row.
+                if (saturated == ushort.MaxValue && row.Length >= 16 && !row.ContainsAnyExcept(ushort.MaxValue)) continue;
                 if (hardInterior > 0 && !HasMappedClip)
                 {
                     var farthest = Math.Max(MathF.Abs(left + .5f - center.X), MathF.Abs(end - .5f - center.X));
