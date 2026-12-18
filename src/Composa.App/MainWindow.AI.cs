@@ -376,7 +376,7 @@ public sealed partial class MainWindow
     private void RefreshAiContextBounds()
     {
         if (previewContext is { } preview) { canvas.AiContextBounds = preview; return; }
-        if (editorInToolbar && session != null && !ToolbarState.Open && session.Tool != Tool.RemoveObject)
+        if (editorInToolbar && session != null && !aiToolsOpen && session.Tool != Tool.RemoveObject)
         {
             canvas.AiContextBounds = null;
             return;
