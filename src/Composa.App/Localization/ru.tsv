@@ -3350,7 +3350,12 @@ Start	Запустить
 Updating ComfyUI Portable…	Обновление ComfyUI Portable…
 Stop local ComfyUI before updating.	Перед обновлением остановите локальный ComfyUI.
 Select this installation to enable automatic startup.	Для автозапуска выберите эту установку в качестве локального сервера.
-Updates use the latest stable release.	При обновлении устанавливается последняя стабильная версия.
+Check for updates	Проверить обновления
+Checking for updates…	Проверяем обновления…
+Could not check for updates.	Не удалось проверить обновления.
+Installed version unknown. Latest stable version: {0}.	Версия не определена. Последняя стабильная версия — {0}.
+Version {0} is available	Доступна версия {0}
+No updates available	Обновлений нет
 The ComfyUI Portable updater is missing.	Не найдена программа обновления ComfyUI Portable.
 ComfyUI dependencies were not updated. Check your connection and retry.	Не удалось обновить зависимости ComfyUI. Проверьте подключение к интернету и повторите попытку.
 ComfyUI update failed. Check the network and write access to the installation folder.	Не удалось обновить ComfyUI. Проверьте подключение к интернету и доступ к папке установки.

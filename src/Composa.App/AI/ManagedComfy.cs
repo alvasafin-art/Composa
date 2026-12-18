@@ -92,6 +92,44 @@ internal static class ManagedComfy
         finally { Directory.Delete(stage, recursive: true); }
     }
 
+    // OwnerMarker identifies the original archive. Portable updates only the checkout inside it.
+    internal static ReleaseVersion? InstalledVersion(string root)
+    {
+        foreach (var (name, key) in new[] { ("comfyui_version.py", "__version__"), ("pyproject.toml", "version") })
+        {
+            var path = Path.Combine(root, name);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var project = name != "pyproject.toml";
+                foreach (var line in File.ReadLines(path).Take(100))
+                {
+                    var text = line.Trim();
+                    if (text.StartsWith('[')) project = text == "[project]";
+                    if (!project || !text.StartsWith(key, StringComparison.Ordinal)) continue;
+                    var pair = text.Split('=', 2, StringSplitOptions.TrimEntries);
+                    if (pair.Length == 2 && pair[0] == key &&
+                        ReleaseVersion.TryParse(pair[1].Split('#', 2)[0].Trim().Trim('"', '\''), out var version))
+                        return version;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return null;
+    }
+
+    internal static async Task<ReleaseVersion?> LatestStableAsync(IReleaseSource source, CancellationToken token)
+    {
+        try
+        {
+            var release = await source.Latest(token);
+            if (release is { PreRelease: false } && ReleaseVersion.TryParse(release.Tag, out var version) && !version.IsPreRelease)
+                return version;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or System.Text.Json.JsonException) { }
+        return null;
+    }
+
     private static bool updating;
 
     internal static async Task UpdateAsync(CancellationToken token)

@@ -8,6 +8,23 @@ namespace Composa.App.Tests;
 public sealed class AiStorageAndComfyInstallationTests
 {
     [Fact]
+    public void Installed_version_tracks_the_checkout_not_the_original_archive()
+    {
+        var temp = Directory.CreateTempSubdirectory("composa-version-");
+        try
+        {
+            var root = temp.FullName;
+            File.WriteAllText(Path.Combine(root, ManagedComfy.OwnerMarker), "v0.42.0");
+            Assert.Null(ManagedComfy.InstalledVersion(root));
+            File.WriteAllText(Path.Combine(root, "pyproject.toml"), "[other]\nversion='9.9.9'\n[project]\nversion = '0.48.0'");
+            Assert.Equal("0.48.0", ManagedComfy.InstalledVersion(root)?.ToString());
+            File.WriteAllText(Path.Combine(root, "comfyui_version.py"), "__version__ = \"0.49.0\"");
+            Assert.Equal("0.49.0", ManagedComfy.InstalledVersion(root)?.ToString());
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
     public async Task Portable_update_uses_only_owned_files_and_rechecks_dependencies_after_self_update()
     {
         var temp = Directory.CreateTempSubdirectory("composa portable ");

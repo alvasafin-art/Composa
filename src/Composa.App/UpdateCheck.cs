@@ -24,7 +24,12 @@ public interface IReleaseSource
 
 public sealed class GitHubReleaseSource : IReleaseSource
 {
-    private const string Endpoint = "https://api.github.com/repos/" + AppInfo.GitHubRepository + "/releases/latest";
+    private readonly string endpoint;
+
+    public GitHubReleaseSource() : this(AppInfo.GitHubRepository) { }
+
+    internal GitHubReleaseSource(string repository) =>
+        endpoint = $"https://api.github.com/repos/{repository}/releases/latest";
 
     private sealed record Payload(
         [property: JsonPropertyName("tag_name")] string? TagName,
@@ -38,7 +43,7 @@ public sealed class GitHubReleaseSource : IReleaseSource
         // machine details, no identifier of any kind.
         client.DefaultRequestHeaders.Add("User-Agent", "Composa");
         client.DefaultRequestHeaders.Add("Accept", "application/vnd.github+json");
-        var payload = await client.GetFromJsonAsync<Payload>(Endpoint, cancel);
+        var payload = await client.GetFromJsonAsync<Payload>(endpoint, cancel);
         return payload?.TagName is { Length: > 0 } tag && payload.HtmlUrl is { Length: > 0 } url
             ? new ReleaseInfo(tag, url, payload.PreRelease)
             : null;

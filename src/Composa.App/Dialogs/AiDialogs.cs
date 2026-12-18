@@ -132,7 +132,8 @@ public static partial class AiDialogs
     internal const int GenerationsPageIndex = 12;
 
     public static async Task<bool> SettingsDialog(Window owner, Settings settings, AiTaskService service, int page = 0,
-        string? focusField = null, AiTaskKind? initialOperation = null, bool firstRun = false, Action? firstRunBack = null)
+        string? focusField = null, AiTaskKind? initialOperation = null, bool firstRun = false, Action? firstRunBack = null,
+        IReleaseSource? comfyReleases = null)
     {
         const string contextPaddingLabel = "Selection context padding";
         var live = service;
@@ -769,7 +770,7 @@ public static partial class AiDialogs
             });
         url.IsReadOnly = url.Text == ComfyServerAddress.Cloud;
         sessionKey.TextChanged += (_, _) => comfyCheck.Reset();
-        var portable = ManagedComfyControls(url, localComfy, lifetime.Token);
+        var portable = ManagedComfyControls(url, localComfy, lifetime.Token, comfyReleases ?? new GitHubReleaseSource("Comfy-Org/ComfyUI"));
         var localPaths = SettingsGroup(Ui.Column(14, SettingsTitle(Locale.Language == "ru" ? "Локальная установка" : "Local installation"),
             localComfy.View));
         var localOptions = ManagedComfy.Packages.Length == 0 ? Ui.Column(12, localPaths) :

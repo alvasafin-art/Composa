@@ -114,6 +114,13 @@ public class Setup41Tests
         finally { dialog.Close(); }
     }
 
+    private sealed class PortableReleases : IReleaseSource
+    {
+        internal string? Tag = "v0.49.0";
+        public Task<ReleaseInfo?> Latest(CancellationToken cancel) => Task.FromResult(Tag == null ? null :
+            new ReleaseInfo(Tag, "https://example.com", false));
+    }
+
     [AvaloniaTheory]
     [InlineData("ru", EditorTheme.Classic, 1220, true)]
     [InlineData("en", EditorTheme.LightNeutral, 920, false)]
@@ -134,12 +141,15 @@ public class Setup41Tests
             File.WriteAllText(Path.Combine(ManagedComfy.Folder, ManagedComfy.OwnerMarker), "test");
             File.WriteAllText(Path.Combine(root, "main.py"), "");
             File.WriteAllText(Path.Combine(root, "folder_paths.py"), "");
+            var versionFile = Path.Combine(root, "comfyui_version.py");
+            File.WriteAllText(versionFile, "__version__ = \"0.48.0\"");
+            var releases = new PortableReleases { Tag = save ? null : "v0.49.0" };
             Assert.NotNull(ManagedComfy.Installation);
             Locale.Language = language;
             app.ApplyTheme(theme);
             owner.Show();
             var service = new AiTaskService(() => settings.ComfyServerUrl, Path.Combine(AppContext.BaseDirectory, "ai", "engines"));
-            var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 0);
+            var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 0, comfyReleases: releases);
             var dialog = Assert.Single(owner.OwnedWindows);
             dialog.Width = width;
             dialog.Height = 840;
@@ -147,8 +157,28 @@ public class Setup41Tests
             var startup = Find<CheckBox>(dialog, "StartManagedComfy");
             Assert.True(startup.IsChecked);
             Assert.True(startup.IsEffectivelyVisible && startup.IsEnabled);
-            Assert.True(Find<Button>(dialog, "UpdateManagedComfy").IsEnabled);
+            var update = Find<Button>(dialog, "UpdateManagedComfy");
+            var label = Find<TextBlock>(dialog, "ManagedComfyVersion");
+            var status = Find<TextBlock>(dialog, "ManagedComfyUpdateStatus");
+            if (save)
+            {
+                Screenshots.WaitForCanvas(dialog);
+                Assert.Contains("0.48.0", label.Text);
+                Assert.False(update.IsVisible);
+                Assert.Equal(Locale.T("Could not check for updates."), status.Text);
+                Assert.True(Screenshots.Save(dialog, "comfy-check-offline"));
+                releases.Tag = "v0.48.0";
+                Press(dialog, "CheckManagedComfy");
+                Assert.Equal(Locale.T("No updates available"), status.Text);
+                Assert.False(update.IsVisible);
+                Assert.True(Screenshots.Save(dialog, "comfy-up-to-date"));
+                releases.Tag = "v0.49.0";
+                Press(dialog, "CheckManagedComfy");
+            }
             Assert.True(Screenshots.Save(dialog, $"comfy-portable-{language}-{width}"));
+            Assert.Contains("0.48.0", label.Text);
+            Assert.Contains("0.49.0", status.Text);
+            Assert.True(update.IsEffectivelyVisible && update.IsEnabled);
             startup.IsChecked = false;
             Assert.True(settings.StartManagedComfy);
             if (save)

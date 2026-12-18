@@ -176,6 +176,31 @@ public class ToolOptionsInteractionTests
             Assert.Equal(Locale.T("Layer"), Target().SelectedItem);
             if (width == 1280)
             {
+                var app = (App)Application.Current!;
+                try
+                {
+                    foreach (var style in new[] { IconStyle.Outline, IconStyle.Filled })
+                    {
+                        app.ApplyIconStyle(style);
+                        Pump();
+                        Assert.True(Screenshots.Save(w, $"move-rail-{style}"));
+                        var rail = Find<Control>(w, "ToolGroupBridge").FindAncestorOfType<ScrollViewer>()!.FindAncestorOfType<Border>()!;
+                        var preview = new Window
+                        {
+                            Width = 552, Height = rail.Bounds.Height * 2 + 32, Background = Palette.Window,
+                            Content = new Border
+                            {
+                                Width = rail.Bounds.Width * 2, Height = rail.Bounds.Height * 2,
+                                Margin = new Thickness(16, 0, 0, 0), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                                Background = new Avalonia.Media.VisualBrush(rail) { Stretch = Avalonia.Media.Stretch.Fill }
+                            }
+                        };
+                        preview.Show();
+                        try { Assert.True(Screenshots.Save(preview, $"move-detail-{style}")); }
+                        finally { preview.Close(); }
+                    }
+                }
+                finally { app.ApplyIconStyle(w.Settings.IconStyle); }
                 Target().IsDropDownOpen = true;
                 Pump();
             }
