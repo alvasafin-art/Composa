@@ -98,6 +98,9 @@ public sealed class ComfyModelPicker : StackPanel
         try
         {
             slots = engine.PaidApi ? [] : FileSlots(service.Engines, engine, tool).ToArray();
+            // Optional loaders belong in the picker, not the list used to detect a base installation.
+            if (engine.Id == IdeogramWorkflow.EngineId && tool == null)
+                slots = [.. slots, IdeogramWorkflow.MagicPromptSlot];
         }
         catch (Exception error) when (error is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
@@ -110,7 +113,9 @@ public sealed class ComfyModelPicker : StackPanel
             var available = connected ? service.ServerCapabilities?.ModelChoices.GetValueOrDefault(slot.LoaderKey) : null;
             var workflowValue = available == null ? null : WorkflowModels.ResolveSlot(slot, slot.Default, available);
             var saved = group.Select(item => choices.GetValueOrDefault(item.Key)).FirstOrDefault(value => value != null);
-            var options = new List<Option> { new(null, workflowValue ?? slot.Default) };
+            var optional = slot == IdeogramWorkflow.MagicPromptSlot;
+            var automatic = workflowValue ?? (optional && connected ? Locale.T("Unavailable") + " · " + slot.Default : slot.Default);
+            var options = new List<Option> { new(null, automatic) };
             options.AddRange((available ?? []).Order(StringComparer.OrdinalIgnoreCase).Select(name => new Option(name, name)));
             if (saved != null && !options.Any(option => option.Name == saved))
                 options.Add(new(saved, Locale.T(available != null && WorkflowModels.Resolve(saved, available) != null ? "Saved" : "Unavailable") + " · " + saved));
@@ -159,7 +164,7 @@ public sealed class ComfyModelPicker : StackPanel
                     ? (service.ServerCapabilities!.NodeTypes.Contains(slot.NodeType) ? "This loader does not report a model list." : "Missing node: " + slot.NodeType)
                     : resolved == null ? $"Unavailable file: \"{selected}\""
                     : "Server model: " + resolved);
-                warning.IsVisible = connected && resolved == null;
+                warning.IsVisible = connected && resolved == null && (!optional || combo.SelectedIndex > 0);
                 install.IsVisible = Install != null && connected && backendAvailable && available != null && resolved == null &&
                     selected.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
                 install.IsEnabled = !InstallationBusy;
@@ -175,7 +180,8 @@ public sealed class ComfyModelPicker : StackPanel
                 ChoicesChanged?.Invoke();
             };
             Hint();
-            var label = slot.Kind == EngineAssetKind.DiffusionModel ? "Main model" : slot.Label;
+            var label = optional ? "LoRA · only for Magic Prompt" :
+                slot.Kind == EngineAssetKind.DiffusionModel ? "Main model" : slot.Label;
             fields.Add(Ui.Column(4, StudioSettingsLayout.SetupField(label +
                 (slots.Count(other => other.Kind == slot.Kind && (other.LoaderKey != slot.LoaderKey || other.Default != slot.Default)) > 0
                     ? " · " + slot.NodeId : ""), combo), install, warning));

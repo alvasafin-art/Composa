@@ -118,11 +118,12 @@ internal sealed class QwenImageInputs : IDisposable
         catch { Dispose(); throw; }
     }
 
-    internal JsonObject Bind(JsonObject graph, IReadOnlyDictionary<string, string> files, long seed, bool flux3 = false)
+    internal JsonObject Bind(JsonObject graph, IReadOnlyDictionary<string, string> files, long seed, bool flux3 = false,
+        IReadOnlyDictionary<string, string>? modelFiles = null)
     {
         var result = (JsonObject)graph.DeepClone();
         if (request.EngineId == IdeogramWorkflow.EngineId)
-            IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height, magicPrompt: request.Settings.IdeogramMagicPrompt, snapback: pixelFrame == null);
+            IdeogramWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height, magicPrompt: request.Settings.IdeogramMagicPrompt, snapback: pixelFrame == null, modelFiles: modelFiles);
         else if (flux3) Flux3Workflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         else QwenImageWorkflow.Bind(result, files, prompt, seed, PaddedSize.Width, PaddedSize.Height);
         if (files.ContainsKey("latentSource"))

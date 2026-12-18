@@ -144,11 +144,16 @@ internal sealed partial class AiSetupWizard
                     T("Создавайте изображения по описанию. Для правки нужна другая модель.",
                         "Create images from a description. Editing requires a different model."), size: 14));
                 var card = ModelCard(model, suggested: true);
-                var change = SetupLink(T("Выбрать модели вручную", "Choose models manually"), () => Mode(true), 14);
-                change.Name = "ManualModels";
+                var manualLabel = T("Выбрать модели вручную", "Choose models manually");
+                var change = ActionButton("ManualModels", manualLabel, () => Mode(true));
+                change.Content = Ui.Row(10, Heading(manualLabel, 14), Chevron(Icons.ChevronRight));
+                AutomationProperties.SetName(change, manualLabel);
+                change.Background = Palette.SettingsSelection;
+                change.HorizontalAlignment = HorizontalAlignment.Left;
+                change.MinHeight = 38;
                 rows.Children.Add(intro);
                 rows.Children.Add(card);
-                rows.Children.Add(Ui.Column(7, change, Note(comfy == "address"
+                rows.Children.Add(Ui.Column(10, change, Note(comfy == "address"
                     ? T("Сравните модели, укажите свои файлы или подключите платные сервисы.",
                         "Compare models, match files or connect paid services.")
                     : T("Сравните размеры загрузки, лицензии и возможности других моделей.",
@@ -478,15 +483,16 @@ internal sealed partial class AiSetupWizard
         foreach (var name in Selection.Concat(tools))
             files.Children.Add(Columns("*,Auto", Note(name, Palette.Foreground), Note(MissingBytes([name]) == 0 ?
                 T("Установлено", "Installed") : Size(MissingBytes([name])))));
+        var links = Ui.Column(0,
+            LicenseLink(lightChoice == 0 ? "Metric3Dv2 · BSD-2" : "Marigold · Open RAIL++-M",
+                lightChoice == 0 ? "https://github.com/YvanYin/Metric3D/blob/main/LICENSE" :
+                "https://github.com/alvasafin-art/Composa/blob/main/scripts/panorama/marigold/LICENSE-Marigold.txt", wizard, status),
+            LicenseLink("NMKD Siax · WTFPL", "https://openmodeldb.info/models/4x-NMKD-Siax-CX", wizard, status),
+            LicenseLink(T("Остальные модели · Apache 2.0", "Other models · Apache 2.0"),
+                "https://github.com/alvasafin-art/Composa/blob/main/packaging/THIRD-PARTY-NOTICES.txt", wizard, status));
+        foreach (var link in links.Children.OfType<Button>()) link.MinHeight = 24;
         var licences = Ui.Column(15, Heading(T("Условия использования", "Terms of use"), 15),
-            AiDialogs.VitMatteWeightTerms(wizard), AiDialogs.MoGeWeightTerms(wizard, DepthChoice),
-            Ui.Column(7,
-                LicenseLink(lightChoice == 0 ? "Metric3Dv2 · BSD-2" : "Marigold · Open RAIL++-M",
-                    lightChoice == 0 ? "https://github.com/YvanYin/Metric3D/blob/main/LICENSE" :
-                    "https://github.com/alvasafin-art/Composa/blob/main/scripts/panorama/marigold/LICENSE-Marigold.txt", wizard, status),
-                LicenseLink("NMKD Siax · WTFPL", "https://openmodeldb.info/models/4x-NMKD-Siax-CX", wizard, status),
-                LicenseLink(T("Остальные модели · Apache 2.0", "Other models · Apache 2.0"),
-                    "https://github.com/alvasafin-art/Composa/blob/main/packaging/THIRD-PARTY-NOTICES.txt", wizard, status)));
+            AiDialogs.VitMatteWeightTerms(wizard), AiDialogs.MoGeWeightTerms(wizard, DepthChoice), links);
         var columns = Columns("0.91*,1.09*", files, licences);
         columns.ColumnSpacing = 44;
         var details = new Border { Child = columns, Padding = new Thickness(22, 20),

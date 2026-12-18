@@ -56,7 +56,7 @@ public sealed class AiSetupPreviewTests
         void Shot(string name)
         {
             Pump();
-            if (full || name is "suggestion" or "expanded-model" or "api-catalog" or "01-start" or "02-address" or "03-install" or "28-cli" or "07-upscale" or "18-settings-api" or "04-models" or "09-tools" or "14-library" or "19-api")
+            if (full || name is "suggestion-server" or "server-expanded" or "suggestion" or "expanded-model" or "api-catalog" or "01-start" or "02-address" or "03-install" or "28-cli" or "07-upscale" or "18-settings-api" or "04-models" or "09-tools" or "14-library" or "19-api")
                 Assert.True(Screenshots.Save(view, "native-" + (full ? "" : variant + "-") + name));
         }
         try
@@ -64,7 +64,7 @@ public sealed class AiSetupPreviewTests
             Shot("01-start");
             Click("Start_comfy");
             Shot("02-address");
-            if (full)
+            if (full || variant == "ru-LightNeutral")
             {
                 Click("Next");
                 Shot("suggestion-server");
@@ -73,7 +73,8 @@ public sealed class AiSetupPreviewTests
                 Shot("server-expanded");
                 Click("Match_ideogram-4.6-dev");
                 var dialog = Assert.Single(wizard.OwnedWindows);
-                Assert.True(Screenshots.Save(dialog, "native-match"));
+                Assert.Contains(dialog.GetVisualDescendants().OfType<ComboBox>(), c => c.Name == "File_Lora_magicPromptLora");
+                Assert.True(Screenshots.Save(dialog, full ? "native-match" : "native-" + variant + "-match"));
                 dialog.Close(false);
                 Pump();
                 Click("Back");

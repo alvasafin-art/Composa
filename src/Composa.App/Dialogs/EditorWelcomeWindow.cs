@@ -104,7 +104,7 @@ internal sealed class EditorWelcomeWindow : StudioWindow
     {
         var swatches = Ui.Row(14);
         var buttons = new List<Button>();
-        foreach (var key in new[] { "neutral", "blue", "mint", "lilac" })
+        foreach (var key in new[] { "neutral", "blue", "mint", "lilac", "terracotta" })
         {
             var button = Ui.TextButton("", () =>
             {
@@ -116,14 +116,15 @@ internal sealed class EditorWelcomeWindow : StudioWindow
             button.Name = "Accent_" + key;
             button.Tag = key;
             button.Content = new Border { Background = new SolidColorBrush(Palette.AccentColor(EditorTheme.Classic, key)),
-                Width = 21, Height = 21, CornerRadius = Palette.Capsule };
+                Width = 21, Height = 21, CornerRadius = Palette.Capsule,
+                BorderBrush = Palette.SampleEdge, BorderThickness = new Thickness(key == "neutral" ? 1 : 0) };
             button.Width = button.Height = 32;
             button.MinWidth = button.MinHeight = 0;
             button.Padding = default;
             button.Background = Brushes.Transparent;
             button.BorderBrush = Palette.Foreground;
             button.BorderThickness = new Thickness(selection.Accent == key ? 2 : 0);
-            var label = Locale.T(key switch { "blue" => "Blue", "mint" => "Mint", "lilac" => "Lilac", _ => "Neutral" });
+            var label = Locale.T(key switch { "blue" => "Blue", "mint" => "Mint", "lilac" => "Lilac", "terracotta" => "Terracotta", _ => "Neutral" });
             Avalonia.Automation.AutomationProperties.SetName(button, label);
             ToolTip.SetTip(button, label);
             buttons.Add(button);

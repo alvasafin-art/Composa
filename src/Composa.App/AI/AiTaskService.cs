@@ -369,7 +369,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 var variantSeed = (seed + index) & long.MaxValue;
                 var boundGraph = saved != null ? EditableWorkflows.Bind(saved, binding, inputs, request, files, variantSeed, editFrame)
                     : BuildExecutionGraph(graph, engine, binding, inputs, request, files, variantSeed,
-                        capabilities, initialBounds, editable, qwenInputs, apiInputs, editFrame);
+                        capabilities, initialBounds, editable, qwenInputs, apiInputs, modelFiles, editFrame);
                 if (saved != null && engine.Lora.Supported && WorkflowExecution.LoraTarget(boundGraph) != null)
                     WorkflowExecution.Loras(boundGraph, engine, request.Settings.Loras, capabilities);
                 if (variants > 1 && request.Settings.VariantMode == AiVariantMode.Batch)
@@ -661,7 +661,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
 
     private JsonObject BuildExecutionGraph(JsonObject graph, EngineProfile engine, EngineTaskBinding binding, AiTaskInputs inputs,
         AiTaskRequest request, IReadOnlyDictionary<string, string> files, long seed, ComfyServerCapabilities capabilities, SKRectI documentBounds,
-        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs, PixelPerfectFrame? editFrame = null)
+        EditableMaskedWorkflow? editable, QwenImageInputs? qwenInputs, PartnerImageInputs? apiInputs,
+        IReadOnlyDictionary<string, string> modelFiles, PixelPerfectFrame? editFrame = null)
     {
         var qwen = engine.Id == QwenImageWorkflow.EngineId;
         var values = inputs.Values(files);
@@ -695,7 +696,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             padded.Bind(values, inputs, request);
         values["seed"] = seed;
         if (editable == null && request.Task is (AiTaskKind.GenerativeFill or AiTaskKind.GenerativeExpand)) values["maskGrow"] = 0;
-        var boundGraph = qwenInputs != null ? qwenInputs.Bind(graph, files, seed, engine.Id == Flux3Workflow.EngineId)
+        var boundGraph = qwenInputs != null ? qwenInputs.Bind(graph, files, seed, engine.Id == Flux3Workflow.EngineId, modelFiles)
             : apiInputs == null ? WorkflowBinder.Bind(graph, binding, values) : apiInputs.Bind(graph, engine, files, seed,
                 NanoBanana.IsModel(engine.ApiModel) ? PartnerPricing.Choices(capabilities, engine.ApiModel!, "resolution") : null);
         if (request.Task == AiTaskKind.GenerativeExpand && !engine.PaidApi && qwenInputs == null && request.ExpansionMode == AiExpansionMode.MaskedRegion)
@@ -785,7 +786,8 @@ public sealed partial class AiTaskService : IAiTaskRunner
         if (scene && !engine.PaidApi)
         {
             if (engine.Id == IdeogramWorkflow.EngineId)
-                IdeogramWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 256, 256, scene: true);
+                IdeogramWorkflow.Bind(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 256, 256,
+                    scene: true, magicPrompt: profile.IdeogramMagicPrompt, modelFiles: choices);
             else if (engine.Id == Flux3Workflow.EngineId)
                 Flux3Workflow.BindScene(graph, new Dictionary<string, string> { ["sourceImage"] = "preview.png" }, "", 1, 96, 96);
             else if (engine.Id == QwenImageWorkflow.EngineId)
@@ -817,7 +819,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
                 ? new EditableMaskedWorkflow(inputs, request) : null;
             var files = (qwen?.Images.Keys.AsEnumerable() ?? api?.Images.Keys.AsEnumerable() ?? inputs.Images().Keys)
                 .ToDictionary(k => k, k => "preview.png", StringComparer.OrdinalIgnoreCase);
-            graph = BuildExecutionGraph(graph, engine, binding, inputs, request, files, 1, capabilities, source.Info.Rect, editable, qwen, api);
+            graph = BuildExecutionGraph(graph, engine, binding, inputs, request, files, 1, capabilities, source.Info.Rect, editable, qwen, api, choices);
         }
         WorkflowModels.ResolvePaths(graph, capabilities);
         missing.AddRange(EngineCompatibility.CheckWorkflow(graph, capabilities).Missing);

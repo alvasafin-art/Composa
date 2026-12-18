@@ -58,6 +58,9 @@ public sealed class App : Application
             State("CheckBoxCheckBackgroundStrokeChecked" + state, Palette.Edge);
             State("CheckBoxCheckGlyphForegroundChecked" + state, Palette.OnActive);
             State("AccentButtonForeground" + state, Palette.OnActive);
+            State("ToggleSwitchFillOn" + state, fill);
+            State("ToggleSwitchKnobFillOn" + state, Palette.OnActive);
+            State("ToggleSwitchKnobFillOff" + state, Palette.Foreground);
         }
         RequestedThemeVariant = variant;
     }

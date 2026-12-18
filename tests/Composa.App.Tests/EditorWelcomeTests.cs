@@ -64,7 +64,7 @@ public sealed class EditorWelcomeTests
                 app.ApplyTheme(theme, "neutral");
                 var dialog = new EditorWelcomeWindow(owner, new(theme, "en", EditorWelcomeWindow.ToolPlacement.Bottom));
                 dialog.Show();
-                foreach (var key in new[] { "neutral", "blue", "mint", "lilac" })
+                foreach (var key in new[] { "neutral", "blue", "mint", "lilac", "terracotta" })
                 {
                     Press(dialog, "Accent_" + key);
                     Assert.Equal(key, app.CurrentAccent);
