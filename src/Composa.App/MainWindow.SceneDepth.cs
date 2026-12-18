@@ -749,7 +749,7 @@ public sealed partial class MainWindow
                 workspace.Pointer = SceneDepthPointer.None;
                 RefreshDepthPresentation();
             };
-            addLight = SceneButton("Add light", () =>
+            void AddLight()
             {
                 if (!directional) { Tool(SceneDepthPointer.NewLight); return; }
                 var current = draft.Controls;
@@ -758,13 +758,15 @@ public sealed partial class MainWindow
                 draft.SetControls(current with { AdditionalLights = [.. current.AdditionalLights,
                     new SceneLightControls { Directional = true, Intensity = 1.85f }] });
                 RefreshDepthPresentation();
-            }, "SceneLightAdd");
+            }
+            addLight = directional ? SceneIcon(Icons.Plus, "Add light", "SceneLightAdd", AddLight)
+                : SceneButton("Add light", AddLight, "SceneLightAdd");
             lightChoices.Height = addLight.Height;
             lightChoices.MinHeight = addLight.MinHeight;
             lightChoices.MinWidth = addLight.MinWidth;
-            lightChoices.Padding = addLight.Padding;
-            lightChoices.FontSize = addLight.FontSize;
-            lightChoices.CornerRadius = addLight.CornerRadius;
+            lightChoices.Padding = Palette.CompactCapsulePadding;
+            lightChoices.FontSize = 11.5;
+            lightChoices.CornerRadius = Palette.Capsule;
             removeLight = SceneIcon(Icons.Trash, "Remove light", "SceneLightRemove", () =>
             {
                 var lights = Enumerable.Range(0, draft.Controls.LightCount).Select(draft.Controls.LightAt).ToList();
@@ -865,6 +867,8 @@ public sealed partial class MainWindow
                 AddIcon(add, Icons.Brush);
                 AddIcon(subtract, Icons.Eraser);
                 AddIcon(reset, Icons.Trash);
+                reset.HorizontalAlignment = HorizontalAlignment.Left;
+                reset.Padding = new Thickness(0, 0, Palette.CompactCapsulePadding.Right, 0);
                 var hardness = Ui.SliderField("Brush hardness", workspace.BrushHardness * 100, 0, 100, value =>
                 {
                     workspace.BrushHardness = (float)value / 100;
