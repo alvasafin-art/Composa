@@ -6,10 +6,10 @@ Uses the official `OpenAIGPTImageNodeV2` with **`gpt-image-2.5-sunburst`**, as i
 
 ## Connect
 
-1. Set your ComfyUI server URL under **AI → ComfyUI Settings**, and refresh/test it. This works across a trusted LAN too.
+1. Set your ComfyUI server URL under **Settings → Connections → ComfyUI**, and refresh/test it. This works across a trusted LAN too.
 2. Create a **Comfy.org API key** at [platform.comfy.org](https://platform.comfy.org/). This is not an OpenAI API key. A ComfyUI browser login is not shared with external applications.
 3. Paste the key into **Session API key** (memory only, discarded when Composa exits), or set `COMPOSA_COMFY_API_KEY` on the computer running Composa. If it is missing when generating, Composa opens an inline key-entry dialog before any upload or paid request. Cancelling submits nothing. You can change the environment variable's name in settings. The secret is never written to preferences or workflow JSON. Use HTTPS outside a trusted LAN.
-4. Select **GPT Image 2.5 Sunburst** in the floating panel or any generation window. `low` is the initial quality, matching the supplied workflow; quality is available in the generation window and Advanced. There is no separate reasoning/effort parameter in this image node. LoRA and local model controls are hidden for this pack. Select FLUX to use local upscaling/subject-selection models.
+4. Select **GPT Image 2.5 Sunburst** in the model picker below the AI prompt. `low` is the initial quality, matching the supplied workflow; quality is available in advanced settings for this model. There is no separate reasoning/effort parameter in this image node. LoRA and local model controls are hidden for this pack. Select FLUX to use local upscaling/subject-selection models.
 
 ## Images and masks
 
@@ -34,7 +34,7 @@ The panel's approximate estimate is derived from the connected node's **own pric
 
 Generate Image defaults to original canvas dimensions. MP options scale area uniformly, not aspect ratio. GPT receives explicit **Custom** width/height instead of `auto`, which selects dimensions based on the prompt and does not guarantee the source aspect ratio. The current official node requires dimensions divisible by 16, 480–3840 px edges, 655,360–8,294,400 pixels and a ratio from 1:3 to 3:1. Composa scales uniformly within these limits and reports the actual request dimensions; a wider whole-image canvas is refused before billing (use FLUX instead). Returned crops are fitted uniformly back to the exact editor coordinates, preserving odd canvas sizes. A result with materially incompatible proportions is rejected, never stretched to the mask; a billed API call is not refunded by this rejection.
 
-Each pack has an independent optional additional prompt in ComfyUI Settings. Existing custom text is inherited until explicitly changed for a pack. Set reference resolution and List/Batch execution in Settings → Generations. The Generate + 1/2/3 controls choose the number of variants.
+Each pack has an independent optional additional prompt. Existing custom text is inherited until explicitly changed for a pack. Set reference resolution and List/Batch execution in Settings → Generations. The Generate + 1/2/3 controls choose the number of variants.
 
 No automatic retries of paid generation are performed. Cancelling or undoing the document edit does not guarantee cancellation/refund of an already started cloud operation. Actual paid generation must be tested with a funded account; unit/UI tests and schema checks do not spend credits.
 

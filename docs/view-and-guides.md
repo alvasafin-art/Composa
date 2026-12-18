@@ -37,4 +37,4 @@ Zoom and document details are pinned beneath the right-hand panels. When all pan
 
 ## Interface theme
 
-Open **Edit > Preferences > Editor > Interface theme** to choose **Classic blue**, **Dark neutral**, or **Light neutral**. The workspace previews the selection immediately. **Save settings** keeps it for the next launch. **Cancel** restores the previous theme.
+Open **Edit > Preferences > Editor > Interface theme** to choose **Graphite** or **Light neutral**. The workspace previews the selection immediately. **Save settings** keeps it for the next launch. **Cancel** restores the previous theme.

@@ -35,17 +35,21 @@ EfficientSAM finds the subject and ViTMatte refines opacity along its edges. On 
 
 ## Generative tools and the assistant
 
-Choose an executor for each operation in **Settings → Image generation**. ComfyUI uses the model and workflow configured in **Image models** and **Workflows**. A direct image connection can use a locally signed-in Codex CLI with access to image generation, an OpenAI Images-compatible endpoint, OpenRouter, or Polza AI, depending on the model and operation. Enter your own API URL, model ID, and key when using a direct API. Real-ESRGAN and Polza Topaz are available for ×2 or ×4 upscaling. Object Selection and Select Subject can also use rembg or the fal BiRefNet API.
+Choose an executor for each operation in **Settings → Operations**. ComfyUI uses the model and workflow assigned to that operation. A direct image connection can use a locally signed-in Codex CLI with access to image generation, an OpenAI Images-compatible endpoint, OpenRouter, or Polza AI, depending on the model and operation. Enter your own API URL, model ID, and key when using a direct API. Real-ESRGAN and Polza Topaz are available for ×2 or ×4 upscaling. Object Selection and Select Subject can also use rembg or the fal BiRefNet API.
 
 In **Settings → Prompt enhancer**, choose the text connection separately. A local Codex CLI or compatible Chat Completions API can rewrite the prompt while ComfyUI generates the image. Server-based options use Comfy credits or AVS Prompt Helper, depending on the route.
 
-To replace part of a photograph, select the area, describe the change in the generation panel, and click **Run**. For Generative Expand, extend the crop beyond the canvas. Masked expansion keeps the original outside the blend margin. When assigning an imported expansion workflow, bind the prepared canvas and grayscale expansion mask, and return a frame that matches the prepared canvas. You can compare variants and undo the expansion in one step. ComfyUI workflows require their server nodes and model files. Cloud routes may incur charges. [Image models and connections](https://github.com/alvasafin-art/Composa/blob/main/docs/ai-models.md)
+To replace part of a photograph, select the area, open **AI** in the toolbar, choose **Fill**, describe the change and start the operation. For Generative Expand, extend the crop beyond the canvas. Masked expansion keeps the original outside the blend margin. When assigning an imported expansion workflow, bind the prepared canvas and grayscale expansion mask, and return a frame that matches the prepared canvas. You can compare variants and undo the expansion in one step. ComfyUI workflows require their server nodes and model files. Cloud routes may incur charges. [Image models and connections](https://github.com/alvasafin-art/Composa/blob/main/docs/ai-models.md)
 
 The **Assistant** panel connects separately to a local model through llama.cpp or to an OpenAI-compatible API. The assistant can inspect the current document and run editor commands. Its settings control which folders it can access and whether it receives a canvas preview. [Assistant setup](https://github.com/alvasafin-art/Composa/blob/main/docs/assistant-setup.md)
 
 ## Batch cards
 
 Use `--batch-cards` to produce editable CMPS projects and PNGs from one template and a list of variants. The same command resumes an interrupted run. [Setup, recipe and examples](docs/headless-card-batch.md)
+
+## Interface design
+
+For UI changes and mockups, start with the [Composa style guide](docs/design/ui-style/README.md) and the [screen and component references](docs/design/ui-style/surfaces.md). Both guides are in Russian.
 
 ## Building from source
 

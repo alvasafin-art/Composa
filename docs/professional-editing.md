@@ -25,7 +25,7 @@ Choose **Automatic · Local** to refine SAM's result with ViTMatte when installe
 
 SAM selections receive their own committed mask; inference temporaries are disposed separately. Real encoder/decoder tests cover portrait and landscape object geometry, and selection history survives inference cleanup. Folder choices (including Bucket instead of Gradient, Eraser, marquee and lasso variants) follow document tabs, survive closing all documents, and are saved between launches.
 
-The floating AI selection panel collapses to its draggable header. This preference survives new selections, document tabs and relaunch, until its arrow is clicked again. Selection Brush and Object Selection offer Expand, Contract and Feather. Layer flip buttons sit after the alignment group. Foreground/background swatches follow the tool buttons, whose height adapts to ordinary window heights.
+Open the AI group in the toolbar to work with a selection. Collapsing the group keeps the prompt and references. Selection Brush and Object Selection offer Expand, Contract and Feather. Layer flip buttons sit after the alignment group. Look under **More** for tools and color controls that do not fit on the toolbar.
 
 Tone curves use a natural cubic spline and allow the black/white endpoint handles to move in both axes. The value outside the endpoints is constant. Dragging from near a handle preserves the grab offset. Existing curve points remain saved in the same format; their interpolation follows the updated curve behavior.
 
