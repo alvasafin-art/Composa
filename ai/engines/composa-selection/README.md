@@ -1,1 +1,1 @@
-Select Subject and Object Selection use native ComfyUI background removal with `birefnet.safetensors` and return an ordinary editable Composa selection. BiRefNet is MIT-licensed; unlike BRIA RMBG 2.0 it does not impose a non-commercial model restriction.
+The ComfyUI engine for Select Subject and Object Selection uses BiRefNet V2 Lite DIS5K BF16 safetensors and returns an editable Composa selection. BiRefNet V2 is MIT licensed, and the embedded backbone is subject to the [Meta DINOv3 License](https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K#license).

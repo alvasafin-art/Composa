@@ -36,7 +36,7 @@ MinVer derives the version from the nearest tag. A commit that is not tagged bui
 scripts/publish.sh
 ```
 
-That produces a self-contained build under `dist/`. To confirm what version a build thinks it is, open About in the Help menu.
+That produces a self-contained build under `dist/`. The package scripts stage the matching native MediaPipe library and license. For a development build with native object selection, run `bash scripts/models/fetch-mediapipe.sh <rid>` before building, using `win-x64`, `win-arm64`, `linux-x64`, or `linux-arm64`. To confirm what version a build thinks it is, open About in the Help menu.
 
 ## If the release workflow fails
 

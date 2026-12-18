@@ -15,6 +15,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/$NAME"
 
 # One executable is the whole point of this format, so this is the one build that is single-file.
+bash "$ROOT/scripts/models/fetch-mediapipe.sh" "$RID"
 dotnet publish "$ROOT/src/Composa.App" -c Release -r "$RID" --self-contained true \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none \
   -p:UpdateChannel=github -o "$WORK/$NAME"

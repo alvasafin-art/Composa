@@ -11,8 +11,7 @@ public static class SceneBackgroundSubject
     public static void EnsureAvailable(CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        if (!LocalSelectionRuntime.CanSelect)
-            throw new InvalidOperationException("Install MagicTouch and the local selection runtime in AI Settings.");
+        LocalSelectionRuntime.RequireMagicTouch();
     }
 
     public static SKBitmap Locate(SceneEditInput input, SKBitmap layout, CancellationToken token = default)

@@ -26,6 +26,7 @@ fi
 # update its package manager owns. The property is read by the update check added in Phase 2.
 PUBLISH_ARGS+=("-p:UpdateChannel=${UPDATE_CHANNEL:-github}")
 
+bash "$ROOT/scripts/models/fetch-mediapipe.sh" "$RID"
 dotnet publish "$ROOT/src/Composa.App" "${PUBLISH_ARGS[@]}" -o "$STAGE/usr/lib/$APP"
 verify_model_free_package "$STAGE/usr/lib/$APP"
 install -Dm644 "$ROOT/docs/scene-matching.md" "$STAGE/usr/share/doc/$APP/scene-matching.md"

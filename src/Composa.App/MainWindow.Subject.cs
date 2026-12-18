@@ -172,7 +172,7 @@ public sealed partial class MainWindow
         if (!CanRefineObjectOpenings || session is not { } target || canvas.IsDragging) return;
         if (!ModelRunner.CanRun(LocalSelectionModels.Openings))
         {
-            ShowProblem("Install BiRefNet V2 Lite DIS5K in AI Settings → Models.");
+            ShowProblem("Install BiRefNet V2 Lite DIS5K FP16 in AI Settings → Models.");
             return;
         }
         localSelectionBusy = true;

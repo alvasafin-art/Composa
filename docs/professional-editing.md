@@ -19,7 +19,7 @@ These tools use conventional texture search rather than generative AI. The fill 
 
 The local object tool offers **Normal**, **Hair and fur**, and **Fine details and text**. Click a subject or outline it with a rectangle. **Select → Subject** prompts the full canvas. Shift adds to the selection and Alt subtracts.
 
-MagicTouch V2 INT8 selects the shape and BiRefNet V1 Lite Matting refines its boundary. Text and fine details also use the RGB-based editor routines. **Remove Background** and **Refine openings** use BiRefNet V2 Lite DIS5K. The [object selection guide](object-selection-models.md) covers local model setup and optional ComfyUI alternatives.
+MagicTouch V2 INT8 selects the shape in MediaPipe. BiRefNet V1 Lite Matting refines the boundary in ONNX Runtime. Text and fine details also use the RGB-based editor routines. **Remove Background** and **Refine openings** use BiRefNet V2 Lite DIS5K FP16 in ONNX Runtime. The [object selection guide](object-selection-models.md) covers local model setup and optional ComfyUI alternatives.
 
 SAM selections receive their own committed mask; inference temporaries are disposed separately. Real encoder/decoder tests cover portrait and landscape object geometry, and selection history survives inference cleanup. Folder choices (including Bucket instead of Gradient, Eraser, marquee and lasso variants) follow document tabs, survive closing all documents, and are saved between launches.
 

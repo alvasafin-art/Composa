@@ -10,6 +10,50 @@ namespace Composa.Core.Tests;
 
 public class LocalSelectionGeometryTests
 {
+    public sealed class NativeSelectionCiFactAttribute : FactAttribute
+    {
+        public NativeSelectionCiFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("COMPOSA_TEST_NATIVE_SELECTION") != "1")
+                Skip = "Requires the staged native MediaPipe library and pinned selection models.";
+        }
+    }
+
+    [NativeSelectionCiFact]
+    public void Native_selection_models_are_available_in_the_ci_build()
+    {
+        Assert.True(MediaPipeSelection.IsAvailable, "Native MediaPipe could not load.");
+        Assert.True(LocalSelectionRuntime.CanSelect, "The MagicTouch weights are missing.");
+        Assert.True(LocalSelectionRuntime.CanMatte, "The BiRefNet V1 ONNX weights are missing.");
+        Assert.True(ModelRunner.CanRun(LocalSelectionModels.Openings), "The BiRefNet V2 FP16 ONNX weights are missing.");
+    }
+
+    [NativeSelectionCiFact]
+    public void MagicTouch_accepts_weights_in_a_non_ascii_path()
+    {
+        var directory = Directory.CreateTempSubdirectory("composa-модели-");
+        var model = Path.Combine(directory.FullName, LocalSelectionModels.MagicTouch.File);
+        try
+        {
+            File.Copy(LocalSelectionModels.MagicTouch.Path, model);
+            using var selection = new MediaPipeSelection(model);
+            using var image = Pixels.NewColor(160, 120);
+            image.Erase(SKColors.White);
+            using (var canvas = new SKCanvas(image))
+            using (var paint = new SKPaint { Color = SKColors.DarkRed, IsAntialias = true })
+                canvas.DrawCircle(80, 60, 34, paint);
+
+            using var mask = selection.Segment(image, image.Width, image.Height, new SKPointI(80, 60), null, default);
+            Assert.Equal(255, mask.GetPixel(80, 60).Alpha);
+            Assert.Equal(0, mask.GetPixel(0, 0).Alpha);
+        }
+        finally
+        {
+            File.Delete(model);
+            directory.Delete();
+        }
+    }
+
     [Fact]
     public void Background_removal_multiplies_existing_alpha_without_altering_rgb_or_profile()
     {
@@ -51,7 +95,7 @@ public class LocalSelectionGeometryTests
     {
         public OpeningsModelFactAttribute()
         {
-            if (!ModelRunner.CanRun(LocalSelectionModels.Openings)) Skip = "Install BiRefNet V2 Lite DIS5K.";
+            if (!ModelRunner.CanRun(LocalSelectionModels.Openings)) Skip = "Install BiRefNet V2 Lite DIS5K FP16.";
         }
     }
 

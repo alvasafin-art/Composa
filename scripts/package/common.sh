@@ -12,12 +12,14 @@ BUILD="$ROOT/dist"
 
 verify_model_free_package() {
   local tree="$1" model
-  model="$(find "$tree" -type f -name '*.onnx' -print -quit)"
+  model="$(find "$tree" -type f \( -name '*.onnx' -o -name '*.task' -o -name '*.safetensors' \) -print -quit)"
   if [ -n "$model" ]; then
     echo "Unexpected model weights in package: $model" >&2
     return 1
   fi
-  test -f "$tree/depth-processing/depth-trimap"
+  test -f "$tree/depth-processing/depth-trimap" &&
+  test -f "$tree/model-licenses/MediaPipe-LICENSE.txt" &&
+  [[ -f "$tree/libmediapipe.so" || -f "$tree/libmediapipe.dll" ]]
 }
 
 # Every format spells the same architecture differently, which is a classic source of a download

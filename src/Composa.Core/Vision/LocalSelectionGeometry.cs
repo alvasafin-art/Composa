@@ -63,7 +63,10 @@ internal static class LocalSelectionGeometry
         return TransferInside(selection, result, alpha, area, cancellation) ? Pixels.Clone(result) : null;
     }
 
-    internal static SKBitmap PredictForeground(SKBitmap source, CancellationToken cancellation)
+    internal static SKBitmap PredictForeground(SKBitmap source, CancellationToken cancellation) =>
+        PredictForeground(source, LocalSelectionModels.Openings, cancellation);
+
+    internal static SKBitmap PredictForeground(SKBitmap source, OnnxModel model, CancellationToken cancellation)
     {
         const int side = 1024;
         using var display = Pixels.IsSrgb8(source) ? null : Pixels.DisplayCopy(source);
@@ -85,16 +88,16 @@ internal static class LocalSelectionGeometry
                 values[2 * plane + i] = (pixel.B - .406f) / .225f;
             }
         }
-        var (output, width, height) = ModelRunner.RunImage(LocalSelectionModels.Openings, values, side, side, cancellation);
+        var (output, width, height) = ModelRunner.RunImage(model, values, side, side, cancellation, LocalSelectionRuntime.PreferNativeGpu);
         if (width != side || height != side || output.Length != plane)
-            throw new InvalidDataException("BiRefNet V2 returned an unexpected alpha grid.");
+            throw new InvalidDataException($"{model.Name} returned an unexpected alpha grid.");
         using var modelAlpha = Pixels.NewMask(side, side);
         var pixels = modelAlpha.GetPixelSpan();
         for (var y = 0; y < side; y++)
         for (var x = 0; x < side; x++)
         {
             var logit = output[y * side + x];
-            if (!float.IsFinite(logit)) throw new InvalidDataException("BiRefNet V2 returned an invalid alpha value.");
+            if (!float.IsFinite(logit)) throw new InvalidDataException($"{model.Name} returned an invalid alpha value.");
             pixels[y * modelAlpha.RowBytes + x] = (byte)MathF.Round(255 / (1 + MathF.Exp(-logit)));
         }
         Pixels.Invalidate(modelAlpha);

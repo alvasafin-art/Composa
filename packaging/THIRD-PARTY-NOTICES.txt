@@ -33,13 +33,15 @@ https://github.com/bblanchon/pdfium-binaries
 
 On-device subject selection
 
-Release packages include ONNX Runtime and license texts in model-licenses/.
+Release packages include ONNX Runtime and native MediaPipe Tasks 1.4.0 from the official Google MediaPipe distribution. MediaPipe is Apache-2.0. Its full license and bundled notices are in model-licenses/MediaPipe-LICENSE.txt.
+https://pypi.org/project/mediapipe/1.4.0/
 MagicTouch V2 INT8, Google LLC, Apache-2.0. Google confirms the license for the pinned weights:
 https://github.com/google-ai-edge/mediapipe/issues/6400
-BiRefNet V1 Lite Matting, Zheng Peng and authors, MIT. Local model implementation from
+BiRefNet V1 Lite Matting, Zheng Peng and authors, MIT. Composa uses the FixedSeed 1024 FP16 ONNX export of the upstream weights.
 https://huggingface.co/ZhengPeng7/BiRefNet_lite-matting/tree/99c3341
-BiRefNet V2 Lite DIS5K, Zheng Peng and authors, MIT; embedded DINOv3 is subject to the Meta DINOv3 License.
-https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K
+https://huggingface.co/FixedSeed/lattice-vision/tree/05b78163725b64f55203468f26117cffd2d0de0b
+BiRefNet V2 Lite DIS5K FP16 ONNX, Zheng Peng and authors, MIT. The embedded DINOv3 backbone is subject to the Meta DINOv3 License.
+https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K/tree/467ee245366e9c8d7c3bc0cfb0e2b47ce7c4a0bd/onnx
 See BiRefNet-MIT.txt for V1 and BiRefNet-V2-MIT.txt and BiRefNet-V2-DINOv3.txt for V2 in model-licenses/.
 These optional weights are verified and installed separately in Settings > Models.
 

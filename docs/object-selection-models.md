@@ -1,13 +1,13 @@
 # Object Selection
 
-Click a subject, draw a box around it, or use **Find object** after marking an area. The box guides MagicTouch V2 INT8. **Sample all layers** selects between the active layer and the visible composition. An interrupted or stale result is discarded. A completed selection is one undo step.
+Click a subject, draw a box around it, or use **Find object** after marking an area. The box guides MagicTouch V2 INT8 in MediaPipe. **Sample all layers** selects between the active layer and the visible composition. An interrupted or stale result is discarded. A completed selection is one undo step.
 
-- **Normal** keeps the object shape from MagicTouch and uses BiRefNet V1 Lite Matting locally at the edge.
+- **Normal** keeps the object shape from MagicTouch and uses BiRefNet V1 Lite Matting in ONNX Runtime at the edge.
 - **Hair and fur** uses a wider refinement zone and preserves partial coverage around hair and fur.
 - **Fine details and text** uses a narrow edge zone and the editor’s RGB text and graphic routines.
-- **Refine openings** is available once there is a selection. It applies BiRefNet V2 Lite DIS5K inside the selection and preserves the contour. It is a separate undoable action.
+- **Refine openings** is available once there is a selection. It applies BiRefNet V2 Lite DIS5K FP16 inside the selection and preserves the contour. It is a separate undoable action.
 
-**Filter → Remove Background** uses BiRefNet V2 Lite DIS5K in one step. It updates the alpha of the active raster layer in one undo step. Install the pinned weights in **Settings → Models → Composa**. For Object Selection and edge refinement, install Python 3.12 and choose **Install local selection runtime** on the same page. For reuse of an existing Python environment, see the [runtime setup](../scripts/selection/README.md). [Model notices](../packaging/THIRD-PARTY-NOTICES.txt)
+**Filter → Remove Background** uses BiRefNet V2 Lite DIS5K FP16 in one step. It updates the alpha of the active raster layer in one undo step. Choose a model pack on first launch or install individual weights in **Settings → Models → Composa**. Composa ships the native MediaPipe and ONNX Runtime libraries. These tools work offline after downloading the weights and require no Python environment. MagicTouch uses the CPU. On Windows, BiRefNet can use DirectML with CPU fallback. On Linux, these models use native ONNX Runtime on the CPU. MediaPipe uses the system EGL and OpenGL ES libraries on Linux. [Model notices](../packaging/THIRD-PARTY-NOTICES.txt)
 
 ## Moving a subject to another background
 
