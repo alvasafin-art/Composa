@@ -360,6 +360,8 @@ public sealed class SceneDepthUiTests
             var hardness = window.GetVisualDescendants().OfType<Composa.App.Controls.SliderField>().Single(control => control.Name == "DepthBrushHardness");
             Assert.Equal(100, hardness.Value);
             Press(window, "DepthPaintAdd");
+            var paint = window.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "DepthPaintAdd");
+            Assert.Same(Palette.OnPrimary, Assert.Single(paint.GetVisualDescendants().OfType<TextBlock>()).Foreground);
             window.MouseMove(Screen(window, new SKPoint(65, 90)));
             Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(window, $"scene-light-mask-{theme}"));

@@ -852,9 +852,15 @@ public sealed partial class MainWindow
             {
                 void AddIcon(Button button, Icons.Icon icon)
                 {
-                    var label = Ui.Label((string)button.Content!, size: button.FontSize);
+                    var label = new TextBlock { Text = (string)button.Content!, FontSize = button.FontSize };
+                    var content = Ui.Row(4, Icons.Create(icon, 14), label);
+                    label.PropertyChanged += (_, change) =>
+                    {
+                        if (change.Property == TextBlock.ForegroundProperty)
+                            content.Resources["ComposaForeground"] = label.Foreground ?? Palette.Foreground;
+                    };
                     Avalonia.Automation.AutomationProperties.SetName(button, label.Text);
-                    button.Content = Ui.Row(4, Icons.Create(icon, 14), label);
+                    button.Content = content;
                 }
                 AddIcon(add, Icons.Brush);
                 AddIcon(subtract, Icons.Eraser);
