@@ -14,29 +14,34 @@ internal sealed partial class AiSetupWizard
     private readonly Dictionary<string, Bitmap> illustrations = [];
     private static Stream Asset(string name) => AssetLoader.Open(new Uri("avares://composa/Assets/" + name));
 
+    // Preserve the proportions of the bundled ComfyUI mark in both themes.
+    private static readonly Lazy<Geometry> ComfyMark = new(() =>
+    {
+        using var stream = Asset("AiSetup/comfy.svg");
+        var path = System.Xml.Linq.XElement.Load(stream).Elements().Single();
+        return Avalonia.Media.Geometry.Parse(path.Attribute("d")!.Value);
+    });
+
+    internal static Control ComfyLogo(double size) => new Avalonia.Controls.Shapes.Path
+    {
+        Data = ComfyMark.Value, Stretch = Stretch.Uniform, Fill = Palette.IconForeground,
+        Width = size * 45 / 48, Height = size,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+    };
+
     private Bitmap Illustration(string mode)
     {
         if (illustrations.TryGetValue(mode, out var cached)) return cached;
-        if (mode is "logo" or "none")
-        {
-            using var stream = Asset("icon.png");
-            return illustrations[mode] = new Bitmap(stream);
-        }
-        using var sample = mode is "api" or "cli" or "comfy" ? ConnectionIcon(mode) : Landscape(mode);
+        using var sample = Landscape(mode);
         return illustrations[mode] = Ui.ToAvaloniaBitmap(sample, SceneWidth);
     }
 
-    private Control Art(string mode, bool square = false)
+    private Control Art(string mode) => new Border
     {
-        var size = mode == "logo" ? 23 : square ? 66 : 180;
-        return new Border
-        {
-            ClipToBounds = true, CornerRadius = new CornerRadius(mode == "logo" ? 5 : square ? 16 : 9),
-            Width = size, Height = square || mode == "logo" ? size : 120,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new Image { Source = Illustration(mode), Stretch = Stretch.Uniform }
-        };
-    }
+        ClipToBounds = true, CornerRadius = new CornerRadius(9), Width = 180, Height = 120,
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new Image { Source = Illustration(mode), Stretch = Stretch.Uniform }
+    };
 
     private Control Example(string mode, string title, int width)
     {
@@ -98,66 +103,6 @@ internal sealed partial class AiSetupWizard
         var image = new Image { Source = bitmap, Width = width, Height = 32, Stretch = Stretch.Uniform };
         RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
         return image;
-    }
-
-    internal static Bitmap ServiceSymbol(string mode)
-    {
-        using var art = ConnectionIcon(mode);
-        return Ui.ToAvaloniaBitmap(art, 104);
-    }
-
-    private static SKBitmap ConnectionIcon(string mode)
-    {
-        var output = new SKBitmap(330, 330);
-        using var c = new SKCanvas(output);
-        c.Scale(3);
-        if (mode == "comfy")
-        {
-            // Original Comfy logomark, kept at its native proportions and in its official colours.
-            using var stream = Asset("AiSetup/comfy.svg");
-            var path = System.Xml.Linq.XElement.Load(stream).Elements().Single();
-            using var mark = SKPath.ParseSvgPathData(path.Attribute("d")!.Value);
-            using var ink = new SKPaint { Color = SKColor.Parse(path.Attribute("fill")!.Value), IsAntialias = true };
-            c.Clear(SKColor.Parse("#211927"));
-            c.Translate(26.875f, 25);
-            c.Scale(1.25f);
-            c.DrawPath(mark, ink);
-            return output;
-        }
-        bool api = mode == "api";
-        using var background = SKShader.CreateLinearGradient(new(8,0), new(105,110),
-            [SKColor.Parse("#292E39"), SKColor.Parse("#15171E")],
-            new float[] { 0, 1 }, SKShaderTileMode.Clamp);
-        using var p = new SKPaint { IsAntialias = true, Shader = background, StrokeJoin = SKStrokeJoin.Round,
-            StrokeCap = SKStrokeCap.Round, StrokeWidth = 3.5f };
-        c.DrawRect(0, 0, 110, 110, p);
-        using var fill = SKShader.CreateLinearGradient(new(28,27), new(78,87),
-            api ? [SKColor.Parse("#72E2FF"), SKColor.Parse("#4389FF")] : [SKColor.Parse("#A5FFDA"), SKColor.Parse("#40C9BB")],
-            new float[] { 0, 1 }, SKShaderTileMode.Clamp);
-        p.Shader = fill;
-        void Draw(string data)
-        {
-            using var path = SKPath.ParseSvgPathData(data);
-            c.DrawPath(path, p);
-        }
-        if (api)
-        {
-            Draw("M34 79 C14 79 11 51 30 46 C33 19 72 17 78 46 C99 48 98 79 77 79Z");
-            p.Style = SKPaintStyle.Stroke;
-            p.Shader = null;
-            p.Color = SKColor.Parse("#192131");
-            Draw("M45 51 L37 58 L45 65 M65 51 L73 58 L65 65 M58 47 L52 69");
-        }
-        else
-        {
-            c.DrawRoundRect(new SKRect(17,24,93,86),13,13,p);
-            p.Shader = null;
-            p.Style = SKPaintStyle.Stroke;
-            p.Color = SKColor.Parse("#18202C");
-            p.StrokeWidth = 5.5f;
-            Draw("M34 43 L48 55 L34 67 M56 67 H75");
-        }
-        return output;
     }
 
     private static SKBitmap Landscape(string mode)

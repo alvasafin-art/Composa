@@ -40,7 +40,7 @@ public static partial class AiDialogs
 
         var geometry = GeometryPerformance(settings, selectionGpu, lifetime, out var refreshGeometry, out applyGeometry);
         var adapter = Caption("");
-        var deviceRows = Ui.Column(0, InsetRow(Columns("*,130", Caption("Module"), Caption("Available device")), Palette.SettingsSidebar));
+        var deviceRows = Ui.Column(14);
         var skia = AddDevice("Canvas preview (Skia)", "CanvasPreviewDevice");
         var composite = AddDevice("Canvas compositing (OpenCL)", "CanvasCompositeDevice");
         var coverage = AddDevice("Brush and eraser coverage (OpenCL)", "BrushCoverageDevice");
@@ -58,10 +58,13 @@ public static partial class AiDialogs
             value.Name = name;
             value.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
             var badge = Ui.Warning(value);
-            badge.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
-            badge.Padding = new Avalonia.Thickness(8, 2);
+            badge.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+            badge.Padding = new Avalonia.Thickness(6, 2);
             badge.Background = Avalonia.Media.Brushes.Transparent;
-            deviceRows.Children.Add(InsetRow(Columns("*,130", Caption(module), badge), vertical: 9));
+            var label = Ui.Label(Locale.T(module));
+            label.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+            label.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+            deviceRows.Children.Add(Columns("*,Auto", label, badge));
             return value;
         }
 
@@ -103,8 +106,8 @@ public static partial class AiDialogs
             timer.Start();
         };
         deviceRows.DetachedFromVisualTree += (_, _) => timer.Stop();
-        var deviceTable = SettingsGroup(deviceRows, 0);
-        var diagnostics = Disclosure(Locale.Language == "ru" ? "Загрузка модулей и устройств" : "Module and device status",
+        var deviceTable = SettingsGroup(deviceRows, 20);
+        var diagnostics = Disclosure(Locale.Language == "ru" ? "Устройства по модулям" : "Devices by module",
             deviceTable, out var toggle);
         toggle.Name = "DeviceDiagnostics";
         return [

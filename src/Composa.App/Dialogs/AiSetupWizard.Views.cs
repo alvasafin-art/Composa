@@ -14,7 +14,7 @@ internal sealed partial class AiSetupWizard
         AiTaskKind.GenerativeExpand, AiTaskKind.ChangeBackground, AiTaskKind.Harmonize];
 
     internal static Control OperationLayout(Func<AiTaskKind, string, Control> row, StackPanel advanced,
-        Action promptSettings, bool expanded = false, Action<bool>? remember = null, Button? resetEdits = null, bool unavailable = false)
+        Action promptSettings, bool expanded = false, Action<bool>? remember = null, Button? resetEdits = null, bool unavailable = false, bool hasSpecificModels = true)
     {
         Button expand = null!;
         expand = SettingsAction("", () =>
@@ -27,7 +27,7 @@ internal sealed partial class AiSetupWizard
         expand.VerticalAlignment = VerticalAlignment.Center;
         void Update()
         {
-            advanced.IsVisible = expanded;
+            advanced.IsVisible = expanded && hasSpecificModels;
             var text = expanded ? T("Свернуть", "Collapse") : T("Выбрать модели вручную", "Choose models manually");
             expand.Content = Ui.Row(10, Heading(text, 13), Chevron(expanded ? Icons.ChevronUp : Icons.ChevronDown));
             Avalonia.Automation.AutomationProperties.SetName(expand, text);
@@ -35,6 +35,8 @@ internal sealed partial class AiSetupWizard
         }
         Update();
         Control editActions = resetEdits == null ? expand : Columns("2*,3*", expand, resetEdits);
+        editActions.IsVisible = hasSpecificModels;
+        editActions.Margin = new Thickness(0, 8, 0, 8);
         if (resetEdits != null)
         {
             resetEdits.Content = T("Для всех — модель редактирования", "Use editing model for all");
@@ -42,21 +44,16 @@ internal sealed partial class AiSetupWizard
             resetEdits.MinHeight = 34;
         }
         var create = T("Создание изображений", "Image generation");
-        var edit = T("Редактирование изображений", "Image editing");
-        var assignments = Ui.Column(unavailable ? 6 : 18, row(AiTaskKind.GenerateImage, create), row(AiTaskKind.ImageEdit, edit));
-        var defaults = Ui.Column(17,
-            SettingsTitle(T("Модели по умолчанию", "Default models"),
-                unavailable ? T("Для создания и правки достаточно одной модели с поддержкой обеих задач.",
-                    "One model that supports both creation and editing is enough.") :
-                T("Одна модель может выполнять все правки. Для отдельных задач можно выбрать другую.",
-                    "Use one model for editing, or choose a different one for individual tasks.")),
+        var edit = unavailable ? T("Создание и редактирование изображений", "Image generation and editing")
+            : T("Редактирование изображений", "Image editing");
+        var assignments = Ui.Column(18, row(AiTaskKind.GenerateImage, create), row(AiTaskKind.ImageEdit, edit));
+        var defaults = Ui.Column(16, SettingsTitle(T("Генеративные модели", "Generative models")),
             SettingsGroup(Ui.Column(18, assignments, editActions, advanced)));
         var tools = Ui.Column(16, SettingsTitle(T("Другие инструменты", "Other tools")),
             SettingsGroup(Ui.Column(18, row(AiTaskKind.ObjectSelection, T("Выделение и отделение от фона", "Selection and background removal")),
                 row(AiTaskKind.Upscale, T("Апскейл", "Upscale")))));
         return Ui.Column(28, defaults, tools,
-            Columns("*,Auto", SettingsTitle("Prompt enhancer",
-                T("Языковая модель и инструкции для создания и правки.", "Language model and instructions for generation and editing.")),
+            Columns("*,Auto", SettingsTitle("Prompt enhancer"),
                 ActionButton("PromptSettings", T("Настроить", "Configure"), promptSettings)));
     }
 

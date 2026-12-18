@@ -32,6 +32,29 @@ internal static class StudioSettingsLayout
         return text;
     }
 
+    internal static Control ServiceIcon(string mode, double size = 48)
+    {
+        var symbol = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        symbol.Resources[Icons.StyleResource] = IconStyle.Filled;
+        symbol.Children.Add(mode switch
+        {
+            "comfy" or "cloud" => AiSetupWizard.ComfyLogo(size * .46),
+            "api" => Icons.Create(Icons.CloudService, size * .54, Palette.IconForeground),
+            "cli" => Icons.Create(Icons.Terminal, size * .54, Palette.IconForeground),
+            "none" => Icons.Create(Icons.Layers, size * .54, Palette.IconForeground),
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        });
+        if (mode == "cloud")
+        {
+            var badge = Icons.Create(Icons.CloudService, size * .28, Palette.IconForeground);
+            badge.HorizontalAlignment = HorizontalAlignment.Right;
+            badge.VerticalAlignment = VerticalAlignment.Top;
+            badge.Margin = new Thickness(0, 0, size * .12, 0);
+            symbol.Children.Add(badge);
+        }
+        return symbol;
+    }
+
     internal static Button SettingsAction(string text, Action click)
     {
         var button = Ui.TextButton(text, click);
@@ -91,7 +114,12 @@ internal static class StudioSettingsLayout
         input.MinHeight = 34;
         input.HorizontalAlignment = HorizontalAlignment.Stretch;
         input.Background = Palette.Field;
-        input.BorderBrush = Palette.SettingsFieldLine;
+        input.BorderBrush = Brushes.Transparent;
+        input.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == Avalonia.Input.InputElement.IsKeyboardFocusWithinProperty)
+                input.BorderBrush = input.IsKeyboardFocusWithin ? Palette.ActiveIndicator : Brushes.Transparent;
+        };
         input.BorderThickness = new Thickness(1);
         input.CornerRadius = Palette.FieldRadius;
         input.FontSize = 12;
@@ -104,6 +132,13 @@ internal static class StudioSettingsLayout
         }
         if (input is NumericUpDown number) number.VerticalContentAlignment = VerticalAlignment.Center;
         return input;
+    }
+
+    internal static Button AddModelById(Action action)
+    {
+        var button = SetupLink(Locale.Language == "ru" ? "+ Добавить модель по ID" : "+ Add model by ID", action, 13);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        return button;
     }
 
     internal static Button SetupLink(string text, Action action, double fontSize = 12)

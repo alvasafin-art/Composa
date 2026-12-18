@@ -573,8 +573,7 @@ public class QwenImageTests
                 Assert.True(Screenshots.Save(dialog, "prefs-" + id));
             }
             Shot("operations");
-            Click("Advanced");
-            Shot("advanced");
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "Advanced" && b.IsEffectivelyVisible);
             Shot("models", 1);
             Click("Details_ideogram-4.6-dev");
             Shot("details");
@@ -594,6 +593,8 @@ public class QwenImageTests
             Shot("cloud");
             Click("Tab_5");
             Shot("api");
+            Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.IsEffectivelyVisible && field.Text == "OpenAI Chat Completions");
+            Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "AddImageApiModel" && Equals(b.Content, "+ Добавить модель по ID"));
             Click("Tab_11");
             Shot("codex");
             Shot("generation", AiDialogs.GenerationsPageIndex);
@@ -617,6 +618,10 @@ public class QwenImageTests
             dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == "EditorThemePicker").SelectedIndex = 1;
             Shot("light");
             Assert.Equal(EditorTheme.LightNeutral, app.CurrentTheme);
+            dialog.Width = 820;
+            dialog.Height = 640;
+            Shot("connections-light", 0);
+            Shot("operations-light", 6);
             dialog.Close(false);
             Assert.False(await pending);
             Assert.Equal(EditorTheme.Classic, app.CurrentTheme);
@@ -652,14 +657,11 @@ public class QwenImageTests
             var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Run parameters ›")));
             var labels = dialog.GetVisualDescendants().OfType<TextBlock>().Where(label => label.IsEffectivelyVisible).ToArray();
-            Assert.Single(labels, label => label.Text == "Модели по умолчанию");
-            Assert.Single(labels, label => label.Text == "Создание изображений");
-            Assert.Single(labels, label => label.Text == "Редактирование изображений");
+            Assert.Single(labels, label => label.Text == "Генеративные модели");
+            Assert.Single(labels, label => label.Text == "Создание и редактирование изображений");
             Assert.DoesNotContain(labels, label => label.Text == Locale.T("Overview"));
             Assert.True(Screenshots.Save(dialog, "studio-settings-01-operations-ru"));
-            ClickByName("Advanced");
-            Assert.Equal(6, pages.SelectedIndex);
-            Assert.True(Screenshots.Save(dialog, "studio-settings-01-operations-expanded-ru"));
+            Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "Advanced" && b.IsEffectivelyVisible);
             Assert.Contains(dialog.GetVisualDescendants().OfType<Control>(), field => field.Name is "DefaultModelImageEdit" or "LibraryForImageEdit" && field.IsEffectivelyVisible);
             ClickText("Models");
             Assert.Equal(1, pages.SelectedIndex);

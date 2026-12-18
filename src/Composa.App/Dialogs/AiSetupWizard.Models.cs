@@ -211,9 +211,11 @@ internal sealed partial class AiSetupWizard
             .Select(t => t == AiTaskKind.GenerativeFill ? T("Правка по маске", "Masked editing") : Locale.T(t.DisplayName())).ToList();
         if (p.Id is "qwen-image-2.1-turbo" or "flux3-image-klein" or "ideogram-4.6-dev")
             operations.Add(T("Области по координатам (BBoxes)", "Coordinate regions (BBoxes)"));
-        var details = new WrapPanel { ItemSpacing = 17, LineSpacing = 6 };
+        var details = new WrapPanel { ItemSpacing = 20, LineSpacing = 10 };
         foreach (var operation in operations) details.Children.Add(Note(operation, size: 12));
-        var more = Ui.Column(10, Note(info.Summary, Palette.Foreground));
+        var summary = Note(info.Summary, Palette.Foreground);
+        summary.LineHeight = 20;
+        var more = Ui.Column(17, summary);
         if (operations.Count > 0) more.Children.Add(details);
         if (includeLicense) more.Children.Add(License(p, info, wizard, status));
         return more;

@@ -307,14 +307,14 @@ internal sealed partial class AiSetupWizard
             {
                 var b = ActionButton("Start_" + id, name, () => Start(id));
                 b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
-                b.Padding = new Thickness(11);
+                b.Padding = new Thickness(12, 12, 16, 12);
                 b.CornerRadius = Palette.SettingsCardRadius;
                 b.BorderThickness = new Thickness(0);
                 b.BorderBrush = Palette.SettingsFieldLine;
                 b.Background = Palette.Panel;
                 var copy = Ui.Column(6, Heading(name, 16), Note(about));
                 copy.VerticalAlignment = VerticalAlignment.Center;
-                var row = Columns("Auto,*,Auto", Art(id, true), copy, Chevron(Icons.ChevronRight));
+                var row = Columns("Auto,*,Auto", ServiceIcon(id, 52), copy, Chevron(Icons.ChevronRight));
                 row.ColumnSpacing = 14;
                 b.Content = row;
                 AutomationProperties.SetName(b, name);

@@ -90,7 +90,14 @@ internal sealed class ConnectionModelCatalog
         catch (FormatException) { }
         fetch = compactSetup ? SetupLink("Get available models", () => { }) : Ui.TextButton("Get available models", () => { });
         fetch.Name = images ? "FetchImageApiModels" : "FetchTextApiModels";
-        add = Ui.TextButton("Add model", () => { if (current != null) { Entries().Add(new("", "")); Render(); } });
+        void AddEntry()
+        {
+            if (current == null) return;
+            Entries().Add(new("", ""));
+            Render();
+        }
+        add = compactSetup ? Ui.TextButton("Add model", AddEntry) : AddModelById(AddEntry);
+        add.Name = images ? "AddImageApiModel" : "AddTextApiModel";
         reset = SetupLink("Reset catalog", () =>
         {
             if (current == null) return;
@@ -109,7 +116,7 @@ internal sealed class ConnectionModelCatalog
             }
         };
         fetch.Classes.Add("flat");
-        add.HorizontalAlignment = HorizontalAlignment.Stretch;
+        if (compactSetup) add.HorizontalAlignment = HorizontalAlignment.Stretch;
         var toolbar = new WrapPanel { ItemSpacing = 5, LineSpacing = 4, Children = { reset, fetch } };
         if (compactSetup)
         {
@@ -134,10 +141,6 @@ internal sealed class ConnectionModelCatalog
         }
         else
         {
-            add.HorizontalAlignment = HorizontalAlignment.Left;
-            add.Background = Palette.SettingsSelection;
-            add.Padding = new Thickness(16, 6);
-            add.MinHeight = 34;
             View = new Border
             {
                 Margin = new Thickness(0, 10, 0, 0),

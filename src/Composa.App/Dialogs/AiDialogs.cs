@@ -322,7 +322,7 @@ public static partial class AiDialogs
         textCatalog.CheckChanged += UpdateDirectEfforts;
         var apiFields = firstRun ? Ui.Column(12, SetupColumns(
             SetupField("API base URL", SetupInput(apiUrl)), SetupField("API key", SetupInput(directKey))), clearDirect)
-            : ApiConnectionForm(apiName, new TextBox { Text = Locale.T("OpenAI chat completions"), IsReadOnly = true },
+            : ApiConnectionForm(apiName, new TextBox { Text = "OpenAI Chat Completions", IsReadOnly = true },
                 apiUrl, directKey, clearDirect, textCatalog.View);
         Locale.Tip(apiUrl, "Optional bearer key: AVS_COMPATIBLE_API_KEY");
         var serverApiFields = EnhancerFields(("Server API base URL", serverUrl), ("API mode", apiMode));
@@ -1001,14 +1001,6 @@ public static partial class AiDialogs
         refreshConnectionForm();
         var revealConnection = new Dictionary<int, Action<bool>>();
         string Translated(string ru, string en) => Locale.Language == "ru" ? ru : en;
-        var symbols = new Dictionary<string, Avalonia.Media.Imaging.Bitmap>();
-        Control ServiceIcon(string mode)
-        {
-            if (!symbols.TryGetValue(mode, out var image))
-                symbols[mode] = image = AiSetupWizard.ServiceSymbol(mode);
-            return new Border { Width = 48, Height = 48, CornerRadius = new CornerRadius(11), ClipToBounds = true,
-                Child = new Image { Source = image }, VerticalAlignment = VerticalAlignment.Center };
-        }
         Control ConnectionPage(int index, Control details)
         {
             var list = Ui.Column(14);
@@ -1022,7 +1014,7 @@ public static partial class AiDialogs
             (int Id, string Label, string Icon, string Info)[] routes =
             [
                 (Id: 0, Label: "ComfyUI", Icon: "comfy", Info: Translated("На этом компьютере или по адресу сервера", "This computer or a server URL")),
-                (10, "Comfy Cloud", "comfy", Translated("Облачные модели и вычисления по подписке", "Hosted models and processing with a subscription")),
+                (10, "Comfy Cloud", "cloud", Translated("Облачные модели и вычисления по подписке", "Hosted models and processing with a subscription")),
                 (5, "API", "api", Translated("Создание изображений и улучшение промптов по ключу", "Use an API key for images and prompt enhancement")),
                 (11, "Codex CLI", "cli", Translated("На этом компьютере или на сервере ComfyUI", "This computer or a ComfyUI server"))
             ];
@@ -1614,14 +1606,12 @@ public static partial class AiDialogs
                     link.HorizontalAlignment = HorizontalAlignment.Left;
                     field = Ui.Column(0, picker, link);
                 }
-                var labels = Ui.Column(8);
-                if (unavailable && task == AiTaskKind.ImageEdit)
-                    labels.Children.Add(Ui.Label(Translated("Создание изображений", "Image generation")));
                 var text = Ui.Label(title);
                 text.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-                labels.Children.Add(text);
-                labels.VerticalAlignment = field.VerticalAlignment = VerticalAlignment.Center;
-                return Columns("2*,3*", labels, field);
+                text.VerticalAlignment = field.VerticalAlignment = VerticalAlignment.Center;
+                var line = Columns("2*,3*", text, field);
+                if (unavailable) line.ColumnDefinitions[0].MinWidth = 260;
+                return line;
             }
 
             var commonEdit = OperationDefault(AiTaskKind.ImageEdit);
@@ -1673,14 +1663,16 @@ public static partial class AiDialogs
             repairRow.IsVisible = repairPicker.IsEnabled;
             advanced.Children.Add(repairRow);
             if (!repairPicker.IsEnabled) missing.Add(Locale.T("Restore Viewpoint with AI"));
-            if (missing.Count > 0)
+            // A custom workflow can support an individual edit without a general image model.
+            var hasSpecificModels = !unavailable || advanced.Children.Any(child => child.IsVisible);
+            if (hasSpecificModels && missing.Count > 0)
             {
                 var note = Caption(string.Join("   ·   ", missing));
                 note.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
                 advanced.Children.Add(Ui.Column(7, Heading(Translated("Нужна совместимая модель", "Requires a compatible model"), 13), note));
             }
             operationTable.Child = AiSetupWizard.OperationLayout(Row, advanced, () => openPrompt?.Invoke(null, null),
-                advancedOpen, value => advancedOpen = value, resetEdits, unavailable);
+                advancedOpen, value => advancedOpen = value, resetEdits, unavailable, hasSpecificModels);
         }
 
         void RenderModels()
@@ -1922,7 +1914,7 @@ public static partial class AiDialogs
                         title.MinHeight = 22;
                         title.HorizontalAlignment = HorizontalAlignment.Left;
                         if (pack.File is { } variant) Locale.Tip(title, variant.Identifier);
-                        var row = Ui.Column(10);
+                        var row = Ui.Column(18);
                         string role = pack.Tool switch
                         {
                             AiTaskKind.Upscale => L("Апскейл", "Upscale"),
@@ -1930,7 +1922,7 @@ public static partial class AiDialogs
                             _ => engine.Binding(AiTaskKind.ImageEdit) == null ? L("Создание", "Generation") : L("Создание и правка", "Create and edit")
                         };
                         var size = library == "Cloud" || engine.PaidApi ? "" : pack.Tool == null && pack.DeliveryKey == null ? AiSetupWizard.ModelSize(engine.Id) : "";
-                        var info = Ui.Column(4, title, Caption(size.Length > 0 ? role + "  ·  " + size : role));
+                        var info = Ui.Column(7, title, Caption(size.Length > 0 ? role + "  ·  " + size : role));
                         if (category == 0 && pack.DeliveryKey == null && library == "ComfyUI" &&
                             engine.Id is IdeogramWorkflow.EngineId or "nano-banana-3")
                         {
@@ -2046,10 +2038,10 @@ public static partial class AiDialogs
         var destinations = new (int Page, Button Button)[]
         {
             (6, NavButton("Operations", Icons.Layers, 6)),
-            (1, NavButton("Models", Icons.Image, 1)),
+            (1, NavButton("Models", Icons.Models, 1)),
             (0, NavButton("Connections", Icons.Link, 0)),
-            (GenerationsPageIndex, NavButton("Generations", Icons.Marquee, GenerationsPageIndex)),
-            (2, NavButton("Prompt enhancer", Icons.Ai, 2)),
+            (GenerationsPageIndex, NavButton("Generations", Icons.CreateImage, GenerationsPageIndex)),
+            (2, NavButton("Prompt enhancer", Icons.EnhancePrompt, 2)),
             (3, NavButton("Editor", Icons.Sliders, 3, Palette.Secondary)),
             (7, NavButton("Performance", Icons.Cpu, 7, Palette.Secondary))
         };
@@ -2221,11 +2213,7 @@ public static partial class AiDialogs
             if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Control))
             { search.Focus(); search.SelectAll(); e.Handled = true; }
         }, RoutingStrategies.Tunnel);
-        settingsDialog.Closed += (_, _) =>
-        {
-            lifetime.Cancel();
-            foreach (var symbol in symbols.Values) symbol.Dispose();
-        };
+        settingsDialog.Closed += (_, _) => lifetime.Cancel();
         settingsDialog.ValidateAccept = () =>
         {
             if (preview) return false;

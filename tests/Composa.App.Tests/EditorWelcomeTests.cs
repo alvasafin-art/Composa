@@ -226,6 +226,7 @@ public sealed class EditorWelcomeTests
         var filledAssets = Avalonia.Platform.AssetLoader.GetAssets(new Uri("avares://composa/Assets/Icons/filled/"), null)
             .Select(uri => Path.GetFileNameWithoutExtension(uri.AbsolutePath));
         Assert.Equal(assets.Order(), filledAssets.Order());
+        Assert.Contains("models", assets);
         Assert.Contains("vector-bend", assets);
         Assert.Contains("vector-cut", assets);
         var icons = assets.Select(name => (Viewbox)Icons.Create(Icons.Packed(name))).ToArray();

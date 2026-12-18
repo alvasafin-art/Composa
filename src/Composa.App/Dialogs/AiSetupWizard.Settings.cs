@@ -172,11 +172,11 @@ internal sealed partial class AiSetupWizard
             }
         }
         Refresh();
-        var open = SetupLink(T("+ Добавить модель по ID", "+ Add model by ID"), () =>
+        var open = AddModelById(() =>
         {
             if (add.IsVisible && editing == null) add.IsVisible = false;
             else Edit(null);
-        }, 13);
+        });
         open.Name = "AddById";
         add.PropertyChanged += (_, e) => { if (e.Property == Control.IsVisibleProperty) open.IsVisible = !add.IsVisible; };
         add.Children.Add(SetupColumns(Field(T("Название в Composa", "Name in Composa"), alias), Field(T("Идентификатор модели", "Model ID"), id)));
