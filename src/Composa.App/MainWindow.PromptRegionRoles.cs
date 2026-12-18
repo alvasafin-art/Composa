@@ -15,20 +15,21 @@ namespace Composa.App;
 public sealed partial class MainWindow
 {
     private StackPanel RegionRoleControls(PromptRegion region, RegionRoles roles, EditorSession owner,
-        Action<Func<PromptRegion, PromptRegion>> change, bool liveLettering = false)
+        Action<Func<PromptRegion, PromptRegion>> change, bool compact = false)
     {
         bool ideogram = roles == RegionRoles.Ideogram;
         var role = Ui.Label(Locale.T("Region role"), Palette.Secondary, 11);
         role.VerticalAlignment = VerticalAlignment.Center;
-        var choices = ideogram ? new[] { "Object", "Text" } : new[] { "Edit in place", "Place from source" };
+        var choices = ideogram ? new[] { "Object", "Text" } : compact
+            ? new[] { "In place", "From source" } : new[] { "Edit in place", "Place from source" };
         var combo = Ui.Combo(new[] { 0, 1 }, (ideogram ? region.IsText : region.Transfer) ? 1 : 0,
             index => Locale.T(choices[index]), index => change(current => ideogram
-                ? current with { IsText = index == 1 } : current with { Transfer = index == 1 }), ideogram ? 114 : 176);
+                ? current with { IsText = index == 1 } : current with { Transfer = index == 1 }), compact ? 108 : ideogram ? 114 : 176);
         combo.Name = "RegionRole" + region.Number;
         combo.MinHeight = 24;
         combo.IsEnabled = region.Enabled;
         AutomationProperties.SetName(combo, role.Text);
-        var fields = Ui.Column(5, Ui.Row(6, role, combo));
+        var fields = Ui.Column(5, compact ? combo : Ui.Row(6, role, combo));
 
         if (ideogram && region.IsText)
         {
@@ -39,9 +40,7 @@ public sealed partial class MainWindow
                 MinHeight = 32, MaxHeight = 90, IsEnabled = region.Enabled, Background = Palette.FieldEditing
             };
             AutomationProperties.SetName(lettering, Locale.T("Exact lettering"));
-            void Save() => change(current => current with { Lettering = lettering.Text ?? "" });
-            if (liveLettering) lettering.TextChanged += (_, _) => Save();
-            else lettering.LostFocus += (_, _) => Save();
+            lettering.TextChanged += (_, _) => change(current => current with { Lettering = lettering.Text ?? "" });
             fields.Children.Add(lettering);
         }
         else if (!ideogram && region.Transfer)
@@ -76,9 +75,6 @@ public sealed partial class MainWindow
             sourceRow.Children.Add(sourceLabel);
             AddAt(sourceRow, edit, 1);
             fields.Children.Add(sourceRow);
-            var destination = Ui.Label(Locale.T("This canvas box is the destination."), Palette.Secondary, 11);
-            destination.TextWrapping = TextWrapping.Wrap;
-            fields.Children.Add(destination);
         }
         return fields;
     }

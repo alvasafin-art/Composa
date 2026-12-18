@@ -21,8 +21,8 @@ public sealed partial class MainWindow
     private EditorSession? regionOwner;
     private PromptRegion[] listedRegions = [];
     private readonly Dictionary<int, TextBlock> regionPromptLabels = [];
-    private readonly Dictionary<int, TextBox> regionLetteringFields = [];
     private TextBox? dockRegionInput;
+    private Border? editingRegionCard;
     private Action<bool>? finishDockRegionEdit;
     private Button? allRegionsVisibility;
     private readonly Canvas regionCardLayer = new() { ClipToBounds = true };
@@ -71,15 +71,10 @@ public sealed partial class MainWindow
         if (ReferenceEquals(session,regionOwner) && sameControls && (regions == null || listedRegions.SequenceEqual(regions))) return;
         if (ReferenceEquals(session, regionOwner) && sameControls && regions != null && listedRegions.Length == regions.Count &&
             listedRegions.Zip(regions).All(pair => (pair.First with { Prompt = pair.Second.Prompt, Left = pair.Second.Left, Top = pair.Second.Top,
-                Right = pair.Second.Right, Bottom = pair.Second.Bottom, Lettering = pair.Second.Lettering }) == pair.Second))
+                Right = pair.Second.Right, Bottom = pair.Second.Bottom }) == pair.Second))
         {
             // Keep other controls under the pointer in place while finishing an inline text edit.
-            foreach (var region in regions)
-            {
-                regionPromptLabels[region.Number].Text = RegionPromptLabel(region);
-                if (regionLetteringFields.TryGetValue(region.Number, out var field) && field.Text != region.Lettering)
-                    field.Text = region.Lettering;
-            }
+            foreach (var region in regions) regionPromptLabels[region.Number].Text = RegionPromptLabel(region);
             listedRegions = regions.ToArray();
             return;
         }
@@ -91,7 +86,6 @@ public sealed partial class MainWindow
         listedRegions = regions?.ToArray() ?? [];
         promptRegionList.Children.Clear();
         regionPromptLabels.Clear();
-        regionLetteringFields.Clear();
         allRegionsVisibility = null;
         promptRegionList.IsVisible = listedRegions.Length > 0;
         if (session is not { } owner || !promptRegionList.IsVisible) return;
@@ -113,16 +107,6 @@ public sealed partial class MainWindow
             var group = Ui.Column(5, row);
             var card = new Border { Child = group, CornerRadius = new(8), Padding = new Thickness(5, 3, 0, 3) };
             PromptRegion? Current() => owner.Document.PromptRegions.Find(r => r.Number == region.Number);
-            if (roles != RegionRoles.None)
-            {
-                card.Background = Palette.Field;
-                card.Padding = new Thickness(5);
-                var fields = RegionRoleControls(region, roles, owner,
-                    change => { if (Current() is { } current) owner.ChangePromptRegion(change(current)); });
-                if (fields.Children.OfType<TextBox>().SingleOrDefault() is { } lettering)
-                    regionLetteringFields.Add(region.Number, lettering);
-                group.Children.Add(fields);
-            }
             var eye = RegionAction(region.Enabled ? Icons.Eye : Icons.EyeOff, region.Enabled ? "Disable region" : "Enable region",
                 () => { if (Current() is { } current) owner.ChangePromptRegion(current with { Enabled = !current.Enabled }); });
             eye.Name = "RegionEye" + region.Number;
@@ -143,7 +127,7 @@ public sealed partial class MainWindow
             AutomationProperties.SetName(cell, Locale.T("Edit AI region") + " " + region.Number);
             cell.Click += (_, _) =>
             {
-                if (group.Children.OfType<TextBox>().Any() || Current() is not { } current) return;
+                if (group.Children.Count > 1 || Current() is not { } current) return;
                 finishDockRegionEdit?.Invoke(true);
                 var input = RegionTextBox(current);
                 input.Margin = new Thickness(0, 0, 5, 3);
@@ -151,31 +135,59 @@ public sealed partial class MainWindow
                 input.MaxHeight = 88;
                 input.Background = Palette.FieldEditing;
                 card.Background = Palette.Field;
-                group.Children.Insert(1, input);
+                group.Children.Add(input);
                 dockRegionInput = input;
+                editingRegionCard = card;
+                var draft = current;
+                var roleHost = new ContentControl { Margin = new Thickness(0, 0, 5, 3) };
+                void ShowRole() => roleHost.Content = RegionRoleControls(draft, roles, owner, change =>
+                {
+                    var updated = change(draft);
+                    var redraw = RoleChanged(draft, updated);
+                    draft = updated;
+                    if (redraw)
+                    {
+                        ShowRole();
+                        Dispatcher.UIThread.Post(() => { if (editingRegionCard == card) card.BringIntoView(); }, DispatcherPriority.Loaded);
+                    }
+                });
+                if (roles != RegionRoles.None)
+                {
+                    ShowRole();
+                    group.Children.Add(roleHost);
+                }
                 bool settled = false;
                 void Finish(bool save)
                 {
                     if (settled) return;
                     settled = true;
                     dockRegionInput = null;
+                    editingRegionCard = null;
                     finishDockRegionEdit = null;
+                    card.KeyDown -= FinishOnKey;
                     group.Children.Remove(input);
-                    card.Background = roles == RegionRoles.None ? Brushes.Transparent : Palette.Field;
-                    if (save) SaveRegionPrompt(owner, current, input.Text);
+                    group.Children.Remove(roleHost);
+                    card.Background = Brushes.Transparent;
+                    if (save) SaveRegionPrompt(owner, draft, input.Text);
                 }
                 finishDockRegionEdit = Finish;
-                input.KeyDown += (_, key) =>
+                if (roles == RegionRoles.None)
                 {
-                    if (key.Key is not (Key.Enter or Key.Escape)) return;
+                    input.KeyDown += FinishOnKey;
+                    input.LostFocus += (_, _) => Finish(true);
+                }
+                else card.KeyDown += FinishOnKey;
+                void FinishOnKey(object? sender, KeyEventArgs key)
+                {
+                    if (settled || key.Key is not (Key.Enter or Key.Escape)) return;
                     key.Handled = true;
                     Finish(key.Key == Key.Enter);
                     canvas.Focus();
-                };
-                input.LostFocus += (_, _) => Finish(true);
+                }
                 input.Focus();
                 input.SelectAll();
-                input.BringIntoView();
+                if (roles == RegionRoles.None) input.BringIntoView();
+                else card.BringIntoView();
             };
             row.Children.Add(cell);
             AddAt(row, Ui.Row(2, eye, RegionAction(Icons.Trash, "Delete region", () => owner.DeletePromptRegion(region.Number))), 1);
@@ -188,7 +200,8 @@ public sealed partial class MainWindow
 
     private void CommitRegionPromptOutside(Visual? source)
     {
-        if (dockRegionInput is { } input && source?.GetSelfAndVisualAncestors().Contains(input) != true)
+        var dockEditor = listedRoles == RegionRoles.None ? (Visual?)dockRegionInput : editingRegionCard;
+        if (dockEditor != null && source?.GetSelfAndVisualAncestors().Contains(dockEditor) != true)
             finishDockRegionEdit?.Invoke(true);
         if (openRegionCard is { } card && source?.GetSelfAndVisualAncestors().Contains(card) != true)
             finishRegionCard?.Invoke(true);
@@ -229,10 +242,14 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(button, label);
     }
 
-    private void SaveRegionPrompt(EditorSession owner, PromptRegion original, string? value)
+    private static bool RoleChanged(PromptRegion before, PromptRegion after) =>
+        before.IsText != after.IsText || before.Transfer != after.Transfer || before.Source != after.Source;
+
+    private void SaveRegionPrompt(EditorSession owner, PromptRegion draft, string? value)
     {
-        if (ReferenceEquals(owner, session) && owner.Document.PromptRegions.FirstOrDefault(r => r.Number == original.Number) is { } current)
-            owner.ChangePromptRegion(current with { Prompt = value?.Trim() ?? "" });
+        if (ReferenceEquals(owner, session) && owner.Document.PromptRegions.Find(r => r.Number == draft.Number) is { } current)
+            owner.ChangePromptRegion(current with { Prompt = value?.Trim() ?? "", IsText = draft.IsText,
+                Lettering = draft.Lettering, Transfer = draft.Transfer, Source = draft.Source });
     }
 
     private void OpenRegionPrompt(PromptRegion region, Point point)
@@ -247,7 +264,7 @@ public sealed partial class MainWindow
         footer.Children.Add(roleHost);
         var keys = Ui.Label(Locale.T("Enter to save · Esc to cancel"), Palette.Secondary, 11);
         keys.VerticalAlignment = VerticalAlignment.Center;
-        AddAt(footer, keys, 1);
+        if (roles != RegionRoles.None) AddAt(footer, keys, 1);
         var extras = new ContentControl();
         void ShowRole()
         {
@@ -255,19 +272,26 @@ public sealed partial class MainWindow
             var fields = RegionRoleControls(draft, roles, owner, change =>
             {
                 var updated = change(draft);
-                bool roleChanged = updated.IsText != draft.IsText || updated.Transfer != draft.Transfer || updated.Source != draft.Source;
+                bool roleChanged = RoleChanged(draft, updated);
                 draft = updated;
                 if (roleChanged) ShowRole();
-            }, liveLettering: true);
+            }, compact: true);
             var roleRow = fields.Children[0];
             fields.Children.RemoveAt(0);
             roleHost.Content = roleRow;
             extras.Content = fields;
+            extras.IsVisible = fields.Children.Count > 0;
         }
         ShowRole();
-        var body = Ui.Column(6, Ui.Row(7, RegionNumber(region), Ui.Label(Locale.T("Region prompt"), weight: FontWeight.SemiBold)), input, extras, footer);
+        var body = Ui.Column(6, Ui.Row(7, RegionNumber(region), Ui.Label(Locale.T("Region prompt"), weight: FontWeight.SemiBold)), input);
+        if (roles == RegionRoles.None) body.Children.Add(keys);
+        else
+        {
+            body.Children.Add(extras);
+            body.Children.Add(footer);
+        }
         var card = new Border { Background = Palette.Panel, BorderBrush = Palette.Edge, BorderThickness = new(1),
-            CornerRadius = new(5), Width = Math.Min(roles == RegionRoles.None ? 310 : 392, canvas.Bounds.Width), Padding = new(10), Child = body };
+            CornerRadius = new(5), Width = Math.Min(310, canvas.Bounds.Width), Padding = new(10), Child = body };
         card.Measure(new Size(card.Width, double.PositiveInfinity));
         var size = card.DesiredSize;
         Avalonia.Controls.Canvas.SetLeft(card, Math.Clamp(point.X, 0, Math.Max(0, canvas.Bounds.Width - size.Width)));
@@ -284,9 +308,7 @@ public sealed partial class MainWindow
             finishRegionCard = null;
             openRegionCard = null;
             regionCardLayer.Children.Remove(card);
-            if (save && ReferenceEquals(owner, session) && owner.Document.PromptRegions.Find(r => r.Number == region.Number) is { } current)
-                owner.ChangePromptRegion(current with { Prompt = input.Text?.Trim() ?? "", IsText = draft.IsText,
-                    Lettering = draft.Lettering, Transfer = draft.Transfer, Source = draft.Source });
+            if (save) SaveRegionPrompt(owner, draft, input.Text);
         }
         finishRegionCard = Finish;
         if (roles == RegionRoles.None) input.LostFocus += (_, _) => Finish(true);

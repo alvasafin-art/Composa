@@ -2464,10 +2464,11 @@ Region role	Роль
 Exact lettering	Точная надпись
 Edit in place	Правка на месте
 Place from source	Объект из источника
+In place	На месте
+From source	Из источника
 Current image	Текущее изображение
 Source unavailable	Источник недоступен
 Draw source box	Задать рамку источника
-This canvas box is the destination.	Рамка на холсте задаёт место вставки.
 Drag a box around the object in the source image.	Обведите объект рамкой на исходном изображении.
 Disable region	Исключить область
 Enable region	Включить область

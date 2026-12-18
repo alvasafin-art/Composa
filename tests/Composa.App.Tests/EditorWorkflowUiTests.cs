@@ -552,6 +552,7 @@ public sealed class EditorWorkflowUiTests
                     .ToDictionary(group => group.Key, group => group.Select(item => item.Name).ToHashSet())
             });
             var dock = w.GetVisualDescendants().OfType<SideDock>().Single();
+            dock.SetVisible(dock.Section("Properties"), false);
             dock.SetVisible(dock.Section("History"), false);
             dock.SetVisible(dock.Section("AI Generation"), true);
             if (light) w.Width = 900;
@@ -560,14 +561,10 @@ public sealed class EditorWorkflowUiTests
             typeof(MainWindow).GetMethod("ChooseAiOperation", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(w, [task, false]);
             Pump();
-            var role = Find<ComboBox>(w, "RegionRole1");
-            Assert.True(role.IsEffectivelyEnabled);
-            role.SelectedIndex = 1;
-            Pump();
-            var changed = Assert.Single(s.Document.PromptRegions);
+            Assert.DoesNotContain(w.GetVisualDescendants().OfType<ComboBox>(), box => box.Name == "RegionRole1");
+            if (!flux && !light) Save(w, "bbox-region-collapsed");
             if (flux)
             {
-                Assert.True(changed.Transfer);
                 using var reference = Pixels.NewColor(420, 270);
                 using (var scene = new SKCanvas(reference))
                 using (var paint = new SKPaint { IsAntialias = true, Color = new SKColor(37, 105, 104) })
@@ -580,6 +577,14 @@ public sealed class EditorWorkflowUiTests
                 }
                 w.AddAiReferenceForTests(Pixels.Clone(reference));
                 Pump();
+            }
+            ClickButton(Find<Button>(w, "RegionPrompt1"));
+            var role = Find<ComboBox>(w, "RegionRole1");
+            Assert.True(role.IsEffectivelyEnabled);
+            role.SelectedIndex = 1;
+            Pump();
+            if (flux)
+            {
                 ClickButton(Find<Button>(w, "RegionSource1"));
                 var dialog = Assert.Single(w.OwnedWindows);
                 var sources = Find<ComboBox>(dialog, "RegionSourceImage");
@@ -594,20 +599,27 @@ public sealed class EditorWorkflowUiTests
                 Pump();
                 Assert.True(Screenshots.Save(dialog, "bbox-flux-source-picker" + suffix));
                 ClickButton(Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.IsDefault));
-                await Wait(() => Assert.Single(s.Document.PromptRegions).Source != null);
-                Assert.NotNull(Assert.Single(s.Document.PromptRegions).Source?.Reference);
+                await Wait(() => Find<Button>(w, "RegionSource1").Content is TextBlock { Text: "Test reference" });
+            }
+            else
+            {
+                var lettering = Find<TextBox>(w, "RegionLettering1");
+                lettering.Focus();
+                lettering.Text = "ГОРНЫЙ КОФЕ";
+            }
+            Save(w, (flux ? "bbox-flux-source" : "bbox-ideogram-text") + suffix);
+            Click(w, At(w, 20, 220));
+            var changed = Assert.Single(s.Document.PromptRegions);
+            if (flux)
+            {
+                Assert.True(changed.Transfer);
+                Assert.NotNull(changed.Source?.Reference);
             }
             else
             {
                 Assert.True(changed.IsText);
-                var lettering = Find<TextBox>(w, "RegionLettering1");
-                lettering.Focus();
-                lettering.Text = "ГОРНЫЙ КОФЕ";
-                w.Canvas.Focus();
-                Pump();
-                Assert.Equal("ГОРНЫЙ КОФЕ", Assert.Single(s.Document.PromptRegions).Lettering);
+                Assert.Equal("ГОРНЫЙ КОФЕ", changed.Lettering);
             }
-            Save(w, (flux ? "bbox-flux-source" : "bbox-ideogram-text") + suffix);
             if (!flux)
             {
                 typeof(MainWindow).GetMethod("OpenRegionPrompt", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -618,6 +630,7 @@ public sealed class EditorWorkflowUiTests
             w.Settings.RegionModes[id] = RegionDelivery.Overlay;
             typeof(MainWindow).GetMethod("RefreshAiUi", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(w, []);
             Pump();
+            ClickButton(Find<Button>(w, "RegionPrompt1"));
             Assert.DoesNotContain(w.GetVisualDescendants().OfType<ComboBox>(), box => box.Name == "RegionRole1");
         }
         finally { Close(w); Locale.Language = language; app.ApplyTheme(previousTheme); }
