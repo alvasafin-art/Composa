@@ -5,18 +5,38 @@ using Composa.AI;
 
 namespace Composa.App.AI;
 
-internal sealed record NanoBananaCapabilities(DateTimeOffset CheckedAt, bool Available, ComfyServerCapabilities? Comfy = null);
+internal sealed record NanoBananaCapabilities(DateTimeOffset CheckedAt, bool Available, ComfyServerCapabilities? Comfy = null)
+{
+    internal static readonly AiTaskKind[] Operations = [AiTaskKind.GenerateSvg, AiTaskKind.DecomposeImage, AiTaskKind.Upscale];
+    internal static readonly HashSet<string> ComfyNodes = Operations.SelectMany(RequiredNodes).ToHashSet(StringComparer.Ordinal);
+
+    public Dictionary<AiTaskKind, DateTimeOffset> Rejected { get; init; } = [];
+
+    internal bool Supports(AiTaskKind task) =>
+        !Rejected.ContainsKey(task) && (Comfy == null ? Available : RequiredNodes(task).All(Comfy.NodeTypes.Contains));
+
+    private static string[] RequiredNodes(AiTaskKind task) => task switch
+    {
+        AiTaskKind.GenerateSvg => [PartnerNodes.NanoBananaSvg, "SaveSVGNode", "SaveImage"],
+        AiTaskKind.DecomposeImage => [NanoBanana.Node3, "LoadImage", "SaveImage"],
+        AiTaskKind.Upscale => [PartnerNodes.NanoBananaUpscale, "LoadImage", "SaveImage"],
+        _ => throw new ArgumentOutOfRangeException(nameof(task))
+    };
+}
 
 internal sealed class NanoBananaCapabilityCache(string? directory = null, TimeProvider? clock = null)
 {
     private static readonly NanoBananaCapabilityCache Persistent = new(Path.Combine(AppPaths.Cache, "nb3-capabilities-v1"));
+    private static readonly TimeSpan UnavailableLifetime = TimeSpan.FromMinutes(10);
     private readonly object gate = new();
-    private readonly Dictionary<string, Pending> entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
     private readonly TimeProvider time = clock ?? TimeProvider.System;
 
-    private sealed class Pending
+    private sealed class Entry
     {
-        internal Task<NanoBananaCapabilities> Task { get; set; } = null!;
+        internal NanoBananaCapabilities? Snapshot;
+        internal Task<NanoBananaCapabilities>? Probe;
+        internal bool Loaded;
     }
 
     internal static NanoBananaCapabilityCache ForApp() => Settings.Persist ? Persistent : new();
@@ -27,61 +47,107 @@ internal sealed class NanoBananaCapabilityCache(string? directory = null, TimePr
             string.Concat(route, "\n", endpoint, "\n", model, "\n", credential))));
 
     internal Task<NanoBananaCapabilities> GetAsync(string key, Func<CancellationToken, Task<NanoBananaCapabilities>> probe,
-        CancellationToken token = default)
+        CancellationToken token = default, AiTaskKind? task = null)
     {
         lock (gate)
         {
-            if (entries.TryGetValue(key, out var current) &&
-                (!current.Task.IsCompleted || current.Task.IsCompletedSuccessfully && IsFresh(current.Task.Result)))
-                return current.Task.WaitAsync(token);
-            return Start(key, probe, readDisk: current == null).WaitAsync(token);
+            var entry = EntryFor(key);
+            if (entry.Snapshot is { } cached && IsUsable(cached, task)) return Task.FromResult(cached);
+            return (entry.Probe ?? Start(key, entry, probe, task)).WaitAsync(token);
         }
     }
 
-    internal Task<NanoBananaCapabilities> RefreshAsync(string key, Func<CancellationToken, Task<NanoBananaCapabilities>> probe)
+    internal Task<NanoBananaCapabilities> RefreshAfterRejectionAsync(string key, AiTaskKind task,
+        Func<CancellationToken, Task<NanoBananaCapabilities>> probe)
     {
         lock (gate)
         {
-            if (directory != null)
-            {
-                try { File.Delete(FileFor(key)); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            }
-            return Start(key, probe, readDisk: false);
+            var entry = EntryFor(key);
+            var snapshot = entry.Snapshot ?? Load(key) ?? new(default, false);
+            entry.Loaded = true;
+            entry.Snapshot = snapshot with { Rejected = new(snapshot.Rejected) { [task] = time.GetUtcNow() } };
+            Persist(key, entry.Snapshot);
+            return entry.Probe ?? Start(key, entry, probe, task);
         }
     }
 
     internal void Remember(string key, NanoBananaCapabilities result)
     {
-        var fresh = result with { CheckedAt = time.GetUtcNow() };
-        var entry = new Pending { Task = Task.FromResult(fresh) };
         lock (gate)
         {
-            if (entries.TryGetValue(key, out var current) && !current.Task.IsCompleted) return;
-            entries[key] = entry;
+            var entry = EntryFor(key);
+            if (entry.Probe != null) return;
+            entry.Snapshot = Update(result, entry.Snapshot ?? Load(key));
+            entry.Loaded = true;
+            if (directory != null)
+            {
+                var snapshot = entry.Snapshot;
+                _ = Task.Run(() =>
+                {
+                    lock (gate)
+                        if (ReferenceEquals(entry.Snapshot, snapshot)) Persist(key, snapshot);
+                });
+            }
         }
-        if (directory != null) _ = Task.Run(() => Persist(key, entry, fresh));
     }
 
-    private Task<NanoBananaCapabilities> Start(string key, Func<CancellationToken, Task<NanoBananaCapabilities>> probe, bool readDisk)
+    private Entry EntryFor(string key) =>
+        entries.TryGetValue(key, out var entry) ? entry : entries[key] = new();
+
+    private Task<NanoBananaCapabilities> Start(string key, Entry entry,
+        Func<CancellationToken, Task<NanoBananaCapabilities>> probe, AiTaskKind? task)
     {
-        var entry = new Pending();
-        entries[key] = entry;
-        entry.Task = Task.Run(async () =>
+        var readDisk = !entry.Loaded;
+        entry.Probe = Task.Run(async () =>
         {
-            if (readDisk && Load(key) is { } saved && IsFresh(saved)) return saved;
-            // A cancelled launch stops waiting without cancelling another launch's probe.
-            var result = (await probe(CancellationToken.None)) with { CheckedAt = time.GetUtcNow() };
-            Persist(key, entry, result);
-            return result;
+            try
+            {
+                if (readDisk)
+                {
+                    var saved = Load(key);
+                    lock (gate)
+                    {
+                        // A rejection arriving during disk I/O takes precedence over the saved data.
+                        if (!entry.Loaded) entry.Snapshot = saved;
+                        entry.Loaded = true;
+                        if (entry.Snapshot is { } cached && IsUsable(cached, task)) return cached;
+                    }
+                }
+                // Cancelling a caller's wait leaves the shared probe running.
+                var result = await probe(CancellationToken.None).ConfigureAwait(false);
+                lock (gate)
+                {
+                    entry.Snapshot = Update(result, entry.Snapshot);
+                    Persist(key, entry.Snapshot);
+                    return entry.Snapshot;
+                }
+            }
+            finally
+            {
+                lock (gate) entry.Probe = null;
+            }
         });
-        return entry.Task;
+        return entry.Probe;
     }
 
-    private bool IsFresh(NanoBananaCapabilities result)
+    private NanoBananaCapabilities Update(NanoBananaCapabilities result, NanoBananaCapabilities? previous) =>
+        result with
+        {
+            CheckedAt = time.GetUtcNow(),
+            Rejected = previous?.Rejected.Where(pair => IsRecent(pair.Value)).ToDictionary() ?? []
+        };
+
+    private bool IsUsable(NanoBananaCapabilities snapshot, AiTaskKind? task) =>
+        task is { } operation ? IsUsableFor(snapshot, operation) :
+            NanoBananaCapabilities.Operations.All(operation => IsUsableFor(snapshot, operation));
+
+    private bool IsUsableFor(NanoBananaCapabilities snapshot, AiTaskKind operation) =>
+        snapshot.Supports(operation) || IsRecent(snapshot.Rejected.GetValueOrDefault(operation, snapshot.CheckedAt));
+
+    private bool IsRecent(DateTimeOffset checkedAt)
     {
-        var age = time.GetUtcNow() - result.CheckedAt;
-        return age >= TimeSpan.Zero && age < (result.Available ? TimeSpan.FromHours(24) : TimeSpan.FromMinutes(10));
+        var age = time.GetUtcNow() - checkedAt;
+        return age >= TimeSpan.Zero && age < UnavailableLifetime;
     }
 
     private string FileFor(string key) => Path.Combine(directory!, key + ".json");
@@ -97,25 +163,22 @@ internal sealed class NanoBananaCapabilityCache(string? directory = null, TimePr
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    private void Persist(string key, Pending entry, NanoBananaCapabilities result)
+    // The gate serializes writes so a background result cannot overwrite a newer rejection.
+    private void Persist(string key, NanoBananaCapabilities snapshot)
     {
         if (directory == null) return;
-        lock (gate)
+        var temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+        try
         {
-            if (!entries.TryGetValue(key, out var current) || current != entry) return;
-            var temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
-            try
-            {
-                Directory.CreateDirectory(directory);
-                File.WriteAllText(temp, JsonSerializer.Serialize(result));
-                File.Move(temp, FileFor(key), overwrite: true);
-            }
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(temp, JsonSerializer.Serialize(snapshot));
+            File.Move(temp, FileFor(key), overwrite: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        finally
+        {
+            try { File.Delete(temp); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            finally
-            {
-                try { File.Delete(temp); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            }
         }
     }
 }

@@ -167,7 +167,8 @@ internal static class GeminiImageApi
             }
             catch (JsonException) { }
             var reason = $"Gemini API ({(int)response.StatusCode}): {detail ?? response.ReasonPhrase}";
-            if (GeminiImageProfile.IsSpecialOperation(task)) throw new AiProviderRejectedException(reason);
+            if (GeminiImageProfile.IsSpecialOperation(task))
+                throw new AiProviderRejectedException(reason, NanoBananaProviderErrors.GeminiCapabilityUnavailable(response.StatusCode, detail));
             throw new InvalidOperationException(reason);
         }
         using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);

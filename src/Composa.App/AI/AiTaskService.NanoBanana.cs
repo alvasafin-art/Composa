@@ -1,3 +1,4 @@
+using System.Net;
 using Composa.AI;
 using Composa.Editing;
 using Composa.IO;
@@ -6,7 +7,45 @@ using SkiaSharp;
 
 namespace Composa.App.AI;
 
-internal sealed class AiProviderRejectedException(string message) : InvalidOperationException(message);
+internal sealed class AiProviderRejectedException(string message, bool capabilityUnavailable) : InvalidOperationException(message)
+{
+    internal bool CapabilityUnavailable { get; } = capabilityUnavailable;
+}
+
+internal static class NanoBananaProviderErrors
+{
+    internal static bool GeminiCapabilityUnavailable(HttpStatusCode status, string? detail)
+    {
+        if (status is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented) return true;
+        return status is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.UnprocessableEntity &&
+            detail != null && MentionsCapability(detail) && DeniesCapability(detail);
+    }
+
+    internal static bool ComfyCapabilityUnavailable(Exception error)
+    {
+        if (error is HttpRequestException { StatusCode: { } status } &&
+            (status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)status >= 500))
+            return false;
+
+        var message = error.Message;
+        if (Has(message, "quota") || Has(message, "rate limit") || Has(message, "temporarily")) return false;
+        if (Has(message, "missing_node_type")) return true;
+        return NanoBananaCapabilities.ComfyNodes.Any(node => Has(message, node)) &&
+            (DeniesCapability(message) || Has(message, "missing") || Has(message, "not installed") ||
+             Has(message, "not registered") || Has(message, "does not exist"));
+    }
+
+    private static bool MentionsCapability(string message) =>
+        Has(message, "model") || Has(message, "operation") || Has(message, "task") ||
+        Has(message, "SVG") || Has(message, "upscale") || Has(message, "decomposition");
+
+    private static bool DeniesCapability(string message) =>
+        !Has(message, "temporarily") && !Has(message, "quota") && !Has(message, "rate limit") &&
+        (Has(message, "not supported") || Has(message, "unsupported") || Has(message, "does not support") ||
+         Has(message, "not available") || Has(message, "unavailable") || Has(message, "not found"));
+
+    private static bool Has(string text, string fragment) => text.Contains(fragment, StringComparison.OrdinalIgnoreCase);
+}
 
 internal sealed class AiOperationUnavailableException(string message) : InvalidOperationException(message)
 {
@@ -24,8 +63,6 @@ public sealed partial class AiTaskService
     internal NanoBananaCapabilityCache NanoBananaCache { get; init; } = NanoBananaCapabilityCache.ForApp();
     internal HttpClient? NanoBananaTransport { get; init; }
 
-    private static readonly string[] NanoBananaComfyNodes =
-        ["LoadImage", "SaveImage", "SaveSVGNode", NanoBanana.Node3, PartnerNodes.NanoBananaSvg, PartnerNodes.NanoBananaUpscale];
 
     private sealed record ComfyCapabilityRoute(ComfyServerAddress Address, string? Credential)
     {
@@ -54,7 +91,7 @@ public sealed partial class AiTaskService
 
     private static NanoBananaCapabilities NanoBananaComfySnapshot(ComfyServerCapabilities capabilities)
     {
-        var nodes = capabilities.NodeTypes.Where(NanoBananaComfyNodes.Contains).ToHashSet(StringComparer.Ordinal);
+        var nodes = capabilities.NodeTypes.Where(NanoBananaCapabilities.ComfyNodes.Contains).ToHashSet(StringComparer.Ordinal);
         var snapshot = new ComfyServerCapabilities
         {
             Version = capabilities.Version,
@@ -64,7 +101,7 @@ public sealed partial class AiTaskService
             ModelChoices = capabilities.ModelChoices.Where(entry => nodes.Contains(entry.Key.Split('.')[0]))
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal)
         };
-        return new(default, NanoBananaComfyNodes.All(nodes.Contains), snapshot);
+        return new(default, false, snapshot);
     }
 
     private async Task<NanoBananaCapabilities> ProbeNanoBananaComfy(ComfyCapabilityRoute route, CancellationToken token)
@@ -74,12 +111,14 @@ public sealed partial class AiTaskService
         return NanoBananaComfySnapshot(await client.ReadCapabilitiesAsync(token).ConfigureAwait(false));
     }
 
-    private async Task<ComfyServerCapabilities> ReadNanoBananaComfyCapabilities(ComfyCapabilityRoute route, CancellationToken token)
+    private async Task<ComfyServerCapabilities> ReadNanoBananaComfyCapabilities(ComfyCapabilityRoute route, AiTaskKind task, CancellationToken token)
     {
         try
         {
-            return (await NanoBananaCache.GetAsync(route.Key, deadline => ProbeNanoBananaComfy(route, deadline), token)).Comfy
-                ?? throw new InvalidDataException("The cached ComfyUI capability catalog is missing.");
+            var snapshot = await NanoBananaCache.GetAsync(route.Key, deadline => ProbeNanoBananaComfy(route, deadline), token, task);
+            if (snapshot.Rejected.ContainsKey(task))
+                throw AiOperationUnavailableException.Provider("ComfyUI", "Nano Banana 3", task);
+            return snapshot.Comfy ?? throw new InvalidDataException("The cached ComfyUI capability catalog is missing.");
         }
         catch (Exception error) when (!token.IsCancellationRequested &&
             error is HttpRequestException or IOException or System.Text.Json.JsonException or OperationCanceledException)
@@ -92,7 +131,7 @@ public sealed partial class AiTaskService
     {
         try
         {
-            if (!(await NanoBananaCache.GetAsync(route.Key, route.Probe, token)).Available)
+            if (!(await NanoBananaCache.GetAsync(route.Key, route.Probe, token, task)).Supports(task))
                 throw AiOperationUnavailableException.Provider(route.Name, route.Model, task);
         }
         catch (Exception error) when (!token.IsCancellationRequested &&

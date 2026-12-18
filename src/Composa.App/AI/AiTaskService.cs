@@ -333,7 +333,7 @@ public sealed partial class AiTaskService : IAiTaskRunner
             if (!nanoUtility && (ConnectedServerUrl != client.Address.ToString() || ServerCapabilities == null || ConnectionState != ComfyConnectionState.Connected))
                 await TestConnectionAsync(linked.Token, client.Address.ToString());
             var nanoRoute = nanoUtility ? ComfyCapabilityConnection(client.Address) : null;
-            var capabilities = nanoRoute != null ? await ReadNanoBananaComfyCapabilities(nanoRoute, linked.Token)
+            var capabilities = nanoRoute != null ? await ReadNanoBananaComfyCapabilities(nanoRoute, request.Task, linked.Token)
                 : ConnectedServerUrl == client.Address.ToString() ? ServerCapabilities : null;
             if (capabilities == null)
                 throw new InvalidOperationException("The ComfyUI connection changed during this request. Retry after connecting to the desired server.");
@@ -478,8 +478,9 @@ public sealed partial class AiTaskService : IAiTaskRunner
                     catch (Exception error) when (nanoRoute != null && !linked.IsCancellationRequested &&
                         error is InvalidOperationException or IOException or HttpRequestException { StatusCode: not null })
                     {
-                        _ = ObserveNanoBananaCheck(() => NanoBananaCache.RefreshAsync(nanoRoute.Key,
-                            token => ProbeNanoBananaComfy(nanoRoute, token)));
+                        if (NanoBananaProviderErrors.ComfyCapabilityUnavailable(error))
+                            _ = ObserveNanoBananaCheck(() => NanoBananaCache.RefreshAfterRejectionAsync(nanoRoute.Key,
+                                request.Task, token => ProbeNanoBananaComfy(nanoRoute, token)));
                         throw new AiOperationUnavailableException(error.Message);
                     }
 #if CANVAS_PERFORMANCE

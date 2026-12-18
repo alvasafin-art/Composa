@@ -82,23 +82,33 @@ public class NanoBananaOperationsTests
             var providerKey = NanoBananaCapabilityCache.Key("Gemini", google.CredentialEndpoint.AbsoluteUri, NanoBanana.Model3, "fixture");
             async Task<NanoBananaCapabilities> Probe(CancellationToken check) =>
                 new(default, await NanoBananaApiCapabilities.ReadAsync(google, NanoBanana.Model3, "fixture", check, client));
-            var cache = new NanoBananaCapabilityCache(folder.FullName);
+            var clock = new TestClock();
+            var cache = new NanoBananaCapabilityCache(folder.FullName, clock);
             Assert.True((await cache.GetAsync(providerKey, Probe, token)).Available);
             Assert.Equal("/v1beta/models/gemini-nano-banana-3", handler.Path);
             Assert.Equal("fixture", handler.Key);
             Assert.Equal(1, handler.Requests);
 
-            var restored = new NanoBananaCapabilityCache(folder.FullName);
-            Assert.True((await restored.GetAsync(providerKey, Probe, token)).Available);
+            clock.Now += TimeSpan.FromDays(90);
+            var restored = new NanoBananaCapabilityCache(folder.FullName, clock);
+            Assert.True((await restored.GetAsync(providerKey, Probe, token, AiTaskKind.GenerateSvg)).Supports(AiTaskKind.GenerateSvg));
             Assert.Equal(1, handler.Requests);
-            handler.Body = """{"name":"models/another-model"}""";
-            Assert.False((await restored.RefreshAsync(providerKey, Probe)).Available);
-            Assert.False((await restored.GetAsync(providerKey, Probe, token)).Available);
+
+            // The model metadata can still be positive after the operation itself was rejected.
+            await restored.RefreshAfterRejectionAsync(providerKey, AiTaskKind.GenerateSvg, Probe);
+            var reopened = new NanoBananaCapabilityCache(folder.FullName, clock);
+            Assert.False((await reopened.GetAsync(providerKey, Probe, token, AiTaskKind.GenerateSvg)).Supports(AiTaskKind.GenerateSvg));
+            Assert.True((await reopened.GetAsync(providerKey, Probe, token, AiTaskKind.Upscale)).Supports(AiTaskKind.Upscale));
             Assert.Equal(2, handler.Requests);
 
-            var otherKey = NanoBananaCapabilityCache.Key("Gemini", google.CredentialEndpoint.AbsoluteUri, NanoBanana.Model3, "different-key");
-            Assert.False((await restored.GetAsync(otherKey, Probe, token)).Available);
+            clock.Now += TimeSpan.FromMinutes(11);
+            Assert.True((await reopened.GetAsync(providerKey, Probe, token, AiTaskKind.GenerateSvg)).Supports(AiTaskKind.GenerateSvg));
             Assert.Equal(3, handler.Requests);
+
+            handler.Body = """{"name":"models/another-model"}""";
+            var otherKey = NanoBananaCapabilityCache.Key("Gemini", google.CredentialEndpoint.AbsoluteUri, NanoBanana.Model3, "different-key");
+            Assert.False((await reopened.GetAsync(otherKey, Probe, token, AiTaskKind.GenerateSvg)).Supports(AiTaskKind.GenerateSvg));
+            Assert.Equal(4, handler.Requests);
             Assert.All(folder.GetFiles(), file => Assert.DoesNotContain("fixture", File.ReadAllText(file.FullName)));
         }
         finally { folder.Delete(recursive: true); }
@@ -111,7 +121,7 @@ public class NanoBananaOperationsTests
     }
 
     [Fact]
-    public async Task Expired_cache_entries_recheck_and_concurrent_starts_share_the_probe()
+    public async Task Concurrent_starts_share_the_probe_and_cancelling_a_caller_preserves_the_result()
     {
         var token = TestContext.Current.CancellationToken;
         var clock = new TestClock();
@@ -133,19 +143,68 @@ public class NanoBananaOperationsTests
         Assert.True((await cache.GetAsync("model", Probe, token)).Available);
         Assert.Equal(1, probes);
 
-        clock.Now += TimeSpan.FromHours(25);
+        clock.Now += TimeSpan.FromDays(90);
         Assert.True((await cache.GetAsync("model", Probe, token)).Available);
-        Assert.Equal(2, probes);
+        Assert.Equal(1, probes);
     }
 
     [Fact]
-    public async Task Gemini_rejection_refreshes_the_connection_without_reposting()
+    public async Task Comfy_keeps_positive_operations_even_when_a_missing_operation_expires()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var clock = new TestClock();
+        var cache = new NanoBananaCapabilityCache(clock: clock);
+        var probes = 0;
+        Task<NanoBananaCapabilities> Probe(CancellationToken _)
+        {
+            probes++;
+            return Task.FromResult(new NanoBananaCapabilities(default, false, new ComfyServerCapabilities
+            {
+                NodeTypes = [PartnerNodes.NanoBananaSvg, "SaveSVGNode", "LoadImage", "SaveImage", NanoBanana.Node3]
+            }));
+        }
+        Assert.False((await cache.GetAsync("server", Probe, token, AiTaskKind.Upscale)).Supports(AiTaskKind.Upscale));
+        Assert.Equal(1, probes);
+        clock.Now += TimeSpan.FromDays(90);
+        Assert.True((await cache.GetAsync("server", Probe, token, AiTaskKind.GenerateSvg)).Supports(AiTaskKind.GenerateSvg));
+        Assert.True((await cache.GetAsync("server", Probe, token, AiTaskKind.DecomposeImage)).Supports(AiTaskKind.DecomposeImage));
+        Assert.Equal(1, probes);
+        var release = new TaskCompletionSource<NanoBananaCapabilities>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshing = cache.GetAsync("server", _ => release.Task, token, AiTaskKind.Upscale);
+        try
+        {
+            Assert.False(refreshing.IsCompleted);
+            var svg = cache.GetAsync("server", Probe, token, AiTaskKind.GenerateSvg);
+            Assert.True(svg.IsCompletedSuccessfully);
+            Assert.True((await svg).Supports(AiTaskKind.GenerateSvg));
+        }
+        finally { release.SetResult(await Probe(token)); }
+        Assert.False((await refreshing).Supports(AiTaskKind.Upscale));
+        Assert.Equal(2, probes);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "GeminiNanoBanana3SVG unavailable due to rate limit", false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "GeminiNanoBanana3SVG missing", false)]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"type":"missing_node_type"}}""", true)]
+    [InlineData(HttpStatusCode.BadRequest, "Custom validation failed for GeminiNanoBanana3SVG", false)]
+    public void Comfy_distinguishes_missing_nodes_from_transient_errors(HttpStatusCode status, string message, bool unavailable)
+    {
+        Assert.Equal(unavailable, NanoBananaProviderErrors.ComfyCapabilityUnavailable(new HttpRequestException(message, null, status)));
+        Assert.False(NanoBananaProviderErrors.ComfyCapabilityUnavailable(new IOException("Connection closed.")));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "SVG endpoint unavailable", true)]
+    [InlineData(HttpStatusCode.TooManyRequests, "SVG endpoint unavailable due to rate limit", false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "SVG endpoint temporarily unavailable", false)]
+    public async Task Gemini_rechecks_only_when_the_operation_is_unavailable(HttpStatusCode status, string message, bool unavailable)
     {
         var token = TestContext.Current.CancellationToken;
         const string keyName = "COMPOSA_IMAGE_API_KEY";
         var previous = Environment.GetEnvironmentVariable(keyName);
         Environment.SetEnvironmentVariable(keyName, "fixture");
-        using var handler = new RejectingGeminiHandler();
+        using var handler = new RejectingGeminiHandler(status, message, unavailable);
         using var client = new HttpClient(handler);
         try
         {
@@ -161,22 +220,26 @@ public class NanoBananaOperationsTests
             Assert.Equal(1, handler.Checks);
             var rejection = await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
                 service.RunDirectImageAsync(editor, generator, request, () => true, token));
-            Assert.Contains("SVG endpoint unavailable", rejection.Message);
-
-            // The next launch joins the refresh, sees the revoked model and never posts again.
-            await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
-                service.RunDirectImageAsync(editor, generator, request, () => true, token));
-            Assert.Equal(2, handler.Checks);
+            Assert.Contains(message, rejection.Message);
             Assert.Equal(1, handler.Submissions);
+
+            // This is a new user launch. A transient refusal keeps the positive cache.
+            var next = await Assert.ThrowsAsync<AiOperationUnavailableException>(() =>
+                service.RunDirectImageAsync(editor, generator, request, () => true, token));
+            if (unavailable) await handler.Rechecked.Task.WaitAsync(token);
+            else Assert.Contains(message, next.Message);
+            Assert.Equal(unavailable ? 2 : 1, handler.Checks);
+            Assert.Equal(unavailable ? 1 : 2, handler.Submissions);
             Assert.Equal(0, session.History.Count);
         }
         finally { Environment.SetEnvironmentVariable(keyName, previous); }
     }
 
-    private sealed class RejectingGeminiHandler : HttpMessageHandler
+    private sealed class RejectingGeminiHandler(HttpStatusCode status, string message, bool unavailable) : HttpMessageHandler
     {
         internal int Checks { get; private set; }
         internal int Submissions { get; private set; }
+        internal TaskCompletionSource Rechecked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -184,11 +247,12 @@ public class NanoBananaOperationsTests
             if (request.Method == HttpMethod.Post)
             {
                 Submissions++;
-                return Response(HttpStatusCode.Forbidden, """{"error":{"message":"SVG endpoint unavailable"}}""");
+                return Response(status, JsonSerializer.Serialize(new { error = new { message } }));
             }
             Assert.Equal(HttpMethod.Get, request.Method);
             Checks++;
-            return Submissions == 0
+            if (Checks == 2) Rechecked.TrySetResult();
+            return Submissions == 0 || !unavailable
                 ? Response(HttpStatusCode.OK, """{"name":"models/gemini-nano-banana-3"}""")
                 : Response(HttpStatusCode.NotFound, "{}");
         }

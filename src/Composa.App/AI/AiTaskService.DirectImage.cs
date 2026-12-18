@@ -267,7 +267,8 @@ public sealed partial class AiTaskService
         }
         catch (AiProviderRejectedException error) when (nanoRoute != null)
         {
-            _ = ObserveNanoBananaCheck(() => NanoBananaCache.RefreshAsync(nanoRoute.Key, nanoRoute.Probe));
+            if (error.CapabilityUnavailable)
+                _ = ObserveNanoBananaCheck(() => NanoBananaCache.RefreshAfterRejectionAsync(nanoRoute.Key, request.Task, nanoRoute.Probe));
             Operation = new() { Status = AiOperationStatus.Failed, Stage = "Failed", Error = error.Message };
             StateChanged?.Invoke();
             throw new AiOperationUnavailableException(error.Message);
