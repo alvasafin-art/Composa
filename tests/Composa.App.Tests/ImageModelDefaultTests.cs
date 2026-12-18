@@ -61,6 +61,14 @@ public class ImageModelDefaultTests
             var button = Find("AiRun");
             Assert.False(button.IsEffectivelyEnabled);
             Assert.Equal(Palette.Selected, button.Background);
+            var arrow = Find("AiRunVariants");
+            Assert.False(arrow.IsEffectivelyEnabled);
+            var arrowFace = Assert.IsType<Border>(arrow.Content);
+            Assert.Equal(Palette.Selected, arrowFace.Background);
+            Assert.True(arrowFace.Child!.IsEffectivelyVisible);
+            Assert.Equal(1, arrowFace.Child.Opacity);
+            var composer = Assert.IsType<Border>(arrow.GetVisualAncestors().First(element => element is Border { Name: "AiComposer" }));
+            Assert.True(arrow.TranslatePoint(new Point(arrow.Bounds.Width, 0), composer)!.Value.X <= composer.Bounds.Width);
             Assert.True(Screenshots.Save(window, $"ai-create-empty-{language}"));
             var prompt = Assert.Single(window.GetVisualDescendants().OfType<AiPromptField>(), field => field.IsEffectivelyVisible);
             prompt.Text = "A leaf";

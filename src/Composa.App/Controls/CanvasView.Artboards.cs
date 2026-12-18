@@ -144,6 +144,7 @@ public sealed partial class CanvasView
         ParkArtboardFrame();
         ClearArtboardCopy();
         ClearArtboardMove();
+        ClearArtboardResize();
         origin += new Vector(offset.X * UnitsPerPixel, offset.Y * UnitsPerPixel);
         moveGroupScope = moveHover = null;
         cropRect = null;
@@ -218,6 +219,15 @@ public sealed partial class CanvasView
         var movingName = HasCanvasTitle ? OriginalArtboardName(session!) : offset != default ? active?.Name : null;
         var moved = movingName == null ? SKRect.Empty : view.MapRect(session!.Document.Bounds);
         var draft = drag == Drag.Artboard ? view.MapRect(ArtboardDraft(pressDocument, currentDocument)) : (SKRect?)null;
+        SKRect? resizeFrame = null;
+        if (session?.Tool == Tool.Artboard && active is { IsPasteboard: false } && copy == null && offset == default &&
+            !artboardDrawing && drag != Drag.Artboard)
+        {
+            var bounds = artboardResize is { } resize ? ArtboardResizeBounds(resize, currentDocument) : active.Bounds;
+            bounds.Offset(-active.X, -active.Y);
+            resizeFrame = view.MapRect(bounds);
+            if (artboardResize != null) selectedBoard = null;
+        }
         return new ArtboardOverlay(
             target =>
             {
@@ -237,7 +247,7 @@ public sealed partial class CanvasView
                     if (id == selectedBoard && offset != default) continue;
                     paint.Color = id == selectedBoard ? accent : text;
                     target.DrawText(name, rect.Left, rect.Top - 5, SKTextAlign.Left, font, paint);
-                    if (id == selectedBoard) DrawArtboardFrame(target, rect, accent);
+                    if (id == selectedBoard && resizeFrame == null) DrawArtboardFrame(target, rect, accent);
                 }
                 if (movingName != null)
                 {
@@ -252,6 +262,7 @@ public sealed partial class CanvasView
                     target.DrawRect(value, paint);
                     DrawArtboardFrame(target, value, accent);
                 }
+                if (resizeFrame is { } border) DrawArtboardFrame(target, border, accent, edgeHandles: true);
                 if (copy != null) DrawArtboardCopy(target, copy, font, accent);
             },
             () =>

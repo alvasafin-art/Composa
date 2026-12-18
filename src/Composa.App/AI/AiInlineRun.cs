@@ -49,7 +49,7 @@ internal sealed class AiInlineRun
     private StackPanel? label;
     private string? toolbarAction;
     private bool Toolbar => toolbarAction != null;
-    private const double ActionWidth = 98, ActionHeight = 30;
+    private const double ActionWidth = 88, ActionHeight = 30;
     private double ToolbarWidth => ActionWidth + (supportsVariants ? ActionHeight + 1 : 0);
     private Phase phase;
     private long entered;
@@ -251,7 +251,18 @@ internal sealed class AiInlineRun
         progress.Background = Toolbar ? Palette.SegmentSelected : Brushes.White;
         var variants = phase == Phase.Ready;
         more.Flyout = variants ? variantMenu : null;
-        more.Content = Toolbar ? Icons.Create(Icons.ChevronDown, 12, Palette.Panel) :
+        if (Toolbar && !more.IsEnabled)
+        {
+            var arrow = Icons.Create(Icons.ChevronDown, 14, Palette.Secondary);
+            arrow.Opacity = 1;
+            more.Content = new Border
+            {
+                Background = Palette.Selected, CornerRadius = more.CornerRadius,
+                Width = ActionHeight, Height = ActionHeight,
+                Child = arrow
+            };
+        }
+        else more.Content = Toolbar ? Icons.Create(Icons.ChevronDown, 12, Palette.Panel) :
             Busy ? Icons.Create(Icons.Close, 11) : Ui.DropArrow();
         var hint = variants ? "Number of variants" : "Cancel";
         Locale.Tip(more, hint);

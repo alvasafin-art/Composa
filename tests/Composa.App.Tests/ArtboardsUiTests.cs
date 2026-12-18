@@ -82,6 +82,53 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
         Pump();
     }
 
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Artboard_edges_resize_the_existing_board_and_keep_world_layer_positions(bool corner)
+    {
+        var session = Setup(0, false);
+        var window = new MainWindow { Width = 1300, Height = 870 };
+        window.Settings.CheckForUpdates = false;
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.SelectTool(Tool.Artboard);
+            window.Canvas.FitAllArtboards();
+            await Settle(window.Canvas);
+            var board = session.ActiveArtboard!;
+            var layer = board.Contents.Layers.Single(layer => layer.Name == "Painting");
+            var original = layer.Transform;
+            var originalBounds = board.Bounds;
+            var start = corner ? At(0, 0) : At(originalBounds.Width, 70);
+            var end = corner ? At(-16, -22) : At(originalBounds.Width - 37, 70);
+            var history = session.History.CurrentId;
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            Pump();
+            Assert.Equal(originalBounds, session.ActiveArtboard!.Bounds);
+            Assert.Equal(history, session.History.CurrentId);
+            window.MouseUp(end, MouseButton.Left);
+            Pump();
+            var resized = session.ActiveArtboard!;
+            var expected = corner ? new SKRectI(-16, -22, originalBounds.Right, originalBounds.Bottom)
+                : new SKRectI(0, 0, originalBounds.Right - 37, originalBounds.Bottom);
+            Assert.Equal(expected, resized.Bounds);
+            Assert.Single(session.Artboards);
+            Assert.Equal(board.Id, resized.Id);
+            var transform = resized.Contents.Find(layer.Id)!.Transform;
+            Assert.Equal(original.X, resized.X + transform.X);
+            Assert.Equal(original.Y, resized.Y + transform.Y);
+            session.Undo();
+            Assert.Equal(originalBounds, session.ActiveArtboard!.Bounds);
+            Assert.Equal(history, session.History.CurrentId);
+        }
+        finally { session.MarkEmbeddedSaved(); window.Close(); }
+
+        Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, y)), window)!.Value;
+    }
+
     [AvaloniaFact]
     public async Task Crop_and_artboard_share_the_tool_slot_across_conversion_undo_and_tabs()
     {
@@ -577,6 +624,8 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
             window.MouseDown(label, MouseButton.Left, RawInputModifiers.Alt);
             window.MouseMove(end, RawInputModifiers.Alt | RawInputModifiers.LeftMouseButton);
             Assert.True(window.Canvas.IsDragging);
+            var outline = Assert.IsType<SKRect>(window.Canvas.ArtboardCopyPreviewBounds);
+            Assert.Equal(SKRect.Create(source.X + 80, source.Y + 300, source.Contents.Width, source.Contents.Height), outline);
             var started = Stopwatch.GetTimestamp();
             while (!window.Canvas.ArtboardCopyPreviewReady && Stopwatch.GetElapsedTime(started).TotalSeconds < 10)
             {
