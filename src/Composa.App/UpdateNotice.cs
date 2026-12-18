@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
 
 namespace Composa.App;
 
@@ -25,7 +24,7 @@ public sealed class UpdateNotice : Border
         message.VerticalAlignment = VerticalAlignment.Center;
         message.TextWrapping = TextWrapping.Wrap;
         Add(row, message, 0);
-        install = Ui.TextButton("Download changes", () => Install?.Invoke());
+        install = Ui.TextButton("Download update", () => Install?.Invoke());
         install.IsVisible = false;
         Add(row, install, 1);
         Add(row, Ui.TextButton("Release notes", () => OpenReleasePage?.Invoke()), 2);
@@ -51,7 +50,7 @@ public sealed class UpdateNotice : Border
         message.Text = Locale.Message($"Composa {version} is available. You are running {AppInfo.Version}.");
         IsVisible = true;
         install.IsVisible = canInstall;
-        SetAction("Download changes", true);
+        SetAction("Download update", true);
     }
 
     public void SetAction(string label, bool enabled)
@@ -81,12 +80,4 @@ public sealed class UpdateNotice : Border
         try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or System.IO.IOException or InvalidOperationException) { }
     }
-
-    /// <summary>Runs the check off the UI thread and brings the answer back onto it.</summary>
-    public static void RunInBackground(UpdateCheck check, Action<UpdateResult> then) =>
-        _ = Task.Run(async () =>
-        {
-            var result = await check.Run(manual: false);
-            await Dispatcher.UIThread.InvokeAsync(() => then(result));
-        });
 }

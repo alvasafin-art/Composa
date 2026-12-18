@@ -103,32 +103,13 @@ public class UpdateCheckTests
     }
 
     [Fact]
-    public async Task An_automatic_check_asks_at_most_once_a_day()
+    public async Task Two_launches_can_find_different_releases_on_the_same_day()
     {
         var settings = Fresh();
-        var source = new Source(Release("v1.1.0"));
-        var clock = DateTime.UtcNow;
-        var check = Check(source, settings, now: () => clock);
-
-        Assert.Equal(UpdateOutcome.Available, (await check.Run(manual: false)).Outcome);
-        Assert.Equal(1, source.Calls);
-
-        clock += TimeSpan.FromHours(23);
-        Assert.Equal(UpdateOutcome.TooSoon, (await check.Run(manual: false)).Outcome);
-        Assert.Equal(1, source.Calls); // No second request.
-
-        // A manual check ignores the interval entirely, and counts as a check: having just asked
-        // the server, there is no reason for an automatic check to ask again an hour later.
-        Assert.Equal(UpdateOutcome.Available, (await check.Run(manual: true)).Outcome);
-        Assert.Equal(2, source.Calls);
-
-        clock += TimeSpan.FromHours(2);
-        Assert.Equal(UpdateOutcome.TooSoon, (await check.Run(manual: false)).Outcome);
-        Assert.Equal(2, source.Calls);
-
-        clock += TimeSpan.FromHours(23);
-        Assert.Equal(UpdateOutcome.Available, (await check.Run(manual: false)).Outcome);
-        Assert.Equal(3, source.Calls);
+        var first = await Check(new Source(Release("v1.0.0")), settings).Run(manual: false);
+        var next = await Check(new Source(Release("v1.1.0")), settings).Run(manual: false);
+        Assert.Equal(UpdateOutcome.UpToDate, first.Outcome);
+        Assert.Equal(UpdateOutcome.Available, next.Outcome);
     }
 
     [Fact]
@@ -141,12 +122,10 @@ public class UpdateCheckTests
         Assert.Equal(UpdateOutcome.Skipped, skipped.Outcome);
         Assert.False(skipped.ShouldNotify);
 
-        settings.LastUpdateCheck = null;
         var later = await Check(new Source(Release("v1.2.0")), settings).Run(manual: false);
         Assert.Equal(UpdateOutcome.Available, later.Outcome);
 
         // Asking explicitly reports it even if that version was skipped.
-        settings.LastUpdateCheck = null;
         var asked = await Check(new Source(Release("v1.1.0")), settings).Run(manual: true);
         Assert.Equal(UpdateOutcome.Available, asked.Outcome);
     }
@@ -179,7 +158,7 @@ public class UpdateCheckTests
     /// A failed check waits its turn exactly like a successful one.
     /// </summary>
     [Fact]
-    public async Task A_failed_check_still_counts_as_having_checked()
+    public async Task A_failed_check_pauses_automatic_checks_until_retry_or_manual_success()
     {
         var settings = Fresh();
         var source = new Source(throws: new HttpRequestException("no route to host"));
@@ -188,15 +167,20 @@ public class UpdateCheckTests
 
         Assert.Equal(UpdateOutcome.Failed, (await check.Run(manual: false)).Outcome);
         Assert.Equal(1, source.Calls);
-        Assert.NotNull(settings.LastUpdateCheck);
+        Assert.NotNull(settings.LastFailedUpdateCheck);
 
-        clock += TimeSpan.FromMinutes(5); // As if the application were relaunched.
+        clock += TimeSpan.FromMinutes(1); // As if the application were relaunched.
         Assert.Equal(UpdateOutcome.TooSoon, (await check.Run(manual: false)).Outcome);
         Assert.Equal(1, source.Calls); // Not a second request.
 
-        clock += TimeSpan.FromHours(25);
+        clock += TimeSpan.FromMinutes(4);
         Assert.Equal(UpdateOutcome.Failed, (await check.Run(manual: false)).Outcome);
         Assert.Equal(2, source.Calls);
+
+        var workingCheck = Check(new Source(Release("v1.1.0")), settings, now: () => clock);
+        Assert.Equal(UpdateOutcome.Available, (await workingCheck.Run(manual: true)).Outcome);
+        Assert.Null(settings.LastFailedUpdateCheck);
+        Assert.Equal(UpdateOutcome.Available, (await workingCheck.Run(manual: false)).Outcome);
     }
 
     [Fact]

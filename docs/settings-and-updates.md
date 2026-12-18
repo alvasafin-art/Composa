@@ -15,9 +15,9 @@ On Linux the XDG environment variables are honoured if you set them. The pipe an
 
 ## Updates
 
-Help > Check for Updates checks the release feed. Windows Studio 12 and later installations offer **Download changes**, followed by **Restart to update**. Keep the extracted portable folder together, including its `packages` directory and, from Studio 13, `portable-baseline.json`. Studio 13 builds its initial baseline locally when you first download changes. The editor uses that local baseline to reconstruct the new version from verified patches. If a patch is unavailable, the editor offers a retry and a link to the release. Studio 11 and earlier require one manual upgrade to an update-enabled installation.
+Help > Check for Updates checks the release feed. Current Windows Studio installations offer **Download update**, followed by **Restart to update**. The editor uses verified patches when possible and downloads the verified full package when it cannot use them or the patches would take more data. Keep the extracted portable folder together so Composa can reuse its local files for smaller updates. Older builds that cannot complete a patch-only update can be upgraded once using the current installer or portable ZIP.
 
-Help > Check for Updates Automatically checks once a day at launch. You can dismiss the notice or skip a particular version. Stable installations follow stable releases, and Studio previews can receive newer previews.
+Help > Check for Updates Automatically checks in the background when the editor opens. After a failed check, automatic checks pause for five minutes. You can dismiss the notice or skip a particular version. Stable installations follow stable releases, and Studio previews can receive newer previews.
 
 A Composa installed from a `.deb` or `.rpm` package is updated by your package manager, and the Help menu says so instead of offering to check. To stop the automatic check on any build, set the environment variable `COMPOSA_DISABLE_UPDATE_CHECK` to 1.
 
