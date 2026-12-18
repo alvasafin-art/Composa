@@ -42,6 +42,7 @@ Requires:       fontconfig
 Requires:       libstdc++
 # Needed only to open HEIC, AVIF, TIFF and camera RAW, so it is a suggestion rather than a need.
 Recommends:     ImageMagick
+Recommends:     libEGL.so.1()(64bit), libGLESv2.so.2()(64bit), libGL.so.1()(64bit)
 
 %description
 Composa is a layer-based image editor with Photoshop-style tools and shortcuts:

@@ -64,7 +64,9 @@ public static class LocalSelectionRuntime
         if (process.ExitCode != 0)
         {
             Trace.WriteLine(detail);
-            throw new InvalidOperationException("The local selection runtime setup failed. Check Python 3.12 and the package downloads, then retry.");
+            throw new InvalidOperationException(OperatingSystem.IsLinux()
+                ? "Local selection setup failed. Check Python 3.12, the system EGL and OpenGL libraries, and the package downloads."
+                : "The local selection runtime setup failed. Check Python 3.12 and the package downloads, then retry.");
         }
     }
 

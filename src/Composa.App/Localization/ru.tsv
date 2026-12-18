@@ -3713,3 +3713,4 @@ Refine edges	Уточнение краёв
 Subject selection	Выделение объектов
 Object selection	Выделение объектов
 MIT + DINOv3 · conditions apply	MIT + DINOv3 · с ограничениями
+Local selection setup failed. Check Python 3.12, the system EGL and OpenGL libraries, and the package downloads.	Не удалось установить среду выделения. Проверьте Python 3.12, библиотеки EGL и OpenGL и загрузку пакетов.

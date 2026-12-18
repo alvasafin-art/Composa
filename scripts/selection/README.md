@@ -1,6 +1,6 @@
 # Local object selection
 
-In Composa, open **AI Settings → Models**. Install MagicTouch V2 INT8 and BiRefNet V1 Lite Matting. Install BiRefNet V2 Lite DIS5K to use **Refine openings**. Click **Install local selection runtime** to create a separate Python 3.12 environment in Composa's AI storage. The installer uses the Python 3.12 launcher on Windows or `python3.12` on the PATH on Linux. The editor's selection worker uses the installed packages and hash-checked local weights after setup.
+In Composa, open **AI Settings → Models**. Install MagicTouch V2 INT8 and BiRefNet V1 Lite Matting. Install BiRefNet V2 Lite DIS5K to use **Refine openings**. Click **Install local selection runtime** to create a separate Python 3.12 environment in Composa's AI storage. The installer uses the Python 3.12 launcher on Windows or `python3.12` on the PATH on Linux. On Linux, the runtime also needs the system EGL and OpenGL libraries (libegl1, libgles2 and libgl1 on Debian and Ubuntu). The editor uses the installed Python packages and hash-checked local weights after setup.
 
 To reuse an existing compatible runtime, set `COMPOSA_SELECTION_PYTHON` to its Python executable before starting Composa. For a CUDA environment, run `python scripts/selection/setup.py <AI-storage>/selection-runtime --torch-index https://download.pytorch.org/whl/cu130`. MagicTouch inference runs on the CPU. BiRefNet V1 can use CUDA if local selection GPU acceleration is enabled.
 

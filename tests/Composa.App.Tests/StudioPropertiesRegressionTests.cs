@@ -484,7 +484,7 @@ public sealed class StudioPropertiesRegressionTests
 
     private static EditorSession Photo(MainWindow window, int width = 0)
     {
-        using var photo = SKBitmap.Decode(Path.Combine(Screenshots.Folder, "../../docs/design/auto-layout-library/assets/coffee.jpg"));
+        using var photo = Assert.IsType<SKBitmap>(SKBitmap.Decode(Path.Combine(Screenshots.Root, "docs/design/auto-layout-library/assets/coffee.jpg")));
         using var scaled = width == 0 ? null : photo.Resize(new SKImageInfo(width, 224), new SKSamplingOptions(SKFilterMode.Linear));
         var bitmap = (scaled ?? photo).Copy();
         var session = EditorSession.NewCanvas(bitmap.Width, bitmap.Height);
