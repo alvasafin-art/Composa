@@ -24,18 +24,19 @@ internal sealed unsafe class MediaPipeSelection : IDisposable
 
     internal MediaPipeSelection(string path)
     {
-        var utf8 = Marshal.StringToCoTaskMemUTF8(path);
-        try
+        // Open the file in .NET so Unicode paths work on Windows. MediaPipe copies the model buffer at creation.
+        var model = File.ReadAllBytes(path);
+        fixed (byte* data = model)
         {
             var options = new BaseOptions
             {
-                ModelPath = utf8,
+                ModelBuffer = (nint)data,
+                ModelBufferCount = (uint)model.Length,
                 Delegate = 1,
                 HostSystem = OperatingSystem.IsWindows() ? 3 : 1
             };
             Check(MpInteractiveSegmenterCreate(in options, out segmenter, out var error), error);
         }
-        finally { Marshal.FreeCoTaskMem(utf8); }
     }
 
     internal SKBitmap Segment(SKBitmap source, int promptWidth, int promptHeight, SKPointI? point, SKRectI? box, CancellationToken cancellation)

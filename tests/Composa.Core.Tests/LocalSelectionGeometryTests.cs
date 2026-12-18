@@ -28,6 +28,32 @@ public class LocalSelectionGeometryTests
         Assert.True(ModelRunner.CanRun(LocalSelectionModels.Openings), "The BiRefNet V2 FP16 ONNX weights are missing.");
     }
 
+    [NativeSelectionCiFact]
+    public void MagicTouch_accepts_weights_in_a_non_ascii_path()
+    {
+        var directory = Directory.CreateTempSubdirectory("composa-модели-");
+        var model = Path.Combine(directory.FullName, LocalSelectionModels.MagicTouch.File);
+        try
+        {
+            File.Copy(LocalSelectionModels.MagicTouch.Path, model);
+            using var selection = new MediaPipeSelection(model);
+            using var image = Pixels.NewColor(160, 120);
+            image.Erase(SKColors.White);
+            using (var canvas = new SKCanvas(image))
+            using (var paint = new SKPaint { Color = SKColors.DarkRed, IsAntialias = true })
+                canvas.DrawCircle(80, 60, 34, paint);
+
+            using var mask = selection.Segment(image, image.Width, image.Height, new SKPointI(80, 60), null, default);
+            Assert.Equal(255, mask.GetPixel(80, 60).Alpha);
+            Assert.Equal(0, mask.GetPixel(0, 0).Alpha);
+        }
+        finally
+        {
+            File.Delete(model);
+            directory.Delete();
+        }
+    }
+
     [Fact]
     public void Background_removal_multiplies_existing_alpha_without_altering_rgb_or_profile()
     {
