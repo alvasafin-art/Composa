@@ -149,7 +149,7 @@ public class GeminiImageTests
         };
         var generator = gemini ? Model(request.Task) : new DirectImageGenerator(ImageGenerationRoute.DirectApi, "",
             "https://openrouter.ai/api/v1", GeminiImageProfile.GatewayModel) { Task = request.Task };
-        using var inputs = AiTaskInputs.Prepare(session, request);
+        using var inputs = AiTaskInputPreparer.Prepare(session, request);
         using var edit = new DirectImageEdit(inputs, request, generator);
         var settings = edit.ResolutionSettings(generator, values, gemini);
         var frame = full ? session.Document.Bounds : AutomaticAiMask.Geometry(selectionBounds, session.Document.Bounds).Bounds;
