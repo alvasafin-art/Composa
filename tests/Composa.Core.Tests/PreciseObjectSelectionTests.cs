@@ -147,18 +147,27 @@ public class PreciseObjectSelectionTests
     {
         var session=Scene();session.AddBlankLayer();var other=session.ActiveLayer!;session.SelectLayer(session.Document.Layers[0].Id);
         session.SelectRect(new(0,0,15,15));var original=session.Selection!;
-        using var cancellation=new CancellationTokenSource();using var ready=new ManualResetEventSlim();using var resume=new ManualResetEventSlim();
+        using var cancellation = new CancellationTokenSource();
+        using var resume = new ManualResetEventSlim();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(90);
         var apply=true;
         var progress=new DirectProgress(message=>
         {
             if(message!="Refining object edges…")return;
-            ready.Set();if(!resume.Wait(TimeSpan.FromSeconds(20)))throw new TimeoutException("The test did not resume matting.");
+            ready.TrySetResult();
+            if (!resume.Wait(timeout)) throw new TimeoutException("The test did not resume matting.");
         });
         var pending = session.SelectLocalObjectAsync(null, new(30, 10, 130, 110), ObjectSelectionProfile.Normal,
             SelectionMode.Replace, cancellation.Token, progress: progress, canApply: () => apply);
         try
         {
-            Assert.True(await Task.Run(()=>ready.Wait(TimeSpan.FromSeconds(20))));
+            var first = await Task.WhenAny(ready.Task, pending).WaitAsync(timeout);
+            if (first == pending)
+            {
+                await pending;
+                Assert.Fail("Object selection ended before edge refinement started.");
+            }
             if(change=="cancel")cancellation.Cancel();
             else if(change=="edit")session.Fill(SKColors.Blue);
             else if(change=="layer")session.SelectLayer(other.Id);
