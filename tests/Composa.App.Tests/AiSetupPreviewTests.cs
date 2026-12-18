@@ -260,6 +260,9 @@ public sealed class AiSetupPreviewTests
             var prompt = Find<TextBox>("EnhancerInstructions");
             if (full)
             {
+                // A short instruction now fits the wider single editor. Exercise scrolling with a long draft.
+                prompt.Text = string.Join("\n", Enumerable.Repeat(prompt.Text, 8));
+                Pump();
                 var viewer = prompt.GetVisualDescendants().OfType<ScrollViewer>().First();
                 view.MouseWheel(prompt.TranslatePoint(new Point(25, 25), view)!.Value, new Vector(0, -1), RawInputModifiers.None);
                 Pump();

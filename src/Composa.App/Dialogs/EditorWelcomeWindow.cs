@@ -100,7 +100,14 @@ internal sealed class EditorWelcomeWindow : StudioWindow
         RefreshPreview();
     }
 
-    private Control AccentOptions()
+    private Control AccentOptions() => AccentOptions(selection.Accent, key =>
+    {
+        selection = selection with { Accent = key };
+        (Application.Current as App)?.ApplyTheme(selection.Theme, key);
+        RefreshPreview();
+    });
+
+    internal static Control AccentOptions(string accent, Action<string> select)
     {
         var swatches = Ui.Row(14);
         var buttons = new List<Button>();
@@ -108,10 +115,8 @@ internal sealed class EditorWelcomeWindow : StudioWindow
         {
             var button = Ui.TextButton("", () =>
             {
-                selection = selection with { Accent = key };
-                (Application.Current as App)?.ApplyTheme(selection.Theme, key);
+                select(key);
                 foreach (var item in buttons) item.BorderThickness = new Thickness(item.Tag as string == key ? 2 : 0);
-                RefreshPreview();
             });
             button.Name = "Accent_" + key;
             button.Tag = key;
@@ -123,7 +128,7 @@ internal sealed class EditorWelcomeWindow : StudioWindow
             button.Padding = default;
             button.Background = Brushes.Transparent;
             button.BorderBrush = Palette.Foreground;
-            button.BorderThickness = new Thickness(selection.Accent == key ? 2 : 0);
+            button.BorderThickness = new Thickness(accent == key ? 2 : 0);
             var label = Locale.T(key switch { "blue" => "Blue", "mint" => "Mint", "lilac" => "Lilac", "terracotta" => "Terracotta", _ => "Neutral" });
             Avalonia.Automation.AutomationProperties.SetName(button, label);
             ToolTip.SetTip(button, label);

@@ -537,6 +537,101 @@ public class QwenImageTests
     }
 
     [AvaloniaFact]
+    public async Task Studio_preferences_screen_review()
+    {
+        var app = Assert.IsType<App>(Application.Current);
+        var original = (Locale.Language, app.CurrentTheme, app.CurrentAccent);
+        Locale.Language = "ru";
+        app.ApplyTheme(EditorTheme.Classic, "neutral");
+        var settings = new Settings { Language = "ru", EnhancerProvider = "codex", ComfyServerUrl = "http://localhost:8188" };
+        var connection = new Connection { MissingHelper = true };
+        var service = new AiTaskService(() => settings.ComfyServerUrl, Engines, _ => connection);
+        var owner = new Window { Width = 1220, Height = 840 };
+        owner.Show();
+        try
+        {
+            var pending = AiDialogs.SettingsDialog(owner, settings, service, page: 6);
+            if (pending.IsFaulted) await pending;
+            var dialog = Assert.Single(owner.OwnedWindows);
+            dialog.Width = 1220;
+            dialog.Height = 840;
+            void Pump() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); }
+            Pump();
+            var pages = Assert.Single(dialog.GetVisualDescendants().OfType<StudioSettingsPages>());
+            void Click(string name)
+            {
+                var button = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name);
+                button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Pump();
+            }
+            void Shot(string id, int? page = null)
+            {
+                if (page.HasValue) Click("PreferencesPage_" + page.Value);
+                Pump();
+                if (pages.Content is ScrollViewer scroller) scroller.ScrollToHome();
+                Pump();
+                Assert.True(Screenshots.Save(dialog, "prefs-" + id));
+            }
+            Shot("operations");
+            Click("Advanced");
+            Shot("advanced");
+            Shot("models", 1);
+            Click("Details_ideogram-4.6-dev");
+            Shot("details");
+            Click("Details_ideogram-4.6-dev");
+            Click("Files_ideogram-4.6-dev");
+            Shot("files");
+            Click("ModelCategory1");
+            Shot("upscale");
+            Click("ModelCategory2");
+            Shot("selection");
+            Click("Tab_Composa");
+            Shot("local");
+            Shot("connections", 0);
+            Click("ConfigureConnection0");
+            Shot("server");
+            Click("Tab_10");
+            Shot("cloud");
+            Click("Tab_5");
+            Shot("api");
+            Click("Tab_11");
+            Shot("codex");
+            Shot("generation", AiDialogs.GenerationsPageIndex);
+            Shot("prompt", 2);
+            Click("CustomizeInstructions");
+            Shot("instructions");
+            Click("Tab_EditPrompt");
+            Shot("instructions-edit");
+            Shot("editor", 3);
+            Shot("performance", 7);
+            var diagnostics = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => b.Name == "DeviceDiagnostics");
+            diagnostics.IsChecked = true;
+            Pump();
+            if (pages.Content is ScrollViewer scroll) scroll.ScrollToEnd();
+            Pump();
+            Assert.True(Screenshots.Save(dialog, "prefs-diagnostics"));
+            Click("PreferencesPage_3");
+            Click("Accent_terracotta");
+            Assert.Equal("terracotta", app.CurrentAccent);
+            Shot("editor-accent");
+            dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == "EditorThemePicker").SelectedIndex = 1;
+            Shot("light");
+            Assert.Equal(EditorTheme.LightNeutral, app.CurrentTheme);
+            dialog.Close(false);
+            Assert.False(await pending);
+            Assert.Equal(EditorTheme.Classic, app.CurrentTheme);
+            Assert.Equal("neutral", app.CurrentAccent);
+            Assert.Empty(connection.Graphs);
+        }
+        finally
+        {
+            owner.Close();
+            Locale.Language = original.Language;
+            app.ApplyTheme(original.CurrentTheme, original.CurrentAccent);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Settings_navigation_keeps_the_operation_and_checks_the_helper_without_a_prompt()
     {
         var previousLanguage = Locale.Language;
@@ -613,12 +708,15 @@ public class QwenImageTests
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, Locale.T("Test prompt")));
             Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(), label => label.Text ==
                 Locale.T("Instructions apply to the selected image model and operation."));
+            ClickByName("CustomizeInstructions");
             var instructionEditors = dialog.GetVisualDescendants().OfType<TextBox>()
                 .Where(box => box.Name is "EnhancerInstructions" or "EnhancerEditInstructions").ToArray();
             Assert.Equal(2, instructionEditors.Length);
-            Assert.All(instructionEditors, box => Assert.Equal(360, box.Bounds.Height, precision: 2));
-            Assert.Equal(instructionEditors[0].TranslatePoint(default, dialog)!.Value.Y,
-                instructionEditors[1].TranslatePoint(default, dialog)!.Value.Y, precision: 2);
+            Assert.Equal("EnhancerInstructions", Assert.Single(instructionEditors, box => box.IsEffectivelyVisible).Name);
+            ClickByName("Tab_EditPrompt");
+            Assert.Equal("EnhancerEditInstructions", Assert.Single(instructionEditors, box => box.IsEffectivelyVisible).Name);
+            Assert.Equal(360, instructionEditors.Single(box => box.IsEffectivelyVisible).Bounds.Height, precision: 2);
+            ClickByName("Tab_GeneratePrompt");
             Click("Refresh models");
             var warning = dialog.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "AvsPromptHelperWarning" && border.IsVisible);
             Assert.True(warning.IsVisible);

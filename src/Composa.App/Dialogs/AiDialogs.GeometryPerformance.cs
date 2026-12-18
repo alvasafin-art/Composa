@@ -100,8 +100,8 @@ public static partial class AiDialogs
         SettingsTransfer.Changed += TransferChanged;
         lifetime.Register(() => SettingsTransfer.Changed -= TransferChanged);
         update();
-        return Card(Ui.Column(10, Heading("Local model engines", 14), onnx.Control, depth.Control, light.Control,
-            Ui.Column(5, vulkan, runner), SettingsTransfer.View(lifetime)), 16);
+        return SettingsGroup(Ui.Column(16, SettingsTitle("Local model engines"), onnx.Control, depth.Control, light.Control,
+            Ui.Column(8, vulkan, runner), SettingsTransfer.View(lifetime)));
 
         static GeometryBackend PackageFor(GeometryBackend backend) =>
             backend == GeometryBackend.Vulkan ? GeometryBackend.Cpu : backend;
@@ -112,7 +112,8 @@ public static partial class AiDialogs
         {
             var options = Array.Empty<GeometryBackend>();
             var refreshing = false;
-            var combo = new ComboBox { Name = name, Width = 220, Padding = Palette.CapsuleTextPadding };
+            var combo = SetupInput(new ComboBox { Name = name });
+            combo.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
             Avalonia.Automation.AutomationProperties.SetName(combo, Locale.T(title));
             var install = Ui.TextButton("Install runtime", () => { });
             install.Name = "Install" + name;
@@ -129,7 +130,7 @@ public static partial class AiDialogs
                     installPackage != null ? installPackage(backend, progress, cancel)
                         : LocalGeometryRuntime.InstallAsync(AiStorage.Root, PackageFor(backend), cancel, progress), cancel));
             };
-            return (Columns("126,Auto,Auto", Caption(title), combo, install), () =>
+            return (Columns("1*,1.6*,1*", Caption(title), combo, install), () =>
             {
                 refreshing = true;
                 var available = choices();

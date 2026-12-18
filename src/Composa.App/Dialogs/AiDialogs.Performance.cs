@@ -103,8 +103,15 @@ public static partial class AiDialogs
             timer.Start();
         };
         deviceRows.DetachedFromVisualTree += (_, _) => timer.Stop();
-        return [Card(Ui.Column(8, Columns("*,Auto", Heading("Hardware acceleration", 14), master), editorGpu, rasterGpu, selectionGpu), 16),
-            geometry, Ui.Column(8, Heading("Devices", 13), adapter, Card(deviceRows, 0))];
+        var deviceTable = SettingsGroup(deviceRows, 0);
+        var diagnostics = Disclosure(Locale.Language == "ru" ? "Загрузка модулей и устройств" : "Module and device status",
+            deviceTable, out var toggle);
+        toggle.Name = "DeviceDiagnostics";
+        return [
+            SettingsGroup(Ui.Column(12, Columns("*,Auto", SettingsTitle("Hardware acceleration",
+                Locale.Language == "ru" ? "Общий переключатель управляет всеми доступными задачами." :
+                "The main switch controls all supported tasks."), master), editorGpu, rasterGpu, selectionGpu)),
+            geometry, Ui.Column(10, SettingsTitle("Devices"), adapter, diagnostics)];
     }
 
     private static void SetDevice(TextBlock value, string? device)

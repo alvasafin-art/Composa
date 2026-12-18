@@ -100,6 +100,12 @@ internal sealed partial class AiSetupWizard
         return image;
     }
 
+    internal static Bitmap ServiceSymbol(string mode)
+    {
+        using var art = ConnectionIcon(mode);
+        return Ui.ToAvaloniaBitmap(art, 104);
+    }
+
     private static SKBitmap ConnectionIcon(string mode)
     {
         var output = new SKBitmap(330, 330);

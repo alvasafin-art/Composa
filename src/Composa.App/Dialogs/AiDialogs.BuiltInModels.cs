@@ -276,12 +276,19 @@ public static partial class AiDialogs
                 _ => L("Апскейл", "Upscale")
             };
             picker.Name = "LocalModel-" + variants[0].Files[0].Id;
-            var content = Ui.Column(8, Columns("*,Auto", Heading(title, 15), actionHost));
-            if (variants.Length > 1) content.Children.Add(SetupInput(picker));
-            else content.Children.Add(Caption(Label(chosen)));
             var terms = new ContentControl { Content = LocalWeightTerms(chosen) };
+            var content = Ui.Column(8, Heading(title, 15));
+            if (variants.Length > 1)
+            {
+                SetupInput(picker);
+                picker.MaxWidth = 490;
+                picker.HorizontalAlignment = HorizontalAlignment.Left;
+                content.Children.Add(picker);
+            }
+            else content.Children.Add(Caption(Label(chosen)));
             content.Children.Add(terms);
-            rows.Children.Add(Card(content, 14));
+            actionHost.VerticalAlignment = VerticalAlignment.Center;
+            rows.Children.Add(SettingsGroup(Columns("*,Auto", content, actionHost), 18));
             refreshRows.Add(() => picker.IsEnabled = variants.Length > 1 && !SettingsTransfer.IsBusy && !checking);
             picker.SelectionChanged += (_, _) =>
             {

@@ -26,6 +26,9 @@ public class AiOperationSettingsTests
             var pending = window.ShowAiSettings(page: 2);
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(window.OwnedWindows);
+            dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CustomizeInstructions")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
             void SelectModel(string name)
             {
                 var row = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button =>
@@ -42,6 +45,9 @@ public class AiOperationSettingsTests
             Assert.False(edit.IsEffectivelyVisible);
             Assert.Equal("", edit.Text);
             SelectModel("FLUX 3 Image Klein");
+            var editTab = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "Tab_EditPrompt");
+            editTab.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
             Assert.True(edit.IsEffectivelyVisible);
             Assert.False(string.IsNullOrWhiteSpace(edit.Text));
             dialog.Close(false);

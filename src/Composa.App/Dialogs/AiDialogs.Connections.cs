@@ -184,7 +184,7 @@ public static partial class AiDialogs
         internal event Action? Changed;
 
         internal ConnectionCheck(CancellationToken lifetime, Func<CancellationToken, Task<string>> check, string hint,
-            bool showHelperWarning = false, string? buttonText = null, bool inlineAction = false, bool automatic = false)
+            bool showHelperWarning = false, string? buttonText = null, bool inlineAction = false, bool automatic = false, bool alignRight = false)
         {
             this.hint = hint;
             this.inlineAction = inlineAction || automatic;
@@ -194,7 +194,7 @@ public static partial class AiDialogs
                 : Ui.TextButton(text, () => { });
             var cancel = Ui.TextButton("Cancel", () => current?.Cancel());
             cancel.IsVisible = false;
-            View = automatic ? Ui.Column(6, status) : inlineAction ? Ui.Column(6, StudioSettingsLayout.Columns("*,Auto", status, cancel)) : showHelperWarning
+            View = automatic ? Ui.Column(6, status) : inlineAction ? Ui.Column(6, StudioSettingsLayout.Columns("*,Auto", status, cancel)) : showHelperWarning || alignRight
                 ? Ui.Column(8, StudioSettingsLayout.Columns("*,Auto", status, Ui.Row(6, cancel, test)))
                 : Ui.Column(5, Ui.Row(5, test, cancel), status);
             run = Run;
@@ -508,7 +508,9 @@ public static partial class AiDialogs
                     StudioSettingsLayout.Disclosure(Locale.Language == "ru" ? "Провайдер и профиль модели" : "Provider and model profile",
                         Ui.Column(10, connectionProfile, forget), out _),
                     catalog.View,
-                    ConnectionNote("For upscale use Nano Banana 3 (gemini-nano-banana-3) via Google Gemini."));
+                    ConnectionNote(Locale.Language == "ru"
+                        ? "Рекомендуем Nano Banana 3 для создания и правки. Доступные операции зависят от провайдера. Для апскейла выберите Google Gemini."
+                        : "We recommend Nano Banana 3 for creation and editing. Available operations depend on your provider. For upscaling, choose Google Gemini."));
 
             void RefreshFamily()
             {
@@ -605,6 +607,7 @@ public static partial class AiDialogs
             remoteEffort.ItemTemplate = reasoning.ItemTemplate;
             remoteEffort.SelectionBoxItemTemplate = remoteEffort.ItemTemplate;
             var remoteStatus = ConnectionNote("");
+            remoteStatus.IsVisible = false;
             bool fillingRemote = false;
 
             void PresentRemoteEffort(RemoteCodexImage.Model? selected)
@@ -646,12 +649,13 @@ public static partial class AiDialogs
                 var result = await RemoteCodexImage.DiscoverAsync(server.Text ?? "", token);
                 token.ThrowIfCancellationRequested();
                 PresentRemoteModels(result.Models);
+                remoteStatus.IsVisible = true;
                 remoteStatus.Text = Locale.T("Codex CLI · AVS Prompt Helper") + " " + result.Version;
                 if (remoteModel.SelectedItem == null)
                     throw new InvalidOperationException("Choose an available ComfyUI server language model in AI Settings → CLI.");
                 return "Server CLI is signed in. Image generation is available.";
             }
-            RemoteCliCheck = new ConnectionCheck(lifetime, DiscoverRemoteImageModels, "", buttonText: "Check connection");
+            RemoteCliCheck = new ConnectionCheck(lifetime, DiscoverRemoteImageModels, "", buttonText: "Check connection", alignRight: true);
             RemoteCliSettings = Ui.Column(10, remoteStatus,
                 StudioSettingsLayout.SetupColumns(StudioSettingsLayout.SetupField("Model", remoteModel),
                     StudioSettingsLayout.SetupField("Reasoning effort", remoteEffort)),
@@ -661,6 +665,7 @@ public static partial class AiDialogs
                 RemoteCliCheck.Reset();
                 PresentRemoteModels([]);
                 remoteStatus.Text = "";
+                remoteStatus.IsVisible = false;
             };
 
             async Task<string> DiscoverImageModels(CancellationToken token)
@@ -685,7 +690,7 @@ public static partial class AiDialogs
                     return await DiscoverRemoteImageModels(token);
                 var count = await catalog.FetchAsync(token, import: false);
                 return count > 0 ? "Connected" : "The API reported no models.";
-            }, "", buttonText: "Check connection");
+            }, "", buttonText: "Check connection", alignRight: true);
             CliCheck = new ConnectionCheck(lifetime, DiscoverImageModels, "", automatic: true);
             void RefreshIndicator() => SetupIndicator.Child = route == ImageGenerationRoute.DirectApi
                 ? catalog.CheckStatus : CheckStatus(check);

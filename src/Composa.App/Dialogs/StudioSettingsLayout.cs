@@ -17,6 +17,50 @@ internal static class StudioSettingsLayout
         CornerRadius = Palette.SettingsCardRadius, ClipToBounds = true, Padding = new Thickness(padding), Child = content
     };
 
+    // One surface per group. Headings and descriptions stay together when the window narrows.
+    internal static Border SettingsGroup(Control content, double padding = 20) => new()
+    {
+        Background = Palette.Panel, CornerRadius = Palette.SettingsCardRadius,
+        Padding = new Thickness(padding), Child = content
+    };
+
+    internal static StackPanel SettingsTitle(string title, string? description = null)
+    {
+        var text = Ui.Column(6, Heading(title, 17));
+        if (description != null) text.Children.Add(Caption(description));
+        text.VerticalAlignment = VerticalAlignment.Center;
+        return text;
+    }
+
+    internal static Button SettingsAction(string text, Action click)
+    {
+        var button = Ui.TextButton(text, click);
+        button.MinHeight = 34;
+        button.Padding = new Thickness(16, 6);
+        button.FontWeight = FontWeight.SemiBold;
+        button.Background = Palette.SettingsSelection;
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        return button;
+    }
+
+    internal static Grid SettingsPair(Control a, Control b, double minimum = 610)
+    {
+        var pair = Columns("*,*", a, b);
+        pair.ColumnSpacing = 24;
+        pair.RowDefinitions = new RowDefinitions("Auto,Auto");
+        pair.SizeChanged += (_, args) =>
+        {
+            var stack = args.NewSize.Width < minimum;
+            if (stack == (Grid.GetRow(b) == 1)) return;
+            Grid.SetColumnSpan(a, stack ? 2 : 1);
+            Grid.SetColumnSpan(b, stack ? 2 : 1);
+            Grid.SetColumn(b, stack ? 0 : 1);
+            Grid.SetRow(b, stack ? 1 : 0);
+            pair.RowSpacing = stack ? 16 : 0;
+        };
+        return pair;
+    }
+
     internal static TextBlock Caption(string text) => new()
     {
         Text = Locale.T(text), FontSize = 12, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap
@@ -324,6 +368,12 @@ internal sealed class StudioSettingsWindow : DialogWindow
             }
         });
         if (firstRun) SetCancelLabel(Locale.T("Skip setup"));
+        else foreach (var button in Buttons.Children.OfType<Button>())
+        {
+            button.MinHeight = 36;
+            button.Padding = new Thickness(19, 6);
+            button.FontSize = 13;
+        }
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10 };
         var footerText = Ui.Column(3, message, scope);
         footerText.VerticalAlignment = VerticalAlignment.Center;
