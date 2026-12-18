@@ -1149,6 +1149,7 @@ Reading the server catalogue…	Загрузка каталога сервера
 Ready	Готово
 Reasoning effort	Уровень рассуждения
 Recent files	Недавние файлы
+Recent	Недавние
 Rectangle	Прямоугольник
 Rectangular Marquee	Прямоугольное выделение
 Red	Красный
@@ -3365,6 +3366,7 @@ Upscaling models	Модели увеличения
 Background removal and object selection	Удаление фона и выделение объектов
 Image generation and editing models	Генерация и редактирование изображений
 Artboard	Монтажная область
+Artboard (C)	Монтажная область (C)
 Artboards	Монтажные области
 Collapse artboard	Свернуть монтажную область
 Expand artboard	Развернуть монтажную область

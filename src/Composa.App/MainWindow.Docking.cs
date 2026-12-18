@@ -62,14 +62,14 @@ public sealed partial class MainWindow
             swap.Width = bottom ? 26 : double.NaN;
             swap.VerticalAlignment = VerticalAlignment.Center;
         }
-        foreach (var button in rail.Children.OfType<ToolButton>())
+        foreach (var (tool, button) in toolButtons)
         {
             button.GroupPlacement = bottom ? PlacementMode.Top : right ? PlacementMode.LeftEdgeAlignedTop : PlacementMode.RightEdgeAlignedTop;
             if (bottom) button.Height = 32;
             else
             {
                 button.ClearValue(WidthProperty);
-                button.IsVisible = true;
+                button.IsVisible = CanShowTool(tool);
             }
         }
         ArrangeAiTools();
@@ -112,7 +112,8 @@ public sealed partial class MainWindow
         double colorWidth = overflowColors ? 0 : 32 + colors.Spacing + colors.Children[1].Width + colors.Margin.Left;
         double room = Math.Floor((canvas.Bounds.Width - toolChrome.Margin.Left - toolChrome.Margin.Right
             - toolSurface.Padding.Left - toolSurface.Padding.Right - colorWidth) * scale) - 6;
-        var tools = ToolbarAiMode ? StandardTools : ToolList;
+        var tools = (ToolbarAiMode ? StandardTools : ToolList).Where(entry => CanShowTool(entry.Tool)).ToArray();
+        toolButtons[WorkspaceTool == Tool.Artboard ? Tool.Crop : Tool.Artboard].IsVisible = false;
         if (ToolbarAiMode)
         {
             room -= Math.Ceiling(aiTools.Width * scale) + gap + 4;
@@ -146,7 +147,7 @@ public sealed partial class MainWindow
         foreach (var (tool, icon, _) in ToolList)
         {
             var button = toolButtons[tool];
-            if (button.IsVisible || ToolbarAiMode && tool is Tool.PromptRegion or Tool.RemoveObject) continue;
+            if (!CanShowTool(tool) || button.IsVisible || ToolbarAiMode && tool is Tool.PromptRegion or Tool.RemoveObject) continue;
             var title = tool switch
             {
                 Tool.PromptRegion => "AI region", Tool.RemoveObject => "Remove Object",

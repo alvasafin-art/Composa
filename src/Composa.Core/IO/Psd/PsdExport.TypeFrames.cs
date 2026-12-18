@@ -48,8 +48,8 @@ public static partial class PsdExport
         public NativeTypeTable(List<Record> records, Document document)
         {
             if (!records.Any(r => r.Layer.Text?.Path != null)) return;
-            var layers = records.Where(r => r.Section == 0 && !r.Appearance && r.Layer.Text != null && HasNativeContent(r.Layer, document))
-                .Select(r => r.Layer).ToArray();
+            var layers = records.Where(r => r.Section == 0 && !r.Appearance && r.OutputLayer.Text != null && HasNativeContent(r.OutputLayer, document))
+                .Select(r => r.OutputLayer).ToArray();
             hasPath = layers.Any(layer => layer.Text!.Path != null);
             if (!hasPath) return;
             FontId("AdobeInvisFont");

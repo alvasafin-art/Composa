@@ -65,7 +65,7 @@ public sealed partial class ComposaTools
                 throw new McpException($"A project file ends in {ProjectFile.Extension} or .psd; export_image writes an image file.");
             Fresh(path, s.FilePath, overwrite);
         }
-        var conversions = Path.GetExtension(path).Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase) ? PsdExport.Conversions(s.Document) : [];
+        var conversions = Path.GetExtension(path).Equals(PsdExport.Extension, StringComparison.OrdinalIgnoreCase) ? PsdExport.Conversions(s.CaptureProject()) : [];
         if (conversions.Count > 0 && !allowConversion)
             throw new McpException("PSD conversion requires allowConversion: true. " + string.Join(" ", conversions.Select(c => c.LayerName + ": " + c.Message)));
         if (await window.SaveTo(s, path) is { } error) throw new McpException($"Couldn't save {Path.GetFileName(path)}: {error.Message}");
@@ -117,7 +117,7 @@ public sealed partial class ComposaTools
         {
             var s = Session(document);
             if (window.IsDragging || s.IsInteracting) throw new McpException("Finish the current edit before exporting the PSD.");
-            return (s.Title, s.Document.Clone());
+            return (s.Title, s.CaptureProject());
         });
         try
         {

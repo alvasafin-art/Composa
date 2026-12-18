@@ -11,7 +11,7 @@ namespace Composa.IO.Psd;
 /// to be converted on the way. Nothing is applied to a document until the caller decides to, so the report can be
 /// shown first. Photoshop is an interchange format here: files are opened with a conversion report and written by PsdExport.
 /// </summary>
-public sealed class PsdImport
+public sealed partial class PsdImport
 {
     public int Width { get; }
     public int Height { get; }
@@ -101,6 +101,12 @@ public sealed class PsdImport
     /// <summary>A new document holding the layers, the topmost root layer active.</summary>
     public Document ToDocument()
     {
+        if (artboardProject != null) return artboardProject.Clone();
+        return ToLayerDocument();
+    }
+
+    internal Document ToLayerDocument()
+    {
         var document = new Document(Width, Height) { Resolution = Resolution, Depth = Depth, Profile = Profile };
         document.Layers.AddRange(Layers);
         document.Guides.AddRange(Guides);
@@ -152,6 +158,7 @@ public sealed class PsdImport
         var pending = new Dictionary<Guid, List<Layer>>();
         var openGroups = new Stack<Guid>();
         var clipping = new HashSet<Guid>();
+        var artboards = new Dictionary<Layer, PsdArtboard>();
         var textFrames = file.Extra.TryGetValue("Txt2", out var textTable) ? PsdText.EngineData.ParseDocument(textTable) : null;
         foreach (var record in file.Layers)
         {
@@ -173,6 +180,11 @@ public sealed class PsdImport
                 var id = openGroups.Count > 0 ? openGroups.Pop() : Guid.NewGuid();
                 layer = new Layer { Id = id, Name = name, Kind = LayerKind.Group, Collapsed = record.Section == 2 };
                 if (pending.TryGetValue(id, out var children)) layer.Children.AddRange(children);
+                if (record.Extra.TryGetValue("artb", out var artboardData))
+                {
+                    if (PsdArtboard.Read(artboardData, file.Depth) is { } artboard) artboards.Add(layer, artboard);
+                    else conversions.Add(new(name, "The artboard metadata could not be read. Its layers are imported as a group."));
+                }
                 target = openGroups.Count > 0 ? pending[openGroups.Peek()] : roots;
                 if (record.BlendKey != "pass" && !Blends.ContainsKey(record.BlendKey)) conversions.Add(new PsdConversion(name, $"Folder blend mode \"{record.BlendKey.Trim()}\" isn't supported. The folder will be pass-through."));
                 layer.Blend = record.BlendKey == "pass" ? BlendMode.PassThrough : Blends.GetValueOrDefault(record.BlendKey, BlendMode.PassThrough);
@@ -201,7 +213,9 @@ public sealed class PsdImport
         // A file whose folders never closed is damaged: keep their contents at the top level rather than lose them.
         while (openGroups.Count > 0) roots.AddRange(pending[openGroups.Pop()]);
         ResolveClipping(roots, clipping, conversions);
-        return Complete(file, roots, conversions, preserveProfile);
+        var import = Complete(file, roots, conversions, preserveProfile);
+        import.BuildArtboards(file, artboards, conversions);
+        return import;
     }
 
     private static PsdImport Complete(PsdFile file, List<Layer> layers, List<PsdConversion> conversions, bool preserveProfile)

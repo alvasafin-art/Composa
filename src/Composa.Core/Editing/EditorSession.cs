@@ -42,16 +42,31 @@ public sealed partial class EditorSession
         => NewCanvas(width, height, background, ColorDepth.Eight);
 
     public static EditorSession NewCanvas(int width, int height, SKColor? background, ColorDepth depth)
+        => NewCanvas(width, height, background, depth, artboardName: null);
+
+    public static EditorSession NewCanvas(int width, int height, SKColor? background, ColorDepth depth, string? artboardName)
     {
         var document = new Document(width, height) { Depth = depth };
         ValidateCanvasDepth(document.Width, document.Height, depth);
+        Guid? backgroundLayerId = null;
+        if (artboardName != null && background is { Alpha: > 0 } artboardColor)
+        {
+            var backgroundLayer = CreateArtboardBackground(document, artboardColor);
+            document.Layers.Add(backgroundLayer);
+            backgroundLayerId = backgroundLayer.Id;
+        }
         var pixels = Pixels.NewLayerColor(document.Width, document.Height, depth, document.Profile);
-        if (background is { } color) pixels.Erase(color);
-        var layer = Layer.Raster(background == null ? "Layer 1" : "Background", pixels);
+        if (artboardName == null && background is { } color) pixels.Erase(color);
+        var layer = Layer.Raster(artboardName == null && background != null ? "Background" : "Layer 1", pixels);
         document.Layers.Add(layer);
         document.SetActive(layer.Id);
         var session = new EditorSession(document);
         session.History.BaseName = "New Canvas";
+        if (artboardName != null)
+        {
+            session.StartArtboards(artboardName, backgroundLayerId: backgroundLayerId);
+            session.History.BaseName = "New Artboard";
+        }
         return session;
     }
 

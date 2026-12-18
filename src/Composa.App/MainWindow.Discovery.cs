@@ -41,6 +41,7 @@ public sealed partial class MainWindow
     {
         foreach (var (tool, icon, _) in ToolList)
         {
+            if (!CanShowTool(tool)) continue;
             string category = tool switch
             {
                 Tool.Move or Tool.Hand or Tool.Zoom => "View and navigation",
@@ -79,7 +80,7 @@ public sealed partial class MainWindow
             string name = tool switch { Tool.PromptRegion => "AI region", Tool.RemoveObject => "Remove Object", _ => tool.ToString() };
             var key = tool switch
             {
-                Tool.Brush => BrushKey, Tool.Eraser => EraserKey,
+                Tool.Brush => BrushKey, Tool.Eraser => EraserKey, Tool.Artboard => "Crop tool",
                 Tool.PromptRegion or Tool.RemoveObject => "", _ => name + " tool"
             };
             yield return new Shortcut("catalog:" + tool, name, category, toolKeys.FirstOrDefault(c => c.Id == key)?.Gesture,

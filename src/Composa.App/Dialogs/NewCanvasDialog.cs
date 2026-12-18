@@ -18,13 +18,15 @@ public sealed record NewCanvasOptions(int Width, int Height, uint? Fill = null, 
     double Resolution = 72, CanvasColorMode ColorMode = CanvasColorMode.RGB)
 {
     public CanvasLayout Layout { get; init; } = CanvasLayout.Empty;
+    public bool Artboards { get; init; }
     [JsonIgnore] public SKColor? Background => Fill is { } color ? new SKColor(color) : null;
     [JsonIgnore] public bool Fits => Enum.IsDefined(Depth) && Enum.IsDefined(ColorMode) && Resolution is >= 1 and <= 9600
         && DocumentLimits.FitsSurface(Width, Height, Depth == ColorDepth.Sixteen ? 16 : 4);
 
     public EditorSession CreateSession()
     {
-        var session = EditorSession.NewCanvas(Width, Height, Background, Depth);
+        var session = EditorSession.NewCanvas(Width, Height, Background, Depth,
+            artboardName: Artboards ? Locale.Message($"Artboard {1}") : null);
         session.Document.Resolution = Resolution;
         session.Document.ColorMode = ColorMode;
         session.Document.Layout = Layout;
@@ -77,8 +79,8 @@ public static partial class CanvasDialogs
             Put(actions, button, column);
         }
         var create = buttons.Single(button => button.IsDefault);
-        create.ContentTemplate = new FuncDataTemplate<string>((caption, _) => Ui.Row(7, Ui.Label(caption),
-            Ui.Label("↵", Brushes.White, 11)));
+        create.ContentTemplate = new FuncDataTemplate<string>((caption, _) => Ui.Row(7, Ui.Label(caption, Palette.OnPrimary),
+            Ui.Label("↵", Palette.OnPrimary, 11)));
         var footer = Row("*,Auto", 0);
         footer.ColumnDefinitions[1].Width = design.ColumnDefinitions[2].Width;
         design.Status.Margin = new Thickness(12, 9, 0, 9);
@@ -134,6 +136,7 @@ internal sealed class NewCanvasView : Grid
     private readonly TextBlock cmykNote;
     private readonly NumericUpDown width, height, resolution;
     private readonly ComboBox colorMode, precision;
+    private readonly EditorSwitch artboards = new() { Name = "NewCanvasArtboards", Inline = true };
     private readonly Controls.ColorSwatch swatch = new() { Width = 13, Height = 13, CornerRadius = new CornerRadius(2) };
     private readonly TextBlock backgroundText = Ui.Label("", size: 12);
     private readonly Dictionary<string, Control> legend = [];
@@ -227,9 +230,12 @@ internal sealed class NewCanvasView : Grid
         precision = Ui.Combo(Enum.GetValues<ColorDepth>(), Options.Depth, d => d == ColorDepth.Eight ? "8" : "16",
             depth => Edit(Options with { Depth = depth }), double.NaN);
         precision.Name = "NewCanvasDepth";
+        artboards.Content = Locale.T("Artboards");
+        AutomationProperties.SetName(artboards, Locale.T("Artboards"));
+        artboards.IsCheckedChanged += (_, _) => Edit(Options with { Artboards = artboards.IsChecked == true });
         printSize.Margin = new Thickness(0, 1, 0, 1);
         editor = new CanvasLayoutEditor(layout => Edit(Options with { Layout = layout }));
-        var settingsBody = Ui.Column(13, dimensions,
+        var settingsBody = Ui.Column(13, dimensions, artboards,
             Pair(Field("Background", editBackground), Field("Color mode", colorMode)), cmykNote,
             Pair(Field("Resolution", resolution, "ppi"), Field("Bits per channel", precision)), printSize,
             Ui.Separator(vertical: false), editor);
@@ -325,6 +331,7 @@ internal sealed class NewCanvasView : Grid
         resolution.Value = (decimal)Options.Resolution;
         colorMode.SelectedIndex = (int)Options.ColorMode;
         precision.SelectedIndex = Options.Depth == ColorDepth.Sixteen ? 1 : 0;
+        artboards.IsChecked = Options.Artboards;
         syncing = false;
         Refresh();
     }

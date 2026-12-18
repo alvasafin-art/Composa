@@ -114,8 +114,8 @@ public sealed partial class CanvasView
         return (layer.Matrix.MapPoint(from), layer.Matrix.MapPoint(to));
     }
 
-    public bool HasCrop => cropRect != null;
-    public SKRect? CropRect => cropRect;
+    public bool HasCrop => CropRect != null;
+    public SKRect? CropRect => artboardDrawing || drag == Drag.Artboard ? null : cropRect;
 
     internal void PreviewExpansion(SKRectI frame)
     {
@@ -184,6 +184,7 @@ public sealed partial class CanvasView
 
     public void CancelInteraction()
     {
+        bool restoreCrop = session?.Tool == Tool.Crop && (artboardDrawing || drag == Drag.Artboard);
         artboardDrawing = false;
         ClearArtboardCopy();
         ClearArtboardMove();
@@ -222,6 +223,7 @@ public sealed partial class CanvasView
         polygon.Clear();
         guides.Clear();
         InvalidateCanvas();
+        if (restoreCrop) ToolStateChanged?.Invoke();
     }
 
     private void UpdateCursor()
@@ -882,7 +884,10 @@ public sealed partial class CanvasView
 
         switch (finished)
         {
-            case Drag.Artboard: FinishArtboardDraw(ToDocument(releasePosition)); break;
+            case Drag.Artboard:
+                FinishArtboardDraw(ToDocument(releasePosition));
+                if (session.Tool == Tool.Crop) ToolStateChanged?.Invoke();
+                break;
             case Drag.ArtboardMove: FinishArtboardMove(ToDocument(releasePosition), moved); break;
             case Drag.ArtboardCopy: FinishArtboardCopy(ToDocument(releasePosition), moved); break;
             case Drag.LayoutGap or Drag.LayoutReorder:
@@ -1274,7 +1279,7 @@ public sealed partial class CanvasView
 
     public void ApplyCrop()
     {
-        if (session == null || cropRect is not { } crop) return;
+        if (session == null || CropRect is not { } crop) return;
         var rect = new SKRectI((int)Math.Round(crop.Left), (int)Math.Round(crop.Top), (int)Math.Round(crop.Right), (int)Math.Round(crop.Bottom));
         cropRect = null;
         if (rect.Width >= 1 && rect.Height >= 1) session.Crop(rect);
@@ -1796,7 +1801,12 @@ public sealed partial class CanvasView
         }
         // Mid-drag only Escape (cancel) and Space (pan) mean anything; everything else waits for the drag to end.
         if (IsDragging && e.Key is not (Key.Escape or Key.Space)) return true;
-        if (e.Key == Key.Escape && drag is Drag.Transform or Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove) { CancelInteraction(); UpdateCursor(); return true; }
+        if (e.Key == Key.Escape && drag is Drag.Transform or Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove)
+        {
+            CancelInteraction();
+            UpdateCursor();
+            return true;
+        }
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return false;
         switch (e.Key)
         {
@@ -1804,7 +1814,12 @@ public sealed partial class CanvasView
                 if (!spaceDown) { spaceDown = true; UpdateCursor(); }
                 return true;
             case Key.Escape:
-                if (artboardDrawing) { artboardDrawing = false; UpdateCursor(); return true; }
+                if (artboardDrawing)
+                {
+                    CancelInteraction();
+                    UpdateCursor();
+                    return true;
+                }
                 if (drag != Drag.None || polygon.Count > 0) { CancelInteraction(); return true; }
                 if (cropRect != null) { CancelCrop(); return true; }
                 if (session.Tool == Tool.Move && MoveGroupScope is { } scope)
@@ -1816,6 +1831,7 @@ public sealed partial class CanvasView
                 }
                 return false;
             case Key.Enter:
+                if (artboardDrawing) return true;
                 if (polygon.Count > 0) { FinishPolygon(); InvalidateCanvas(); return true; }
                 if (cropRect != null) { ApplyCrop(); return true; }
                 return false;

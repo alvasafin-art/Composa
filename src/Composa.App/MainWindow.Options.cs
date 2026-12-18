@@ -643,9 +643,16 @@ public sealed partial class MainWindow
                 }
                 if (ToolbarAiMode) toolActions.Children.Add(expand);
                 toolActions.Children.AddRange([cancel, apply]);
+                if (s.ActiveArtboard == null && !embeddedTabs.ContainsKey(s))
+                {
+                    Add(Ui.Separator());
+                    AddArtboardOptions(row, s);
+                }
                 Add(readout, Ui.Separator(), Flat("Trim transparent edges", () => { if (!s.Trim()) ShowProblem("Nothing to trim: no edge is transparent."); else canvas.Fit(); }));
+                var refreshConversion = refreshOptions;
                 refreshOptions = () =>
                 {
+                    refreshConversion?.Invoke();
                     apply.IsEnabled = cancel.IsEnabled = canvas.HasCrop;
                     expand.IsEnabled = CanRunAi(AiTaskKind.GenerativeExpand);
                     readout.Text = canvas.CropRect is { } crop ? Locale.Message($"{Math.Round(crop.Width)} × {Math.Round(crop.Height)} px") : Locale.T("Drag on the canvas to choose the area to keep");

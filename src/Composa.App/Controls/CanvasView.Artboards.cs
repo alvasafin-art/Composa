@@ -94,7 +94,9 @@ public sealed partial class CanvasView
     {
         artboardDrawing = true;
         UpdateCursor();
+        InvalidateCanvas();
         Focus();
+        if (session?.Tool == Tool.Crop) ToolStateChanged?.Invoke();
     }
 
     private void FinishArtboardDraw(SKPoint end)

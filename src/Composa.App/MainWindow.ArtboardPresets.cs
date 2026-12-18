@@ -56,29 +56,42 @@ public sealed partial class MainWindow
         { ShowProblem(Locale.Message(error.Message)); }
     }
 
+    private void ConvertCanvasToArtboard()
+    {
+        if (session is not { ActiveArtboard: null, IsInteracting: false } target || IsDragging ||
+            canvas.CanCreateArtboard?.Invoke() == false) return;
+        target.ConvertToArtboards(CanvasView.OriginalArtboardName(target));
+        if (target.ActiveArtboard is { } active) target.FocusArtboard(active.Id);
+    }
+
+    private void BeginDrawingArtboard()
+    {
+        if (session is not { IsInteracting: false } || IsDragging || canvas.CanCreateArtboard?.Invoke() == false) return;
+        SelectTool(WorkspaceTool);
+        canvas.ArmArtboardDrawing();
+        ShowNote("Drag on the canvas to create an artboard.");
+    }
+
     private void AddArtboardOptions(StackPanel row, EditorSession target)
     {
-        var convert = Flat("Convert to Artboard", () =>
-        {
-            if (session != target || target.ActiveArtboard != null) return;
-            target.ConvertToArtboards(CanvasView.OriginalArtboardName(target));
-            if (target.ActiveArtboard is { } active) target.FocusArtboard(active.Id);
-        });
+        var convert = Flat("Convert to Artboard", ConvertCanvasToArtboard);
+        convert.Name = "ConvertCanvasToArtboard";
         var fromSelection = Flat("Create Artboard from Selection", MakeArtboardFromSelection);
         fromSelection.Name = "ArtboardFromSelection";
-        var draw = Flat("Draw Artboard", canvas.ArmArtboardDrawing);
+        var draw = Flat("Draw Artboard", BeginDrawingArtboard);
+        draw.Name = "DrawArtboard";
         var fit = Flat("Fit All Artboards", canvas.FitAllArtboards);
         void Refresh()
         {
             var allowed = canvas.CanCreateArtboard?.Invoke() != false;
             convert.IsVisible = target.ActiveArtboard == null;
-            draw.IsVisible = fit.IsVisible = !convert.IsVisible;
+            fit.IsVisible = !convert.IsVisible;
             convert.IsEnabled = draw.IsEnabled = allowed;
             fromSelection.IsEnabled = allowed && target.CanMakeArtboardFromSelection;
         }
         Refresh();
         refreshOptions += Refresh;
-        row.Children.AddRange([fromSelection, convert, draw, fit]);
+        row.Children.AddRange([convert, fromSelection, draw, fit]);
     }
 
     private void BuildArtboardPresets(StackPanel body, EditorSession target, bool alongsideBoard)
