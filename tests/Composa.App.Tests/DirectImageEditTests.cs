@@ -47,6 +47,32 @@ public sealed class DirectImageEditTests
         Assert.True(compatible.UsesNativeMask);
     }
 
+
+    [Fact]
+    public async Task Advertised_image_options_are_sent_only_when_supported_and_auto_picks_the_next_tier()
+    {
+        using var descriptor = JsonDocument.Parse("""
+            {"supported_parameters":{"resolution":{"values":["512","1K","2K","4K"]},
+              "quality":{"values":["auto","high"]},"reasoning_effort":{"values":["low","high"]},
+              "input_references":{"type":"range","min":0,"max":2}}}
+            """);
+        var options = ImageApiOptions.Read(descriptor.RootElement);
+        var api = DirectImageApi.Parse("https://openrouter.ai/api/v1");
+        Assert.Equal("/api/v1/images/models", api.CatalogEndpoint.AbsolutePath);
+        using var body = api.CreateBody("vendor/image", "A leaf", 1024, 1024, null,
+            new Dictionary<string, object?>
+            {
+                [ImageApiOptions.QualitySetting] = "high", [ImageApiOptions.ReasoningSetting] = "low",
+                [GeminiImageProfile.BackgroundSetting] = "transparent"
+            }, options, target: (1300, 1300));
+        using var payload = JsonDocument.Parse(await body.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("2K", payload.RootElement.GetProperty("resolution").GetString());
+        Assert.Equal("high", payload.RootElement.GetProperty("quality").GetString());
+        Assert.Equal("low", payload.RootElement.GetProperty("reasoning_effort").GetString());
+        Assert.False(payload.RootElement.TryGetProperty("background", out _));
+        Assert.False(payload.RootElement.TryGetProperty("aspect_ratio", out _));
+    }
+
     [Fact]
     public async Task Polza_polls_the_media_task_and_downloads_the_result_without_forwarding_the_key()
     {

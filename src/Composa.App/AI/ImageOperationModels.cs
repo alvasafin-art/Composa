@@ -11,6 +11,30 @@ internal static class ImageOperationModels
     internal static bool Supports(EngineProfile engine, AiTaskKind task) => engine.Binding(task) != null ||
         task == AiTaskKind.MatchToScene && engine.PaidApi && engine.Binding(AiTaskKind.Harmonize) != null;
 
+    internal const int UnrankedDefault = 4;
+
+    internal static int DefaultPriority(string engineId, string? model, bool paid)
+    {
+        if (paid && (engineId == "nano-banana-3" || GeminiImageProfile.IsNanoBanana3Model(model))) return 0;
+        if (paid && (engineId == "chatgpt-image-2.5" ||
+            model?.Split('/').Last().StartsWith("gpt-image-2.5", StringComparison.OrdinalIgnoreCase) == true)) return 1;
+        if (!paid && engineId == IdeogramWorkflow.EngineId) return 2;
+        if (!paid && engineId == QwenImageWorkflow.EngineId) return 3;
+        return UnrankedDefault;
+    }
+
+    internal static int DefaultPriority(ImageModelChoice choice) =>
+        DefaultPriority(choice.Engine.Id, choice.Engine.ApiModel, choice.Engine.PaidApi || choice.Route == ImageGenerationRoute.DirectApi);
+
+    internal static ImageModelChoice? PreferredChoice(AiTaskKind task, IReadOnlyList<ImageModelChoice> options,
+        ImageModelChoice? current, bool explicitChoice)
+    {
+        var saved = options.FirstOrDefault(choice => choice.SelectionKey == current?.SelectionKey);
+        if ((explicitChoice && saved != null) || IsUtility(task)) return saved ?? options.FirstOrDefault();
+        return options.OrderBy(DefaultPriority)
+            .ThenByDescending(choice => choice.SelectionKey == saved?.SelectionKey).FirstOrDefault();
+    }
+
     internal static bool IsUtility(AiTaskKind task) => task is AiTaskKind.Upscale or AiTaskKind.ObjectSelection;
 
     internal static IEnumerable<ImageModelChoice> InstalledUtilityModels(EngineCatalog catalog, EngineProfile engine,
@@ -94,7 +118,7 @@ internal static class ImageOperationModels
         var remote = draft with { Route = ImageGenerationRoute.RemoteCodex };
         if (remoteReady && remote.Availability(draft.Task) == null) yield return DirectChoice(remote);
         var api = draft with { Route = ImageGenerationRoute.DirectApi };
-        if (apiEnabled && api.NativeGeminiConnection && api.ModelFamily != ImageModelFamily.Basic)
+        if (apiEnabled && api.UsesGeminiProtocol && api.ModelFamily != ImageModelFamily.Basic)
             apiModels = apiModels.Prepend((NanoBanana.Model3, "Nano Banana 3"));
         var availableApiModels = apiModels.Append((Id: api.Model, Label: "")).Where(item => item.Id.Length > 0)
             .DistinctBy(item => item.Id).ToArray();
@@ -128,7 +152,8 @@ internal static class ImageOperationModels
         foreach (var (id, label) in availableApiModels)
         {
             var candidate = api with { ApiModel = id };
-            if (cutouts?.Contains(id) == true || candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
+            if (candidate.UsesGeminiProtocol && !candidate.IsGemini || cutouts?.Contains(id) == true ||
+                candidate.GatewayProfileId == null && upscalers?.Contains(id) == true ||
                 draft.Task != AiTaskKind.GenerateImage && generationOnly?.Contains(id) == true)
                 continue;
             yield return DirectChoice(candidate, label, apiName);

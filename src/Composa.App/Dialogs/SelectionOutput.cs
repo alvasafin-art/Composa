@@ -12,10 +12,10 @@ internal static class SelectionOutput
         var bounds = AutomaticAiMask.Geometry(selection, canvas, contextPercent).Bounds;
         string Pixels(int w, int h) => $"{w} × {h} px";
         var request = "Workflow-defined";
-        var model = engine?.ApiModel;
+        var model = GeminiImageProfile.IsNanoBanana3Model(engine?.ApiModel) ? NanoBanana.Model3 : engine?.ApiModel;
         if (NanoBanana.IsModel(model))
         {
-            var frame = model == NanoBanana.Model3 && (maskMode == NanoBanana.FullImage || engine?.Id == GeminiImageProfile.EngineId)
+            var frame = model == NanoBanana.Model3 && NanoBanana.UsesFullImage(maskMode)
                 ? canvas : bounds;
             var padded = NanoBanana.PaddedSize(frame.Width, frame.Height);
             request = $"{NanoBanana.Resolution(quality, model, padded.Width, padded.Height, available)} · {NanoBanana.Aspect(frame.Width, frame.Height)}";

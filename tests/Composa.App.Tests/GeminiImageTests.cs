@@ -66,7 +66,7 @@ public class GeminiImageTests
             var generator = new DirectImageGenerator(ImageGenerationRoute.DirectApi, "", address, GeminiImageProfile.GatewayModel);
             var profile = new AiOperationSettings { ApiQuality = "2K", NanoBananaBackground = "transparent" };
             var pending = AiDialogs.Advanced(window, window.Settings, task: AiTaskKind.GenerateImage,
-                initialProfile: profile, deferSave: true, directEngine: generator.PromptProfile());
+                initialProfile: profile, deferSave: true, directEngine: generator.PromptProfile(), direct: generator);
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(window.OwnedWindows);
             var combos = dialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
@@ -85,12 +85,90 @@ public class GeminiImageTests
         }
     }
 
+
+    [Fact]
+    public async Task Gemini_protocol_keeps_a_third_party_base_path_for_discovery_and_generation()
+    {
+        const string gateway = "https://images.example.test/google/v1beta";
+        var generator = Model(AiTaskKind.GenerateImage) with { ApiAddress = gateway, ApiProvider = ImageApiProvider.Gemini };
+        Assert.True(generator.HasGeminiProfile);
+        Assert.Equal(gateway + "/models?pageSize=1000", generator.Api.CatalogEndpoint.AbsoluteUri);
+        Assert.Equal(gateway + "/interactions", generator.Api.CredentialEndpoint.AbsoluteUri);
+        using var handler = new GatewayHandler();
+        using var client = new HttpClient(handler);
+        var token = TestContext.Current.CancellationToken;
+        Assert.True(await NanoBananaApiCapabilities.ReadAsync(generator.Api, generator.Model, "fixture", token, client));
+        using var reply = await generator.RunGeminiAsync(AiTaskKind.GenerateImage, "leaf", 1300, 1300, null, null, token,
+            draftKey: "fixture", transport: client);
+        Assert.Equal(new[] { gateway + "/models/" + NanoBanana.Model3, gateway + "/interactions" }, handler.Addresses);
+    }
+
+    private sealed class GatewayHandler : HttpMessageHandler
+    {
+        internal List<string> Addresses { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Addresses.Add(request.RequestUri!.AbsoluteUri);
+            Assert.Equal("fixture", Assert.Single(request.Headers.GetValues("x-goog-api-key")));
+            if (request.Method == HttpMethod.Get)
+                return new(System.Net.HttpStatusCode.OK)
+                    { Content = new StringContent("""{"name":"models/gemini-nano-banana-3"}""") };
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Assert.Equal("2K", body.RootElement.GetProperty("response_format").GetProperty("image_size").GetString());
+            using var bitmap = Pixels.NewColor(4, 4);
+            bitmap.Erase(SKColors.Green);
+            var image = Convert.ToBase64String(DirectImageEdit.EncodePng(bitmap));
+            return new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    status = "completed",
+                    steps = new[] { new { type = "model_output", content = new[] { new { type = "image", data = image, mime_type = "image/png" } } } }
+                }))
+            };
+        }
+    }
+
+    [Theory]
+    [InlineData(null, true, true)]
+    [InlineData(NanoBanana.ContextCrop, true, false)]
+    [InlineData(null, false, true)]
+    [InlineData(NanoBanana.ContextCrop, false, false)]
+    public void Api_mask_and_source_use_the_same_full_or_cropped_frame(string? mode, bool gemini, bool full)
+    {
+        var session = EditorSession.NewCanvas(560, 420, SKColors.White);
+        var selectionBounds = new SKRectI(372, 168, 394, 190);
+        session.SelectRect(selectionBounds);
+        var values = new Dictionary<string, object?>();
+        if (mode != null) values[NanoBanana.MaskModeSetting] = mode;
+        var request = new AiTaskRequest
+        {
+            Task = AiTaskKind.GenerativeFill, AlignMaskedEdits = false,
+            Settings = new() { Values = values }
+        };
+        var generator = gemini ? Model(request.Task) : new DirectImageGenerator(ImageGenerationRoute.DirectApi, "",
+            "https://openrouter.ai/api/v1", GeminiImageProfile.GatewayModel) { Task = request.Task };
+        using var inputs = AiTaskInputs.Prepare(session, request);
+        using var edit = new DirectImageEdit(inputs, request, generator);
+        var settings = edit.ResolutionSettings(generator, values, gemini);
+        var frame = full ? session.Document.Bounds : AutomaticAiMask.Geometry(selectionBounds, session.Document.Bounds).Bounds;
+        Assert.Equal(frame.Width, settings[ImageApiOptions.TargetWidth]);
+        Assert.Equal(frame.Height, settings[ImageApiOptions.TargetHeight]);
+        var files = edit.Encode(inputs, session.Selection, gemini, TestContext.Current.CancellationToken);
+        using var source = SKBitmap.Decode(files.Images[0]);
+        using var mask = SKBitmap.Decode(gemini ? files.Mask! : files.Images[^1]);
+        Assert.Equal(source.Info.Size, mask.Info.Size);
+        Assert.Equal(SKColors.Black, mask.GetPixel(0, 0));
+        Assert.Contains(SKColors.White, mask.Pixels);
+    }
+
     [Fact]
     public void Models_expose_operations_only_on_the_supported_connection()
     {
         var model = Model(AiTaskKind.DecomposeImage);
-        Assert.Equal(GeminiImageApi.Endpoint, DirectImageApi.Parse(Address).CredentialEndpoint);
-        Assert.Equal(GeminiImageApi.Models, DirectImageApi.Parse(Address).CatalogEndpoint);
+        Assert.Equal(Address + "/interactions", DirectImageApi.Parse(Address).CredentialEndpoint.AbsoluteUri);
+        Assert.Equal(Address + "/models?pageSize=1000", DirectImageApi.Parse(Address).CatalogEndpoint.AbsoluteUri);
         var catalog = new[] { (NanoBanana.Model3, "Nano Banana 3"), ("another-model", "Another model") };
         Assert.Empty(ImageOperationModels.DirectChoices(model, catalog, null, apiEnabled: false));
         Assert.Empty(ImageOperationModels.DirectChoices(model with { ApiAddress = "https://polza.ai/api/v1" }, catalog, null, apiEnabled: true));

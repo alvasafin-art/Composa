@@ -59,9 +59,9 @@ internal sealed class PartnerImageInputs : IDisposable
                 crop = plan.Bounds;
             }
         }
-        var nanoMask = nano3 && request.Task == AiTaskKind.GenerativeFill ? mask : null;
-        modelBounds = fullMaskInput && mask != null ||
-            nanoMask != null && Equals(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting), NanoBanana.FullImage)
+        var nanoMask = nano3 && NanoBanana.HasMaskMode(request.Task) ? mask : null;
+        modelBounds = mask != null && (fullMaskInput || nano3 && NanoBanana.HasMaskMode(request.Task) &&
+            NanoBanana.UsesFullImage(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting) as string))
             ? source.Info.Rect : crop;
         if (request.Task != AiTaskKind.GenerateImage &&
             (request.Task != AiTaskKind.GenerateSvg || source.GetPixelSpan().IndexOfAnyExcept((byte)0) >= 0))

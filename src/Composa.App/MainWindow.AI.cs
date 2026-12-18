@@ -36,36 +36,44 @@ public sealed partial class MainWindow
     private Point? aiFloatingDragStart;
     private Point aiFloatingDragPosition;
     private readonly Dictionary<AiTaskKind, ImageModelChoice> modelDrafts = [];
-    private readonly HashSet<AiTaskKind> automaticModelDrafts = [];
     private Button aiEnhance = null!, aiAdvanced = null!;
     private ToggleButton aiPixelAlignment = null!;
     private ImageGenerationRoute PanelRoute(AiTaskKind task) =>
-        modelDrafts.GetValueOrDefault(ImageOperationModels.ModelTask(task))?.Route ?? settings.ImageRouteFor(task);
-    private DirectImageGenerator? DirectImageFor(AiTaskKind task)
-    {
-        if (modelDrafts.TryGetValue(ImageOperationModels.ModelTask(task), out var selected))
-            return selected.Direct;
-        return DirectImageGenerator.IsDirect(settings.ImageRouteFor(task)) ? DirectImageGenerator.For(settings, ImageOperationModels.ModelTask(task)) : null;
-    }
-    private EngineProfile? PanelEngine(AiTaskKind task) =>
-        modelDrafts.GetValueOrDefault(ImageOperationModels.ModelTask(task))?.Engine ?? DirectImageFor(task)?.PromptProfile() ?? aiTasks.EngineFor(task);
+        PanelChoice(task)?.Route ?? settings.ImageRouteFor(task);
+    private DirectImageGenerator? DirectImageFor(AiTaskKind task) => PanelChoice(task)?.Direct;
+    private EngineProfile? PanelEngine(AiTaskKind task) => PanelChoice(task)?.Engine ?? aiTasks.EngineFor(task);
+
     private ImageModelChoice? PanelChoice(AiTaskKind task)
     {
         task = ImageOperationModels.ModelTask(task);
+        var explicitChoice = modelDrafts.ContainsKey(task) || settings.HasExplicitImageModel(task);
+        var current = ConfiguredPanelChoice(task);
+        return ImageOperationModels.PreferredChoice(task, PanelModels(task), current, explicitChoice) ?? current;
+    }
+
+    private ImageModelChoice? ConfiguredPanelChoice(AiTaskKind task)
+    {
         if (modelDrafts.TryGetValue(task, out var chosen)) return chosen;
-        if (PanelRoute(task) == ImageGenerationRoute.BuiltIn) return ImageOperationModels.LocalSelection(settings);
-        if (DirectImageFor(task) is { } direct) return ImageOperationModels.DirectChoice(direct,
-            ImageOperationModels.ApiCatalog(settings).GetValueOrDefault(direct.Model) ?? "", settings.ImageApiDisplayName);
+        var route = settings.ImageRouteFor(task);
+        if (route == ImageGenerationRoute.BuiltIn) return ImageOperationModels.LocalSelection(settings);
+        if (DirectImageGenerator.IsDirect(route))
+        {
+            var direct = DirectImageGenerator.For(settings, task);
+            return ImageOperationModels.DirectChoice(direct,
+                ImageOperationModels.ApiCatalog(settings).GetValueOrDefault(direct.Model) ?? "", settings.ImageApiDisplayName);
+        }
         return ImageOperationModels.ComfyDefault(aiTasks.Engines, task, aiTasks.EngineFor(task),
             settings.ComfyModelsFor(settings.ComfyServerUrl), settings.Workflows,
             aiTasks.ConnectionState == ComfyConnectionState.Connected &&
                 aiTasks.ConnectedServerUrl == settings.ComfyServerUrl ? aiTasks.ServerCapabilities : null);
     }
     private bool? PanelUsesAssignedWorkflow(AiTaskKind task) =>
-        modelDrafts.GetValueOrDefault(ImageOperationModels.ModelTask(task))?.AssignedWorkflow;
+        PanelChoice(task)?.AssignedWorkflow;
     private AiOperationSettings AiOptions(AiTaskKind task, EngineProfile? engine = null)
     {
         engine ??= PanelEngine(task);
+        if (DirectImageFor(task) is { Route: ImageGenerationRoute.DirectApi } direct && direct.Id == engine?.Id)
+            return settings.OperationFor(direct.OptionsProfileId, task, fallbackEngine: direct.Id);
         return settings.OperationFor(engine?.Id, task, engine?.PaidApi == true);
     }
     private Button aiTaskMenuButton = null!;
@@ -513,7 +521,6 @@ public sealed partial class MainWindow
         {
             if (refreshingAiEngine || aiEngineCombo.SelectedItem is not ImageModelChoice model) return;
             var task = ImageOperationModels.ModelTask(EditorTask);
-            automaticModelDrafts.Remove(task);
             modelDrafts[task] = model;
             RefreshAiUi();
         };
@@ -545,21 +552,13 @@ public sealed partial class MainWindow
         modelListCapabilities = aiTasks.ServerCapabilities;
         modelListRemote = aiTasks.RemoteImageCatalog;
         var task = ImageOperationModels.ModelTask(EditorTask);
-        if (automaticModelDrafts.Remove(task)) modelDrafts.Remove(task);
-        var selected = PanelChoice(task);
+        var choice = PanelChoice(task);
         var choices = PanelModels(task);
-        var choice = choices.FirstOrDefault(candidate => candidate.SelectionKey == selected?.SelectionKey) ?? choices.FirstOrDefault();
-        if (choice != null)
-        {
-            if (choice.SelectionKey != selected?.SelectionKey) automaticModelDrafts.Add(task);
-            modelDrafts[task] = choice;
-        }
-        else modelDrafts.Remove(task);
         refreshingAiEngine = true;
         try
         {
             AiGenerationControls.PresentImageModels(aiEngineCombo, choices, compactSelection: true);
-            aiEngineCombo.SelectedItem = choice;
+            aiEngineCombo.SelectedItem = choices.FirstOrDefault(candidate => candidate.SelectionKey == choice?.SelectionKey);
         }
         finally { refreshingAiEngine = false; }
     }
@@ -572,7 +571,7 @@ public sealed partial class MainWindow
             return task == AiTaskKind.ObjectSelection ? [ImageOperationModels.LocalSelection(settings)] : [];
         if (panelModelChoices.TryGetValue(task, out var cached)) return cached;
         if (!AiGenerationControls.IsOperationEnabled(task)) return panelModelChoices[task] = [];
-        var selected = PanelChoice(task);
+        var selected = ConfiguredPanelChoice(task);
         var direct = DirectImageGenerator.For(settings, task) with { Route = ImageGenerationRoute.DirectApi };
         bool comfyConfigured, credits, apiEnabled;
         try { _ = ComfyServerAddress.Parse(settings.ComfyServerUrl); comfyConfigured = true; }
@@ -679,7 +678,8 @@ public sealed partial class MainWindow
         aiPixelAlignment.IsChecked = settings.AiAlignMaskedEdits;
         aiPixelAlignment.IsVisible = expanded && AiGenerationControls.SupportsAlignment(EditorTask);
         if (aiEnhance != null) aiEnhance.IsVisible = settings.HasEnhancerModel() && settings.ExternalModelsEnabled && aiFloatingPrompt.IsVisible;
-        if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded && (hasModels || aiInlineRun?.Holding == true);
+        if (aiFloatingActions != null) aiFloatingActions.IsVisible = expanded &&
+            (hasModels || aiInlineRun?.Holding == true || editorInToolbar && EditorTask == AiTaskKind.GenerateImage);
         if (aiConnectModels != null)
             aiConnectModels.IsVisible = expanded && !hasModels && aiInlineRun?.Holding != true;
         if (aiEngineCombo != null) aiEngineCombo.IsVisible = expanded && aiEngineCombo.ItemCount > 0;
@@ -1085,7 +1085,6 @@ public sealed partial class MainWindow
             else
             {
                 modelDrafts.Clear();
-                automaticModelDrafts.Clear();
                 RefreshEditorModels();
                 RefreshAiUi();
                 RefreshObjectModelChoices();
@@ -1128,7 +1127,6 @@ public sealed partial class MainWindow
             aiTasks.ConnectionTimeoutSeconds = settings.ComfyConnectionTimeoutSeconds;
             aiTasks.SelectedEngine = aiTasks.Engines.Find(settings.AiEngineId);
             modelDrafts.Clear();
-            automaticModelDrafts.Clear();
             RefreshEditorModels();
             RefreshAiUi();
             RefreshObjectModelChoices();
@@ -1150,13 +1148,15 @@ public sealed partial class MainWindow
         var task = editorInToolbar || DockEditorVisible || session?.Selection != null ? EditorTask : AiTaskKind.ImageEdit;
         if (DirectImageFor(task) is { } direct)
         {
+            await direct.RefreshModelParametersAsync(settings, CancellationToken.None);
+            if (!IsVisible || DirectImageFor(task) != direct) return;
             await AiDialogs.Advanced(this, settings, task: task, initialProfile: AiOptions(task) with { AlignPixels = settings.AiAlignMaskedEdits },
                 acceptDraft: profile =>
                 {
-                    settings.SetOperation(direct.Id, task, profile);
+                    settings.SetOperation(direct.OptionsProfileId, task, profile);
                     if (profile.AlignPixels is { } align) settings.AiAlignMaskedEdits = align;
                     settings.Save();
-                }, showImageSize: direct.SupportsCustomSize, directEngine: direct.PromptProfile());
+                }, showImageSize: direct.SupportsCustomSize, directEngine: direct.PromptProfile(), direct: direct);
             RefreshAiUi();
             return;
         }
@@ -1178,7 +1178,7 @@ public sealed partial class MainWindow
         var target = session;
         var references = ReferencesFor(target) ?? [];
         var modelTask = ImageOperationModels.ModelTask(task);
-        var chosenModel = modelDrafts.GetValueOrDefault(modelTask);
+        var chosenModel = PanelChoice(task);
         var panelEngine = PanelEngine(task);
         var useAssigned = PanelUsesAssignedWorkflow(task);
         var direct = DirectImageFor(task);
@@ -1200,7 +1200,6 @@ public sealed partial class MainWindow
                 PanelChoice(task), models) is not { } selected || session != target ||
                 aiTasks.Operation?.Status is AiOperationStatus.Queued or AiOperationStatus.Running) return;
             chosenModel = modelDrafts[modelTask] = selected;
-            automaticModelDrafts.Remove(modelTask);
             panelEngine = selected.Engine;
             direct = selected.Direct;
             useAssigned = selected.AssignedWorkflow;
@@ -1262,7 +1261,6 @@ public sealed partial class MainWindow
         if (direct == null && options.EngineId != null && engine != null && engine.Id != panelEngine?.Id)
         {
             chosenModel = aiTasks.Engines.ModelFor(engine, task, settings.ComfyModelsFor(settings.ComfyServerUrl));
-            automaticModelDrafts.Remove(modelTask);
             modelDrafts[modelTask] = chosenModel;
             useAssigned = false;
             RefreshEditorModels();
@@ -1274,6 +1272,9 @@ public sealed partial class MainWindow
             {
                 ["apiQuality"] = profile.ApiQuality,
                 ["apiSize"] = "Custom", ["imageOriginalSize"] = profile.OriginalSize,
+                [ImageApiOptions.ResolutionSetting] = profile.ApiResolution,
+                [ImageApiOptions.QualitySetting] = profile.ApiImageQuality,
+                [ImageApiOptions.ReasoningSetting] = profile.ApiReasoning,
                 [NanoBanana.ThinkingSetting] = profile.NanoBananaThinkingLevel, [NanoBanana.MaskModeSetting] = profile.NanoBananaMaskMode,
                 [GeminiImageProfile.BackgroundSetting] = profile.NanoBananaBackground,
                 [GeminiImageProfile.WebSearchSetting] = profile.GeminiWebSearch,
@@ -1377,10 +1378,10 @@ public sealed partial class MainWindow
         UpdateStatus();
     }
 
-    private bool UsesFullNanoBananaFrame(AiTaskKind task) => task == AiTaskKind.GenerativeFill && DirectImageFor(task) == null
-        && PanelEngine(task) is { ApiModel: NanoBanana.Model3 } engine
+    private bool UsesFullNanoBananaFrame(AiTaskKind task) => NanoBanana.HasMaskMode(task)
+        && PanelEngine(task) is { } engine && GeminiImageProfile.IsNanoBanana3Model(engine.ApiModel)
         && aiTasks.ActiveWorkflow(task, engine, PanelUsesAssignedWorkflow(task)) == null
-        && AiOptions(task, engine).NanoBananaMaskMode == NanoBanana.FullImage;
+        && NanoBanana.UsesFullImage(AiOptions(task, engine).NanoBananaMaskMode);
 
     private (int Width, int Height) AiAspect(AiTaskKind task)
     {

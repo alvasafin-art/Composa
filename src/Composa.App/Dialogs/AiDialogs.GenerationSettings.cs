@@ -13,16 +13,19 @@ public static partial class AiDialogs
 {
     private static readonly Thickness GenerationCapsulePadding = Palette.CapsuleTextPadding;
 
-    public static async Task<bool> Advanced(Window owner, Settings settings, AiTaskService? service = null, AiTaskKind task = AiTaskKind.GenerativeFill,
+    internal static async Task<bool> Advanced(Window owner, Settings settings, AiTaskService? service = null, AiTaskKind task = AiTaskKind.GenerativeFill,
         AiOperationSettings? initialProfile = null, Action<AiOperationSettings>? acceptDraft = null, bool deferSave = false,
-        bool? useAssigned = null, bool showImageSize = true, EngineProfile? directEngine = null)
+        bool? useAssigned = null, bool showImageSize = true, EngineProfile? directEngine = null,
+        DirectImageGenerator? direct = null)
     {
         var engine = directEngine ?? service?.SelectedEngine;
         var workflow = service?.ActiveWorkflow(task, engine, useAssigned);
         var paid = engine?.PaidApi == true && workflow == null;
         var profile = initialProfile ?? settings.OperationFor(engine?.Id, task, paid);
         profile = profile with { AlignPixels = initialProfile?.AlignPixels ?? settings.AiAlignMaskedEdits };
-        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read);
+        var api = direct is { Route: ImageGenerationRoute.DirectApi, IsGemini: false } && !ImageOperationModels.IsUtility(task)
+            ? direct.Options : null;
+        var fields = GenerationFields(profile, service, engine, workflow, task, paid, showImageSize, out var read, api);
         var height = owner.Owner?.Bounds.Height ?? owner.Bounds.Height;
         var width = owner.Owner?.Bounds.Width ?? owner.Bounds.Width;
         var title = Locale.T(task.DisplayName());
@@ -60,12 +63,15 @@ public static partial class AiDialogs
     }
 
     private static Control GenerationFields(AiOperationSettings profile, AiTaskService? service, EngineProfile? engine, SavedWorkflow? workflow,
-        AiTaskKind task, bool paid, bool showImageSize, out Func<AiOperationSettings> read)
+        AiTaskKind task, bool paid, bool showImageSize, out Func<AiOperationSettings> read, ImageApiOptions? api = null)
     {
         var mp = ClosestMegapixels(profile.Megapixels);
         var original = profile.OriginalSize;
         var quality = profile.ApiQuality;
         var thinking = profile.NanoBananaThinkingLevel;
+        var apiResolution = profile.ApiResolution;
+        var apiQuality = profile.ApiImageQuality;
+        var apiReasoning = profile.ApiReasoning;
         var maskMode = profile.NanoBananaMaskMode;
         var magicPrompt = profile.IdeogramMagicPrompt;
         var webSearch = profile.GeminiWebSearch;
@@ -80,7 +86,8 @@ public static partial class AiDialogs
         var rows = new List<(string, Control)>();
         var sections = Ui.Column(0);
 
-        if (showImageSize && !nano && (workflow == null || workflow.Bindings.ContainsKey("width") || workflow.Bindings.ContainsKey("height")))
+        if (showImageSize && !nano && (api == null || api.ResolutionField == "size" && api.ResolutionChoices.Length == 0)
+            && (workflow == null || workflow.Bindings.ContainsKey("width") || workflow.Bindings.ContainsKey("height")))
         {
             rows.Add(("Image size", Ui.Combo(GenerationSizes, original ? null : (double?)mp, GenerationSizeLabel, value =>
             {
@@ -88,7 +95,27 @@ public static partial class AiDialogs
                 if (value is { } size) mp = size;
             }, double.NaN)));
         }
-        if ((paid || gemini || gateway) && model != PartnerNodes.Seedream)
+        if (api != null)
+        {
+            if (api.ResolutionField != null && api.ResolutionChoices.Length > 0)
+            {
+                if (gateway && api.ResolutionField != "size")
+                    AddApiOptions("Resolution", api.ResolutionChoices, quality, value => quality =
+                        value == "auto" ? NanoBanana.AutoResolution : value);
+                else
+                    AddApiOptions("Resolution", api.ResolutionChoices, apiResolution, value => apiResolution = value);
+            }
+            AddApiOptions("Quality", api.Choices("quality"), apiQuality, value => apiQuality = value);
+            AddApiOptions("Background", api.Choices("background"), background, value => background = value);
+            if (api.ReasoningField is { } reason)
+            {
+                if (gateway && reason == "thinking_level")
+                    AddApiOptions("Thinking level", api.Choices(reason), thinking, value => thinking = value);
+                else
+                    AddApiOptions("Reasoning effort", api.Choices(reason), apiReasoning, value => apiReasoning = value);
+            }
+        }
+        if (api == null && (paid || gemini || gateway) && model != PartnerNodes.Seedream)
         {
             IReadOnlyList<string> options = nano ? [NanoBanana.AutoResolution, ..ResolutionTiers(engine, task, service)] :
                 PartnerPricing.Choices(service?.ServerCapabilities, model ?? "gpt-image-2.5-sunburst", "quality");
@@ -96,16 +123,18 @@ public static partial class AiDialogs
             if (!options.Contains(quality)) quality = options[0];
             rows.Add((nano ? "Resolution" : "GPT quality", Ui.Combo(options, quality, Locale.T, value => quality = value, double.NaN)));
         }
-        if ((paid || gemini) && model == NanoBanana.Model3 && task != AiTaskKind.Upscale)
+        if ((paid || gemini) && GeminiImageProfile.IsNanoBanana3Model(model) && task != AiTaskKind.Upscale)
         {
             var levels = PartnerPricing.Choices(service?.ServerCapabilities, NanoBanana.Model3, "thinking_level");
             if (levels.Count == 0) levels = NanoBanana.ThinkingLevels;
             if (!levels.Contains(thinking)) thinking = levels[0];
             rows.Add(("Thinking level", Ui.Combo(levels, thinking, value => value, value => thinking = value, double.NaN)));
-            if (!gemini && task == AiTaskKind.GenerativeFill)
-                rows.Add(("Mask input", MaskModePicker(maskMode, value => maskMode = value)));
         }
-        if ((gateway || (paid || gemini) && model == NanoBanana.Model3) &&
+        if ((paid || gemini || gateway) && GeminiImageProfile.IsNanoBanana3Model(model) && NanoBanana.HasMaskMode(task))
+        {
+            rows.Add(("Mask input", MaskModePicker(maskMode, value => maskMode = value)));
+        }
+        if (api == null && (gateway || (paid || gemini) && GeminiImageProfile.IsNanoBanana3Model(model)) &&
             task is not (AiTaskKind.DecomposeImage or AiTaskKind.GenerateSvg or AiTaskKind.Upscale))
             rows.Add(("Background", Ui.Combo(GeminiImageProfile.Backgrounds, background,
                 value => Locale.T(value switch { "transparent" => "Transparent", "opaque" => "Opaque", _ => "Auto" }),
@@ -153,9 +182,21 @@ public static partial class AiDialogs
             NanoBananaThinkingLevel = thinking, NanoBananaMaskMode = maskMode, LorasEnabled = enabled,
             IdeogramMagicPrompt = magicPrompt,
             NanoBananaBackground = background, GeminiWebSearch = webSearch, GeminiImageSearch = imageSearch,
+            ApiResolution = apiResolution, ApiImageQuality = apiQuality, ApiReasoning = apiReasoning,
             Loras = supportsLoras ? loras.Where(lora => lora.Name.Length > 0).ToList() : profile.Loras
         };
         return sections;
+
+        void AddApiOptions(string label, IReadOnlyList<string> advertised, string current, Action<string> change)
+        {
+            if (advertised.Count == 0) return;
+            var options = new[] { "auto" }.Concat(advertised).Distinct(StringComparer.Ordinal).ToArray();
+            var selection = options.FirstOrDefault(value => value.Equals(current, StringComparison.OrdinalIgnoreCase)) ?? "auto";
+            rows.Add((label, Ui.Combo(options, selection, value => Locale.T(value switch
+            {
+                "auto" => "Auto", "opaque" => "Opaque", "transparent" => "Transparent", _ => value
+            }), change, double.NaN)));
+        }
     }
 
     private static readonly double?[] GenerationSizes = [null, .. AiDimensions.MegapixelOptions.Select(value => (double?)value)];

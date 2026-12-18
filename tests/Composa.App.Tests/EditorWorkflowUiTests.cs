@@ -426,7 +426,7 @@ public sealed class EditorWorkflowUiTests
             await State("workflow-ai-progress",new() { Status = AiOperationStatus.Running, Value = 13, Maximum = 24, ElapsedSeconds = 17 });
             AssertCaption("0:17 · 54%");
             var face = Assert.IsType<Grid>(run.Content);
-            var line = Assert.Single(face.Children.OfType<Border>());
+            var line = Assert.Single(face.Children.OfType<Border>(), border => border.Name == "AiProgressFill");
             Assert.InRange(Assert.IsType<Avalonia.Media.ScaleTransform>(line.RenderTransform).ScaleX, .53, .55);
             var colorField = Assert.Single(face.Children.OfType<Canvas>());
             var colorSurface = Assert.Single(colorField.Children.OfType<Border>());

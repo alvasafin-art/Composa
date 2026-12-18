@@ -42,6 +42,7 @@ internal sealed class ConnectionModelCatalog
     private readonly Dictionary<string, HashSet<string>> generationOnly;
     private readonly Dictionary<string, HashSet<string>> savedCutouts, savedUpscalers;
     private readonly Dictionary<string, Dictionary<string, ImageApiRate>> rates;
+    private readonly Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> imageParameters;
     internal IReadOnlySet<string>? GenerationOnly => current == null ? null : generationOnly.GetValueOrDefault(current);
     internal IReadOnlySet<string> Cutouts => current == null ? new HashSet<string>() :
         Entries().Where(row => row.Cutout && !string.IsNullOrWhiteSpace(row.Id)).Select(row => row.Id.Trim()).ToHashSet(StringComparer.Ordinal);
@@ -73,7 +74,8 @@ internal sealed class ConnectionModelCatalog
         Dictionary<string, HashSet<string>>? savedGenerationOnly = null,
         Dictionary<string, HashSet<string>>? savedCutouts = null,
         Dictionary<string, HashSet<string>>? savedUpscalers = null,
-        Dictionary<string, Dictionary<string, ImageApiRate>>? savedRates = null)
+        Dictionary<string, Dictionary<string, ImageApiRate>>? savedRates = null,
+        Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>? savedImageParameters = null)
     {
         this.saved = saved;
         this.address = address;
@@ -85,6 +87,7 @@ internal sealed class ConnectionModelCatalog
         this.savedUpscalers = savedUpscalers ?? [];
         this.savedCutouts = savedCutouts ?? [];
         rates = savedRates == null ? new(StringComparer.Ordinal) : new(savedRates, StringComparer.Ordinal);
+        imageParameters = savedImageParameters == null ? new(StringComparer.Ordinal) : new(savedImageParameters, StringComparer.Ordinal);
         legacyModel = selectedModel.Text?.Trim() ?? "";
         try { legacyScope = address().Credential.AbsoluteUri; }
         catch (FormatException) { }
@@ -176,7 +179,7 @@ internal sealed class ConnectionModelCatalog
                 Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024
             };
             using var request = new HttpRequestMessage(HttpMethod.Get, list);
-            var gemini = images && list == GeminiImageApi.Models;
+            var gemini = images && scope.AbsolutePath.EndsWith("/interactions", StringComparison.Ordinal);
             if (credential(scope) is { Length: > 0 } key)
             {
                 if (gemini) request.Headers.Add("x-goog-api-key", key);
@@ -195,17 +198,21 @@ internal sealed class ConnectionModelCatalog
             var known = entries.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
             var textInputs = new HashSet<string>(GenerationOnly ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
             var catalogRates = new Dictionary<string, ImageApiRate>(StringComparer.Ordinal);
+            var catalogParameters = new Dictionary<string, Dictionary<string, string[]>>(StringComparer.Ordinal);
             efforts.Clear();
             var found = 0;
             foreach (var model in data.EnumerateArray())
             {
                 if (gemini)
                 {
-                    if (model.TryGetProperty("name", out var resource) && resource.GetString() == "models/" + NanoBanana.Model3)
+                    if (model.ValueKind == JsonValueKind.Object && model.TryGetProperty("name", out var resource) &&
+                        resource.ValueKind == JsonValueKind.String && resource.GetString() is { } modelName && modelName.StartsWith("models/") &&
+                        GeminiImageProfile.IsNanoBanana3Model(modelName["models/".Length..]))
                     {
+                        var modelId = modelName["models/".Length..];
                         found++;
-                        if (import && known.Add(NanoBanana.Model3) && entries.Count < 500)
-                            entries.Add(new(NanoBanana.Model3, "Nano Banana 3"));
+                        if (import && known.Add(modelId) && entries.Count < 500)
+                            entries.Add(new(modelId, "Nano Banana 3"));
                     }
                     continue;
                 }
@@ -217,6 +224,15 @@ internal sealed class ConnectionModelCatalog
                     if (HasImageModality(architecture, "input_modalities") is { } acceptsImages)
                     {
                         if (acceptsImages) textInputs.Remove(id);
+                        else textInputs.Add(id);
+                    }
+                }
+                if (images && ImageApiOptions.Read(model) is { } parameters)
+                {
+                    catalogParameters[id] = parameters;
+                    if (list.AbsolutePath.EndsWith("/images/models", StringComparison.Ordinal))
+                    {
+                        if (parameters.ContainsKey("input_references")) textInputs.Remove(id);
                         else textInputs.Add(id);
                     }
                 }
@@ -232,7 +248,11 @@ internal sealed class ConnectionModelCatalog
             }
             if (images && textInputs.Count > 0) generationOnly[scope.AbsoluteUri] = textInputs;
             else if (images) generationOnly.Remove(scope.AbsoluteUri);
-            if (images) rates[scope.AbsoluteUri] = catalogRates;
+            if (images)
+            {
+                rates[scope.AbsoluteUri] = catalogRates;
+                imageParameters[scope.AbsoluteUri] = catalogParameters;
+            }
             SetCheckStatus(Locale.T(found > 0 ? import ? "The API responded. Models are available below." : "Connected"
                 : "The API reported no models."),
                 checkedConnection: true, hide: found > 0);
@@ -277,6 +297,8 @@ internal sealed class ConnectionModelCatalog
     }
 
     internal Dictionary<string, Dictionary<string, ImageApiRate>> SaveRates() => new(rates, StringComparer.Ordinal);
+    internal Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> SaveImageParameters() =>
+        new(imageParameters, StringComparer.Ordinal);
 
     internal void SelectEndpoint()
     {
