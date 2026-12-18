@@ -2557,7 +2557,8 @@ Standard	Стандартное
 Fine	Детальное
 Fade colors	Обесцвечивание
 Highlights	Светлые блики
-Automatic fog color	Автоматический цвет тумана
+Falloff	Нарастание
+Automatic color	Автоматический цвет
 Open model settings	Открыть настройки моделей
 Install Depth Anything V2 Small in Settings → Operations → Built-in Composa operations.	Установите Depth Anything V2 Small в разделе «Настройки → Операции → Встроенные операции Composa».
 Depth range masks, scene light, Smart Mockup and Viewpoint	Маски по глубине, освещение сцены, смарт-мокапы и ракурс

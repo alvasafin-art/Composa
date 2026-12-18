@@ -348,7 +348,7 @@ public sealed class SceneDepthUiTests
             Assert.True(await window.WaitSceneLight());
             Assert.NotNull(window.GetVisualDescendants().OfType<Composa.App.Controls.LightDirectionPad>().SingleOrDefault());
             first.Paint(new SKPoint(60, 90), new SKPoint(70, 90), 20, reveal: true);
-            Press(window, "DepthApplyProperties");
+            Press(window, "DepthApply");
             var firstLayer = Assert.Single(owner.Document.AllLayers().Where(layer => layer.SceneDepth?.Kind == SceneDepthKind.SceneLight));
             Assert.NotNull(firstLayer.SceneDepth!.Brush);
             using var firstRender = owner.Flatten();
@@ -360,7 +360,7 @@ public sealed class SceneDepthUiTests
             Assert.True(second.Adopt(second.CaptureInput(), map));
             Assert.True(await window.WaitSceneLight());
             second.Paint(new SKPoint(255, 90), new SKPoint(265, 90), 20, reveal: true);
-            Press(window, "DepthApplyProperties");
+            Press(window, "DepthApply");
             var lights = owner.Document.AllLayers().Where(layer => layer.SceneDepth?.Kind == SceneDepthKind.SceneLight).ToArray();
             Assert.Equal(2, lights.Length);
             Assert.Same(firstLayer.SceneDepth.Brush, lights[0].SceneDepth!.Brush);
@@ -402,7 +402,7 @@ public sealed class SceneDepthUiTests
             Press(window, "DepthReset");
             Assert.Single(Enumerable.Range(0, draft.Controls.LightCount));
             Assert.Equal(first, draft.Controls.LightAt(0));
-            Press(window, "DepthCancelProperties");
+            Press(window, "DepthCancel");
         }
         finally { window.Close(); }
     }

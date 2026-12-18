@@ -122,7 +122,7 @@ public sealed partial class LayersPanel : UserControl
             if (group > 0) { items.Add(new ComboBoxItem { Content = Ui.Separator(false), IsEnabled = false, Padding = new Thickness(0, 4), MinHeight = 0 }); blendAt.Add(null); }
             foreach (var mode in BlendModeExtensions.Groups[group]) { items.Add(new ComboBoxItem { Content = Locale.T(mode.DisplayName()) }); blendAt.Add(mode); }
         }
-        blend = new ComboBox { ItemsSource = items, HorizontalAlignment = HorizontalAlignment.Stretch,
+        blend = new ComboBox { Name = "LayerBlendMode", ItemsSource = items, HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
             MinWidth = 0, Height = HeaderFieldHeight, Padding = new Thickness(7, 0, 0, 0), FontSize = 13,
             FontWeight = FontWeight.Normal,
@@ -149,7 +149,7 @@ public sealed partial class LayersPanel : UserControl
         opacity.EditEnded += EndOpacityDrag;
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("1.15*,*"), ColumnSpacing = 6,
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"), Margin = new Thickness(14, 3, 10, 8) };
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"), Margin = new Thickness(8, 3, 10, 8) };
         Grid.SetRow(blend, 1);
         header.Children.Add(blend);
 

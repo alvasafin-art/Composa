@@ -142,7 +142,7 @@ public sealed class SceneModelUiTests
             var matter = MockupSurfaceDetails.Create(MockupSurfaceKind.Cylinder, label);
             Assert.True(print.SetSurfaceGeometry(label, matter));
             print.SetLighting(.72);
-            Press(window, "MockupCompactApply");
+            Press(window, "MockupApply");
             Assert.Equal(MockupSurfaceKind.Cylinder, owner.ActiveLayer!.SmartMockup!.Shape!.Kind);
 
             var adjustment = owner.AddAdjustmentLayer(new ExposureAdjustment { Exposure = -.28 });

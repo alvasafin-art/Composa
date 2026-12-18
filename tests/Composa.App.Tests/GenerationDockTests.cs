@@ -1410,7 +1410,7 @@ public class GenerationDockTests
         finally { session.MarkSaved("handoff.cmps", session.History.CurrentId); window.Close(); }
     }
 
-    private static void DrawCoffee(SKBitmap target, int variant = 0)
+    internal static void DrawCoffee(SKBitmap target, int variant = 0)
     {
         var file = variant == 2 ? "coffee-portrait.jpg" : "coffee.jpg";
         using var photo = SKBitmap.Decode(Path.Combine(Screenshots.Root, "docs", "design", "auto-layout-library", "assets", file));

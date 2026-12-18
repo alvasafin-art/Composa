@@ -571,12 +571,12 @@ public sealed partial class MainWindow
             if (!syncing) ChangeCameraTarget(camera, value);
         }, 130);
         target.Name = "CameraToolbarTarget";
-        var apply = Ui.TextButton("Apply", () => _ = ApplyCameraFrame(camera), accent: true);
-        apply.Name = "CameraApply";
-        var cancel = Flat("Cancel", () => FinishSceneCamera(camera, false));
-        cancel.Name = "CameraCancel";
-        row.Children.AddRange([Ui.Label(Locale.T("Change Viewpoint"), weight: FontWeight.SemiBold), target,
-            Flat("Properties", ShowSceneCameraProperties), cancel, apply]);
+        var apply = SceneActions("Camera", ShowSceneCameraProperties, keep =>
+        {
+            if (keep) _ = ApplyCameraFrame(camera);
+            else FinishSceneCamera(camera, false);
+        });
+        row.Children.AddRange([Ui.Label(Locale.T("Change Viewpoint"), weight: FontWeight.SemiBold), target]);
         syncCameraToolbar = () =>
         {
             syncing = true;
@@ -675,8 +675,7 @@ public sealed partial class MainWindow
         }, .5, "0.0", "°");
         var (repair, syncRepair) = BuildCameraRepair(camera);
         var repairStatus = Ui.Label("", Palette.Secondary, 11);
-        var apply = SceneButton("Apply", () => _ = ApplyCameraFrame(camera), "CameraApplyProperties", accent: true);
-        body.Children.AddRange([repairStatus, repair, ScenePair(SceneButton("Cancel", () => FinishSceneCamera(camera, false), "CameraCancelProperties"), apply, "2*,3*")]);
+        body.Children.AddRange([repairStatus, repair]);
 
         syncCameraProperties = () =>
         {
@@ -713,7 +712,6 @@ public sealed partial class MainWindow
             status.IsVisible = status.Text.Length > 0;
             repairStatus.Text = Locale.T(camera.RestoredEffect == (draft.Ready ? draft.Effect : null) ? camera.RepairStatus ?? "" : "");
             repairStatus.IsVisible = repairStatus.Text.Length > 0;
-            apply.IsEnabled = CanApplyCamera(camera) && camera.Repair == null;
             syncRepair();
         };
         syncCameraProperties();

@@ -676,7 +676,10 @@ public sealed partial class MainWindow
                 chip.BorderThickness = new Thickness(delta < 55 * 55 ? 1 : 0);
                 chip.BorderBrush = Palette.Secondary;
             };
-            return ScenePair(caption ?? Ui.Label(Locale.T(label), Palette.Secondary, 11), button, "*,Auto");
+            var row = ScenePair(caption ?? Ui.Label(Locale.T(label), Palette.Secondary, 11), button, "*,Auto");
+            if (caption != null)
+                row.SizeChanged += (_, e) => hex.IsVisible = e.NewSize.Width >= 256;
+            return row;
         }
         if (kind == SceneDepthKind.RangeMask)
         {
@@ -704,7 +707,7 @@ public sealed partial class MainWindow
         Control? fogColor = null;
         if (kind == SceneDepthKind.Fog)
         {
-            autoFog = PropertySwitch("Automatic fog color");
+            autoFog = PropertySwitch("Automatic color");
             autoFog.Name = "DepthFogColorAuto";
             autoFog.IsCheckedChanged += (_, _) =>
             {
@@ -867,11 +870,6 @@ public sealed partial class MainWindow
             }
             else body.Children.AddRange([SceneSection("Manual refinement"), manual]);
         }
-        var apply = SceneButton("Apply", () => FinishSceneDepth(workspace, true), "DepthApplyProperties", accent: true);
-        var cancel = SceneButton("Cancel", () => FinishSceneDepth(workspace, false), "DepthCancelProperties");
-        var footer = ScenePair(cancel, apply, "2*,3*");
-        footer.Margin = new Thickness(0, 10, 0, 0);
-        body.Children.Add(footer);
         syncDepthProperties = () =>
         {
             syncing = true;
@@ -911,8 +909,7 @@ public sealed partial class MainWindow
             var rendering = workspace.RunningLight && !canvas.IsDragging;
             var ready = workspace.CanApply && !analyzing;
             canvas.DepthEditBusy = analyzing;
-            apply.IsEnabled = workspace.ReadyToApply;
-            if (workspace.ApplyButton != null) workspace.ApplyButton.IsEnabled = apply.IsEnabled;
+            if (workspace.ApplyButton != null) workspace.ApplyButton.IsEnabled = workspace.ReadyToApply;
             progress.IsVisible = analyzing || rendering;
             resetEffect.IsEnabled = draft.IsCurrent;
             if (obstacles != null) obstacles.IsVisible = directional || workspace.ActiveLight.Rays > 0;

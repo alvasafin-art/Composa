@@ -515,16 +515,16 @@ public class EditorInteractionTests
     });
 
     [AvaloniaFact]
-    public void Both_apply_buttons_wait_for_depth() => Run((w, s) =>
+    public void Depth_has_one_right_aligned_apply_button_that_waits_for_analysis() => Run((w, s) =>
     {
         var draft = w.StartSceneDepth(SceneDepthKind.SceneLight, analyze: false, newLight: true)!;
         Pump();
         Button B(string name) => w.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name);
         var top = B("DepthApply");
-        var side = B("DepthApplyProperties");
-        Assert.True(top.IsEffectivelyVisible && side.IsEffectivelyVisible);
+        Assert.True(top.IsEffectivelyVisible);
         Assert.False(top.IsEffectivelyEnabled);
-        Assert.False(side.IsEffectivelyEnabled);
+        Assert.DoesNotContain(w.GetVisualDescendants().OfType<Button>(), b => b.Name is "DepthApplyProperties" or "DepthCancelProperties");
+        Assert.InRange(w.ClientSize.Width - top.TranslatePoint(new Point(top.Bounds.Width, 0), w)!.Value.X, 0, 20);
         Click(w, top);
         Assert.True(B("DepthCancel").IsEffectivelyVisible);
         Click(w, B("DepthCancel"));

@@ -17,6 +17,9 @@ public sealed partial class MainWindow
     private sealed class MockupWorkspace(SmartMockupDraft draft)
     {
         public SmartMockupDraft Draft { get; } = draft;
+        public Button? ApplyButton;
+        public bool CanApply => Analysis == null && Draft.CanApply &&
+            (Tool != MockupTool.PhotoSurface && Draft.SurfaceKind != MockupSurfaceKind.PhotoSurface || Draft.Current.Shape?.Photo != null);
         public EditorSession? Linked { get; set; }
         public CancellationTokenSource? Analysis { get; set; }
         public string? Status { get; set; }
@@ -632,10 +635,6 @@ public sealed partial class MainWindow
         message.Name = "MockupAnalysisStatus";
         message.TextWrapping = TextWrapping.Wrap;
         var choose = SceneButton("Choose artwork…", () => _ = PickMockupContent(state), "MockupReplaceArtwork");
-        // The persistent top bar owns the primary action. Keep the local shortcut quiet.
-        var apply = SceneButton("Apply", () => FinishSmartMockup(state, true), "MockupApply");
-        var footer = ScenePair(SceneButton("Cancel", () => FinishSmartMockup(state, false), "MockupCancel"), apply, "2*,3*");
-        footer.Margin = new Thickness(0, 10, 0, 0);
         var progress = SceneProgress("MockupProgress");
         var reset = SceneReset("MockupReset", () =>
         {
@@ -684,7 +683,7 @@ public sealed partial class MainWindow
             size, angle, opacity, light, texture,
             ChoiceRow("Color", Ui.Segments(originalColor, foregroundColor)), ChoiceRow("Shape", modes),
             ChoiceRow("Sizing", Ui.Segments(fixedScreen, distanceScaled)),
-            join, bend, arc, rim, maskRow, maskColor, maskDistance, maskOrientation, footer]);
+            join, bend, arc, rim, maskRow, maskColor, maskDistance, maskOrientation]);
 
         syncMockupProperties = () =>
         {
@@ -733,7 +732,7 @@ public sealed partial class MainWindow
             linked.IsEnabled = draft.Current.Content != null;
             reset.IsEnabled = draft.IsCurrent;
             progress.IsVisible = state.Analysis != null;
-            apply.IsEnabled = !progress.IsVisible && draft.CanApply && (manual || shape?.Photo != null);
+            if (state.ApplyButton != null) state.ApplyButton.IsEnabled = state.CanApply;
             message.Text = Locale.T(state.Status ?? "");
             message.IsVisible = message.Text.Length > 0;
             before.IsChecked = state.Before;

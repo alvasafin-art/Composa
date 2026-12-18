@@ -289,7 +289,7 @@ public sealed class SmartMockupUiTests
             Press(window, "MockupBefore");
             Press(window, "MockupPlane");
             Assert.True(Screenshots.Save(window, "mockup-linked-rgb16"));
-            Press(window, "MockupCompactApply");
+            Press(window, "MockupApply");
 
             Assert.Single(window.Sessions);
             Assert.Equal(history + 1, owner.History.Count);
@@ -417,7 +417,7 @@ public sealed class SmartMockupUiTests
             window.Height = 640;
             Dispatcher.UIThread.RunJobs();
             Assert.True(Screenshots.Save(window, "mockup-box-compact"));
-            Press(window, "MockupCompactApply");
+            Press(window, "MockupApply");
             Assert.Null(await window.SaveTo(owner, project));
             var loaded = ProjectFile.Load(project);
             Assert.NotNull(loaded.ActiveLayer!.SmartMockup);
@@ -659,7 +659,7 @@ public sealed class SmartMockupUiTests
                     Assert.Equal(savedShape, draft.Current.Shape);
                     Assert.Same(mask, draft.Current.Cover);
                 }
-                Press(window, "MockupCompactApply");
+                Press(window, "MockupApply");
                 var applied = owner.ActiveLayer!;
                 Assert.Equal(savedShape, applied.SmartMockup!.Shape);
                 Assert.Equal(quad, applied.SmartMockup.Artwork);
@@ -699,7 +699,7 @@ public sealed class SmartMockupUiTests
                 var editor = window.StartSmartMockup(loaded.Document.Find(applied.Id))!;
                 Assert.Equal(savedShape, editor.Current.Shape);
                 Assert.Equal(quad, editor.Current.Artwork);
-                Press(window, "MockupCompactCancel");
+                Press(window, "MockupCancel");
                 loaded.MarkEmbeddedSaved();
                 Menu("Close Project");
                 Assert.DoesNotContain(loaded, window.Sessions);
@@ -713,7 +713,7 @@ public sealed class SmartMockupUiTests
         }
         finally
         {
-            if (window.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => button.Name == "MockupCompactCancel") is { } cancel)
+            if (window.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => button.Name == "MockupCancel") is { } cancel)
                 cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             foreach (var owner in window.Sessions) owner.MarkEmbeddedSaved();
             window.Close();

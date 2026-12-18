@@ -284,7 +284,7 @@ public sealed partial class MainWindow
         toolActions.Children.Clear();
         toolActions.IsVisible = false;
         syncShapeColors = null;
-        optionsHost.Height = session == null || !HasStandardOptions ? double.NaN : 44;
+        optionsHost.Height = session == null ? double.NaN : 44;
         optionsHost.MinHeight = 40;
         ClearStaleLayoutProposal();
         optionsPresentation = session is { } current ? DescribeOptions(current) : default;
@@ -300,50 +300,33 @@ public sealed partial class MainWindow
         var wrap = new Controls.ToolOptionsPanel(ToggleOptions) { Classes = { "options" } };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = s.Tool is Tool.Move or Tool.Brush or Tool.Eraser or Tool.Pen ? 8 : 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "options" } };
         void Add(params Control[] controls) => row.Children.AddRange(controls);
-        if (VisibleSceneModel is { } model)
+        if (VisibleSceneModel is { } model) ModelToolbar(row, model);
+        else if (VisibleHarmonize is { } shadow) BuildHarmonizeToolbar(row, shadow);
+        else if (VisibleCamera is { } camera) BuildCameraToolbar(row, camera);
+        else if (VisibleDepthEdit is { } depth)
         {
-            ModelToolbar(row, model);
-            InstallToolOptions(row);
-            return;
-        }
-        if (VisibleHarmonize is { } shadow)
-        {
-            BuildHarmonizeToolbar(row, shadow);
-            InstallToolOptions(row);
-            return;
-        }
-        if (VisibleCamera is { } camera)
-        {
-            BuildCameraToolbar(row, camera);
-            InstallToolOptions(row);
-            return;
-        }
-        if (VisibleDepthEdit is { } depth)
-        {
-            var apply = Ui.TextButton("Apply", () => FinishSceneDepth(depth, true), accent: true);
-            apply.Name = "DepthApply";
-            depth.ApplyButton = apply;
-            apply.IsEnabled = depth.ReadyToApply;
-            var cancel = Flat("Cancel", () => FinishSceneDepth(depth, false));
-            cancel.Name = "DepthCancel";
-            Add(Ui.Label(Locale.T(DepthName(depth.Draft.Kind)), weight: Avalonia.Media.FontWeight.SemiBold),
-                Flat("Properties", ShowSceneDepthProperties));
+            Add(Ui.Label(Locale.T(DepthName(depth.Draft.Kind)), weight: Avalonia.Media.FontWeight.SemiBold));
             if (depth.Draft.Kind == SceneDepthKind.SceneLight) Add(Flat("Linked Draft", () => LinkDepth(depth)));
-            Add(cancel, apply);
-            InstallToolOptions(row);
-            return;
+            depth.ApplyButton = SceneActions("Depth", ShowSceneDepthProperties, keep => FinishSceneDepth(depth, keep));
+            depth.ApplyButton.IsEnabled = depth.ReadyToApply;
         }
-        if (VisibleMockup is { } mockup)
+        else if (VisibleMockup is { } mockup)
         {
             Add(Ui.Label(Locale.T("Smart Mockup"), weight: Avalonia.Media.FontWeight.SemiBold));
-            var props = Flat("Properties", ShowSmartMockupProperties);
-            props.Name = "MockupShowProperties";
-            var cancel = Flat("Cancel", () => FinishSmartMockup(mockup, false));
-            cancel.Name = "MockupCompactCancel";
-            var apply = Ui.TextButton("Apply", () => FinishSmartMockup(mockup, true), accent: true);
-            apply.Name = "MockupCompactApply";
-            Add(props, cancel, apply);
-            InstallToolOptions(row);
+            mockup.ApplyButton = SceneActions("Mockup", ShowSmartMockupProperties, keep => FinishSmartMockup(mockup, keep));
+            mockup.ApplyButton.IsEnabled = mockup.CanApply;
+        }
+        if (!HasStandardOptions)
+        {
+            foreach (var item in row.Children.ToArray())
+            {
+                row.Children.Remove(item);
+                wrap.Children.Add(new Controls.ToolOptionsPanel.Field
+                {
+                    Child = item, Padding = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            InstallToolOptions(wrap);
             return;
         }
         void AddFindObject()

@@ -11,6 +11,19 @@ namespace Composa.App;
 
 public sealed partial class MainWindow
 {
+    private Button SceneActions(string prefix, Action reveal, Action<bool> finish)
+    {
+        showProperties = Flat("Properties", reveal);
+        showProperties.Name = prefix + "ShowProperties";
+        var cancel = Flat("Cancel", () => finish(false));
+        cancel.Name = prefix + "Cancel";
+        var apply = Ui.TextButton("Apply", () => finish(true), accent: true);
+        apply.Name = prefix + "Apply";
+        toolActions.Children.AddRange([showProperties, cancel, apply]);
+        RefreshPropertiesAccess();
+        return apply;
+    }
+
     private static Button SceneButton(string title, Action action, string? name = null, bool accent = false)
     {
         var button = Ui.TextButton(title, action, accent);
