@@ -189,7 +189,7 @@ public sealed partial class EditorSession
         {
             for (var i = 0; i < group.Children.Count; i++) group.Children[i].Visible = i == index;
             document.SetActive(group.Id);
-        });
+        }, group.Id);
         InvalidateAll(); LayersChanged?.Invoke();
     }
 

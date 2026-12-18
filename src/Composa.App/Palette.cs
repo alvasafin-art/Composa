@@ -252,7 +252,13 @@ public static class Palette
         styles.Add(new Style(x => x.OfType<TextBlock>()) { Setters = { new Setter(Layoutable.VerticalAlignmentProperty, VerticalAlignment.Center) } });
         AddMenuStyles(styles);
         // In-window tooltips let pointer events reach the control underneath.
-        styles.Add(new Style(x => x.Is<Control>()) { Setters = { new Setter(ToolTip.ShouldUseOverlayLayerProperty, true) } });
+        ToolTip.ToolTipOpeningEvent.AddClassHandler<Control>((anchor, args) =>
+        {
+            if (TopLevel.GetTopLevel(anchor) == null || !anchor.IsEffectivelyVisible)
+                args.Cancel = true;
+            else
+                anchor.SetValue(ToolTip.ShouldUseOverlayLayerProperty, OverlayLayer.GetOverlayLayer(anchor) != null);
+        });
         // Animate the existing content so the action remains recognizable throughout the request.
         var busy = new Style(x => x.OfType<Button>().Class("ai-busy").Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>());
         var pulse = new Avalonia.Animation.Animation { Duration = TimeSpan.FromMilliseconds(900),

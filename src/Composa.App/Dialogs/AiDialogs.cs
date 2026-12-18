@@ -1165,6 +1165,7 @@ public static partial class AiDialogs
         };
         var cliTextCheck = new ConnectionCheck(checkToken, async token =>
         {
+            PresentCliTextModels([]);
             if (CliIsRemote())
             {
                 var address = url.Text ?? "";
@@ -1234,14 +1235,13 @@ public static partial class AiDialogs
             var remote = CliIsRemote();
             cliLocalImage.IsVisible = !remote;
             if (!firstRun) cliRemoteImage.IsVisible = remote;
-            if (remote) imageConnection.CliCheck.Reset();
+            if (!preview && remote) imageConnection.CliCheck.Reset();
             if (body.SelectedIndex == 11)
             {
-                if (cliTextCheck.Passed) PresentCliTextModels(cliTextModel.Items.OfType<LocalCodex.TextModel>().ToArray());
-                else cliTextCheck.Schedule(() => body.SelectedIndex == 11 &&
+                cliTextCheck.Schedule(() => body.SelectedIndex == 11 &&
                     (!CliIsRemote() || !url.IsFocused && !string.IsNullOrWhiteSpace(url.Text)));
                 if (!remote) imageConnection.CliCheck.Schedule(() => body.SelectedIndex == 11 && !CliIsRemote());
-                else if (!imageConnection.RemoteCliCheck.Passed) imageConnection.RemoteCliCheck.Schedule(
+                else imageConnection.RemoteCliCheck.Schedule(
                     () => body.SelectedIndex == 11 && CliIsRemote() && !url.IsFocused && !string.IsNullOrWhiteSpace(url.Text));
             }
             RefreshCliLights();
@@ -1281,7 +1281,7 @@ public static partial class AiDialogs
             imageConnection.RemoteCliCheck.Changed += RefreshCliLights;
             cliTextCheck.Changed += RefreshCliLights;
             cliLocation.SelectionChanged += (_, _) => { ResetCliText(); RefreshCliLocation(); };
-            localCodex.Path.TextChanged += (_, _) => { if (!CliIsRemote()) ResetCliText(); };
+            localCodex.Path.TextChanged += (_, _) => { if (!CliIsRemote()) { ResetCliText(); RefreshCliLocation(); } };
             imageConnection.CliExecutable.TextChanged += (_, _) => { if (!CliIsRemote()) { ResetCliText(); RefreshCliLocation(); } };
             provider.SelectionChanged += (_, _) => ScheduleTextCheck();
             remotePicker.SelectionChanged += (_, _) => ScheduleTextCheck();

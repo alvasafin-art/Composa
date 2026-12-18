@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Composa.AI;
 using Composa.App.AI;
@@ -123,7 +124,6 @@ public sealed partial class MainWindow
     private Grid? aiFloatingHeader;
     private Button? aiFloatingCollapse, aiHeaderReference;
     private AiTaskKind aiDialogReferenceTask;
-    private string? aiLastError;
     private Button? aiFloatingGenerate, aiFloatingMore;
     private ComboBox? aiEngineCombo;
     private StackPanel? aiFloatingActions;
@@ -322,33 +322,30 @@ public sealed partial class MainWindow
         {
             shownProgress = operation;
             aiProgressHost.Children.Clear();
-            if (operation != null && operation.Status != AiOperationStatus.Completed) AddProgress(operation, active);
+            if (operation != null && active) AddProgress(operation);
         }
     }
 
-    private void AddProgress(AiOperationState operation, bool active)
+    private void AddProgress(AiOperationState operation)
     {
         var stage = operation.Error ?? operation.Stage ?? operation.Status.ToString();
         var detail = operation.TransferBytes is { } bytes
             ? " · " + (operation.Value is { } percent ? $"{percent}%" : string.Format(Locale.T("{0:0.0} MB"), bytes / 1_000_000d))
             : operation is { Value: { } step, Maximum: > 0 } ? $" · {step}/{operation.Maximum}"
             : operation.ElapsedSeconds is { } seconds ? $" · {TimeSpan.FromSeconds(seconds):m\\:ss}" : "";
-        var label = Ui.Label(Locale.Message(stage) + (active ? detail : ""), operation.Status == AiOperationStatus.Failed ? Brushes.Orange : Palette.Secondary);
+        var label = Ui.Label(Locale.Message(stage) + detail, Palette.Secondary);
         label.MaxWidth = 190;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         aiProgressHost.Children.Add(label);
-        if (active)
+        aiProgressHost.Children.Add(new ProgressBar
         {
-            aiProgressHost.Children.Add(new ProgressBar
-            {
-                Width = 110, IsIndeterminate = operation.IsIndeterminate,
-                IsVisible = operation.TransferBytes == null || operation.Maximum > 0,
-                Minimum = 0, Maximum = operation.Maximum ?? 1, Value = operation.Value ?? 0
-            });
-            var cancel = Ui.TextButton("Cancel", aiTasks.Cancel);
-            cancel.MinWidth = 0;
-            aiProgressHost.Children.Add(cancel);
-        }
+            Width = 110, IsIndeterminate = operation.IsIndeterminate,
+            IsVisible = operation.TransferBytes == null || operation.Maximum > 0,
+            Minimum = 0, Maximum = operation.Maximum ?? 1, Value = operation.Value ?? 0
+        });
+        var cancel = Ui.TextButton("Cancel", aiTasks.Cancel);
+        cancel.MinWidth = 0;
+        aiProgressHost.Children.Add(cancel);
     }
 
     private SKRectI? previewContext;
@@ -710,12 +707,11 @@ public sealed partial class MainWindow
         aiInlineRun?.Configure(canStart, AiGenerationControls.SupportsVariants(task), editorInToolbar ? Locale.T(RunTask(task)) : null);
         if (aiFloatingMore != null) aiFloatingMore.IsEnabled = hasModels && !busy;
         var operation = aiTasks.Operation;
-        var status = aiLastError ?? (busy ? operation?.Stage : AiAvailability(task).Reason)
+        var status = aiWarning ?? (busy ? operation?.Stage : AiAvailability(task).Reason)
             ?? (direct == null && DockEditorVisible && aiTasks.ConnectionState != ComfyConnectionState.Connected ? "ComfyUI · " + aiTasks.ConnectionState.ToString().ToLowerInvariant() : null) ?? (operation?.Status switch
         {
             AiOperationStatus.Queued or AiOperationStatus.Running => operation.Stage ?? "Working…",
             AiOperationStatus.Cancelled => "Cancelled",
-            AiOperationStatus.Failed => operation.Error ?? "AI operation failed",
             _ => ""
         });
         if (aiFloatingGenerate != null && aiInlineRun?.Holding != true)
@@ -1155,7 +1151,7 @@ public sealed partial class MainWindow
     private async Task RunAi(AiTaskKind task, string initialPrompt = "", bool useInlinePrompt = false, SKRectI? selectionRegion = null, SelectionMode selectionOperation = SelectionMode.Replace, int runCount = 1, SKPointI? selectionPoint = null, bool collectVariants = false, Guid? appendTo = null, Guid? sourceLayer = null)
     {
         if (task == AiTaskKind.GenerativeExpand) initialPrompt = "";
-        aiLastError = null;
+        ClearAiWarning();
         var target = session;
         var references = ReferencesFor(target) ?? [];
         var modelTask = ImageOperationModels.ModelTask(task);
@@ -1308,16 +1304,31 @@ public sealed partial class MainWindow
             if (canvasExpanded && ReferenceEquals(session, targetSession) && targetSession.Tool == Tool.Crop)
                 canvas.ResetCropToCanvas();
         }
-        catch (AiArtboardChangedException error) { ShowProblem(error.Message); }
+        catch (AiArtboardChangedException error) { if (target == session) AiFailed(error.Message); }
         catch (OperationCanceledException) { }
-        catch (Exception error) { AiFailed(error.Message); }
+        catch (Exception error) { if (target == session) AiFailed(error.Message); }
     }
 
     private void AiFailed(string message)
     {
-        aiLastError = message;
-        ShowProblem(message);
+        ClearAiWarning();
+        aiWarning = message;
+        UpdateStatus();
         RefreshAiUi();
+        aiWarningTimer = DispatcherTimer.RunOnce(() =>
+        {
+            ClearAiWarning();
+            RefreshAiUi();
+        }, TimeSpan.FromSeconds(6));
+    }
+
+    private void ClearAiWarning()
+    {
+        aiWarningTimer?.Dispose();
+        aiWarningTimer = null;
+        if (aiWarning == null) return;
+        aiWarning = null;
+        UpdateStatus();
     }
 
     private bool UsesFullNanoBananaFrame(AiTaskKind task) => task == AiTaskKind.GenerativeFill && DirectImageFor(task) == null

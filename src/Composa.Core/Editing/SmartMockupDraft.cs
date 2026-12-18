@@ -45,7 +45,7 @@ public sealed class SmartMockupDraft
     public sealed record State(Guid Receiver, MockupQuad Artwork, MockupQuad Surface, SmartObjectSource? Content,
         SKBitmap? Cover, LayerTransform? CoverPlacement, double Light, MockupSurfaceDetails? Shape = null, MoGeMap? Geometry = null,
         float ManualScale = 1, float ManualAngle = 0, double SurfaceTexture = 0, double Opacity = 1,
-        uint? InkColor = null, bool FixedScreenSize = false, MockupMasking? Masking = null, MockupLightMap? LightMap = null);
+        bool FixedScreenSize = false, MockupMasking? Masking = null, MockupLightMap? LightMap = null);
 
     private static readonly ConditionalWeakTable<SKBitmap, System.Collections.Concurrent.ConcurrentDictionary<(int Width, int Height), byte[]>> PhotoProjectionPixels = new();
     private readonly EditorSession parent;
@@ -54,8 +54,6 @@ public sealed class SmartMockupDraft
     private readonly int revision;
     private SKBitmap? texture;
     private SmartObjectSource? textureSource;
-    private SKBitmap? tinted;
-    private uint? tint;
     private SKBitmap? reducedTransferSource;
     private SKBitmap? reducedTransfer;
     private SKBitmap? receiverPixels;
@@ -99,7 +97,7 @@ public sealed class SmartMockupDraft
             mask == null ? null : LayerTransform.FromMatrix(original!.MaskMatrix, mask.Width, mask.Height),
             original?.SmartMockup?.Lighting ?? 0, original?.SmartMockup?.Shape, original?.SmartMockup?.PhotoDepth,
             original?.SmartMockup?.ManualScale ?? 1, original?.SmartMockup?.ManualAngle ?? 0,
-            original?.SmartMockup?.SurfaceTexture ?? 0, original?.Opacity ?? 1, original?.SmartMockup?.InkColor,
+            original?.SmartMockup?.SurfaceTexture ?? 0, original?.Opacity ?? 1,
             original?.SmartMockup?.FixedScreenSize ?? true, original?.SmartMockup?.Masking, original?.SmartMockup?.LightMap);
         initial = Current;
     }
@@ -111,8 +109,6 @@ public sealed class SmartMockupDraft
 
     public bool SetOpacity(double value, bool remember = true) =>
         SetTransfer(Current with { Opacity = Math.Clamp(value, 0, 1) }, remember);
-
-    public bool SetInkColor(uint? color) => SetTransfer(Current with { InkColor = color }, true);
 
     public bool SetFixedScreenSize(bool value) => SetTransfer(Current with { FixedScreenSize = value }, true);
 
@@ -587,18 +583,8 @@ public sealed class SmartMockupDraft
             texture = Pixels.DepthOf(source.Preview) == parent.Document.WorkingDepth && Pixels.ProfileOf(source.Preview).Equals(parent.Document.Profile)
                 ? source.Preview : Pixels.ConvertWorking(source.Preview, parent.Document.WorkingDepth, parent.Document.Profile);
             shaded = null;
-            tinted = null;
         }
         var image = texture!;
-        if (state.InkColor is { } color)
-        {
-            if (tinted == null || tint != color)
-            {
-                tinted = TintArtwork(image, color);
-                tint = color;
-            }
-            image = tinted;
-        }
         var receiver = parent.Document.Find(state.Receiver);
         var material = receiver?.Pixels == null ? null : MockupIntrinsics.Cached(receiver.Pixels)?.Light ?? state.LightMap;
         var transfer = state.Light > 0 || state.SurfaceTexture > 0 || state.Masking?.Active == true;
@@ -664,7 +650,6 @@ public sealed class SmartMockupDraft
         layer.SmartMockup = new(state.Receiver, state.Surface, state.Light)
         {
             SurfaceTexture = state.SurfaceTexture,
-            InkColor = state.InkColor,
             FixedScreenSize = state.FixedScreenSize,
             Masking = state.Masking,
             LightMap = material,

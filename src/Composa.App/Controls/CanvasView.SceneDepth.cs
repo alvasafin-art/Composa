@@ -16,6 +16,9 @@ public sealed partial class CanvasView
     private SKPoint depthPrevious;
     private Composa.Model.SceneDepthEffect? depthStrokeStart;
     private float depthBrushRadius;
+    private float depthBrushHardness;
+    private bool DepthBrushActive => depthDraft != null && !depthBefore &&
+        depthPointer is SceneDepthPointer.Add or SceneDepthPointer.Subtract;
     private bool depthBefore;
     internal bool DepthEditBusy { get; set; }
     private bool showLightMask;
@@ -43,13 +46,14 @@ public sealed partial class CanvasView
     internal Action<SKRect?>? DepthDraftChanged;
 
     internal void ShowDepthEdit(SceneDepthDraft? draft, SceneDepthPointer tool = SceneDepthPointer.None,
-        SKPoint? pin = null, float brushRadius = 20, bool before = false, bool obstacles = false, int lightIndex = 0)
+        SKPoint? pin = null, float brushRadius = 20, bool before = false, bool obstacles = false, int lightIndex = 0, float hardness = 1)
     {
         var changedDraft = depthDraft != draft;
         depthDraft = draft;
         depthPointer = tool;
         depthPin = pin;
         depthBrushRadius = brushRadius;
+        depthBrushHardness = hardness;
         depthBefore = before;
         showLightMask = obstacles;
         depthLightIndex = draft == null ? 0 : Math.Clamp(lightIndex, 0, Math.Max(0, draft.Controls.LightCount - 1));
@@ -104,7 +108,7 @@ public sealed partial class CanvasView
             DepthLightPoint?.Invoke(to, lightDrag == SceneDepthPointer.AimLight);
             return;
         }
-        depthDraft.Paint(depthPrevious, to, depthBrushRadius, depthPointer == SceneDepthPointer.Add, depthLightIndex);
+        depthDraft.Paint(depthPrevious, to, depthBrushRadius, depthPointer == SceneDepthPointer.Add, depthLightIndex, depthBrushHardness);
         var dirty = new SKRect(Math.Min(depthPrevious.X, to.X), Math.Min(depthPrevious.Y, to.Y),
             Math.Max(depthPrevious.X, to.X), Math.Max(depthPrevious.Y, to.Y));
         var extra = depthBrushRadius + 3 + (float)(depthDraft.Effect?.SamplingMargin ?? 0);
@@ -147,7 +151,9 @@ public sealed partial class CanvasView
     {
         if (depthBefore) return;
         var position = depthPin is { } pinned ? view.MapPoint(pinned) : (SKPoint?)null;
-        var drawBrush = cursorInside && depthPointer is SceneDepthPointer.Add or SceneDepthPointer.Subtract;
+        var bounds = depthDraft?.Parent.Document.Bounds;
+        var drawBrush = DepthBrushActive && cursorInside && new Avalonia.Rect(Bounds.Size).Contains(cursorScreen) &&
+            bounds is { } area && ((SKRect)area).Contains(currentDocument.X, currentDocument.Y);
         var pen = view.MapPoint(currentDocument);
         var radius = depthBrushRadius * view.ScaleX;
         var controls = depthDraft?.Controls;

@@ -103,13 +103,13 @@ public sealed class SceneDepthDraft
         Controls = originalEffect.Controls;
     }
 
-    public void Paint(SKPoint start, SKPoint end, float radius, bool reveal, int lightIndex = 0)
+    public void Paint(SKPoint start, SKPoint end, float radius, bool reveal, int lightIndex = 0, float hardness = 1)
     {
         if (Effect == null || !IsCurrent || !MatchesSource) return;
-        if (lightIndex == 0 || !DirectionalLight) Effect = Effect.Paint(start, end, radius, reveal);
+        if (lightIndex == 0 || !DirectionalLight) Effect = Effect.Paint(start, end, radius, reveal, hardness);
         else
         {
-            var painted = Effect.ForLight(lightIndex).Paint(start, end, radius, reveal);
+            var painted = Effect.ForLight(lightIndex).Paint(start, end, radius, reveal, hardness);
             SetControls(Controls.WithLight(lightIndex, Controls.LightAt(lightIndex) with
                 { Mask = painted.Brush, MaskPlacement = painted.BrushPlacement }));
         }

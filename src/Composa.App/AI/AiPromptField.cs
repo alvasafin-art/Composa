@@ -156,7 +156,8 @@ internal sealed class AiPromptField : TextBox
     {
         var text = Text ?? "";
         var caret = Math.Clamp(CaretIndex, 0, text.Length);
-        if (!IsFocused || SelectionStart != SelectionEnd || dismissed == (text, caret))
+        if (!IsFocused || !IsEffectivelyVisible || OverlayLayer.GetOverlayLayer(this) == null ||
+            SelectionStart != SelectionEnd || dismissed == (text, caret))
         { picker.IsOpen = false; return; }
 
         var query = Query.Match(text[..caret]);

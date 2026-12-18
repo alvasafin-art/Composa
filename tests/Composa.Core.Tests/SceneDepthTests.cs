@@ -50,6 +50,24 @@ public sealed class SceneDepthTests
         Assert.Equal(SKColors.Black, effect.ForLight(1).Brush!.GetPixel(5, 5));
     }
 
+    [Fact]
+    public void A_soft_light_mask_stroke_feathers_paint_and_erase()
+    {
+        var editor = EditorSession.NewCanvas(40, 30, SKColors.Gray);
+        var draft = new SceneDepthDraft(editor, SceneDepthKind.SceneLight, directionalLight: true);
+        Assert.True(draft.Adopt(draft.CaptureInput(), new MoGeMap(2, 2, 4, [1, 2, 3, 4], new float[12])));
+        draft.Paint(new(10.5f, 10.5f), new(24.5f, 10.5f), 8, true, hardness: .25f);
+        var painted = draft.Effect!.Brush!;
+        Assert.Equal(SKColors.White, painted.GetPixel(17, 10));
+        Assert.InRange(painted.GetPixel(17, 15).Red, 1, 254);
+        Assert.Equal(SKColors.Black, painted.GetPixel(17, 18));
+
+        draft.Paint(new(10.5f, 10.5f), new(24.5f, 10.5f), 8, false, hardness: .25f);
+        Assert.Equal(SKColors.Black, draft.Effect!.Brush!.GetPixel(17, 10));
+        Assert.InRange(draft.Effect.Brush.GetPixel(17, 15).Red, 1, 254);
+        Assert.Equal(SKColors.White, painted.GetPixel(17, 10));
+    }
+
     [Theory]
     [InlineData(MoGeDepth.LegacyModelSha256)]
     [InlineData(MoGeDepth.ModelSha256)]
