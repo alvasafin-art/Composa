@@ -178,11 +178,11 @@ public sealed partial class MainWindow
             Item("Auto Levels", AutoLevels, Key.L, ctrl | shift, () => session!.CanEditPixels, unavailableReason: "Select an unlocked pixel layer or mask."),
             Line(),
             Sub("Artboards",
-                Item("Convert to Artboard", () => session!.ConvertToArtboards(session.Title[..Math.Min(session.Title.Length, 200)]),
+                Item("Convert to Artboard", ConvertCanvasToArtboard,
                     enabled: () => session != null && session.ActiveArtboard == null && !embeddedTabs.ContainsKey(session)),
                 Item("Create Artboard from Selection", MakeArtboardFromSelection,
                     enabled: () => session?.CanMakeArtboardFromSelection == true && !embeddedTabs.ContainsKey(session)),
-                Item("Draw Artboard", () => { SelectTool(Tool.Artboard); canvas.ArmArtboardDrawing(); ShowNote("Drag on the canvas to create an artboard."); },
+                Item("Draw Artboard", BeginDrawingArtboard,
                     enabled: () => session != null && !embeddedTabs.ContainsKey(session)),
                 Item("Artboard Properties…", EditArtboard, enabled: () => session?.ActiveArtboard is { IsPasteboard: false }),
                 Item("Duplicate Artboard", DuplicateArtboard, enabled: () => session?.ActiveArtboard is { IsPasteboard: false }),
@@ -446,7 +446,7 @@ public sealed partial class MainWindow
         Key(LassoKey, Avalonia.Input.Key.L, () => SelectTool(Tool.Lasso), label: "Lasso group");
         Key(MagicKey, Avalonia.Input.Key.W, () => SelectTool(selectionTool ?? Tool.Wand));
         Key("Selection Brush", Avalonia.Input.Key.Q, () => SelectTool(Tool.SelectionBrush));
-        Key("Crop tool", Avalonia.Input.Key.C, () => SelectTool(Tool.Crop));
+        Key("Crop tool", Avalonia.Input.Key.C, () => SelectTool(WorkspaceTool));
         Key(BrushKey, Avalonia.Input.Key.B, () => SelectTool(Tool.Brush));
         Key(EraserKey, Avalonia.Input.Key.E, () => SelectTool(Tool.Eraser));
         Key("Spot Healing Brush", Avalonia.Input.Key.J, () => SelectTool(Tool.SpotHealing));
@@ -508,7 +508,7 @@ public sealed partial class MainWindow
     {
         var id = tool switch
         {
-            Tool.Move => "Move tool", Tool.Crop => "Crop tool", Tool.Brush => BrushKey,
+            Tool.Move => "Move tool", Tool.Crop or Tool.Artboard => "Crop tool", Tool.Brush => BrushKey,
             Tool.Eraser => EraserKey, Tool.Eyedropper => "Eyedropper tool", Tool.Pen => "Pen tool",
             Tool.Hand => "Hand tool", Tool.Zoom => "Zoom tool", _ => null
         };

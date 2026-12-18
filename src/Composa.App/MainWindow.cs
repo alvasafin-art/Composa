@@ -565,6 +565,15 @@ public sealed partial class MainWindow : StudioWindow
         void LayersChanged()
         {
             if (added != session) return;
+            if (workspaceShowsArtboard != (added.ActiveArtboard != null))
+            {
+                if (added.Tool is Tool.Crop or Tool.Artboard)
+                {
+                    added.Tool = WorkspaceTool;
+                    canvas.ToolChanged();
+                }
+                ShowTool(added.Tool);
+            }
             if (added.IsChangingArtboardFocus) floatingBoundsMask = null;
             OnSessionLayersChanged();
             UpdateStatus();
@@ -679,7 +688,11 @@ public sealed partial class MainWindow : StudioWindow
         manualDockTask = null;
         aiFloatingPinnedPosition = null;
         if (session != null) CarryToolState(session, tool);
-        else foreach (var (key, button) in toolButtons) button.IsChecked = key == Tool.Move;
+        else
+        {
+            foreach (var (key, button) in toolButtons) button.IsChecked = key == Tool.Move;
+            RefreshWorkspaceToolSlot();
+        }
         canvas.Session = session;
 #if CANVAS_PERFORMANCE
         var panelsStart = Stopwatch.GetTimestamp();
@@ -738,6 +751,7 @@ public sealed partial class MainWindow : StudioWindow
             target.Tool = tool;
         }
         lastToolSource = target;
+        if (target.Tool is Tool.Crop or Tool.Artboard) target.Tool = WorkspaceTool;
         ShowTool(target.Tool);
     }
 
@@ -1227,7 +1241,7 @@ public sealed partial class MainWindow : StudioWindow
     [
         (Tool.Move, Icons.Move, "Move / Transform (V)"), (Tool.Marquee, Icons.Marquee, "Marquee (M)"),
         (Tool.Lasso, Icons.Lasso, "Lasso (L)"), (Tool.Wand, Icons.Wand, "Magic Wand (W)"),
-        (Tool.PromptRegion, Icons.PromptRegion, "AI region"), (Tool.Crop, Icons.Crop, "Crop (C)"), (Tool.Artboard, Icons.Artboard, "Artboard"), (Tool.Brush, Icons.Brush, "Brush (B)"), (Tool.Eraser, Icons.Eraser, "Eraser (E)"),
+        (Tool.PromptRegion, Icons.PromptRegion, "AI region"), (Tool.Crop, Icons.Crop, "Crop (C)"), (Tool.Artboard, Icons.Artboard, "Artboard (C)"), (Tool.Brush, Icons.Brush, "Brush (B)"), (Tool.Eraser, Icons.Eraser, "Eraser (E)"),
         (Tool.RemoveObject, Icons.RemoveObject, "Remove Object · paint an area to remove with AI"),
         (Tool.CloneStamp, Icons.Stamp, "Clone Stamp (S) · Alt-click sets the source"),
         (Tool.Smear, Icons.Drop, "Smear (R)"), (Tool.Gradient, Icons.Gradient, "Gradient (G)"), (Tool.Shape, Icons.Shape, "Shape (U)"),
@@ -1237,6 +1251,24 @@ public sealed partial class MainWindow : StudioWindow
     ];
     private static readonly (Tool Tool, Icons.Icon Icon, string Tip)[] StandardTools =
         ToolList.Where(t => t.Tool is not (Tool.RemoveObject or Tool.PromptRegion)).ToArray();
+
+    private bool workspaceShowsArtboard;
+    private Tool WorkspaceTool => session?.ActiveArtboard != null ? Tool.Artboard : Tool.Crop;
+    private bool CanShowTool(Tool tool) => tool is not (Tool.Crop or Tool.Artboard) || tool == WorkspaceTool;
+
+    private void RefreshWorkspaceToolSlot()
+    {
+        var showsArtboard = WorkspaceTool == Tool.Artboard;
+        if (workspaceShowsArtboard != showsArtboard && ToolOverflow.IsOpen) ToolOverflow.Hide();
+        workspaceShowsArtboard = showsArtboard;
+        if (moreTools.Parent is StackPanel { Orientation: Orientation.Horizontal } rail && canvas.Bounds.Width > 0)
+            FitBottomTools(rail);
+        else
+        {
+            toolButtons[Tool.Artboard].IsVisible = workspaceShowsArtboard;
+            toolButtons[Tool.Crop].IsVisible = !workspaceShowsArtboard;
+        }
+    }
 
     /// <summary>
     /// The tools a rail button holds, which it offers beside itself when held down, as Photoshop groups its tools. Empty for a
@@ -1320,6 +1352,12 @@ public sealed partial class MainWindow : StudioWindow
         foreach (var (tool, icon, tip) in ToolList)
         {
             var button = new ToolButton(icon, tip, ToolGroup(tool));
+            if (tool is Tool.Artboard or Tool.Crop)
+            {
+                button.Name = "Tool" + tool;
+                button.IsVisible = CanShowTool(tool);
+                Avalonia.Automation.AutomationProperties.SetName(button, Locale.T(tool.ToString()));
+            }
             button.Click += (_, _) => { if (button.Current is { } current) current.Choose(); else SelectTool(tool); };
             toolButtons[tool] = button;
             button.Refresh();
@@ -1477,7 +1515,7 @@ public sealed partial class MainWindow : StudioWindow
             button.IsChecked = key == RailTool(tool);
             button.Refresh();
         }
-        if (moreTools.IsVisible && moreTools.Parent is StackPanel rail) FitBottomTools(rail);
+        RefreshWorkspaceToolSlot();
         RememberToolPalette();
         settings.SaveInBackground();
     }

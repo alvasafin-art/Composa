@@ -201,7 +201,7 @@ public sealed partial class CanvasView
             });
         }
 
-        if (tool == Tool.Crop && cropRect is { } crop)
+        if (tool == Tool.Crop && CropRect is { } crop)
         {
             var screen = view.MapRect(crop);
             var full = new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height);

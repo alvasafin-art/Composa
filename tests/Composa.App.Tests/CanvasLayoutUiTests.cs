@@ -12,6 +12,7 @@ using Composa.App.Controls;
 using Composa.App.Dialogs;
 using Composa.Editing;
 using Composa.IO;
+using Composa.IO.Psd;
 using Composa.Model;
 using SkiaSharp;
 
@@ -19,6 +20,62 @@ namespace Composa.App.Tests;
 
 public sealed class CanvasLayoutUiTests
 {
+    [AvaloniaFact]
+    public async Task New_document_can_start_directly_with_an_artboard()
+    {
+        var app = (App)Application.Current!;
+        var previousTheme = app.CurrentTheme;
+        var previousLanguage = Locale.Language;
+        var previousPersist = Settings.Persist;
+        Settings.Persist = false;
+        Locale.Language = "ru";
+        var window = new MainWindow();
+        app.ApplyTheme(EditorTheme.Classic);
+        window.Show();
+        try
+        {
+            var creation = CanvasDialogs.NewCanvas(window, SKColors.White, settings: window.Settings);
+            var dialog = window.OwnedWindows.Single();
+            var toggle = Find<EditorSwitch>(dialog, "NewCanvasArtboards");
+            var view = dialog.GetVisualDescendants().OfType<NewCanvasView>().Single();
+            Assert.False(view.Options.Artboards);
+            Assert.Empty(view.Options.CreateSession().Artboards);
+            toggle.IsChecked = true;
+            Assert.True(view.Options.Artboards);
+            Assert.True(Screenshots.Save(dialog, "workspace-new-artboards-ru"));
+            dialog.Close(true);
+            var chosen = Assert.IsType<NewCanvasOptions>(await creation);
+            var session = chosen.CreateSession();
+            var board = Assert.Single(session.Artboards);
+            Assert.Equal(SKRectI.Create(0, 0, chosen.Width, chosen.Height), board.Bounds);
+            Assert.Equal(chosen.Background, board.Background);
+            Assert.NotEqual(board.BackgroundLayerId, session.ActiveLayer!.Id);
+            Assert.False(session.IsModified);
+            Assert.False(session.History.CanUndo);
+            using var project = new MemoryStream();
+            ProjectFile.Write(session.CaptureProject(), project);
+            project.Position = 0;
+            var native = Assert.Single(ProjectFile.Read(project).Artboards);
+            Assert.Equal(board.Id, native.Id);
+            Assert.Equal(board.Bounds, native.Bounds);
+            Assert.Equal(board.Background, native.Background);
+            using var psd = new MemoryStream();
+            PsdExport.Write(session.CaptureProject(), psd);
+            var photoshop = Assert.Single(PsdImport.Load(psd.ToArray()).ToDocument().Artboards);
+            Assert.Equal(board.Name, photoshop.Name);
+            Assert.Equal(board.Bounds, photoshop.Bounds);
+            Assert.Equal(board.Background, photoshop.Background);
+            Assert.Single(photoshop.Contents.Layers, layer => layer.Pixels != null && layer.Id != photoshop.BackgroundLayerId);
+        }
+        finally
+        {
+            window.Close();
+            app.ApplyTheme(previousTheme);
+            Locale.Language = previousLanguage;
+            Settings.Persist = previousPersist;
+        }
+    }
+
     [AvaloniaFact]
     public void Resize_handle_snaps_to_a_hidden_layout_and_respects_the_snap_toggle()
     {

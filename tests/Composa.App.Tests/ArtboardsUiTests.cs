@@ -83,6 +83,74 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
     }
 
     [AvaloniaFact]
+    public async Task Crop_and_artboard_share_the_tool_slot_across_conversion_undo_and_tabs()
+    {
+        var app = (App)Application.Current!;
+        var previousTheme = app.CurrentTheme;
+        var previousLanguage = Locale.Language;
+        var previousPersist = Settings.Persist;
+        Settings.Persist = false;
+        Locale.Language = "ru";
+        var window = new MainWindow { Width = 1536, Height = 920 };
+        app.ApplyTheme(EditorTheme.Classic);
+        var session = EditorSession.NewCanvas(760, 490, new SKColor(241, 234, 223));
+        session.SuggestedName = "Обложка";
+        var color = Pixels.NewColor(620, 350);
+        color.Erase(new SKColor(60, 84, 136));
+        var paint = Layer.Raster("Плашка", color, 70, 70);
+        session.Document.Layers.Add(paint);
+        session.SelectLayer(paint.Id);
+        var plain = EditorSession.NewCanvas(300, 200);
+        window.Show();
+        try
+        {
+            window.AddSession(session);
+            window.ApplyEditorArrangement(MainWindow.DefaultPreset, AiPanelPlacement.Toolbar, firstArrangement: true);
+            Assert.Equal(AiPanelPlacement.Toolbar, window.ReadEditorSetup().AiPanel);
+            ToolButton Button(string name) => window.GetVisualDescendants().OfType<ToolButton>()
+                .Single(control => control.Name == name);
+            window.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.None);
+            window.Canvas.Fit();
+            await Settle(window.Canvas);
+            Assert.Equal(Tool.Crop, session.Tool);
+            Assert.True(Button("ToolCrop").IsEffectivelyVisible);
+            Assert.False(Button("ToolArtboard").IsEffectivelyVisible);
+            Assert.True(Screenshots.Save(window, "workspace-crop-ru"));
+            ClickArtboardButton(window, "ConvertCanvasToArtboard");
+            Assert.Equal(Tool.Artboard, session.Tool);
+            Assert.Single(session.Artboards);
+            Assert.False(Button("ToolCrop").IsEffectivelyVisible);
+            Assert.True(Button("ToolArtboard").IsEffectivelyVisible);
+            session.Undo();
+            await Settle(window.Canvas);
+            Assert.Null(session.ActiveArtboard);
+            Assert.Equal(Tool.Crop, session.Tool);
+            session.Redo();
+            Assert.Equal(Tool.Artboard, session.Tool);
+            window.SelectTool(Tool.Move);
+            window.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.None);
+            Assert.Equal(Tool.Artboard, session.Tool);
+            session.AddArtboard("Вариант", SKRectI.Create(820, 0, 490, 490));
+            session.SetArtboard("Вариант", SKRectI.Create(820, 0, 490, 490), new SKColor(218, 224, 209));
+            window.Canvas.FitAllArtboards();
+            await Settle(window.Canvas);
+            Assert.True(Screenshots.Save(window, "workspace-artboards-ru"));
+            window.AddSession(plain);
+            await Settle(window.Canvas);
+            Assert.Equal(Tool.Crop, plain.Tool);
+            Assert.False(Button("ToolArtboard").IsEffectivelyVisible);
+        }
+        finally
+        {
+            session.MarkEmbeddedSaved();
+            window.Close();
+            app.ApplyTheme(previousTheme);
+            Locale.Language = previousLanguage;
+            Settings.Persist = previousPersist;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Artboard_presets_and_custom_size_create_next_to_the_original_canvas_in_one_step()
     {
         Settings.Persist = false;
@@ -111,6 +179,7 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
             await Settle(window.Canvas);
             Assert.Null(session.ActiveArtboard);
             Assert.NotNull(session.Document.Find(original));
+            window.SelectTool(Tool.Artboard);
             NumericUpDown Field(string name) => window.GetVisualDescendants().OfType<NumericUpDown>()
                 .Single(c => c.Name == "NewArtboard" + name && c.IsEffectivelyVisible);
             Field("Width").Value = 521;
@@ -217,13 +286,15 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
             window.ApplyEditorArrangement(EditorLayoutPreset.Modern, AiPanelPlacement.Sidebar, firstArrangement: true);
             window.Canvas.Fit();
             Pump();
-            var button = window.RailButton(Tool.Artboard);
-            var center = button.TranslatePoint(new(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
-            window.MouseDown(center, MouseButton.Left);
-            window.MouseUp(center, MouseButton.Left);
-            Pump();
-            Assert.Equal(Tool.Artboard, session.Tool);
-            Assert.NotSame(window.RailButton(Tool.Crop), button);
+            Assert.False(window.RailButton(Tool.Artboard).IsEffectivelyVisible);
+            window.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.None);
+            Assert.Equal(Tool.Crop, session.Tool);
+            ClickArtboardButton(window, "DrawArtboard");
+            Assert.Null(window.Canvas.CropRect);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Assert.NotNull(window.Canvas.CropRect);
+            Assert.Empty(session.Artboards);
+            ClickArtboardButton(window, "DrawArtboard");
             Point At(float x, float y) => window.Canvas.TranslatePoint(window.Canvas.ToScreen(new(x, y)), window)!.Value;
             var start = At(388, 8);
             var end = At(488, 88);
@@ -232,6 +303,8 @@ public partial class ArtboardsUiTests(ITestOutputHelper output)
             window.MouseUp(end, MouseButton.Left);
             await Settle(window.Canvas);
             Assert.Equal(2, session.Artboards.Count);
+            Assert.Equal(Tool.Artboard, session.Tool);
+            Assert.True(window.RailButton(Tool.Artboard).IsEffectivelyVisible);
             Assert.Equal(SKRectI.Create(360, 260), session.Artboards[0].Bounds);
             var before = session.ActiveArtboard!.Bounds;
             Assert.Equal(SKRectI.Create(388, 8, 100, 80), before);

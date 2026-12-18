@@ -134,9 +134,9 @@ public sealed partial class EditorSession
         LayersChanged?.Invoke();
     }
 
-    private void StartArtboards(string name, int x = 0, int y = 0)
+    private void StartArtboards(string name, int x = 0, int y = 0, Guid? backgroundLayerId = null)
     {
-        ActiveArtboard = new Artboard(Guid.NewGuid(), ValidateArtboardName(name), x, y, document);
+        ActiveArtboard = new Artboard(Guid.NewGuid(), ValidateArtboardName(name), x, y, document, backgroundLayerId);
         project = new Document(1, 1);
         project.ArtboardItems.Add(ActiveArtboard);
     }
@@ -227,10 +227,7 @@ public sealed partial class EditorSession
                 backgroundLayer = null;
                 if (background is { } color && color.Alpha != 0)
                 {
-                    var pixel = Pixels.NewLayerColor(1, 1, document.Depth, document.Profile);
-                    Pixels.FillWorking(pixel, color);
-                    backgroundLayer = Layer.Raster("Background", pixel);
-                    backgroundLayer.Locks = LayerLocks.All;
+                    backgroundLayer = CreateArtboardBackground(document, color);
                     document.Layers.Insert(0, backgroundLayer);
                 }
             }
@@ -242,6 +239,16 @@ public sealed partial class EditorSession
             if (backgroundChanged) ArtboardPixelsChanged();
         });
         FinishArtboardChange(before);
+    }
+
+    private static Layer CreateArtboardBackground(Document document, SKColor color)
+    {
+        var pixel = Pixels.NewLayerColor(1, 1, document.Depth, document.Profile);
+        Pixels.FillWorking(pixel, color);
+        var background = Layer.Raster("Background", pixel);
+        background.Locks = LayerLocks.All;
+        background.Transform = LayerTransform.Identity(1, 1) with { Width = document.Width, Height = document.Height };
+        return background;
     }
 
     public void DuplicateArtboard(string name, int x, int y)
