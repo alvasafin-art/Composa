@@ -25,9 +25,7 @@ internal static class GeminiImageProfile
         Math.Max(width, height) >= 4096 || ((width + 31L) / 32) * ((height + 31L) / 32) > 2048
             ? UpscaleSizes : UpscaleSizes[..2];
 
-    internal static bool Matches(string address, string model) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var uri) && IsNativeAddress(uri) &&
-        model == NanoBanana.Model3;
+    internal static bool IsNanoBanana3Model(string? model) => model is NanoBanana.Model3 or GatewayModel;
 
     internal static bool IsHost(Uri uri) => uri.IdnHost.Equals(Host, StringComparison.OrdinalIgnoreCase);
     internal static bool IsNativeAddress(Uri uri) => IsHost(uri) &&
@@ -73,8 +71,6 @@ internal sealed class GeminiImageResult : IDisposable
 
 internal static class GeminiImageApi
 {
-    internal static readonly Uri Endpoint = new($"https://{GeminiImageProfile.Host}/v1beta/interactions");
-    internal static readonly Uri Models = new($"https://{GeminiImageProfile.Host}/v1beta/models?pageSize=1000");
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = TimeSpan.FromMinutes(6), MaxResponseContentBufferSize = 256 * 1024 * 1024
@@ -105,7 +101,7 @@ internal static class GeminiImageApi
         {
             ["type"] = "image",
             ["mime_type"] = "image/png",
-            ["image_size"] = NanoBanana.Resolution(resolution, model, width, height, available)
+            ["image_size"] = NanoBanana.Resolution(resolution, NanoBanana.Model3, width, height, available)
         };
         var config = new JsonObject();
         if (upscale) config["image_config"] = new JsonObject { ["task"] = "upscale" };
@@ -142,12 +138,12 @@ internal static class GeminiImageApi
         return part;
     }
 
-    internal static async Task<GeminiImageResult> SendAsync(string key, string model, AiTaskKind task, string prompt,
+    internal static async Task<GeminiImageResult> SendAsync(Uri endpoint, string key, string model, AiTaskKind task, string prompt,
         int width, int height, DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings,
         CancellationToken token, IProgress<TransferProgress>? progress = null, HttpClient? transport = null)
     {
         var body = JsonContent.Create(CreateRequest(model, task, prompt, width, height, files, settings));
-        using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = progress == null ? body : new MeasuredHttpContent(body, progress, "Waiting for Gemini…")
         };

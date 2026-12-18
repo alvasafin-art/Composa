@@ -14,6 +14,9 @@ internal static class NanoBanana
     public const string MaskModeSetting = "nanoBananaMaskMode";
     public const string ContextCrop = "contextCrop";
     public const string FullImage = "fullImage";
+    internal static bool UsesFullImage(string? mode) => mode != ContextCrop;
+    internal static bool HasMaskMode(AiTaskKind task) => task is AiTaskKind.GenerativeFill or
+        AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand;
     private static readonly string[] Resolutions2 = ["1K", "2K", "4K"];
     private static readonly string[] Resolutions3 = ["1K", "2K", "4K", "8K"];
     public static readonly string[] ThinkingLevels = ["MINIMAL", "MEDIUM", "HIGH"];
@@ -32,6 +35,7 @@ internal static class NanoBanana
         .Select(tier => tier.Value).ToArray();
 
     private static double TierScale(string value) =>
+        value == "512" ? .5 :
         value.EndsWith("K", StringComparison.OrdinalIgnoreCase) &&
         double.TryParse(value[..^1].Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var scale) &&
         double.IsFinite(scale) && scale > 0 ? scale : 0;
@@ -96,7 +100,7 @@ internal static class NanoBanana
     };
 
     public static int ImageSlots(string? model, AiTaskKind task) =>
-        task == AiTaskKind.GenerateImage ? 0 : model == Model3 && task == AiTaskKind.GenerativeFill ? 2 : 1;
+        task == AiTaskKind.GenerateImage ? 0 : model == Model3 && HasMaskMode(task) ? 2 : 1;
     private static readonly (int W,int H)[] Ratios=[(1,1),(2,3),(3,2),(3,4),(4,3),(4,5),(5,4),(9,16),(16,9),(21,9),(1,4),(4,1),(8,1),(1,8)];
     public static (int W,int H) Ratio(int width,int height) => Ratios.MinBy(r=>Math.Abs(Math.Log((double)r.W/r.H/((double)width/height))));
     public static string Aspect(int width,int height) { var r=Ratio(width,height); return $"{r.W}:{r.H}"; }

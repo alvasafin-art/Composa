@@ -198,6 +198,7 @@ public sealed class Settings
     public Dictionary<string, HashSet<string>> ImageApiCutouts { get; set; } = [];
     public Dictionary<string, HashSet<string>> ImageApiUpscalers { get; set; } = [];
     public Dictionary<string, Dictionary<string, AI.ImageApiRate>> ImageApiRates { get; set; } = [];
+    public Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> ImageApiParameters { get; set; } = [];
     public Dictionary<string, string> EnhancerServerModels { get; set; } = [];
     public string EnhancerServerApiUrl { get; set; } = "";
     public string EnhancerServerApiMode { get; set; } = "auto";
@@ -229,6 +230,16 @@ public sealed class Settings
     public Dictionary<string, string> AiModelRoutes { get; set; } = [];
     public Dictionary<string, string> AiTaskModelKeys { get; set; } = [];
     public Dictionary<string, string> AiTaskEngineIds { get; set; } = [];
+    internal bool HasExplicitImageModel(Composa.AI.AiTaskKind task) =>
+        Workflows.Assignments.ContainsKey(task) ||
+        (ImageRouteFor(task) switch
+        {
+            AI.ImageGenerationRoute.DirectApi => ImageOperationApiModels.ContainsKey(task),
+            AI.ImageGenerationRoute.LocalCodex or AI.ImageGenerationRoute.RemoteCodex => true,
+            _ => AiTaskEngineIds.TryGetValue(task.ToString(), out var engineId) &&
+                (engineId is not ("chatgpt-image-2.5" or "flux2-klein-intel-xpu") || AiTaskModelKeys.ContainsKey(task.ToString()))
+        });
+
     public string? EngineForTask(Composa.AI.AiTaskKind task)
     {
         if (AiTaskEngineIds.TryGetValue((task == Composa.AI.AiTaskKind.SelectSubject ? Composa.AI.AiTaskKind.ObjectSelection : task).ToString(), out var id))
@@ -255,9 +266,11 @@ public sealed class Settings
     private static string OperationKey(string? engineId, Composa.AI.AiTaskKind task) =>
         (engineId ?? "default") + "/" + (task == Composa.AI.AiTaskKind.SelectSubject ? Composa.AI.AiTaskKind.ObjectSelection : task);
 
-    public AiOperationSettings OperationFor(string? engineId, Composa.AI.AiTaskKind task, bool paid = false)
+    public AiOperationSettings OperationFor(string? engineId, Composa.AI.AiTaskKind task, bool paid = false, string? fallbackEngine = null)
     {
-        if (AiOperations.TryGetValue(OperationKey(engineId, task), out var saved)) return saved with { Loras = [..saved.Loras] };
+        if (AiOperations.TryGetValue(OperationKey(engineId, task), out var saved) ||
+            fallbackEngine != null && AiOperations.TryGetValue(OperationKey(fallbackEngine, task), out saved))
+            return saved with { Loras = [..saved.Loras] };
         // Legacy fields are a read-only migration seed. Editing one profile never changes another seed.
         var fill = engineId == "flux2-klein-intel-xpu" && task == Composa.AI.AiTaskKind.GenerativeFill;
         var resolutionTiers = engineId is "nano-banana-2" or "nano-banana-3" or AI.GeminiImageProfile.EngineId
@@ -368,6 +381,7 @@ public sealed class Settings
         if (!Enum.IsDefined(value.SceneLightModel)) value.SceneLightModel = SceneLightNormalModel.Metric3D;
         value.ImageOperationApiModels ??= [];
         value.ImageApiCatalogs ??= [];
+        value.ImageApiParameters ??= [];
         value.ImageApiGenerationOnly ??= [];
         value.ImageApiUpscalers ??= [];
         value.ImageApiCutouts ??= [];
@@ -588,10 +602,13 @@ public sealed record AiOperationSettings
     public List<AiLoraSetting> Loras { get; init; } = [];
     public string ApiQuality { get; init; } = "low";
     public string NanoBananaBackground { get; init; } = "";
+    public string ApiResolution { get; init; } = "auto";
+    public string ApiImageQuality { get; init; } = "auto";
+    public string ApiReasoning { get; init; } = "auto";
     public bool GeminiWebSearch { get; init; }
     public bool GeminiImageSearch { get; init; }
     public string NanoBananaThinkingLevel { get; init; } = "MINIMAL";
-    public string NanoBananaMaskMode { get; init; } = "contextCrop";
+    public string NanoBananaMaskMode { get; init; } = AI.NanoBanana.FullImage;
     public bool UpscaleLayerOnly { get; init; }
     public int UpscaleFactor { get; init; } = 2;
     public Composa.AI.AiExpansionMode ExpansionMode { get; init; } = Composa.AI.AiExpansionMode.MaskedRegion;

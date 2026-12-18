@@ -1548,12 +1548,12 @@ public static partial class AiDialogs
             {
                 if (!chosen.AssignedWorkflow && chosen.FileSlot is { } slot) models.UseFile(slot, chosen.Identifier);
                 taskDrafts[task.ToString()] = chosen.Engine.Id;
-                changedAssignments.Add(task.ToString());
                 routeDrafts[chosen.ModelKey] = chosen.Engine.Id;
                 if (chosen.AssignedWorkflow) workflowDraft.FactoryDefaults.Remove(task);
                 else if (workflowDraft.Assignments.ContainsKey(task)) workflowDraft.FactoryDefaults.Add(task);
             }
             imageConnection.SetDefault(task, chosen);
+            changedAssignments.Add(task.ToString());
         }
 
         void RenderOperations()
@@ -1573,7 +1573,10 @@ public static partial class AiDialogs
                 picker.HorizontalAlignment = HorizontalAlignment.Stretch;
                 picker.Width = double.NaN;
                 picker.Height = 34;
-                picker.SelectedItem = options.FirstOrDefault(choice => choice.SelectionKey == saved?.SelectionKey);
+                var preferred = ImageOperationModels.PreferredChoice(task, options, saved,
+                    changedAssignments.Contains(task.ToString()) || settings.HasExplicitImageModel(task));
+                if (preferred != null && (preferred.SelectionKey == saved?.SelectionKey ||
+                    ImageOperationModels.DefaultPriority(preferred) < ImageOperationModels.UnrankedDefault)) picker.SelectedItem = preferred;
                 picker.SelectionChanged += (_, _) =>
                 {
                     if (picker.SelectedItem is not ImageModelChoice chosen) return;

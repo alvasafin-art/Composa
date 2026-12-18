@@ -30,6 +30,7 @@ internal sealed class AiInlineRun
     private readonly Button more;
     private readonly MenuFlyout variantMenu;
     private readonly Grid face = new() { ClipToBounds = true };
+    private readonly Border disabledFace = new() { IsHitTestVisible = false, Background = Palette.Selected, IsVisible = false };
     private readonly Canvas colors = new() { Opacity = 0, IsHitTestVisible = false };
     private readonly TranslateTransform colorOffset = new();
     private readonly Border progress = new()
@@ -48,7 +49,7 @@ internal sealed class AiInlineRun
     private StackPanel? label;
     private string? toolbarAction;
     private bool Toolbar => toolbarAction != null;
-    private const double ActionWidth = 98, ActionHeight = 30;
+    private const double ActionWidth = 88, ActionHeight = 30;
     private double ToolbarWidth => ActionWidth + (supportsVariants ? ActionHeight + 1 : 0);
     private Phase phase;
     private long entered;
@@ -92,6 +93,7 @@ internal sealed class AiInlineRun
             Background = Spectrum(), RenderTransformOrigin = RelativePoint.TopLeft,
             RenderTransform = new TransformGroup { Children = { new SkewTransform(-24, 0), colorOffset } }
         });
+        face.Children.Add(disabledFace);
         face.Children.Add(colors);
         face.Children.Add(progress);
         more = Ui.IconButton(Icons.ChevronDown, "Number of variants", () =>
@@ -197,6 +199,14 @@ internal sealed class AiInlineRun
     private void ConfigureButtons()
     {
         run.IsEnabled = phase != Phase.Ready || canStart;
+        disabledFace.IsVisible = Toolbar && !run.IsEnabled;
+        if (Toolbar && phase == Phase.Ready)
+        {
+            run.Background = more.Background = canStart ? Palette.Foreground : Palette.Selected;
+            caption.Foreground = canStart ? Palette.Panel : Palette.Secondary;
+            run.Resources["ButtonBackgroundDisabled"] = more.Resources["ButtonBackgroundDisabled"] = Palette.Selected;
+            run.Resources["ButtonForegroundDisabled"] = more.Resources["ButtonForegroundDisabled"] = Palette.Secondary;
+        }
         run.IsHitTestVisible = run.Focusable = phase == Phase.Ready || Toolbar && Busy && phase != Phase.Cancel;
         more.IsVisible = Toolbar ? supportsVariants && !Holding : supportsVariants || Busy;
         more.IsEnabled = phase == Phase.Ready && canStart || Busy && phase != Phase.Cancel;
@@ -206,11 +216,12 @@ internal sealed class AiInlineRun
         run.Height = run.MinHeight = more.Height = more.MinHeight = Toolbar ? ActionHeight : Height;
         run.CornerRadius = more.IsVisible ? new CornerRadius(radius, 0, 0, radius) : new CornerRadius(radius);
         more.CornerRadius = new CornerRadius(0, radius, radius, 0);
+        disabledFace.CornerRadius = run.CornerRadius;
         if (Toolbar)
         {
             more.Width = ActionHeight;
             more.Padding = more.BorderThickness = default;
-            more.Background = Palette.Foreground;
+            if (phase != Phase.Ready) more.Background = Palette.Foreground;
             face.Clip = Holding ? new RectangleGeometry(new Rect(0, 0, ToolbarWidth, ActionHeight), radius, radius) : null;
         }
         else
@@ -240,7 +251,18 @@ internal sealed class AiInlineRun
         progress.Background = Toolbar ? Palette.SegmentSelected : Brushes.White;
         var variants = phase == Phase.Ready;
         more.Flyout = variants ? variantMenu : null;
-        more.Content = Toolbar ? Icons.Create(Icons.ChevronDown, 12, Palette.Panel) :
+        if (Toolbar && !more.IsEnabled)
+        {
+            var arrow = Icons.Create(Icons.ChevronDown, 14, Palette.Secondary);
+            arrow.Opacity = 1;
+            more.Content = new Border
+            {
+                Background = Palette.Selected, CornerRadius = more.CornerRadius,
+                Width = ActionHeight, Height = ActionHeight,
+                Child = arrow
+            };
+        }
+        else more.Content = Toolbar ? Icons.Create(Icons.ChevronDown, 12, Palette.Panel) :
             Busy ? Icons.Create(Icons.Close, 11) : Ui.DropArrow();
         var hint = variants ? "Number of variants" : "Cancel";
         Locale.Tip(more, hint);

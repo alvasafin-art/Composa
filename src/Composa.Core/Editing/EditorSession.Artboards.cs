@@ -210,7 +210,16 @@ public sealed partial class EditorSession
         FinishArtboardChange(before);
     }
 
-    public void SetArtboard(string name, SKRectI bounds, SKColor? background = null)
+    public void SetArtboard(string name, SKRectI bounds, SKColor? background = null) =>
+        SetArtboard(name, bounds, background, preserveWorldContents: false);
+
+    public void ResizeArtboard(SKRectI bounds)
+    {
+        if (ActiveArtboard is { IsPasteboard: false } board)
+            SetArtboard(board.Name, bounds, board.Background, preserveWorldContents: true);
+    }
+
+    private void SetArtboard(string name, SKRectI bounds, SKColor? background, bool preserveWorldContents)
     {
         if (ActiveArtboard is not { IsPasteboard: false } before) return;
         name = ValidateArtboardName(name);
@@ -219,7 +228,9 @@ public sealed partial class EditorSession
         if (before.Bounds == bounds && name == before.Name && !backgroundChanged) return;
         RunTransaction("Artboard Properties", _ =>
         {
-            Crop(SKRectI.Create(bounds.Width, bounds.Height), "Resize Artboard");
+            var crop = SKRectI.Create(bounds.Width, bounds.Height);
+            if (preserveWorldContents) crop.Offset(bounds.Left - before.X, bounds.Top - before.Y);
+            Crop(crop, "Resize Artboard");
             var backgroundLayer = before.BackgroundLayerId is { } id ? document.Find(id) : null;
             if (backgroundChanged)
             {

@@ -20,15 +20,18 @@ internal sealed class DirectImageEdit : IDisposable
     internal IReadOnlyDictionary<string, object?> ResolutionSettings(DirectImageGenerator generator,
         IReadOnlyDictionary<string, object?> settings, bool hasNativeMask)
     {
-        if ((!generator.IsGemini && generator.GatewayProfileId == null)
-            || !NanoBanana.IsAutoResolution(settings.GetValueOrDefault("apiQuality") as string)) return settings;
-
-        var originalFrame = NanoBanana.PaddedSize(inputs.ModelBounds.Width, inputs.ModelBounds.Height);
-        return new Dictionary<string, object?>(settings)
+        var planned = new Dictionary<string, object?>(settings)
         {
-            ["apiQuality"] = NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3,
-                originalFrame.Width, originalFrame.Height, generator.IsGemini && hasNativeMask ? GeminiImageProfile.MaskSizes : null)
+            [ImageApiOptions.TargetWidth] = inputs.ModelBounds.Width,
+            [ImageApiOptions.TargetHeight] = inputs.ModelBounds.Height
         };
+        if (generator.IsGemini && NanoBanana.IsAutoResolution(settings.GetValueOrDefault("apiQuality") as string))
+        {
+            var originalFrame = NanoBanana.PaddedSize(inputs.ModelBounds.Width, inputs.ModelBounds.Height);
+            planned["apiQuality"] = NanoBanana.Resolution(NanoBanana.AutoResolution, NanoBanana.Model3,
+                originalFrame.Width, originalFrame.Height, hasNativeMask ? GeminiImageProfile.MaskSizes : null);
+        }
+        return planned;
     }
 
     internal SKBitmap? OutputMask() => inputs.OutputMask();
@@ -42,18 +45,27 @@ internal sealed class DirectImageEdit : IDisposable
         pixelPerfect = PixelPerfect.Enabled(request);
         gemini = generator?.IsGemini == true;
         inputs = new PartnerImageInputs(prepared, request, planPartnerOutput: false,
-            fullMaskInput: gemini && request.Task == AiTaskKind.GenerativeFill);
+            fullMaskInput: generator?.IsNanoBanana3 == true && NanoBanana.HasMaskMode(request.Task) &&
+                NanoBanana.UsesFullImage(request.Settings.Values.GetValueOrDefault(NanoBanana.MaskModeSetting) as string));
         var source = inputs.Images["apiSource"];
         var (width, height) = generator?.GenerationSize(inputs.DesiredSize.Width, inputs.DesiredSize.Height)
             ?? DirectImageGenerator.RequestSize(source.Width, source.Height);
-        if (gemini || generator?.GatewayProfileId != null)
+        var apiOptions = generator is { Route: ImageGenerationRoute.DirectApi, IsGemini: false } ? generator.Options : null;
+        var requestedAspect = gemini ? NanoBanana.Ratio(source.Width, source.Height) : apiOptions?.Aspect(source.Width, source.Height);
+        if (apiOptions?.FixedSize(request.Settings.Values.GetValueOrDefault(ImageApiOptions.ResolutionSetting) as string,
+            inputs.ModelBounds.Width, inputs.ModelBounds.Height) is { } fixedSize)
         {
-            var ratio = NanoBanana.Ratio(source.Width, source.Height);
-            var minimum = (int)Math.Ceiling(512.0 / Math.Min(ratio.W, ratio.H));
-            var maximum = (int)Math.Floor(Math.Sqrt(2048.0 * 2048 / ratio.W / ratio.H));
-            var fit = (int)Math.Ceiling(Math.Max((double)source.Width / ratio.W, (double)source.Height / ratio.H));
+            var uploadScale = Math.Min(1d, 2048d / Math.Max(fixedSize.Width, fixedSize.Height));
+            (width, height) = (Math.Max(1, (int)Math.Round(fixedSize.Width * uploadScale)),
+                Math.Max(1, (int)Math.Round(fixedSize.Height * uploadScale)));
+        }
+        else if (requestedAspect is { } ratio)
+        {
+            var maximum = Math.Max(1, (int)Math.Floor(Math.Sqrt(2048.0 * 2048 / ratio.Item1 / ratio.Item2)));
+            var minimum = Math.Min(maximum, (int)Math.Ceiling(512.0 / Math.Min(ratio.Item1, ratio.Item2)));
+            var fit = (int)Math.Ceiling(Math.Max((double)source.Width / ratio.Item1, (double)source.Height / ratio.Item2));
             var units = Math.Clamp(fit, minimum, maximum);
-            (width, height) = (ratio.W * units, ratio.H * units);
+            (width, height) = (ratio.Item1 * units, ratio.Item2 * units);
         }
         frame = SKRectI.Create(width, height);
         var scale = Math.Min((double)width / source.Width, (double)height / source.Height);

@@ -367,12 +367,15 @@ internal sealed partial class AiSetupWizard
             if (task == AiTaskKind.ObjectSelection && source != "api") continue;
             if (source == "api")
             {
-                var native = entries.FirstOrDefault(e => e.Role == 0 && GeminiImageProfile.Matches(s.ImageGenerationApiUrl, e.Id));
+                var native = entries.FirstOrDefault(e => e.Role == 0 &&
+                    (DirectImageGenerator.From(s) with { Route = ImageGenerationRoute.DirectApi, ApiModel = e.Id }).HasGeminiProfile);
                 var prior = s.ImageOperationApiModels.GetValueOrDefault(task);
                 var entry = task == AiTaskKind.ObjectSelection ? entries.FirstOrDefault(e => e.Role == 3) :
                     GeminiImageProfile.IsLayered(task) ? native :
                     task == AiTaskKind.Upscale ? native ?? entries.FirstOrDefault(e => e.Role == 2) :
-                    entries.OrderByDescending(e => e.Id == prior).FirstOrDefault(e => e.Role == 0 || task == AiTaskKind.GenerateImage && e.Role == 1);
+                    entries.Where(e => e.Role == 0 || task == AiTaskKind.GenerateImage && e.Role == 1)
+                        .OrderByDescending(e => e.Id == prior)
+                        .ThenBy(e => ImageOperationModels.DefaultPriority("", e.Id, paid: true)).FirstOrDefault();
                 if (entry == null)
                 {
                     s.ImageOperationApiModels.Remove(task);
@@ -386,7 +389,8 @@ internal sealed partial class AiSetupWizard
             }
             else if (source == "cli" && task != AiTaskKind.Upscale && !GeminiImageProfile.IsLayered(task))
                 s.ImageOperationRoutes[task] = ImageGenerationRoute.LocalCodex;
-            else if (source == "comfy" && SelectedProfiles.FirstOrDefault(p => Tasks(p).Contains(task)) is { } engine)
+            else if (source == "comfy" && SelectedProfiles.Where(p => Tasks(p).Contains(task))
+                .MinBy(p => ImageOperationModels.DefaultPriority(p.Id, p.ApiModel, p.PaidApi)) is { } engine)
             {
                 s.AiTaskEngineIds[task.ToString()] = engine.Id;
                 s.AiTaskModelKeys[task.ToString()] = Available(task).First(c => c.Engine.Id == engine.Id).ModelKey;
@@ -410,7 +414,8 @@ internal sealed partial class AiSetupWizard
                         selectedTools[task] = service.Engines.ModelFor(engine, task, files);
                 }
                 foreach (var task in AiGenerationControls.VisibleOperations.Where(t => !ImageOperationModels.IsUtility(t)))
-                    if (SelectedProfiles.FirstOrDefault(p => Tasks(p).Contains(task)) is { PaidApi: false } pack)
+                    if (SelectedProfiles.Where(p => Tasks(p).Contains(task))
+                        .MinBy(p => ImageOperationModels.DefaultPriority(p.Id, p.ApiModel, p.PaidApi)) is { PaidApi: false } pack)
                         s.AiTaskModelKeys[task.ToString()] = service.Engines.ModelFor(pack, task, files).ModelKey;
             }
             foreach (var (task, choice) in selectedTools)

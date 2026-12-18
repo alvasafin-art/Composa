@@ -446,7 +446,7 @@ public static partial class AiDialogs
             }, endpoint => !string.IsNullOrWhiteSpace(key.Text) ? key.Text.Trim()
                 : forgetKey ? Environment.GetEnvironmentVariable("COMPOSA_IMAGE_API_KEY") : DirectImageGenerator.ReadKey(endpoint),
                 lifetime, images: true, compactSetup: firstRun, savedGenerationOnly: settings.ImageApiGenerationOnly,
-                savedCutouts: settings.ImageApiCutouts, savedUpscalers: settings.ImageApiUpscalers, savedRates: settings.ImageApiRates);
+                savedCutouts: settings.ImageApiCutouts, savedUpscalers: settings.ImageApiUpscalers, savedRates: settings.ImageApiRates, savedImageParameters: settings.ImageApiParameters);
             void ForgetKey()
             {
                 forgetKey = true;
@@ -842,6 +842,7 @@ public static partial class AiDialogs
             settings.ImageApiUpscalers = catalog.SaveUpscalers();
             settings.ImageApiCutouts = catalog.SaveCutouts();
             settings.ImageApiRates = catalog.SaveRates();
+            settings.ImageApiParameters = catalog.SaveImageParameters();
         }
     }
 }

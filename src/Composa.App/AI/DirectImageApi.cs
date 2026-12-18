@@ -29,8 +29,8 @@ internal sealed class DirectImageApi
         catch (FormatException) { return false; }
     }
     internal Uri CredentialEndpoint => Endpoint(edit: false);
-    internal Uri CatalogEndpoint => format == ImageApiProvider.Gemini ? GeminiImageApi.Models :
-        new(baseAddress.AbsoluteUri.TrimEnd('/') + (format == ImageApiProvider.OpenRouter ? "/models?output_modalities=image" : "/models"));
+    internal Uri CatalogEndpoint => format == ImageApiProvider.Gemini ? new(baseAddress.AbsoluteUri + "/models?pageSize=1000") :
+        new(baseAddress.AbsoluteUri.TrimEnd('/') + (format == ImageApiProvider.OpenRouter ? "/images/models" : "/models"));
     internal string Protocol => format switch
     {
         ImageApiProvider.Polza => "Polza Images",
@@ -57,8 +57,11 @@ internal sealed class DirectImageApi
                     ? ImageApiProvider.OpenRouter : ImageApiProvider.OpenAiImages;
         if (format == ImageApiProvider.Gemini)
         {
-            if (!GeminiImageProfile.IsNativeAddress(uri)) throw new FormatException("Enter the native Google Gemini API address.");
-            return new(new Uri(uri.GetLeftPart(UriPartial.Authority)), format);
+            foreach (var suffix in new[] { "/interactions", "/models" })
+                if (path.EndsWith(suffix, StringComparison.Ordinal)) path = path[..^suffix.Length];
+            if (GeminiImageProfile.IsHost(uri)) path = "/v1beta";
+            else if (path.Split('/').LastOrDefault() is not ("v1" or "v1beta")) path += "/v1beta";
+            return new(new Uri(uri.GetLeftPart(UriPartial.Authority) + path), format);
         }
         foreach (var suffix in new[] { GenerationPath, EditPath, "/images", "/media", "/chat/completions" })
         {
@@ -72,6 +75,9 @@ internal sealed class DirectImageApi
         return new(new Uri(uri.GetLeftPart(UriPartial.Authority) + (path.Length == 0 ? "/v1" : path)), format);
     }
 
+    internal Uri GeminiModelEndpoint(string model) =>
+        new(baseAddress.AbsoluteUri + "/models/" + Uri.EscapeDataString(model));
+
     internal Uri OpenRouterImageEndpoints(string model) =>
         new(baseAddress.AbsoluteUri.TrimEnd('/') + "/images/models/" +
             string.Join("/", model.Split('/').Select(Uri.EscapeDataString)) + "/endpoints");
@@ -81,12 +87,31 @@ internal sealed class DirectImageApi
         var prefix = baseAddress.AbsoluteUri.TrimEnd('/');
         return format switch
         {
-            ImageApiProvider.Gemini => GeminiImageApi.Endpoint,
+            ImageApiProvider.Gemini => new(prefix + "/interactions"),
             ImageApiProvider.OpenRouter => new(prefix + "/images"),
             ImageApiProvider.Polza when edit => new(prefix + "/media"),
             ImageApiProvider.Polza => new((prefix.EndsWith("/v1", StringComparison.OrdinalIgnoreCase) ? prefix[..^1] + "2" : prefix) + GenerationPath),
             _ => new(prefix + (edit ? EditPath : GenerationPath))
         };
+    }
+
+    internal async Task<Dictionary<string, string[]>?> ReadModelParametersAsync(string model, string key, CancellationToken token)
+    {
+        using var client = new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false, UseProxy = ComfyServerAddress.UseProxy(CatalogEndpoint)
+        }) { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
+        using var request = new HttpRequestMessage(HttpMethod.Get, CatalogEndpoint);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        using var response = await client.SendAsync(request, token);
+        if (!response.IsSuccessStatusCode) return null;
+        using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: token);
+        if (json?.RootElement.ValueKind != JsonValueKind.Object ||
+            !json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return null;
+        foreach (var entry in data.EnumerateArray())
+            if (TryProperty(entry, "id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() == model)
+                return ImageApiOptions.Read(entry);
+        return null;
     }
 
     internal static string DataUrl(byte[] image) => PngPrefix + Convert.ToBase64String(image);
@@ -100,34 +125,54 @@ internal sealed class DirectImageApi
     });
 
     internal HttpContent CreateBody(string model, string prompt, int width, int height, DirectImageFiles? files,
-        IReadOnlyDictionary<string, object?>? nanoBananaSettings = null)
+        IReadOnlyDictionary<string, object?>? settings = null, IReadOnlyDictionary<string, string[]>? advertised = null,
+        (int Width, int Height)? target = null)
     {
-        if (nanoBananaSettings != null && GeminiImageProfile.GatewayEngineId(format) != null)
-            return CreateNanoBananaBody(model, prompt, width, height, files, nanoBananaSettings);
+        var nano = GeminiImageProfile.GatewayEngineId(format) != null && GeminiImageProfile.IsNanoBanana3Model(model);
         var size = $"{width}x{height}";
         var aspect = width == height ? "1:1" : width > height ? "3:2" : "2:3";
-        if (format == ImageApiProvider.OpenRouter)
+        var options = ImageApiOptions.For(format, model, advertised);
+        var requested = target ?? (width, height);
+        if (settings?.GetValueOrDefault(ImageApiOptions.TargetWidth) is int targetWidth &&
+            settings.GetValueOrDefault(ImageApiOptions.TargetHeight) is int targetHeight)
+            requested = (targetWidth, targetHeight);
+        if (options.ResolutionField == "size" && options.ResolutionChoices.Length == 0)
+            requested = (width, height);
+        var parameters = options.Request(model, requested.Width, requested.Height, settings);
+        var input = new JsonObject { ["prompt"] = prompt };
+        foreach (var (field, value) in parameters) input[field] = value;
+        if (format == ImageApiProvider.OpenRouter || format == ImageApiProvider.Polza && (nano || files is { Images.Count: > 0 }))
         {
+            if (advertised == null && !input.ContainsKey("aspect_ratio")) input["aspect_ratio"] = aspect;
             if (files is { Images.Count: > 0 })
-                return JsonContent.Create(new { model, prompt, aspect_ratio = aspect, input_references = files.Images.Select(bytes =>
-                    new { type = "image_url", image_url = new { url = DataUrl(bytes) } }).ToArray() });
-            return JsonContent.Create(new { model, prompt, aspect_ratio = aspect });
+            {
+                var images = new JsonArray();
+                foreach (var bytes in files.Images)
+                    images.Add(format == ImageApiProvider.Polza
+                        ? new JsonObject { ["type"] = "base64", ["data"] = DataUrl(bytes) }
+                        : new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = DataUrl(bytes) } });
+                input[format == ImageApiProvider.Polza ? "images" : "input_references"] = images;
+            }
+            if (format == ImageApiProvider.Polza)
+                return JsonContent.Create(new JsonObject { ["model"] = model, ["async"] = true, ["input"] = input });
+            input["model"] = model;
+            return JsonContent.Create(input);
         }
-        if (format == ImageApiProvider.Polza)
-        {
-            if (files is { Images.Count: > 0 })
-                return JsonContent.Create(new { model, @async = true, input = new { prompt, aspect_ratio = aspect,
-                    images = files.Images.Select(bytes => new { type = "base64", data = DataUrl(bytes) }).ToArray() } });
-            return JsonContent.Create(new { model, prompt, size, n = 1, response_format = "b64_json" });
-        }
+        if (advertised == null && !input.ContainsKey("size")) input["size"] = size;
         if (files is not { Images.Count: > 0 })
-            return JsonContent.Create(new { model, prompt, n = 1, size, quality = "low", output_format = "png" });
+        {
+            input["model"] = model;
+            if (advertised == null || advertised.ContainsKey("n")) input["n"] = 1;
+            if (format == ImageApiProvider.Polza) input["response_format"] = "b64_json";
+            else if (advertised == null || advertised.ContainsKey("output_format")) input["output_format"] = "png";
+            return JsonContent.Create(input);
+        }
 
         var form = new MultipartFormDataContent();
         form.Add(new StringContent(model), "model");
-        form.Add(new StringContent(prompt), "prompt");
-        form.Add(new StringContent(size), "size");
-        form.Add(new StringContent("png"), "output_format");
+        foreach (var (field, value) in input)
+            if (value?.GetValue<string>() is { } text) form.Add(new StringContent(text), field);
+        if (advertised == null || advertised.ContainsKey("output_format")) form.Add(new StringContent("png"), "output_format");
         for (var i = 0; i < files.Images.Count; i++)
             AddPng(files.Images[i], "image[]", $"image-{i + 1}.png");
         if (files.Mask != null) AddPng(files.Mask, "mask", "mask.png");
@@ -141,40 +186,15 @@ internal sealed class DirectImageApi
         }
     }
 
-    private HttpContent CreateNanoBananaBody(string model, string prompt, int width, int height, DirectImageFiles? files,
-        IReadOnlyDictionary<string, object?> settings)
-    {
-        var resolution = NanoBanana.Resolution(settings.GetValueOrDefault("apiQuality") as string, NanoBanana.Model3, width, height);
-        var input = new JsonObject
-        {
-            ["prompt"] = prompt,
-            [format == ImageApiProvider.Polza ? "image_resolution" : "resolution"] = resolution
-        };
-        if (width > 0 && height > 0) input["aspect_ratio"] = NanoBanana.Aspect(width, height);
-        var background = settings.GetValueOrDefault(GeminiImageProfile.BackgroundSetting) as string;
-        if (GeminiImageProfile.Backgrounds.Contains(background)) input["background"] = background;
-        if (files is { Images.Count: > 0 })
-        {
-            var images = new JsonArray();
-            foreach (var bytes in files.Images)
-                images.Add(format == ImageApiProvider.Polza
-                    ? new JsonObject { ["type"] = "base64", ["data"] = DataUrl(bytes) }
-                    : new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = DataUrl(bytes) } });
-            input[format == ImageApiProvider.Polza ? "images" : "input_references"] = images;
-        }
-        if (format == ImageApiProvider.Polza)
-            return JsonContent.Create(new JsonObject { ["model"] = model, ["async"] = true, ["input"] = input });
-        input["model"] = model;
-        return JsonContent.Create(input);
-    }
-
     internal async Task<SKBitmap> GenerateAsync(string key, string model, string prompt, int width, int height, DirectImageFiles? files,
         CancellationToken token, Action<ImageApiRate>? onCharge = null, IProgress<TransferProgress>? progress = null,
-        IReadOnlyDictionary<string, object?>? nanoBananaSettings = null)
+        IReadOnlyDictionary<string, object?>? settings = null, IReadOnlyDictionary<string, string[]>? advertised = null,
+        (int Width, int Height)? target = null)
     {
-        var edit = files is { Images.Count: > 0 } || format == ImageApiProvider.Polza && nanoBananaSettings != null;
-        return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, nanoBananaSettings),
-            token, onCharge, progress, nanoBananaSettings != null ? MaximumLargeImageResponseBytes : MaximumResponseBytes);
+        var nano = GeminiImageProfile.GatewayEngineId(format) != null && GeminiImageProfile.IsNanoBanana3Model(model);
+        var edit = files is { Images.Count: > 0 } || format == ImageApiProvider.Polza && nano;
+        return await GenerateAsync(key, edit, CreateBody(model, prompt, width, height, files, settings, advertised, target),
+            token, onCharge, progress, nano ? MaximumLargeImageResponseBytes : MaximumResponseBytes);
     }
 
     internal Task<SKBitmap> UpscaleAsync(string key, byte[] png, int factor, CancellationToken token, IProgress<TransferProgress>? progress = null) =>

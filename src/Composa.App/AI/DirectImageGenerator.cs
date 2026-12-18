@@ -23,6 +23,33 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     internal string RemoteReasoningEffort { get; init; } = "default";
     internal ImageApiProvider ApiProvider { get; init; }
     internal ImageModelFamily ModelFamily { get; init; }
+    internal IReadOnlyDictionary<string, Dictionary<string, Dictionary<string, string[]>>> ModelParameters { get; init; } =
+        new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>();
+
+    internal IReadOnlyDictionary<string, string[]>? AdvertisedParameters =>
+        ModelParameters.GetValueOrDefault(Api.CredentialEndpoint.AbsoluteUri)?.GetValueOrDefault(Model);
+
+    internal ImageApiOptions Options => ImageApiOptions.For(Api.Provider, Model, AdvertisedParameters);
+
+    internal async Task RefreshModelParametersAsync(Settings settings, CancellationToken token)
+    {
+        if (Route != ImageGenerationRoute.DirectApi || UsesGeminiProtocol) return;
+        try
+        {
+            var api = Api;
+            var scope = api.CredentialEndpoint.AbsoluteUri;
+            if (AdvertisedParameters != null || ReadKey(api.CredentialEndpoint) is not { Length: > 0 } key ||
+                await api.ReadModelParametersAsync(Model, key, token) is not { } fields) return;
+            if (!settings.ImageApiParameters.TryGetValue(scope, out var catalog))
+                settings.ImageApiParameters[scope] = catalog = new(StringComparer.Ordinal);
+            catalog[Model] = fields;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or System.Text.Json.JsonException or
+            FormatException or OperationCanceledException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            // Keep the protocol defaults when a provider has no compatible catalog.
+        }
+    }
 
     internal string Model => Route switch
     {
@@ -32,13 +59,13 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
     };
     internal bool UsesConfiguredCutout => Task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
     internal bool UsesConfiguredUpscaler => Task == AiTaskKind.Upscale && Route == ImageGenerationRoute.DirectApi && Model.Length > 0;
-    internal bool IsGemini => Route == ImageGenerationRoute.DirectApi && NativeGeminiConnection &&
-        GeminiImageProfile.Matches(ApiAddress, Model);
-    internal bool NativeGeminiConnection => (ApiProvider is ImageApiProvider.Automatic or ImageApiProvider.Gemini) &&
-        Uri.TryCreate(ApiAddress, UriKind.Absolute, out var address) && GeminiImageProfile.IsNativeAddress(address);
+    internal bool IsGemini => IsNanoBanana3 && UsesGeminiProtocol;
+    internal bool UsesGeminiProtocol => ApiProvider == ImageApiProvider.Gemini ||
+        ApiProvider == ImageApiProvider.Automatic && Uri.TryCreate(ApiAddress, UriKind.Absolute, out var address) &&
+        GeminiImageProfile.IsNativeAddress(address);
     internal bool HasGeminiProfile => IsGemini && ModelFamily != ImageModelFamily.Basic;
     internal bool IsNanoBanana3 => Route == ImageGenerationRoute.DirectApi &&
-        Model is NanoBanana.Model3 or GeminiImageProfile.GatewayModel;
+        GeminiImageProfile.IsNanoBanana3Model(Model);
     internal DirectImageApi Api => DirectImageApi.Parse(ApiAddress, ApiProvider);
     internal string? GatewayProfileId
     {
@@ -51,8 +78,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         }
     }
     internal int ReferenceLimit(AiTaskKind task) => IsGemini || GatewayProfileId != null
-        ? 14 - NanoBanana.ImageSlots(NanoBanana.Model3, task) - (GatewayProfileId != null &&
-            task is AiTaskKind.RemoveObject or AiTaskKind.GenerativeExpand ? 1 : 0)
+        ? 14 - NanoBanana.ImageSlots(NanoBanana.Model3, task)
         : 6;
     internal string Id => Route switch
     {
@@ -61,6 +87,9 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         _ when HasGeminiProfile => GeminiImageProfile.EngineId,
         _ => GatewayProfileId ?? "direct-api-image"
     };
+    internal string OptionsProfileId => Id == "direct-api-image"
+        ? $"{Id}:{ApiProvider}:{ApiAddress.Trim().TrimEnd('/')}:{Model}" : Id;
+
     internal const string CodexImageName = "GPT Image CLI";
     internal string Label => Task switch
     {
@@ -76,7 +105,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         { CodexDisplayName = settings.ImageCodexDisplayName, CodexLanguageModel = settings.ImageCodexLanguageModel,
             CodexReasoningEffort = settings.ImageCodexReasoningEffort, ComfyServer = settings.ComfyServerUrl,
             RemoteLanguageModel = settings.ImageRemoteCodexModel, RemoteReasoningEffort = settings.ImageRemoteCodexEffort,
-            ApiProvider = settings.ImageApiProvider, ModelFamily = settings.ImageModelFamily };
+            ApiProvider = settings.ImageApiProvider, ModelFamily = settings.ImageModelFamily, ModelParameters = settings.ImageApiParameters };
 
     internal static DirectImageGenerator For(Settings settings, AiTaskKind task) => From(settings) with
     {
@@ -93,7 +122,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         if (GeminiImageProfile.IsSpecialOperation(task) && settings.ImageRouteFor(task) == ImageGenerationRoute.DirectApi)
         {
             if (editingModel is NanoBanana.Model3 or GeminiImageProfile.GatewayModel) return editingModel;
-            if (task == AiTaskKind.Upscale && From(settings).NativeGeminiConnection && settings.ImageModelFamily != ImageModelFamily.Basic)
+            if (task == AiTaskKind.Upscale && From(settings).UsesGeminiProtocol && settings.ImageModelFamily != ImageModelFamily.Basic)
                 return NanoBanana.Model3;
         }
         return ImageOperationModels.IsUtility(task) ? "" : settings.ImageGenerationApiModel;
@@ -105,8 +134,20 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         ModelName = Model, ApiModel = Model,
         Tasks = Operations.Where(task => IsNanoBanana3 || !GeminiImageProfile.IsLayered(task))
             .Select(task => new EngineTaskBinding { Task = task,
-                SupportsReferenceImages = task is not (AiTaskKind.DecomposeImage or AiTaskKind.Upscale) }).ToList()
+                SupportsReferenceImages = task is not (AiTaskKind.DecomposeImage or AiTaskKind.Upscale) &&
+                    SupportsAdvertisedReferences() }).ToList()
     };
+
+    private bool SupportsAdvertisedReferences()
+    {
+        if (Route != ImageGenerationRoute.DirectApi) return true;
+        try
+        {
+            return Api.Provider != ImageApiProvider.OpenRouter ||
+                AdvertisedParameters?.ContainsKey("input_references") != false;
+        }
+        catch (FormatException) { return true; }
+    }
 
     internal static string RouteLabel(ImageGenerationRoute route) => route switch
     {
@@ -164,12 +205,16 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         }
         if (task == AiTaskKind.Upscale && !UsesConfiguredUpscaler || !UsesConfiguredCutout && task is AiTaskKind.ObjectSelection or AiTaskKind.SelectSubject)
             return DirectImageUtilities.Availability(this);
+        if (Route == ImageGenerationRoute.DirectApi && task != AiTaskKind.GenerateImage && !SupportsAdvertisedReferences())
+            return "This API model generates images only. Choose an image editing model.";
+        if (references > 0 && !SupportsAdvertisedReferences())
+            return "This API model does not accept reference images.";
         var maxReferences = ReferenceLimit(task);
         if (references > maxReferences) return $"Choose at most {maxReferences} reference images.";
         if (Route == ImageGenerationRoute.LocalCodex)
             return LocalCodex.FindExecutable(CodexPath) != null ? null : "Codex CLI was not found. Select its executable in AI Settings → Image generation.";
         if (string.IsNullOrWhiteSpace(ApiModel)) return "Choose the image model in AI Settings → Image generation.";
-        if (NativeGeminiConnection && !IsGemini)
+        if (UsesGeminiProtocol && !IsGemini)
             return "Choose Nano Banana 3 for the Google Gemini image connection.";
         // The provider's live model check runs when the operation starts.
         try
@@ -211,7 +256,7 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
             var key = draftKey ?? ReadKey(api.CredentialEndpoint);
             if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
             return await api.GenerateAsync(key, Model, prompt, requestWidth, requestHeight, files, timeout.Token, onCharge, progress,
-                gateway ? settings ?? new Dictionary<string, object?>() : null);
+                settings, AdvertisedParameters, (width, height));
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -223,9 +268,10 @@ internal sealed record DirectImageGenerator(ImageGenerationRoute Route, string C
         DirectImageFiles? files, IReadOnlyDictionary<string, object?>? settings, CancellationToken token,
         IProgress<Composa.IO.TransferProgress>? progress = null, string? draftKey = null, HttpClient? transport = null)
     {
-        var key = draftKey ?? ReadKey(GeminiImageApi.Endpoint);
+        var endpoint = Api.CredentialEndpoint;
+        var key = draftKey ?? ReadKey(endpoint);
         if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Add the image API key in AI Settings → Image generation.");
-        return GeminiImageApi.SendAsync(key, Model, task, prompt, width, height, files, settings, token, progress, transport);
+        return GeminiImageApi.SendAsync(endpoint, key.Trim(), Model, task, prompt, width, height, files, settings, token, progress, transport);
     }
 
     internal static SKBitmap Decode(Stream file, bool pngOnly = true, int maximumBytes = DirectImageApi.MaximumResponseBytes)

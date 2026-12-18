@@ -21,6 +21,7 @@ public sealed partial class CanvasView
     private sealed record ArtboardCopyOverlay(SKRect Bounds, SKPoint Source, string Name, string Hint, ViewportImage? Image);
     private ArtboardCopyGesture? artboardCopy;
     internal bool ArtboardCopyPreviewReady => artboardCopy?.Preview != null;
+    internal SKRect? ArtboardCopyPreviewBounds => ArtboardCopyBounds(session?.ActiveArtboard);
 
     private void BeginArtboardCopy(Artboard board, IPointer pointer)
     {
@@ -115,12 +116,18 @@ public sealed partial class CanvasView
         UpdateCursor();
     }
 
-    private ArtboardCopyOverlay? CaptureArtboardCopy(SKMatrix view, Artboard? active)
+    private SKRect? ArtboardCopyBounds(Artboard? active)
     {
         if (active == null || artboardCopy is not { Visible: true } copy) return null;
         var position = ArtboardCopyPosition(copy.Source, currentDocument);
+        return SKRect.Create(position.X - active.X, position.Y - active.Y, copy.Source.Contents.Width, copy.Source.Contents.Height);
+    }
+
+    private ArtboardCopyOverlay? CaptureArtboardCopy(SKMatrix view, Artboard? active)
+    {
+        if (ArtboardCopyBounds(active) is not { } bounds || artboardCopy is not { } copy || active == null) return null;
         var a = copy.Source;
-        var screen = view.MapRect(SKRect.Create(position.X - active.X, position.Y - active.Y, a.Contents.Width, a.Contents.Height));
+        var screen = view.MapRect(bounds);
         var source = view.MapPoint(new SKPoint(a.X - active.X, a.Y - active.Y));
         copy.Preview?.Retain();
         return new(screen, source, copy.Name, Locale.T("Duplicate Artboard"), copy.Preview);
@@ -143,9 +150,11 @@ public sealed partial class CanvasView
         paint.PathEffect = null;
         paint.Style = SKPaintStyle.Fill;
 
-        DrawCheckerboard(target, bounds);
-        if (image != null) target.DrawImage(image.Image, bounds, new SKSamplingOptions(SKFilterMode.Linear));
-        DrawArtboardFrame(target, bounds, accent);
+        if (image != null)
+        {
+            DrawCheckerboard(target, bounds);
+            target.DrawImage(image.Image, bounds, new SKSamplingOptions(SKFilterMode.Linear));
+        }
         target.DrawText(title, bounds.Left, bounds.Top - 5, SKTextAlign.Left, font, paint);
 
         var text = "Alt   " + hint;
@@ -155,7 +164,7 @@ public sealed partial class CanvasView
         target.DrawText(text, bounds.Left + 17, bounds.Top - 32, SKTextAlign.Left, font, paint);
     }
 
-    private static void DrawArtboardFrame(SKCanvas target, SKRect rect, SKColor accent)
+    private static void DrawArtboardFrame(SKCanvas target, SKRect rect, SKColor accent, bool edgeHandles = false)
     {
         using var paint = new SKPaint { Color = accent, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
         target.DrawRect(rect, paint);
@@ -163,6 +172,11 @@ public sealed partial class CanvasView
         target.DrawRect(SKRect.Create(rect.Left - 2, rect.Top - 2, 4, 4), paint);
         target.DrawRect(SKRect.Create(rect.Right - 2, rect.Top - 2, 4, 4), paint);
         target.DrawRect(SKRect.Create(rect.Left - 2, rect.Bottom - 2, 4, 4), paint);
+        if (!edgeHandles) return;
+        target.DrawRect(SKRect.Create(rect.MidX - 2, rect.Top - 2, 4, 4), paint);
+        target.DrawRect(SKRect.Create(rect.MidX - 2, rect.Bottom - 2, 4, 4), paint);
+        target.DrawRect(SKRect.Create(rect.Left - 2, rect.MidY - 2, 4, 4), paint);
+        target.DrawRect(SKRect.Create(rect.Right - 2, rect.MidY - 2, 4, 4), paint);
         target.DrawRect(SKRect.Create(rect.Right - 2, rect.Bottom - 2, 4, 4), paint);
     }
 }

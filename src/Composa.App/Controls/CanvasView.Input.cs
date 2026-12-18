@@ -11,7 +11,7 @@ namespace Composa.App.Controls;
 
 public sealed partial class CanvasView
 {
-    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, Shadow, LayoutGap, LayoutReorder, Filter, Artboard, ArtboardCopy, ArtboardMove }
+    private enum Drag { None, Pan, Marquee, MoveSelection, MovePixels, Lasso, SelectionBrush, Crop, Stroke, Gradient, Shape, Transform, Eyedropper, ZoomScrub, TextBox, TextSelect, TextResize, TextPathStart, Guide, AiRectangle, PromptRegion, Patch, PenNode, PenLasso, PenErase, WarpNode, SmartMockup, SceneDepth, SceneCamera, Harmonize, SceneModel, ShapeParameter, Shadow, LayoutGap, LayoutReorder, Filter, Artboard, ArtboardCopy, ArtboardMove, ArtboardResize }
     private bool brushPreparationRequested;
     public event Action<Point>? PaintShapeRequested;
     public Func<bool>? AiToolsAvailable { get; set; }
@@ -188,6 +188,7 @@ public sealed partial class CanvasView
         artboardDrawing = false;
         ClearArtboardCopy();
         ClearArtboardMove();
+        ClearArtboardResize();
         ShowLibraryCopyCue(false);
         CloseLayoutGapEditor();
         dragUpdateQueued = false;
@@ -235,8 +236,10 @@ public sealed partial class CanvasView
             if (spaceDown || drag == Drag.Pan || FilterWorkspaceActive && previewPan && !filterPicker) type = StandardCursorType.Hand;
             else if (artboardDrawing || drag == Drag.Artboard) type = StandardCursorType.Cross;
             else if (drag is Drag.ArtboardCopy or Drag.ArtboardMove) type = StandardCursorType.SizeAll;
-            else if (session.Tool == Tool.Artboard) type = PickArtboard(cursorScreen, true, out _, true) != null
-                ? StandardCursorType.SizeAll : StandardCursorType.Cross;
+            else if (drag == Drag.ArtboardResize && artboardResize is { } resize) type = TransformCursor(resize.Handle);
+            else if (session.Tool == Tool.Artboard)
+                type = !altHover && HitArtboardEdge(cursorScreen) is { } edge ? TransformCursor(edge.Handle)
+                    : PickArtboard(cursorScreen, true, out _, true) != null ? StandardCursorType.SizeAll : StandardCursorType.Cross;
             else if (filterPicker)
             { useEyedropperCursor = true; type = StandardCursorType.Cross; }
             else if (sceneModelDraft != null || geometryHarmonize != null || cameraPose != null || depthDraft != null || mockup != null || session.WarpEdit != null) type = StandardCursorType.Cross;
@@ -352,6 +355,13 @@ public sealed partial class CanvasView
         // A press on a ruler drags a new guide out of it; with the Move tool a press on a guide moves it.
         if (BeginGuideDrag(point.Position)) { InvalidateCanvas(); return; }
         if (OverRuler(point.Position)) return;
+        if (session.Tool == Tool.Artboard && !artboardDrawing && HitArtboardEdge(point.Position) is { } edge)
+        {
+            if (alt) BeginArtboardCopy(edge.Board, e.Pointer);
+            else BeginArtboardResize(edge.Board, edge.Handle, e.Pointer);
+            e.Handled = true;
+            return;
+        }
         if (session.Tool == Tool.Artboard && !artboardDrawing &&
             PickArtboard(point.Position, true, out _, includeActive: true) is { } picked)
         {
@@ -655,7 +665,7 @@ public sealed partial class CanvasView
         brushCursorPointer = e.Pointer.Type;
         if (session == null) return;
         currentDocument = ToDocument(position);
-        if (drag is Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove)
+        if (drag is Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
         {
             if (drag == Drag.ArtboardCopy) UpdateArtboardCopy();
             InvalidateCanvas();
@@ -899,6 +909,7 @@ public sealed partial class CanvasView
                 FinishArtboardDraw(ToDocument(releasePosition));
                 if (session.Tool == Tool.Crop) ToolStateChanged?.Invoke();
                 break;
+            case Drag.ArtboardResize: FinishArtboardResize(ToDocument(releasePosition), moved); break;
             case Drag.ArtboardMove: FinishArtboardMove(ToDocument(releasePosition), moved); break;
             case Drag.ArtboardCopy: FinishArtboardCopy(ToDocument(releasePosition), moved); break;
             case Drag.LayoutGap or Drag.LayoutReorder:
@@ -1029,7 +1040,7 @@ public sealed partial class CanvasView
             SetModifierHover(e.KeyModifiers.HasFlag(KeyModifiers.Control), alt);
             if (session.Tool == Tool.Move) UpdateMoveHover(releasePosition, e.KeyModifiers);
         }
-        if (wasTemporaryMove || finished is Drag.Eyedropper or Drag.Artboard or Drag.ArtboardMove) UpdateCursor();
+        if (wasTemporaryMove || finished is Drag.Eyedropper or Drag.Artboard or Drag.ArtboardMove or Drag.ArtboardResize) UpdateCursor();
         if (finished == Drag.Stroke) InvalidateBrushCursor();
         else InvalidateCanvas();
     }
@@ -1826,7 +1837,7 @@ public sealed partial class CanvasView
         }
         // Mid-drag only Escape (cancel) and Space (pan) mean anything; everything else waits for the drag to end.
         if (IsDragging && e.Key is not (Key.Escape or Key.Space)) return true;
-        if (e.Key == Key.Escape && drag is Drag.Transform or Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove)
+        if (e.Key == Key.Escape && drag is Drag.Transform or Drag.Artboard or Drag.ArtboardCopy or Drag.ArtboardMove or Drag.ArtboardResize)
         {
             CancelInteraction();
             UpdateCursor();

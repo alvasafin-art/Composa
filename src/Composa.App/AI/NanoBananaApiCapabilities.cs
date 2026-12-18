@@ -21,7 +21,7 @@ internal static class NanoBananaApiCapabilities
             return false;
 
         var endpoint = native
-            ? new Uri(GeminiImageApi.Models, "/v1beta/models/" + Uri.EscapeDataString(model))
+            ? api.GeminiModelEndpoint(model)
             : api.OpenRouterImageEndpoints(model);
         using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
         if (native) request.Headers.Add("x-goog-api-key", key);
@@ -43,7 +43,7 @@ internal static class NanoBananaApiCapabilities
     // confirms it is available on the current connection. OpenRouter's unified Images API exposes
     // raster generation/editing for NB3, with no operation endpoint for these three tasks.
     private static bool MatchesGeminiModel(string model, JsonElement resource) =>
-        model == NanoBanana.Model3 &&
+        GeminiImageProfile.IsNanoBanana3Model(model) &&
         resource.ValueKind == JsonValueKind.Object && resource.TryGetProperty("name", out var name) &&
         name.ValueKind == JsonValueKind.String && name.GetString() == "models/" + model;
 }
