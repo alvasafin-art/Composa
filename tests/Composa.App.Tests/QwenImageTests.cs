@@ -594,7 +594,13 @@ public class QwenImageTests
             Click("Tab_5");
             Shot("api");
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.IsEffectivelyVisible && field.Text == "OpenAI Chat Completions");
-            Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), b => b.Name == "AddImageApiModel" && Equals(b.Content, "+ Добавить модель по ID"));
+            var addModel = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AddImageApiModel");
+            Assert.Equal("+ Добавить модель по ID", addModel.Content);
+            Assert.DoesNotContain("flat", addModel.Classes);
+            Assert.True(addModel.IsEffectivelyVisible && addModel.Bounds.Height >= 34);
+            Assert.False(addModel.IsEnabled);
+            Assert.Contains(addModel.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>(),
+                presenter => presenter.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color.A > 0);
             Click("Tab_11");
             Shot("codex");
             Shot("generation", AiDialogs.GenerationsPageIndex);

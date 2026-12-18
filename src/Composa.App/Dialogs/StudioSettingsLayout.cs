@@ -49,7 +49,6 @@ internal static class StudioSettingsLayout
             var badge = Icons.Create(Icons.CloudService, size * .28, Palette.IconForeground);
             badge.HorizontalAlignment = HorizontalAlignment.Right;
             badge.VerticalAlignment = VerticalAlignment.Top;
-            badge.Margin = new Thickness(0, 0, size * .12, 0);
             symbol.Children.Add(badge);
         }
         return symbol;
@@ -136,8 +135,13 @@ internal static class StudioSettingsLayout
 
     internal static Button AddModelById(Action action)
     {
-        var button = SetupLink(Locale.Language == "ru" ? "+ Добавить модель по ID" : "+ Add model by ID", action, 13);
-        button.HorizontalAlignment = HorizontalAlignment.Left;
+        var button = SettingsAction(Locale.Language == "ru" ? "+ Добавить модель по ID" : "+ Add model by ID", action);
+        // Keep the action discoverable while the connection has no valid base URL.
+        button.Styles.Add(new Style(s => s.OfType<Button>().Class(":disabled")
+            .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Palette.Field) }
+        });
         return button;
     }
 
