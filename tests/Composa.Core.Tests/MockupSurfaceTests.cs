@@ -10,6 +10,122 @@ namespace Composa.Core.Tests;
 
 public sealed class MockupSurfaceTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Artwork_padding_and_masks_do_not_change_placement_or_fill_a_hole(bool smartObject, bool useMask)
+    {
+        const int side = 384;
+        var depth = Enumerable.Repeat(1f, side * side).ToArray();
+        var map = new MoGeMap(side, side, side, depth, new float[depth.Length * 3]);
+        using var photo = Pixels.NewColor(side, side);
+        photo.Erase(SKColors.White);
+        using var artwork = Pixels.NewColor(100, 80);
+        artwork.Erase(SKColors.Red);
+        using (var canvas = new SKCanvas(artwork))
+        using (var clear = new SKPaint { BlendMode = SKBlendMode.Clear })
+            canvas.DrawRect(30, 20, 40, 40, clear);
+
+        using var padded = Pixels.NewColor(300, 140);
+        using var mask = Pixels.NewMask(300, 140);
+        if (useMask) padded.Erase(SKColors.Red);
+        using (var canvas = new SKCanvas(useMask ? mask : padded))
+            canvas.DrawBitmap(artwork, 35, 21);
+
+        var document = new Document(side, side);
+        var receiver = Layer.Raster("Photo", photo);
+        document.InsertAboveActive(receiver);
+        var reference = Layer.Raster("Trimmed artwork", artwork);
+        document.InsertAboveActive(reference);
+        var print = Layer.Raster("Padded artwork", padded, 24, 12);
+        if (useMask)
+        {
+            print.Mask = mask;
+            print.MaskLinked = false;
+            print.PlaceMask(print.Matrix);
+        }
+        document.InsertAboveActive(print);
+        var session = new EditorSession(document);
+        if (smartObject) print = session.ConvertToSmartObject();
+
+        var expected = new SmartMockupDraft(session, receiver, reference);
+        var draft = new SmartMockupDraft(session, receiver, print);
+        Assert.Equal(expected.Current.Artwork, draft.Current.Artwork);
+        var flat = draft.Preview(false).ActiveLayer!.Pixels!;
+        Assert.Equal(artwork.Pixels, flat.Pixels);
+        Assert.Equal(300, draft.Current.Content!.Width);
+        Assert.Equal(140, draft.Current.Content.Height);
+
+        var anchor = new SKPoint(190, 190);
+        var expectedFit = Assert.IsType<SmartMockupDraft.State>(expected.ProposeSurfaceStamp(expected.Current, map, photo, SKMatrix.Identity, anchor));
+        var fit = Assert.IsType<SmartMockupDraft.State>(draft.ProposeSurfaceStamp(draft.Current, map, photo, SKMatrix.Identity, anchor));
+        Assert.Equal(expectedFit.Artwork, fit.Artwork);
+        var projected = draft.Preview(fit, false).ActiveLayer!;
+        Assert.Equal(expected.Preview(expectedFit, false).ActiveLayer!.Pixels!.Pixels, projected.Pixels!.Pixels);
+        Assert.Equal(0, projected.Pixels.GetPixel((int)(anchor.X - projected.Transform.X), (int)(anchor.Y - projected.Transform.Y)).Alpha);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Artwork_mapping_survives_save_reopen_and_editing_the_source(bool useVisibleArtwork)
+    {
+        var session = EditorSession.NewCanvas(384, 384, SKColors.White);
+        var receiver = session.ActiveLayer!;
+        using var padded = Pixels.NewColor(160, 120);
+        using (var canvas = new SKCanvas(padded))
+        using (var ink = new SKPaint { Color = SKColors.Red })
+            canvas.DrawRect(15, 25, 60, 40, ink);
+        var artwork = session.AddImageLayer("Artwork", padded, fit: false);
+        var draft = new SmartMockupDraft(session, receiver, artwork);
+        draft.Restore(draft.Current with { UseVisibleArtwork = useVisibleArtwork });
+        session.ApplySmartMockup(draft);
+
+        using var file = new MemoryStream();
+        ProjectFile.Write(session.Document, file);
+        file.Position = 0;
+        var loaded = new EditorSession(ProjectFile.Read(file));
+        var mockup = loaded.Document.Find(artwork.Id)!;
+        var reopened = new SmartMockupDraft(loaded, loaded.Document.Find(receiver.Id)!, mockup);
+        Assert.Equal(useVisibleArtwork, reopened.Current.UseVisibleArtwork);
+        foreach (var (expected, actual) in draft.Current.Artwork.Corners.Zip(reopened.Current.Artwork.Corners))
+            Assert.InRange(SKPoint.Distance(expected, actual), 0, .001f);
+        Assert.Equal(useVisibleArtwork ? 60 : 160, reopened.Preview(false).ActiveLayer!.Pixels!.Width);
+
+        using var replacement = Pixels.NewColor(210, 200);
+        using (var canvas = new SKCanvas(replacement))
+        using (var ink = new SKPaint { Color = SKColors.Red })
+            canvas.DrawRect(115, 125, 60, 40, ink);
+        var contents = new Document(210, 200);
+        contents.InsertAboveActive(Layer.Raster("Edited artwork", replacement));
+        var bounds = mockup.Bounds;
+        loaded.UpdateSmartObject(mockup.SmartObject!, contents);
+        Assert.Equal(useVisibleArtwork ? 60 : 210, mockup.Pixels!.Width);
+        Assert.Equal(useVisibleArtwork ? 40 : 200, mockup.Pixels.Height);
+        Assert.Equal(bounds, mockup.Bounds);
+        Assert.Equal(210, mockup.SmartObject!.Width);
+    }
+
+    [Fact]
+    public void Initial_position_uses_masked_photo_bounds()
+    {
+        using var photo = Pixels.NewColor(300, 200);
+        photo.Erase(SKColors.White);
+        using var mask = Pixels.NewMask(300, 200);
+        using (var canvas = new SKCanvas(mask))
+        using (var paint = new SKPaint { Color = SKColors.White })
+            canvas.DrawRect(15, 30, 110, 80, paint);
+        var document = new Document(384, 384);
+        var receiver = Layer.Raster("Photo", photo, 12, 9);
+        receiver.Mask = mask;
+        document.InsertAboveActive(receiver);
+        var draft = new SmartMockupDraft(new EditorSession(document), receiver);
+        Assert.Equal(82, draft.Current.Artwork.Bounds.MidX, 3);
+        Assert.Equal(79, draft.Current.Artwork.Bounds.MidY, 3);
+    }
+
     [Fact]
     public void Drag_uses_a_smaller_stamp_raster_and_keeps_the_original_photo()
     {

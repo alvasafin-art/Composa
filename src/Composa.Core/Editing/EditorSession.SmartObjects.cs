@@ -114,6 +114,8 @@ public sealed partial class EditorSession
         try { preview = WorkingPreview(replacement.Preview); }
         catch { replacement.Preview.Dispose(); throw; }
         var candidate = document.Clone();
+        SKBitmap? visibleSource = null;
+        SKBitmap? visibleArtwork = null;
         try
         {
             foreach (var layer in instances)
@@ -146,7 +148,13 @@ public sealed partial class EditorSession
                 var view = preview;
                 if (target.SmartMockup is { } mockup)
                 {
-                    var artwork = mockup.InkColor is { } ink ? SmartMockupDraft.TintArtwork(preview, ink) : preview;
+                    if (mockup.UseVisibleArtwork && visibleArtwork == null)
+                    {
+                        visibleSource = SmartMockupDraft.ArtworkTexture(replacement.Preview);
+                        visibleArtwork = ReferenceEquals(visibleSource, replacement.Preview) ? preview : WorkingPreview(visibleSource);
+                    }
+                    var texture = mockup.UseVisibleArtwork ? visibleArtwork! : preview;
+                    var artwork = mockup.InkColor is { } ink ? SmartMockupDraft.TintArtwork(texture, ink) : texture;
                     view = artwork;
                     var receiver = document.Find(mockup.Receiver);
                     var lighting = (mockup.Lighting > 0 || mockup.SurfaceTexture > 0 || mockup.Masking?.Active == true) && receiver?.Pixels is { } photo
@@ -162,7 +170,7 @@ public sealed partial class EditorSession
                     else if (lighting != null)
                         view = lighting.Apply(artwork, target.Transform.Matrix(1, 1), receiver!.Matrix,
                             mockup.Lighting, mockup.SurfaceTexture, mockup.Masking, mockup.PhotoDepth);
-                    if (artwork != view && artwork != preview) artwork.Dispose();
+                    if (artwork != view && artwork != texture) artwork.Dispose();
                 }
                 target.SmartObject = replacement; target.Pixels = view;
                 if (layer.FilterSource != null) target.FilterSource = view;
@@ -180,8 +188,11 @@ public sealed partial class EditorSession
                 var target = candidate.Find(layer.Id)!;
                 if (target.Mask != null && !ReferenceEquals(target.Mask, layer.Mask)) target.Mask.Dispose();
                 if (target.SmartFilterMask != null && !ReferenceEquals(target.SmartFilterMask, layer.SmartFilterMask)) target.SmartFilterMask.Dispose();
-                if (target.Pixels != null && !ReferenceEquals(target.Pixels, layer.Pixels) && !ReferenceEquals(target.Pixels, replacement.Preview) && !ReferenceEquals(target.Pixels, preview)) target.Pixels.Dispose();
+                if (target.Pixels != null && !ReferenceEquals(target.Pixels, layer.Pixels) &&
+                    !ReferenceEquals(target.Pixels, replacement.Preview) && !ReferenceEquals(target.Pixels, preview) &&
+                    !ReferenceEquals(target.Pixels, visibleArtwork)) target.Pixels.Dispose();
             }
+            if (visibleArtwork != null && visibleArtwork != visibleSource && visibleArtwork != preview) visibleArtwork.Dispose();
             if (!ReferenceEquals(preview, replacement.Preview)) preview.Dispose();
             throw;
         }
