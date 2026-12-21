@@ -795,6 +795,43 @@ public class ToolInputTests
     }
 
     [AvaloniaFact]
+    public void Alt_drag_of_selected_pixels_draws_a_solid_destination_contour_until_cancelled()
+    {
+        window.SelectTool(Tool.Move);
+        window.Canvas.ShowTransformControls = false;
+        window.Canvas.ZoomTo(1);
+        session.SelectRect(new SKRect(100, 100, 160, 160));
+        var from = At(120, 120);
+        var to = At(270, 200);
+        var edge = At(262, 180);
+
+        Assert.Equal(0, DarkPixelsAtDestination());
+        window.MouseDown(from, MouseButton.Left, RawInputModifiers.Alt);
+        window.MouseMove(to, RawInputModifiers.LeftMouseButton | RawInputModifiers.Alt);
+        Assert.True(session.IsMovingPixels);
+        Assert.InRange(DarkPixelsAtDestination(), 16, 24);
+
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        window.MouseUp(to, MouseButton.Left);
+        Assert.False(session.IsMovingPixels);
+        Assert.Equal(0, DarkPixelsAtDestination());
+        window.Close();
+
+        int DarkPixelsAtDestination()
+        {
+            Screenshots.WaitForCanvas(window);
+            using var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var scale = window.RenderScaling;
+            using var strip = Rendering.Pixels.NewColor(24, 5);
+            frame.CopyPixels(new PixelRect((int)Math.Round(edge.X * scale), (int)Math.Round(edge.Y * scale) - 2, strip.Width, strip.Height),
+                strip.GetPixels(), strip.ByteCount, strip.RowBytes);
+            return Enumerable.Range(0, strip.Width).Count(x =>
+                Enumerable.Range(0, strip.Height).Any(y => strip.GetPixel(x, y).Red < 200));
+        }
+    }
+
+    [AvaloniaFact]
     public void Alt_drag_moves_a_copy_and_escape_or_a_click_leaves_no_copy()
     {
         var box = Rendering.Pixels.NewColor(100, 100); box.Erase(SKColors.Red);

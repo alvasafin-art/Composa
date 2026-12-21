@@ -11,6 +11,66 @@ namespace Composa.Core.Tests;
 
 public sealed class SceneLightTests
 {
+    [Theory]
+    [InlineData(ColorDepth.Eight, false)]
+    [InlineData(ColorDepth.Sixteen, false)]
+    [InlineData(ColorDepth.Eight, true)]
+    [InlineData(ColorDepth.Sixteen, true)]
+    public void Scene_light_layers_add_their_own_contribution_from_the_unlit_stack(ColorDepth depth, bool gradeBetweenLights)
+    {
+        const int size = 64;
+        var editor = EditorSession.NewCanvas(size, size, new SKColor(77, 77, 77), depth);
+        var distances = Enumerable.Repeat(1.5f, size * size).ToArray();
+        var normals = Enumerable.Range(0, size * size * 3).Select(i => i % 3 == 2 ? -1f : 0f).ToArray();
+        var map = new MoGeMap(size, size, 60, distances, normals);
+        var first = Light(0xffff8500);
+        editor.ApplySceneDepth(first);
+        var lowerLight = editor.ActiveLayer!;
+        if (gradeBetweenLights)
+            editor.AddAdjustmentLayer(new Composa.Filters.ExposureAdjustment { Exposure = -.45 });
+
+        var second = Light(0xff007dff);
+        var preview = second.Preview(before: false);
+        using var live = second.RenderGesture(preview, editor.Document.Profile);
+        editor.ApplySceneDepth(second);
+        var upperLight = editor.ActiveLayer!;
+        using var both = editor.Flatten();
+        var bothColor = both.GetPixel(32, 32);
+        Assert.InRange(Math.Abs(bothColor.Green - live.GetPixel(32, 32).Green), 0, 1);
+
+        var comparison = editor.Document.Clone();
+        comparison.Find(upperLight.Id)!.Visible = false;
+        using var lowerOnly = DocumentRenderer.Flatten(comparison);
+        comparison.Find(lowerLight.Id)!.Visible = false;
+        using var neither = DocumentRenderer.Flatten(comparison);
+        comparison.Find(upperLight.Id)!.Visible = true;
+        using var upperOnly = DocumentRenderer.Flatten(comparison);
+        var secondAlone = upperOnly.GetPixel(32, 32).Green - neither.GetPixel(32, 32).Green;
+        var secondWithFirst = bothColor.Green - lowerOnly.GetPixel(32, 32).Green;
+        Assert.True(secondAlone > 10);
+        Assert.InRange(Math.Abs(secondWithFirst - secondAlone), 0, 1);
+        Assert.True(bothColor.Red > upperOnly.GetPixel(32, 32).Red);
+
+        if (!gradeBetweenLights)
+        {
+            comparison.Find(upperLight.Id)!.SceneDepth = second.Effect! with
+            {
+                Controls = second.Controls with { AdditionalLights = [first.Controls.Light!] }
+            };
+            using var singleLayer = DocumentRenderer.Flatten(comparison);
+            Assert.InRange(Math.Abs(bothColor.Green - singleLayer.GetPixel(32, 32).Green), 0, 1);
+        }
+
+        SceneDepthDraft Light(uint color)
+        {
+            var draft = new SceneDepthDraft(editor, SceneDepthKind.SceneLight, directionalLight: true);
+            draft.SetControls(draft.Controls.WithLight(0, draft.Controls.Light! with
+                { Color = color, Direction = SKPoint.Empty, Intensity = 1.25f }));
+            Assert.True(draft.Adopt(draft.CaptureInput(), map));
+            return draft;
+        }
+    }
+
     [Fact]
     public void Opposite_normals_receive_different_light_and_an_obstacle_blocks_only_the_beam_behind_it()
     {

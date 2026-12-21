@@ -85,17 +85,21 @@ internal sealed class Tile : IDisposable
     public SKRect DocumentBounds { get; }
     internal LayerEffectsRenderer.Frame? EffectFrame { get; }
     internal bool ParallelDepthBlur { get; }
+    internal Tile? Unlit { get; }
+    internal bool OmitSceneLight { get; }
     private readonly RgbProfile profile;
     private readonly SKRectI? sampled;
 
     public Tile(SKRectI area, RenderView view, bool mask = false, ColorDepth depth = ColorDepth.Eight, RgbProfile? profile = null,
-        SKRectI? sampled = null, LayerEffectsRenderer.Frame? effectFrame = null, bool parallelDepthBlur = false)
+        SKRectI? sampled = null, LayerEffectsRenderer.Frame? effectFrame = null, bool parallelDepthBlur = false,
+        bool trackUnlit = false, bool omitSceneLight = false)
     {
         Area = area;
         View = view;
         Depth = depth;
         EffectFrame = effectFrame;
         ParallelDepthBlur = parallelDepthBlur;
+        OmitSceneLight = omitSceneLight;
         // Keep a sampling fringe and account for float rounding at band edges.
         this.sampled = sampled;
         DocumentBounds = SamplingBounds(sampled ?? area, view);
@@ -110,6 +114,11 @@ internal sealed class Tile : IDisposable
 #endif
         Canvas = new SKCanvas(Bitmap);
         PlaceDocument(Canvas, area, view);
+        if (trackUnlit)
+        {
+            try { Unlit = new Tile(area, view, mask, depth, profile, sampled, effectFrame, parallelDepthBlur, omitSceneLight: true); }
+            catch { Dispose(); throw; }
+        }
     }
 
     internal static void PlaceDocument(SKCanvas canvas, SKRectI area, RenderView view)
@@ -125,7 +134,8 @@ internal sealed class Tile : IDisposable
         view.Origin.X + (area.Right + SamplingFringe) / view.Scale, view.Origin.Y + (area.Bottom + SamplingFringe) / view.Scale);
 
     /// <summary>A sibling buffer over the same area.</summary>
-    public Tile Sibling(bool mask = false) => new(Area, View, mask, Depth, profile, sampled, EffectFrame, ParallelDepthBlur);
+    public Tile Sibling(bool mask = false, bool trackUnlit = false) =>
+        new(Area, View, mask, Depth, profile, sampled, EffectFrame, ParallelDepthBlur, trackUnlit && Unlit != null, OmitSceneLight);
 
     /// <summary>Draws a bitmap covering the same area straight onto this tile, pixel for pixel.</summary>
     public void DrawRaw(SKBitmap bitmap, SKPaint? paint = null)
@@ -144,6 +154,7 @@ internal sealed class Tile : IDisposable
 
     public void Dispose()
     {
+        Unlit?.Dispose();
         Canvas.Dispose();
         ScratchBitmaps.Return(Bitmap);
     }
@@ -392,6 +403,7 @@ public static partial class DocumentRenderer
         var sampled = patches[0];
         for (var i = 1; i < patches.Count; i++) sampled = Geometry.Union(sampled, patches[i]);
         using var effectFrame = new LayerEffectsRenderer.Frame(EffectBounds(sampled, view));
+        var trackUnlit = HasMultipleSceneLightLayers(document.Layers);
         if (patches.Count > 1)
         {
             PrepareViewportLevels(document.Layers, view, sampled, null);
@@ -402,7 +414,8 @@ public static partial class DocumentRenderer
 
         void RenderPatch(SKRectI patch)
         {
-            using var tile = new Tile(patch, view, depth: document.WorkingDepth, profile: document.Profile, effectFrame: effectFrame);
+            using var tile = new Tile(patch, view, depth: document.WorkingDepth, profile: document.Profile, effectFrame: effectFrame,
+                trackUnlit: trackUnlit);
             RenderNodes(document.Layers, tile, null);
             tile.Canvas.Flush();
             CopyRows(tile.Bitmap, SKPointI.Empty, target, patch);
@@ -468,7 +481,9 @@ public static partial class DocumentRenderer
             options?.PreparedLevels == null && options?.PreparedEffects == null)
             expanded = ExpandPassThrough(layers);
         var compositionLayers = expanded ?? layers;
-        var composition = backdrop == null && captureGpuBackdrop == null && options?.BypassCompositionCache != true
+        // A checkpoint holds the lit backdrop only. Multiple light layers also need its unlit counterpart.
+        var trackUnlit = HasMultipleSceneLightLayers(layers, options);
+        var composition = !trackUnlit && backdrop == null && captureGpuBackdrop == null && options?.BypassCompositionCache != true
             ? CompositionPlan.Create(document, compositionLayers, view, options, area, changed, bandHeight, margin, allowLocalColumns || exactDamage) : null;
         var stableColumns = composition?.CanCutColumns == true;
         var canvas = Geometry.RoundOut(new SKRect(-view.Origin.X * view.Scale, -view.Origin.Y * view.Scale,
@@ -545,7 +560,7 @@ public static partial class DocumentRenderer
             if (margin > 0) sampled.Inflate(margin, margin);
             using var tile = new Tile(padded, view, depth: depth, profile: document.Profile,
                 sampled: exactDamage && !stableColumns ? Geometry.Intersect(sampled, padded) : null,
-                effectFrame: effectFrame, parallelDepthBlur: parallelDepthBlur);
+                effectFrame: effectFrame, parallelDepthBlur: parallelDepthBlur, trackUnlit: trackUnlit);
             var coverage = padded;
             if (!stableColumns && (exactDamage || clipBandWidth && !cropBandWidth && (copyLeft != left || copyRight != right)))
             {
@@ -558,9 +573,19 @@ public static partial class DocumentRenderer
                 coverage = Geometry.Intersect(padded, clip);
                 tile.Canvas.ClipRect(new SKRect(clip.Left - padded.Left, clip.Top - padded.Top, clip.Right - padded.Left, clip.Bottom - padded.Top));
                 tile.Canvas.SetMatrix(in matrix);
+                if (tile.Unlit is { } unlit)
+                {
+                    unlit.Canvas.ResetMatrix();
+                    unlit.Canvas.ClipRect(new SKRect(clip.Left - padded.Left, clip.Top - padded.Top, clip.Right - padded.Left, clip.Bottom - padded.Top));
+                    unlit.Canvas.SetMatrix(in matrix);
+                }
             }
             if (backdrop != null)
+            {
                 CopyRows(backdrop, new SKPointI(padded.Left, padded.Top), tile.Bitmap, tile.Bitmap.Info.Rect);
+                if (tile.Unlit is { } unlit)
+                    CopyRows(backdrop, new SKPointI(padded.Left, padded.Top), unlit.Bitmap, unlit.Bitmap.Info.Rect);
+            }
             // A native translation-only seed can also serve the cropped legacy
             // path for a styled layer above it without changing that layer's sampling.
             SKRectI? canonical = cropBandWidth && !stableColumns && !cropBandHeight
@@ -679,8 +704,10 @@ public static partial class DocumentRenderer
     /// <summary>Renders only the given layers (and their clipped followers) over a document-space area, for merges and copies.</summary>
     public static SKBitmap RenderLayers(Document document, IEnumerable<Layer> layers, SKRectI area)
     {
-        using var tile = new Tile(new SKRectI(0, 0, area.Width, area.Height), new RenderView(1, new SKPoint(area.Left, area.Top)), depth: document.WorkingDepth, profile: document.Profile);
-        RenderNodes(layers.ToList(), tile, null);
+        var nodes = layers.ToList();
+        using var tile = new Tile(new SKRectI(0, 0, area.Width, area.Height), new RenderView(1, new SKPoint(area.Left, area.Top)),
+            depth: document.WorkingDepth, profile: document.Profile, trackUnlit: HasMultipleSceneLightLayers(nodes));
+        RenderNodes(nodes, tile, null);
         tile.Canvas.Flush();
         return Pixels.Clone(tile.Bitmap);
     }
@@ -693,7 +720,7 @@ public static partial class DocumentRenderer
         isolated.Blend = BlendMode.Normal;
         isolated.BlendIf = new();
         using var tile = new Tile(SKRectI.Create(size.Width, size.Height), new RenderView(scale, new SKPoint(area.Left, area.Top)),
-            depth: document.WorkingDepth, profile: document.Profile);
+            depth: document.WorkingDepth, profile: document.Profile, trackUnlit: HasMultipleSceneLightLayers([isolated]));
         RenderNodes([isolated], tile, null);
         var mask = Pixels.NewMask(size.Width, size.Height);
         using var canvas = new SKCanvas(mask);
@@ -703,6 +730,24 @@ public static partial class DocumentRenderer
 
     private static Layer Resolve(Layer layer, RenderOptions? options) =>
         options?.Overrides != null && options.Overrides.TryGetValue(layer.Id, out var replacement) ? replacement : layer;
+
+    internal static bool HasMultipleSceneLightLayers(IReadOnlyList<Layer> layers, RenderOptions? options = null)
+    {
+        var count = 0;
+        return Visit(layers);
+
+        bool Visit(IReadOnlyList<Layer> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                var layer = Resolve(node, options);
+                if (!layer.Visible || layer.Opacity <= 0) continue;
+                if (layer.SceneDepth?.Kind == SceneDepthKind.SceneLight && ++count == 2) return true;
+                if (layer.IsGroup && Visit(layer.Children)) return true;
+            }
+            return false;
+        }
+    }
 
     private static void RenderNodes(IReadOnlyList<Layer> nodes, Tile tile, RenderOptions? options, int start = 0, int? end = null, bool clearBackdrop = false)
     {
@@ -781,6 +826,7 @@ public static partial class DocumentRenderer
         if (layer.IsAdjustment)
         {
             ApplyAdjustment(layer, tile);
+            if (tile.Unlit is { } unlit) ApplyAdjustment(layer, unlit);
             return;
         }
         // Effects are drawn from an image that already has the mask applied, so the mask is not applied again.
@@ -792,6 +838,13 @@ public static partial class DocumentRenderer
             RenderNodes(layer.Children, tile, options); // Pass-through folder.
             return;
         }
+        RenderLayer(tile, layer, clipped, options, clearBackdrop, effects, hasMask);
+        if (tile.Unlit is { } basis) RenderLayer(basis, layer, clipped, options, clearBackdrop, effects, hasMask);
+    }
+
+    private static void RenderLayer(Tile tile, Layer layer, IReadOnlyList<Layer> clipped, RenderOptions? options,
+        bool clearBackdrop, EffectImage? effects, bool hasMask)
+    {
         if (layer.Kind == LayerKind.Raster && !hasMask && layer.BlendIf.IsIdentity && clipped.Count == 0 && !layer.Blend.IsCustom())
         {
             var highPrecision = tile.Depth == ColorDepth.Sixteen;
@@ -806,19 +859,33 @@ public static partial class DocumentRenderer
         if (layer.IsGroup && layer.Blend == BlendMode.PassThrough && clipped.Count == 0)
         {
             tile.Canvas.Flush();
-            using var seeded = tile.Sibling();
+            using var seeded = tile.Sibling(trackUnlit: true);
             if (tile.Depth == ColorDepth.Eight) CopyRows(tile.Bitmap, SKPointI.Empty, seeded.Bitmap, seeded.Bitmap.Info.Rect);
             else seeded.DrawRaw(tile.Bitmap, Replace);
+            if (seeded.Unlit is { } unlit)
+            {
+                tile.Unlit!.Canvas.Flush();
+                CopyRows(tile.Unlit.Bitmap, SKPointI.Empty, unlit.Bitmap, unlit.Bitmap.Info.Rect);
+            }
             RenderNodes(layer.Children, seeded, options);
             seeded.Canvas.Flush();
             Mix(tile, seeded.Bitmap, layer, hasMask);
             return;
         }
 
-        using var content = tile.Sibling();
+        using var content = tile.Sibling(trackUnlit: layer.IsGroup || clipped.Count > 0);
         if (layer.IsGroup) RenderNodes(layer.Children, content, options);
-        else DrawPixels(layer, content.Canvas, 1, BlendMode.Normal, effects, content.Depth == ColorDepth.Sixteen, options);
-        if (hasMask) MultiplyByMask(layer, content, options);
+        else
+        {
+            DrawPixels(layer, content.Canvas, 1, BlendMode.Normal, effects, content.Depth == ColorDepth.Sixteen, options);
+            if (clipped.Count > 0 && content.Unlit is { } unlit)
+                DrawPixels(layer, unlit.Canvas, 1, BlendMode.Normal, effects, content.Depth == ColorDepth.Sixteen, options);
+        }
+        if (hasMask)
+        {
+            MultiplyByMask(layer, content, options);
+            if (clipped.Count > 0 && content.Unlit is { } unlit) MultiplyByMask(layer, unlit, options);
+        }
 
         if (clipped.Count > 0)
         {
@@ -828,31 +895,15 @@ public static partial class DocumentRenderer
             content.Canvas.Flush();
             using var baseAlpha = Pixels.Clone(content.Bitmap);
             MakeOpaque(content.Bitmap);
+            if (content.Unlit is { } unlitBase)
+            {
+                unlitBase.Canvas.Flush();
+                MakeOpaque(unlitBase.Bitmap);
+            }
             foreach (var top in clipped)
             {
-                if (top.IsAdjustment) { ApplyAdjustment(top, content); continue; }
-                using var over = tile.Sibling();
-                var topEffects = EffectsOf(top, options, over, out var localTopEffects);
-                using var disposeLocalTop = localTopEffects;
-                if (top.IsGroup) RenderNodes(top.Children, over, options);
-                else DrawPixels(top, over.Canvas, 1, BlendMode.Normal, topEffects, over.Depth == ColorDepth.Sixteen, options);
-                if (top.RenderMask() != null && topEffects == null) MultiplyByMask(top, over, options);
-                over.Canvas.Flush();
-                if (!top.BlendIf.IsIdentity)
-                {
-                    content.Canvas.Flush();
-                    BlendIfPixels.Apply(over.Bitmap, over.Bitmap, content.Bitmap, top.BlendIf);
-                }
-                if (top.Blend.IsCustom())
-                {
-                    content.Canvas.Flush();
-                    var grid = tile.DocumentGrid;
-                    SeparableBlend.Composite(content.Bitmap, over.Bitmap, top.Blend, top.Opacity, new((float)grid.X, (float)grid.Y), grid.Step);
-                    continue;
-                }
-                using var blend = new SKPaint { BlendMode = top.Blend.ToSkia(), Color = SKColors.White.WithAlpha(ToByte(top.Opacity)) };
-                if (tile.Depth == ColorDepth.Sixteen) blend.ColorF = new(1, 1, 1, (float)Math.Clamp(top.Opacity, 0, 1));
-                content.DrawRaw(over.Bitmap, blend);
+                RenderClippedLayer(top, content, options);
+                if (content.Unlit is { } unlit) RenderClippedLayer(top, unlit, options);
             }
             using var restore = new SKPaint { BlendMode = SKBlendMode.DstIn };
             content.DrawRaw(baseAlpha, restore);
@@ -875,6 +926,33 @@ public static partial class DocumentRenderer
         using var paint = new SKPaint { BlendMode = layer.Blend.ToSkia(), Color = SKColors.White.WithAlpha(ToByte(layer.Opacity)) };
         if (tile.Depth == ColorDepth.Sixteen) paint.ColorF = new(1, 1, 1, (float)Math.Clamp(layer.Opacity, 0, 1));
         tile.DrawRaw(content.Bitmap, paint);
+    }
+
+    private static void RenderClippedLayer(Layer layer, Tile content, RenderOptions? options)
+    {
+        if (layer.IsAdjustment) { ApplyAdjustment(layer, content); return; }
+        using var over = content.Sibling(trackUnlit: layer.IsGroup);
+        var effects = EffectsOf(layer, options, over, out var localEffects);
+        using var disposeLocal = localEffects;
+        if (layer.IsGroup) RenderNodes(layer.Children, over, options);
+        else DrawPixels(layer, over.Canvas, 1, BlendMode.Normal, effects, over.Depth == ColorDepth.Sixteen, options);
+        if (layer.RenderMask() != null && effects == null) MultiplyByMask(layer, over, options);
+        over.Canvas.Flush();
+        if (!layer.BlendIf.IsIdentity)
+        {
+            content.Canvas.Flush();
+            BlendIfPixels.Apply(over.Bitmap, over.Bitmap, content.Bitmap, layer.BlendIf);
+        }
+        if (layer.Blend.IsCustom())
+        {
+            content.Canvas.Flush();
+            var grid = content.DocumentGrid;
+            SeparableBlend.Composite(content.Bitmap, over.Bitmap, layer.Blend, layer.Opacity, new((float)grid.X, (float)grid.Y), grid.Step);
+            return;
+        }
+        using var blend = new SKPaint { BlendMode = layer.Blend.ToSkia(), Color = SKColors.White.WithAlpha(ToByte(layer.Opacity)) };
+        if (content.Depth == ColorDepth.Sixteen) blend.ColorF = new(1, 1, 1, (float)Math.Clamp(layer.Opacity, 0, 1));
+        content.DrawRaw(over.Bitmap, blend);
     }
 
     private static readonly SKPaint Replace = new() { BlendMode = SKBlendMode.Src };
@@ -1111,14 +1189,18 @@ public static partial class DocumentRenderer
     private static void ApplyAdjustment(Layer layer, Tile tile)
     {
         var depth = layer.SceneDepth;
+        if (tile.OmitSceneLight && depth?.Kind == SceneDepthKind.SceneLight) depth = null;
         var adjustment = layer.Adjustment;
         if (depth == null && (adjustment == null || adjustment.IsIdentity)) return;
         if (depth?.Kind == SceneDepthKind.RangeMask && (adjustment == null || adjustment.IsIdentity)) return;
         tile.Canvas.Flush();
+        var unlit = depth?.Kind == SceneDepthKind.SceneLight ? tile.Unlit : null;
+        unlit?.Canvas.Flush();
+        var source = unlit?.Bitmap ?? tile.Bitmap;
 #if CANVAS_PERFORMANCE
         var copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        using var adjusted = Pixels.Clone(tile.Bitmap);
+        using var adjusted = Pixels.Clone(source);
         var (originX, originY, step) = tile.DocumentGrid;
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Adjustment raster copy", copyStart);
@@ -1128,13 +1210,14 @@ public static partial class DocumentRenderer
         var parallel = tile.Area.Height * (long)tile.Area.Width > 2_000_000;
         adjustment?.Apply(adjusted, adjusted.Info.Rect, originX, originY, step, parallel);
         if (depth != null)
-            SceneDepthRenderer.Apply(depth, tile.Bitmap, adjusted, originX, originY, step,
+            SceneDepthRenderer.Apply(depth, source, adjusted, originX, originY, step,
                 parallel || tile.ParallelDepthBlur && depth.Kind == SceneDepthKind.FocusBlur);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Adjustment kernel", adjustmentStart);
         var mixStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-        Mix(tile, adjusted, layer, layer.RenderMask() != null);
+        if (unlit != null) AddLightContribution(tile, source, adjusted, layer);
+        else Mix(tile, adjusted, layer, layer.RenderMask() != null);
 #if CANVAS_PERFORMANCE
         CanvasPerformanceTrace.StageCompleted("Adjustment mix", mixStart);
 #endif

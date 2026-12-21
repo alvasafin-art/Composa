@@ -132,7 +132,7 @@ public sealed class TransformEdit
             var first = roots.FindIndex(layer => MovingLayerIds.Contains(layer.Id));
             // Keep clipping chains together. Adjustments with a sampling halo also need the layers below each band.
             if (first >= 3 && !roots[first].Clipped && Layers.All(roots.Contains)
-                && DocumentRenderer.SamplingMargin(document) == 0)
+                && DocumentRenderer.SamplingMargin(document) == 0 && !DocumentRenderer.HasMultipleSceneLightLayers(roots))
                 moveLayers = (roots.Take(first).ToArray(), roots.Skip(first).ToArray());
         }
         if (moveLayers is not { } split) return false;

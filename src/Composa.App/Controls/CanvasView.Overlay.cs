@@ -162,6 +162,23 @@ public sealed partial class CanvasView
             var moved = shift.PostConcat(view);
             steps.Add(canvas => DrawAnts(canvas, outline, moved, phase, scaling));
         }
+        if (drag == Drag.MovePixels && duplicatePixelsOutline is { } copyOutline)
+        {
+            var moved = SKMatrix.CreateTranslation(duplicatePixelsOffset.X, duplicatePixelsOffset.Y).PostConcat(view);
+            steps.Add(canvas =>
+            {
+                using var path = new SKPath();
+                copyOutline.Transform(in moved, path);
+                using var stroke = new SKPaint
+                {
+                    Color = SKColors.Black, StrokeWidth = 3 * hair, Style = SKPaintStyle.Stroke, IsAntialias = true
+                };
+                canvas.DrawPath(path, stroke);
+                stroke.Color = SKColors.White;
+                stroke.StrokeWidth = hair;
+                canvas.DrawPath(path, stroke);
+            });
+        }
         if (drag == Drag.Patch && AntsOutline() is { } donorOutline)
         {
             var offset = currentDocument - pressDocument;
