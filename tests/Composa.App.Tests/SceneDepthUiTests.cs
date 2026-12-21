@@ -118,11 +118,13 @@ public sealed class SceneDepthUiTests
             Tap(window, wall);
             Assert.InRange(wallZ, (float)draft.Controls.Near, (float)draft.Controls.Far);
             draft.SetControls(draft.Controls with { Near = (faceZ + wallZ) / 2, Far = 1, Feather = .11 });
-            Press(window, "DepthPaintSubtract");
+            AssertNoMaskControls(window);
             var strand = AtFraction(owner, .45f, .077f);
-            var maskGesture = DragAndMeasure(window, strand, strand + new SKPoint(-20, 25), 12);
+            draft.Paint(strand, strand + new SKPoint(-20, 25), 20, reveal: false);
             Assert.NotNull(draft.Effect.Brush);
             Assert.Equal(1, analyzer.InferenceCount);
+            Press(window, "DepthBefore");
+            Press(window, "DepthBefore");
             Assert.True(Screenshots.Save(window, "stage5-portrait-mask"));
             Press(window, "DepthApply");
 
@@ -171,8 +173,10 @@ public sealed class SceneDepthUiTests
             Press(window, "DepthPick");
             Tap(window, face);
             focus.SetControls(focus.Controls with { Radius = 26, FocusRange = .12 });
-            Press(window, "DepthPaintSubtract");
-            DragAndMeasure(window, strand, strand + new SKPoint(-15, 20), 4);
+            AssertNoMaskControls(window);
+            focus.Paint(strand, strand + new SKPoint(-15, 20), 20, reveal: false);
+            Press(window, "DepthBefore");
+            Press(window, "DepthBefore");
             Assert.True(Screenshots.Save(window, "stage5-portrait-focus"));
 
             var focusScene = focus.Preview(false).Clone();
@@ -192,7 +196,7 @@ public sealed class SceneDepthUiTests
             Assert.False(owner.IsModified);
 
             Write(evidence, "portrait.json", new { analysisMs, faceZ, wallZ, faceDelta, wallDelta,
-                faceFocusDelta, faceGaussianDelta, p95PreviewMs = P95(maskGesture), maskGesture,
+                faceFocusDelta, faceGaussianDelta,
                 inferences = analyzer.InferenceCount, bitDepth = 16, icc = "Display P3", project });
         }
         finally { Close(window, owner, project); }
@@ -226,10 +230,12 @@ public sealed class SceneDepthUiTests
             Tap(window, focus);
             Assert.InRange(Math.Abs(draft.Controls.Focus - bodyZ), 0, .05);
             draft.SetControls(draft.Controls with { Radius = 32, FocusRange = .08 });
-            Press(window, "DepthPaintAdd");
-            var mouse = DragAndMeasure(window, hole, hole + new SKPoint(23, 20), 14);
+            AssertNoMaskControls(window);
+            draft.Paint(hole, hole + new SKPoint(23, 20), 20, reveal: true);
             Assert.NotNull(draft.Effect.Brush);
             Assert.Equal(0, analyzer.InferenceCount);
+            Press(window, "DepthBefore");
+            Press(window, "DepthBefore");
             Assert.True(Screenshots.Save(window, "stage5-mug-focus"));
             Press(window, "DepthApply");
             var depthSaveMs = SaveExport(owner, evidence, "mug-depth-focus.png");
@@ -270,7 +276,7 @@ public sealed class SceneDepthUiTests
             var layeredSaveMs = SaveExport(layered, evidence, "layered-focus.png");
             Assert.Null(await window.SaveTo(layered, layeredProject));
             layered.MarkSaved(layeredProject);
-            Write(evidence, "focus.json", new { analyzeMs, bodyZ, holeZ, p95PreviewMs = P95(mouse), mouse,
+            Write(evidence, "focus.json", new { analyzeMs, bodyZ, holeZ,
                 depthSaveMs, layeredSaveMs, subjectDelta, holeDelta, depthRuns = analyzer.InferenceCount, project, layeredProject });
         }
         finally { Close(window, owner, project); }
@@ -358,26 +364,8 @@ public sealed class SceneDepthUiTests
             var addLight = FindButton("SceneLightAdd");
             Assert.IsType<Viewbox>(addLight.Content);
             Assert.Equal(Locale.T("Add light"), Avalonia.Automation.AutomationProperties.GetName(addLight));
-            var maskControls = window.GetVisualDescendants().OfType<Expander>().Single(control => control.Name == "DepthRayObstacles");
-            maskControls.IsExpanded = true;
-            Dispatcher.UIThread.RunJobs();
-            var hardness = window.GetVisualDescendants().OfType<Composa.App.Controls.SliderField>().Single(control => control.Name == "DepthBrushHardness");
-            Assert.Equal(100, hardness.Value);
-            Press(window, "DepthPaintAdd");
-            var paint = FindButton("DepthPaintAdd");
-            var remove = FindButton("DepthClearBrush");
-            window.UpdateLayout();
-            Assert.Equal(paint.TranslatePoint(default, window)!.Value.X, remove.TranslatePoint(default, window)!.Value.X, 1);
-            Assert.Equal(0, remove.Padding.Left);
-            Assert.Same(Palette.OnPrimary, Assert.Single(paint.GetVisualDescendants().OfType<TextBlock>()).Foreground);
-            window.MouseMove(Screen(window, new SKPoint(65, 90)));
-            Dispatcher.UIThread.RunJobs();
-            Assert.True(Screenshots.Save(window, $"scene-light-mask-{theme}"));
-            Tap(window, new SKPoint(65, 90));
-            Assert.NotNull(first.Effect!.Brush);
-            Press(window, "DepthClearBrush");
-            Assert.Null(first.Effect.Brush);
-            Tap(window, new SKPoint(65, 90));
+            AssertNoMaskControls(window);
+            first.Paint(new SKPoint(65, 90), new SKPoint(65, 90), 20, reveal: true);
             Assert.True(await window.WaitSceneLight());
             Press(window, "DepthApply");
             var firstLayer = Assert.Single(owner.Document.AllLayers().Where(layer => layer.SceneDepth?.Kind == SceneDepthKind.SceneLight));
@@ -504,11 +492,8 @@ public sealed class SceneDepthUiTests
                 using var free = DocumentRenderer.Flatten(draft.Preview(false));
                 Save(free, evidence, photo + "-rays-free.png");
                 var obstacle = target + new SKPoint((aim.X - target.X) * .31f, (aim.Y - target.Y) * .31f);
-                window.GetVisualDescendants().OfType<Expander>().Single(item => item.Name == "DepthRayObstacles").IsExpanded = true;
-                Dispatcher.UIThread.RunJobs();
-                Press(window, "DepthPaintAdd");
-                Tap(window, obstacle);
-                Assert.True(await window.WaitSceneLight());
+                AssertNoMaskControls(window);
+                draft.Paint(obstacle, obstacle, 20, reveal: true);
                 Assert.NotNull(draft.Effect!.Brush);
                 using var occluded = DocumentRenderer.Flatten(draft.Preview(false));
                 Save(occluded, evidence, photo + "-rays-blocked.png");
@@ -627,24 +612,10 @@ public sealed class SceneDepthUiTests
         Dispatcher.UIThread.RunJobs();
     }
 
-    private static double[] DragAndMeasure(MainWindow window, SKPoint a, SKPoint b, int steps)
+    private static void AssertNoMaskControls(MainWindow window)
     {
-        var first = Screen(window, a); var last = Screen(window, b);
-        window.MouseDown(first, MouseButton.Left);
-        var samples = new double[steps];
-        for (var i = 1; i <= steps; i++)
-        {
-            var time = Stopwatch.GetTimestamp();
-            window.MouseMove(first + (last - first) * (i / (double)steps), RawInputModifiers.LeftMouseButton);
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            using var frame = window.CaptureRenderedFrame();
-            Assert.NotNull(frame);
-            samples[i - 1] = Stopwatch.GetElapsedTime(time).TotalMilliseconds;
-        }
-        window.MouseUp(last, MouseButton.Left);
-        Dispatcher.UIThread.RunJobs();
-        return samples;
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<Control>(), control => control.Name is
+            "DepthRayObstacles" or "DepthPaintAdd" or "DepthPaintSubtract" or "DepthClearBrush" or "DepthBrushSize" or "DepthBrushHardness");
     }
 
     private static void Menu(MainWindow window, string header)

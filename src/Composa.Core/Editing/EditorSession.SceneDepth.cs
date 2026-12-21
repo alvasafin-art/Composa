@@ -176,7 +176,8 @@ public sealed class SceneDepthDraft
         try
         {
             var view = new RenderView(scale, SKPoint.Empty);
-            if (preview.Layers.LastOrDefault() is not { Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal, Clipped: false,
+            if (DocumentRenderer.HasMultipleSceneLightLayers(preview.Layers) ||
+                preview.Layers.LastOrDefault() is not { Opacity: 1, FillOpacity: 1, Blend: BlendMode.Normal, Clipped: false,
                     Mask: null, VectorMask: null, Visible: true, SceneDepth: { } depth } layer || depth.Kind != Kind ||
                 !layer.BlendIf.IsIdentity || layer.Adjustment is { SamplingMargin: > 0 } || depth.SamplingMargin > 0)
             {

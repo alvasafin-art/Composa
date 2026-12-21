@@ -72,6 +72,8 @@ public sealed partial class CanvasView
     /// <summary>How far a selection outline being dragged has moved, after Shift's axis lock and snapping, and the outline's bounds when the drag began.</summary>
     private SKPointI selectionOffset;
     private SKRect selectionBox;
+    private SKPath? duplicatePixelsOutline;
+    private SKPointI duplicatePixelsOffset;
     private Layer? gradientLayer;
     private SKBitmap? gradientOriginal;
     private int gradientRevision;
@@ -213,7 +215,7 @@ public sealed partial class CanvasView
             case Drag.PenErase: EndPenErase(keep: false); break;
             case Drag.SelectionBrush: drag = Drag.None; session.CancelSelectionBrush(); break;
             case Drag.Transform: session.CancelTransform(); break;
-            case Drag.MovePixels: session.EndMovePixels(keep: false); break;
+            case Drag.MovePixels: EndMovePixels(keep: false); break;
             case Drag.Gradient: gradientPending = true; SettleGradient(keep: false); break;
         }
         if (drag != Drag.Gradient) SettleGradient(keep: true);
@@ -440,8 +442,8 @@ public sealed partial class CanvasView
                     ? HitFrame(moveFrame, pressScreen, allowRotate: true) : TransformHandle.None;
                 if (!control && (moveHandle is TransformHandle.None or TransformHandle.Move) && BeginShapeParameter(point.Position, alt)) break;
                 if (!control && !shift && !alt && BeginLayoutGesture(point.Position, moveHandle is TransformHandle.None or TransformHandle.Move)) break;
-                if ((transformSelection == null || moveHandle == TransformHandle.None) && session.CanMovePixels && InsideSelection(pressDocument) && session.BeginMovePixels(duplicate: alt)) drag = Drag.MovePixels;
-                else BeginMove(control, e.ClickCount, moveHandle);
+                if ((transformSelection == null || moveHandle == TransformHandle.None) && session.CanMovePixels && InsideSelection(pressDocument) && BeginMovePixels(duplicate: alt)) break;
+                BeginMove(control, e.ClickCount, moveHandle);
                 break;
             case Tool.PromptRegion:
                 BeginRegionDrag(point.Position, e.ClickCount);
@@ -452,7 +454,7 @@ public sealed partial class CanvasView
                 // Adding to no selection is replacing, so a Shift held from the start squares the marquee instead of choosing a mode.
                 if (session.Selection == null && dragMode == SelectionMode.Add) dragMode = SelectionMode.Replace;
                 shiftReleased = false;
-                if (control && InsideSelection(pressDocument) && session.BeginMovePixels(duplicate: alt)) { drag = Drag.MovePixels; break; }
+                if (control && InsideSelection(pressDocument) && BeginMovePixels(duplicate: alt)) break;
                 drag = dragMode == SelectionMode.Replace && InsideSelection(pressDocument) ? Drag.MoveSelection : Drag.Marquee;
                 if (drag == Drag.Marquee) snapFrom = snapTo = SnapCorner(pressDocument, control: false);
                 break;
@@ -595,6 +597,21 @@ public sealed partial class CanvasView
         else InvalidateCanvas();
     }
 
+    private bool BeginMovePixels(bool duplicate)
+    {
+        if (session == null || !session.BeginMovePixels(duplicate)) return false;
+        duplicatePixelsOutline = duplicate && session.Selection is { } selection ? SelectionMask.Outline(selection) : null;
+        duplicatePixelsOffset = default;
+        drag = Drag.MovePixels;
+        return true;
+    }
+
+    private void EndMovePixels(bool keep)
+    {
+        duplicatePixelsOutline = null;
+        session?.EndMovePixels(keep);
+    }
+
     private bool dragUpdateQueued, dragShift;
     private (SKPointI Pixel, KeyModifiers Modifiers)? lastMoveHover;
 
@@ -619,7 +636,8 @@ public sealed partial class CanvasView
             case Drag.MovePixels:
                 float mx = currentDocument.X - pressDocument.X, my = currentDocument.Y - pressDocument.Y;
                 if (shift) { if (Math.Abs(mx) > Math.Abs(my)) my = 0; else mx = 0; }
-                session.MovePixelsBy((int)Math.Round(mx), (int)Math.Round(my));
+                duplicatePixelsOffset = new((int)Math.Round(mx), (int)Math.Round(my));
+                session.MovePixelsBy(duplicatePixelsOffset.X, duplicatePixelsOffset.Y);
                 break;
             case Drag.Gradient:
                 if (drawingGradientLayer && (gradientLayerFailed || !gradientLayerEdit && Distance(pressScreen, ToScreen(currentDocument)) <= 2)) break;
@@ -675,12 +693,6 @@ public sealed partial class CanvasView
         if (drag == Drag.SceneDepth && depthDraft?.Kind == Composa.Model.SceneDepthKind.SceneLight)
         {
             ContinueDepthPointer(currentDocument);
-            InvalidateVisual();
-            e.Handled = true;
-            return;
-        }
-        if (DepthBrushActive && drag == Drag.None)
-        {
             InvalidateVisual();
             e.Handled = true;
             return;
@@ -977,7 +989,7 @@ public sealed partial class CanvasView
                 if (cropRect is { } crop && (crop.Width < 1 || crop.Height < 1)) cropRect = null;
                 ToolStateChanged?.Invoke();
                 break;
-            case Drag.MovePixels: session.EndMovePixels(keep: moved); break;
+            case Drag.MovePixels: EndMovePixels(keep: moved); break;
             case Drag.Transform:
                 guides.Clear();
                 if (copyToLibrary)
@@ -1070,7 +1082,6 @@ public sealed partial class CanvasView
         brushPreparationRequested = false;
         session?.DiscardPreparedBrushDab();
         PointerAt?.Invoke(null);
-        if (DepthBrushActive) InvalidateVisual();
         if (IsBrushTool) InvalidateBrushCursor();
         else if (layoutGapIndex >= 0)
         {

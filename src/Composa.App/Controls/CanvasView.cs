@@ -617,7 +617,8 @@ public sealed partial class CanvasView : Decorator
             }));
             return;
         }
-        if (outlineStale || !ReferenceEquals(outlinedSelection, session.Selection))
+        var copyingPixels = drag == Drag.MovePixels && duplicatePixelsOutline != null;
+        if (!copyingPixels && (outlineStale || !ReferenceEquals(outlinedSelection, session.Selection)))
         {
             outlinedSelection = session.Selection;
             selectionOutline = outlinedSelection != null ? SelectionMask.Outline(outlinedSelection) : null;
@@ -666,7 +667,7 @@ public sealed partial class CanvasView : Decorator
         var nearest = gestureImage == null && zoom >= 1;
         var rescaled = rescaledViewportVisible;
         // While the selection is being dragged, the overlay draws it at its new place; the outline it left behind stays hidden.
-        var outline = drag is Drag.MoveSelection or Drag.SceneCamera ? null : AntsOutline();
+        var outline = copyingPixels || drag is Drag.MoveSelection or Drag.SceneCamera ? null : AntsOutline();
         // Reduced views expose more contours at once. Live brush previews also change before batches can be reused.
         var batches = zoom >= 1 && !session.IsPaintingSelection ? OutlineBatches(outline) : null;
         var phase = antsPhase;
