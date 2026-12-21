@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Composa.ColorManagement;
 using Composa.Model;
 using Composa.Rendering;
+using Composa.Selections;
 using Composa.Vision;
 using SkiaSharp;
 
@@ -45,15 +46,17 @@ public sealed class SmartMockupDraft
     public sealed record State(Guid Receiver, MockupQuad Artwork, MockupQuad Surface, SmartObjectSource? Content,
         SKBitmap? Cover, LayerTransform? CoverPlacement, double Light, MockupSurfaceDetails? Shape = null, MoGeMap? Geometry = null,
         float ManualScale = 1, float ManualAngle = 0, double SurfaceTexture = 0, double Opacity = 1,
-        bool FixedScreenSize = false, MockupMasking? Masking = null, MockupLightMap? LightMap = null);
+        bool FixedScreenSize = false, MockupMasking? Masking = null, MockupLightMap? LightMap = null,
+        bool UseVisibleArtwork = true);
 
     private static readonly ConditionalWeakTable<SKBitmap, System.Collections.Concurrent.ConcurrentDictionary<(int Width, int Height), byte[]>> PhotoProjectionPixels = new();
+    private static readonly ConditionalWeakTable<SKBitmap, SKBitmap> ArtworkTextures = new();
     private readonly EditorSession parent;
     private readonly Layer? original;
     private readonly bool hasExistingMockup;
     private readonly int revision;
     private SKBitmap? texture;
-    private SmartObjectSource? textureSource;
+    private SKBitmap? textureSource;
     private SKBitmap? reducedTransferSource;
     private SKBitmap? reducedTransfer;
     private SKBitmap? receiverPixels;
@@ -86,23 +89,31 @@ public sealed class SmartMockupDraft
         revision = parent.Revision;
         if (!CanReceive(receiver) || parent.Document.Find(receiver.Id) != receiver)
             throw new InvalidOperationException("Choose a visible photographic layer.");
-        var bounds = SKRect.Intersect(receiver.Bounds, new(0, 0, parent.Document.Width, parent.Document.Height));
-        if (bounds.IsEmpty) bounds = new(0, 0, parent.Document.Width, parent.Document.Height);
-        bounds.Inflate(-bounds.Width * .28f, -bounds.Height * .28f);
-        var quad = original?.SmartMockup?.Artwork ?? (hasExistingMockup && original?.Pixels is { } pixels
-            ? MockupQuad.FromCorners(original.Transform.Corners(pixels.Width, pixels.Height)) : MockupQuad.FromRect(bounds));
         var content = original == null ? null : hasExistingMockup ? original.SmartObject : ArtworkFromLayer(original);
+        var quad = original?.SmartMockup?.Artwork ?? (hasExistingMockup && original?.Pixels is { } pixels
+            ? MockupQuad.FromCorners(original.Transform.Corners(pixels.Width, pixels.Height))
+            : InitialFrame(parent.Document, receiver, content));
         var mask = hasExistingMockup ? original?.Mask : null;
         Current = new(receiver.Id, quad, original?.SmartMockup?.Surface ?? quad, content, mask,
             mask == null ? null : LayerTransform.FromMatrix(original!.MaskMatrix, mask.Width, mask.Height),
             original?.SmartMockup?.Lighting ?? 0, original?.SmartMockup?.Shape, original?.SmartMockup?.PhotoDepth,
             original?.SmartMockup?.ManualScale ?? 1, original?.SmartMockup?.ManualAngle ?? 0,
             original?.SmartMockup?.SurfaceTexture ?? 0, original?.Opacity ?? 1,
-            original?.SmartMockup?.FixedScreenSize ?? true, original?.SmartMockup?.Masking, original?.SmartMockup?.LightMap);
+            original?.SmartMockup?.FixedScreenSize ?? true, original?.SmartMockup?.Masking, original?.SmartMockup?.LightMap,
+            original?.SmartMockup?.UseVisibleArtwork ?? true);
         initial = Current;
     }
 
-    public void Reset() => Change(initial with { Content = Current.Content });
+    public void Reset()
+    {
+        var reset = initial with { Content = Current.Content };
+        if (!hasExistingMockup && initial.Content == null)
+        {
+            var quad = FitArtwork(initial.Artwork.Bounds, ArtworkAspect(reset.Content, reset.UseVisibleArtwork));
+            reset = reset with { Artwork = quad, Surface = quad };
+        }
+        Change(reset);
+    }
 
     public bool SetSurfaceTexture(double value, bool remember = true) =>
         SetTransfer(Current with { SurfaceTexture = Math.Clamp(value, 0, 1) }, remember);
@@ -128,6 +139,55 @@ public sealed class SmartMockupDraft
 
     public static bool CanUseArtwork(Layer layer) => layer.Kind == LayerKind.Raster && layer.Pixels != null &&
         !layer.HasWarp && layer.SceneModel == null && layer.LayoutFrame == null && layer.Text?.Path == null && !layer.Clipped;
+
+    private static MockupQuad InitialFrame(Document document, Layer receiver, SmartObjectSource? content)
+    {
+        var bounds = VisibleReceiverBounds(document, receiver);
+        if (bounds.IsEmpty) bounds = document.Bounds;
+        bounds.Inflate(-bounds.Width * .28f, -bounds.Height * .28f);
+        return FitArtwork(bounds, ArtworkAspect(content, useVisibleArtwork: true));
+    }
+
+    private static SKRect VisibleReceiverBounds(Document document, Layer receiver)
+    {
+        var pixels = receiver.Pixels!;
+        if (!receiver.HasWarp && receiver.Mask is null && receiver.VectorMask is null && receiver.SmartFilterMask is null)
+        {
+            var alpha = Pixels.ContentBounds(pixels);
+            return alpha.IsEmpty ? SKRect.Empty : SKRect.Intersect(receiver.Matrix.MapRect(alpha), document.Bounds);
+        }
+
+        var area = SKRectI.Intersect(Geometry.RoundOut(receiver.Bounds), document.Bounds);
+        if (area.IsEmpty) return SKRect.Empty;
+        using var coverage = DocumentRenderer.RenderCoverage(document, receiver, area, area.Size, 1);
+        var visible = SelectionMask.Bounds(coverage);
+        if (visible.IsEmpty) return SKRect.Empty;
+        visible.Offset(area.Left, area.Top);
+        return visible;
+    }
+
+    private static MockupQuad FitArtwork(SKRect frame, float? aspect)
+    {
+        if (aspect is not > 0) return MockupQuad.FromRect(frame);
+        var width = Math.Min(frame.Width, frame.Height * aspect.Value);
+        var height = width / aspect.Value;
+        var fitted = MockupQuad.FromRect(SKRect.Create(frame.MidX - width / 2, frame.MidY - height / 2, width, height));
+        return fitted.IsValid ? fitted : MockupQuad.FromRect(frame);
+    }
+
+    private static float? ArtworkAspect(SmartObjectSource? source, bool useVisibleArtwork)
+    {
+        if (source == null) return null;
+        var bounds = useVisibleArtwork ? Pixels.ContentBounds(source.Preview) : source.Preview.Info.Rect;
+        return bounds.IsEmpty ? null : bounds.Width / (float)bounds.Height;
+    }
+
+    internal static SKBitmap ArtworkTexture(SKBitmap source) => ArtworkTextures.GetValue(source, static bitmap =>
+    {
+        // Keep the embedded document editable. Only the projected texture uses the alpha rectangle.
+        var bounds = Pixels.ContentBounds(bitmap);
+        return bounds.IsEmpty || bounds == bitmap.Info.Rect ? bitmap : Pixels.Subset(bitmap, bounds);
+    });
 
     private SmartObjectSource ArtworkFromLayer(Layer artwork)
     {
@@ -195,10 +255,16 @@ public sealed class SmartMockupDraft
 
     public void ReplaceContent(Document content)
     {
-        var next = Current with { Content = SmartObjectSource.Create(content) };
+        var next = Current with { Content = SmartObjectSource.Create(content), UseVisibleArtwork = true };
         if (next.Shape?.Photo is { Stamp: { } } mesh && next.Geometry is { } map &&
             parent.Document.Find(next.Receiver) is { Pixels: { } photo } receiver)
-            next = FitStamp(next, map, photo, receiver.Matrix, mesh.Anchor, mesh) ?? next;
+            next = FitStamp(next, map, photo, receiver.Matrix, mesh.Anchor, mesh) ??
+                next with { UseVisibleArtwork = Current.UseVisibleArtwork };
+        else if (Current.Content == null && next.Shape == null && next.Artwork == initial.Artwork)
+        {
+            var quad = FitArtwork(next.Artwork.Bounds, ArtworkAspect(next.Content, next.UseVisibleArtwork));
+            next = next with { Artwork = quad, Surface = quad };
+        }
         Change(next);
     }
 
@@ -297,18 +363,20 @@ public sealed class SmartMockupDraft
 
     public State? ProposePhotoSurface(State start, MoGeMap map, SKBitmap photo, SKMatrix photoToDocument, SKPoint point)
     {
-        return FitPhotoSurface(start, map, photo, photoToDocument, point, orientFromPhoto: true, allowReducedPlacement: true);
+        return FitPhotoSurface(start with { UseVisibleArtwork = true }, map, photo, photoToDocument, point,
+            orientFromPhoto: true, allowReducedPlacement: true);
     }
 
     public static bool PhotoMapMatches(SKBitmap photo, MoGeMap map) => MoGeDepth.Stamp(photo).Matches(map);
 
     public State? ProposeSurfaceStamp(State start, MoGeMap map, SKBitmap photo, SKMatrix toDocument, SKPoint point) =>
-        FitStamp(start, map, photo, toDocument, point, start.Shape?.Photo is { Stamp: not null } existing ? existing : null);
+        FitStamp(start with { UseVisibleArtwork = true }, map, photo, toDocument, point,
+            start.Shape?.Photo is { Stamp: not null } existing ? existing : null);
 
     internal static State? FitStamp(State start, MoGeMap map, SKBitmap photo, SKMatrix toDocument,
         SKPoint center, PhotoSurfaceMesh? dimensions = null, bool interactive = false)
     {
-        var aspect = start.Content?.Preview is { } art ? art.Width / (float)art.Height : 1;
+        var aspect = ArtworkAspect(start.Content, start.UseVisibleArtwork) ?? 1;
         var mesh = StampProjection.Place(map, toDocument, photo.Width, photo.Height, center, aspect, dimensions, interactive);
         if (mesh == null) return null;
         var basis = mesh.Corners;
@@ -353,7 +421,7 @@ public sealed class SmartMockupDraft
     {
         var old = start.Shape?.Photo;
         if (old?.Stamp != null) return FitStamp(start, map, photo, photoToDocument, point, dimensions ?? old, interactive);
-        var aspect = start.Content is { Preview: { } artwork } ? artwork.Width / (float)artwork.Height : 1.75f;
+        var aspect = ArtworkAspect(start.Content, start.UseVisibleArtwork) ?? 1.75f;
         var projection = new PhotoSurfaceProjection(map, photoToDocument, photo.Width, photo.Height);
         var guide = PhotoProjectionPixels.GetOrCreateValue(photo).GetOrAdd((map.Width, map.Height),
             size => MoGeDepth.PrepareInput(photo, size.Width, size.Height).Pixels);
@@ -577,11 +645,12 @@ public sealed class SmartMockupDraft
     private Layer BuildLayer(State state, bool dragging)
     {
         var source = state.Content!;
-        if (!ReferenceEquals(textureSource, source))
+        var sourceTexture = state.UseVisibleArtwork ? ArtworkTexture(source.Preview) : source.Preview;
+        if (!ReferenceEquals(textureSource, sourceTexture))
         {
-            textureSource = source;
-            texture = Pixels.DepthOf(source.Preview) == parent.Document.WorkingDepth && Pixels.ProfileOf(source.Preview).Equals(parent.Document.Profile)
-                ? source.Preview : Pixels.ConvertWorking(source.Preview, parent.Document.WorkingDepth, parent.Document.Profile);
+            textureSource = sourceTexture;
+            texture = Pixels.DepthOf(sourceTexture) == parent.Document.WorkingDepth && Pixels.ProfileOf(sourceTexture).Equals(parent.Document.Profile)
+                ? sourceTexture : Pixels.ConvertWorking(sourceTexture, parent.Document.WorkingDepth, parent.Document.Profile);
             shaded = null;
         }
         var image = texture!;
@@ -651,6 +720,7 @@ public sealed class SmartMockupDraft
         {
             SurfaceTexture = state.SurfaceTexture,
             FixedScreenSize = state.FixedScreenSize,
+            UseVisibleArtwork = state.UseVisibleArtwork,
             Masking = state.Masking,
             LightMap = material,
             Artwork = state.Shape == null ? null : state.Artwork,

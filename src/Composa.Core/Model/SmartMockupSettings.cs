@@ -105,6 +105,9 @@ public sealed record SmartMockupSettings(Guid Receiver, MockupQuad Surface, doub
     public uint? InkColor { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FixedScreenSize { get; init; }
+    // Saved placements from older projects map the full source canvas.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UseVisibleArtwork { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MockupMasking? Masking { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

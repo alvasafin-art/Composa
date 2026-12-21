@@ -302,8 +302,10 @@ public sealed class SmartMockupUiTests
             var original = layer.SmartObject!.OpenDocument();
             Assert.Equal(RgbProfile.DisplayP3, original.Profile);
             Assert.Equal(ColorDepth.Sixteen, original.Depth);
-            Assert.Equal(0, layer.Pixels!.GetPixel(0, 0).Alpha);
-            Assert.Equal(173, layer.Pixels.GetPixel(30, 30).Alpha);
+        Assert.Equal(0, original.ActiveLayer!.Pixels!.GetPixel(0, 0).Alpha);
+        Assert.Equal(370, layer.Pixels!.Width);
+        Assert.Equal(100, layer.Pixels.Height);
+        Assert.Equal(173, layer.Pixels.GetPixel(0, 0).Alpha);
             var id = layer.Id;
             owner.Undo();
             Assert.Null(owner.Document.Find(id));
